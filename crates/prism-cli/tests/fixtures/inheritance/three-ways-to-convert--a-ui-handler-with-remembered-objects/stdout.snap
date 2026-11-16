@@ -1,0 +1,13 @@
+window 800x600
+  column #1 0,0 104x160
+    text #2 0,0 24x20 "n=1"
+    box #3 0,20 104x40 contentColor #FFFFFFFF background(#FF6750A4 RoundedCorner(50%)) clickable(Button)
+      row #4 0,20 104x40 arrangement Center alignment CenterVertically defaultMinSize(58x40) padding(24,8,24,8)
+        text #5 24,30 56x20 "refresh"
+    text #6 0,60 64x20 "total 18"
+    box #7 0,80 64x40 contentColor #FFFFFFFF background(#FF6750A4 RoundedCorner(50%)) clickable(Button)
+      row #8 0,80 64x40 arrangement Center alignment CenterVertically defaultMinSize(58x40) padding(24,8,24,8)
+        text #9 24,90 16x20 "+1"
+    box #10 0,120 64x40 contentColor #FFFFFFFF background(#FF6750A4 RoundedCorner(50%)) clickable(Button)
+      row #11 0,120 64x40 arrangement Center alignment CenterVertically defaultMinSize(58x40) padding(24,8,24,8)
+        text #12 24,130 16x20 "+2"

@@ -88,11 +88,12 @@ pub(super) struct CaptureRecord {
 }
 
 /// The walk over an object expression's members: every name they use and do not bind, given to
-/// `visit` with whether it is read in the supertype's arguments, which may rename it.
+/// `visit` with whether it is read in the supertype's arguments, which may rename it or give
+/// the expression that replaces it.
 struct FreeNames<'v> {
     scopes: Vec<Vec<String>>,
     in_supertype_arguments: bool,
-    visit: &'v mut dyn FnMut(&mut String, Span, bool),
+    visit: &'v mut dyn FnMut(&mut String, Span, bool) -> Option<Expr>,
     /// The superclass of each object expression walked, as written.
     superclasses: Vec<prism_ast::Type>,
 }
@@ -124,15 +125,15 @@ impl FreeNames<'_> {
                 .filter(|supertype| supertype.arguments.is_some())
                 .map(|supertype| supertype.ty.clone()),
         );
-        let saved = std::mem::replace(&mut self.in_supertype_arguments, true);
+        // A nested object expression is code of the enclosing one: its supertype's arguments
+        // and members both run where it is made, in a member of the enclosing object (or in
+        // its supertype's arguments), so they keep the flag of where they are written.
         for supertype in &mut object.supertypes {
             for argument in supertype.arguments.iter_mut().flatten() {
                 self.expression(&mut argument.value);
             }
         }
-        self.in_supertype_arguments = false;
         self.members(&mut object.members);
-        self.in_supertype_arguments = saved;
     }
 
     /// Every declaration of a file.
@@ -345,7 +346,9 @@ impl FreeNames<'_> {
             ExprKind::Ident(name) => {
                 if !self.is_bound(name) {
                     let in_supertype_arguments = self.in_supertype_arguments;
-                    (self.visit)(name, span, in_supertype_arguments);
+                    if let Some(replacement) = (self.visit)(name, span, in_supertype_arguments) {
+                        *expression = replacement;
+                    }
                 }
             }
             ExprKind::Object(object) => self.object(object),
@@ -529,7 +532,7 @@ impl TypeChecker {
             return;
         }
         let mut declarations = file.declarations.clone();
-        let mut ignore = |_: &mut String, _: Span, _: bool| {};
+        let mut ignore = |_: &mut String, _: Span, _: bool| None;
         let mut walk = FreeNames {
             scopes: vec![Vec::new()],
             in_supertype_arguments: false,
@@ -595,47 +598,82 @@ impl TypeChecker {
                     {
                         capture.stored |= !in_supertype_arguments;
                         *name = capture.property.clone();
-                        return;
+                        return None;
                     }
                     // A local, which Kotlin resolves before any member of a receiver.
                     if checker.env.resolves_to_local(name) && name != THIS {
                         let Some(SymbolKind::Variable { ty, mutability, .. }) =
                             checker.env.lookup(name).map(|symbol| &symbol.kind)
                         else {
-                            return;
+                            return None;
                         };
                         let property = format!("{}{}", name, CAPTURE_SUFFIX);
+                        // A local that borrows an object (a parameter `&Counter`, what
+                        // `remember` gives in a composable) is the object, which the object
+                        // expression shares, as a lambda's receiver is.
+                        let ty = match ty {
+                            Type::Reference { inner, .. } if inner.is_object_type() => {
+                                (**inner).clone()
+                            }
+                            other => other.clone(),
+                        };
                         captures.push(Capture {
                             source: name.clone(),
                             property: property.clone(),
-                            ty: ty.clone(),
+                            ty,
                             is_var: *mutability == Mutability::Var,
                             receiver: None,
                             stored: !in_supertype_arguments,
                             span,
                         });
                         *name = property;
-                        return;
+                        return None;
                     }
-                    // A member of the object itself.
-                    if declared.contains(name.as_str())
-                        || supertype_ids
-                            .iter()
-                            .any(|id| checker.has_object_member(id, name))
-                        || checker.member(&Type::Any, name).is_some()
+                    // A member of the object itself, except in the supertype's arguments, which
+                    // run before the object exists and see the enclosing scope's names.
+                    if !in_supertype_arguments
+                        && (declared.contains(name.as_str())
+                            || supertype_ids
+                                .iter()
+                                .any(|id| checker.has_object_member(id, name))
+                            || checker.member(&Type::Any, name).is_some())
                     {
-                        return;
+                        return None;
+                    }
+                    // A capture of the enclosing object expression, which this one is nested
+                    // in: its value is captured again, read from that object's property when
+                    // this one is made, rather than the object itself. Capturing the object
+                    // would make a cycle of an object stored in the object it is nested in
+                    // (`val inner = object : Shape { ... }` in an object's body).
+                    if name.ends_with(CAPTURE_SUFFIX) {
+                        if let Some(ty) = checker.enclosing_capture_type(name) {
+                            let property = name.clone();
+                            captures.push(Capture {
+                                source: name.clone(),
+                                property,
+                                ty,
+                                is_var: false,
+                                receiver: None,
+                                stored: !in_supertype_arguments,
+                                span,
+                            });
+                            return None;
+                        }
                     }
                     // A member of an enclosing receiver: the receiver is captured.
                     let Some(position) = checker.enclosing_receiver_with(name) else {
-                        return;
+                        return None;
                     };
+                    // In the supertype's arguments, which are checked in the constructor without
+                    // `this`, the name is read through the captured receiver, a parameter there.
+                    let replacement = in_supertype_arguments
+                        .then(|| checker.captured_receiver_access(position, name, span));
                     if let Some(capture) = captures
                         .iter_mut()
                         .find(|capture| capture.receiver == Some(position))
                     {
                         capture.stored |= !in_supertype_arguments;
-                        return;
+                        return replacement;
                     }
                     let Some(ty) = checker.env.receivers().nth(position).and_then(|symbol| {
                         match &symbol.kind {
@@ -643,7 +681,7 @@ impl TypeChecker {
                             _ => None,
                         }
                     }) else {
-                        return;
+                        return None;
                     };
                     // A lambda's receiver borrows its object, which the object expression
                     // shares.
@@ -664,6 +702,7 @@ impl TypeChecker {
                         stored: !in_supertype_arguments,
                         span,
                     });
+                    replacement
                 };
             let mut walk = FreeNames {
                 scopes: vec![Vec::new()],
@@ -876,13 +915,19 @@ impl TypeChecker {
             } else {
                 format!("'{}'", capture.source)
             };
-            self.invalid_object_member(
-                &format!(
-                    "an object expression cannot capture {}, {} of type '{}', yet: give the object what it needs as a value of an object or a number",
+            let help = if what == "a reference" {
+                "give the object what it needs as a value of an object or a number; where a 'fun interface' takes a lambda that uses state, take a function type such as '(Int) -> Unit' instead"
+            } else {
+                "give the object what it needs as a value of an object or a number"
+            };
+            self.errors.push(TypeError::InvalidClassDeclaration {
+                message: format!(
+                    "an object expression cannot capture {}, {} of type '{}', yet",
                     name, what, capture.ty
                 ),
-                capture.span,
-            );
+                help: Some(help.to_string()),
+                span: capture.span,
+            });
         }
     }
 
@@ -940,6 +985,37 @@ impl TypeChecker {
                 self.find_extension(receiver, name),
                 super::extensions::ExtensionLookup::None
             )
+    }
+
+    /// The type of the capture property `name` of the innermost receiver in scope, when that
+    /// receiver is an object expression's object that has it: what an object expression nested
+    /// in that object's body captures again by value.
+    fn enclosing_capture_type(&self, name: &str) -> Option<Type> {
+        let Some(Type::Class { id, .. }) = self.receiver_types().next() else {
+            return None;
+        };
+        if !self.object_ids.contains(id) {
+            return None;
+        }
+        self.class_property(id, name)?.ty.clone()
+    }
+
+    /// `name` read through the receiver at `position`, captured into `this@outer<position>`:
+    /// the expression that stands for a bare `name` in an object expression's supertype
+    /// arguments, through the receivers that receiver captured when it is an object's itself.
+    fn captured_receiver_access(&self, position: usize, name: &str, span: Span) -> Expr {
+        let mut target = Expr::new(
+            ExprKind::Ident(format!("{}{}", OUTER_PREFIX, position)),
+            span,
+        );
+        if let Some(receiver) = self.receiver_types().nth(position) {
+            if !self.receiver_has(receiver, name) {
+                for property in self.outer_path(receiver, name).unwrap_or_default() {
+                    target = member_access(target, &property, span);
+                }
+            }
+        }
+        member_access(target, name, span)
     }
 
     /// The captured receivers through which a value of type `receiver`, an object class's,

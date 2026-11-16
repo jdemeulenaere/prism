@@ -269,8 +269,16 @@ impl Checker<'_> {
         let into_closure = moves
             .iter()
             .any(|event| self.closure_move(*event).is_some());
+        // An object expression takes its captures as its constructor's arguments, which no
+        // source writes: a clone is made before the object, as for a closure (D18 of
+        // `interfaces-and-inheritance`).
+        let into_object = moves.iter().any(|event| {
+            moves_into_object_expression(self.body, self.data.event_location(*event))
+        });
         if into_closure {
             helps.extend(capture_clone_help(self.file, &name, &ty));
+        } else if into_object {
+            helps.extend(object_capture_clone_help(self.file, &name, &ty));
         } else {
             helps.extend(clone_help(self.file, &name, &ty));
         }
@@ -403,6 +411,55 @@ pub(crate) fn capture_clone_help(file: &MirFile, name: &str, ty: &Type) -> Optio
         "clone it into a 'val' before the closure and capture that instead: 'val {} = {}'",
         fresh, clone
     ))
+}
+
+/// The help suggesting to clone the value `name` of type `ty`, which an object expression
+/// captured by moving it, into a `val` that the object uses instead, for a `Clone` type (D18 of
+/// `interfaces-and-inheritance`).
+pub(crate) fn object_capture_clone_help(file: &MirFile, name: &str, ty: &Type) -> Option<String> {
+    if !file.types.is_clone(ty) {
+        return None;
+    }
+    let fresh = if name == "m" { "k" } else { "m" };
+    let clone = match ty {
+        Type::Nullable(_) => format!("{}?.clone()", name),
+        _ => format!("{}.clone()", name),
+    };
+    Some(format!(
+        "the object expression captures '{}' by moving it: clone it into a 'val' before the object expression and use that in the object instead: 'val {} = {}'",
+        name, fresh, clone
+    ))
+}
+
+/// Whether the statement at `location` of `body` moves a value into a temporary that its
+/// block's call of an object expression's constructor (`<declaration>#object<i>`) takes: the
+/// capture of an object expression, whose argument no source writes.
+pub(crate) fn moves_into_object_expression(body: &Body, location: Location) -> bool {
+    let block = &body.blocks[location.block];
+    let Some(statement) = block.statements.get(location.statement) else {
+        return false;
+    };
+    let StatementKind::Assign(destination, _) = &statement.kind else {
+        return false;
+    };
+    let Some(temporary) = destination.as_local() else {
+        return false;
+    };
+    match &block.terminator.kind {
+        prism_mir::TerminatorKind::Call {
+            callee: prism_mir::Callee::Function(path),
+            arguments,
+            ..
+        } => {
+            path.name.rsplit('.').next().is_some_and(|last| {
+                last.rsplit_once("#object")
+                    .is_some_and(|(_, index)| index.chars().all(|c| c.is_ascii_digit()))
+            }) && arguments.iter().any(|argument| {
+                matches!(argument, prism_mir::Operand::Move(place, _) if place.as_local() == Some(temporary))
+            })
+        }
+        _ => false,
+    }
 }
 
 /// Whether the statement at `location` of `body` builds a closure, which moves the captures

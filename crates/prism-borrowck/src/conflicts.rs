@@ -31,7 +31,10 @@
 
 use crate::borrows::{BorrowSet, Item, LoanId, LoanKind};
 use crate::captures::CaptureModes;
-use crate::check::{builds_closure, capture_clone_help, clone_help, sort_labels};
+use crate::check::{
+    builds_closure, capture_clone_help, clone_help, moves_into_object_expression,
+    object_capture_clone_help, sort_labels,
+};
 use crate::dataflow::Results;
 use crate::dominators::Dominators;
 use crate::error::{AccessKind, BorrowError, BorrowErrorKind, Label};
@@ -702,6 +705,8 @@ impl Checker<'_, '_> {
                     let ty = place.ty(self.body, &self.file.types);
                     if builds_closure(self.body, location) {
                         helps.extend(capture_clone_help(self.file, name, &ty));
+                    } else if moves_into_object_expression(self.body, location) {
+                        helps.extend(object_capture_clone_help(self.file, name, &ty));
                     } else {
                         helps.extend(clone_help(self.file, name, &ty));
                     }

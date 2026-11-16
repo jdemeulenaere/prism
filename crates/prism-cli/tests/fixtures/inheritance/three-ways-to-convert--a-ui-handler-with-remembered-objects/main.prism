@@ -1,0 +1,44 @@
+// expect: ok
+// run: 0
+// events: script
+import /prism/core
+import /prism/compose/layout/column
+import /prism/compose/material3/button
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/compose/ui/run_app
+
+fun interface OnPress {
+    fun press(amount: Int)
+}
+
+class Counter {
+    var total: Int = 0
+}
+
+interface Labels {
+    @Composable fun Label(n: Int)
+}
+
+class Plain : Labels {
+    @Composable override fun Label(n: Int) { Text("n=$n") }
+}
+
+@Composable fun Plus(id: Int, handler: OnPress) {
+    Button(onClick = { handler.press(2) }) { Text("+$id") }
+}
+
+@Composable fun Screen(labels: Labels) {
+    val c = remember { mutableStateOf(0) }
+    val counter = remember { Counter() }
+    Column {
+        labels.Label(c.value)
+        Button(onClick = { c.value += 1 }) { Text("refresh") }
+        Text("total ${counter.total}")
+        Plus(1) { counter.total += it * 10 }
+        Plus(2, OnPress { amount -> counter.total -= amount })
+    }
+}
+
+fun main() { runApp { Screen(Plain()) } }

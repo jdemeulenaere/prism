@@ -1,0 +1,38 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+open class Base(val n: Int) {
+    open fun f(): Int = n
+}
+
+class Screen(val size: Int) {
+    fun scale(k: Int): Int = k * size
+
+    fun make(): Base = object : Base(scale(2) + size) {
+        override fun f(): Int = n
+    }
+
+    fun nested(): Base = object : Base(1) {
+        override fun f(): Int = object : Base(size + scale(1) + n) { }.f()
+    }
+
+    fun local(): Named {
+        val k = 5
+        return object : Shape(), Named {
+            override fun f(): Int = object : Base(k + size) { }.f()
+        }
+    }
+}
+
+open class Shape
+
+interface Named {
+    fun f(): Int
+}
+
+fun main() {
+    println(Screen(3).make().f())
+    println(Screen(3).nested().f())
+    println(Screen(3).local().f())
+}
