@@ -8,7 +8,6 @@ import /prism/core/primitives
 import array
 import array_list
 import collection
-import iterable
 import iterator
 
 internal class ArrayListIterator<E>(private val list: ArrayList<E>) : MutableIterator<E> {

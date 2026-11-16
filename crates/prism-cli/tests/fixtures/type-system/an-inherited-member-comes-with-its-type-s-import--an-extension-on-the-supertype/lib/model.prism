@@ -1,0 +1,8 @@
+package lib
+
+import /lib/base
+import /prism/core
+
+public class Model : Base(), Named {
+    public fun own(): Int = 3
+}

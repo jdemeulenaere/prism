@@ -488,42 +488,14 @@ impl TypeChecker {
         }
     }
 
-    /// The nearest supertype of the class or interface `id` that declares a member `member`
-    /// and is known for its contents alone, its module not imported: what makes an inherited
-    /// member unusable here (`E4014`).
-    pub(super) fn unimported_ancestor_with(
-        &self,
-        id: &NominalId,
-        member: &str,
-    ) -> Option<NominalId> {
-        if self.unimported_member_names.is_empty() {
-            return None;
-        }
-        let declares = |ancestor: &NominalId| {
-            ancestor != id
-                && self.is_unimported(ancestor)
-                && self
-                    .unimported_member_names
-                    .get(ancestor)
-                    .is_some_and(|names| names.contains(member))
-        };
-        self.types
-            .superclass_chain(id)
-            .into_iter()
-            .find(declares)
-            .or_else(|| {
-                self.types
-                    .implemented_interfaces(id)
-                    .into_iter()
-                    .find(declares)
-            })
-    }
-
-    /// Reports `E4014` and returns `true` if `ty` is a struct, enum or class whose defining
-    /// module is not a direct import, so its members cannot be used.
+    /// Reports `E4014` and returns `true` if `ty` is a struct, enum, class or interface whose
+    /// defining module is not a direct import, so its members cannot be used.
     pub(super) fn reject_unimported_members(&mut self, ty: &Type, span: Span) -> bool {
         match ty {
-            Type::Struct { id, .. } | Type::Enum { id, .. } | Type::Class { id, .. }
+            Type::Struct { id, .. }
+            | Type::Enum { id, .. }
+            | Type::Class { id, .. }
+            | Type::Interface { id, .. }
                 if self.is_unimported(id) =>
             {
                 self.errors.push(TypeError::MemberOfUnimportedType {
@@ -534,6 +506,58 @@ impl TypeChecker {
                 true
             }
             _ => false,
+        }
+    }
+
+    /// The receiver through which `member`, used on the node `receiver`, is reached when the
+    /// receiver's class or interface is one whose file this one does not import: the members a
+    /// type inherits come with the import of the type's own file (owner's decision 6 of
+    /// `kotlin-collections`), and otherwise with the import of the file that declares them, as
+    /// before. `Ok(None)` when nothing changes (an imported type, an upcast receiver, a member of
+    /// `Any`, a nearest declaration whose file is imported, or no such member); `Ok(Some(upcast))`
+    /// when the nearest declaration's file is not imported but a farther supertype's is, the
+    /// receiver upcast to that supertype; `Err(())` after reporting `E4014` naming the receiver's
+    /// type when no file declaring the member is imported.
+    pub(super) fn receiver_through_imports(
+        &mut self,
+        receiver: ExpressionId,
+        member: &str,
+        span: Span,
+    ) -> Result<Option<ExpressionId>, ()> {
+        if self.inherited_receivers.contains(&receiver) {
+            return Ok(None);
+        }
+        let ty = self.ty(receiver);
+        let reached = match peel_references(&ty) {
+            Type::Nullable(inner) => peel_indirection(inner).clone(),
+            other => peel_indirection(other).clone(),
+        };
+        let (Type::Class { id, .. } | Type::Interface { id, .. }) = &reached else {
+            return Ok(None);
+        };
+        if !self.is_unimported(id) || self.member(&Type::Any, member).is_some() {
+            return Ok(None);
+        }
+        let nearest = if self.class_member(id, member).is_some() {
+            Some(id.clone())
+        } else {
+            self.inherited_owner(id, member)
+        };
+        let Some(nearest) = nearest else {
+            return Ok(None);
+        };
+        if !self.is_unimported(&nearest) {
+            return Ok(None);
+        }
+        let imported = self.types.ancestors(id).into_iter().find(|ancestor| {
+            !self.is_unimported(ancestor) && self.class_member(ancestor, member).is_some()
+        });
+        match imported {
+            Some(owner) => Ok(Some(self.receiver_upcast_to(receiver, &owner))),
+            None => {
+                self.reject_unimported_members(&reached, span);
+                Err(())
+            }
         }
     }
 

@@ -53,6 +53,18 @@ fn abi_symbol_types(sym: &ExportedSymbol) -> Vec<&AbiType> {
     }
 }
 
+/// The package and the root of the module `module`, which a type reached through an import's
+/// signature records nowhere else: the package is the module's directory (the zero-marker
+/// invariant matches the two), and the bundled library is the reserved root `prism`.
+fn reached_origin(module: &str) -> (String, bool) {
+    let package = module
+        .rsplit_once('/')
+        .map(|(directory, _)| directory.replace('/', "."))
+        .unwrap_or_default();
+    let in_library = module == "prism" || module.starts_with("prism/");
+    (package, in_library)
+}
+
 impl TypeChecker {
     // Also ownership (markers, receiver modes) and structs (field visibility and defaults).
     /// Ingests exported symbols from an imported file's Phase 1 FileAbi.
@@ -93,10 +105,19 @@ impl TypeChecker {
             self.types
                 .insert_marker(id.clone(), marker.marker, marker.parameters);
             // A class's contents as this file sees them (D18 of `classes`). A class reached
-            // through a signature is known for its contents alone: its members and constructors
-            // come with the import of its file ([`Self::ingest_class`], `E4014`).
+            // through a signature is known for its contents: its members are what a subtype the
+            // file imports inherits, and a value of the class itself needs its file imported to
+            // use them ([`Self::ingest_class`], `E4014`; owner's decision 6 of
+            // `kotlin-collections`).
             if let prism_abi::AbiTypeMembers::Class(class) = &definition.members {
-                self.ingest_class(&id, prism_ast::Visibility::Private, "", false, class);
+                let (package, in_library) = reached_origin(&id.module);
+                self.ingest_class(
+                    &id,
+                    prism_ast::Visibility::Private,
+                    &package,
+                    in_library,
+                    class,
+                );
                 continue;
             }
             self.note_field_names(&type_definition);

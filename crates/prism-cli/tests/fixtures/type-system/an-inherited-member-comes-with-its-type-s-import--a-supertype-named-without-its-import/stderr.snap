@@ -1,0 +1,5 @@
+error[E4014]: 'Base' is defined in module 'lib/base', which this file does not import; add 'import /lib/base' to use the members of 'Base'
+  --> app/main.prism:12:12
+   12 |     val b: Base = m
+      |            ^
+   = help: add 'import /lib/base' to this file

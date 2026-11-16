@@ -1022,25 +1022,40 @@ impl TypeChecker {
         name: &str,
     ) -> Option<prism_typed_tree::ExpressionId> {
         let ty = self.ty(receiver);
-        let (id, nullable) = match super::ownership::peel_indirection(&ty) {
-            Type::Class { id, .. } | Type::Interface { id, .. } => (id.clone(), false),
+        let id = match super::ownership::peel_indirection(&ty) {
+            Type::Class { id, .. } | Type::Interface { id, .. } => id.clone(),
             Type::Nullable(inner) => match inner.as_ref() {
-                Type::Class { id, .. } | Type::Interface { id, .. } => (id.clone(), true),
+                Type::Class { id, .. } | Type::Interface { id, .. } => id.clone(),
                 _ => return None,
             },
             _ => return None,
         };
         let owner = self.inherited_owner(&id, name)?;
+        Some(self.receiver_upcast_to(receiver, &owner))
+    }
+
+    /// The object `receiver` (a class or interface value, its nullable, or behind references)
+    /// as a value of its supertype `owner`, with the arguments it gives `owner`: consumed, and
+    /// upcast.
+    pub(super) fn receiver_upcast_to(
+        &mut self,
+        receiver: prism_typed_tree::ExpressionId,
+        owner: &NominalId,
+    ) -> prism_typed_tree::ExpressionId {
+        let ty = self.ty(receiver);
+        let nullable = matches!(super::ownership::peel_indirection(&ty), Type::Nullable(_));
         let object = self.peel_indirection_nodes(receiver);
         let object = self.consume(object);
         // With the arguments the receiver gives the supertype (D6 of `generic-classes`).
-        let target = match (self.object_type(&owner), self.arguments_toward(&ty, &owner)) {
+        let target = match (self.object_type(owner), self.arguments_toward(&ty, owner)) {
             (Type::Class { id, .. }, Some(arguments)) => Type::Class { id, arguments },
             (Type::Interface { id, .. }, Some(arguments)) => Type::Interface { id, arguments },
             (target, _) => target,
         };
         let target = if nullable { target.nullable() } else { target };
-        Some(self.coerce_to(object, &target))
+        let upcast = self.coerce_to(object, &target);
+        self.inherited_receivers.insert(upcast);
+        upcast
     }
 
     /// The receiver `receiver` of type `reached` upcast to `owner`, the class or interface type
@@ -1071,7 +1086,9 @@ impl TypeChecker {
         };
         let object = self.peel_indirection_nodes(receiver);
         let object = self.consume(object);
-        Some((self.coerce_to(object, &target), target))
+        let upcast = self.coerce_to(object, &target);
+        self.inherited_receivers.insert(upcast);
+        Some((upcast, target))
     }
 
     /// `this`, as a value of the supertype `target`, for a `super` call or read.

@@ -1,2 +1,2 @@
 panic: IndexOutOfBoundsException: Index 3 out of bounds for length 1
-  at prism/collections/array_list.prism:47:43
+  at prism/collections/array_list.prism:46:43

@@ -1324,27 +1324,16 @@ impl TypeChecker {
         info.interfaces = hierarchy.interfaces;
         info.superclass_arguments = hierarchy.superclass_arguments;
         info.interface_arguments = hierarchy.interface_arguments;
-        if visibility == Visibility::Private {
-            self.unimported_member_names.insert(
-                id.clone(),
-                class
-                    .functions
-                    .iter()
-                    .map(|function| function.name.clone())
-                    .chain(
-                        class
-                            .properties
-                            .iter()
-                            .map(|property| property.name.clone()),
-                    )
-                    .collect(),
-            );
-        } else {
-            self.unimported_member_names.remove(id);
-        }
-        if visible {
+        // A class reached through an import's signature (`Visibility::Private` here) has its
+        // members too: a subtype the file imports inherits them, and a use on a value of the
+        // class itself is `E4014` at the receiver ([`Self::reject_unimported_receiver`]; owner's
+        // decision 6 of `kotlin-collections`). Its entry is in the importing file's key already
+        // (`reachable_definitions`), so no dependency is added.
+        if visible || visibility == Visibility::Private {
             self.hidden_member_signatures.remove(id);
-            self.exported_nominals.insert(id.clone());
+            if visible {
+                self.exported_nominals.insert(id.clone());
+            }
             let package = Some(package.to_string()).filter(|package| !package.is_empty());
             let function = |member: &prism_abi::AbiMember, name: String| {
                 let params: Vec<Type> = member

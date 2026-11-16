@@ -1,0 +1,11 @@
+// expect: E4014
+import /prism/collections/map_of
+import /prism/collections/maps
+import /prism/core
+import /prism/core/pair
+
+fun main() {
+    val ages = mutableMapOf("a" to 1)
+    println(ages.size)
+    println(ages.keys.size)
+}

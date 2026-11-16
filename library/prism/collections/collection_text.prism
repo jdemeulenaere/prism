@@ -5,7 +5,6 @@ package prism.collections
 import /prism/core
 import /prism/core/primitives
 import collection
-import iterable
 import iterator
 import mutable_list
 

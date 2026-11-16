@@ -94,6 +94,14 @@ impl TypeChecker {
                             // A property the class inherits is written through the supertype
                             // that declares it, with the arguments the receiver gives it (D6
                             // of `generic-classes`).
+                            // A property of a class whose file is not imported is `E4014`
+                            // (owner's decision 6 of `kotlin-collections`).
+                            let base_id =
+                                match self.receiver_through_imports(base_id, member, target.span) {
+                                    Ok(Some(upcast)) => upcast,
+                                    Ok(None) => base_id,
+                                    Err(()) => self.error_node(vec![base_id], target.span),
+                                };
                             let base_id = self
                                 .receiver_for_inherited(base_id, member)
                                 .unwrap_or(base_id);

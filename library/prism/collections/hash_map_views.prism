@@ -9,7 +9,6 @@ import array
 import collection
 import collection_text
 import hash_map
-import iterable
 import iterator
 import map_text
 import maps

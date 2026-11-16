@@ -1,10 +1,19 @@
-// expect: E4014
+// expect: ok
+// run: 0
+// entry: app/main.prism
 package app
 
 import /lib/mid
+import /prism/core
 
 public class Leaf : Mid() {
     override fun f(x: Int): Int = 2
 
     override fun g(): Int = 8
+}
+
+fun main() {
+    val leaf = Leaf()
+    val mid: Mid = leaf
+    println("${leaf.f(1)} ${leaf.g()} ${mid.f(1)} ${mid.g()}")
 }

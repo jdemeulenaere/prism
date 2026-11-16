@@ -10,8 +10,6 @@ import /prism/core/primitives
 import array
 import collection
 import hash_map_views
-import iterable
-import iterator
 import map_text
 import maps
 import set

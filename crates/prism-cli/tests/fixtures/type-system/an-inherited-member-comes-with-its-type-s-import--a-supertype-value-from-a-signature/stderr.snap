@@ -1,0 +1,5 @@
+error[E4014]: 'Named' is defined in module 'lib/base', which this file does not import; add 'import /lib/base' to use the members of 'Named'
+  --> app/main.prism:12:13
+   12 |     println(asNamed(m).named())
+      |             ^
+   = help: add 'import /lib/base' to this file

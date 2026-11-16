@@ -1,0 +1,13 @@
+// expect: E4014
+// run: 1
+// entry: app/main.prism
+package app
+
+import /lib/model
+import /prism/core
+
+fun main() {
+    val m = Model()
+    println(m.named())
+    println(asNamed(m).named())
+}

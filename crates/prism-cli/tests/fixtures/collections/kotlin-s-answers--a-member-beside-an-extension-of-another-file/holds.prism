@@ -1,4 +1,3 @@
-import /prism/collections/collection
 import /prism/collections/mutable_list
 import /prism/core
 

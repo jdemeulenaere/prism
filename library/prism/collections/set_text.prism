@@ -4,8 +4,6 @@ package prism.collections
 import /prism/core
 import /prism/core/primitives
 import collection
-import iterable
-import iterator
 import set
 
 // Kotlin's `AbstractSet.equals`: `other` is the set, or a set of the same size whose elements

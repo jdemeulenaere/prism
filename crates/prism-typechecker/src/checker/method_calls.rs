@@ -178,6 +178,17 @@ impl TypeChecker {
         if receiver_ty == Type::Error {
             return self.give_up_call(receiver, args, span);
         }
+        // A member of a class or interface whose file is not imported, its own or inherited:
+        // `E4014` (owner's decision 6 of `kotlin-collections`).
+        match self.receiver_through_imports(receiver, member, callee.span) {
+            Ok(Some(upcast)) => {
+                receiver = upcast;
+                receiver_ty = self.ty(receiver);
+                is_place = false;
+            }
+            Ok(None) => {}
+            Err(()) => return self.give_up_call(receiver, args, span),
+        }
         // `a to b`, or `a.to(b)`, is the call `to(a, b)` of a function in scope when the
         // receiver's type has no `to` (D16 of `kotlin-collections`): Kotlin's `to` is an
         // extension of a bare type parameter, which `/prism/core/pair` declares as a function
@@ -1489,7 +1500,8 @@ impl TypeChecker {
             }
         };
         let reached = reached.clone();
-        if self.reject_unimported_members(&reached, span)
+        if (!self.inherited_receivers.contains(&target)
+            && self.reject_unimported_members(&reached, span))
             || !self.check_visibility(&extension.symbol, span)
         {
             return Some(self.error_node(vec![target], span));

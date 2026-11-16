@@ -1,0 +1,5 @@
+error[E4006]: unknown field 'twice' on type 'Model'
+  --> app/main.prism:12:13
+   12 |     println(m.twice())
+      |             ^
+   = help: no field or extension function 'twice' is declared on 'Model' in this file or exported by its imports

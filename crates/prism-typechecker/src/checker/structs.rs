@@ -246,7 +246,7 @@ impl TypeChecker {
             });
             return Some((self.error_node(Vec::new(), span), None));
         }
-        let (member_ty, is_var) = self.member_type(&ty, member, false, span);
+        let (member_ty, is_var) = self.member_type(&ty, member, false, false, span);
         // A variant of a generic enum needs its type arguments: a call infers them for a
         // payload variant, and an expected type for a payload-free one (D8 of `generics`).
         if member_ty.mentions_parameter() {
@@ -935,16 +935,25 @@ impl TypeChecker {
         }
         // A property the type inherits is read through the supertype that declares it (D6 of
         // `interfaces-and-inheritance`).
+        // A member of a class or interface whose file is not imported: `E4014` at its receiver,
+        // inherited members included (owner's decision 6 of `kotlin-collections`).
+        match self.receiver_through_imports(target, member, span) {
+            Ok(Some(upcast)) => return self.build_member_access(upcast, member, is_safe_nav, span),
+            Ok(None) => {}
+            Err(()) => return (self.error_node(vec![target], span), None),
+        }
         if let Some(upcast) = self.receiver_for_inherited(target, member) {
             return self.build_member_access(upcast, member, is_safe_nav, span);
         }
+        let inherited = self.inherited_receivers.contains(&target);
         // A property with a getter is a call of it, never a place (D6 of
         // `core-library-in-prism`).
         if let Some(read) = self.extension_property_read(target, member, is_safe_nav, span) {
             return (read, Some(false));
         }
         let target_ty = self.ty(target);
-        let (member_ty, is_var) = self.member_type(&target_ty, member, is_safe_nav, span);
+        let (member_ty, is_var) =
+            self.member_type(&target_ty, member, is_safe_nav, inherited, span);
         if member_ty == Type::Error {
             return (self.error_node(vec![target], span), is_var);
         }
@@ -1063,6 +1072,7 @@ impl TypeChecker {
         target_ty: &Type,
         member: &str,
         is_safe_nav: bool,
+        inherited: bool,
         span: Span,
     ) -> (Type, Option<bool>) {
         if target_ty == &Type::Error {
@@ -1095,7 +1105,9 @@ impl TypeChecker {
         let wrap = |ty: Type| if is_nullable { ty.nullable() } else { ty };
 
         let peeled_ty = peel_indirection(base_ty).clone();
-        if self.reject_unimported_members(&peeled_ty, span) {
+        // A receiver upcast to the supertype declaring an inherited member was checked as the
+        // subtype it was written as.
+        if !inherited && self.reject_unimported_members(&peeled_ty, span) {
             return (Type::Error, None);
         }
         match &peeled_ty {
@@ -1121,23 +1133,13 @@ impl TypeChecker {
                                 let error = self.hidden_member_error(id, member, visibility, span);
                                 self.errors.push(error);
                             }
-                            None => match self.unimported_ancestor_with(id, member) {
-                                // Inherited from a supertype whose module is not imported.
-                                Some(ancestor) => {
-                                    self.errors.push(TypeError::MemberOfUnimportedType {
-                                        type_name: ancestor.name.clone(),
-                                        module: ancestor.module.clone(),
-                                        span,
-                                    })
-                                }
-                                None => self.errors.push(TypeError::UnknownField {
-                                    target_type: peeled_ty.clone(),
-                                    field_name: member.to_string(),
-                                    span,
-                                    help: None,
-                                    import_suggestions: Vec::new(),
-                                }),
-                            },
+                            None => self.errors.push(TypeError::UnknownField {
+                                target_type: peeled_ty.clone(),
+                                field_name: member.to_string(),
+                                span,
+                                help: None,
+                                import_suggestions: Vec::new(),
+                            }),
                         }
                         (Type::Error, None)
                     }
@@ -1225,17 +1227,6 @@ impl TypeChecker {
                     other => other.clone(),
                 };
                 (wrap(property_ty), Some(false))
-            }
-            Type::Interface { id, .. } if self.unimported_ancestor_with(id, member).is_some() => {
-                let ancestor = self
-                    .unimported_ancestor_with(id, member)
-                    .expect("tested by the guard");
-                self.errors.push(TypeError::MemberOfUnimportedType {
-                    type_name: ancestor.name,
-                    module: ancestor.module,
-                    span,
-                });
-                (Type::Error, None)
             }
             other => {
                 let help = matches!(other, Type::Parameter(_)).then(|| {

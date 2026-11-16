@@ -8,7 +8,6 @@ import /prism/core
 
 fun main() {
     val m = Model()
-    println(m.own())
     println(m.base())
-    println(m.named())
+    val b: Base = m
 }

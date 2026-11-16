@@ -8,7 +8,6 @@ import collection
 import collection_text
 import hash_map
 import hash_map_views
-import iterable
 import iterator
 import set
 import set_text

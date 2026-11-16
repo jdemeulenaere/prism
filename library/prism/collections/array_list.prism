@@ -10,7 +10,6 @@ import array
 import array_list_iterator
 import collection
 import collection_text
-import iterable
 import iterator
 import mutable_list
 

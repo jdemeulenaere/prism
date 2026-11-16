@@ -5,10 +5,7 @@ package prism.collections
 import /prism/core
 import /prism/core/pair
 import /prism/core/primitives
-import collection
 import hash_map
-import iterable
-import iterator
 import linked_hash_map
 import list
 import maps

@@ -4,10 +4,7 @@ package prism.collections
 
 import /prism/core
 import /prism/core/primitives
-import collection
 import hash_set
-import iterable
-import iterator
 import list
 import set
 

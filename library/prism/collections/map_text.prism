@@ -4,10 +4,7 @@ package prism.collections
 import /prism/core
 import /prism/core/bits
 import /prism/core/primitives
-import collection
 import collection_text
-import iterable
-import iterator
 import maps
 
 // Kotlin's `AbstractMap.equals` past identity and type: the same size, and each entry of

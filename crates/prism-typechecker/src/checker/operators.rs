@@ -88,6 +88,26 @@ impl TypeChecker {
         &mut self,
         mut use_: OperatorUse,
     ) -> Result<ExpressionId, OperatorMiss> {
+        // A member of a class or interface whose file is not imported (owner's decision 6 of
+        // `kotlin-collections`). A `for` loop's protocol is the loop's, not a use the file
+        // writes: `iterator()`, `hasNext()` and `next()` are found on whatever type the loop
+        // is given, every one of which the file's imports reach.
+        let through_imports = if matches!(use_.operator, SpelledOperator::For) {
+            Ok(None)
+        } else {
+            self.receiver_through_imports(use_.receiver, use_.name, use_.span)
+        };
+        if let Ok(Some(upcast)) = through_imports {
+            use_.receiver = upcast;
+            use_.is_place = false;
+        }
+        if through_imports.is_err() {
+            let mut children = vec![use_.receiver];
+            for arg in use_.args {
+                children.push(self.abandoned_argument(&arg.value));
+            }
+            return Ok(self.error_node(children, use_.span));
+        }
         // An operator member the receiver's class inherits is called on the receiver upcast
         // to the supertype that declares it, as a method call is (D13 of `generic-classes`).
         if let Some(upcast) = self.receiver_for_inherited(use_.receiver, use_.name) {
