@@ -1,0 +1,11 @@
+// expect: E4001
+// run: 1
+// The interfaces are built-in names; their constructors, classes and operators are imported
+// (D-021): `mutableMapOf` names its file.
+
+fun count(map: MutableMap<String, Int>): Int = map.size
+
+fun main() {
+    val ages = mutableMapOf<String, Int>()
+    count(ages)
+}

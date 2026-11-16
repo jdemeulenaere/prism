@@ -1,11 +1,6 @@
 // 1 million `put`s of new `Int` keys, 1,000 into each new map (collection_timing.rs).
 import /prism/collections/array_list
-import /prism/collections/collection
-import /prism/collections/iterable
-import /prism/collections/iterator
 import /prism/collections/map_of
-import /prism/collections/maps
-import /prism/collections/mutable_list
 import /prism/collections/mutable_list_of
 import /prism/core
 

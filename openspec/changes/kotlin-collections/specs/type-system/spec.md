@@ -48,8 +48,8 @@ A member a class or interface inherits MUST be usable wherever the type's own me
 - **THEN** the file runs and prints `3`, `1` and `2`, as it does when it imports `/lib/base` too; with `val b: Base = Model()` it emits `E4014` at `Base` naming `lib/base`; with `asNamed(m).named()`, where `lib/model` exports `public fun asNamed(m: Model): Named = m`, it emits `E4014` naming `Named` at the call; with `m.twice()`, where `lib/base` declares `public fun Base.twice(): Int = base() * 2`, it emits `E4006`: an extension comes with its own file's import
 
 #### Scenario: A map's members with the map's import
-- **WHEN** a file imports `/prism/collections/map_of`, `/prism/collections/maps`, `/prism/core` and `/prism/core/pair` only, and runs `val ages = mutableMapOf("a" to 1); println(ages.size); println(ages["a"] ?: 0); for (k in ages.keys) println(k)`, then `println(ages.keys.size)`
-- **THEN** the loop runs (a `for` loop's protocol needs no import) and the last line emits `E4014` naming `MutableSet` and `prism/collections/set`, whose own file gives `size` to a value of that type
+- **WHEN** a file imports `/prism/collections/map_of`, `/prism/core` and `/prism/core/pair` only, and runs `val ages = mutableMapOf("a" to 1); println(ages.size); println(ages["a"] ?: 0); for (k in ages.keys) println(k)`, then `println(ages.keys.size)`
+- **THEN** every line runs and prints `1`, `1`, `a` and `1`: the collection interfaces are member files, whose members every file has without an import (D-021), and the loop's protocol needs none either
 
 ### Requirement: A Nullable Template Part Prints Null
 A template part of a nullable type `T?` (`null` included) whose `T` has a text form MUST be accepted and give `null` when it is null and the text form of its value otherwise, as Kotlin's templates do: `part?.toString() ?: "null"`, an object read as its word, whose `toString()` gives `null` for the null word. A `T?` whose `T` has no text form MUST be `E4026` as `T` is.

@@ -527,6 +527,14 @@ pub struct ScopeStack {
     /// other name takes the path it took before overloading, after one test of this set, which
     /// hashes nothing while it is empty.
     overloaded: HashSet<String>,
+    /// The built-in names: the twelve collection interfaces that the library's declaration
+    /// member files give every workspace file without an import (D-021, the user's decision of
+    /// 2026-11-17; D2 of `kotlin-collections`). Below the imports: a name the file declares or
+    /// imports hides the built-in one, as Kotlin's default imports are hidden.
+    built_ins: HashMap<String, Symbol>,
+    /// Whether [`Self::define_import`] is defining built-in names (while
+    /// [`crate::checker::TypeChecker::ingest_built_in_abi`] runs).
+    defining_built_ins: bool,
 }
 
 /// One function or struct constructor a call of a bare name may mean (D2 of `overloads`).
@@ -578,6 +586,8 @@ impl ScopeStack {
             more_functions: HashMap::new(),
             imported_callables: HashMap::new(),
             overloaded: HashSet::new(),
+            built_ins: HashMap::new(),
+            defining_built_ins: false,
         }
     }
 
@@ -585,6 +595,10 @@ impl ScopeStack {
     /// contributes at most one candidate per name, except a struct and its companion value
     /// (D4 of `ui-toolkit`), which it contributes both.
     pub fn define_import(&mut self, module: &str, symbol: Symbol) {
+        if self.defining_built_ins {
+            self.built_ins.entry(symbol.name.clone()).or_insert(symbol);
+            return;
+        }
         let visible = symbol.name.clone();
         let candidates = self.imports.entry(visible.clone()).or_default();
         let is_function = |symbol: &Symbol| matches!(symbol.kind, SymbolKind::Function { .. });
@@ -622,6 +636,11 @@ impl ScopeStack {
                 self.overloaded.insert(visible);
             }
         }
+    }
+
+    /// Makes [`Self::define_import`] define built-in names instead of imported ones, or stop.
+    pub fn set_defining_built_ins(&mut self, defining: bool) {
+        self.defining_built_ins = defining;
     }
 
     /// Whether `name` binds an overload set: a call of it chooses among [`Self::callables`].
@@ -829,7 +848,11 @@ impl ScopeStack {
             value_meanings(&mut candidates);
         }
         match candidates.as_slice() {
-            [] => ImportLookup::None,
+            // No import gives the name: a built-in name, if one is kept (D-021).
+            [] => match self.built_ins.get(name) {
+                Some(symbol) if keep(symbol) => ImportLookup::One(symbol),
+                _ => ImportLookup::None,
+            },
             [(_, sym)] => ImportLookup::One(sym),
             many => ImportLookup::Ambiguous(many.iter().map(|(m, _)| m.clone()).collect()),
         }

@@ -1,6 +1,5 @@
 // expect: ok
 // run: 0
-import /prism/collections/iterator
 import /prism/core
 
 class Countdown(val from: Int) {

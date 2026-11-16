@@ -926,7 +926,7 @@ fn index_calls(n: usize) -> String {
 /// interface whose `iterator()` returns the library's `Iterator`, and over a class.
 fn iterable_loops(n: usize) -> String {
     let mut source = String::from(
-        "import /prism/collections/iterator\n\
+        "\
          import /prism/core\n\
          public interface Source {\n    public operator fun iterator(): Iterator<Int>\n}\n\
          public class Down(public var n: Int) : Iterator<Int> {\n    \
@@ -953,12 +953,9 @@ fn iterable_loops(n: usize) -> String {
 /// each, and the classes of the collections compiled once.
 fn collection_literals(n: usize) -> String {
     let mut source = String::from(
-        "import /prism/collections/collection\n\
+        "\
          import /prism/collections/map_of\n\
-         import /prism/collections/maps\n\
-         import /prism/collections/mutable_list\n\
          import /prism/collections/mutable_list_of\n\
-         import /prism/collections/set\n\
          import /prism/collections/set_of\n\
          import /prism/core\n\
          import /prism/core/pair\n",
@@ -981,8 +978,7 @@ fn collection_literals(n: usize) -> String {
 /// `Iterator<E>` (D19 of `kotlin-collections`): tables, thunks and the protocol's calls.
 fn collection_classes(n: usize) -> String {
     let mut source = String::from(
-        "import /prism/collections/iterable\n\
-         import /prism/collections/iterator\n\
+        "\
          import /prism/core\n",
     );
     for i in 0..n {

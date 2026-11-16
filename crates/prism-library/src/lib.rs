@@ -166,10 +166,6 @@ pub const MODULES: &[(&str, &str)] = &[
         include_str!("../../../library/prism/collections/maps.prism"),
     ),
     (
-        "prism/collections/mutable_list",
-        include_str!("../../../library/prism/collections/mutable_list.prism"),
-    ),
-    (
         "prism/collections/mutable_list_of",
         include_str!("../../../library/prism/collections/mutable_list_of.prism"),
     ),
@@ -460,11 +456,34 @@ pub const MAXIMUM_LINES: usize = 200;
 /// every member of the built-in types, intrinsic or written in Prism, and which every
 /// workspace file sees without an import, and only those members (D2 of `explicit-library`, D3
 /// of `core-library-in-prism`).
+///
+/// The six files of Kotlin's collection interfaces are member files too, by the user's decision
+/// D-021 (2026-11-17): [`NAME_MODULES`]. The list is pinned by `library_tests.rs`; nothing joins
+/// it without the user's decision.
 pub const MEMBER_MODULES: &[&str] = &[
     "prism/core/primitives",
     "prism/core/conversions",
     "prism/core/bits",
     "prism/collections/list",
+    "prism/collections/iterator",
+    "prism/collections/iterable",
+    "prism/collections/collection",
+    "prism/collections/set",
+    "prism/collections/maps",
+];
+
+/// The member modules whose exported names, the twelve collection interfaces (`Iterator`,
+/// `MutableIterator`, `Iterable`, `MutableIterable`, `Collection`, `MutableCollection`, `List`,
+/// `MutableList`, `Set`, `MutableSet`, `Map`, `MutableMap`), are in scope in every workspace
+/// file without an import, below the file's own names and its imports' (D-021, the user's
+/// decision of 2026-11-17). Nothing else of the library is.
+pub const NAME_MODULES: &[&str] = &[
+    "prism/collections/iterator",
+    "prism/collections/iterable",
+    "prism/collections/collection",
+    "prism/collections/list",
+    "prism/collections/set",
+    "prism/collections/maps",
 ];
 
 /// The root package that names the library, which no workspace file may declare (D2).

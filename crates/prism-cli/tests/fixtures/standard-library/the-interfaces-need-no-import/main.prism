@@ -1,0 +1,7 @@
+// expect: ok
+// Until the flag day (task 5.4) `List` is the built-in list; the other interfaces are the
+// member files' (D-021).
+
+fun f(a: List<Int>, b: MutableMap<String, Set<Int>>, c: Iterable<String>): Int = a.size + b.size
+
+fun main() {}

@@ -1,11 +1,6 @@
 // A `for` over a 1,000-element `ArrayList` reached as `Iterable<Int>`, 10,000 times (collection_timing.rs).
 import /prism/collections/array_list
-import /prism/collections/collection
-import /prism/collections/iterable
-import /prism/collections/iterator
 import /prism/collections/map_of
-import /prism/collections/maps
-import /prism/collections/mutable_list
 import /prism/collections/mutable_list_of
 import /prism/core
 fun thousand(): ArrayList<Int> {

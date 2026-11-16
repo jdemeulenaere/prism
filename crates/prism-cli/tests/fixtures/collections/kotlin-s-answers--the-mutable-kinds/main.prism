@@ -2,8 +2,6 @@
 // injection: leaves a cycle
 // run: 0
 import /prism/collections/map_of
-import /prism/collections/maps
-import /prism/collections/mutable_list
 import /prism/collections/mutable_list_of
 import /prism/collections/set_of
 import /prism/core

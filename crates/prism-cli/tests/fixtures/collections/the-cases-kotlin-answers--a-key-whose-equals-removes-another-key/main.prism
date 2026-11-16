@@ -1,7 +1,6 @@
 // expect: ok
 // run: 101
 import /prism/collections/map_of
-import /prism/collections/maps
 import /prism/core
 
 // Kotlin on the JVM finds the entry (`2`): the map changed under its key's `equals`, which

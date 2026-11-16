@@ -5,7 +5,6 @@ import /prism/core
 import /prism/core/primitives
 import array_list
 import list
-import mutable_list
 
 // A new list of the elements.
 public fun <T> mutableListOf(vararg elements: T): MutableList<T> = arrayListOf(*elements)

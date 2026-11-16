@@ -285,8 +285,30 @@ pub fn extract_abis_with(
             _ => None,
         }
     };
-    let bind_import =
-        |node: &SourceNode, name: &str| bind_from(&node.direct_imports, name).and_then(Result::ok);
+    // Below the direct imports, a workspace file's built-in names: the collection interfaces
+    // of the declaration member files (D-021), which `member_imports` holds for every workspace
+    // file and no library file.
+    let name_modules: Vec<PathBuf> = graph
+        .nodes
+        .values()
+        .find(|node| !node.is_library())
+        .map(|node| {
+            node.member_imports
+                .iter()
+                .filter(|module| {
+                    graph.get_node(module).is_some_and(|member| {
+                        prism_library::NAME_MODULES.contains(&module_path(member).as_str())
+                    })
+                })
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    let bind_import = |node: &SourceNode, name: &str| match bind_from(&node.direct_imports, name) {
+        Some(binding) => binding.ok(),
+        None if !node.is_library() => bind_from(&name_modules, name).and_then(Result::ok),
+        None => None,
+    };
 
     // Phase 1a, continued: the definition of every struct and enum of every file, private ones
     // included, bound as Phase 1b binds signature types (D3 of `codegen-aggregates`).
@@ -382,7 +404,7 @@ pub fn typecheck_file(
     // file imports what it uses (D2 and D7 of `explicit-library`).
     if !node.is_library() {
         if let Some(members) = &abis.members {
-            checker = checker.with_members(Arc::clone(members));
+            checker = checker.with_members_for(Arc::clone(members), Some(&node.source));
         }
     }
 

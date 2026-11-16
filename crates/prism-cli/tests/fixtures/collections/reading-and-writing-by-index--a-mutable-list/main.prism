@@ -1,10 +1,7 @@
 // expect: ok
 // run: 0
 import /prism/collections/map_of
-import /prism/collections/maps
-import /prism/collections/mutable_list
 import /prism/collections/mutable_list_of
-import /prism/collections/set
 import /prism/core
 
 // `getValue` is an operator of group 6, and a nullable is printed through `?:` or `!!` until

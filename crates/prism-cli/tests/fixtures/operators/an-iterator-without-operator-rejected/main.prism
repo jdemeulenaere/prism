@@ -1,5 +1,4 @@
 // expect: E4002
-import /prism/collections/iterator
 
 class One(var left: Boolean) : Iterator<Int> {
     override fun hasNext(): Boolean = left

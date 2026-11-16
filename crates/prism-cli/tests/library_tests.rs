@@ -4,7 +4,7 @@
 //! small, the member files declare members of built-in types only, and the embedded file list
 //! is exactly the library directory.
 
-use prism_library::{Library, MAXIMUM_LINES, MEMBER_MODULES, MODULES};
+use prism_library::{Library, MAXIMUM_LINES, MEMBER_MODULES, MODULES, NAME_MODULES};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -76,7 +76,6 @@ fn the_files_of_each_directory() {
             "iterator",
             "iterable",
             "collection",
-            "mutable_list",
             "set",
             "maps",
             "array_list",
@@ -313,7 +312,12 @@ fn every_declaration_says_what_it_does() {
 /// `explicit-file-imports`): every extension they export, plain or intrinsic, function or
 /// property, has a built-in receiver, since the member scope gives every workspace file each of
 /// them, and they export no other function: `print` and `println` are `/prism/core`'s, which a
-/// file imports.
+/// file imports. The six declaration files of the collection interfaces (D-021) export those
+/// interfaces and nothing else but members of built-in types.
+///
+/// The lists are pinned: a member file is an input of every workspace file that its import
+/// lines do not name, the one exception to the zero-marker invariant, and the user decided
+/// exactly how far it goes (D-021, 2026-11-17). Extending it is a question for the user.
 #[test]
 fn the_member_modules_declare_members_of_built_in_types() {
     let library = Library::bundled();
@@ -323,9 +327,45 @@ fn the_member_modules_declare_members_of_built_in_types() {
             "prism/core/primitives",
             "prism/core/conversions",
             "prism/core/bits",
-            "prism/collections/list"
-        ]
+            "prism/collections/list",
+            "prism/collections/iterator",
+            "prism/collections/iterable",
+            "prism/collections/collection",
+            "prism/collections/set",
+            "prism/collections/maps",
+        ],
+        "the member files are the user's decision (D-021 in docs/decision-log.md, 2026-11-17: \
+         the twelve collection interfaces of six declaration files, beside the members of the \
+         built-in types, and nothing else); a file added here would be read by every program \
+         without an import line naming it, which only the user may decide"
     );
+    assert_eq!(
+        NAME_MODULES,
+        [
+            "prism/collections/iterator",
+            "prism/collections/iterable",
+            "prism/collections/collection",
+            "prism/collections/list",
+            "prism/collections/set",
+            "prism/collections/maps",
+        ],
+        "the files whose names are in scope without an import are the user's decision \
+         (D-021 in docs/decision-log.md, 2026-11-17): six declaration files, nothing else"
+    );
+    assert!(NAME_MODULES
+        .iter()
+        .all(|module| MEMBER_MODULES.contains(module)));
+    assert_eq!(
+        prism_typechecker::intrinsics::MEMBER_MODULES,
+        MEMBER_MODULES,
+        "the checker's member files are the library's (D-021)"
+    );
+    assert_eq!(
+        prism_typechecker::intrinsics::NAME_MODULES,
+        NAME_MODULES,
+        "the checker's built-in names come from the library's declaration files (D-021)"
+    );
+    let mut interfaces: Vec<String> = Vec::new();
     for module in MEMBER_MODULES {
         let source = &library.module(module).expect("a member module").source;
         let file = prism_parser::parse_source(source).expect("the module parses");
@@ -348,6 +388,12 @@ fn the_member_modules_declare_members_of_built_in_types() {
                 prism_abi::ExportedSymbol::ExtensionProperty { receiver, .. } => {
                     prism_abi::receiver_constructor(receiver)
                 }
+                prism_abi::ExportedSymbol::Class { name, class, .. }
+                    if NAME_MODULES.contains(module) && class.kind.is_interface() =>
+                {
+                    interfaces.push(name.clone());
+                    continue;
+                }
                 prism_abi::ExportedSymbol::Function { name, .. } => panic!(
                     "{} exports the function '{}', which is not a member",
                     module, name
@@ -368,8 +414,32 @@ fn the_member_modules_declare_members_of_built_in_types() {
             );
             members += 1;
         }
-        assert!(members > 0, "{} declares no member", module);
+        assert!(
+            members > 0 || NAME_MODULES.contains(module),
+            "{} declares no member",
+            module
+        );
     }
+    interfaces.sort();
+    assert_eq!(
+        interfaces,
+        [
+            "Collection",
+            "Iterable",
+            "Iterator",
+            "Map",
+            "Map.Entry",
+            "MutableCollection",
+            "MutableIterable",
+            "MutableIterator",
+            "MutableList",
+            "MutableMap",
+            "MutableMap.MutableEntry",
+            "MutableSet",
+            "Set",
+        ],
+        "the declaration member files give the collection interfaces of D-021 and nothing else"
+    );
 }
 
 /// standard-library: "Declarations of the core module", "Conversions in the ABI of the core

@@ -1,0 +1,22 @@
+// expect: ok
+// No import line: the collection interfaces and their members are in scope (D-021).
+
+fun count(map: MutableMap<String, Int>): Int = map.size
+
+fun keys(map: Map<String, Int>): Set<String> = map.keys
+
+fun walk(items: Iterable<String>, sink: MutableCollection<String>): Int {
+    for (item in items) {
+        sink.add(item)
+    }
+    return sink.size
+}
+
+fun first(list: MutableList<Int>, iterator: Iterator<Int>): Int {
+    if (iterator.hasNext()) {
+        return iterator.next()
+    }
+    return list[0]
+}
+
+fun main() {}

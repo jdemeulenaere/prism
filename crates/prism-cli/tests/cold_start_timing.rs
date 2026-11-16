@@ -110,7 +110,7 @@ fn programs() -> Vec<Program> {
             files: todo_files(&todo_main(
                 "import /prism/core/pair\nimport /prism/collections/mutable_list_of\n\
                  import /prism/collections/map_of\nimport /prism/collections/set_of\n\
-                 import /prism/collections/maps\nimport /prism/collections/set\nimport /prism/collections/collection\n",
+                 ",
                 "    val list = mutableListOf(1, 2, 3)\n\
                  \x20   val map = mutableMapOf(Pair(\"a\", 1))\n    map.put(\"b\", 2)\n\
                  \x20   val set = mutableSetOf(\"x\")\n    set.add(\"y\")\n",

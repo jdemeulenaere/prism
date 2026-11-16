@@ -11,6 +11,20 @@ use std::fmt;
 /// Module path of the compiler's built-in nominal types (such as `Range`).
 pub const BUILTIN_MODULE: &str = "<builtin>";
 
+/// The library's member files whose exported names, Kotlin's twelve collection interfaces, are
+/// in scope in every workspace file without an import (D-021, the user's decision of
+/// 2026-11-17). `prism_library::NAME_MODULES` lists the same files, which `library_tests.rs`
+/// checks. A typed tree's dump leaves their types out of its imported types, as it leaves out
+/// the compiler's own.
+pub const BUILT_IN_NAME_MODULES: &[&str] = &[
+    "prism/collections/iterator",
+    "prism/collections/iterable",
+    "prism/collections/collection",
+    "prism/collections/list",
+    "prism/collections/set",
+    "prism/collections/maps",
+];
+
 /// Canonical identity of a struct or enum: its defining module (the root-relative file path
 /// without extension, such as `a/lib`) and its name. Two nominal types are equal exactly when
 /// their identities are equal.

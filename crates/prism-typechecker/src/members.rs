@@ -3,7 +3,9 @@
 //! Prism, which are members of those types in every workspace file without an import
 //! (`42.toString()`, `s.length`, `xs.size`, `xs.add(1)`, `xs.isEmpty()`), converted once per
 //! program into one shared scope. Nothing else of the library is in scope without an import:
-//! `println`, `listOf` and the helpers are imported like any module's names.
+//! `println`, `listOf` and the helpers are imported like any module's names, and the twelve
+//! collection interfaces of the six declaration member files are the one exception: their
+//! names are built-in names of every workspace file (D-021).
 //!
 //! Building the scope is the conversion `ingest_file_abi` does, linear in the member modules'
 //! ABIs and done once. A file then pays a pointer copy to install it, plus one hash lookup on
@@ -24,18 +26,58 @@ pub struct MemberScope {
     members: HashMap<(ReceiverKey, String), Extension>,
     /// The members' names, whatever their receiver.
     names: std::collections::HashSet<String>,
+    /// The ABIs of the member files whose names are built-in names
+    /// ([`crate::intrinsics::NAME_MODULES`]: D-021), which every checker the scope is
+    /// installed in ingests below its imports.
+    name_abis: Vec<FileAbi>,
 }
 
 impl MemberScope {
     /// The members declared by the member modules whose ABIs are `abis`.
     pub fn from_abis(abis: &[&FileAbi]) -> Self {
         let mut checker = TypeChecker::new(None, "<members>");
-        for abi in abis {
+        // Only a file that declares extensions gives members; the declaration files of the
+        // interfaces but `list` declare none, and are not ingested here.
+        let declares_extensions = |abi: &FileAbi| {
+            abi.symbols.iter().any(|symbol| {
+                matches!(
+                    symbol,
+                    prism_abi::ExportedSymbol::Function {
+                        receiver: Some(_),
+                        ..
+                    } | prism_abi::ExportedSymbol::ExtensionProperty { .. }
+                )
+            })
+        };
+        for abi in abis.iter().filter(|abi| declares_extensions(abi)) {
             checker.ingest_file_abi(abi);
         }
         let members = checker.into_members();
         let names = members.keys().map(|(_, name)| name.clone()).collect();
-        Self { members, names }
+        // The declaration files' ABIs, each type definition kept in the first that holds it, so
+        // that a checker ingests each interface once however many of the files reach it.
+        let mut seen = std::collections::HashSet::new();
+        let name_abis = abis
+            .iter()
+            .filter(|abi| crate::intrinsics::NAME_MODULES.contains(&abi.module.as_str()))
+            .map(|abi| {
+                let mut abi = (*abi).clone();
+                abi.type_definitions.retain(|definition| {
+                    seen.insert((definition.module.clone(), definition.name.clone()))
+                });
+                abi
+            })
+            .collect();
+        Self {
+            members,
+            names,
+            name_abis,
+        }
+    }
+
+    /// The ABIs of the member files that give built-in names (D-021).
+    pub(crate) fn name_abis(&self) -> &[FileAbi] {
+        &self.name_abis
     }
 
     /// Whether the scope has a member named `name`, on any receiver: one hash lookup.

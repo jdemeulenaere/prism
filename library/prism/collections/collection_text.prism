@@ -6,7 +6,7 @@ import /prism/core
 import /prism/core/primitives
 import collection
 import iterator
-import mutable_list
+import list
 
 // `[a, b]`: the texts of the elements `elements` gives, `(this Collection)` for the collection
 // `collection` itself.

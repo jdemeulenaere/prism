@@ -48,11 +48,36 @@ const CURRENT_COMPOSER: &str = "prism/compose/runtime/current_composer";
 /// The file of the runtime's arrays, internal to the library (D3 of `kotlin-collections`).
 const ARRAY: &str = "prism/collections/array";
 
+/// The member files of Kotlin's collection interfaces (D2 of `kotlin-collections`).
+const ITERATOR: &str = "prism/collections/iterator";
+const ITERABLE: &str = "prism/collections/iterable";
+const COLLECTION: &str = "prism/collections/collection";
+const SET: &str = "prism/collections/set";
+const MAPS: &str = "prism/collections/maps";
+
 /// The member modules (D3 of `core-library-in-prism`, D5 of `explicit-file-imports`): every
 /// extension one declares on a built-in type, intrinsic or written in Prism, is a member of
 /// that type. `prism_library::MEMBER_MODULES` lists the same files, which `library_tests.rs`
 /// checks.
-pub const MEMBER_MODULES: &[&str] = &[PRIMITIVES, CONVERSIONS, BITS, LIST];
+pub const MEMBER_MODULES: &[&str] = &[
+    PRIMITIVES,
+    CONVERSIONS,
+    BITS,
+    LIST,
+    ITERATOR,
+    ITERABLE,
+    COLLECTION,
+    SET,
+    MAPS,
+];
+
+/// The member modules whose exported names are in scope in every workspace file without an
+/// import, below the file's own names and its imports' (D-021, the user's decision of
+/// 2026-11-17): the six declaration files of Kotlin's twelve collection interfaces
+/// (`Iterator`, `MutableIterator`, `Iterable`, `MutableIterable`, `Collection`,
+/// `MutableCollection`, `List`, `MutableList`, `Set`, `MutableSet`, `Map`, `MutableMap`).
+/// Nothing else of the library is in scope without an import.
+pub const NAME_MODULES: &[&str] = prism_typed_tree::types::BUILT_IN_NAME_MODULES;
 
 const fn entry(
     module: &'static str,

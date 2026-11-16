@@ -1,6 +1,5 @@
 // expect: ok
 // run: 0
-import /prism/collections/set
 import /prism/collections/set_of
 import /prism/core
 

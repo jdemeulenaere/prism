@@ -1,7 +1,6 @@
 // expect: ok
 // run: 101
 import /prism/collections/map_of
-import /prism/collections/maps
 import /prism/core
 
 class Twice(val n: Int) {

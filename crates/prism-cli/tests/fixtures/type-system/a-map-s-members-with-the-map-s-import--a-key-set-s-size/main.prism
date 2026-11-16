@@ -1,6 +1,7 @@
-// expect: E4014
+// expect: ok
+// run: 0
+// `MutableSet`'s `size` needs no import: the collection interfaces are member files (D-021).
 import /prism/collections/map_of
-import /prism/collections/maps
 import /prism/core
 import /prism/core/pair
 

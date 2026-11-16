@@ -1,0 +1,4 @@
+package lib
+
+// A map of a region, which shares its name with Kotlin's `Map`.
+public class Map(public val region: String)

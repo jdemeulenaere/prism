@@ -1,7 +1,6 @@
 // expect: ok
 // run: 101
 import /prism/collections/map_of
-import /prism/collections/maps
 import /prism/core
 
 // Kotlin on the JVM replaces the value of an entry its map no longer holds; Prism raises

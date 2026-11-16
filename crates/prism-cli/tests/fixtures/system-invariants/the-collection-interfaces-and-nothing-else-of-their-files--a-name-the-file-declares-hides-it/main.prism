@@ -1,0 +1,16 @@
+// expect: ok
+// run: 0
+// A name the file declares hides the built-in name, as Kotlin's own declarations hide its
+// default imports (D-021): `Set` here is this file's class, not the collection interface.
+import /prism/core
+
+class Set(val label: String) {
+    fun describe(): String = "set $label"
+}
+
+fun main() {
+    val set: Set = Set("of rules")
+    println(set.describe())
+    val names: MutableCollection<String>? = null
+    println(names == null)
+}

@@ -1346,12 +1346,17 @@ fn explaining_a_warm_check() {
     // read or written for them.
     let output = workspace.run(&["check", "--explain-cache", "app/main.prism"]);
     let all = all_explanation_lines(&output);
-    // The member files, and `/prism/core` for the program's `println`: the library files
-    // the program reaches and no other.
+    // The member files (D-021), and `/prism/core` for the program's `println`: the library
+    // files the program reaches and no other.
     assert_eq!(
-        all[..6],
+        all[..11],
         lines(&[
+            "precompiled prism/collections/iterator.prism",
+            "precompiled prism/collections/iterable.prism",
+            "precompiled prism/collections/collection.prism",
             "precompiled prism/collections/list.prism",
+            "precompiled prism/collections/set.prism",
+            "precompiled prism/collections/maps.prism",
             "precompiled prism/core/bits.prism",
             "precompiled prism/core/conversions.prism",
             "precompiled prism/core/primitives.prism",
@@ -1387,7 +1392,12 @@ fn unreached_modules_are_not_parsed() {
     assert_eq!(
         all_explanation_lines(&output),
         lines(&[
+            "precompiled prism/collections/iterator.prism",
+            "precompiled prism/collections/iterable.prism",
+            "precompiled prism/collections/collection.prism",
             "precompiled prism/collections/list.prism",
+            "precompiled prism/collections/set.prism",
+            "precompiled prism/collections/maps.prism",
             "precompiled prism/core/bits.prism",
             "precompiled prism/core/conversions.prism",
             "precompiled prism/core/primitives.prism",
@@ -1416,7 +1426,12 @@ fn an_imported_module_is_parsed() {
     assert_eq!(
         all_explanation_lines(&output),
         lines(&[
+            "precompiled prism/collections/iterator.prism",
+            "precompiled prism/collections/iterable.prism",
+            "precompiled prism/collections/collection.prism",
             "precompiled prism/collections/list.prism",
+            "precompiled prism/collections/set.prism",
+            "precompiled prism/collections/maps.prism",
             "precompiled prism/compose/runtime/remember.prism",
             "precompiled prism/core/bits.prism",
             "precompiled prism/core/conversions.prism",

@@ -575,7 +575,7 @@ fn each_library_file_compiles_in_a_program_to_its_entry() {
             ("app/main.prism", MAP_MAIN),
             (
                 "app/list.prism",
-                "package app\nimport /prism/collections/mutable_list_of\nimport /prism/collections/mutable_list\nimport /prism/core\nfun main() {\n    val list = mutableListOf(1, 2, 3)\n    println(list.size)\n}\n",
+                "package app\nimport /prism/collections/mutable_list_of\nimport /prism/core\nfun main() {\n    val list = mutableListOf(1, 2, 3)\n    println(list.size)\n}\n",
             ),
         ],
     );

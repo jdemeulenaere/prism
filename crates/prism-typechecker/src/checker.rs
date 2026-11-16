@@ -547,11 +547,50 @@ impl TypeChecker {
     }
 
     /// The checker, with the members of the built-in types in `members` in scope after the
-    /// file's own and imported members (D2 of `explicit-library`). Installing it copies a
-    /// pointer: no name, extension or type comes with it.
-    pub fn with_members(mut self, members: std::sync::Arc<crate::members::MemberScope>) -> Self {
+    /// file's own and imported members (D2 of `explicit-library`), and the names of the
+    /// collection interfaces below its imports (D-021): the six declaration files' ABIs are
+    /// ingested, the rest of the scope is a pointer.
+    pub fn with_members(self, members: std::sync::Arc<crate::members::MemberScope>) -> Self {
+        self.with_members_for(members, None)
+    }
+
+    /// [`Self::with_members`] for a file whose source is `source`: the declaration files' names
+    /// are ingested only when the source can name one of them, that is when it holds `Iter`,
+    /// `Collection`, `List`, `Set` or `Map`, one of which each of the twelve names contains
+    /// (a file that names none, such as a program that only prints, ingests nothing). Either
+    /// way the six files count as imported, so the members of an interface that an import's
+    /// signature reaches are the file's to use (`m.keys.size`). This is no analysis of the
+    /// build graph: the six files are inputs of every workspace file whatever it names.
+    pub fn with_members_for(
+        mut self,
+        members: std::sync::Arc<crate::members::MemberScope>,
+        source: Option<&str>,
+    ) -> Self {
+        let names = source.is_none_or(|source| {
+            ["Iter", "Collection", "List", "Set", "Map"]
+                .iter()
+                .any(|part| source.contains(part))
+        });
+        // The collection interfaces' names, below the file's imports (D-021).
+        for abi in members.name_abis() {
+            if names {
+                self.ingest_built_in_abi(abi);
+            } else {
+                self.direct_imports.insert(abi.module.clone());
+                self.library_modules.insert(abi.module.clone());
+            }
+        }
         self.member_scope = Some(members);
         self
+    }
+
+    /// Ingests the ABI of a member file whose exported names are built-in names (D-021): as an
+    /// import's, except that its names sit below every import of the file, so a name the file
+    /// declares or imports hides it rather than making it ambiguous.
+    pub fn ingest_built_in_abi(&mut self, abi: &prism_abi::FileAbi) {
+        self.env.set_defining_built_ins(true);
+        self.ingest_file_abi(abi);
+        self.env.set_defining_built_ins(false);
     }
 
     /// The checker, with the ABIs of `/prism/core`, `/prism/collections` and

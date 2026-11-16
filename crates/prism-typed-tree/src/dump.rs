@@ -221,7 +221,10 @@ impl TypedFile {
     /// imported signature mentions (with their marker).
     fn dump_imported_types(&self, out: &mut String) {
         for id in self.types.ids() {
-            if id.module == self.module || id.module == BUILTIN_MODULE {
+            if id.module == self.module
+                || id.module == BUILTIN_MODULE
+                || crate::types::BUILT_IN_NAME_MODULES.contains(&id.module.as_str())
+            {
                 continue;
             }
             let marker = marker_suffix(self.types.marker(id));

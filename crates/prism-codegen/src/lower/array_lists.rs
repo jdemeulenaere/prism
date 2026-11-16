@@ -51,7 +51,7 @@ impl ArrayListMember {
             interface.name.as_str(),
             member.name.as_str(),
         ) {
-            ("prism/collections/mutable_list", "MutableList", "get") => Some(ArrayListMember::Get),
+            ("prism/collections/list", "MutableList", "get") => Some(ArrayListMember::Get),
             ("prism/collections/collection", "Collection", "size") => Some(ArrayListMember::Size),
             _ => None,
         }

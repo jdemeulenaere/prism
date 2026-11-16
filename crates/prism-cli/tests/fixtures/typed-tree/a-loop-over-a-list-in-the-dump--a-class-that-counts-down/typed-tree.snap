@@ -1,92 +1,90 @@
 module main
-import type prism/collections/iterator::Iterator
-import type prism/collections/iterator::MutableIterator
-class main::Countdown @5:1
+class main::Countdown @4:1
   property 0 val from: Int
-public fun main::Countdown(from: Int): Countdown @5:1
+public fun main::Countdown(from: Int): Countdown @4:1
   local %0 from: Int (parameter)
   local %1 this: Countdown (val)
-  block: Countdown @5:1
-    let %1 this @5:7
-      call builtin object: Countdown @5:7
-    initialize @5:17
-      target: field 0 from: Int @5:17
-        deref: Countdown @5:17
-          local %1 this: Countdown @5:17
-      value: copy: Int @5:17
-        local %0 from: Int @5:17
-    tail: move: Countdown @5:7
-      local %1 this: Countdown @5:7
-public fun main::Countdown.iterator(this: Countdown): Iterator<Int> @6:5
+  block: Countdown @4:1
+    let %1 this @4:7
+      call builtin object: Countdown @4:7
+    initialize @4:17
+      target: field 0 from: Int @4:17
+        deref: Countdown @4:17
+          local %1 this: Countdown @4:17
+      value: copy: Int @4:17
+        local %0 from: Int @4:17
+    tail: move: Countdown @4:7
+      local %1 this: Countdown @4:7
+public fun main::Countdown.iterator(this: Countdown): Iterator<Int> @5:5
   local %0 this: Countdown (receiver)
-  coerce box: Iterator<Int> @6:46
-    call main::Down: Down @6:46
-      argument n: copy: Int @6:51
-        field 0 from: Int @6:51
-          deref: Countdown @6:51
-            local %0 this: Countdown @6:51
-class main::Down : prism/collections/iterator::Iterator @9:1
+  coerce box: Iterator<Int> @5:46
+    call main::Down: Down @5:46
+      argument n: copy: Int @5:51
+        field 0 from: Int @5:51
+          deref: Countdown @5:51
+            local %0 this: Countdown @5:51
+class main::Down : prism/collections/iterator::Iterator @8:1
   property 0 var n: Int
-public fun main::Down(n: Int): Down @9:1
+public fun main::Down(n: Int): Down @8:1
   local %0 n: Int (parameter)
   local %1 this: Down (val)
-  block: Down @9:1
-    let %1 this @9:7
-      call builtin object: Down @9:7
-    initialize @9:12
-      target: field 0 n: Int @9:12
-        deref: Down @9:12
-          local %1 this: Down @9:12
-      value: copy: Int @9:12
-        local %0 n: Int @9:12
-    tail: move: Down @9:7
-      local %1 this: Down @9:7
-public fun main::Down.hasNext(this: Down): Boolean @10:5
+  block: Down @8:1
+    let %1 this @8:7
+      call builtin object: Down @8:7
+    initialize @8:12
+      target: field 0 n: Int @8:12
+        deref: Down @8:12
+          local %1 this: Down @8:12
+      value: copy: Int @8:12
+        local %0 n: Int @8:12
+    tail: move: Down @8:7
+      local %1 this: Down @8:7
+public fun main::Down.hasNext(this: Down): Boolean @9:5
   local %0 this: Down (receiver)
-  binary >: Boolean @10:39
-    field 0 n: Int @10:39
-      deref: Down @10:39
-        local %0 this: Down @10:39
-    literal 0: Int @10:43
-public fun main::Down.next(this: Down): Any? @11:5
+  binary >: Boolean @9:39
+    field 0 n: Int @9:39
+      deref: Down @9:39
+        local %0 this: Down @9:39
+    literal 0: Int @9:43
+public fun main::Down.next(this: Down): Any? @10:5
   local %0 this: Down (receiver)
-  coerce box: Any? @11:30
-    block: Int @11:30
-      compound-assign - @12:9
-        target: field 0 n: Int @12:9
-          deref: Down @12:9
-            local %0 this: Down @12:9
-        value: literal 1: Int @12:14
-      tail: coerce diverge: Int @13:9
-        return: Nothing @13:9
-          coerce box: Any? @13:16
-            binary +: Int @13:16
-              field 0 n: Int @13:16
-                deref: Down @13:16
-                  local %0 this: Down @13:16
-              literal 1: Int @13:20
-fun main::f(c: Countdown): Unit @17:1
+  coerce box: Any? @10:30
+    block: Int @10:30
+      compound-assign - @11:9
+        target: field 0 n: Int @11:9
+          deref: Down @11:9
+            local %0 this: Down @11:9
+        value: literal 1: Int @11:14
+      tail: coerce diverge: Int @12:9
+        return: Nothing @12:9
+          coerce box: Any? @12:16
+            binary +: Int @12:16
+              field 0 n: Int @12:16
+                deref: Down @12:16
+                  local %0 this: Down @12:16
+              literal 1: Int @12:20
+fun main::f(c: Countdown): Unit @16:1
   local %0 c: Countdown (parameter)
   local %1 collection#1: Countdown (val)
   local %2 iterator#2: Iterator<Int> (val)
   local %3 x: Int (for)
-  block: Unit @17:21
-    for #0 %3 x @18:5
+  block: Unit @16:21
+    for #0 %3 x @17:5
       protocol: collection %1 collection#1, iterator %2 iterator#2, element Int
-      iterable: share: Countdown @18:15
-        local %0 c: Countdown @18:15
-      iterator: call operator for main::Countdown.iterator: Iterator<Int> @18:15
-        receiver: share: Countdown @18:15
-          local %1 collection#1: Countdown @18:15
-      hasNext: call operator for interface prism/collections/iterator::Iterator.hasNext: Boolean @18:15
-        receiver: share: Iterator<Int> @18:15
-          local %2 iterator#2: Iterator<Int> @18:15
-      next: coerce unbox: Int @18:15
-        call interface prism/collections/iterator::Iterator.next: Any? @18:15
-          receiver: share: Iterator<Int> @18:15
-            local %2 iterator#2: Iterator<Int> @18:15
-      body: block: Unit @18:18
-        expression @18:18
-          call builtin println: Unit @18:18
-            argument 0: copy: Int @18:26
-              local %3 x: Int @18:26
+      iterable: share: Countdown @17:15
+        local %0 c: Countdown @17:15
+      iterator: call operator for main::Countdown.iterator: Iterator<Int> @17:15
+        receiver: share: Countdown @17:15
+          local %1 collection#1: Countdown @17:15
+      hasNext: call operator for interface prism/collections/iterator::Iterator.hasNext: Boolean @17:15
+        receiver: share: Iterator<Int> @17:15
+          local %2 iterator#2: Iterator<Int> @17:15
+      next: coerce unbox: Int @17:15
+        call interface prism/collections/iterator::Iterator.next: Any? @17:15
+          receiver: share: Iterator<Int> @17:15
+            local %2 iterator#2: Iterator<Int> @17:15
+      body: block: Unit @17:18
+        expression @17:18
+          call builtin println: Unit @17:18
+            argument 0: copy: Int @17:26
+              local %3 x: Int @17:26

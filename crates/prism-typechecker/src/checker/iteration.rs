@@ -27,7 +27,7 @@ const ARRAY_LIST_VIEWS: [(&str, &str); 6] = [
     ("prism/collections/iterable", "MutableIterable"),
     ("prism/collections/collection", "Collection"),
     ("prism/collections/collection", "MutableCollection"),
-    ("prism/collections/mutable_list", "MutableList"),
+    ("prism/collections/list", "MutableList"),
 ];
 
 impl TypeChecker {

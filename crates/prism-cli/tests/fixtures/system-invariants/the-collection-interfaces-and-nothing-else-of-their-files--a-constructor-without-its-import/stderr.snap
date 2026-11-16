@@ -1,0 +1,5 @@
+error[E4001]: unresolved symbol 'mutableMapOf'
+  --> main.prism:9:16
+    9 |     val ages = mutableMapOf<String, Int>()
+      |                ^
+   = help: 'mutableMapOf' is declared by the library module '/prism/collections/map_of': add 'import /prism/collections/map_of'

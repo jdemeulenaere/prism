@@ -72,16 +72,10 @@ impl Rng {
 
 /// The declarations every program shares. `mk` names each struct with a hook uniquely.
 const PRELUDE: &str = "import /prism/core
-import /prism/collections/collection
-import /prism/collections/iterable
-import /prism/collections/iterator
 import /prism/collections/list
 import /prism/collections/list_of
 import /prism/collections/map_of
-import /prism/collections/maps
-import /prism/collections/mutable_list
 import /prism/collections/mutable_list_of
-import /prism/collections/set
 import /prism/collections/set_of
 import /prism/text/substring
 import /prism/text/to_number
