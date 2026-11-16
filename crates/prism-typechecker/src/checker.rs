@@ -348,6 +348,11 @@ pub struct TypeChecker {
     object_ids: HashSet<NominalId>,
     /// The index among them of the class each object expression declared, by its span.
     object_spans: HashMap<Span, usize>,
+    /// For a read a type fact narrowed while other types were known of it (its declared type,
+    /// another fact) that the narrowed type is no subtype of: the path's text and those types,
+    /// for the help of a member of one of them (`(x as Shape).area()`, D17 of
+    /// `interfaces-and-inheritance`). Written on narrowing, read on an error path.
+    narrowed_alternatives: HashMap<Span, (String, Vec<Type>)>,
     /// How many object expressions each enclosing declaration has declared, by its name.
     object_names: HashMap<String, usize>,
     /// The enclosing receivers each object class captured, innermost first: its properties
@@ -450,6 +455,7 @@ impl TypeChecker {
             objects_checked: 0,
             object_ids: HashSet::new(),
             object_spans: HashMap::new(),
+            narrowed_alternatives: HashMap::new(),
             object_names: HashMap::new(),
             object_outer: HashMap::new(),
             object_captures: HashMap::new(),

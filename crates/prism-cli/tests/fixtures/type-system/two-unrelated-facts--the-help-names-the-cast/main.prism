@@ -1,0 +1,13 @@
+// expect: E4006
+// run: 1
+import /prism/core
+
+interface Named { fun id(): Int }
+open class Shape {
+    fun area(): Int = 1
+    val side: Int = 2
+}
+
+fun f(x: Any): Int = if (x is Shape && x is Named) x.id() + x.area() else 0
+fun g(x: Shape): Int = if (x is Named) x.id() + x.side else 0
+fun main() { println(f(1) + g(Shape())) }

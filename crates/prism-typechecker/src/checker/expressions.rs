@@ -141,6 +141,7 @@ impl TypeChecker {
                 // A member of a nullable says why no test narrowed it (D12 of `smart-casts`).
                 if self.errors.len() > reported {
                     self.explain_nullable_member(id);
+                    self.explain_narrowed_member(id, member);
                 }
                 id
             }

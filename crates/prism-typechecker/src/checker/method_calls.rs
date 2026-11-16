@@ -530,11 +530,13 @@ impl TypeChecker {
                 let (member_node, _) =
                     self.build_member_access(receiver, member, is_safe_nav, callee.span);
                 if self.errors.len() > errors_before {
+                    let narrowed = self.narrowed_member_help(receiver, member, true);
                     if let Some(TypeError::UnknownField {
                         help: help @ None, ..
                     }) = self.errors.last_mut()
                     {
                         *help = super::numbers::narrowing_conversion_help(target, &reached, member)
+                            .or(narrowed)
                             .or_else(|| {
                                 Some(format!(
                                     "no field or extension function '{}' is declared on '{}' in this file or exported by its imports",

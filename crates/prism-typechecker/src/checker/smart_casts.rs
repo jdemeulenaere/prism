@@ -575,6 +575,20 @@ impl TypeChecker {
             return narrowed;
         }
         let span = self.builder.span_of(id);
+        // The types known of the path that the narrowed one does not have the members of.
+        let lost: Vec<Type> = fact
+            .types
+            .iter()
+            .rev()
+            .chain(std::iter::once(&declared))
+            .filter(|ty| **ty != target && !target.is_assignable_in(ty, &self.types))
+            .cloned()
+            .collect();
+        if !lost.is_empty() {
+            if let Some(text) = self.place_text(id) {
+                self.narrowed_alternatives.insert(span, (text, lost));
+            }
+        }
         let value = if self.is_copy(&target) {
             self.peel_reference_nodes(narrowed)
         } else {
@@ -937,6 +951,75 @@ impl TypeChecker {
             "'{}' may be null here: test it ('if ({} != null)') or use '?.'",
             text, text
         )
+    }
+
+    /// The help for `member`, which the narrowed read `receiver` lacks, when a type it was
+    /// narrowed from has it: `'x' has the type tested last, 'Named': write '(x as Shape).area'`
+    /// (the scenario "Two unrelated facts").
+    pub(super) fn narrowed_member_help(
+        &self,
+        receiver: ExpressionId,
+        member: &str,
+        call: bool,
+    ) -> Option<String> {
+        if self.narrowed_alternatives.is_empty() {
+            return None;
+        }
+        let mut current = receiver;
+        loop {
+            match self.builder.kind(current) {
+                ExpressionKind::Coerce {
+                    kind: CoercionKind::Unbox,
+                    ..
+                } => break,
+                ExpressionKind::Move { place: next }
+                | ExpressionKind::Copy { place: next }
+                | ExpressionKind::Borrow { place: next, .. }
+                | ExpressionKind::Share { place: next }
+                | ExpressionKind::Coerce { value: next, .. } => current = *next,
+                _ => return None,
+            }
+        }
+        let (text, lost) = self.narrowed_alternatives.get(&self.builder.span_of(current))?;
+        let narrowed = self.builder.type_of(current);
+        let owner = lost.iter().find(|ty| {
+            self.has_field(ty, member) || self.member(ty, member).is_some()
+        })?;
+        Some(format!(
+            "'{}' has the type tested last, '{}'; '{}' is a member of '{}': write '({} as {}).{}{}'",
+            text,
+            narrowed,
+            member,
+            owner,
+            text,
+            owner,
+            member,
+            if call { "()" } else { "" }
+        ))
+    }
+
+    /// Adds [`Self::narrowed_member_help`] to the error just reported, if it is `E4006` for the
+    /// member `member` without help: `node` is the error node of the access, whose child is its
+    /// target.
+    pub(super) fn explain_narrowed_member(&mut self, node: ExpressionId, member: &str) {
+        let ExpressionKind::Error { children } = self.builder.kind(node) else {
+            return;
+        };
+        let Some(&target) = children.first() else {
+            return;
+        };
+        if !matches!(
+            self.errors.last(),
+            Some(TypeError::UnknownField { help: None, .. })
+        ) {
+            return;
+        }
+        let explained = self.narrowed_member_help(target, member, false);
+        if let (Some(explained), Some(TypeError::UnknownField { help, .. })) =
+            (explained, self.errors.last_mut())
+        {
+            *help = Some(explained);
+        }
     }
 
     /// Adds [`Self::unnarrowed_help`] to the error just reported, if it is `E4006` for a member
