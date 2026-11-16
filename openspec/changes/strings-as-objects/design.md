@@ -18,6 +18,8 @@ The measurements are scratch models in Rust, kept in [`measurements/`](measureme
 
 **Baseline update (numeric-tower, archived 2026-11-16).** `Int` is 32 bits and `Long` exists: the MODIFIED blocks of this packet that keep main's older text must be re-based on it at reconciliation. In `code-generation`, "Scalar Values Are Represented Natively" lists the six number types (`Int` 32 bits, `Char` still a 32-bit scalar value) and "Aggregates Are Passed by Address" passes `n: Int` as a 32-bit value; in `standard-library`, "Values Crossing an External Call" passes an `Int` as 32 bits and a `Long` as 64; in `type-system`, "Compound Assignment Typing" accepts `t op= v` whenever `t op v` has `t`'s type across the number types. A string's lengths are `Int`s capped at 2,147,483,647 bytes (`MAXIMUM_LENGTH` in `prism-runtime`'s `list.rs`), which D2's two 32-bit lengths match.
 
+**Baseline update (interfaces-and-inheritance, archived 2026-11-16).** Its archive modified `type-system`'s "Type Tests Have Type Boolean", adding the scenario "Tests between classes and interfaces" (a test between classes and interfaces typechecks, and one between two unrelated classes is accepted as constant `false`); this packet's MODIFIED block of that requirement must keep it. A `String` property that is `open` or an `override` is `E4044` until strings are objects (`inheritance`, "An open property of a lent type", which uses a list): once a string is one word, such a property needs nothing, and the E4044 is no longer reported for it.
+
 ## Goals / Non-Goals
 
 **Goals:**
