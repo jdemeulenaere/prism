@@ -383,3 +383,12 @@ Eleven task groups, each one commit with the suite green; nothing existing chang
 ## Open Questions
 
 For the owner, none blocking the apply (each has a recommendation above): D4's `<T : Any?>` rule and the struct line of `generics.md` (decision-log candidates); D5's restriction on members' declared types (decision-log candidate); `Comparator<in T>`.
+
+**Owner's answers, 2026-11-16.**
+
+- **D4, `<T : Any?>` where a body alone gives an unbounded `T` to a class: accepted as proposed (a).** It is valid Kotlin, the error names the bound to write, and it disappears when the last type without a word form does. A body edit must never change which calls are accepted.
+- **D4, structs are not boxed: accepted.** Nothing is built for a representation that data classes replace one stage later. The implementer updates the stage-2 row of `docs/design/generics.md` in the documents group, saying what was built instead and why.
+- **D5, a type parameter in members' declared types only as itself, nullable, or inside a class or interface type, private members included: accepted**, with the `ROADMAP.md` line for function types (`shared-function-values`). The error must name the two ways out (an extension function, a `fun interface`), since `class Button<T>(val onClick: (T) -> Unit)` is the first thing a Compose developer will write.
+- **D13, `Comparator<in T>`: accepted.** It accepts an assignment Kotlin rejects (D-017's third kind: harmless, and removing it would cost use-site projections); the guide lists it.
+- **D8, star projections in this packet: accepted**, for `is Box<*>` and the smart cast after it.
+- A decision-log entry for these is written when the change is archived, after the review.
