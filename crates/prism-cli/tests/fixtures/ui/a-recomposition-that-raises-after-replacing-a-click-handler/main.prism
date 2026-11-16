@@ -1,0 +1,32 @@
+// expect: ok
+// run: 101
+// events: events.txt
+import /prism/compose/foundation/clickable
+import /prism/compose/layout/box
+import /prism/compose/layout/column
+import /prism/compose/layout/padding
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/compose/ui/dp
+import /prism/compose/ui/modifier
+import /prism/compose/ui/run_app
+import /prism/core
+
+// The third pass registers a new click handler for the box (its label changed) and then
+// divides by zero while building the rest of the box's modifier: the box keeps the modifier of
+// the pass before, whose handler the raised pass replaced, so the group keeps that handler
+// until it next ends in a pass that does not raise, and the next click still calls it.
+compose fun Screen() {
+    val clicks = remember { mutableStateOf(0) }
+    val label = "clicked " + clicks.value.toString()
+    Column {
+        Text(label)
+        Box(
+            modifier = Modifier
+                .clickable(onClick = { println(label); clicks.value = clicks.value + 1 })
+                .padding((10 / (2 - clicks.value)).dp),
+        ) { Text("go") }
+    }
+}
+fun main() { runApp(width = 400, height = 300) { Screen() } }

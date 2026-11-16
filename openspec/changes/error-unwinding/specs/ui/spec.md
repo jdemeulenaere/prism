@@ -40,6 +40,10 @@ When a pass of the app's composition raises, or one of its side effects does, `r
 - **WHEN** `fun zero(): Int = 0` is declared and a headless app composes `Column { Text("shown"); Text("${1 / zero()}"); Text("never") }` under `--check-allocations` with the script `dump`
 - **THEN** the dump holds the column and the text node reading `shown` and no other text, stderr holds the error with `  uncaught in a composable`, and the exit status is 101
 
+#### Scenario: A recomposition that raises after replacing a click handler
+- **WHEN** a headless app remembers `mutableStateOf(0)` as `clicks`, sets `val label = "clicked " + clicks.value.toString()`, and composes, in a `Column`, `Text(label)` and a `Box` whose modifier is `Modifier.clickable(onClick = { println(label); clicks.value = clicks.value + 1 }).padding((10 / (2 - clicks.value)).dp)` holding `Text("go")`, under `--check-allocations` with the script `click "go"` three times and `dump`
+- **THEN** stdout is `clicked 0`, `clicked 1` and `clicked 1` before the dump, whose text reads `clicked 3`, stderr holds `panic: division by zero`, its location and `  uncaught in a composable`, once, and the exit status is 101: the pass that raised registered a new handler for the box and replaced the old one, which the box's modifier of the pass before still names, so the group keeps the old handler until it next ends in a pass that does not raise, as it keeps a replaced slot
+
 #### Scenario: A side effect that raises
 - **WHEN** `fun zero(): Int = 0` is declared and a headless app composes `SideEffect { println(1 / zero()) }` and `Text("shown")` with the script `dump`
 - **THEN** the dump holds the text node, stderr holds the error with `  uncaught in a side effect`, and the exit status is 101

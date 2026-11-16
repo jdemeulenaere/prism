@@ -189,12 +189,16 @@ fn insert(state: &mut State, position: Position, function: *const FunctionValue)
                 next,
                 tag: 0,
             });
-            // The replaced entry leaves the group's list, and is released at the pass's end.
+            // The replaced entry leaves the group's list, and is released at the pass's end,
+            // unless the pass raises while the group is open: a node the error left as it was
+            // may still name it, and the group keeps it as it keeps a replaced slot (D13 of
+            // `error-returns`, review R5 of `error-unwinding`).
             if let Some(old) = old {
                 if let Some(entry) = state.handlers.get_mut(old) {
                     entry.owner = Owner::Released;
                     entry.next = None;
                 }
+                state.replaced_slots.push((group, state.releases.len()));
                 state.releases.push_back(Release::Handler(old));
             }
             let frame = state.frames.last_mut().expect("a frame");

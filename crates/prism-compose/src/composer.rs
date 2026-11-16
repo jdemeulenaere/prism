@@ -1077,6 +1077,17 @@ pub(crate) fn finish_frame(state: &mut State) {
             }
         }
     }
+    if !state.parked_handlers.is_empty() && !state.aborting && frame.kind != FrameKind::Window {
+        if let Some(index) = state
+            .parked_handlers
+            .iter()
+            .position(|(owner, _)| *owner == group)
+        {
+            for handler in state.parked_handlers.swap_remove(index).1 {
+                state.releases.push_back(Release::Handler(handler));
+            }
+        }
+    }
     // A window's group is its scope's parent, which did not run.
     if frame.kind != FrameKind::Window {
         crate::handlers::finish_group(state, group, frame.handler_cursor, frame.handler_last);

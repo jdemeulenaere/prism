@@ -209,6 +209,10 @@ pub struct State {
     /// of `error-returns`): what the error skipped may still name them by address. Empty
     /// unless a pass raised, so that ending a group looks it up only then.
     pub parked: Vec<(Handle, Vec<crate::slot::Slot>)>,
+    /// The registrations a group replaced in a pass that raised, by group, kept as `parked`
+    /// keeps slots: a node the error left as it was still names them (review R5 of
+    /// `error-unwinding`). Empty unless a pass raised.
+    pub parked_handlers: Vec<(Handle, Vec<Handle>)>,
     /// The pass whose releases run now, 0 outside them.
     pub releasing_pass: u64,
     /// A spare effect queue, swapped with a composition's while its effects run.
@@ -263,6 +267,7 @@ impl State {
             replaced_slots: Vec::new(),
             aborting: false,
             parked: Vec::new(),
+            parked_handlers: Vec::new(),
             releasing_pass: 0,
             spare_effects: Vec::new(),
             handlers: Arena::new(),

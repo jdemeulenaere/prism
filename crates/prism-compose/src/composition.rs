@@ -359,6 +359,17 @@ fn abort_scope(state: &mut State, index: usize, windows: (u32, usize)) {
                     },
                     false => state.releases.push_back(Release::Slot(slot)),
                 },
+                (Some(group), Release::Handler(handler)) => match state.groups.contains(*group) {
+                    true => match state
+                        .parked_handlers
+                        .iter_mut()
+                        .find(|(owner, _)| owner == group)
+                    {
+                        Some((_, handlers)) => handlers.push(handler),
+                        None => state.parked_handlers.push((*group, vec![handler])),
+                    },
+                    false => state.releases.push_back(Release::Handler(handler)),
+                },
                 (_, release) => state.releases.push_back(release),
             }
         }
@@ -699,6 +710,17 @@ fn next_release(state: &mut State) -> ReleaseStep {
                     return ReleaseStep::Slot(slot);
                 }
                 // What a pass that raised kept for it goes with it.
+                if !state.parked_handlers.is_empty() {
+                    if let Some(index) = state
+                        .parked_handlers
+                        .iter()
+                        .position(|(owner, _)| *owner == group)
+                    {
+                        for handler in state.parked_handlers.swap_remove(index).1 {
+                            state.handlers.remove(handler);
+                        }
+                    }
+                }
                 if !state.parked.is_empty() {
                     if let Some(index) = state.parked.iter().position(|(owner, _)| *owner == group)
                     {
