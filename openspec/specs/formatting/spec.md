@@ -729,3 +729,10 @@ A group without a trailing comma or a comment inside its braces that does not fi
 #### Scenario: A group whose first name does not fit starts its names on the next line
 - **WHEN** formatting a group whose directory is so long that `import`, the directory, `{` and its first name make a line longer than 100 characters
 - **THEN** the first line ends with `{`, and the names are filled from the next line, indented one level
+
+### Requirement: Data, Enum, Sealed and Object Declarations Are Printed
+`prism fmt` MUST print `data`, `sealed`, `enum`, `object`, `data object`, and `companion object` declarations, `when` conditions and destructuring lambda parameters as Android Studio prints Kotlin: modifiers in Kotlin's order, an enum's entries one per line when the author broke them, kept on one line otherwise, the `;` after the last entry before members, and the author's line breaks kept by the rules of the other declarations.
+
+#### Scenario: The study programs' declarations are fixed points
+- **WHEN** `prism fmt --check` runs on files holding `calc.kt`'s `sealed interface Expr`, `feed.kt`'s `FeedUiState`, `todo.kt`'s `TodoFilter` and `settings.kt`'s `SettingsUiState` with their `when`s, copied as written
+- **THEN** it reports no change

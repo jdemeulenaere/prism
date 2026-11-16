@@ -164,7 +164,10 @@ impl TypeChecker {
                 self.errors.truncate(reported);
                 if !reported_nullable {
                     reported_nullable = true;
-                    let ty = target_type.as_ref().map(ToString::to_string).unwrap_or_default();
+                    let ty = target_type
+                        .as_ref()
+                        .map(ToString::to_string)
+                        .unwrap_or_default();
                     self.errors.push(TypeError::InvalidPattern {
                         message: format!(
                             "not nullable value required to call '{}()' method on destructuring declaration initializer of type '{}'",

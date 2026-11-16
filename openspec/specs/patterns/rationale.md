@@ -31,3 +31,11 @@ Decisions from `smart-casts` (packet 7 of `docs/design/surface.md`, D-007 of `do
 - **A guard is the right operand of `&&`, a later pattern that of `||`, and the subject is read once** (D27, from the review). A guard checked in its branch's scope hid what it assigned from the branches after it (`5 if clear(&mut s) -> …; else -> s.length` read a freed string); a condition after a branch's first was learned by a branch it had not run for; and a `Copy` subject is copied before its branches, so they learn only what held where the subject was read.
 - **A top-level binding after an unguarded `null` branch binds the payload** (D9): `when (f()) { null -> a; val v -> v.length }` cannot use a fact, since its subject is not a path. A nested binding keeps its part: deciding it needs the usefulness matrix per binding, and patterns leave in stage 7.
 - **`when (val x = e)` is a `val` in a scope around the `when`** (D9), Kotlin's form, so the branches narrow `x`.
+
+## data-enum-sealed
+
+- **Kotlin's `when` conditions beside today's patterns, in one construct** (D12): `is`, `!is`, `in` and `!in` are conditions on the subject, checked as the expression they mean and kept as conditions MIR lowers in order; a subject that is not a path is held once. Patterns stay for structs and Prism's enums until stage 7.
+- **Statements over sealed types and enum classes must be exhaustive** (D12): Kotlin's rule since 1.7. A statement over `Boolean` or Prism's `enum` keeps needing no coverage, so the old forms' programs keep their meaning.
+- **Exhaustiveness over sealed types is the usefulness algorithm with subtypes as constructors** (What the apply changed 42): a nested sealed type is covered by its own subtypes, a hidden subtype only by `else`, and each sealed type is read once per `when` (the first version, per pattern, was quadratic).
+- **The fall-through of an exhaustive `when` raises `NoWhenBranchMatchedException`** (What the apply changed 43, 54): no program reaches it today, since a reload that changes a type's tables or an enum's entries runs `main` again; it is Kotlin's answer for the reloads that will not.
+- **Destructuring calls `componentN` for anything but a struct** (D7): a struct keeps its field names until stage 7. A data class's components are read in place; a nullable value is one error with Kotlin's words (review R4).

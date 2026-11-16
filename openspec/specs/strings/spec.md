@@ -68,11 +68,15 @@ Where an operation puts a high surrogate directly before a low surrogate (a conc
 - **THEN** it prints `0`, `97`, `99162322`, `1498789909`, `1773027` and `true`
 
 ### Requirement: Identity of Strings Is Equality
-`a === b` and `a !== b` on two strings, typed or held in an `Any`, MUST be `a == b` and `a != b`. A string is a value without identity: a program MUST NOT be able to tell a literal from an equal string made at run time.
+`===` and `!==` with an operand typed `String` or `String?` MUST be `E4002`, with help naming `==`, as on a data class of values (`classes`): in Kotlin two equal strings made apart are distinct objects, and Prism gives a string no identity typed code may test. On two strings held in an `Any`, `a === b` and `a !== b` MUST be `a == b` and `a != b`: a program MUST NOT be able to tell a literal from an equal string made at run time.
 
 #### Scenario: Equal strings are identical
-- **WHEN** `fun main() { val a = "ab"; val b = "a" + "b"; println(a === b); val x: Any = a; val y: Any = b; println(x === y); println(a !== "ac") }` runs with `--check-allocations`
-- **THEN** it prints `true`, `true` and `true`, and the exit status is 0
+- **WHEN** `fun main() { val a = "ab"; val b = "a" + "b"; val x: Any = a; val y: Any = b; println(x === y); val z: Any = "ac"; println(x !== z) }` runs with `--check-allocations`
+- **THEN** it prints `true` and `true`, and the exit status is 0
+
+#### Scenario: Identity of typed strings rejected
+- **WHEN** `fun f(a: String, b: String?): Boolean = a === b` and `fun g(a: String): Boolean = a !== "x"` are checked
+- **THEN** the type checker emits `E4002` for each, with help suggesting `a == b` and `a != "x"`
 
 ### Requirement: Positions Are Found in Bounded Time
 `length` MUST take constant time. Finding a position MUST take constant time in ASCII text, and in other text a time bounded by a constant number of units walked, whatever the string's length. What gives this bound MUST be part of the string when it is made: no operation changes a string, and nothing about one is cached elsewhere. A benchmark MUST report indexing against targets; it MUST NOT fail a test run on time alone.

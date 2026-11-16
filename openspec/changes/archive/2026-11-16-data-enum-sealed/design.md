@@ -574,6 +574,8 @@ The fresh adversarial review (2026-11-17), after the five implementers. Probes o
 
 **Not reached.** Hot reload of enum classes and objects under `--watch` beyond the session tests of items 48 and 55 (a rename or a removed entry with values alive in states, `valueOf` after a reload); a sealed subtype made private under a cached importer was probed (rechecked and rejected) but its error is `E4039` "not an object yet" for `is S.A` of a private class of another file, an older message of `uniform-words` (`ROADMAP.md`); `app_frame_timing` and `compile_timing` are in the archive commit.
 
+**Timing at the archive.** The whole `compile_timing` suite with `PRISM_ASSERT_TIMING=1` (release, load averages 7 to 11): no shape over its bound in instructions (the largest x4.27, `deep-hierarchies` lower); `deep-hierarchies` missed in time alone (mir x4.61, instructions x4.00), and a rerun of it with this packet's shapes passed (mir x4.39). `app_frame_timing` with `PRISM_FRAME_RUNS=1`: 30 targets met, instructions within 0.17 %, allocations equal.
+
 **Found and left, older than this packet** (`ROADMAP.md`): an `is` test does not narrow a `for` loop's variable over a list (`for (a in xs) { if (a is K) a.v }` is `E4006`; the element is borrowed), which the collections' flag day changes; a destructuring lambda parameter with a type after the list (`{ (a, b): P -> }`) is `E2001`, its entries' types are accepted (in the guide).
 
 ## Migration Plan
