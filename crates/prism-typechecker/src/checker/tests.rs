@@ -1194,6 +1194,7 @@ fn test_duplicate_struct_fields_and_enum_variants_rejected() {
                 name_span: Span::dummy(),
                 type_parameters: Vec::new(),
                 marker: None,
+                class_form: None,
                 variants: vec![
                     prism_ast::EnumVariant {
                         name: "Val".to_string(),

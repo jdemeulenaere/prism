@@ -184,7 +184,9 @@ const BACKEND_GROWTH: f64 = 4.6;
 /// conversions to `Any`, type tests, casts and comparisons of words cost a constant in every
 /// stage. Their `type`, `mir`, `borrow`, `lower` and `clif` times may each grow at most
 /// `BACKEND_GROWTH` per x4 on average from the smallest size to the largest.
-const LINEAR_STAGES: [&str; 21] = [
+const LINEAR_STAGES: [&str; 23] = [
+    "enum-entries",
+    "enum-classes",
     "collection-literals",
     "collection-classes",
     "data-classes",
@@ -537,6 +539,82 @@ fn data_class_properties(n: usize) -> String {
         write!(source, "{}{i}", if i == 0 { "" } else { ", " }).unwrap();
     }
     source.push_str(")\n    println(w == w.copy(p0 = 1))\n}\n");
+    source
+}
+
+/// One enum class of `n` entries with a property, a member function whose `when` names every
+/// entry, a loop over `entries` and a `valueOf` (D19 of `data-enum-sealed`): the static table
+/// and the exhaustiveness over entries are linear in the entries.
+fn enum_entries(n: usize) -> String {
+    format!(
+        "import /prism/core
+         enum class E(val weight: Int) {{
+    {};
+    fun next(): Int = when (this) {{
+{}    }}
+}}
+         fun main() {{
+    var total = 0
+    for (e in E.entries) {{ total += e.weight + e.next() }}
+    println(total + E.valueOf(\"V0\").ordinal)
+}}
+",
+        join(
+            n,
+            ",
+    ",
+            |i| format!("V{i}({i})")
+        ),
+        join(n, "", |i| format!(
+            "        V{i} -> {}
+",
+            i + 1
+        )),
+    )
+}
+
+/// `n / 8` enum classes of eight entries with a property and a member, each used through its
+/// name, `entries`, a `when`, a property read and an `Any` (D19 of `data-enum-sealed`): an
+/// enum class costs its static table, its entry table and its members, and nothing per use.
+fn enum_classes(n: usize) -> String {
+    let count = (n / 8).max(1);
+    let mut source = String::from(
+        "import /prism/core
+",
+    );
+    for c in 0..count {
+        write!(
+            source,
+            "enum class E{c}(val w: Int) {{
+    A(1), B(2), C(3), D(4), F(5), G(6), H(7), I(8);
+    fun twice(): Int = w * 2
+}}
+             fun use{c}(): Int {{
+    val word: Any = E{c}.C
+    var total = if (word is E{c}) 1 else 0
+    for (e in E{c}.entries) {{ total += e.twice() }}
+    return total + when (E{c}.B) {{
+        E{c}.A -> 1
+        else -> E{c}.D.w
+    }}
+}}
+"
+        )
+        .unwrap();
+    }
+    source.push_str(
+        "fun main() {
+    var total = 0
+",
+    );
+    for c in 0..count {
+        writeln!(source, "    total += use{c}()").unwrap();
+    }
+    source.push_str(
+        "    println(total)
+}
+",
+    );
     source
 }
 
@@ -2736,6 +2814,8 @@ fn shapes() -> Vec<Shape> {
         shape("data-classes", true, SIZES, data_classes),
         shape("data-class-properties", true, SIZES, data_class_properties),
         shape("data-class-twins", true, SIZES, data_class_twins),
+        shape("enum-entries", true, SIZES, enum_entries),
+        shape("enum-classes", true, SIZES, enum_classes),
         shape("overloaded-members", true, SIZES, overloaded_members),
         shape("deep-hierarchies", true, SIZES, deep_hierarchies),
         shape("wide-interfaces", true, SIZES, wide_interfaces),

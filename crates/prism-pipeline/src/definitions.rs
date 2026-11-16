@@ -27,10 +27,18 @@ pub fn program_types(definitions: &ProgramDefinitions) -> TypeTable {
         // A class's record says that its definition is the contents of a class, as another
         // file sees them (D18 of `classes`).
         let class = prism_typechecker::types::class_definition_from_abi(definition);
+        let enum_class = definition.enum_class.clone();
         let (id, definition, marker) =
             prism_typechecker::types::type_definition_from_abi(definition);
         if let Some(class) = class {
             types.insert_class(id.clone(), class);
+        }
+        // An enum class's record (D9 of `data-enum-sealed`).
+        if let Some(qualified_name) = enum_class {
+            types.insert_enum_class(
+                id.clone(),
+                prism_typed_tree::EnumClassDef { qualified_name },
+            );
         }
         // A type's `equals` operator is part of its definition, which the equality glue of an
         // instance whose type argument is the type calls (D6 of `operator-conventions`).

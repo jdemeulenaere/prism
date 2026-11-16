@@ -1,0 +1,40 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+enum class Color { Red, Green }
+
+enum class Size { Small, Large }
+
+class Box<T>(val value: T)
+
+fun describe(x: Any): String =
+    if (x is Color) {
+        "color " + x.name
+    } else if (x is Size) {
+        "size " + x.name
+    } else {
+        "other"
+    }
+
+fun main() {
+    // `Color.Red` and `Size.Small` are both ordinal 0: their words differ by type id.
+    val red: Any = Color.Red
+    val small: Any = Size.Small
+    println(red == small)
+    println(red is Size)
+    println(small is Color)
+    println(red is Color)
+    println(red as? Size == null)
+    println(describe(red))
+    println(describe(small))
+    println(describe(0))
+    println(red.hashCode() == small.hashCode())
+    println(red.toString() + " " + small.toString())
+    val boxes = Box<Any>(Size.Large)
+    println(boxes.value == Size.Large)
+    println(boxes.value == Color.Green)
+    val same: Any = Color.Red
+    println(red == same)
+    println(red === same)
+}

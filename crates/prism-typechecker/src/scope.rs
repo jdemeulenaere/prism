@@ -62,6 +62,8 @@ pub enum SymbolKind {
         id: NominalId,
         visibility: Visibility,
         defining_package: Option<String>,
+        /// Whether it is an enum class, whose values are ordinals (D9 of `data-enum-sealed`).
+        is_class: bool,
     },
     /// Class declaration (D2 of `classes`). Its members and constructors live in the
     /// checker's class table under `id`; the name is a type, and its constructor as a callee.
@@ -201,9 +203,19 @@ impl Symbol {
                 id,
                 visibility,
                 defining_package,
+                is_class: false,
             },
             span,
         }
+    }
+
+    /// The symbol of an enum, marked as an enum class's when `is_class` (D9 of
+    /// `data-enum-sealed`).
+    pub fn with_enum_class(mut self, is_class: bool) -> Self {
+        if let SymbolKind::Enum { is_class: flag, .. } = &mut self.kind {
+            *flag = is_class;
+        }
+        self
     }
 
     pub fn class_decl(
@@ -469,6 +481,9 @@ impl Symbol {
             SymbolKind::Variable { ty, .. } => ty.clone(),
             SymbolKind::Function { fn_type, .. } => fn_type.clone(),
             SymbolKind::Struct { id, .. } => Type::plain_struct(id.clone()),
+            SymbolKind::Enum {
+                id, is_class: true, ..
+            } => Type::EnumClass(id.clone()),
             SymbolKind::Enum { id, .. } => Type::plain_enum(id.clone()),
             SymbolKind::Class {
                 id,

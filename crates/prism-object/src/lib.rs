@@ -199,6 +199,43 @@ pub const VARIABLE_SIZE_FLAG: u32 = 1 << 4;
 /// [`BOX_FLAG`].
 pub const VALUE_FLAG: u32 = 1 << 5;
 
+/// The flag of a descriptor of an enum class (D9 of `data-enum-sealed`): its values are the
+/// narrow immediates of its type id, whose payload is an entry's ordinal, and the descriptor is
+/// followed in memory by the enum class's static table ([`enum_table`]), from which the
+/// runtime answers `hashCode()` and `toString()` of an entry and `valueOf`. Two different
+/// payloads are two entries, so it has no equality entry.
+pub const ENUM_FLAG: u32 = 1 << 6;
+
+/// The static table of an enum class, which follows its descriptor ([`ENUM_FLAG`]), at
+/// [`enum_table::OFFSET`] from the descriptor's address, all words little-endian:
+///
+/// | Offset | Contents |
+/// |---|---|
+/// | 0 | the number of entries `n`, 32 bits, then 32 reserved bits |
+/// | 8 | a reference to a static string object, the enum class's qualified name (`probe.Plain`) |
+/// | 16 | `n` references to static string objects, each entry's name, in order |
+/// | 16 + 8n | `n` 32-bit hashes, each the hash of `<qualified name>.<entry name>` |
+pub mod enum_table {
+    /// Where the table starts, from the address of its descriptor.
+    pub const OFFSET: usize = core::mem::size_of::<super::TypeDescriptor>();
+    /// The number of entries, from the table's start.
+    pub const COUNT: usize = 0;
+    /// The qualified name.
+    pub const QUALIFIED_NAME: usize = 8;
+    /// The first entry's name.
+    pub const NAMES: usize = 16;
+
+    /// Where the first hash is, for `count` entries.
+    pub const fn hashes(count: usize) -> usize {
+        NAMES + 8 * count
+    }
+
+    /// The size of the table of `count` entries, a multiple of 8.
+    pub const fn size(count: usize) -> usize {
+        (hashes(count) + 4 * count).div_ceil(8) * 8
+    }
+}
+
 /// The [`variable_kind`](TypeDescriptor::variable_kind) of strings: the contents are a
 /// [`StringContents`], the text and its index, [`string_contents_size`] bytes in all.
 pub const VARIABLE_KIND_STRING: u32 = 1;

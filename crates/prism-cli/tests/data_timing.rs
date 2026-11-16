@@ -136,6 +136,28 @@ const FIGURES: &[Figure] = &[
         iterations: 10_000_000,
         target: Some(2.5),
     },
+    // D20's enum class figures (`enum-classes`, "Enum Classes Are Measured Against Targets").
+    Figure {
+        name: "a when over an enum class of three entries",
+        program: "enum_when.prism",
+        baseline: "enum_baseline.prism",
+        iterations: 10_000_000,
+        target: Some(0.3),
+    },
+    Figure {
+        name: "an enum class property read (String)",
+        program: "enum_property.prism",
+        baseline: "enum_property_baseline.prism",
+        iterations: 10_000_000,
+        target: Some(1.5),
+    },
+    Figure {
+        name: "an enum value stored in an Any?",
+        program: "enum_word.prism",
+        baseline: "enum_baseline.prism",
+        iterations: 10_000_000,
+        target: Some(0.1),
+    },
     // The stand-ins of D2's table: a class whose members are written out as Kotlin's.
     Figure {
         name: "stand-in: an object (Int, String, Boolean) made and dropped, over a plain class",

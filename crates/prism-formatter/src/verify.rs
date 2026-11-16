@@ -76,6 +76,10 @@ pub(crate) fn erase_file(file: &mut SourceFile) {
     for import in &mut file.imports {
         erase(&mut import.span);
     }
+    // The declarations an enum class stands for follow from its written form, compared
+    // below (D9 of `data-enum-sealed`).
+    file.declarations
+        .retain(|declaration| !declaration.is_generated());
     for declaration in &mut file.declarations {
         erase_declaration(declaration);
     }
@@ -135,6 +139,10 @@ fn erase_declaration(declaration: &mut Declaration) {
         Declaration::Enum(enumeration) => {
             erase(&mut enumeration.span);
             erase(&mut enumeration.name_span);
+            erase_annotations(&mut enumeration.annotations);
+            if let Some(class) = &mut enumeration.class_form {
+                erase_class(class);
+            }
             erase_type_parameters(&mut enumeration.type_parameters);
             for variant in &mut enumeration.variants {
                 erase(&mut variant.span);
@@ -225,6 +233,17 @@ fn erase_class(class: &mut ClassDecl) {
     erase_type_parameters(&mut class.type_parameters);
     erase_supertypes(&mut class.supertypes);
     erase_members(&mut class.members);
+    for entry in class.entries.iter_mut().flatten() {
+        erase(&mut entry.span);
+        erase(&mut entry.name_span);
+        for argument in entry.arguments.iter_mut().flatten() {
+            erase(&mut argument.span);
+            erase_expression(&mut argument.value);
+        }
+        if let Some(members) = &mut entry.body {
+            erase_members(members);
+        }
+    }
 }
 
 fn erase_members(members: &mut [ClassMember]) {

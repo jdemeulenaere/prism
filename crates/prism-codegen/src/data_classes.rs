@@ -706,6 +706,13 @@ impl<M: Module> DataGlue<'_, '_, '_, M> {
                     None => self.builder.ins().iconst(types::I32, 0),
                 }
             }
+            // An entry of an enum class hashes as its table says (D9 of `data-enum-sealed`).
+            Type::EnumClass(id) => {
+                let ordinal = self.builder.ins().load(types::I32, flags, address, 0);
+                let count = self.context.file.types.enum_entries(id).len();
+                let at = prism_object::enum_table::OFFSET + prism_object::enum_table::hashes(count);
+                self.enum_table_read(id, ordinal, at, 4)?
+            }
             // A `Copy` enum hashes as its variant's index.
             Type::Enum { .. } => {
                 let layout = self.layout(ty)?;
@@ -726,6 +733,28 @@ impl<M: Module> DataGlue<'_, '_, '_, M> {
                 )))
             }
         })
+    }
+
+    /// The item of `width` bytes, 4 or 8, of the entry `ordinal` in the table of the enum
+    /// class `id` whose first item is `at` from its descriptor (D9 of `data-enum-sealed`).
+    fn enum_table_read(
+        &mut self,
+        id: &prism_typed_tree::NominalId,
+        ordinal: Value,
+        at: usize,
+        width: i64,
+    ) -> Result<Value, BackendError> {
+        let pointer = self.context.pointer;
+        let descriptor = self.context.enum_descriptor(id)?;
+        let table = data_address(&mut self.builder, descriptor, pointer);
+        let index = self.builder.ins().uextend(types::I64, ordinal);
+        let offset = self.builder.ins().imul_imm_s(index, width);
+        let address = self.builder.ins().iadd(table, offset);
+        let machine = if width == 8 { types::I64 } else { types::I32 };
+        Ok(self
+            .builder
+            .ins()
+            .load(machine, MemFlagsData::trusted(), address, at as i32))
     }
 
     /// Kotlin's hash of the 64 bits `value`: its two halves exclusive-ored.
@@ -855,6 +884,13 @@ impl<M: Module> DataGlue<'_, '_, '_, M> {
                 text.push(')');
                 parts.push(self.literal(&text)?);
                 Part::Owned(self.template(&parts)?)
+            }
+            // An entry of an enum class prints its name, a static string (D9 of
+            // `data-enum-sealed`).
+            Type::EnumClass(id) => {
+                let ordinal = self.builder.ins().load(types::I32, flags, address, 0);
+                let at = prism_object::enum_table::OFFSET + prism_object::enum_table::NAMES;
+                Part::Lent(self.enum_table_read(id, ordinal, at, 8)?)
             }
             // A `Copy` enum prints its variant's name.
             Type::Enum { .. } => {

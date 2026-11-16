@@ -600,8 +600,15 @@ unsafe fn hash_of(word: u64) -> i32 {
         BOOLEAN => hash_of_boolean(value != 0),
         FLOAT => float_bits(value) as i32,
         id if id < FIRST_ASSIGNED_ID => value as i32,
-        id => match type_registry::descriptor(id).and_then(|record| (*record).hash) {
-            Some(hash) => hash((&value as *const u32).cast::<u8>()),
+        // An entry of an enum class hashes as its table says (D9 of `data-enum-sealed`).
+        id => match type_registry::descriptor(id) {
+            Some(record) if (*record).flags & prism_object::ENUM_FLAG != 0 => {
+                crate::enum_class::hash(record, value)
+            }
+            Some(record) => match (*record).hash {
+                Some(hash) => hash((&value as *const u32).cast::<u8>()),
+                None => value as i32,
+            },
             None => value as i32,
         },
     }
@@ -663,6 +670,10 @@ unsafe fn word_text(word: u64) -> *mut u8 {
         BYTE | SHORT | INT => owned_text(&crate::output::format_int(i64::from(value as i32))),
         FLOAT => owned_text(&crate::double::format_float(f32::from_bits(value))),
         _ => match type_registry::descriptor(id) {
+            // An entry of an enum class prints its name (D9 of `data-enum-sealed`).
+            Some(record) if (*record).flags & prism_object::ENUM_FLAG != 0 => {
+                crate::enum_class::name(record, value)
+            }
             Some(record) => match (*record).text {
                 Some(text) => text((&value as *const u32).cast::<u8>()),
                 None => default_text((*record).name(), hash_of(word)),

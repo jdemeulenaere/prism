@@ -74,6 +74,16 @@ impl<M: Module> BodyLowering<'_, '_, M> {
                         self.call_runtime(allocate, &[value.scalar()?, site])?[0]
                     }
                     WordForm::Share | WordForm::Word | WordForm::String => value.scalar()?,
+                    WordForm::Enum => {
+                        let tag = self.enum_tag(ty)?;
+                        let ordinal = self.builder.ins().uextend(types::I64, value.scalar()?);
+                        let shifted = self.builder.ins().ishl_imm_s(
+                            ordinal,
+                            i64::from(prism_runtime::word_layout::PAYLOAD_SHIFT),
+                        );
+                        let tag = self.builder.ins().uextend(types::I64, tag);
+                        self.builder.ins().bor(shifted, tag)
+                    }
                 })
             }
         };
@@ -128,6 +138,13 @@ impl<M: Module> BodyLowering<'_, '_, M> {
             // The low half of the word is the tag.
             WordForm::Immediate { id, .. } => {
                 let tagged = word::has_tag(&mut self.builder, word, id);
+                self.builder.ins().brif(tagged, pass, &[], fail, &[]);
+            }
+            // An entry of an enum class: the low half is its tag (D9 of `data-enum-sealed`).
+            WordForm::Enum => {
+                let tag = self.enum_tag(ty)?;
+                let low = self.builder.ins().ireduce(types::I32, word);
+                let tagged = self.builder.ins().icmp(IntCC::Equal, low, tag);
                 self.builder.ins().brif(tagged, pass, &[], fail, &[]);
             }
             // Every word but `null` is an `Any`.
@@ -270,7 +287,20 @@ impl<M: Module> BodyLowering<'_, '_, M> {
             WordForm::Immediate { machine, .. } => word::untag(&mut self.builder, word, machine),
             WordForm::Box { machine, .. } => self.builder.ins().load(machine, aligned(), word, 0),
             WordForm::Share | WordForm::Word | WordForm::String => word,
+            WordForm::Enum => word::untag(&mut self.builder, word, types::I32),
         })
+    }
+
+    /// The tag of the narrow immediates of the enum class `ty`: the tag word of the unit's
+    /// descriptor of it, which the linker wrote (D9 of `data-enum-sealed`).
+    pub(super) fn enum_tag(&mut self, ty: &Type) -> Result<Value, BackendError> {
+        let Type::EnumClass(id) = ty else {
+            return Err(BackendError::new(format!("the tag of {}", ty)));
+        };
+        let descriptor = self.context.enum_descriptor(id)?;
+        let address = self.data(descriptor);
+        const TAG: i32 = std::mem::offset_of!(prism_runtime::TypeDescriptor, tag) as i32;
+        Ok(self.builder.ins().load(types::I32, aligned(), address, TAG))
     }
 
     /// The word an unbox or a type test reads from `operand`: the operand itself when it is a
@@ -504,6 +534,14 @@ impl<M: Module> BodyLowering<'_, '_, M> {
         if word::tests_in_place(form) && self.hierarchy_target(target).is_none() {
             let holds = match form {
                 WordForm::Immediate { id, .. } => word::has_tag(&mut self.builder, word, id),
+                // An entry of an enum class: the tag of its enum class's id, which tells it
+                // from another enum class's entry of the same ordinal (D9 of
+                // `data-enum-sealed`).
+                WordForm::Enum => {
+                    let tag = self.enum_tag(target)?;
+                    let low = self.builder.ins().ireduce(types::I32, word);
+                    self.builder.ins().icmp(IntCC::Equal, low, tag)
+                }
                 // Every word is an `Any?`, and every word but 0 an `Any`.
                 _ if nullable => self.builder.ins().iconst(types::I8, 1),
                 _ => self.builder.ins().icmp_imm_s(IntCC::NotEqual, word, 0),

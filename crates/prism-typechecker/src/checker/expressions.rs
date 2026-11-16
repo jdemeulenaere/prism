@@ -93,8 +93,16 @@ impl TypeChecker {
             ExprKind::MemberAccess {
                 target,
                 is_safe_nav: false,
-                ..
-            } => self.type_name_symbol(target).is_none(),
+                member,
+            } => match self.type_name_symbol(target) {
+                None => true,
+                // `E.entries` of an enum class reads a top-level value (D9 of
+                // `data-enum-sealed`).
+                Some(sym) => {
+                    member == "entries"
+                        && matches!(sym.kind, SymbolKind::Enum { is_class: true, .. })
+                }
+            },
             // An element of a list, from any root, as a field path is (D7 of `collections`); a
             // string's character is a value, which reading in place makes a temporary.
             ExprKind::Index { .. } => true,
@@ -963,6 +971,44 @@ impl TypeChecker {
                     return binary(self, left_id, right_id, Type::Bool);
                 }
 
+                // Two entries of an enum class are identical exactly when they are equal (D9
+                // of `data-enum-sealed`): `===` is `==` on their ordinals. The operands are
+                // checked again as those of `==`; they are entries, which nothing moves.
+                let entry = |ty: &Type| {
+                    let peeled = super::ownership::peel_indirection(ty);
+                    let peeled = match peeled {
+                        Type::Nullable(inner) => inner.as_ref(),
+                        other => other,
+                    };
+                    matches!(peeled, Type::EnumClass(_))
+                };
+                if identity && entry(&left_ty) && entry(&right_ty) {
+                    let operator = binary_operator(if positive {
+                        BinaryOp::Eq
+                    } else {
+                        BinaryOp::NotEq
+                    });
+                    let (left_id, right_id) = if right_ty.is_assignable_in(&left_ty, &self.types) {
+                        (left_id, self.coerce_to(right_id, &left_ty))
+                    } else if left_ty.is_assignable_in(&right_ty, &self.types) {
+                        (self.coerce_to(left_id, &right_ty), right_id)
+                    } else {
+                        self.errors.push(TypeError::TypeMismatch {
+                            expected: left_ty,
+                            found: right_ty,
+                            span,
+                            help: None,
+                        });
+                        return self.error_node(vec![left_id, right_id], span);
+                    };
+                    let kind = ExpressionKind::Binary {
+                        operator,
+                        left: left_id,
+                        right: right_id,
+                    };
+                    return self.add(kind, Type::Bool, span);
+                }
+
                 // Only objects have an identity: class values and what an `Any` holds, where
                 // two boxes of one number are one value, and strings, whose identity is their
                 // value (D14 of `strings-as-objects`). The other types get theirs with the stage
@@ -1700,6 +1746,8 @@ pub(super) fn ordering_type(left: &Type, right: &Type) -> Option<Type> {
             Some(Type::of_number_rank(left_rank.max(right_rank)))
         }
         _ if *left == Type::Char && *right == Type::Char => Some(Type::Char),
+        // Entries of one enum class are ordered by ordinal (D9 of `data-enum-sealed`).
+        _ if matches!(left, Type::EnumClass(_)) && left == right => Some(left.clone()),
         _ => None,
     }
 }

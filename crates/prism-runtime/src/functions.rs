@@ -176,6 +176,16 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         never_returns: true,
         raises: true,
     },
+    // `valueOf` of an enum class (D9 of `data-enum-sealed`): the descriptor, a borrowed
+    // string, the location record; the ordinal, or `IllegalArgumentException`.
+    RuntimeFunction {
+        name: "prism_rt_enum_value_of",
+        address: RuntimeAddress(crate::enum_class::prism_rt_enum_value_of as *const u8),
+        parameters: &[Pointer, Pointer, Pointer],
+        result: Some(I32),
+        never_returns: false,
+        raises: true,
+    },
     RuntimeFunction {
         name: "prism_rt_raise_no_such_element",
         address: RuntimeAddress(prism_rt_raise_no_such_element as *const u8),
@@ -1039,6 +1049,7 @@ mod tests {
             include_str!("object.rs"),
             include_str!("word.rs"),
             include_str!("data_class.rs"),
+            include_str!("enum_class.rs"),
             include_str!("pending.rs"),
             include_str!("errors.rs"),
             include_str!("unwind.rs"),

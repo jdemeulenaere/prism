@@ -1,0 +1,23 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class TodoItem(val done: Boolean)
+
+enum class TodoFilter(val label: String) {
+    All("All"),
+    Active("Active"),
+    Done("Done");
+
+    fun shows(item: TodoItem): Boolean = when (this) {
+        All -> true
+        Active -> !item.done
+        Done -> item.done
+    }
+}
+
+fun main() {
+    for (filter in TodoFilter.entries) {
+        println(filter.label + " " + filter.shows(TodoItem(true)))
+    }
+}

@@ -1,0 +1,15 @@
+import /prism/core
+
+// The baseline of the enum class figures: the entry chosen, and nothing done with it.
+enum class Mode { Small, Medium, Large }
+
+fun pick(i: Int): Mode = if (i % 3 == 0) Mode.Small else if (i % 3 == 1) Mode.Medium else Mode.Large
+
+fun main() {
+    var total = 0
+    for (i in 0..<10000000) {
+        val mode = pick(i)
+        total += 1
+    }
+    println(total)
+}

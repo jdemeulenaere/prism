@@ -1092,6 +1092,21 @@ pub enum BuiltinFunction {
     ArrayListModifications,
     ArrayListLength,
     ArrayListNext,
+    /// The members of an enum class the compiler provides (D9 of `data-enum-sealed`), each
+    /// called with a shared borrow of an entry as its receiver, but for `valueOf`; the enum
+    /// class is the referent of the receiver's type, or the call's type for `valueOf`. Each
+    /// reads the static table of the enum class, which no entry's properties are needed for:
+    /// `name` (and `toString()`, unless overridden), the entry's name, a `String`;
+    EnumName,
+    /// `ordinal`, the entry's position, an `Int`;
+    EnumOrdinal,
+    /// `hashCode()`, the hash of the entry's qualified name, an `Int`;
+    EnumHash,
+    /// `compareTo(other)`, with the other entry by value: the difference of the ordinals;
+    EnumCompare,
+    /// `E.valueOf(name)`, called with a shared borrow of the `String` as its receiver: the
+    /// entry of that name, or the run-time error `IllegalArgumentException`.
+    EnumValueOf,
 }
 
 /// The declared signature of a built-in list member (D5 of `collections`), written with the
@@ -1153,6 +1168,11 @@ impl BuiltinFunction {
             BuiltinFunction::ArrayListModifications => "arrayListModifications",
             BuiltinFunction::ArrayListLength => "arrayListLength",
             BuiltinFunction::ArrayListNext => "arrayListNext",
+            BuiltinFunction::EnumName => "name",
+            BuiltinFunction::EnumOrdinal => "ordinal",
+            BuiltinFunction::EnumHash => "hashCode",
+            BuiltinFunction::EnumCompare => "compareTo",
+            BuiltinFunction::EnumValueOf => "valueOf",
         }
     }
 

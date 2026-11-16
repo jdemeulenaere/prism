@@ -1,0 +1,51 @@
+// expect: ok
+// run: 0
+import /prism/collections/array_list
+import /prism/collections/collection
+import /prism/collections/iterable
+import /prism/collections/iterator
+import /prism/collections/map_of
+import /prism/collections/maps
+import /prism/collections/mutable_list
+import /prism/collections/mutable_list_of
+import /prism/collections/set
+import /prism/collections/set_of
+import /prism/core
+import /prism/core/pair
+
+enum class Color { Red, Green }
+
+enum class Size { Small, Large }
+
+data class Tag(val color: Color, val size: Size?, val n: Int)
+
+class Holder(var color: Color)
+
+fun main() {
+    val t = Tag(Color.Green, Size.Large, 3)
+    println(t)
+    println(t == Tag(Color.Green, Size.Large, 3))
+    println(t == Tag(Color.Red, Size.Large, 3))
+    println(t.hashCode() == Tag(Color.Green, Size.Large, 3).hashCode())
+    println(Tag(Color.Red, null, 1))
+    val h = Holder(Color.Red)
+    h.color = Color.Green
+    println(h.color)
+    val m = mutableMapOf<Any, String>()
+    m[Color.Red] = "red"
+    m[Size.Small] = "small"
+    m[Color.Green] = "green"
+    println(m.size)
+    println(m[Color.Red] ?: "none")
+    println(m[Size.Small] ?: "none")
+    println(m[Size.Large] ?: "none")
+    val s = setOf<Any>(Color.Red, Size.Small, Color.Red)
+    println(s.size)
+    println(s.contains(Size.Small))
+    println(s.contains(Size.Large))
+    val byColor = mapOf(Color.Red to 1, Color.Green to 2)
+    println(byColor[Color.Green] ?: -1)
+    val list = mutableListOf(Color.Green, Color.Red)
+    println(list)
+    println(list.contains(Color.Red))
+}

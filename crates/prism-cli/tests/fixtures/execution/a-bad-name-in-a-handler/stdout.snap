@@ -1,0 +1,9 @@
+window 400x300
+  column #1 0,0 64x100
+    text #2 0,0 64x20 "Mode: On"
+    box #3 0,20 64x40 contentColor #FFFFFFFF background(#FF6750A4 RoundedCorner(50%)) clickable(Button)
+      row #4 0,20 64x40 arrangement Center alignment CenterVertically defaultMinSize(58x40) padding(24,8,24,8)
+        text #5 24,30 16x20 "up"
+    box #6 0,60 64x40 contentColor #FFFFFFFF background(#FF6750A4 RoundedCorner(50%)) clickable(Button)
+      row #7 0,60 64x40 arrangement Center alignment CenterVertically defaultMinSize(58x40) padding(24,8,24,8)
+        text #8 24,70 16x20 "on"

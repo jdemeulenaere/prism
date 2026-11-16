@@ -1,0 +1,16 @@
+Tag(color=Green, size=Large, n=3)
+true
+false
+true
+Tag(color=Red, size=null, n=1)
+Green
+3
+red
+small
+none
+2
+true
+false
+2
+[Green, Red]
+true

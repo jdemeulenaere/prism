@@ -416,7 +416,17 @@ impl TypeChecker {
                             variants: Vec::new(),
                         },
                     );
+                    if e.is_class() {
+                        self.types.insert_enum_class(
+                            id.clone(),
+                            prism_typed_tree::EnumClassDef::default(),
+                        );
+                        // `name` and `ordinal` read through an implicit `this`.
+                        self.note_receiver_name("name");
+                        self.note_receiver_name("ordinal");
+                    }
                     Symbol::enum_decl(id, e.visibility, self.current_package.clone(), e.span)
+                        .with_enum_class(e.is_class())
                 }
                 _ => continue,
             };
@@ -509,10 +519,26 @@ impl TypeChecker {
                                 .collect()
                         });
                     let id = NominalId::new(self.module_path.clone(), e.name.clone());
-                    // Inside the declaration, the enum is applied to its own parameters.
-                    let enum_ty = Type::Enum {
-                        id: id.clone(),
-                        arguments: parameter_types(&parameters),
+                    // Inside the declaration, the enum is applied to its own parameters. An
+                    // enum class's values are ordinals (D9 of `data-enum-sealed`).
+                    let enum_ty = if e.is_class() {
+                        self.types.insert_enum_class(
+                            id.clone(),
+                            prism_typed_tree::EnumClassDef {
+                                qualified_name: match &self.current_package {
+                                    Some(package) if !package.is_empty() => {
+                                        format!("{}.{}", package, e.name)
+                                    }
+                                    _ => e.name.clone(),
+                                },
+                            },
+                        );
+                        Type::EnumClass(id.clone())
+                    } else {
+                        Type::Enum {
+                            id: id.clone(),
+                            arguments: parameter_types(&parameters),
+                        }
                     };
                     self.types.replace_definition(
                         id,

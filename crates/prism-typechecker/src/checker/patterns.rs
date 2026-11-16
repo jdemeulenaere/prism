@@ -238,6 +238,37 @@ impl TypeChecker {
                 }
             }
         }
+        // An entry of an enum class, qualified or bare (D12 of `data-enum-sealed`).
+        let (class_part, class_nullable, class_borrowed) = match part {
+            Type::EnumClass(id) => (Some(id), false, false),
+            Type::Nullable(inner) => match inner.as_ref() {
+                Type::EnumClass(id) => (Some(id), true, false),
+                _ => (None, false, false),
+            },
+            Type::Reference { inner, .. } => match inner.as_ref() {
+                Type::EnumClass(id) => (Some(id), false, true),
+                _ => (None, false, false),
+            },
+            _ => (None, false, false),
+        };
+        if let Some(id) = class_part {
+            if let Some(index) = self.variant_named(value, id) {
+                let pattern = Pattern::Variant {
+                    enum_id: id.clone(),
+                    index,
+                    name: self.variant_name(id, index),
+                    arguments: Vec::new(),
+                    fields: Vec::new(),
+                };
+                return if class_nullable {
+                    Pattern::NonNull(Box::new(pattern))
+                } else if class_borrowed {
+                    Pattern::Deref(Box::new(pattern))
+                } else {
+                    pattern
+                };
+            }
+        }
         let (enum_part, nullable) = match part {
             Type::Enum { .. } => (Some(part.clone()), false),
             Type::Nullable(inner) if matches!(inner.as_ref(), Type::Enum { .. }) => {

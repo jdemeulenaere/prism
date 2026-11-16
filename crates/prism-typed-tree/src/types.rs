@@ -269,6 +269,19 @@ pub struct TypeTable {
     /// The class tables computed so far, each from its superclass's (D10 of
     /// `interfaces-and-inheritance`); emptied whenever a hierarchy record changes.
     pub(crate) class_tables: crate::hierarchy::TableCache,
+    /// The enum classes (D9 of `data-enum-sealed`): each has an enum definition under its id,
+    /// whose variants are its entries, and its record here.
+    enum_classes: BTreeMap<NominalId, EnumClassDef>,
+}
+
+/// The record of an enum class (D9 of `data-enum-sealed`): what its static table needs beside
+/// the names of its entries, which its enum definition lists in order.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct EnumClassDef {
+    /// Its name qualified by its file's package and its enclosing classes, as Kotlin's
+    /// messages print it (`probe.Plain`): the prefix of the text each entry's hash is the hash
+    /// of, and of `valueOf`'s error.
+    pub qualified_name: String,
 }
 
 /// The position of each member of `definition` by name, the first of a repeated name.
@@ -318,6 +331,31 @@ impl TypeTable {
     /// The class record of `id`, when `id` is a class.
     pub fn class(&self, id: &NominalId) -> Option<&ClassDef> {
         self.classes.get(id)
+    }
+
+    /// Records that the enum definition of `id` is an enum class.
+    pub fn insert_enum_class(&mut self, id: NominalId, record: EnumClassDef) {
+        self.enum_classes.insert(id, record);
+    }
+
+    /// The record of the enum class `id`, when `id` is one.
+    pub fn enum_class(&self, id: &NominalId) -> Option<&EnumClassDef> {
+        self.enum_classes.get(id)
+    }
+
+    /// The enum classes, in order.
+    pub fn enum_class_ids(&self) -> impl Iterator<Item = &NominalId> {
+        self.enum_classes.keys()
+    }
+
+    /// The names of the entries of the enum class `id`, in order.
+    pub fn enum_entries(&self, id: &NominalId) -> Vec<&str> {
+        match self.definitions.get(id) {
+            Some(TypeDef::Enum { variants, .. }) => {
+                variants.iter().map(|(name, _)| name.as_str()).collect()
+            }
+            _ => Vec::new(),
+        }
     }
 
     /// Whether `id` is a class.
@@ -732,6 +770,9 @@ impl TypeTable {
             if self.equality_operators.contains(&id) {
                 restricted.equality_operators.insert(id.clone());
             }
+            if let Some(record) = self.enum_classes.get(&id) {
+                restricted.enum_classes.insert(id.clone(), record.clone());
+            }
             if self.drop_hooks.contains(&id) {
                 restricted.drop_hooks.insert(id.clone());
             }
@@ -925,6 +966,11 @@ impl TypeTable {
         self.drop_hooks.extend(other.drop_hooks.iter().cloned());
         self.clone_hooks.extend(other.clone_hooks.iter().cloned());
         self.keepers.extend(other.keepers.iter().cloned());
+        for (id, record) in &other.enum_classes {
+            self.enum_classes
+                .entry(id.clone())
+                .or_insert_with(|| record.clone());
+        }
         for (id, class) in &other.classes {
             // The declaring file's record wins over an importer's view of the class, and
             // brings the contents it describes: the two views list different properties
@@ -991,6 +1037,7 @@ impl TypeTable {
             | Type::Char
             | Type::Unit
             | Type::Nothing
+            | Type::EnumClass(_)
             | Type::Error => true,
             Type::Reference { mutable, .. } => !mutable,
             Type::Nullable(inner) => self.is_copy(inner),
@@ -1122,6 +1169,11 @@ pub enum Type {
     /// Nominal enum type, with one argument per type parameter of a generic enum. Its variants
     /// live in the checker's type table.
     Enum { id: NominalId, arguments: Vec<Type> },
+    /// A Kotlin enum class (D9 of `data-enum-sealed`): the ordinal of one of its entries, a
+    /// 32-bit integer, in typed code, and in a word a narrow immediate of the type id the
+    /// registry gives the enum class. Its entries are the variants, without payloads, of the
+    /// enum definition the type table holds under `id`.
+    EnumClass(NominalId),
     /// A class type (D2 of `classes`): a reference to a shared object of the class `id`. Its
     /// stored properties are the fields of the struct definition the type table holds under
     /// `id`, the object's contents, which [`Type::shared_contents`] names. The type checker and
@@ -1240,7 +1292,8 @@ impl Type {
             Type::Struct { id, .. }
             | Type::Enum { id, .. }
             | Type::Class { id, .. }
-            | Type::Interface { id, .. } => Some(id),
+            | Type::Interface { id, .. }
+            | Type::EnumClass(id) => Some(id),
             _ => None,
         }
     }
@@ -1587,6 +1640,7 @@ impl Type {
     /// Pushes the id of every struct and enum the type mentions, function types included.
     pub fn collect_nominal_ids(&self, out: &mut Vec<NominalId>) {
         match self {
+            Type::EnumClass(id) => out.push(id.clone()),
             Type::Struct { id, arguments }
             | Type::Enum { id, arguments }
             | Type::Class { id, arguments }
@@ -1896,6 +1950,7 @@ impl Type {
             | Type::Rc(_)
             | Type::Class { .. }
             | Type::Interface { .. }
+            | Type::EnumClass(_)
             | Type::Any
             // A string is an object (D14 of `strings-as-objects`): its word is the reference.
             | Type::String
@@ -1965,7 +2020,8 @@ impl Type {
             Type::Struct { id, .. }
             | Type::Enum { id, .. }
             | Type::Class { id, .. }
-            | Type::Interface { id, .. } => format!("{}.{}", id.module, id.name),
+            | Type::Interface { id, .. }
+            | Type::EnumClass(id) => format!("{}.{}", id.module, id.name),
             Type::Opaque(name) => name.clone(),
             Type::Unit => "Unit".to_string(),
             Type::List(_) => "List".to_string(),
@@ -1985,6 +2041,7 @@ impl Type {
                 id.name,
                 render_arguments(arguments, Type::qualified)
             ),
+            Type::EnumClass(id) => format!("{}::{}", id.module, id.name),
             Type::Reference { mutable, inner } => {
                 format!(
                     "{}{}",
@@ -2048,6 +2105,7 @@ impl fmt::Display for Type {
                 id.name,
                 render_arguments(arguments, Type::to_string)
             ),
+            Type::EnumClass(id) => write!(f, "{}", id.name),
             Type::Opaque(name) => write!(f, "{}", name),
             Type::Fn {
                 is_compose,

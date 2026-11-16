@@ -96,6 +96,10 @@ pub(crate) enum WordForm {
     String,
     /// An `Any`: the word itself.
     Word,
+    /// An entry of an enum class (D9 of `data-enum-sealed`): a narrow immediate of the enum
+    /// class's type id, which the registry assigns at link and the unit's descriptor of the
+    /// enum class holds as its tag, with the ordinal as payload.
+    Enum,
 }
 
 /// The word form of `ty`, which is not nullable, or `None` for a type that has none (D5): a
@@ -119,6 +123,7 @@ pub(crate) fn word_form(ty: &Type, machine: Option<MachineType>) -> Option<WordF
             number_form(machine?)
         }
         Type::Rc(_) => Some(WordForm::Share),
+        Type::EnumClass(_) => Some(WordForm::Enum),
         Type::String => Some(WordForm::String),
         // An interface value is a word (D2 of `interfaces-and-inheritance`); a test for an
         // interface is the directory's (D16).
@@ -230,7 +235,10 @@ pub(crate) fn descriptor_word(
 /// Whether `ty`, which is not nullable, is tested for without loading anything through the
 /// word: an immediate kind, by its tag, or `Any`, which every word but `null` is.
 pub(crate) fn tests_in_place(form: WordForm) -> bool {
-    matches!(form, WordForm::Immediate { .. } | WordForm::Word)
+    matches!(
+        form,
+        WordForm::Immediate { .. } | WordForm::Word | WordForm::Enum
+    )
 }
 
 #[cfg(test)]

@@ -1,0 +1,29 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/collections/list_of
+
+enum class Plain { A, B, C }
+
+class Box<T>(val value: T)
+
+fun main() {
+    val x: Any = Plain.C
+    println(x is Plain)
+    println(x as Plain)
+    println(Box(Plain.B).value)
+    println((x as? Plain)?.ordinal ?: -1)
+    val words = listOf<Any>(Plain.A, 1)
+    println(words[0])
+    println(words[1])
+    val n: Plain? = null
+    val m: Plain? = Plain.B
+    println(n == null)
+    println(m ?: Plain.C)
+    println(m == Plain.B)
+    println(x == Plain.C)
+    println(x.toString())
+    val box: Box<Plain> = Box(Plain.A)
+    val y: Plain = box.value
+    println(y.ordinal + 10)
+}

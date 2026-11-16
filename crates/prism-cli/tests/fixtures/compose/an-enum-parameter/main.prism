@@ -1,0 +1,31 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/state
+import /prism/core
+
+enum class Filter { All, Done }
+
+compose fun Chip(f: Filter) {
+    println("chip ${f.name}")
+}
+
+class Model(var filter: Filter)
+
+compose fun Screen(pass: &MutableState<Int>, model: &Model) {
+    println("pass ${pass.value}")
+    Chip(model.filter)
+}
+
+fun main() {
+    val pass = mutableStateOf(1)
+    val model = Model(Filter.All)
+    val c = composition { Screen(pass, model) }
+    // The same entry: the chip skips.
+    pass.value = 2
+    c.recompose()
+    // Another entry: it runs.
+    model.filter = Filter.Done
+    pass.value = 3
+    c.recompose()
+}

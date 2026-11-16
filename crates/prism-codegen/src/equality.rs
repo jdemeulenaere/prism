@@ -757,7 +757,14 @@ impl<'r, 'b, 'm, M: Module> Comparison<'r, 'b, 'm, M> {
     fn expand(&mut self, ty: &Type, left: Operand, right: Operand) -> Result<(), BackendError> {
         match ty {
             Type::Unit | Type::Nothing => {}
-            Type::Byte | Type::Short | Type::Int | Type::Long | Type::Bool | Type::Char => {
+            // An entry of an enum class is its ordinal (D9 of `data-enum-sealed`).
+            Type::Byte
+            | Type::Short
+            | Type::Int
+            | Type::Long
+            | Type::Bool
+            | Type::Char
+            | Type::EnumClass(_) => {
                 let equal = self
                     .builder
                     .ins()

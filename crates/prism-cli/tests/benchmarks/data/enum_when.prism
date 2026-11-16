@@ -1,0 +1,18 @@
+import /prism/core
+
+// An enum class of three entries, one chosen from the counter, then matched by a `when`.
+enum class Mode { Small, Medium, Large }
+
+fun pick(i: Int): Mode = if (i % 3 == 0) Mode.Small else if (i % 3 == 1) Mode.Medium else Mode.Large
+
+fun main() {
+    var total = 0
+    for (i in 0..<10000000) {
+        total += when (pick(i)) {
+            Mode.Small -> 1
+            Mode.Medium -> 1
+            Mode.Large -> 1
+        }
+    }
+    println(total)
+}

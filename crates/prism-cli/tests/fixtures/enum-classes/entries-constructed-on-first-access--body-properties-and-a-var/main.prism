@@ -1,0 +1,31 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+enum class Level(val weight: Int, label: String) {
+    Low(1, "low"),
+    High(10, "high");
+
+    val title: String = label + "!"
+    var visits: Int = 0
+
+    val heavy: Boolean
+        get() = weight > 5
+
+    fun visit(): Int {
+        visits += 1
+        return visits
+    }
+}
+
+fun main() {
+    println(Level.High.title)
+    println(Level.Low.heavy)
+    println(Level.High.heavy)
+    Level.High.visit()
+    Level.High.visit()
+    println(Level.High.visits)
+    println(Level.Low.visits)
+    Level.Low.visits = 7
+    println(Level.Low.visit())
+}

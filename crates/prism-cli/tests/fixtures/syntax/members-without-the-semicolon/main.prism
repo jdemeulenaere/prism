@@ -1,0 +1,2 @@
+// expect: E2001
+enum class E { A, B fun f(): Int = 1 }

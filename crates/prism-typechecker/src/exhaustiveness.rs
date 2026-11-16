@@ -227,6 +227,12 @@ impl Matrix<'_> {
                         .collect(),
                 )
             }
+            // An enum class is covered by naming each entry (D12 of `data-enum-sealed`).
+            Type::EnumClass(id) => Some(
+                (0..self.types.enum_entries(id).len())
+                    .map(|index| (Constructor::Variant(index), Vec::new()))
+                    .collect(),
+            ),
             Type::Struct { id, arguments } => {
                 let fields = self.types.instantiated_fields(id, arguments)?;
                 Some(vec![(
@@ -255,7 +261,7 @@ impl Matrix<'_> {
                 .types
                 .instantiated_variant(id, arguments, *index)
                 .unwrap_or_default(),
-            (_, Type::Enum { .. }) => Vec::new(),
+            (_, Type::Enum { .. } | Type::EnumClass(_)) => Vec::new(),
             _ => self
                 .constructors(ty)
                 .and_then(|all| {
@@ -444,6 +450,11 @@ impl Matrix<'_> {
                             .and_then(|variants| variants.get(*index))
                             .map_or("?", |(name, _)| name.as_str());
                         format!("{}.{}{}", id.name, name, arguments)
+                    }
+                    (Constructor::Variant(index), Type::EnumClass(id)) => {
+                        let entries = self.types.enum_entries(id);
+                        let name = entries.get(*index).copied().unwrap_or("?");
+                        format!("{}.{}", id.name, name)
                     }
                     (Constructor::Struct, Type::Struct { id, .. }) => {
                         format!("{}{}", id.name, arguments)

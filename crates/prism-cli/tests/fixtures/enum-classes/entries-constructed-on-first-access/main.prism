@@ -1,0 +1,16 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun loud(n: Int): Int {
+    println("make $n")
+    return n
+}
+
+enum class E(val v: Int) { A(loud(1)), B(loud(2)) }
+
+fun main() {
+    println(E.B.name)
+    println(E.B.v)
+    println(E.A.v)
+}

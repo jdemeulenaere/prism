@@ -189,6 +189,14 @@ impl TypeChecker {
             Ok(None) => {}
             Err(()) => return self.give_up_call(receiver, args, span),
         }
+        // `toString()`, `hashCode()` and `compareTo` of an enum class's value (D9 of
+        // `data-enum-sealed`).
+        if let (Type::EnumClass(id), false) = (peel_indirection(&receiver_ty), is_safe_nav) {
+            let id = id.clone();
+            if let Some(call) = self.enum_class_method(&id, receiver, member, args, span) {
+                return call;
+            }
+        }
         // `a to b`, or `a.to(b)`, is the call `to(a, b)` of a function in scope when the
         // receiver's type has no `to` (D16 of `kotlin-collections`): Kotlin's `to` is an
         // extension of a bare type parameter, which `/prism/core/pair` declares as a function

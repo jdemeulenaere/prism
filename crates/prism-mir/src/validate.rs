@@ -1069,7 +1069,10 @@ impl Validator<'_> {
             }
             Rvalue::Discriminant(place) => {
                 if let Some(subject) = self.place_type(place, at) {
-                    if !matches!(subject, Type::Enum { .. } | Type::Nullable(_)) {
+                    if !matches!(
+                        subject,
+                        Type::Enum { .. } | Type::EnumClass(_) | Type::Nullable(_)
+                    ) {
                         self.report(format!("{} reads the discriminant of a {}", at, subject));
                     }
                 }

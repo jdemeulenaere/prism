@@ -605,6 +605,7 @@ impl Linker {
             unit.base_cells,
             unit.sized_descriptors,
             unit.type_claims,
+            unit.type_ids,
         )
     }
 
@@ -1113,7 +1114,8 @@ fn tagged_descriptor(name: &str, bytes: &[u8]) -> Result<(u32, Vec<u8>), Backend
     use prism_runtime::TypeDescriptor;
     const FINGERPRINT: usize = std::mem::offset_of!(TypeDescriptor, fingerprint);
     const TAG: usize = std::mem::offset_of!(TypeDescriptor, tag);
-    if bytes.len() != std::mem::size_of::<TypeDescriptor>() {
+    // An enum class's descriptor is followed by its table (D9 of `data-enum-sealed`).
+    if bytes.len() < std::mem::size_of::<TypeDescriptor>() {
         return Err(BackendError::new(format!(
             "{} asks for a type id and is not a type descriptor: it has {} bytes",
             name,
@@ -1362,6 +1364,7 @@ impl<'m> ArtifactBuilder<'m> {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn finish(
         mut self,
         values: Vec<ValueRecord>,
@@ -1370,6 +1373,7 @@ impl<'m> ArtifactBuilder<'m> {
         base_cells: Vec<(DataId, BaseCell)>,
         sized_descriptors: Vec<SizedDescriptor>,
         type_claims: Vec<(u64, String)>,
+        type_ids: Vec<String>,
     ) -> Result<UnitArtifact, BackendError> {
         // A cell is declared by its unit and defined by the load.
         let mut offset_cells = Vec::with_capacity(cells.len());
@@ -1387,9 +1391,8 @@ impl<'m> ArtifactBuilder<'m> {
             functions: self.functions,
             data: self.data,
             values,
-            // No type of the language asks for an id yet: the kinds that are immediates today
-            // are the runtime's own (D14 of `uniform-words`).
-            type_ids: Vec::new(),
+            // The enum classes' descriptors (D9 of `data-enum-sealed`).
+            type_ids,
             type_claims,
             layouts,
             offset_cells,

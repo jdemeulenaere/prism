@@ -1,0 +1,15 @@
+// expect: ok
+enum class Color(val rgb: Int) {
+    Red(0xFF0000),
+    Green(0x00FF00);
+
+    fun hex(): String = ""
+}
+
+enum class E { A, B, }
+
+enum class Single { Only; }
+
+enum Old { A, B }
+
+fun f(data: Int, sealed: Int): Int = data + sealed

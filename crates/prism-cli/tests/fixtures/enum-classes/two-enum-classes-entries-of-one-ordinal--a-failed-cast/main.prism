@@ -1,0 +1,14 @@
+// expect: ok
+// run: 101
+import /prism/core
+
+enum class Color { Red, Green }
+
+enum class Size { Small, Large }
+
+fun main() {
+    val small: Any = Size.Small
+    val word: Any = Size.Small
+    println(small as Size)
+    println(word as Color)
+}

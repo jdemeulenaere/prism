@@ -1488,6 +1488,16 @@ impl Validator<'_> {
                 fields,
                 ..
             } => {
+                // An entry of an enum class has no payloads (D9 of `data-enum-sealed`).
+                if matches!(part, Type::EnumClass(id) if id == enum_id) {
+                    if !fields.is_empty() && self.error_free {
+                        self.report(format!(
+                            "when {} matches an entry of {} with sub-patterns",
+                            when.0, enum_id.name
+                        ));
+                    }
+                    return;
+                }
                 let matches = matches!(part, Type::Enum { id, arguments: a } if id == enum_id && a == arguments);
                 if !matches {
                     if self.error_free {

@@ -178,6 +178,7 @@ fn classify_at(
         | Type::IntArray
         | Type::Unit
         | Type::Nothing
+        | Type::EnumClass(_)
         | Type::Any => None,
         // A class value is a reference to an object, whatever the object holds (D2 of
         // `classes`).
@@ -299,6 +300,7 @@ impl BodyChecker<'_> {
                 | Constant::Double(_)
                 | Constant::Bool(_)
                 | Constant::Char(_)
+                | Constant::Entry { .. }
                 | Constant::String(_)
                 | Constant::Unit
                 | Constant::TopLevelValue(_)

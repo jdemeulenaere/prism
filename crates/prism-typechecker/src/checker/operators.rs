@@ -693,6 +693,7 @@ pub(super) fn has_builtin_operators(ty: &Type) -> bool {
             ty,
             Type::Bool
                 | Type::Char
+                | Type::EnumClass(_)
                 | Type::String
                 | Type::Unit
                 | Type::Error

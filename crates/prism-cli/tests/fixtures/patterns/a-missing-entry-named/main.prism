@@ -1,0 +1,8 @@
+// expect: E4009
+enum class Color { Red, Green, Blue }
+
+fun f(c: Color?): Int = when (c) {
+    Color.Red -> 1
+    Green -> 2
+    null -> 0
+}

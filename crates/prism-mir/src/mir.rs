@@ -693,6 +693,12 @@ pub enum Constant {
     Unit,
     /// `null`, of the nullable type it is used at.
     Null(Type),
+    /// An entry of an enum class, by its ordinal (D9 of `data-enum-sealed`): of the type
+    /// [`Type::EnumClass`] of `enum_id`.
+    Entry {
+        enum_id: NominalId,
+        ordinal: u32,
+    },
     /// A shared borrow `&T` of a top-level `val` (D5).
     TopLevelValue(DeclarationPath),
     /// The location of the call it is passed to, an `Int` word: in a body with a caller

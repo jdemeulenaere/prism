@@ -183,6 +183,12 @@ impl TypeChecker {
                         }
                         Type::Enum { id, arguments }
                     }
+                    Some(Type::EnumClass(id)) => {
+                        if !arguments.is_empty() {
+                            return Type::Error;
+                        }
+                        Type::EnumClass(id)
+                    }
                     // A class or an interface with its written arguments (D6 of
                     // `generic-classes`); a wrong count is reported by
                     // `check_annotation_names` (`E4020`).

@@ -371,6 +371,7 @@ impl Printer<'_> {
             Constant::Null(_) => "null".to_string(),
             Constant::TopLevelValue(path) => format!("&{}", path),
             Constant::CallerLocation => "caller_location".to_string(),
+            Constant::Entry { enum_id, ordinal } => format!("{}#{}", enum_id.name, ordinal),
         }
     }
 

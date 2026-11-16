@@ -170,6 +170,9 @@ pub enum ExportedSymbol {
         drop_hook: bool,
         /// Whether its file declares a clone hook for it (D10 of `drop-and-clone-hooks`).
         clone_hook: bool,
+        /// For an enum class (D9 of `data-enum-sealed`), its name qualified by its file's
+        /// package; `None` for a Prism enum.
+        enum_class: Option<String>,
     },
     /// An exported top-level `val` (top-level declarations are always immutable).
     Var {
@@ -377,8 +380,13 @@ impl ExportedSymbol {
                 equality,
                 drop_hook,
                 clone_hook,
+                enum_class,
             } => {
                 hasher.write_str("enum");
+                if let Some(qualified_name) = enum_class {
+                    hasher.write_str("enum class");
+                    hasher.write_str(qualified_name);
+                }
                 hasher.write_str(visibility.as_str());
                 hasher.write_str(name);
                 hash_marker(*marker, hasher);
@@ -769,7 +777,11 @@ fn struct_header(s: &StructDecl) -> NominalHeader {
 fn enum_header(e: &EnumDecl) -> NominalHeader {
     let members: Vec<&Type> = e.variants.iter().flat_map(|v| &v.fields).collect();
     NominalHeader {
-        kind: NominalKind::Enum,
+        kind: if e.is_class() {
+            NominalKind::EnumClass
+        } else {
+            NominalKind::Enum
+        },
         marker: e.marker,
         marker_parameters: marker_parameters(&e.type_parameters, &members),
     }
@@ -886,6 +898,10 @@ pub struct AbiTypeDefinition {
     pub keeper: bool,
     /// The index of the struct's field annotated `@Embedded` (D7 of `library-state`).
     pub embedded: Option<usize>,
+    /// For an enum class (D9 of `data-enum-sealed`), its name qualified by its file's package
+    /// (`probe.Plain`), which its entries' hashes and `valueOf`'s error print; `None` for any
+    /// other type.
+    pub enum_class: Option<String>,
 }
 
 impl AbiTypeDefinition {
@@ -893,6 +909,7 @@ impl AbiTypeDefinition {
     pub fn kind(&self) -> NominalKind {
         match &self.members {
             AbiTypeMembers::Fields(_) => NominalKind::Struct,
+            AbiTypeMembers::Variants(_) if self.enum_class.is_some() => NominalKind::EnumClass,
             AbiTypeMembers::Variants(_) => NominalKind::Enum,
             AbiTypeMembers::Class(class) if class.kind.is_interface() => NominalKind::Interface,
             AbiTypeMembers::Class(_) => NominalKind::Class,
@@ -972,6 +989,10 @@ impl AbiTypeDefinition {
             hasher.write_str("embedded");
             hasher.write_u64(index as u64);
         }
+        if let Some(qualified_name) = &self.enum_class {
+            hasher.write_str("enum class");
+            hasher.write_str(qualified_name);
+        }
     }
 }
 
@@ -1039,6 +1060,7 @@ pub fn type_definitions(
             clone_hook: false,
             keeper: false,
             embedded: None,
+            enum_class: None,
         })
         .collect::<Vec<_>>();
     file.declarations
@@ -1056,6 +1078,7 @@ pub fn type_definitions(
                 clone_hook: hooks.clone.contains(s.name.as_str()),
                 keeper: s.is_keeper(),
                 embedded: s.fields.iter().position(|field| field.is_embedded()),
+                enum_class: None,
             }),
             Declaration::Enum(e) => Some(AbiTypeDefinition {
                 module: module.to_string(),
@@ -1069,6 +1092,9 @@ pub fn type_definitions(
                 clone_hook: hooks.clone.contains(e.name.as_str()),
                 keeper: false,
                 embedded: None,
+                enum_class: e
+                    .is_class()
+                    .then(|| e.qualified_name(file.package.as_ref())),
             }),
             _ => None,
         })
@@ -1550,6 +1576,9 @@ impl FileAbi {
                         equality: equality.contains(e.name.as_str()),
                         drop_hook: hooks.drop.contains(e.name.as_str()),
                         clone_hook: hooks.clone.contains(e.name.as_str()),
+                        enum_class: e
+                            .is_class()
+                            .then(|| e.qualified_name(file.package.as_ref())),
                     });
                 }
 
