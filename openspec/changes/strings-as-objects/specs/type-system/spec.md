@@ -46,15 +46,19 @@ A struct, an enum, a `List<T>`, a `Heap<T>`, a function type, `Unit`, a referenc
 - **THEN** the type checker emits `E4005`, with help saying that a `T` is not known to have a word form, and no suggestion of `Rc(...)`
 
 ### Requirement: Type Tests Have Type Boolean
-`e is T` and `e !is T` MUST have the type `Boolean`. `e` MUST be an `Any` or an `Any?`, or a shared reference to one, and is read in place, never moved. `T` MUST be `Boolean`, `Char`, a number type, `String`, an `Rc` type or `Any`, or the nullable of one, for which `null` passes. A test MUST NOT change the type of `e` afterwards.
+`e is T` and `e !is T` MUST have the type `Boolean`. `e` MUST be an `Any`, a value of a class or interface type, the nullable of one, or a shared reference to one, and is read in place, never moved. `T` MUST be `Boolean`, `Char`, a number type, `String`, an `Rc` type, a class, an interface or `Any`, or the nullable of one, for which `null` passes. What a test proves about `e` afterwards is in "Type Tests Give Facts".
 
 #### Scenario: Type tests typecheck
 - **WHEN** `struct Todo { val id: Int }` is declared and `fun f(x: Any, y: &Any?): Boolean = x is Double || x !is Rc<Todo> || y is Char? || y is Any` is checked
 - **THEN** the file typechecks, and `x` is still usable after the tests
 
 #### Scenario: A test does not change the operand's type
-- **WHEN** `fun f(x: Any): Double = if (x is Double) x else 0.0` is checked
-- **THEN** the type checker emits `E4005` at `x`: it is still an `Any`
+- **WHEN** `fun f(x: Any): Double = if (x is Double) x else 0.0` and `fun g(x: Any): Double { val t = x is Double; return x }` are checked
+- **THEN** `f` typechecks, `x` being a `Double` in the branch the test guards, and the type checker emits `E4005` at `x` in `g`: outside such a branch it is still an `Any`
+
+#### Scenario: Tests between classes and interfaces
+- **WHEN** `interface Named`, `open class Shape`, `class Circle : Shape(), Named` and `class Other` are declared and `fun f(s: Shape, n: Named?, c: Circle): Boolean = s is Circle || s is Named || n is Shape || n !is Named? || c is Shape || s is Other` is checked
+- **THEN** the file typechecks: `c is Shape` is always true and `s is Other` always false, and neither is an error
 
 #### Scenario: Testing and casting a string
 - **WHEN** `fun text(x: &Any): String = if (x is String) x as String else "other"` is declared and `fun main() { val a: Any = "abc"; val n: Any = 7; println(text(a).length); println(text(n)); println((n as? String) == null); println(a as String) }` runs with `--check-allocations`

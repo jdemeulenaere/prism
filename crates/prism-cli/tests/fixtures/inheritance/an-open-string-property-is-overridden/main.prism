@@ -1,0 +1,19 @@
+// expect: ok
+// run: 0
+import /prism/core
+open class Animal(val id: Int) {
+    open val name: String = "animal"
+    open fun describe(): String = "$name $id"
+}
+class Dog(id: Int) : Animal(id) {
+    override val name: String = "dog " + id.toString()
+}
+fun main() {
+    val a: Animal = Dog(3)
+    println(a.name)
+    println(a.describe())
+    val b = Animal(1)
+    println(b.name + "!")
+    val n = a.name
+    println(n.length)
+}
