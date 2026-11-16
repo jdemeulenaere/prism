@@ -1,5 +1,7 @@
 //! Developer CLI for the Prism programming language (`prism`).
 
+mod memory_limit;
+
 use prism_abi::FileAbi;
 use prism_formatter::files::{FileError, FileOutcome};
 use prism_formatter::FormatError;
@@ -99,6 +101,7 @@ ENVIRONMENT:
 
 fn main() {
     let started = std::time::Instant::now();
+    memory_limit::start();
     let args: Vec<String> = env::args().collect();
 
     if args.len() < 2 {
