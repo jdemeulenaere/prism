@@ -166,18 +166,20 @@ struct Record {
 /// The records, as of `numeric-tower`'s flag day (2026-11-16): measured at `e7872dd2`, where
 /// `Int` became 32 bits and its arithmetic stopped checking for overflow. They were recorded
 /// first at `frame-measurement`'s archive (`39727e5c`); the commit that wrote these says by how
-/// much each moved.
+/// much each moved. The allocations of the click, toggle and typing frames are 3 since
+/// `strings-as-objects` made a string one shared object: a text node holds a share of the
+/// string it is given, where it allocated a copy of it.
 const COUNTER_CLICK: Record = Record {
     instructions: 69_543,
-    allocations: 4,
+    allocations: 3,
 };
 const TODO_TOGGLE: Record = Record {
     instructions: 3_808_894,
-    allocations: 4,
+    allocations: 3,
 };
 const TODO_TYPING: Record = Record {
     instructions: 6_604_623,
-    allocations: 4,
+    allocations: 3,
 };
 const COUNTER_EMPTY_CLICK: Record = Record {
     instructions: 9_832,
