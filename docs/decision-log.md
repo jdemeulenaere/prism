@@ -4,6 +4,24 @@ Major decisions by the owner (see [`north-star.md`](north-star.md)): those that 
 
 Newest first.
 
+## D-023 (2026-11-17): Data classes, enum classes, objects and sealed types, and where they differ from Kotlin
+
+Decided by `data-enum-sealed` (archived); recorded because users meet each of these.
+
+- **A data class is a counted object of a final class**, with Kotlin's `equals`, `hashCode`, `toString`, `copy` and `componentN` to the character. Their cost is kept off the compiler: `copy` and `componentN` are written at the call, the other members walk a static table (0.16 ms of compile time per data class, where writing them out as functions cost 1.0 ms).
+- **Identity is not defined on values**: `===` on a data class whose properties are all `val`, and on a `String`, is rejected with Kotlin's own wording and help naming `==`. No program then prints something Kotlin does not, and such values may later be stored inline. A data class with a `var`, a data object and anything seen through `Any` keep identity.
+- **An enum class is its ordinal in typed code and an immediate in a word**, so an entry never allocates and two enum classes' entries never compare equal. An entry's `hashCode()` is a fixed hash of its qualified name (the JVM's differs per run), so nothing may depend on its value.
+- **An `object` is made on first access.** Two objects whose initializers read each other raise `read during its own initialization`, where the JVM reads a zero: a rejection at run time instead of a silent default.
+- **A sealed type's subtypes live in its own file** and are listed in its ABI entry: exhaustiveness of a `when` never depends on a file the `when` does not import (D-013). Kotlin's same-package rule is not offered.
+- **Kotlin's `when`** (`is`, `!is`, `in`, `!in`, guards, exhaustive statements over sealed types and enum classes) sits beside the older patterns in one construct.
+- **Composables keep class values by a share**: compared by identity, or with `==` for a data class of `val`s, as Compose compares stable values.
+- **`struct` and the payload `enum` stay** until stage 7's codemod; the guide tells users to write data classes, sealed types and enum classes.
+- Under `--watch`, a changed enum or object layout runs `main` again (D-016).
+
+Checked against Kotlin 2.1.10 run offline: 2,000 generated programs (77,715 lines) and every property kind through every path. Not built, each rejected with an error that says what to write: enum entries with bodies, enum classes implementing interfaces, nested enum classes (`enum-class-bodies`), type aliases, value classes.
+
+Open costs, none loosened: `hashCode()` of ten `Int`s 5.8 ns against 2.5, an enum class's property read 4.0 ns against 1.5, an object's member access 1.8 ns against 0.5.
+
 ## D-022 (2026-11-17): The user's answers: grouped imports, installs, gates as ceilings, hot reload, and porting Compose from its sources
 
 Five things the user settled, in their words.
