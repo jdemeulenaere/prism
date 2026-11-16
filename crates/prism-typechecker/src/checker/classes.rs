@@ -783,7 +783,7 @@ impl TypeChecker {
                         continue;
                     }
                     if declaration.is_operator {
-                        if !self.check_operator_declaration(&declaration, Some(&class_ty)) {
+                        if !self.check_operator_declaration(&declaration, Some(&class_ty), true) {
                             continue;
                         }
                         // The conventions whose receiver is lent are those of values that are
@@ -791,6 +791,8 @@ impl TypeChecker {
                         if !matches!(
                             declaration.name.as_str(),
                             "plus"
+                                | "compareTo"
+                                | "contains"
                                 | "minus"
                                 | "times"
                                 | "div"
@@ -1329,6 +1331,10 @@ impl TypeChecker {
                 })
                 .collect();
             self.hidden_member_signatures.insert(id.clone(), signatures);
+            for member in class.functions.iter().filter(|member| member.is_operator) {
+                self.hidden_operator_members
+                    .insert((id.clone(), function_key(&member.name)));
+            }
         }
         self.classes.insert(id.clone(), info);
     }
@@ -2994,7 +3000,46 @@ impl TypeChecker {
                         },
                         _ => super::object_expressions::SamSource::Function(&argument.value),
                     };
-                    return self.infer_sam_conversion(id, source, span);
+                    // Its arguments: written (`Comparator<Int> { ... }`), else the expected
+                    // type's, else the lambda's parameter types (D7 of `generic-classes`).
+                    let count = self.types.nominal_parameters(id).len();
+                    let given: Vec<Type> = if !type_arguments.is_empty() {
+                        if type_arguments.len() != count {
+                            let first = &type_arguments[0];
+                            let last = &type_arguments[type_arguments.len() - 1];
+                            self.errors.push(TypeError::WrongTypeArgumentCount {
+                                owner: format!("type '{}'", id.name),
+                                expected: count,
+                                found: type_arguments.len(),
+                                span: first.span.merge(last.span),
+                            });
+                            return self.error_node(Vec::new(), span);
+                        }
+                        type_arguments
+                            .iter()
+                            .map(|ty| self.lower_type(ty))
+                            .collect()
+                    } else {
+                        match expected.map(super::ownership::peel_indirection) {
+                            Some(Type::Interface {
+                                id: expected_id,
+                                arguments,
+                            }) if expected_id == id => arguments.clone(),
+                            Some(Type::Nullable(inner)) => match inner.as_ref() {
+                                Type::Interface {
+                                    id: expected_id,
+                                    arguments,
+                                } if expected_id == id => arguments.clone(),
+                                _ => Vec::new(),
+                            },
+                            _ => Vec::new(),
+                        }
+                    };
+                    let interface = Type::Interface {
+                        id: id.clone(),
+                        arguments: given,
+                    };
+                    return self.infer_sam_conversion(&interface, source, span);
                 }
             }
         }

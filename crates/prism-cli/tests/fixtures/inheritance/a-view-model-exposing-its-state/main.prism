@@ -1,0 +1,42 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+interface StateFlow<out T> {
+    val value: T
+}
+
+class MutableStateFlow<T>(override var value: T) : StateFlow<T>
+
+fun <T> MutableStateFlow<T>.update(function: (T) -> T) {
+    value = function(value)
+}
+
+interface FeedUiState
+
+class Loading : FeedUiState
+
+class Failed(val code: Int) : FeedUiState
+
+class FeedViewModel {
+    private val _uiState = MutableStateFlow<FeedUiState>(Loading())
+    val uiState: StateFlow<FeedUiState> = _uiState
+
+    fun fail() {
+        _uiState.value = Failed(3)
+    }
+
+    fun retry() {
+        _uiState.update { state -> if (state is Failed) Loading() else state }
+    }
+}
+
+fun main() {
+    val vm = FeedViewModel()
+    println(vm.uiState.value is Loading)
+    vm.fail()
+    val s = vm.uiState.value
+    println(if (s is Failed) s.code else 0)
+    vm.retry()
+    println(vm.uiState.value is Loading)
+}

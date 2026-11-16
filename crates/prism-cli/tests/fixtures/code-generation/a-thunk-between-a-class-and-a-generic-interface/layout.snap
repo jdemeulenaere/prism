@@ -14,6 +14,6 @@ contents of main::Reversed (size 0, align 1)
     1 hashCode() -> prism/core/primitives::Any.identityHashCode
     2 toString() -> prism/core/primitives::Any.defaultToString
     3 compare() -> main::main.Reversed.compare
-    as main::Comparator
+    as prism/core/comparator::Comparator
     0 compare() -> main::main.Reversed.compare#as(Comparator)
 nullable Any? (size 8, align 8, null word)

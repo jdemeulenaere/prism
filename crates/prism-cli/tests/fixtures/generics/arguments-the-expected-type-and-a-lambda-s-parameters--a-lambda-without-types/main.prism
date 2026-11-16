@@ -1,0 +1,6 @@
+// expect: E4013
+import /prism/core/comparator
+
+fun f() {
+    val c = Comparator { x, y -> 0 }
+}

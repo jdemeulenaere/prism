@@ -163,11 +163,14 @@ impl TypeChecker {
     /// convention with its convention's shape (D5): receiver modes, parameters and, when the
     /// result is written, the result (an inferred one is checked once inferred, by
     /// [`Self::check_operator_result`]). `receiver` is the lowered receiver type of an
-    /// extension, `None` for a plain function. Gives whether the declaration is valid.
+    /// extension, `None` for a plain function. `member` is set for a member function of a
+    /// class or an interface, whose receiver is the object: `compareTo` and `contains` take it
+    /// as every member does (D13 of `generic-classes`). Gives whether the declaration is valid.
     pub(super) fn check_operator_declaration(
         &mut self,
         f: &FunctionDecl,
         receiver: Option<&Type>,
+        member: bool,
     ) -> bool {
         let report = |checker: &mut Self, message: String, help: Option<String>| {
             checker.errors.push(TypeError::InvalidOperatorDeclaration {
@@ -277,6 +280,7 @@ impl TypeChecker {
         // Receiver modes.
         let mode_ok = match convention {
             Convention::Arithmetic | Convention::Unary => mode != ReceiverMode::Mutable,
+            Convention::CompareTo | Convention::Contains if member => true,
             Convention::CompareTo
             | Convention::Equals
             | Convention::Contains

@@ -1,0 +1,10 @@
+// `Comparable`: a type whose values are ordered against values of `T`, as Kotlin's `kotlin.Comparable`.
+package prism.core
+
+// A value ordered against `other`: negative, zero or positive as this value is less than,
+// equal to or greater than it. `a < b`, `a <= b`, `a > b` and `a >= b` compare `a.compareTo(b)`
+// with zero. `in T`: a `Comparable<Any>` orders values of every type. Numbers and strings do
+// not implement it until the collections give their descriptors tables.
+public interface Comparable<in T> {
+    public operator fun compareTo(other: T): Int
+}

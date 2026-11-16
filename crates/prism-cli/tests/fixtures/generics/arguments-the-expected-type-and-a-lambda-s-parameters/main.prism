@@ -1,0 +1,13 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/comparator
+
+class Box<T>(val value: T)
+
+fun main() {
+    val a = Box(1)
+    val b: Box<Any> = Box(2)
+    val c = Comparator { x: Int, y: Int -> x - y }
+    println(a.value + (b.value as Int) + c.compare(5, 2))
+}

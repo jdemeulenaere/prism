@@ -1,0 +1,10 @@
+// expect: E4048
+interface Source<T> {
+    fun next(): T
+}
+
+fun <T> keep(x: T) {
+    val s = object : Source<T> {
+        override fun next(): T = x
+    }
+}

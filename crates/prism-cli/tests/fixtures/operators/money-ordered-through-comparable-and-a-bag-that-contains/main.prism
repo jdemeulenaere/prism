@@ -1,0 +1,21 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/comparable
+
+class Money(val cents: Int) : Comparable<Money> {
+    override fun compareTo(other: Money): Int = cents - other.cents
+}
+
+class Bag(val limit: Int) {
+    operator fun contains(m: Money): Boolean = m.cents <= limit
+}
+
+fun main() {
+    val a = Money(3)
+    val b = Money(5)
+    println(a < b)
+    println(a >= b)
+    println(Money(4) in Bag(4))
+    println(b !in Bag(4))
+}

@@ -1,0 +1,23 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/comparator
+
+class Money(val cents: Long)
+
+fun first(a: Money, b: Money, order: Comparator<Money>): Money = if (order.compare(a, b) <= 0) a else b
+
+fun larger(a: Long, b: Long, order: Comparator<Long>): Long = if (order.compare(a, b) >= 0) a else b
+
+fun main() {
+    val cheap = object : Comparator<Money> {
+        override fun compare(a: Money, b: Money): Int = if (a.cents < b.cents) -1 else 1
+    }
+    val dear = Comparator<Money> { a, b -> if (a.cents > b.cents) -1 else 1 }
+    println(first(Money(3000000000L), Money(5L), cheap).cents)
+    println(first(Money(3000000000L), Money(5L), dear).cents)
+    println(larger(3000000000L, 7L) { a, b -> if (a < b) -1 else 1 })
+    val loose: Comparator<Any> = Comparator { a: Any, b: Any -> 0 }
+    val money: Comparator<Money> = loose
+    println(money.compare(Money(1L), Money(2L)))
+}

@@ -347,6 +347,48 @@ impl TypeChecker {
         Some(Some(ty.clone()))
     }
 
+    /// Whether the member function keyed `key` of the class or interface `id`, an override,
+    /// overrides an operator, directly or through other overrides: an override of an
+    /// operator member is an operator whether or not it writes `operator` (D13).
+    pub(super) fn overrides_operator(&self, id: &NominalId, key: &str) -> bool {
+        let mut owner = id.clone();
+        // A chain of overrides ends at its introducer; the bound only guards a cycle, which
+        // the supertype checks reject.
+        for _ in 0..256 {
+            let found = self
+                .override_candidates(&owner)
+                .into_iter()
+                .find_map(|candidate| {
+                    if let Some(member) = self
+                        .classes
+                        .get(&candidate)
+                        .and_then(|info| super::inheritance::member_with_key(info, key))
+                    {
+                        return Some(match member {
+                            super::classes::Member::Function(function) => (
+                                candidate,
+                                function.extension.is_operator,
+                                function.modifiers.is_override,
+                            ),
+                            _ => (candidate, false, false),
+                        });
+                    }
+                    let (_, is_override) =
+                        self.hidden_member_signatures.get(&candidate)?.get(key)?;
+                    let is_operator = self
+                        .hidden_operator_members
+                        .contains(&(candidate.clone(), key.to_string()));
+                    Some((candidate, is_operator, *is_override))
+                });
+            match found {
+                Some((_, true, _)) => return true,
+                Some((next, false, true)) => owner = next,
+                _ => return false,
+            }
+        }
+        false
+    }
+
     /// The type of the member keyed `key` that an override in `id` overrides: the nearest
     /// declaration in its supertypes (in the order of [`TypeChecker::override_candidates`]),
     /// whether this file registered its members or knows it for its contents alone. `None`

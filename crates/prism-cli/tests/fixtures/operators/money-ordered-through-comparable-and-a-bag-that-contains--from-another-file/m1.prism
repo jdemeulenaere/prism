@@ -1,0 +1,24 @@
+import /prism/core/comparable
+import /prism/core/comparator
+
+public interface Src<T> {
+    public fun produce(): T
+}
+
+public class Money(val cents: Long) : Comparable<Money> {
+    override fun compareTo(other: Money): Int = if (cents < other.cents) -1 else if (cents == other.cents) 0 else 1
+}
+
+public fun <T> keep(x: T): Src<T> = object : Src<T> {
+    override fun produce(): T = x
+}
+
+public fun longs(): Src<Long> = object : Src<Long> {
+    override fun produce(): Long = 3000000000L
+}
+
+public fun byCents(): Comparator<Money> = Comparator { a, b -> if (a.cents < b.cents) 1 else -1 }
+
+public class Wallet(val limit: Long) {
+    public operator fun contains(m: Money): Boolean = m.cents <= limit
+}

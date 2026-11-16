@@ -1,0 +1,24 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/comparable
+
+class Money(val cents: Int) : Comparable<Money> {
+    override fun compareTo(other: Money): Int = cents - other.cents
+}
+
+fun <T : Comparable<T>> larger(a: T, b: T): T = if (a > b) a else b
+
+class Best<T : Comparable<T>>(var best: T) {
+    fun offer(x: T) {
+        if (x.compareTo(best) > 0) best = x
+    }
+}
+
+fun main() {
+    println(larger(Money(3), Money(5)).cents)
+    val b = Best(Money(1))
+    b.offer(Money(4))
+    b.offer(Money(2))
+    println(b.best.cents)
+}

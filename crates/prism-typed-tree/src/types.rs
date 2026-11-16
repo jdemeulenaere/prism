@@ -1577,6 +1577,78 @@ impl Type {
         }
     }
 
+    /// The type with each type parameter for which `replace` gives a type replaced by it,
+    /// function types included; the others are kept.
+    pub fn map_parameters(&self, replace: &dyn Fn(&TypeParameter) -> Option<Type>) -> Type {
+        let map = |ty: &Type| ty.map_parameters(replace);
+        match self {
+            Type::Parameter(parameter) => replace(parameter).unwrap_or_else(|| self.clone()),
+            Type::Reference { mutable, inner } => Type::Reference {
+                mutable: *mutable,
+                inner: Box::new(map(inner)),
+            },
+            Type::Nullable(inner) => map(inner).nullable(),
+            Type::Heap(inner) => Type::Heap(Box::new(map(inner))),
+            Type::Rc(inner) => Type::Rc(Box::new(map(inner))),
+            Type::List(inner) => Type::List(Box::new(map(inner))),
+            Type::Struct { id, arguments } => Type::Struct {
+                id: id.clone(),
+                arguments: arguments.iter().map(map).collect(),
+            },
+            Type::Enum { id, arguments } => Type::Enum {
+                id: id.clone(),
+                arguments: arguments.iter().map(map).collect(),
+            },
+            Type::Class { id, arguments } => Type::Class {
+                id: id.clone(),
+                arguments: arguments.iter().map(map).collect(),
+            },
+            Type::Interface { id, arguments } => Type::Interface {
+                id: id.clone(),
+                arguments: arguments.iter().map(map).collect(),
+            },
+            Type::Fn {
+                is_compose,
+                receiver,
+                params,
+                kinds,
+                ret,
+            } => Type::Fn {
+                is_compose: *is_compose,
+                receiver: *receiver,
+                params: params.iter().map(map).collect(),
+                kinds: kinds.clone(),
+                ret: Box::new(map(ret)),
+            },
+            other => other.clone(),
+        }
+    }
+
+    /// Whether the type mentions a type parameter of a function, a struct or an enum, which
+    /// is instantiated, anywhere, function types included; a class's parameters and stars,
+    /// which are erased to the word, do not count (D12 of `generic-classes`).
+    pub fn mentions_function_parameter(&self) -> bool {
+        match self {
+            Type::Parameter(parameter) => parameter.owner == ParameterOwner::Function,
+            Type::Reference { inner, .. }
+            | Type::Nullable(inner)
+            | Type::Heap(inner)
+            | Type::Rc(inner)
+            | Type::List(inner) => inner.mentions_function_parameter(),
+            Type::Struct { arguments, .. }
+            | Type::Enum { arguments, .. }
+            | Type::Class { arguments, .. }
+            | Type::Interface { arguments, .. } => {
+                arguments.iter().any(Type::mentions_function_parameter)
+            }
+            Type::Fn { params, ret, .. } => {
+                params.iter().any(Type::mentions_function_parameter)
+                    || ret.mentions_function_parameter()
+            }
+            _ => false,
+        }
+    }
+
     /// Whether the type mentions a type parameter outside every function type: a value of it may
     /// hold a value of the parameter's type (a generic slot, D7 of `generics`).
     pub fn mentions_parameter_outside_functions(&self) -> bool {

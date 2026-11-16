@@ -1,0 +1,10 @@
+// `Comparator`: an ordering of values of `T` kept apart from them, as Kotlin's `kotlin.Comparator`.
+package prism.core
+
+// An ordering: `compare(a, b)` is negative, zero or positive as `a` comes before, with or after
+// `b`. A `fun interface`, so a lambda converts to it (`Comparator<Int> { a, b -> a - b }`).
+// `in T`, where Kotlin declares `T` and its sorting functions take a `Comparator<in T>`: a
+// `Comparator<Any>` orders values of every type.
+public fun interface Comparator<in T> {
+    public fun compare(a: T, b: T): Int
+}

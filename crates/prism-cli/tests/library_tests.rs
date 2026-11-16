@@ -59,7 +59,14 @@ fn the_files_of_each_directory() {
     assert_eq!(held("prism"), sorted(&["core", "system", "composer"]));
     assert_eq!(
         held("prism/core"),
-        sorted(&["primitives", "conversions", "bits", "equality"])
+        sorted(&[
+            "primitives",
+            "conversions",
+            "bits",
+            "equality",
+            "comparable",
+            "comparator"
+        ])
     );
     assert_eq!(
         held("prism/collections"),

@@ -1,0 +1,16 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/comparator
+
+fun pick(a: Int, b: Int, order: Comparator<Int>): Int = if (order.compare(a, b) < 0) a else b
+
+fun main() {
+    val up = object : Comparator<Int> {
+        override fun compare(a: Int, b: Int): Int = a - b
+    }
+    val down = Comparator<Int> { a, b -> b - a }
+    println(pick(1, 2, up))
+    println(pick(1, 2, down))
+    println(pick(1, 2) { a, b -> a - b })
+}

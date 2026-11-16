@@ -1307,8 +1307,11 @@ impl TypeChecker {
                                 name, owner.name, ty
                             ),
                             Some(format!(
-                                "declare a function 'fun {}(): {}' in '{}' instead, or keep the type parameter",
-                                name, ty, owner.name
+                                "a property of a type parameter is not overridden at a concrete type yet: give '{owner}' the value through its constructor instead of overriding '{name}', or read it through an open function of '{owner}' ('open fun {getter}(): T = {name}') and override that with 'override fun {getter}(): {ty}'",
+                                owner = owner.name,
+                                name = name,
+                                getter = getter_name(name),
+                                ty = ty
                             )),
                             span,
                         );
@@ -1574,5 +1577,14 @@ impl TypeChecker {
             return None;
         }
         Some(target)
+    }
+}
+
+/// Kotlin's name for the getter of the property `name`: `getValue` for `value`.
+fn getter_name(name: &str) -> String {
+    let mut characters = name.chars();
+    match characters.next() {
+        Some(first) => format!("get{}{}", first.to_uppercase(), characters.as_str()),
+        None => "get".to_string(),
     }
 }

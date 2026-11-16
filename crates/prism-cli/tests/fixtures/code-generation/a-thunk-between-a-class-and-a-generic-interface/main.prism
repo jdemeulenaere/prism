@@ -1,7 +1,5 @@
 // expect: ok
-fun interface Comparator<in T> {
-    fun compare(a: T, b: T): Int
-}
+import /prism/core/comparator
 
 open class IntOrder {
     open fun compare(a: Int, b: Int): Int = a - b

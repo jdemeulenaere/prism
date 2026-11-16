@@ -296,7 +296,7 @@ impl TypeChecker {
             if let Type::Interface { id, .. } = interface {
                 if self.is_fun_interface(id) {
                     let object = self.infer_sam_conversion(
-                        id,
+                        &interface.clone(),
                         super::object_expressions::SamSource::Lambda {
                             params,
                             has_header: arrow.is_some(),

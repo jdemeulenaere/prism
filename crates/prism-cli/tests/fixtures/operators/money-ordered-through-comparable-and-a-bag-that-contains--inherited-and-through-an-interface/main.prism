@@ -1,0 +1,31 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/comparable
+
+interface Holds<in T> {
+    operator fun contains(element: T): Boolean
+}
+
+open class Amount(val cents: Int) : Comparable<Amount> {
+    override fun compareTo(other: Amount): Int = cents - other.cents
+}
+
+class Tip(cents: Int) : Amount(cents)
+
+class Wallet(val cents: Int) : Holds<Amount> {
+    override fun contains(element: Amount): Boolean = element.cents <= cents
+}
+
+fun has(h: Holds<Tip>, t: Tip): Boolean = t in h
+
+fun main() {
+    val small = Tip(2)
+    val large: Amount = Tip(9)
+    println(small < large)
+    println(large <= small)
+    val c: Comparable<Amount> = small
+    println(c > Amount(1))
+    println(has(Wallet(5), small))
+    println(Tip(7) !in Wallet(5))
+}

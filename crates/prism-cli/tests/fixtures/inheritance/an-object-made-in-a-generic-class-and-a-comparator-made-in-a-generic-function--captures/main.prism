@@ -1,0 +1,35 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/comparator
+
+interface Source<T> {
+    fun next(): T
+}
+
+class Box<T>(var value: T) {
+    fun source(fallback: T): Source<T> = object : Source<T> {
+        override fun next(): T = value ?: fallback
+    }
+}
+
+fun <T> repeat(x: T): Source<T> = object : Source<T> {
+    override fun next(): T = x
+}
+
+fun <T : Any> byKey(key: Comparator<T>, reversed: Boolean): Comparator<T> =
+    Comparator { a, b -> if (reversed) key.compare(b, a) else key.compare(a, b) }
+
+class Name(val text: String)
+
+fun main() {
+    val box = Box<Long?>(null)
+    val source = box.source(3000000000L)
+    println(source.next() ?: 0L)
+    box.value = 7L
+    println(source.next() ?: 0L)
+    println(repeat(Name("ada")).next().text)
+    println(repeat(2.5).next())
+    val byLength = Comparator<Name> { a, b -> a.text.length - b.text.length }
+    println(byKey(byLength, true).compare(Name("a"), Name("abc")))
+}

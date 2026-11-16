@@ -38,6 +38,14 @@ pub const MODULES: &[(&str, &str)] = &[
         include_str!("../../../library/prism/core/bits.prism"),
     ),
     (
+        "prism/core/comparable",
+        include_str!("../../../library/prism/core/comparable.prism"),
+    ),
+    (
+        "prism/core/comparator",
+        include_str!("../../../library/prism/core/comparator.prism"),
+    ),
+    (
         "prism/core/conversions",
         include_str!("../../../library/prism/core/conversions.prism"),
     ),

@@ -841,7 +841,7 @@ impl TypeChecker {
 
     fn register_function_decl(&mut self, f: &FunctionDecl) {
         if f.is_operator {
-            self.check_operator_declaration(f, None);
+            self.check_operator_declaration(f, None, false);
         }
         if f.is_intrinsic() {
             let text = crate::intrinsics::declaration_text(f);
@@ -1122,7 +1122,7 @@ impl TypeChecker {
             }
         }
         // An operator declaration of the wrong shape is reported once, and not registered.
-        if f.is_operator && !self.check_operator_declaration(f, Some(&receiver_ty)) {
+        if f.is_operator && !self.check_operator_declaration(f, Some(&receiver_ty), false) {
             return;
         }
         // The file's own type's `equals` operator is part of its definition (D6 of

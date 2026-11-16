@@ -362,6 +362,10 @@ pub struct TypeChecker {
     /// alone, by function key: each one's type, its form once the overrides' forms are given
     /// (task 10.1 of `generic-classes`), and whether it is an override.
     pub(crate) hidden_member_signatures: HashMap<NominalId, HashMap<String, (Type, bool)>>,
+    /// The member functions declared `operator` among those of
+    /// [`TypeChecker::hidden_member_signatures`], by class and function key: an override of
+    /// one is an operator too (D13 of `generic-classes`).
+    pub(crate) hidden_operator_members: HashSet<(NominalId, String)>,
     /// The classes and interfaces whose overrides have been given their forms (D9 of
     /// `generic-classes`): each is given them once, after its supertypes.
     pub(crate) override_forms_given: HashSet<NominalId>,
@@ -481,6 +485,7 @@ impl TypeChecker {
             rejected_generic_interfaces: HashSet::new(),
             written_views: HashMap::new(),
             hidden_member_signatures: HashMap::new(),
+            hidden_operator_members: HashSet::new(),
             override_forms_given: HashSet::new(),
             knows_generic_classes: None,
             imported_conventions_applied: false,

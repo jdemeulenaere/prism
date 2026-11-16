@@ -1,10 +1,7 @@
 // expect: ok
 // run: 0
 import /prism/core
-
-fun interface Comparator<in T> {
-    fun compare(a: T, b: T): Int
-}
+import /prism/core/comparator
 
 class Money(val cents: Int)
 class ByCents : Comparator<Money> {

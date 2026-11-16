@@ -1,0 +1,26 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/comparable
+import /prism/core/comparator
+
+interface Source<T> {
+    fun next(): T
+}
+
+class Box<T>(val value: T) {
+    fun source(): Source<T> = object : Source<T> {
+        override fun next(): T = value
+    }
+}
+
+class Money(val cents: Int) : Comparable<Money> {
+    override fun compareTo(other: Money): Int = cents - other.cents
+}
+
+fun <T : Comparable<T>> natural(): Comparator<T> = Comparator { a, b -> a.compareTo(b) }
+
+fun main() {
+    println(Box(5L).source().next())
+    println(natural<Money>().compare(Money(1), Money(4)))
+}

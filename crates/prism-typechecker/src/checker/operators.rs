@@ -86,8 +86,14 @@ impl TypeChecker {
     /// the caller reports; an ambiguous import is `E4012`.
     pub(super) fn call_operator(
         &mut self,
-        use_: OperatorUse,
+        mut use_: OperatorUse,
     ) -> Result<ExpressionId, OperatorMiss> {
+        // An operator member the receiver's class inherits is called on the receiver upcast
+        // to the supertype that declares it, as a method call is (D13 of `generic-classes`).
+        if let Some(upcast) = self.receiver_for_inherited(use_.receiver, use_.name) {
+            use_.receiver = upcast;
+            use_.is_place = false;
+        }
         let receiver_ty = self.ty(use_.receiver);
         if let Type::Nullable(payload) = super::ownership::peel_references(&receiver_ty) {
             let mut layers = Vec::new();
@@ -144,7 +150,10 @@ impl TypeChecker {
                 });
                 return Ok(call);
             }
-            ExtensionLookup::Found { extension, .. } if !extension.is_operator => {
+            ExtensionLookup::Found { extension, .. }
+                if !extension.is_operator
+                    && !self.member_overrides_operator(&extension, use_.name) =>
+            {
                 return Err(OperatorMiss::Unmarked)
             }
             ExtensionLookup::Found { extension, own } => (extension, own),
@@ -189,6 +198,39 @@ impl TypeChecker {
             self.finish_overloaded_call(&source, &overloaded, &[], use_.args, true, use_.span);
         }
         Ok(call)
+    }
+
+    /// The operand `id`, a value of a word type parameter bounded by a class or an interface,
+    /// as a value of its bound, whose operator members then serve it; `None` for any other.
+    fn operand_as_bound(&mut self, id: ExpressionId) -> Option<ExpressionId> {
+        let ty = self.ty(id);
+        let Type::Parameter(parameter) = super::ownership::peel_indirection(&ty) else {
+            return None;
+        };
+        if !parameter.is_word
+            || !matches!(
+                parameter.upper_bound.as_deref(),
+                Some(Type::Class { .. } | Type::Interface { .. })
+            )
+        {
+            return None;
+        }
+        self.bound_receiver(id)
+    }
+
+    /// Whether `extension`, a member function of a class or an interface named `name`,
+    /// overrides an operator member: then it is an operator too (D13 of `generic-classes`).
+    fn member_overrides_operator(
+        &self,
+        extension: &super::extensions::Extension,
+        name: &str,
+    ) -> bool {
+        match &extension.receiver {
+            Type::Class { id, .. } | Type::Interface { id, .. } => {
+                self.overrides_operator(id, &super::classes::function_key(name))
+            }
+            _ => false,
+        }
     }
 
     /// Reports `E4002` for the operator use `use_text` (`a * b`) whose receiver of type
@@ -259,6 +301,12 @@ impl TypeChecker {
         span: Span,
     ) -> ExpressionId {
         let (left_raw, left_in_place) = self.infer_operator_operand(left);
+        // A value of a type parameter bounded by a class or an interface takes the operators
+        // its bound declares, called on it as the bound (D6 and D13 of `generic-classes`).
+        let (left_raw, left_in_place) = match self.operand_as_bound(left_raw) {
+            Some(bound) => (bound, false),
+            None => (left_raw, left_in_place),
+        };
         let left_ty = super::ownership::peel_indirection(&self.ty(left_raw)).clone();
         // The unit of an increment through `get` and `set` or through a setter, added to the
         // element or the property read (D10 of `kotlin-spellings`): typed by it, and never an
@@ -457,6 +505,10 @@ impl TypeChecker {
             SpelledOperator::NotIn
         };
         let (right_raw, right_in_place) = self.infer_operator_operand(right);
+        let (right_raw, right_in_place) = match self.operand_as_bound(right_raw) {
+            Some(bound) => (bound, false),
+            None => (right_raw, right_in_place),
+        };
         let right_ty = super::ownership::peel_indirection(&self.ty(right_raw)).clone();
         let test = if right_ty == Type::Error {
             let left_id = self.infer_operand(left);

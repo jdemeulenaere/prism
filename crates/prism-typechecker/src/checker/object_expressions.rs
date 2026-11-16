@@ -62,6 +62,9 @@ pub(super) struct ObjectClass {
     /// What each constructor parameter is given, in order: the name of a local or a receiver
     /// of the enclosing scope, or `None` for the function value of `Name(f)`.
     sources: Vec<Option<String>>,
+    /// The type arguments it is constructed with: the enclosing generic function's type
+    /// parameters that became its own (D12 of `generic-classes`), by name.
+    type_arguments: Vec<prism_ast::Type>,
 }
 
 /// A capture, as the walk finds it.
@@ -752,6 +755,20 @@ impl TypeChecker {
         // The receivers are resolved innermost first, after every receiver in scope.
         captures.sort_by_key(|capture| capture.receiver.map_or(0, |position| position + 1));
 
+        // In a generic function, the object's class takes the function's type parameters as
+        // its own (D12 of `generic-classes`).
+        let mut function = function;
+        let (type_parameters, type_arguments) = match self.object_type_parameters(
+            &mut captures,
+            &supertypes,
+            &members,
+            function.as_mut().map(|(_, ty)| ty),
+            span,
+        ) {
+            Some(found) => found,
+            None => return self.error_node(Vec::new(), span),
+        };
+
         for capture in &captures {
             self.check_capture(capture, span);
         }
@@ -825,7 +842,7 @@ impl TypeChecker {
             name,
             qualified_name,
             name_span: object.object_span,
-            type_parameters: Vec::new(),
+            type_parameters,
             constructor: Some(PrimaryConstructor {
                 visibility: None,
                 has_keyword: false,
@@ -877,6 +894,7 @@ impl TypeChecker {
             id,
             declaration,
             sources,
+            type_arguments,
         };
         self.object_spans.insert(span, self.object_classes.len());
         self.object_classes.push(class.clone());
@@ -913,7 +931,154 @@ impl TypeChecker {
             })
             .collect();
         let callee = Expr::new(ExprKind::Ident(class.declaration.name.clone()), at);
-        self.infer_construction(&class.id, &callee, &[], &arguments, None, span)
+        let type_arguments = class.type_arguments.clone();
+        self.infer_construction(&class.id, &callee, &type_arguments, &arguments, None, span)
+    }
+
+    /// The type parameters of the class of an object expression in a generic function, and
+    /// the type arguments it is constructed with (D12 of `generic-classes`): the function's
+    /// type parameters that are words, in order, each a parameter of the class of the same
+    /// name and bound, so that the class is compiled once, its bodies over words. The types
+    /// the checker wrote for the object (its captures', the function value's, a converted
+    /// lambda's signature) are given the class's parameters in place of the function's. A
+    /// function's parameter that is no word and that the object's signature or a capture
+    /// mentions is `E4048`, which gives `None`. Outside a generic function, nothing.
+    fn object_type_parameters(
+        &mut self,
+        captures: &mut [Capture],
+        supertypes: &[Supertype],
+        members: &[ClassMember],
+        function: Option<&mut Type>,
+        span: Span,
+    ) -> Option<(Vec<prism_ast::TypeParameter>, Vec<prism_ast::Type>)> {
+        use crate::types::TypeParameter;
+        use prism_typed_tree::ParameterOwner;
+        let in_scope: Vec<TypeParameter> = self
+            .type_parameter_scope
+            .iter()
+            .filter(|parameter| parameter.owner == ParameterOwner::Function)
+            .cloned()
+            .collect();
+        if in_scope.is_empty() {
+            return Some((Vec::new(), Vec::new()));
+        }
+        let mut written = Vec::new();
+        for supertype in supertypes {
+            written.push(&supertype.ty);
+        }
+        for member in members {
+            match member {
+                ClassMember::Function(function) => {
+                    written.extend(function.function.params.iter().map(|param| &param.ty));
+                    written.extend(function.function.return_type.iter());
+                }
+                ClassMember::Property(property) => written.extend(property.ty.iter()),
+                _ => {}
+            }
+        }
+        let mut synthesized = Vec::new();
+        for ty in &written {
+            synthesized_names(ty, &mut synthesized);
+        }
+        // A parameter that is no word may not reach the class (D4).
+        for parameter in in_scope.iter().filter(|parameter| !parameter.is_word) {
+            let mentions = |ty: &Type| {
+                let found = std::cell::Cell::new(false);
+                ty.map_parameters(&|candidate| {
+                    if candidate == parameter {
+                        found.set(true);
+                    }
+                    None
+                });
+                found.get()
+            };
+            let mentioned = written.iter().any(|ty| names_type(ty, &parameter.name))
+                || synthesized
+                    .iter()
+                    .filter_map(|name| self.synthesized_types.get(name))
+                    .any(mentions)
+                || captures.iter().any(|capture| mentions(&capture.ty));
+            if mentioned {
+                let argument = Type::Parameter(parameter.clone());
+                self.errors.push(TypeError::TypeArgumentNotAnObject {
+                    argument: argument.clone(),
+                    owner: "an object expression".to_string(),
+                    help: Some(super::type_arguments::not_an_object_help(&argument)),
+                    span,
+                });
+                return None;
+            }
+        }
+        let own: Vec<TypeParameter> = in_scope
+            .into_iter()
+            .filter(|parameter| parameter.is_word)
+            .collect();
+        if own.is_empty() {
+            return Some((Vec::new(), Vec::new()));
+        }
+        // The class's parameter in place of the function's: without its bound inside a bound,
+        // as a bound that mentions its parameter holds it (D6).
+        let plain = |parameter: &TypeParameter| -> Option<Type> {
+            let index = own.iter().position(|candidate| candidate == parameter)?;
+            Some(Type::Parameter(TypeParameter {
+                index: index as u32,
+                name: parameter.name.clone(),
+                bound: None,
+                owner: ParameterOwner::Class,
+                variance: prism_ast::Variance::Invariant,
+                upper_bound: None,
+                is_word: true,
+            }))
+        };
+        let bounds: Vec<Option<Type>> = own
+            .iter()
+            .map(|parameter| {
+                parameter
+                    .upper_bound
+                    .as_ref()
+                    .map(|bound| bound.map_parameters(&plain))
+            })
+            .collect();
+        let full = |parameter: &TypeParameter| -> Option<Type> {
+            let index = own.iter().position(|candidate| candidate == parameter)?;
+            Some(Type::Parameter(TypeParameter {
+                index: index as u32,
+                name: parameter.name.clone(),
+                bound: None,
+                owner: ParameterOwner::Class,
+                variance: prism_ast::Variance::Invariant,
+                upper_bound: bounds[index].clone().map(Box::new),
+                is_word: true,
+            }))
+        };
+        for name in &synthesized {
+            if let Some(ty) = self.synthesized_types.get(name).cloned() {
+                self.synthesized_types
+                    .insert(name.clone(), ty.map_parameters(&full));
+            }
+        }
+        for capture in captures.iter_mut() {
+            capture.ty = capture.ty.map_parameters(&full);
+        }
+        if let Some(function) = function {
+            *function = function.map_parameters(&full);
+        }
+        let parameters = own
+            .iter()
+            .zip(&bounds)
+            .map(|(parameter, bound)| prism_ast::TypeParameter {
+                name: parameter.name.clone(),
+                variance: prism_ast::Variance::Invariant,
+                bound: None,
+                upper_bound: bound.clone().map(|bound| self.type_syntax(bound, span)),
+                span,
+            })
+            .collect();
+        let arguments = own
+            .iter()
+            .map(|parameter| prism_ast::Type::named(parameter.name.clone(), span))
+            .collect();
+        Some((parameters, arguments))
     }
 
     /// Reports what an object expression may not capture (D18): a `var` (`E4028`), a
@@ -937,7 +1102,7 @@ impl TypeChecker {
         }
         let refusal = if matches!(capture.ty, Type::Reference { .. }) {
             Some("a reference")
-        } else if capture.ty.mentions_parameter() {
+        } else if capture.ty.mentions_function_parameter() {
             Some("a value of a type parameter's type")
         } else {
             None
@@ -1208,14 +1373,76 @@ impl TypeChecker {
             .is_some_and(|interface| interface.is_fun)
     }
 
-    /// The object of the `fun interface` `id` whose one abstract function runs `source`
-    /// (D18): an object expression the checker writes, at `span`.
-    pub(super) fn infer_sam_conversion(
+    /// The type arguments of the `fun interface` `id` that a lambda converted to it implements
+    /// (D7 of `generic-classes`): `given` (written, or the expected type's) when it has one
+    /// per parameter and none is a star, else the lambda's written parameter types read
+    /// directly against the abstract function's declared ones. Reports `E4013` and gives
+    /// `None` when a parameter is left; an interface without parameters takes none.
+    fn sam_arguments(
         &mut self,
         id: &NominalId,
+        declared: &[Type],
+        given: &[Type],
+        source: &SamSource,
+        span: Span,
+    ) -> Option<Vec<Type>> {
+        let parameters = self.types.nominal_parameters(id).to_vec();
+        if parameters.is_empty() {
+            return Some(Vec::new());
+        }
+        if given.len() == parameters.len() && !given.iter().any(Type::is_star) {
+            return Some(given.to_vec());
+        }
+        let mut found: Vec<Option<Type>> = vec![None; parameters.len()];
+        if let SamSource::Lambda { params, .. } = source {
+            for (declared, written) in declared.iter().zip(params.iter()) {
+                let (Type::Parameter(parameter), Some(written)) = (declared, &written.ty) else {
+                    continue;
+                };
+                if let Some(slot) = found.get_mut(parameter.index as usize) {
+                    if slot.is_none() {
+                        *slot = Some(self.lower_type(written));
+                    }
+                }
+            }
+        }
+        if let Some(missing) = found.iter().position(Option::is_none) {
+            let example = parameters
+                .iter()
+                .map(|_| "Int")
+                .collect::<Vec<_>>()
+                .join(", ");
+            self.errors.push(TypeError::CannotInferType {
+                message: format!(
+                    "cannot infer the type argument '{}' of '{}' for this lambda",
+                    parameters[missing].name, id.name
+                ),
+                span,
+                help: Some(format!(
+                    "write the type arguments, as in '{}<{}> {{ ... }}', or the lambda's parameter types",
+                    id.name, example
+                )),
+            });
+            return None;
+        }
+        Some(found.into_iter().flatten().collect())
+    }
+
+    /// The object of the `fun interface` `interface` whose one abstract function runs
+    /// `source` (D18): an object expression the checker writes, at `span`. A generic
+    /// interface takes the arguments `interface` gives it, or those the lambda's written
+    /// parameter types give (D7 of `generic-classes`).
+    pub(super) fn infer_sam_conversion(
+        &mut self,
+        interface: &Type,
         source: SamSource,
         span: Span,
     ) -> ExpressionId {
+        let (id, given) = match interface {
+            Type::Interface { id, arguments } => (id.clone(), arguments.clone()),
+            _ => return self.error_node(Vec::new(), span),
+        };
+        let id = &id;
         let Some(SamFunction {
             name,
             parameter_names: param_names,
@@ -1234,6 +1461,14 @@ impl TypeChecker {
             });
             return self.error_node(Vec::new(), span);
         };
+        let Some(arguments) = self.sam_arguments(id, &param_types, &given, &source, span) else {
+            return self.error_node(Vec::new(), span);
+        };
+        let param_types: Vec<Type> = param_types
+            .iter()
+            .map(|ty| ty.substitute(&arguments))
+            .collect();
+        let ret = ret.substitute(&arguments);
         let brace = Span::new(span.start, span.start + 1, span.line, span.column);
         let (names, body, function) = match source {
             SamSource::Lambda {
@@ -1343,7 +1578,13 @@ impl TypeChecker {
                 span,
             },
         };
-        let interface = self.type_syntax(Type::plain_interface(id.clone()), brace);
+        let interface = self.type_syntax(
+            Type::Interface {
+                id: id.clone(),
+                arguments,
+            },
+            brace,
+        );
         let object = ObjectExpr {
             supertypes: vec![Supertype {
                 ty: interface,
@@ -1354,6 +1595,53 @@ impl TypeChecker {
             object_span: brace,
         };
         self.infer_object_expression(&object, function, span)
+    }
+}
+
+/// Pushes the name of every type the checker wrote (`@type0`) that `ty` names.
+fn synthesized_names(ty: &prism_ast::Type, out: &mut Vec<String>) {
+    use prism_ast::types::TypeKind;
+    match &ty.kind {
+        TypeKind::Named { name, type_args } => {
+            if name.starts_with('@') && !out.contains(name) {
+                out.push(name.clone());
+            }
+            for argument in type_args {
+                synthesized_names(argument, out);
+            }
+        }
+        TypeKind::Nullable(inner) | TypeKind::Reference { inner, .. } => {
+            synthesized_names(inner, out)
+        }
+        TypeKind::Function {
+            params,
+            return_type,
+            ..
+        } => {
+            for param in params {
+                synthesized_names(param, out);
+            }
+            synthesized_names(return_type, out);
+        }
+        TypeKind::Unit | TypeKind::Star => {}
+    }
+}
+
+/// Whether the written type `ty` names the type `name` anywhere in it.
+fn names_type(ty: &prism_ast::Type, name: &str) -> bool {
+    use prism_ast::types::TypeKind;
+    match &ty.kind {
+        TypeKind::Named {
+            name: written,
+            type_args,
+        } => written == name || type_args.iter().any(|argument| names_type(argument, name)),
+        TypeKind::Nullable(inner) | TypeKind::Reference { inner, .. } => names_type(inner, name),
+        TypeKind::Function {
+            params,
+            return_type,
+            ..
+        } => params.iter().any(|param| names_type(param, name)) || names_type(return_type, name),
+        TypeKind::Unit | TypeKind::Star => false,
     }
 }
 

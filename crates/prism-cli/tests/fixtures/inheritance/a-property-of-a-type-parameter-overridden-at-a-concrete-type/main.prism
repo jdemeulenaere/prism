@@ -1,0 +1,6 @@
+// expect: E4046
+open class Box<T>(open val value: T)
+
+class IntBox : Box<Int>(1) {
+    override val value: Int = 2
+}

@@ -1,36 +1,35 @@
 module main
-interface <in T> main::Comparator @2:1
-  member compare(T, T): Int
-class main::Descending : main::Comparator @6:1
-public fun main::Descending(): Descending @6:1
+import type prism/core/comparator::Comparator
+class main::Descending : prism/core/comparator::Comparator @4:1
+public fun main::Descending(): Descending @4:1
   local %0 this: Descending (val)
-  block: Descending @6:1
-    let %0 this @6:7
-      call builtin object: Descending @6:7
-    tail: move: Descending @6:7
-      local %0 this: Descending @6:7
-public fun main::Descending.compare(this: Descending, a: Any?, b: Any?): Int @7:5
+  block: Descending @4:1
+    let %0 this @4:7
+      call builtin object: Descending @4:7
+    tail: move: Descending @4:7
+      local %0 this: Descending @4:7
+public fun main::Descending.compare(this: Descending, a: Any?, b: Any?): Int @5:5
   local %0 this: Descending (receiver)
   local %1 a#word: Any? (parameter)
   local %2 b#word: Any? (parameter)
   local %3 a: Int (val)
   local %4 b: Int (val)
-  block: Int @7:5
-    let %3 a @7:26
-      coerce unbox: Int @7:26
-        local %1 a#word: Any? @7:26
-    let %4 b @7:34
-      coerce unbox: Int @7:34
-        local %2 b#word: Any? @7:34
-    tail: binary -: Int @7:49
-      local %4 b: Int @7:49
-      local %3 a: Int @7:53
-fun main::f(d: Descending): Int @10:1
+  block: Int @5:5
+    let %3 a @5:26
+      coerce unbox: Int @5:26
+        local %1 a#word: Any? @5:26
+    let %4 b @5:34
+      coerce unbox: Int @5:34
+        local %2 b#word: Any? @5:34
+    tail: binary -: Int @5:49
+      local %4 b: Int @5:49
+      local %3 a: Int @5:53
+fun main::f(d: Descending): Int @8:1
   local %0 d: Descending (parameter)
-  call main::Descending.compare: Int @10:29
-    receiver: share: Descending @10:29
-      local %0 d: Descending @10:29
-    argument a: coerce box: Any? @10:39
-      literal 1: Int @10:39
-    argument b: coerce box: Any? @10:42
-      literal 2: Int @10:42
+  call main::Descending.compare: Int @8:29
+    receiver: share: Descending @8:29
+      local %0 d: Descending @8:29
+    argument a: coerce box: Any? @8:39
+      literal 1: Int @8:39
+    argument b: coerce box: Any? @8:42
+      literal 2: Int @8:42

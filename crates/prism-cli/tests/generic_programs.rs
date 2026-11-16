@@ -32,6 +32,15 @@
 //! them the same exit status and output: no use after a release, no leak, every word read at
 //! the type it holds.
 //!
+//! Group 9 adds object expressions and SAM conversions of the generic interfaces: an object of
+//! `Src<j><K>` and `Sink<j><K>` written in `main` with a typed override and a capture, one made
+//! by a generic class's member (`SrcG<j>.again()`) and by a generic function (`constant<j>`), a
+//! `fun interface Pick<T>` made from lambdas typed by written arguments, by the expected type
+//! and by the lambda's own parameter types, and by a generic function (`chooser`); the library's
+//! `Comparator<K>` from a lambda, and a class `Rank : Comparable<Rank>` ordered with `<` and by
+//! a generic function bounded by `Comparable` (`higher`). Their erasures are `fun interface`s
+//! over `Any?` (`Pick`, `Order`), objects over `Any?` with casts, and `Rank` compared by hand.
+//!
 //! A fixed set of seeds runs in the suite; `PRISM_FUZZ_SECONDS=<n>` runs new seeds for `n`
 //! seconds from `PRISM_FUZZ_SEED`, `PRISM_FUZZ_PROGRAMS=<n>` changes the fixed set's size, and
 //! `PRISM_FUZZ_ONE_GENERIC=<seed>` prints and runs one seed. A failure names its seed and
@@ -417,8 +426,12 @@ fn interface_declarations(program: &Program, public: &str, out: &mut Two) {
             ),
         );
         out.line(
-            format!("{public}class SrcG{j}<T>(var v: T) : Src{j}<T> {{\n    override fun produce(): T = v\n}}\n"),
-            format!("class SrcG{j}(var v: Any?) : Src{j} {{\n    override fun produce(): Any? = v\n}}\n"),
+            format!("{public}class SrcG{j}<T>(var v: T) : Src{j}<T> {{\n    override fun produce(): T = v\n    fun again(): Src{j}<T> = object : Src{j}<T> {{\n        override fun produce(): T = v\n    }}\n}}\n"),
+            format!("class SrcG{j}(var v: Any?) : Src{j} {{\n    override fun produce(): Any? = v\n    fun again(): Src{j} = object : Src{j} {{\n        override fun produce(): Any? = v\n    }}\n}}\n"),
+        );
+        out.line(
+            format!("{public}fun <T> constant{j}(x: T): Src{j}<T> = object : Src{j}<T> {{\n    override fun produce(): T = x\n}}\n"),
+            format!("fun constant{j}(x: Any?): Src{j} = object : Src{j} {{\n    override fun produce(): Any? = x\n}}\n"),
         );
         for kind in kinds {
             let k = kind.name();
@@ -448,6 +461,157 @@ fn interface_declarations(program: &Program, public: &str, out: &mut Two) {
                 format!("class Sink{j}{n} : Sink{j} {{\n    override fun accept(x: Any?): Int {{\n        val x = x as {k}\n        return {measured}\n    }}\n}}\n"),
             );
         }
+    }
+}
+
+/// The declarations of group 9: a generic `fun interface` and a function making it from a
+/// lambda, and a `Comparable` class with a function bounded by it; the library's `Comparator`
+/// is used in `main`. Erased: `fun interface`s over `Any?` and `Rank` compared by hand.
+fn ordering_declarations(public: &str, out: &mut Two) {
+    out.line(
+        format!("{public}fun interface Pick<T> {{\n    fun pick(a: T, b: T): T\n}}\n"),
+        "fun interface Pick {\n    fun pick(a: Any?, b: Any?): Any?\n}\n",
+    );
+    out.line(
+        format!("{public}fun <T> chooser(first: Boolean): Pick<T> = Pick {{ a, b -> if (first) a else b }}\n"),
+        "fun chooser(first: Boolean): Pick = Pick { a, b -> if (first) a else b }\n",
+    );
+    out.line(
+        "",
+        "fun interface Order {\n    fun compare(a: Any?, b: Any?): Int\n}\n",
+    );
+    out.line(
+        format!("{public}class Rank(val n: Int) : Comparable<Rank> {{\n    override fun compareTo(other: Rank): Int = n - other.n\n}}\n"),
+        "class Rank(val n: Int)\n",
+    );
+    out.line(
+        format!("{public}fun <T : Comparable<T>> higher(a: T, b: T): T = if (a >= b) a else b\n"),
+        "fun higher(a: Rank, b: Rank): Rank = if (a.n - b.n >= 0) a else b\n",
+    );
+}
+
+/// `main`'s uses of group 9's declarations and of objects of the generic interfaces.
+fn make_ordering(rng: &mut Rng, program: &Program, main: &mut Main) {
+    let kind = rng.pick(&KINDS);
+    let k = kind.name();
+    let (a, b) = (kind.literal(rng), kind.literal(rng));
+    match rng.below(4) {
+        0 => {
+            let flag = rng.chance(50);
+            let p = main.fresh("pick");
+            main.statement(
+                format!("val {p} = chooser<{k}>({flag})"),
+                format!("val {p} = chooser({flag})"),
+            );
+            main.print(
+                kind.show(&format!("{p}.pick({a}, {b})")),
+                kind.show(&cast(&format!("{p}.pick({a}, {b})"), kind)),
+            );
+            let q = main.fresh("pick");
+            if rng.chance(50) {
+                main.statement(
+                    format!("val {q} = Pick<{k}> {{ x, y -> y }}"),
+                    format!("val {q} = Pick {{ x, y -> y }}"),
+                );
+            } else {
+                main.statement(
+                    format!("val {q} = Pick {{ x: {k}, y: {k} -> y }}"),
+                    format!("val {q} = Pick {{ x: Any?, y: Any? -> y }}"),
+                );
+            }
+            main.print(
+                kind.show(&format!("{q}.pick({a}, {b})")),
+                kind.show(&cast(&format!("{q}.pick({a}, {b})"), kind)),
+            );
+            let r = main.fresh("pick");
+            main.statement(
+                format!("val {r}: Pick<{k}> = Pick {{ x, y -> x }}"),
+                format!("val {r}: Pick = Pick {{ x, y -> x }}"),
+            );
+            main.print(
+                kind.show(&format!("{r}.pick({a}, {b})")),
+                kind.show(&cast(&format!("{r}.pick({a}, {b})"), kind)),
+            );
+        }
+        1 => {
+            let o = main.fresh("order");
+            let (x, y) = (kind.measure("x"), kind.measure("y"));
+            let (ex, ey) = (
+                kind.measure(&cast("x", kind)),
+                kind.measure(&cast("y", kind)),
+            );
+            main.statement(
+                format!("val {o}: Comparator<{k}> = Comparator {{ x, y -> {x} - {y} }}"),
+                format!("val {o} = Order {{ x, y -> {ex} - {ey} }}"),
+            );
+            main.print(
+                format!("{o}.compare({a}, {b})"),
+                format!("{o}.compare({a}, {b})"),
+            );
+            let (m, n) = (rng.below(9), rng.below(9));
+            main.print(
+                format!("higher(Rank({m}), Rank({n})).n"),
+                format!("higher(Rank({m}), Rank({n})).n"),
+            );
+            main.print(
+                format!("Rank({m}) < Rank({n})"),
+                format!("Rank({m}).n - Rank({n}).n < 0"),
+            );
+        }
+        2 if !program.sources.is_empty() => {
+            let j = rng.below(program.sources.len());
+            let v = main.fresh("v");
+            main.statement(format!("val {v}: {k} = {a}"), format!("val {v}: {k} = {a}"));
+            let s = main.fresh("src");
+            main.statement(
+                format!("val {s}: Src{j}<{k}> = object : Src{j}<{k}> {{\n        override fun produce(): {k} = {v}\n    }}"),
+                format!("val {s}: Src{j} = object : Src{j} {{\n        override fun produce(): Any? = {v}\n    }}"),
+            );
+            main.print(
+                kind.show(&format!("{s}.produce()")),
+                kind.show(&cast(&format!("{s}.produce()"), kind)),
+            );
+            main.print(format!("{s}.describe()"), format!("{s}.describe()"));
+            let c = main.fresh("src");
+            main.statement(
+                format!("val {c} = constant{j}<{k}>({b})"),
+                format!("val {c} = constant{j}({b})"),
+            );
+            main.print(
+                kind.show(&format!("{c}.produce()")),
+                kind.show(&cast(&format!("{c}.produce()"), kind)),
+            );
+            let g = main.fresh("src");
+            main.statement(
+                format!("val {g} = SrcG{j}<{k}>({a})"),
+                format!("val {g} = SrcG{j}({a})"),
+            );
+            let again = main.fresh("src");
+            main.statement(
+                format!("val {again} = {g}.again()"),
+                format!("val {again} = {g}.again()"),
+            );
+            main.statement(format!("{g}.v = {b}"), format!("{g}.v = {b}"));
+            main.print(
+                kind.show(&format!("{again}.produce()")),
+                kind.show(&cast(&format!("{again}.produce()"), kind)),
+            );
+        }
+        3 if !program.sinks.is_empty() => {
+            let j = rng.below(program.sinks.len());
+            let s = main.fresh("sink");
+            let measured = kind.measure("x");
+            let erased = kind.measure(&cast("x", kind));
+            main.statement(
+                format!("val {s}: Sink{j}<{k}> = object : Sink{j}<{k}> {{\n        override fun accept(x: {k}): Int = {measured}\n    }}"),
+                format!("val {s}: Sink{j} = object : Sink{j} {{\n        override fun accept(x: Any?): Int = {erased}\n    }}"),
+            );
+            main.print(
+                format!("{s}.accept({a}) + {s}.twice({b})"),
+                format!("{s}.accept({a}) + {s}.twice({b})"),
+            );
+        }
+        _ => make_generic(rng, program, main),
     }
 }
 
@@ -789,7 +953,8 @@ fn use_value(rng: &mut Rng, program: &Program, main: &mut Main) {
 /// Makes or uses a value of the other declarations: holders, pairs, subclasses, sources and
 /// sinks.
 fn make_other(rng: &mut Rng, program: &Program, main: &mut Main) {
-    match rng.below(5) {
+    match rng.below(6) {
+        5 => make_ordering(rng, program, main),
         0 if program.holder && !program.classes.is_empty() => {
             let kind = rng.pick(&KINDS);
             let k = kind.name();
@@ -995,7 +1160,9 @@ fn program(seed: u64) -> (Vec<(String, String)>, String) {
     let program = generate(&mut rng);
     let split = program.files > 1;
     let public = if split { "public " } else { "" };
-    let header = "import /prism/core\n";
+    let header =
+        "import /prism/core\nimport /prism/core/comparable\nimport /prism/core/comparator\n";
+    let erased_header = "import /prism/core\n";
     // The declarations, in the order the files import each other: the prelude and the generic
     // classes, then the holders, subclasses and interfaces.
     let mut first = Two::default();
@@ -1014,6 +1181,7 @@ fn program(seed: u64) -> (Vec<(String, String)>, String) {
         subclass_declaration(&program, m, public, &mut second);
     }
     interface_declarations(&program, public, &mut second);
+    ordering_declarations(public, &mut second);
     let mut main = Main {
         out: Two::default(),
         values: Vec::new(),
@@ -1058,7 +1226,7 @@ fn program(seed: u64) -> (Vec<(String, String)>, String) {
     main_text.push_str("}\n");
     sources.push(("main.prism".to_string(), main_text));
     let erased = format!(
-        "{header}\n{}{}fun main() {{\n{}}}\n",
+        "{erased_header}\n{}{}fun main() {{\n{}}}\n",
         first.erased, second.erased, main.out.erased
     );
     (sources, erased)

@@ -1,0 +1,16 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/comparator
+import m1
+
+fun main() {
+    val a = Money(3000000000L)
+    val b = Money(5L)
+    println(a < b)
+    println(a >= b)
+    println(b in Wallet(10L))
+    println(keep(4000000000L).produce() + 1L)
+    println(longs().produce() + 2L)
+    println(byCents().compare(a, b))
+}
