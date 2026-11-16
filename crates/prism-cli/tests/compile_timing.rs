@@ -31,9 +31,11 @@
 //!
 //! Every growth below is judged on both measures (D-014's method, as the frame benchmark does):
 //!
-//! - **Instructions first**: the compiler's work, which the machine's load does not move (the
-//!   factors agreed within 0.01 between three runs at load averages of 6 to 30). A growth over
-//!   its bound in instructions fails at any load, for a stage running at least
+//! - **Instructions first**: the compiler's work, which the machine's load hardly moves: over
+//!   three runs at load averages of 13 to 90, the average factors of the compiler's stages
+//!   agreed within 0.03, those of the programs of many files, which count the kernel's
+//!   file-system work, within 0.5 (x4.57 against x4.6 at the highest load). A growth over its
+//!   bound in instructions fails at any load, for a stage running at least
 //!   [`JUDGED_INSTRUCTIONS`] at the larger size (what 5 ms runs).
 //! - **Time second**: instructions do not see cache misses or the allocator's waits, which are
 //!   compile time too. A growth over its bound in time alone, for a stage of at least 5 ms,
