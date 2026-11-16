@@ -60,6 +60,9 @@
 
 use crate::allocation::{prism_rt_allocate, prism_rt_free};
 use prism_object::{
+    string_contents_size, StringContents, VARIABLE_KIND_STRING, VARIABLE_SIZE_FLAG,
+};
+use prism_object::{
     Location, ObjectHeader, RuntimeTable, TypeDescriptor, BOX_FLAG, DESTROYING_COUNT_WORD,
     HEADER_SIZE, NEW_COUNT_WORD, OBJECT_ALIGNMENT, OBJECT_LAYOUT_VERSION, ONE_REFERENCE,
     RUNTIME_TABLE_VERSION, STATIC_BIT,
@@ -314,15 +317,58 @@ unsafe extern "C" fn destroy(reference: *mut u8) {
 /// drop entry done.
 #[inline(always)]
 unsafe fn free_object(reference: *mut u8, descriptor: &TypeDescriptor) {
-    if !(is_small(descriptor)
+    let size = contents_size(reference, descriptor);
+    if !(descriptor.alignment as usize <= OBJECT_ALIGNMENT
+        && size <= crate::pool::SMALL_LIMIT - HEADER_SIZE
         && crate::allocation::free_plain(
             reference.sub(HEADER_SIZE),
-            HEADER_SIZE + descriptor.size,
+            HEADER_SIZE + size,
             OBJECT_ALIGNMENT,
         ))
     {
         free_slowly(reference)
     }
+}
+
+/// The size of the contents of the object `reference` refers to, of `descriptor`: the
+/// descriptor's size, or, for a variable-size object ([`VARIABLE_SIZE_FLAG`], D19 of
+/// `strings-as-objects`), the size its contents give, computed by the one function its
+/// allocation used.
+///
+/// # Safety
+///
+/// `reference` must refer to a live object of `descriptor`.
+#[inline(always)]
+pub(crate) unsafe fn contents_size(reference: *const u8, descriptor: &TypeDescriptor) -> usize {
+    if descriptor.flags & VARIABLE_SIZE_FLAG == 0 {
+        return descriptor.size;
+    }
+    debug_assert_eq!(descriptor.variable_kind, VARIABLE_KIND_STRING);
+    let contents = *(reference as *const StringContents);
+    string_contents_size(contents.bytes, contents.length)
+}
+
+/// An object of the variable-size `descriptor` whose contents take `size` bytes, counted once,
+/// its header written and its contents not initialized: the allocation of a string. `size`
+/// must be the one [`contents_size`] will give for the contents the caller writes.
+///
+/// # Safety
+///
+/// `descriptor` must be a static descriptor with [`VARIABLE_SIZE_FLAG`], aligned to at most
+/// 16.
+pub(crate) unsafe fn allocate_variable(descriptor: *const TypeDescriptor, size: usize) -> *mut u8 {
+    if size <= crate::pool::SMALL_LIMIT - HEADER_SIZE {
+        let allocation = crate::allocation::allocate_plain(HEADER_SIZE + size, OBJECT_ALIGNMENT);
+        if !allocation.is_null() {
+            return write_header(allocation.add(HEADER_SIZE), descriptor);
+        }
+    }
+    let allocation = prism_rt_allocate(HEADER_SIZE + size, OBJECT_ALIGNMENT);
+    let reference = write_header(allocation.add(HEADER_SIZE), descriptor);
+    if checking() {
+        record_object(reference, descriptor, std::ptr::null());
+    }
+    reference
 }
 
 /// Destroys the object `reference` refers to, which has a drop entry, or queues it when an
@@ -409,11 +455,8 @@ unsafe extern "C" fn free_slowly(reference: *mut u8) {
         forget_object(reference);
     }
     let alignment = descriptor.object_alignment();
-    prism_rt_free(
-        reference.sub(alignment),
-        alignment + descriptor.size,
-        alignment,
-    );
+    let size = contents_size(reference, descriptor);
+    prism_rt_free(reference.sub(alignment), alignment + size, alignment);
 }
 
 // The runtime table (D12 of `object-headers`).
@@ -430,6 +473,10 @@ static RUNTIME_TABLE: RuntimeTable = RuntimeTable {
     release: table_release,
     hold: table_hold,
     unhold: table_unhold,
+    string_from_utf8: crate::string::table_string_from_utf8,
+    string_from_utf16: crate::string::table_string_from_utf16,
+    string_utf8: crate::string::table_string_utf8,
+    string_to_utf8: crate::string::table_string_to_utf8,
 };
 
 /// The runtime table: a static of this crate, valid for as long as the process runs.

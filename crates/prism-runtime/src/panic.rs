@@ -135,11 +135,24 @@ pub enum PanicKind {
     /// The error `prism run --inject-error` raises at a function's entry (D19 of
     /// `error-returns`). Reported at the function's declaration.
     Injected = 23,
+    /// A `substring` range outside `0..length` or whose start is after its end; the detail is
+    /// `<start>..<end> out of range for length <n>` (D17 of `strings-as-objects`). Kotlin's
+    /// `StringIndexOutOfBoundsException`.
+    StringRangeOutOfRange = 24,
+    /// An argument a function does not accept; the detail is the message (`repeat count -1 is
+    /// less than zero`). Kotlin's `IllegalArgumentException`.
+    IllegalArgument = 25,
+    /// `toInt()` or `toDouble()` of a text that is no number; the detail is the text. Kotlin's
+    /// `NumberFormatException`.
+    NumberFormat = 26,
+    /// `first()` or `last()` of an empty string; the detail is the message. Kotlin's
+    /// `NoSuchElementException`.
+    NoSuchElement = 27,
 }
 
 impl PanicKind {
     /// Every kind, in code order.
-    pub const ALL: [PanicKind; 20] = [
+    pub const ALL: [PanicKind; 24] = [
         PanicKind::DivisionByZero,
         PanicKind::ValueReadDuringInitialization,
         PanicKind::Unreachable,
@@ -160,6 +173,10 @@ impl PanicKind {
         PanicKind::ClassCast,
         PanicKind::UninitializedProperty,
         PanicKind::Injected,
+        PanicKind::StringRangeOutOfRange,
+        PanicKind::IllegalArgument,
+        PanicKind::NumberFormat,
+        PanicKind::NoSuchElement,
     ];
 
     /// The kind with code `code`.
@@ -203,6 +220,10 @@ pub fn panic_message(kind: PanicKind, detail: &str) -> String {
         PanicKind::ClassCast => format!("class cast: {}", detail),
         PanicKind::UninitializedProperty => format!("uninitialized property: {}", detail),
         PanicKind::Injected => "injected error".to_string(),
+        PanicKind::StringRangeOutOfRange => format!("string range {}", detail),
+        PanicKind::IllegalArgument => detail.to_string(),
+        PanicKind::NumberFormat => format!("number format: \"{}\"", detail),
+        PanicKind::NoSuchElement => detail.to_string(),
     }
 }
 
@@ -433,6 +454,18 @@ mod tests {
                 "uninitialized property: 'text' of main::Greeting was read before it was initialized",
             ),
             (PanicKind::Injected, "", "injected error"),
+            (
+                PanicKind::StringRangeOutOfRange,
+                "2..5 out of range for length 3",
+                "string range 2..5 out of range for length 3",
+            ),
+            (
+                PanicKind::IllegalArgument,
+                "repeat count -1 is less than zero",
+                "repeat count -1 is less than zero",
+            ),
+            (PanicKind::NumberFormat, "x", "number format: \"x\""),
+            (PanicKind::NoSuchElement, "string is empty", "string is empty"),
         ];
         assert_eq!(cases.len(), PanicKind::ALL.len());
         for (kind, detail, message) in cases {

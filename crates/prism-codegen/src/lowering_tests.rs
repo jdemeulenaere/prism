@@ -1557,7 +1557,7 @@ fn the_record_matches_the_runtimes() {
     assert!(todo.record.trace.is_none());
     assert!(todo.record.hash.is_none());
     assert!(todo.record.text.is_none());
-    assert_eq!((todo.record.tag, todo.record.reserved), (0, 0));
+    assert_eq!((todo.record.tag, todo.record.variable_kind), (0, 0));
     assert_eq!(todo.record.directory, 0);
     assert_eq!(todo.relocations.len(), 3, "{:?}", todo.relocations);
     // The unit defines no record of the share type itself: nothing keeps an `Rc<Todo>`.

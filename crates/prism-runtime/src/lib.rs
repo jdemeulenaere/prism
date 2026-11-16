@@ -44,6 +44,7 @@ mod process;
 pub mod reload;
 pub mod stack;
 mod string;
+pub use string::{prism_rt_string_descriptor, SharedString, StringView};
 pub mod type_registry;
 pub mod unwind;
 mod word;

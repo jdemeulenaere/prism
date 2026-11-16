@@ -61,7 +61,7 @@
 pub const OBJECT_LAYOUT_VERSION: u32 = 3;
 
 /// The version of the [`RuntimeTable`]: it rises by one with each entry appended.
-pub const RUNTIME_TABLE_VERSION: u32 = 1;
+pub const RUNTIME_TABLE_VERSION: u32 = 2;
 
 /// The size of an object's header, in bytes: the contents start this far after the count word.
 pub const HEADER_SIZE: usize = 16;
@@ -186,6 +186,91 @@ pub const EQUALS_TAKES_WORD_FLAG: u32 = 1 << 2;
 /// its descriptor with no size.
 pub const CLASS_FLAG: u32 = 1 << 3;
 
+/// The flag of a descriptor whose objects have a size of their own (D19 of
+/// `strings-as-objects`): the allocation of one is not [`TypeDescriptor::object_size`] but what
+/// its contents say, by the descriptor's [`variable_kind`](TypeDescriptor::variable_kind). Only
+/// the runtime defines such descriptors.
+pub const VARIABLE_SIZE_FLAG: u32 = 1 << 4;
+
+/// The flag of a descriptor whose objects are values without identity (D14 of
+/// `strings-as-objects`): `===` on two of them is `==`. Strings have it, and boxes with
+/// [`BOX_FLAG`].
+pub const VALUE_FLAG: u32 = 1 << 5;
+
+/// The [`variable_kind`](TypeDescriptor::variable_kind) of strings: the contents are a
+/// [`StringContents`], the text and its index, [`string_contents_size`] bytes in all.
+pub const VARIABLE_KIND_STRING: u32 = 1;
+
+/// The start of a string object's contents (D2 of `strings-as-objects`): what a string
+/// reference points at. The text's bytes follow, padded with zero bytes to a multiple of 4
+/// from the reference, then, for text that is not ASCII and longer than [`STRING_STRIDE`]
+/// units, its index: `(length - 1) / STRING_STRIDE` entries of 32 bits ([`string_index_count`]).
+///
+/// The text is generalized UTF-8: UTF-8 for every scalar value, and the three bytes
+/// `ED A0..BF 80..BF` for a surrogate that is not half of a pair. A high surrogate is never
+/// stored before a low one as two such sequences: where they meet, the four-byte scalar is
+/// written. So two strings hold the same UTF-16 units exactly when they hold the same bytes.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StringContents {
+    /// The byte length of the text, with [`STRING_SURROGATE_BIT`] set when it holds a lone
+    /// surrogate (so its bytes are not valid UTF-8). The text is ASCII exactly when this word
+    /// equals [`length`](StringContents::length).
+    pub bytes: u32,
+    /// The length of the text in UTF-16 units.
+    pub length: u32,
+}
+
+/// The bit of [`StringContents::bytes`] set when the text holds a lone surrogate.
+pub const STRING_SURROGATE_BIT: u32 = 1 << 31;
+
+/// How many UTF-16 units one entry of a string's index covers: entry `k`, from 1, is the byte
+/// offset of the scalar value that holds unit `STRING_STRIDE * k`, with
+/// [`STRING_INDEX_LOW_HALF`] set when that unit is the low half of a pair.
+pub const STRING_STRIDE: u32 = 64;
+
+/// The bit of an index entry set when its unit is the low surrogate of a four-byte scalar
+/// value, which then starts one unit earlier.
+pub const STRING_INDEX_LOW_HALF: u32 = 1 << 31;
+
+/// The offset of the text from a string reference.
+pub const STRING_TEXT_OFFSET: usize = 8;
+
+/// The largest byte length of a string's text, the largest `Int`.
+pub const STRING_MAXIMUM_BYTES: usize = 0x7FFF_FFFF;
+
+/// The byte length of a string's text, from its contents' first word.
+#[inline(always)]
+pub const fn string_byte_length(bytes: u32) -> usize {
+    (bytes & !STRING_SURROGATE_BIT) as usize
+}
+
+/// The number of index entries of a string whose contents' words are `bytes` and `length`: none
+/// for ASCII text and for text of at most [`STRING_STRIDE`] units.
+#[inline(always)]
+pub const fn string_index_count(bytes: u32, length: u32) -> usize {
+    if bytes == length || length <= STRING_STRIDE {
+        0
+    } else {
+        ((length - 1) / STRING_STRIDE) as usize
+    }
+}
+
+/// The offset of a string's index from its reference: after the text, padded to 4.
+#[inline(always)]
+pub const fn string_index_offset(bytes: u32) -> usize {
+    STRING_TEXT_OFFSET + string_byte_length(bytes).div_ceil(4) * 4
+}
+
+/// The size of a string object's contents, from its two words: the words, the text padded to
+/// a multiple of 4, and the index. One function, which allocation and free both call, so that
+/// an object is freed with the size it was allocated with. Its allocation is
+/// [`HEADER_SIZE`] more.
+#[inline(always)]
+pub const fn string_contents_size(bytes: u32, length: u32) -> usize {
+    string_index_offset(bytes) + 4 * string_index_count(bytes, length)
+}
+
 /// The offset, from a class's descriptor, of its [`ClassTables`] (D8 of
 /// `interfaces-and-inheritance`): right after the descriptor.
 pub const TABLES_OFFSET: usize = 120;
@@ -291,8 +376,10 @@ pub struct TypeDescriptor {
     /// kinds; for a type whose id the registry assigns, zero in an artifact and written when
     /// the unit is linked.
     pub tag: u32,
-    /// Zero, reserved.
-    pub reserved: u32,
+    /// What kind of variable-size object the type's objects are when its flags hold
+    /// [`VARIABLE_SIZE_FLAG`] ([`VARIABLE_KIND_STRING`]), whose allocation the runtime computes
+    /// from their contents; 0 otherwise.
+    pub variable_kind: u32,
 }
 
 // SAFETY: a descriptor is static, read-only data.
@@ -322,7 +409,7 @@ impl TypeDescriptor {
             name_length: name.len(),
             fingerprint,
             tag: 0,
-            reserved: 0,
+            variable_kind: 0,
         }
     }
 
@@ -542,6 +629,20 @@ pub struct RuntimeTable {
     pub hold: unsafe extern "C" fn(reference: *mut u8, label: *const u8, label_length: usize),
     /// A release of a reference taken by `hold` with the same label.
     pub unhold: unsafe extern "C" fn(reference: *mut u8, label: *const u8, label_length: usize),
+    /// Version 2 (D19 of `strings-as-objects`): a new string of the `length` bytes of UTF-8 at
+    /// `bytes`, counted once; an invalid sequence becomes U+FFFD.
+    pub string_from_utf8: unsafe extern "C" fn(bytes: *const u8, length: usize) -> *mut u8,
+    /// A new string of the `length` UTF-16 units at `units`, counted once: pairs joined, lone
+    /// surrogates kept.
+    pub string_from_utf16: unsafe extern "C" fn(units: *const u16, length: usize) -> *mut u8,
+    /// The address of a string's text, its byte length written through `length`, when the
+    /// text holds no lone surrogate; null otherwise. The text stays valid and unchanged for as
+    /// long as the caller holds a reference to the string.
+    pub string_utf8: unsafe extern "C" fn(string: *const u8, length: *mut usize) -> *const u8,
+    /// Copies a string's text, with U+FFFD for each lone surrogate, into the `capacity` bytes
+    /// at `buffer`, as much as fits, and gives its byte length.
+    pub string_to_utf8:
+        unsafe extern "C" fn(string: *const u8, buffer: *mut u8, capacity: usize) -> usize,
 }
 
 impl RuntimeTable {
@@ -608,7 +709,7 @@ mod tests {
         assert_eq!(offset_of!(TypeDescriptor, name_length), 72);
         assert_eq!(offset_of!(TypeDescriptor, fingerprint), 80);
         assert_eq!(offset_of!(TypeDescriptor, tag), 112);
-        assert_eq!(offset_of!(TypeDescriptor, reserved), 116);
+        assert_eq!(offset_of!(TypeDescriptor, variable_kind), 116);
         // An absent entry is a null word.
         assert_eq!(size_of::<Option<DropEntry>>(), 8);
         assert_eq!(size_of::<Option<TraceEntry>>(), 8);
@@ -631,10 +732,16 @@ mod tests {
         assert_eq!(offset_of!(RuntimeTable, release), 24);
         assert_eq!(offset_of!(RuntimeTable, hold), 32);
         assert_eq!(offset_of!(RuntimeTable, unhold), 40);
-        assert_eq!(size_of::<RuntimeTable>(), 48);
+        assert_eq!(offset_of!(RuntimeTable, string_from_utf8), 48);
+        assert_eq!(offset_of!(RuntimeTable, string_from_utf16), 56);
+        assert_eq!(offset_of!(RuntimeTable, string_utf8), 64);
+        assert_eq!(offset_of!(RuntimeTable, string_to_utf8), 72);
+        assert_eq!(size_of::<RuntimeTable>(), 80);
 
         assert_eq!(OBJECT_LAYOUT_VERSION, 3);
-        assert_eq!(RUNTIME_TABLE_VERSION, 1);
+        assert_eq!(RUNTIME_TABLE_VERSION, 2);
+        assert_eq!(offset_of!(StringContents, bytes), 0);
+        assert_eq!(offset_of!(StringContents, length), 4);
 
         // The manifest lists no dependency of any kind.
         let manifest = include_str!("../Cargo.toml");
@@ -722,7 +829,7 @@ mod tests {
         assert_eq!(store.flags, 0);
         assert!(store.drop.is_none() && store.trace.is_none() && store.equals.is_none());
         assert!(store.hash.is_none() && store.text.is_none() && store.directory == 0);
-        assert_eq!((store.tag, store.reserved), (0, 0));
+        assert_eq!((store.tag, store.variable_kind), (0, 0));
         // An object of it: 16 bytes of header, then the contents.
         assert_eq!(store.object_alignment(), 16);
         assert_eq!(store.object_size(), 40);
@@ -785,6 +892,18 @@ mod tests {
         }
         unsafe extern "C" fn count(_: *mut u8) {}
         unsafe extern "C" fn label(_: *mut u8, _: *const u8, _: usize) {}
+        unsafe extern "C" fn make(_: *const u8, _: usize) -> *mut u8 {
+            core::ptr::null_mut()
+        }
+        unsafe extern "C" fn make_wide(_: *const u16, _: usize) -> *mut u8 {
+            core::ptr::null_mut()
+        }
+        unsafe extern "C" fn lend(_: *const u8, _: *mut usize) -> *const u8 {
+            core::ptr::null()
+        }
+        unsafe extern "C" fn copy(_: *const u8, _: *mut u8, _: usize) -> usize {
+            0
+        }
         let table = RuntimeTable {
             version: 3,
             object_layout: OBJECT_LAYOUT_VERSION,
@@ -793,11 +912,70 @@ mod tests {
             release: count,
             hold: label,
             unhold: label,
+            string_from_utf8: make,
+            string_from_utf16: make_wide,
+            string_utf8: lend,
+            string_to_utf8: copy,
         };
         assert!(table.is_compatible(1, OBJECT_LAYOUT_VERSION));
         assert!(table.is_compatible(3, OBJECT_LAYOUT_VERSION));
         assert!(!table.is_compatible(4, OBJECT_LAYOUT_VERSION));
         assert!(!table.is_compatible(1, OBJECT_LAYOUT_VERSION + 1));
         assert!(!table.is_compatible(1, OBJECT_LAYOUT_VERSION - 1));
+    }
+
+    /// `code-generation`, "Variable-Size Objects Are Freed by Their Contents": the size of a
+    /// string's contents for every byte length from 0 to 300, ASCII and not, with and without
+    /// the surrogate bit, against the layout written out by hand.
+    #[test]
+    fn the_size_of_every_string() {
+        for bytes in 0u32..=300 {
+            let padded = (bytes as usize).div_ceil(4) * 4;
+            // ASCII: as many units as bytes, no index.
+            assert_eq!(string_index_count(bytes, bytes), 0);
+            assert_eq!(string_contents_size(bytes, bytes), 8 + padded);
+            assert_eq!(string_index_offset(bytes), 8 + padded);
+            // Text that is not ASCII: from a quarter to all but one of its bytes as units.
+            for length in [bytes / 4, bytes / 3, bytes / 2, bytes.saturating_sub(1)] {
+                for surrogate in [0, STRING_SURROGATE_BIT] {
+                    let word = bytes | surrogate;
+                    if word == length {
+                        continue;
+                    }
+                    let index = if length > STRING_STRIDE {
+                        ((length - 1) / STRING_STRIDE) as usize
+                    } else {
+                        0
+                    };
+                    assert_eq!(string_byte_length(word), bytes as usize);
+                    assert_eq!(string_index_count(word, length), index);
+                    assert_eq!(string_contents_size(word, length), 8 + padded + 4 * index);
+                }
+            }
+        }
+        // Units 64 and 65 of text that is not ASCII: the first needs no entry, the second one.
+        assert_eq!(string_index_count(130, 64), 0);
+        assert_eq!(string_index_count(130, 65), 1);
+        assert_eq!(string_index_count(260, 128), 1);
+        assert_eq!(string_index_count(260, 129), 2);
+    }
+
+    /// `strings`, "A String Holds at Most 2,147,483,647 Bytes": the size of the largest string
+    /// is computed without overflow, whatever its bits.
+    #[test]
+    fn the_largest_string() {
+        let bytes = STRING_MAXIMUM_BYTES as u32;
+        assert_eq!(bytes & STRING_SURROGATE_BIT, 0);
+        assert_eq!(
+            string_byte_length(bytes | STRING_SURROGATE_BIT),
+            STRING_MAXIMUM_BYTES
+        );
+        assert_eq!(string_contents_size(bytes, bytes), 8 + 0x8000_0000);
+        let units = bytes / 3;
+        assert_eq!(
+            string_contents_size(bytes | STRING_SURROGATE_BIT, units),
+            8 + 0x8000_0000 + 4 * ((units as usize - 1) / 64)
+        );
+        assert_eq!(core::mem::size_of::<StringContents>(), STRING_TEXT_OFFSET);
     }
 }
