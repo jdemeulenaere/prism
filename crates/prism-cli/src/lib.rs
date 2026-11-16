@@ -1,11 +1,9 @@
 //! `prism-cli`: Developer command line interface and workspace driver for Prism.
 
 pub mod cache;
-pub mod diagnostics;
-mod library_index;
+pub use prism_pipeline::diagnostics;
 pub mod plan;
 pub mod run;
-mod unwritten_members;
 pub mod watch;
 #[cfg(feature = "window")]
 pub mod windows;

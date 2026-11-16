@@ -253,3 +253,11 @@ Task 1.3, build times of `prism-cli` (clean: after `cargo clean -p` of the works
 |---|---|---|---|
 | debug | 6.0 s | 1.0 s | 0.8 s |
 | release | 20.5 s | 6.2 s | 4.0 s |
+
+### Group 2: the pipeline crate
+
+`crates/prism-pipeline` holds what D12 lists (`phases.rs`: `extract_abis`, `typecheck_file`, `elaborate_file`, `elaborate_and_summarize`, `ElaboratedFile`, `ProgramAbis`, `module_path`, `source_of`, `check_library`; `error.rs`: `WorkspaceError`; `definitions.rs`: `ProgramDefinitions`, `program_types`; `library_index.rs` and `unwritten_members.rs` moved whole), and also `diagnostics.rs`, moved whole: `WorkspaceError::render` formats through it, and an inherent method cannot be defined outside its type's crate. `prism-cli` re-exports each item under its old path (`prism_cli::diagnostics`, `prism_cli::workspace::WorkspaceError`, `prism_cli::check_library`, `prism_cli::plan::program_types`). One departure: `ElaboratedFile::record`, which writes cache entries, stays in `prism-cli` as the free function `workspace::record_file`, since the cache is `prism-cli`'s. No test file changed; `cargo test --workspace`: 6,107 passed, 0 failed, 33 ignored, as before (207 s before at load averages 15 to 65, 151 s after at 10 to 19: the suite's time follows the load).
+
+Task 2.2: `cold_start_timing` 615.1 M (todo), 770.0 M (list), 1,120.5 M (map-set), 59.0 M (println): within 0.1% of group 1. `compile_timing` (with `PRISM_ASSERT_TIMING=1`, at load averages 10 to 20 while this worktree's suite ran): two shapes over a bound, neither in code this group moved: `deep-hierarchies` (mir x4.60 per x4, in time only, instructions within bound) and `small-files` (resolve x4.66 per x4 in instructions, bound x4.6), whose stage times `DependencyGraph::from_entries_with_library` alone, in `prism-resolver`, which no group of this change edits. Rerun at stopping point 1 (3.9).
+
+Task 2.3: `[profile.release.build-override] opt-level = 3` is in the workspace `Cargo.toml`. With no build script yet, `prism_codegen` is compiled once in each profile; the count that matters is 3.3's.

@@ -1539,6 +1539,7 @@ dependencies = [
  "prism-library",
  "prism-mir",
  "prism-parser",
+ "prism-pipeline",
  "prism-resolver",
  "prism-runtime",
  "prism-typechecker",
@@ -1645,6 +1646,23 @@ version = "0.1.0"
 dependencies = [
  "prism-ast",
  "prism-lexer",
+]
+
+[[package]]
+name = "prism-pipeline"
+version = "0.1.0"
+dependencies = [
+ "prism-abi",
+ "prism-ast",
+ "prism-borrowck",
+ "prism-codegen",
+ "prism-compose-transform",
+ "prism-library",
+ "prism-mir",
+ "prism-parser",
+ "prism-resolver",
+ "prism-typechecker",
+ "prism-typed-tree",
 ]
 
 [[package]]

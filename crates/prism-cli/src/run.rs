@@ -468,7 +468,7 @@ pub(crate) fn build_program(
                 None => {
                     let file = elaborate_and_summarize(graph, &abis, path)?;
                     if let Some(cache) = cache {
-                        file.record(cache, &check_key);
+                        crate::workspace::record_file(&file, cache, &check_key);
                     }
                     FileState {
                         path: path.clone(),
@@ -905,7 +905,7 @@ fn record_of<'a>(
                 let file = &mut files[position];
                 let elaborated = elaborate_and_summarize(graph, abis, &file.path)?;
                 if let Some(cache) = cache {
-                    elaborated.record(cache, &file.check_key);
+                    crate::workspace::record_file(&elaborated, cache, &file.check_key);
                 }
                 file.outcome = CacheOutcome::Checked;
                 file.elaborated = Some(Rc::new(elaborated));

@@ -6,6 +6,7 @@ members = [
     "crates/prism-parser",
     "crates/prism-abi",
     "crates/prism-cli",
+    "crates/prism-pipeline",
     "crates/prism-resolver",
     "crates/prism-typechecker",
     "crates/prism-typed-tree",
@@ -28,6 +29,14 @@ edition = "2021"
 authors = ["Prism Authors"]
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/jdemeulenaere/prism"
+
+# The build script of `prism-library-image` runs the compiler's pipeline to precompile the
+# library (D4 of `precompiled-library`). Build scripts and their dependencies use this profile,
+# whose default opt-level 0 would make cargo compile the compiler crates a second time in release:
+# at the release's own opt-level the build script and `prism` share one compiled copy, so the
+# library is precompiled by exactly the code `prism` runs.
+[profile.release.build-override]
+opt-level = 3
 
 # The build cache hashes the compiler executable on every cached run (D5 of `abi-cache`), which
 # an unoptimized BLAKE3 would make slow in debug builds.

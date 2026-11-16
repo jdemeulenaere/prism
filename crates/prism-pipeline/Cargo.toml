@@ -1,0 +1,23 @@
+[package]
+name = "prism-pipeline"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+# The per-file pipeline, from Phase 1 to a unit's code, moved out of `prism-cli` so that the
+# build script of `prism-library-image` can run it (D12 of `precompiled-library`). It has no
+# features: the build dependency and the normal one must resolve to the same compiled crates,
+# so that the precompiled library is built by the code `prism` runs (D4).
+[dependencies]
+prism-ast = { path = "../prism-ast" }
+prism-parser = { path = "../prism-parser" }
+prism-abi = { path = "../prism-abi" }
+prism-resolver = { path = "../prism-resolver" }
+prism-typechecker = { path = "../prism-typechecker" }
+prism-typed-tree = { path = "../prism-typed-tree" }
+prism-mir = { path = "../prism-mir" }
+prism-borrowck = { path = "../prism-borrowck" }
+prism-compose-transform = { path = "../prism-compose-transform" }
+prism-codegen = { path = "../prism-codegen" }
+prism-library = { path = "../prism-library" }
