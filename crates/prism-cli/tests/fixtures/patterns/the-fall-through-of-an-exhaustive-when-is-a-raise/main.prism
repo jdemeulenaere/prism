@@ -1,0 +1,11 @@
+// expect: ok
+sealed interface S {
+    data class A(val n: Int) : S
+
+    data object B : S
+}
+
+fun f(s: S): Int = when (s) {
+    is S.A -> 1
+    S.B -> 2
+}

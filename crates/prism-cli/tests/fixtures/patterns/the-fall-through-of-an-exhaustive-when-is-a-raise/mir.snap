@@ -1,0 +1,106 @@
+module main
+fun main::S.A(_1: Int, _2: Long): Rc<S.A> @3:5
+  local _0: Rc<S.A> (return)
+  local _1 n: Int (argument)
+  local _2 #location: Long (argument)
+  local _3 this: Rc<S.A> (user)
+  bb0:
+    storage_live _3 @3:16
+    _3 = call builtin object(S.A) -> bb1 @3:16
+  bb1:
+    (*_3).n = copy _1 @3:18
+    _0 = move _3 @3:16
+    drop _3 -> bb2 @3:5
+  bb2:
+    storage_dead _3 @3:5
+    return @3:5
+fun main::S.B(_1: Long): Rc<S.B> @5:5
+  local _0: Rc<S.B> (return)
+  local _1 #location: Long (argument)
+  local _2 this: Rc<S.B> (user)
+  bb0:
+    storage_live _2 @5:17
+    _2 = call builtin object(S.B) -> bb1 @5:17
+  bb1:
+    _0 = move _2 @5:17
+    drop _2 -> bb2 @5:5
+  bb2:
+    storage_dead _2 @5:5
+    return @5:5
+fun main::S.B.toString(_1: Rc<S.B>): String @5:0
+  local _0: String (return)
+  local _1 this: Rc<S.B> (argument)
+  bb0:
+    _0 = const "B" @5:0
+    drop _1 -> bb1 @5:0
+  bb1:
+    return @5:0
+fun main::S.B.hashCode(_1: Rc<S.B>): Int @5:0
+  local _0: Int (return)
+  local _1 this: Rc<S.B> (argument)
+  bb0:
+    _0 = const 81255 @5:0
+    drop _1 -> bb1 @5:0
+  bb1:
+    return @5:0
+val main::S$B$object: Rc<S.B> @5:0
+  local _0: Rc<S.B> (return)
+  bb0:
+    _0 = call main::S.B(const caller_location) -> bb1 @5:17
+  bb1:
+    return @5:0
+fun main::f(_1: Any): Int @8:1
+  local _0: Int (return)
+  local _1 s: Any (argument)
+  local _2: &Any (temporary)
+  local _3: Boolean (temporary)
+  local _4: &Any (temporary)
+  local _5: Boolean (temporary)
+  local _6: Any (temporary)
+  local _7: Rc<S.B> (temporary)
+  local _8: &Rc<S.B> (temporary)
+  local _9: &Any (temporary)
+  bb0:
+    storage_live _2 @8:26
+    _2 = &_1 (operator) @8:26
+    storage_live _3 @9:5
+    storage_live _4 @8:26
+    _4 = &_1 (operator) @8:26
+    _3 = is move _4 Rc<main::S.A> @9:5
+    storage_dead _4 @9:5
+    switch move _3 [0 -> bb2, otherwise -> bb1] @9:5
+  bb1:
+    storage_dead _3 @9:5
+    _0 = const 1 @9:15
+    goto -> bb6 @8:20
+  bb2:
+    storage_dead _3 @9:5
+    storage_live _5 @10:5
+    storage_live _6 @10:5
+    storage_live _7 @10:5
+    storage_live _8 @10:5
+    _8 = const &main::S$B$object @10:5
+    _7 = share (*_8) @10:5
+    _6 = box move _7 @10:5
+    storage_live _9 @10:5
+    _9 = &_6 (operator) @10:5
+    _5 = copy _2 == move _9 @10:5
+    storage_dead _9 @10:5
+    storage_dead _8 @10:5
+    storage_dead _7 @10:5
+    drop _6 -> bb3 @10:5
+  bb3:
+    storage_dead _6 @10:5
+    switch move _5 [0 -> bb5, otherwise -> bb4] @10:5
+  bb4:
+    storage_dead _5 @10:5
+    _0 = const 2 @10:12
+    goto -> bb6 @8:20
+  bb5:
+    storage_dead _5 @10:5
+    unreachable @8:20
+  bb6:
+    storage_dead _2 @8:20
+    drop _1 -> bb7 @8:1
+  bb7:
+    return @8:1

@@ -47,11 +47,11 @@ A `when` used as a statement whose subject's type is a sealed type or an enum cl
 - **THEN** the type checker emits `E4009` in `f`, stating that `Plain.B` is not covered, and accepts `g`
 
 ### Requirement: A When That Matches Nothing at Run Time Raises
-An exhaustive `when` without `else` over a sealed type or an enum class whose subject matches no branch when the program runs (possible only for an object of a type a reload changed) MUST raise the run-time error `NoWhenBranchMatchedException`, recovered at its boundary as any run-time error.
+An exhaustive `when` without `else` over a sealed type or an enum class MUST end its fall-through, the path where no branch matched, in MIR's `unreachable` terminator, which is a raise site and is lowered to the raise of the run-time error `NoWhenBranchMatchedException`, recovered at its boundary as any run-time error, and never to undefined behaviour or an abort. No program reaches it today: a type test cannot be forged (`as T` on a type parameter is `E4039`), and a reload that changes a class's layout or tables, an enum class's entries or a sealed type's subtypes runs `main` again or is rechecked (`hot-reload`; D-016, D-019), so no object of a changed type meets a `when` compiled for the new one. It is Kotlin's answer for the case, kept for the reloads `class-layout-reloads` will apply without a restart.
 
-#### Scenario: An object of a changed class after a reload
-- **WHEN** a watched program holds an object of a sealed type's subclass in a top-level value, a reload changes that subclass's supertypes without changing its layout, and the running loop matches the object with an exhaustive `when` of `is` branches
-- **THEN** the loop reports `NoWhenBranchMatchedException` with its location, and the session goes on
+#### Scenario: The fall-through of an exhaustive when is a raise
+- **WHEN** `sealed interface S { data class A(val n: Int) : S; data object B : S }` and `fun f(s: S): Int = when (s) { is S.A -> 1; S.B -> 2 }` are dumped with `prism dump-mir`
+- **THEN** the block reached when neither branch matches ends in `unreachable`, the terminator the code generator lowers to the raise of `NoWhenBranchMatchedException`
 
 ### Requirement: Destructuring a Struct Names Its Fields
 The value of a destructuring declaration whose entries name fields, as "Destructuring Declarations Name Fields" says, MUST be a struct or a reference to one; an enum MUST be `E4024`, with help suggesting a `when`.
