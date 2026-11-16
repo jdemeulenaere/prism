@@ -1,0 +1,12 @@
+// expect: ok
+// run: 101
+// error-returns: only
+import /prism/core
+
+fun zero(): Int = 0
+struct Bomb { val n: Int }
+operator mut fun Bomb.drop() { println(n / zero()) }
+fun main() {
+    val b = Bomb(1)
+    println(1 / zero())
+}

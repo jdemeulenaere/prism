@@ -1,0 +1,13 @@
+// expect: E4017
+import /prism/core
+
+// A part moved out of a whole local before a raising call cannot be written, so no record
+// can hold a value with a part moved out (D4 of `error-unwinding`).
+struct Pair { val a: String, val b: String }
+fun take(s: String): Int = s.length
+fun boom(x: Int): Int = 10 / x
+fun main() {
+    val p = Pair("a" + "1", "b" + "2")
+    val n = take(p.a)
+    println(n + boom(0))
+}

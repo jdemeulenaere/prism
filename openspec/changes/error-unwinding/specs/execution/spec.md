@@ -44,6 +44,34 @@ Each function a raised error leaves MUST drop every value it holds there, exactl
 - **WHEN** `fun run(f: () -> Int, x: Int): Int = f() + x`, `fun boom(x: Int): Int = 10 / x` and `fun main() { val s = "abc" + "d"; println(run({ s.length }, boom(1))); val t = "abcd" + "e"; println(run({ t.length }, boom(0))) }` run with `--check-allocations`
 - **THEN** stdout is `14`, stderr holds only `panic: division by zero` with its location, and the exit status is 101: the closure holding `t` was freed once
 
+#### Scenario: A value moved on one branch before a raising call
+- **WHEN** `fun take(s: String): Int = s.length`, `fun boom(x: Int): Int = 10 / x` and `fun f(c: Boolean, z: Int): Int { val s = "x" + "y"; var n = 0; if (c) n = take(s); return n + boom(z) }` are declared and `main` prints `f(true, 1)`, `f(false, 1)` and `f(true, 0)` with `--check-allocations`
+- **THEN** stdout is `12` and `10`, stderr holds only the division's error, and the exit status is 101: `s`, moved on the path that raises, is not released by `f`
+
+#### Scenario: A destructured value and a raising call
+- **WHEN** `struct Pair { val a: String, val b: String }`, that `take` and that `boom` are declared and `fun main() { val (a, b) = Pair("a" + "1", "b" + "2"); val n = take(a); println(n + boom(0) + b.length) }` runs with `--check-allocations`
+- **THEN** stderr holds only the division's error and the exit status is 101: `b` is released once and `a`, moved, by `take`
+
+#### Scenario: A closure built before a raising argument
+- **WHEN** with the `Noisy` of "Locals run their hooks in reverse order", `fun run(f: () -> Int, x: Int): Int = f() + x` and that `boom`, `fun main() { val n = Noisy("kept"); val m = Noisy("captured"); println(run({ m.name.length }, boom(0))) }` runs with `--check-allocations`
+- **THEN** each hook runs once, stderr holds only the division's error, and the exit status is 101
+
+#### Scenario: A replacement through a reference before a raise
+- **WHEN** with that `Noisy`, `struct Holder { var n: Noisy }` and `mut fun Holder.change(v: Noisy, z: Int): Int { n = v; return boom(z) }`, `fun main() { var h = Holder(Noisy("first")); println(h.change(Noisy("second"), 1)); println(h.change(Noisy("third"), 0)) }` runs with `--check-allocations`
+- **THEN** each of the three values' hooks runs once, stderr holds only the division's error, and the exit status is 101: the write through the receiver moved `v`, which the raise does not release again
+
+#### Scenario: A field dropped before its write and a raise
+- **WHEN** with that `Noisy` and `struct Pair { var a: Noisy, var b: Noisy }`, `fun main() { var p = Pair(Noisy("a1"), Noisy("b")); p.a = Noisy("a2"); println(boom(0)) }` runs with `--check-allocations`
+- **THEN** stdout is `drop a1` and then the hooks of `a2` and `b`, stderr holds only the division's error, and the exit status is 101: the assignment's drop of a field leaves `p` recorded
+
+#### Scenario: An access held below the protected call
+- **WHEN** a headless app's handler holds an access to a remembered struct's list while it reads a top-level value whose initializer divides by zero, and the script clicks it, then a button that assigns the list, then the first again, under `--check-allocations`
+- **THEN** each click of the first reports the error with `  uncaught in an event handler`, the assignment is not a conflicting access, and the exit status is 101: the raise ended the accesses of the frames it left, and only those
+
+#### Scenario: A superclass initializer that raises
+- **WHEN** `open class Base(d: Int)` initializes a `Part` property, then `val n: Int = 10 / d`, then another `Part`, `class Derived(d: Int) : Base(d)` adds a `Part` of its own, and `main` makes a thousand `Derived(1)` and then a `Derived(0)` under `--check-allocations`
+- **THEN** stderr holds only the division's error and the exit status is 101: the half-built object is released with the part written before the error, and nothing is released for the rest
+
 ### Requirement: Fatal Errors End the Program Without Cleanup
 The fatal errors MUST end the program where they happen, printed as "Runtime Errors End the Program" states, with status 101, no further code and no drop: out of memory; an error raised in a drop hook, a clone hook, or an `equals` operator that glue or a comparison runs; a stack overflow or a conflicting field access inside glue; composition and UI misuse; event script and display failures. The allocation check MUST NOT run.
 

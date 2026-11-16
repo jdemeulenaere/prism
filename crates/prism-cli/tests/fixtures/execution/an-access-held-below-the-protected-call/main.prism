@@ -1,0 +1,31 @@
+// expect: ok
+// run: 101
+// error-returns: only
+// events: events.txt
+import /prism/collections/list_of
+import /prism/compose/layout/column
+import /prism/compose/material3/button
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/ui/run_app
+import /prism/core
+
+fun zero(): Int = 0
+// Read while the handler holds an access to `bag.items`: the initializer raises inside the
+// accessor's protected call, which the handler's frame and its access are below.
+val limit: Int = 10 / zero()
+struct Bag { var items: List<String> }
+fun count(a: &Bag): Int {
+    var n = 0
+    for (s in a.items) { n = n + limit }
+    return n
+}
+fun main() {
+    runApp(width = 400, height = 300) {
+        val bag = remember { Bag(listOf("a")) }
+        Column {
+            Button(onClick = { println(count(bag)) }) { Text("count") }
+            Button(onClick = { bag.items = listOf("b", "c"); println(bag.items.size) }) { Text("set") }
+        }
+    }
+}

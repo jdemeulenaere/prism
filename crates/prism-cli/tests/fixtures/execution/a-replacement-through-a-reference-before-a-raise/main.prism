@@ -1,0 +1,20 @@
+// expect: ok
+// run: 101
+// error-returns: only
+import /prism/core
+
+struct Noisy { val name: String }
+operator mut fun Noisy.drop() { println("drop " + name) }
+struct Holder { var n: Noisy }
+fun boom(x: Int): Int = 10 / x
+// The write through the receiver drops the old value and moves `v` in, with no raise site
+// between: `v` is the holder's from there, and the raise releases it once, with the holder.
+mut fun Holder.change(v: Noisy, z: Int): Int {
+    n = v
+    return boom(z)
+}
+fun main() {
+    var h = Holder(Noisy("first"))
+    println(h.change(Noisy("second"), 1))
+    println(h.change(Noisy("third"), 0))
+}

@@ -1,0 +1,13 @@
+// expect: ok
+// run: 101
+// error-returns: only
+import /prism/core
+
+struct Pair { val a: String, val b: String }
+fun take(s: String): Int = s.length
+fun boom(x: Int): Int = 10 / x
+fun main() {
+    val (a, b) = Pair("a" + "1", "b" + "2")
+    val n = take(a)
+    println(n + boom(0) + b.length)
+}

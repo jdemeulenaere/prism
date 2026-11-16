@@ -101,11 +101,14 @@ The protected call and its resume MUST be written for each target the runtime is
 - **THEN** it succeeds: the trampoline's ELF form assembles
 
 ### Requirement: Generated Code Runs on the Program's Thread
-One thread at a time MUST run generated code: the thread that holds the program role. A run's thread MUST hold it from before the heads of the shadow frames and of the protected calls are reset, when the run starts, until the run has ended, and a fatal error that parks the thread under `--watch` MUST give it up. A runtime call of generated code through the protected call on a thread that does not hold the role MUST take it for the call, waiting while another thread holds it. A raise that finds a protected record or a shadow frame of another thread than its own MUST end the program with `panic: internal error: generated code called from a thread that is not the program's` before anything is released.
+One thread at a time MUST run generated code: the thread that holds the program role. A run's thread MUST hold it from before the heads are reset, when the run starts, until the run has ended; a fatal error that parks the thread under `--watch` MUST give it up. A runtime call of generated code on a thread without the role MUST take it for the call, waiting while another thread holds it.
 
 #### Scenario: A call from another thread
 - **WHEN** a Rust test holds the program role and makes a protected call of a compiled function that divides by zero from a second thread
 - **THEN** the call waits until the role is given back, and then gives the error
+
+### Requirement: A Raise Checks That Its Frames Are Its Thread's
+A raise that finds a protected record or a shadow frame of another thread than its own MUST end the program with `panic: internal error: generated code called from a thread that is not the program's` before anything is released.
 
 #### Scenario: Two threads in generated code at once
 - **WHEN** a Rust test holds the role and raises inside a protected call while a second thread, which does not hold it, is inside a call made through the trampoline itself

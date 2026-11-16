@@ -687,11 +687,14 @@ fn check_injection(case: &Case, entry: &Path) -> Result<(), String> {
         let signal = output.status.code().is_none();
         // A leak of a reference cycle alone, in a case whose injected errors may skip the code
         // that breaks it, is the program's.
-        let only_a_cycle = case.injection_leaves_cycle
-            && stderr.contains("allocation check: reference cycles:")
-            && !stderr.contains(prism_runtime::INVALID_FREE_MESSAGE)
-            && !stderr.contains(prism_runtime::FREED_MEMORY_WRITTEN_MESSAGE);
-        if signal || (stderr.contains("allocation check:") && !only_a_cycle) {
+        let only_a_cycle = case.injection_leaves_cycle && leaks_only_cycles(&stderr);
+        // An internal error (a raise that would leave a frame of the runtime, a walk that
+        // does not reach its protected call) fails the run whatever else it reports (task 5.5
+        // of `error-unwinding`).
+        if signal
+            || stderr.contains("internal error")
+            || (stderr.contains("allocation check:") && !only_a_cycle)
+        {
             problems.push(format!(
                 "an error injected at entry {} of {}: status {:?}\n--- stderr\n{}",
                 at,
@@ -711,6 +714,58 @@ fn check_injection(case: &Case, entry: &Path) -> Result<(), String> {
             problems.join("\n")
         ))
     }
+}
+
+/// Whether the allocation check's report in `stderr` is a leak of reference cycles and
+/// nothing else: no invalid free, no write to freed memory, and every object still live a
+/// member of a cycle the report names (`// injection: leaves a cycle`).
+fn leaks_only_cycles(stderr: &str) -> bool {
+    if stderr.contains(prism_runtime::INVALID_FREE_MESSAGE)
+        || stderr.contains(prism_runtime::FREED_MEMORY_WRITTEN_MESSAGE)
+    {
+        return false;
+    }
+    let lines: Vec<&str> = stderr.lines().collect();
+    let Some(cycles_at) = lines
+        .iter()
+        .position(|line| line.starts_with("allocation check: reference cycles:"))
+    else {
+        return false;
+    };
+    // The cycles' members, as `<type> (<site>)`.
+    let mut members = Vec::new();
+    for line in &lines[cycles_at + 1..] {
+        let Some(path) = line.strip_prefix("  ") else {
+            break;
+        };
+        if path.starts_with("... and ") {
+            return false;
+        }
+        members.extend(path.split(" -> ").map(str::to_string));
+    }
+    // Every line `  <type>, created at <site>: <count>` of the objects still live names a
+    // member.
+    let Some(objects_at) = lines
+        .iter()
+        .position(|line| line.starts_with("allocation check: objects still live at exit:"))
+    else {
+        return false;
+    };
+    let mut objects = 0;
+    for line in &lines[objects_at + 1..] {
+        let Some(object) = line.strip_prefix("  ") else {
+            break;
+        };
+        let Some((name, rest)) = object.split_once(", created at ") else {
+            return false;
+        };
+        let site = rest.rsplit_once(": ").map_or(rest, |(site, _)| site);
+        if !members.contains(&format!("{} ({})", name, site)) {
+            return false;
+        }
+        objects += 1;
+    }
+    objects > 0
 }
 
 /// [`check_run`] in one mode of the error word: with it on, the status is `// run-returns:`'s
@@ -1747,7 +1802,10 @@ fn run_session_in(script: &Path, returns: bool) -> Result<(), String> {
         for at in entries {
             let output = session(Some(at.to_string()));
             let stderr = String::from_utf8_lossy(&output.stderr).to_string();
-            if output.status.code().is_none() || stderr.contains("allocation check:") {
+            if output.status.code().is_none()
+                || stderr.contains("allocation check:")
+                || stderr.contains("internal error")
+            {
                 injected.push(format!(
                     "{}: an error injected at entry {} of {}: status {:?}\n--- stderr\n{}",
                     relative.display(),

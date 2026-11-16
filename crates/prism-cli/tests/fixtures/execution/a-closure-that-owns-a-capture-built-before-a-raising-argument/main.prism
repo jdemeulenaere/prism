@@ -1,0 +1,13 @@
+// expect: ok
+// run: 101
+// error-returns: only
+import /prism/core
+
+fun run(f: () -> Int, x: Int): Int = f() + x
+fun boom(x: Int): Int = 10 / x
+fun main() {
+    val s = "abc" + "d"
+    println(run({ s.length }, boom(1)))
+    val t = "abcd" + "e"
+    println(run({ t.length }, boom(0)))
+}

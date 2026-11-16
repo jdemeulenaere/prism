@@ -1,0 +1,13 @@
+// expect: E4017
+import /prism/core
+
+// A part moved out and written again before a raising call cannot be written either.
+struct Pair { var a: String, var b: String }
+fun take(s: String): Int = s.length
+fun boom(x: Int): Int = 10 / x
+fun main() {
+    var p = Pair("a" + "1", "b" + "2")
+    val n = take(p.a)
+    p.a = "c" + "3"
+    println(n + p.a.length + boom(0))
+}

@@ -1,0 +1,18 @@
+// expect: ok
+// run: 101
+import /prism/collections/list_of
+import /prism/core
+
+// `==` on two objects of a class that overrides `equals` calls the override, directly and
+// from the lists' equality glue: an error escaping it ends the program, with no cleanup.
+fun zero(): Int = 0
+class Point(val x: Int) {
+    override fun equals(other: Any?): Boolean = other is Point && other.x / zero() == x
+}
+fun main() {
+    val s = "a" + "b"
+    val a = Point(1)
+    val b = Point(1)
+    println(listOf(a) == listOf(b))
+    println("lost")
+}

@@ -17,6 +17,14 @@ When an event handler returns an error, `runApp` MUST report it as an uncaught e
 - **WHEN** a headless app composes a `TextField` whose `onValueChange` is `{ text -> println(text.length / zero()) }`, focuses it and types `ab` under `--check-allocations`
 - **THEN** stderr holds the error twice, each with `  uncaught in an event handler`, and nothing is reported as leaked: each handler call freed the text it was given
 
+#### Scenario: An override that raises through a virtual call
+- **WHEN** a headless app's handler calls a function that holds a string and calls the open member `size()` of a `Step`, whose override in a subclass divides by zero, and the script clicks it between two clicks of a handler whose step does not raise, under `--check-allocations`
+- **THEN** stderr holds the error once with `  uncaught in an event handler`, the count shows both other clicks, and nothing is reported as leaked
+
+#### Scenario: A failed cast to a class in a handler
+- **WHEN** a headless app's handler casts a `Circle` held as a `Shape` to `Square` with `as`, while its function holds a string, between two clicks of a handler whose cast succeeds, under `--check-allocations`
+- **THEN** stderr holds the class-cast error once with `  uncaught in an event handler`, the count shows both other clicks, and nothing is reported as leaked
+
 ### Requirement: An Error in a Composable Does Not End the App
 When a pass of the app's composition raises, or one of its side effects does, `runApp` MUST report the error with the line `  uncaught in a composable`, or `  uncaught in a side effect`, and go on with the composition as the pass left it (`compose`, "A Pass Ends at the Scope That Raises"): the screen shows what was composed before the error and, where the error skipped, what it showed before.
 

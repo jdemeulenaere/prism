@@ -3962,7 +3962,16 @@ fn equality_in_the_ir_dump() {
         "one load of position 0 in\n{}",
         f
     );
-    assert_eq!(f.matches("call_indirect").count(), 1, "{}", f);
+    // With errors raised, the override is called through the protected call (D10 of
+    // `error-unwinding`).
+    let protected = f
+        .lines()
+        .find(|line| line.contains("= %\"prism_rt_protected_call2\""))
+        .and_then(|line| line.split_whitespace().next())
+        .map_or(0, |function| {
+            f.matches(&format!("call {}(", function)).count()
+        });
+    assert_eq!(f.matches("call_indirect").count() + protected, 1, "{}", f);
     assert!(f.contains("icmp eq"), "{}", f);
 }
 

@@ -1,0 +1,18 @@
+// expect: ok
+// run: 101
+// error-returns: only
+import /prism/core
+
+fun take(s: String): Int = s.length
+fun boom(x: Int): Int = 10 / x
+fun f(c: Boolean, z: Int): Int {
+    val s = "x" + "y"
+    var n = 0
+    if (c) n = take(s)
+    return n + boom(z)
+}
+fun main() {
+    println(f(true, 1))
+    println(f(false, 1))
+    println(f(true, 0))
+}
