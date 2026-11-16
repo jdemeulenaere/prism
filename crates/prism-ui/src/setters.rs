@@ -44,10 +44,17 @@ fn tree_update(node: NodeId, update: impl FnOnce(&mut UiTree)) -> UiResult<()> {
     })
 }
 
-/// `prism_ui_set_text`: a text's text or a text field's value.
+/// A text's text or a text field's value, from Rust text.
 pub fn set_text(node: NodeId, text: &str) -> UiResult<()> {
     tree_update(node, |tree| {
         tree.set_text(node, text);
+    })
+}
+
+/// `prism_ui_set_text`: a text's text or a text field's value, a string the node shares.
+pub fn set_shared_text(node: NodeId, text: prism_runtime::SharedString) -> UiResult<()> {
+    tree_update(node, |tree| {
+        tree.set_shared_text(node, text);
     })
 }
 

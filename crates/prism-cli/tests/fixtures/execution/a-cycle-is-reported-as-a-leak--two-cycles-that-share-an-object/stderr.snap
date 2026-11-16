@@ -1,4 +1,4 @@
-allocation check: allocations still live at exit: 5 (320 bytes)
+allocation check: allocations still live at exit: 5 (200 bytes)
 allocation check: objects still live at exit: 5
   main::Node, created at main.prism:10:36: 5
 allocation check: reference cycles: 1

@@ -58,7 +58,7 @@
 /// The version of the object layout: the header, the count word and the fields of
 /// [`TypeDescriptor`], [`Location`] and [`RuntimeTable`] that exist. It changes with any
 /// incompatible change to one of them.
-pub const OBJECT_LAYOUT_VERSION: u32 = 3;
+pub const OBJECT_LAYOUT_VERSION: u32 = 4;
 
 /// The version of the [`RuntimeTable`]: it rises by one with each entry appended.
 pub const RUNTIME_TABLE_VERSION: u32 = 2;
@@ -162,10 +162,10 @@ pub type EqualsEntry = unsafe extern "C" fn(left: *const u8, right: *const u8) -
 /// may be compiled code that returns a wider integer holding the hash.
 pub type HashEntry = unsafe extern "C" fn(value: *const u8) -> i32;
 
-/// Writes the text of the value at `value` to `result` as an owned string of the runtime (its
-/// four-word `String`), which the caller then owns: the machine signature of a compiled
-/// function from a borrowed value to a `String`.
-pub type TextEntry = unsafe extern "C" fn(result: *mut u8, value: *const u8);
+/// The text of the value at `value`: a reference to a string, which the caller owns (D19 of
+/// `strings-as-objects`), the machine signature of a compiled function from a borrowed value
+/// to a `String`.
+pub type TextEntry = unsafe extern "C" fn(value: *const u8) -> *mut u8;
 
 /// The flag of a descriptor whose values can be part of no reference cycle: they hold neither
 /// a reference, a word nor a function value, so nothing needs to trace them.
@@ -738,7 +738,7 @@ mod tests {
         assert_eq!(offset_of!(RuntimeTable, string_to_utf8), 72);
         assert_eq!(size_of::<RuntimeTable>(), 80);
 
-        assert_eq!(OBJECT_LAYOUT_VERSION, 3);
+        assert_eq!(OBJECT_LAYOUT_VERSION, 4);
         assert_eq!(RUNTIME_TABLE_VERSION, 2);
         assert_eq!(offset_of!(StringContents, bytes), 0);
         assert_eq!(offset_of!(StringContents, length), 4);

@@ -620,9 +620,13 @@ fn drop_glue_in_the_ir_dump() {
         "{}",
         dump
     );
-    // The glue drops the string field through the runtime, and has no slot.
+    // The glue releases the string field's object through the runtime, and has no slot.
     let glue = function_ir(&dump, "main#drop(main::User)");
-    assert!(calls_directly(glue, "prism_rt_string_drop"), "{}", glue);
+    assert!(
+        calls_directly(glue, "prism_rt_object_release_at"),
+        "{}",
+        glue
+    );
     assert!(!dump.contains("main#drop(main::User)#slot"), "{}", dump);
     fs::remove_dir_all(&directory).ok();
 }
@@ -646,8 +650,11 @@ fn clone_glue_in_the_ir_dump() {
         "{}",
         dump
     );
+    // The string field is shared: a count added in place, with no call (D10 of
+    // `strings-as-objects`).
     let glue = function_ir(&dump, "main#clone(main::User)");
-    assert!(calls_directly(glue, "prism_rt_string_clone"), "{}", glue);
+    assert!(!glue.contains("prism_rt_string"), "{}", glue);
+    assert!(glue.contains("iconst.i64 0x0001_0000"), "{}", glue);
     fs::remove_dir_all(&directory).ok();
 }
 
@@ -692,13 +699,14 @@ fn signature_of_a_function_over_strings() {
     assert_eq!(dump.status.code(), Some(0), "{}", stderr(&dump));
     let dump = stdout(&dump);
     let signature = function_ir(&dump, "main::greet").lines().next().unwrap();
-    // The result's address, the address of `name` and the 32-bit `n`; nothing is returned.
-    assert!(
-        signature.starts_with("function %\"main::greet\"(i64, i64, i32) "),
-        "{}",
-        signature
-    );
-    assert_returns_only_the_error_word(signature);
+    // The reference `name` and the 32-bit `n`; a reference is returned, then the error word
+    // when there is one (D1 of `strings-as-objects`).
+    let expected = if error_returns() {
+        "function %\"main::greet\"(i64, i32) -> i64, i64 "
+    } else {
+        "function %\"main::greet\"(i64, i32) -> i64 "
+    };
+    assert!(signature.starts_with(expected), "{}", signature);
     fs::remove_dir_all(&directory).ok();
 }
 
@@ -971,11 +979,14 @@ fn constructing_a_share_in_the_ir_dump() {
         descriptor,
         location
     );
-    // The header is not written here: no store before the contents.
+    // The header is not written here: no store before the object's contents. (The literal's
+    // count, 16 bytes before its static object's contents, is: D7 of `strings-as-objects`.)
+    let object = calls[0].trim().split(' ').next().unwrap().to_string();
     assert!(
         !make
             .lines()
-            .any(|line| line.contains("store") && line.contains("-16")),
+            .any(|line| line.contains("store")
+                && line.trim_end().ends_with(&format!("{}-16", object))),
         "{}",
         make
     );
@@ -1185,11 +1196,16 @@ fn list_glue_in_the_ir_dump() {
         dump
     );
     let glue = function_ir(&dump, "main#drop(List<String>)");
-    assert!(calls_directly(glue, "prism_rt_string_drop"), "{}", glue);
+    assert!(
+        calls_directly(glue, "prism_rt_object_release_at"),
+        "{}",
+        glue
+    );
     assert!(calls_directly(glue, "prism_rt_list_free"), "{}", glue);
-    // Each element is dropped before the buffer is freed.
-    let drop = glue.find("call fn1(").expect("the string drop");
-    let free = glue.find("call fn2(").expect("the free");
+    // Each element is released before the buffer is freed.
+    let drop = calls_of(glue, "prism_rt_object_release_at")[0];
+    let free = calls_of(glue, "prism_rt_list_free")[0];
+    let (drop, free) = (glue.find(drop).unwrap(), glue.find(free).unwrap());
     assert!(drop < free, "{}", glue);
     fs::remove_dir_all(&directory).ok();
 }
@@ -1306,16 +1322,23 @@ fn a_template_calls_the_runtime_once() {
             .and_then(|line| line.split_whitespace().next())
             .map(str::to_string)
     };
-    let failures = [callee("prism_rt_panic"), callee("prism_rt_raise")];
+    // The calls, as `call fnN(...)` whether or not they return a value, but for the stack
+    // check's and the failures'.
+    let skipped: Vec<String> = [
+        "prism_rt_panic",
+        "prism_rt_raise",
+        "prism_rt_stack_check_failed",
+    ]
+    .into_iter()
+    .filter_map(callee)
+    .collect();
     let calls: Vec<&str> = label
         .lines()
-        .map(str::trim_start)
-        .filter(|line| line.starts_with("call "))
-        .filter(|line| {
-            failures
+        .filter_map(|line| line.find("call ").map(|at| &line[at..]))
+        .filter(|call| {
+            !skipped
                 .iter()
-                .flatten()
-                .all(|failure| !line.starts_with(&format!("call {}(", failure)))
+                .any(|name| call.starts_with(&format!("call {}(", name)))
         })
         .collect();
     let template = callee("prism_rt_string_template").expect("the template function is imported");
@@ -1776,8 +1799,8 @@ fn an_owning_closure_allocates_once() {
     let dump = clif_of(
         "owning_closure",
         &[],
-        "import /prism/core\nfun make(s: String): () -> Int = { s.length }\n\
-         fun main() { val g = make(\"abc\"); println(g() + g()) }\n",
+        "import /prism/core\nfun make(s: String, n: Int): () -> Int = { s.length + n }\n\
+         fun main() { val g = make(\"abc\", 1); println(g() + g()) }\n",
     );
     let make = function_ir(&dump, "main::make");
     assert_eq!(calls_of(make, "prism_rt_allocate").len(), 1, "{}", make);
@@ -1805,7 +1828,11 @@ fn the_environment_s_drop_function_in_the_ir_dump() {
         headers
     );
     let drop = function_ir(&dump, "main::make#closure0#drop-environment");
-    assert!(calls_directly(drop, "prism_rt_string_drop"), "{}", drop);
+    assert!(
+        calls_directly(drop, "prism_rt_object_release_at"),
+        "{}",
+        drop
+    );
     assert!(calls_directly(drop, "prism_rt_free"), "{}", drop);
     // The descriptor is data: building the closure names it, and its drop entry is the
     // function above, which the run's allocation check exercises.
@@ -2975,12 +3002,13 @@ fun main() { runApp(width = 400, height = 300) { Button(onClick = { work() }) { 
             .and_then(|count| count.parse().ok())
             .unwrap_or_else(|| panic!("no count: {}", allocations))
     };
-    // Two of the three frames ran the handler: three allocations per string (the number's
-    // text, formatted and then owned, and the concatenation) and the list's buffers.
+    // Two of the three frames ran the handler: two allocations per string, the number's text
+    // and the concatenation, but for the ten numbers of one digit, whose text is a static
+    // string (D7 of `strings-as-objects`), and the list's buffers.
     let median = count(allocations);
     let largest = count(allocations.split("max ").nth(1).unwrap());
-    assert!((3000..3100).contains(&median), "{}", stderr);
-    assert!((3000..3100).contains(&largest), "{}", stderr);
+    assert!((1990..2100).contains(&median), "{}", stderr);
+    assert!((1990..2100).contains(&largest), "{}", stderr);
     // The frees are counted as the allocations are: what the handler allocated is not live
     // after its frame.
     let (smallest, most) = live_allocations(&stderr);
@@ -3248,7 +3276,7 @@ fn drop_glue_calls_the_hook_through_its_slot() {
         .lines()
         .find_map(|line| {
             let (reference, rest) = line.trim().split_once(" = ")?;
-            rest.starts_with("%\"prism_rt_string_drop\"")
+            rest.starts_with("%\"prism_rt_object_release_at\"")
                 .then(|| reference.to_string())
         })
         .unwrap_or_else(|| panic!("no string drop declared in\n{}", glue));

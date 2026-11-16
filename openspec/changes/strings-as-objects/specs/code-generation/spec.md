@@ -137,6 +137,13 @@ A descriptor's hash entry MUST take a value's address and return the hash in the
 - **WHEN** a Rust test of the runtime allocates two objects of a descriptor named `demo::Handle` with no equality, hash or text entry
 - **THEN** each equals itself and not the other, the hash of one is the same on two calls and differs from the other's, and the text of each is `demo::Handle@` followed by its hash in hexadecimal
 
+### Requirement: Owned Environments Are One Allocation
+A closure that owns at least one capture, unless its environment is held inline, MUST allocate its environment once where it is built, with exactly the size and alignment of the environment's layout: each owned capture by value and each borrowed capture as a pointer, laid out like a struct's fields. Calling the closure MUST NOT allocate.
+
+#### Scenario: An owning closure allocates once
+- **WHEN** `fun make(s: String, n: Int): () -> Int = { s.length + n }` is declared and `prism dump-clif main.prism` runs on a file holding it and `fun main() { val g = make("abc", 1); println(g() + g()) }`
+- **THEN** the body of `make` calls the runtime's allocation function once and `main::make#closure0` calls none, and `prism run --check-allocations main.prism` prints `8`, reports no live allocation and exits with status 0: a string is one word, so the string and the `Int` take two words, which are not held inline
+
 ## RENAMED Requirements
 
 - FROM: `### Requirement: Strings Are a Pointer, Two Lengths and a Capacity`

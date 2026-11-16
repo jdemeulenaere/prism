@@ -14,7 +14,7 @@ use prism_runtime::{
     prism_rt_object_allocate, prism_rt_object_release, prism_rt_word_clone_at,
     prism_rt_word_equals, prism_rt_word_equals_at, prism_rt_word_hash, prism_rt_word_is,
     prism_rt_word_release, prism_rt_word_release_at, prism_rt_word_retain, prism_rt_word_to_string,
-    reset_box_counts, type_registry, ObjectHeader, PrismString, TypeDescriptor, BOX_FLAG,
+    reset_box_counts, type_registry, ObjectHeader, SharedString, TypeDescriptor, BOX_FLAG,
     DOUBLE_DESCRIPTOR, LONG_DESCRIPTOR, NEW_COUNT_WORD, NO_CYCLE_FLAG, ONE_REFERENCE,
 };
 use std::sync::Mutex;
@@ -60,11 +60,8 @@ unsafe fn hash(word: u64) -> i32 {
 
 /// `toString()` of `word`, its string freed.
 unsafe fn text(word: u64) -> String {
-    let mut result = std::mem::MaybeUninit::<PrismString>::uninit();
-    prism_rt_word_to_string(result.as_mut_ptr(), &word);
-    let mut result = result.assume_init();
-    let text = result.as_str().to_string();
-    prism_runtime::prism_rt_string_drop(&mut result);
+    let result = SharedString::from_owned(prism_rt_word_to_string(&word));
+    let text = result.to_text().into_owned();
     text
 }
 
@@ -182,12 +179,12 @@ unsafe extern "C" fn recording_hash(value: *const u8) -> i32 {
 }
 
 /// Writes `entry text`, and records the address and the four bytes it was given.
-unsafe extern "C" fn recording_text(result: *mut u8, value: *const u8) {
+unsafe extern "C" fn recording_text(value: *const u8) -> *mut u8 {
     TEXT_CALLS
         .lock()
         .unwrap()
         .push((value as usize, *(value as *const u32)));
-    (result as *mut PrismString).write(PrismString::owned("entry text"));
+    SharedString::new("entry text").into_owned()
 }
 
 /// `code-generation`, "Entries of a descriptor defined in Rust".

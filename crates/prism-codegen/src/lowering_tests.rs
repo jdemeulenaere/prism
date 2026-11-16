@@ -503,10 +503,10 @@ fn a_top_level_struct_initializes_once() {
     assert_eq!(AGGREGATE_INITIALIZATIONS.load(Ordering::SeqCst), 1);
 }
 
-// Strings (D2 to D7 and D16 of `runtime-strings-and-drops`).
+// Strings (D1, D2, D7 and D15 of `strings-as-objects`): a `String` is passed and returned as
+// its reference, and a `&String` as the address of a place holding one.
 
-use prism_runtime::{allocation_statistics, prism_rt_string_drop, PrismString};
-use std::mem::MaybeUninit;
+use prism_runtime::{allocation_statistics, SharedString};
 
 /// Runs `test` under the allocation check, with the runtime's process-wide state to itself, and
 /// returns the number of allocations it made, checking that it freed all of them.
@@ -521,21 +521,19 @@ fn checked(test: impl FnOnce()) -> u64 {
     statistics.allocations_made
 }
 
-/// The string a compiled function writes through the result address it is passed.
-fn returned(f: impl FnOnce(*mut PrismString)) -> PrismString {
-    let mut result = MaybeUninit::<PrismString>::uninit();
-    f(result.as_mut_ptr());
-    // SAFETY: a function returning a `String` writes its result address.
-    unsafe { result.assume_init() }
+/// The string a compiled function returns, which the caller owns.
+fn returned(reference: *mut u8) -> SharedString {
+    // SAFETY: a function returning a `String` gives a reference its caller owns.
+    unsafe { SharedString::from_owned(reference) }
 }
 
-fn drop_string(mut string: PrismString) {
-    // SAFETY: the string is not used afterwards.
-    unsafe { prism_rt_string_drop(&mut string) };
+/// The place a `&String` argument points at: a reference held in memory.
+fn place(string: &SharedString) -> *const u8 {
+    Box::leak(Box::new(string.reference())) as *const *mut u8 as *const u8
 }
 
-type StringResult = extern "C" fn(*mut PrismString);
-type StringPair<R> = extern "C" fn(*const PrismString, *const PrismString) -> R;
+type StringResult = extern "C" fn() -> *mut u8;
+type StringPair<R> = extern "C" fn(*const u8, *const u8) -> R;
 
 #[test]
 fn literals_and_their_clones_allocate_nothing() {
@@ -551,25 +549,51 @@ fn literals_and_their_clones_allocate_nothing() {
     let empty: StringResult = function(&program, "main::empty");
     let one_sided: StringResult = function(&program, "main::one_sided");
     let made = checked(|| {
-        let text = returned(|r| literal(r));
+        let text = returned(literal());
+        let contents = text.view().contents();
         assert_eq!(
-            (
-                text.as_str(),
-                text.byte_length,
-                text.character_count,
-                text.capacity
-            ),
-            ("héllo", 6, 5, 0)
+            (text.to_text().into_owned(), contents.bytes, contents.length),
+            ("héllo".to_string(), 6, 5)
         );
+        assert!(text.view().is_static());
+        assert_eq!(literal(), text.reference(), "one object per literal");
+        // The second call's count, given back.
+        drop(returned(text.reference()));
         assert_eq!(cloned(), 4);
-        let nothing = returned(|r| empty(r));
-        assert_eq!((nothing.byte_length, nothing.capacity), (0, 0));
-        assert!(!nothing.pointer.is_null());
-        let other = returned(|r| one_sided(r));
-        assert_eq!((other.as_str(), other.capacity), ("ab", 0));
-        for string in [text, nothing, other] {
-            drop_string(string);
+        let nothing = returned(empty());
+        assert_eq!(nothing.view().length(), 0);
+        let other = returned(one_sided());
+        assert_eq!(other.to_text(), "ab");
+        assert!(other.view().is_static(), "the other operand, shared");
+    });
+    assert_eq!(made, 0);
+}
+
+/// code-generation: "A concatenation with an empty operand shares the other": one allocation,
+/// the text of `a`.
+#[test]
+fn a_concatenation_with_an_empty_operand_shares_the_other() {
+    let program = compile(
+        "fun f(): Int { val a = 77.toString(); val b = a + \"\"; val c = \"\" + b; return c.length }\n",
+    );
+    let f: ToInt = function(&program, "main::f");
+    assert_eq!(checked(|| assert_eq!(f(), 2)), 1);
+}
+
+/// code-generation: "A literal survives unbalanced releases".
+#[test]
+fn a_literal_survives_unbalanced_releases() {
+    let program = compile("fun text(): String = \"static text\"\n");
+    let text: StringResult = function(&program, "main::text");
+    let made = checked(|| {
+        let first = text();
+        for _ in 0..100_000 {
+            // SAFETY: a static object is never destroyed, whatever is released.
+            unsafe { prism_runtime::prism_rt_object_release(first) };
         }
+        let again = returned(text());
+        assert_eq!(again.reference(), first);
+        assert_eq!(again.to_text(), "static text");
     });
     assert_eq!(made, 0);
 }
@@ -588,47 +612,42 @@ fn string_operations_give_their_results() {
          fun char(c: Char): String = c.toString()\n\
          fun pick(s: String): Int = when (s) { \"one\" -> 1; \"two\" -> 2; else -> 0 }\n",
     );
-    let join: extern "C" fn(*mut PrismString, *const PrismString, *const PrismString) =
-        function(&program, "main::join");
+    let join: StringPair<*mut u8> = function(&program, "main::join");
     let same: StringPair<u8> = function(&program, "main::same");
     let differ: StringPair<u8> = function(&program, "main::differ");
-    let count: extern "C" fn(*const PrismString) -> i64 = function(&program, "main::count");
-    let at: extern "C" fn(*const PrismString, i64) -> u32 = function(&program, "main::at");
-    let int: extern "C" fn(*mut PrismString, i64) = function(&program, "main::int");
-    let double: extern "C" fn(*mut PrismString, f64) = function(&program, "main::double");
-    let boolean: extern "C" fn(*mut PrismString, u8) = function(&program, "main::bool");
-    let char: extern "C" fn(*mut PrismString, u32) = function(&program, "main::char");
-    let pick: extern "C" fn(*const PrismString) -> i64 = function(&program, "main::pick");
+    let count: extern "C" fn(*const u8) -> i32 = function(&program, "main::count");
+    let at: extern "C" fn(*const u8, i32) -> u32 = function(&program, "main::at");
+    let int: extern "C" fn(i32) -> *mut u8 = function(&program, "main::int");
+    let double: extern "C" fn(f64) -> *mut u8 = function(&program, "main::double");
+    let boolean: extern "C" fn(u8) -> *mut u8 = function(&program, "main::bool");
+    let char: extern "C" fn(u32) -> *mut u8 = function(&program, "main::char");
+    let pick: extern "C" fn(*mut u8) -> i32 = function(&program, "main::pick");
     checked(|| {
-        let pri = PrismString::of_static("pri");
-        let sm = PrismString::owned("sm");
-        let prism = returned(|result| join(result, &pri, &sm));
-        assert_eq!((prism.as_str(), prism.character_count), ("prism", 5));
-        assert_eq!(same(&prism, &PrismString::of_static("prism")), 1);
-        assert_eq!(same(&prism, &pri), 0);
-        assert_eq!(differ(&prism, &pri), 1);
-        let text = PrismString::of_static("héllo");
-        assert_eq!(count(&text), 5);
-        assert_eq!([at(&text, 1), at(&text, 4)], ['é' as u32, 'o' as u32]);
-        let texts: Vec<String> = [
-            returned(|result| int(result, -42)),
-            returned(|result| double(result, 1.0e7)),
-            returned(|result| boolean(result, 1)),
-            returned(|result| char(result, 'é' as u32)),
-        ]
-        .into_iter()
-        .map(|string| {
-            let text = string.as_str().to_string();
-            drop_string(string);
-            text
-        })
-        .collect();
+        let pri = SharedString::new("pri");
+        let sm = SharedString::new("sm");
+        let prism = returned(join(place(&pri), place(&sm)));
+        assert_eq!(
+            (prism.to_text().into_owned(), prism.view().length()),
+            ("prism".to_string(), 5)
+        );
+        assert_eq!(same(place(&prism), place(&SharedString::new("prism"))), 1);
+        assert_eq!(same(place(&prism), place(&pri)), 0);
+        assert_eq!(differ(place(&prism), place(&pri)), 1);
+        let text = SharedString::new("héllo");
+        assert_eq!(count(place(&text)), 5);
+        assert_eq!(
+            [at(place(&text), 1), at(place(&text), 4)],
+            ['é' as u32, 'o' as u32]
+        );
+        let texts: Vec<String> = [int(-42), double(1.0e7), boolean(1), char('é' as u32)]
+            .into_iter()
+            .map(|string| returned(string).to_text().into_owned())
+            .collect();
         assert_eq!(texts, ["-42", "1.0E7", "true", "é"]);
         for (word, expected) in [("two", 2), ("one", 1), ("three", 0)] {
-            assert_eq!(pick(&PrismString::of_static(word)), expected);
+            // The callee owns its `String` parameter and releases it.
+            assert_eq!(pick(SharedString::new(word).into_owned()), expected);
         }
-        drop_string(prism);
-        drop_string(sm);
     });
 }
 
@@ -738,26 +757,27 @@ fn a_leak_of_compiled_code_is_reported() {
          fun user(): User = User(text(), 1)\n",
     );
     let text: StringResult = function(&program, "main::text");
-    let user: extern "C" fn(*mut [u64; 5]) = function(&program, "main::user");
+    let user: extern "C" fn(*mut [u64; 2]) = function(&program, "main::user");
     let _lock = prism_runtime::test_lock();
     prism_runtime::start(Vec::new(), true);
-    let leaked = returned(|r| text(r));
-    assert_eq!((leaked.as_str(), leaked.capacity), ("7!!!!", 5));
-    let mut forgotten = [0u64; 5];
+    let leaked = returned(text());
+    assert_eq!(leaked.to_text(), "7!!!!");
+    let mut forgotten = [0u64; 2];
     user(&mut forgotten);
     let statistics = allocation_statistics();
+    // Two string objects of 5 bytes of text: 16 bytes of header, 8 of words, 8 of text.
     assert_eq!(
         (statistics.live_allocations, statistics.live_bytes),
-        (2, 10)
+        (2, 64)
     );
     assert_eq!(
         prism_runtime::finish(),
         prism_runtime::ALLOCATION_CHECK_EXIT_STATUS
     );
-    drop_string(leaked);
+    drop(leaked);
     // SAFETY: the user's name is at offset 0 (fields are ordered by alignment, then
-    // declaration): a string, which nothing else frees.
-    unsafe { prism_rt_string_drop(forgotten.as_mut_ptr().cast()) };
+    // declaration): a string reference, which nothing else releases.
+    drop(unsafe { SharedString::from_owned(forgotten[0] as usize as *mut u8) });
     assert_eq!(allocation_statistics().live_allocations, 0);
     prism_runtime::start(Vec::new(), false);
 }
@@ -943,36 +963,45 @@ fn a_template_allocates_its_result_once() {
          fun empty(s: &String): String = \"$s$s\"\n\
          fun scalars(d: Double, b: Bool, c: Char): String = \"$d $b $c\"\n",
     );
-    let label: extern "C" fn(*mut PrismString, i64, *const PrismString) =
-        function(&program, "main::label");
-    let empty: extern "C" fn(*mut PrismString, *const PrismString) =
-        function(&program, "main::empty");
-    let scalars: extern "C" fn(*mut PrismString, f64, u8, u32) =
-        function(&program, "main::scalars");
+    let label: extern "C" fn(i32, *const u8) -> *mut u8 = function(&program, "main::label");
+    let empty: extern "C" fn(*const u8) -> *mut u8 = function(&program, "main::empty");
+    let scalars: extern "C" fn(f64, u8, u32) -> *mut u8 = function(&program, "main::scalars");
+    let x = SharedString::new("x");
     let allocations = checked(|| {
-        let x = PrismString::of_static("x");
-        let result = returned(|r| label(r, 7, &x));
-        assert_eq!(result.as_str(), "Count: 7, 14 of x");
-        assert_eq!(result.capacity, result.byte_length);
-        drop_string(result);
+        let result = returned(label(7, place(&x)));
+        assert_eq!(result.to_text(), "Count: 7, 14 of x");
     });
     assert_eq!(allocations, 1);
     let allocations = checked(|| {
-        let nothing = PrismString::of_static("");
-        let result = returned(|r| empty(r, &nothing));
-        assert_eq!(result.byte_length, 0);
-        assert!(!result.owns_buffer());
+        let nothing = SharedString::new("");
+        let result = returned(empty(place(&nothing)));
+        assert_eq!(result.view().length(), 0);
     });
     assert_eq!(allocations, 0);
     let allocations = checked(|| {
-        let result = returned(|r| scalars(r, 0.1 + 0.2, 1, 'é' as u32));
+        let result = returned(scalars(0.1 + 0.2, 1, 'é' as u32));
         assert_eq!(
-            (result.as_str(), result.character_count),
-            ("0.30000000000000004 true é", 26)
+            (result.to_text().into_owned(), result.view().length()),
+            ("0.30000000000000004 true é".to_string(), 26)
         );
-        drop_string(result);
     });
     assert_eq!(allocations, 1);
+}
+
+/// code-generation: "A template of one string shares it".
+#[test]
+fn a_template_of_one_string_shares_it() {
+    let program = compile("fun same(s: &String, e: &String): String = \"$e$s$e\"\n");
+    let same: StringPair<*mut u8> = function(&program, "main::same");
+    let empty = SharedString::new("");
+    let made = checked(|| {
+        let text = SharedString::new("made at run time");
+        let before = allocation_statistics().allocations_made;
+        let result = returned(same(place(&text), place(&empty)));
+        assert_eq!(result.reference(), text.reference());
+        assert_eq!(allocation_statistics().allocations_made, before);
+    });
+    assert_eq!(made, 1);
 }
 
 #[test]
@@ -1107,7 +1136,9 @@ fn lists_hold_move_clone_and_free_their_elements() {
         assert_eq!(strings(), 4 + 3 + 1);
         assert_eq!(users(), 1 + 3 + 10);
     });
-    assert!(made > 10, "{}", made);
+    // The lists' buffers and the one string made at run time: a clone of a literal shares
+    // its static object (D10 of `strings-as-objects`).
+    assert!(made > 5, "{}", made);
     // Growth by doubling from 4: 0, then 4, 8, 16 for twenty adds.
     let grown = checked(|| assert_eq!(ints(20), (0..19).sum::<i32>() + 100 + 19 + 19));
     assert_eq!(grown, 4, "{}", grown);
@@ -1345,7 +1376,7 @@ fn a_unit_that_only_tests_for_a_share() {
     );
     let artifact = unit_artifact(&file);
     let todo = emitted_descriptor(&artifact, "main#type(main::Todo)").expect("a descriptor");
-    assert_eq!(todo.record.size, 32);
+    assert_eq!(todo.record.size, 8);
     assert_eq!(todo.record.alignment, 8);
     assert_eq!(todo.name, b"main::Todo");
     let ty = prism_typed_tree::Type::plain_struct(prism_typed_tree::NominalId::new("main", "Todo"));
@@ -1527,7 +1558,7 @@ fn the_record_matches_the_runtimes() {
     let artifact = unit_artifact(&file);
     let todo = emitted_descriptor(&artifact, "main#type(main::Todo)").expect("a descriptor");
     assert_eq!(todo.length, 120);
-    assert_eq!(todo.record.size, 32);
+    assert_eq!(todo.record.size, 8);
     assert_eq!(todo.record.alignment, 8);
     // A struct of a `String` holds neither a share nor a function value.
     assert_eq!(todo.record.flags, 1);

@@ -27,7 +27,6 @@
 
 use crate::object;
 use crate::panic::{panic_at, text, PanicKind};
-use crate::string::PrismString;
 use crate::type_registry;
 use prism_object::word::{
     id_of, is_narrow, is_reference, payload, tag, tag_of, BOOLEAN, BYTE, CHAR, FIRST_ASSIGNED_ID,
@@ -156,11 +155,10 @@ pub(crate) fn built_in_descriptor(id: u32) -> Option<&'static TypeDescriptor> {
 }
 
 /// The text of an integer immediate's payload, sign-extended from its 32 bits.
-unsafe extern "C" fn integer_text(result: *mut u8, value: *const u8) {
-    write_text(
-        result,
-        &crate::output::format_int(i64::from(*(value as *const i32))),
-    )
+unsafe extern "C" fn integer_text(value: *const u8) -> *mut u8 {
+    owned_text(&crate::output::format_int(i64::from(
+        *(value as *const i32),
+    )))
 }
 
 /// The bits of a `Float` as Kotlin's `equals` and `hashCode()` see them
@@ -181,11 +179,10 @@ unsafe extern "C" fn float_hash(value: *const u8) -> i32 {
     float_bits(*(value as *const u32)) as i32
 }
 
-unsafe extern "C" fn float_text(result: *mut u8, value: *const u8) {
-    write_text(
-        result,
-        &crate::double::format_float(f32::from_bits(*(value as *const u32))),
-    )
+unsafe extern "C" fn float_text(value: *const u8) -> *mut u8 {
+    owned_text(&crate::double::format_float(f32::from_bits(
+        *(value as *const u32),
+    )))
 }
 
 // The entries of the runtime's descriptors. Each takes the address of a value of its type: of
@@ -204,8 +201,8 @@ unsafe extern "C" fn long_hash(value: *const u8) -> i32 {
     fold(*(value as *const u64))
 }
 
-unsafe extern "C" fn long_text(result: *mut u8, value: *const u8) {
-    write_text(result, &crate::output::format_int(*(value as *const i64)))
+unsafe extern "C" fn long_text(value: *const u8) -> *mut u8 {
+    owned_text(&crate::output::format_int(*(value as *const i64)))
 }
 
 /// The bits of `value` as Kotlin's boxed `equals` and `hashCode()` see them: every NaN is one
@@ -228,11 +225,8 @@ unsafe extern "C" fn double_hash(value: *const u8) -> i32 {
     fold(double_bits(*(value as *const f64)))
 }
 
-unsafe extern "C" fn double_text(result: *mut u8, value: *const u8) {
-    write_text(
-        result,
-        &crate::double::format_double(*(value as *const f64)),
-    )
+unsafe extern "C" fn double_text(value: *const u8) -> *mut u8 {
+    owned_text(&crate::double::format_double(*(value as *const f64)))
 }
 
 unsafe extern "C" fn boolean_equals(left: *const u8, right: *const u8) -> u8 {
@@ -252,10 +246,8 @@ unsafe extern "C" fn boolean_hash(value: *const u8) -> i32 {
     hash_of_boolean(*value != 0)
 }
 
-unsafe extern "C" fn boolean_text(result: *mut u8, value: *const u8) {
-    (result as *mut PrismString).write(PrismString::of_static(crate::output::format_bool(
-        *value != 0,
-    )))
+unsafe extern "C" fn boolean_text(value: *const u8) -> *mut u8 {
+    crate::string::convert::bool_text(*value != 0)
 }
 
 unsafe extern "C" fn char_equals(left: *const u8, right: *const u8) -> u8 {
@@ -266,13 +258,13 @@ unsafe extern "C" fn char_hash(value: *const u8) -> i32 {
     *(value as *const u32) as i32
 }
 
-unsafe extern "C" fn char_text(result: *mut u8, value: *const u8) {
-    write_text(result, &crate::output::format_char(*(value as *const u32)))
+unsafe extern "C" fn char_text(value: *const u8) -> *mut u8 {
+    crate::string::entries::char_string(*(value as *const u32))
 }
 
-/// Writes an owned string holding `text` to `result`.
-unsafe fn write_text(result: *mut u8, text: &str) {
-    (result as *mut PrismString).write(PrismString::owned(text))
+/// A new string holding `text`, which the caller owns.
+fn owned_text(text: &str) -> *mut u8 {
+    crate::string::create::from_utf8(text.as_bytes())
 }
 
 // Boxes.
@@ -555,7 +547,8 @@ fn hash_of_fingerprint(fingerprint: &[u8; 32]) -> i32 {
     ])
 }
 
-/// Writes to `result` the text of the word at `value` (D11), `toString()`, as an owned string:
+/// The text of the word at `value` (D11), `toString()`: a string the caller owns (D19 of
+/// `strings-as-objects`):
 ///
 /// - the text `print` writes for a `Boolean`, a `Char` and a boxed number;
 /// - through the text entry of its descriptor for an object, and of the registry's descriptor
@@ -566,43 +559,36 @@ fn hash_of_fingerprint(fingerprint: &[u8; 32]) -> i32 {
 ///
 /// # Safety
 ///
-/// `value` must hold a word whose reference, if it is one, is to a live object, and `result`
-/// must be valid for a write of a string.
+/// `value` must hold a word whose reference, if it is one, is to a live object.
 #[no_mangle]
-pub unsafe extern "C" fn prism_rt_word_to_string(result: *mut PrismString, value: *const u64) {
+pub unsafe extern "C" fn prism_rt_word_to_string(value: *const u64) -> *mut u8 {
     let word = *value;
     if is_reference(word) {
         let descriptor = &*(*ObjectHeader::of(word as *mut u8)).descriptor;
         return match descriptor.text {
-            Some(text) => text(result.cast::<u8>(), word as *const u8),
-            None => result.write(default_text(descriptor.name(), hash_of(word))),
+            Some(text) => text(word as *const u8),
+            None => default_text(descriptor.name(), hash_of(word)),
         };
     }
     if word == 0 {
-        return result.write(PrismString::of_static("null"));
+        return crate::string::object::NULL.share();
     }
     if !is_narrow(word) {
-        return result.write(default_text("?", fold(word)));
+        return default_text("?", fold(word));
     }
     let value = payload(word);
     let id = id_of(tag_of(word));
     match id {
-        BOOLEAN => result.write(PrismString::of_static(crate::output::format_bool(
-            value != 0,
-        ))),
-        CHAR => result.write(PrismString::owned(&crate::output::format_char(value))),
-        BYTE | SHORT | INT => result.write(PrismString::owned(&crate::output::format_int(
-            i64::from(value as i32),
-        ))),
-        FLOAT => result.write(PrismString::owned(&crate::double::format_float(
-            f32::from_bits(value),
-        ))),
+        BOOLEAN => crate::string::convert::bool_text(value != 0),
+        CHAR => crate::string::entries::char_string(value),
+        BYTE | SHORT | INT => owned_text(&crate::output::format_int(i64::from(value as i32))),
+        FLOAT => owned_text(&crate::double::format_float(f32::from_bits(value))),
         _ => match type_registry::descriptor(id) {
             Some(record) => match (*record).text {
-                Some(text) => text(result.cast::<u8>(), (&value as *const u32).cast::<u8>()),
-                None => result.write(default_text((*record).name(), hash_of(word))),
+                Some(text) => text((&value as *const u32).cast::<u8>()),
+                None => default_text((*record).name(), hash_of(word)),
             },
-            None => result.write(default_text("?", value as i32)),
+            None => default_text("?", value as i32),
         },
     }
 }
@@ -624,7 +610,7 @@ pub unsafe extern "C" fn prism_rt_word_identity_hash(value: *const u64) -> i32 {
     }
 }
 
-/// Writes to `result` the default text of the word at `value`, the inherited body of
+/// The default text of the word at `value`, a string the caller owns, the inherited body of
 /// `toString()` (D15 of `interfaces-and-inheritance`): for an object, its type's name, `@` and
 /// its `hashCode()` in hexadecimal, whatever its class's `toString()` says; for anything else,
 /// its text.
@@ -633,18 +619,18 @@ pub unsafe extern "C" fn prism_rt_word_identity_hash(value: *const u64) -> i32 {
 ///
 /// As for [`prism_rt_word_to_string`].
 #[no_mangle]
-pub unsafe extern "C" fn prism_rt_word_default_text(result: *mut PrismString, value: *const u64) {
+pub unsafe extern "C" fn prism_rt_word_default_text(value: *const u64) -> *mut u8 {
     let word = *value;
     if is_reference(word) {
         let descriptor = &*(*ObjectHeader::of(word as *mut u8)).descriptor;
-        return result.write(default_text(descriptor.name(), hash_of(word)));
+        return default_text(descriptor.name(), hash_of(word));
     }
-    prism_rt_word_to_string(result, value)
+    prism_rt_word_to_string(value)
 }
 
 /// Kotlin's default `toString()`: the type's name, `@` and the hash in hexadecimal.
-fn default_text(name: &str, hash: i32) -> PrismString {
-    PrismString::owned(&format!("{}@{:x}", name, hash as u32))
+fn default_text(name: &str, hash: i32) -> *mut u8 {
+    owned_text(&format!("{}@{:x}", name, hash as u32))
 }
 
 // Tables (D8 and D9 of `interfaces-and-inheritance`).
@@ -983,9 +969,8 @@ mod tests {
     #[test]
     fn the_text_of_a_default_object() {
         let _lock = crate::allocation::test_lock();
-        let text = default_text("demo::Handle", -1);
-        assert_eq!(text.bytes(), b"demo::Handle@ffffffff");
-        // SAFETY: the string owns its buffer.
-        unsafe { crate::string::prism_rt_string_drop(&text as *const _ as *mut PrismString) };
+        // SAFETY: the text is a string the caller owns.
+        let text = unsafe { crate::SharedString::from_owned(default_text("demo::Handle", -1)) };
+        assert_eq!(text.view().bytes(), b"demo::Handle@ffffffff");
     }
 }

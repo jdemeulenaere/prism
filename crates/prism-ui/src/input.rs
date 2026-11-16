@@ -20,7 +20,7 @@
 
 use crate::handle::{HandlerId, NodeId};
 use crate::modifier::Element;
-use crate::node::{NodeKind, OwnedText};
+use crate::node::{NodeKind, NodeText};
 use crate::runtime;
 use crate::tree::UiTree;
 use prism_runtime::FunctionValue;
@@ -49,7 +49,7 @@ pub enum Action {
     /// `onValueChange(value)` of a `toggleable`.
     Toggle(HandlerId, bool),
     /// `onValueChange(value)` of a text field, the new value moved into the call.
-    Text(HandlerId, OwnedText),
+    Text(HandlerId, NodeText),
 }
 
 impl Action {
@@ -219,7 +219,7 @@ impl Dispatcher {
         let mut text = String::with_capacity(value.len() + typed.len());
         text.push_str(value);
         text.push_str(typed);
-        Some(Action::Text(handler, OwnedText::new(&text)))
+        Some(Action::Text(handler, NodeText::new(&text)))
     }
 
     /// A key.
@@ -229,7 +229,7 @@ impl Dispatcher {
             Key::Enter => None,
             Key::Backspace => {
                 let (last, _) = value.char_indices().next_back()?;
-                Some(Action::Text(handler, OwnedText::new(&value[..last])))
+                Some(Action::Text(handler, NodeText::new(&value[..last])))
             }
         }
     }

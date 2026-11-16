@@ -6,9 +6,9 @@
 //! the current variant's payload, laid out like a struct's fields after the tag; a `T?` is a tag
 //! byte (0 for `null`) followed by `T`, except that a nullable reference or `Heap<T>` is one
 //! pointer whose `null` is 0. `Int`, `Double` and pointers take 8 bytes, `Char` 4, `Bool` 1,
-//! `Unit` and fieldless structs none. A `String` is four pointer-sized words (D2 of
-//! `runtime-strings-and-drops`), and a function value two: its closure's descriptor and its
-//! environment (D2 of `closures`).
+//! `Unit` and fieldless structs none. A `String` is one pointer, a reference to a string object,
+//! and a `String?` the same pointer, 0 for `null` (D1 of `strings-as-objects`); a function value
+//! is two words: its closure's descriptor and its environment (D2 of `closures`).
 //!
 //! A closure's environment (D8 and D9 of `escaping-closures`) is laid out like a struct whose
 //! fields are its owned captures, by value, and one pointer per borrowed capture
@@ -79,8 +79,6 @@ pub enum Shape {
     /// A `T?` other than a nullable pointer: a tag byte at offset 0 (0 for `null`, 1 otherwise),
     /// then the payload.
     Nullable { payload: Member },
-    /// A `String`: the runtime's `PrismString`, four pointer-sized words ([`StringField`]).
-    String,
     /// A function value: two pointer-sized words ([`FunctionField`]).
     Function,
     /// A `List<T>`: the runtime's `PrismList`, three pointer-sized words ([`ListField`]).
@@ -98,26 +96,6 @@ pub enum FunctionField {
 
 impl FunctionField {
     /// The field's offset in a function value on a target whose pointers are `pointer`.
-    pub fn offset(self, pointer: MachineType) -> u32 {
-        self as u32 * pointer.bytes()
-    }
-}
-
-/// A word of a `String` value (D2 of `runtime-strings-and-drops`), in layout order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StringField {
-    /// The first byte of the UTF-8 text, never null.
-    Pointer = 0,
-    /// The text's length in bytes.
-    ByteLength = 1,
-    /// The number of characters (Unicode scalar values) of the text.
-    CharacterCount = 2,
-    /// The size of the owned buffer in bytes, or 0 when the value owns none.
-    Capacity = 3,
-}
-
-impl StringField {
-    /// The field's offset in a `String` on a target whose pointers are `pointer`.
     pub fn offset(self, pointer: MachineType) -> u32 {
         self as u32 * pointer.bytes()
     }
@@ -246,6 +224,7 @@ impl<'t> LayoutTable<'t> {
                 | Type::Rc(_)
                 | Type::Class { .. }
                 | Type::Interface { .. }
+                | Type::String
                 | Type::Any => Layout {
                     size: pointer.bytes(),
                     align: pointer.bytes(),
@@ -270,9 +249,9 @@ impl<'t> LayoutTable<'t> {
             },
             Type::Struct { .. } | Type::Enum { .. } => self.nominal(ty)?,
             Type::String => Layout {
-                size: 4 * pointer.bytes(),
+                size: pointer.bytes(),
                 align: pointer.bytes(),
-                shape: Shape::String,
+                shape: Shape::Scalar(pointer),
             },
             Type::Fn { .. } => Layout {
                 size: 2 * pointer.bytes(),
@@ -811,7 +790,7 @@ fn write_entry(text: &mut String, layouts: &LayoutTable, ty: &Type) {
                 writeln!(text, "  {}: {} at {}", field.name(), ty, offset).unwrap();
             }
         }
-        Shape::Empty | Shape::Scalar(_) | Shape::String | Shape::Function => {
+        Shape::Empty | Shape::Scalar(_) | Shape::Function => {
             writeln!(text, "{} ({})", name, size).unwrap()
         }
     }
@@ -891,10 +870,10 @@ mod tests {
         assert_eq!((inline.kind, inline.size), (EnvironmentKind::Inline, 4));
         let allocated = kind_of("allocated");
         assert_eq!(allocated.kind, EnvironmentKind::Allocated);
-        // The string (32 bytes) and the `Int`, by decreasing alignment, in capture order.
-        assert_eq!((allocated.size, allocated.align), (40, 8));
+        // The string (a reference) and the `Int`, by decreasing alignment, in capture order.
+        assert_eq!((allocated.size, allocated.align), (16, 8));
         let offsets: Vec<u32> = allocated.captures.iter().map(|c| c.offset).collect();
-        assert_eq!(offsets, [0, 32]);
+        assert_eq!(offsets, [0, 8]);
         assert!(allocated.captures.iter().all(|c| c.owned));
     }
 
@@ -1028,29 +1007,20 @@ mod tests {
     }
 
     #[test]
-    fn strings_are_four_words() {
+    /// code-generation: "A struct holding a string" and "A nullable string".
+    fn a_string_is_one_word() {
         let source = "struct User { val name: String, val age: Int }\n";
         let string = layout_in(source, &Type::String);
         assert_eq!(
             (string.size, string.align, string.shape),
-            (32, 8, Shape::String)
+            (8, 8, Shape::Scalar(POINTER))
         );
         let user = layout_in(source, &main_struct("User"));
-        assert_eq!(
-            (user.size, user.align, offsets(&user)),
-            (40, 8, vec![0, 32])
-        );
+        assert_eq!((user.size, user.align, offsets(&user)), (16, 8, vec![0, 8]));
         let nullable = layout_in(source, &Type::String.nullable());
-        assert_eq!((nullable.size, offsets(&nullable)), (40, vec![8]));
         assert_eq!(
-            [
-                StringField::Pointer,
-                StringField::ByteLength,
-                StringField::CharacterCount,
-                StringField::Capacity
-            ]
-            .map(|field| field.offset(POINTER)),
-            [0, 8, 16, 24]
+            (nullable.size, nullable.align, nullable.shape),
+            (8, 8, Shape::NullPointer)
         );
     }
 
@@ -1118,7 +1088,7 @@ mod tests {
              enum main::Expr (size 24, align 8, tag u8 at 0)\n\
              \x20 Literal(Int at 4)\n\
              \x20 Add(Heap<Expr> at 8, Heap<Expr> at 16)\n\
-             struct main::User (size 32, align 8)\n\
+             struct main::User (size 8, align 8)\n\
              \x20 name: String at 0\n\
              struct main::Task (size 16, align 8)\n\
              \x20 run: () -> Unit at 0\n\
@@ -1126,8 +1096,7 @@ mod tests {
              nullable (&Point)? (size 8, align 8, null pointer)\n\
              nullable Int? (size 8, align 4, tag u8 at 0)\n\
              \x20 payload Int at 4\n\
-             nullable String? (size 40, align 8, tag u8 at 0)\n\
-             \x20 payload String at 8\n\
+             nullable String? (size 8, align 8, null pointer)\n\
              struct main::Box<Boolean> (size 1, align 1)\n\
              \x20 v: Boolean at 0\n"
         );

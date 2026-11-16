@@ -9,13 +9,14 @@ use super::create::{
 use super::index::Units;
 use super::object::{allocate, empty, retain, text_of, StringView, ASCII, FALSE, TRUE};
 use crate::double::{format_double, format_float};
-use crate::output::format_int;
 use crate::panic::{panic_without_location, PanicKind};
 
-/// The text of an `Int` or a `Long`.
+/// The text of an `Int` or a `Long`, formatted on the stack: one allocation, the string, or
+/// none for a single digit, whose string is static.
 pub(crate) fn int_text(value: i64) -> *mut u8 {
-    let text = format_int(value);
-    from_canonical(text.as_bytes(), text.len(), false)
+    let mut buffer = [0u8; 20];
+    let start = super::template::int_digits(value, &mut buffer);
+    from_canonical(&buffer[start..], 20 - start, false)
 }
 
 /// The text of a `Double`.

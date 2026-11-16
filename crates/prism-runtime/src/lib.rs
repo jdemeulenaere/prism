@@ -9,8 +9,9 @@
 //! A run is bracketed by [`start`], which records the program's arguments, whether stdout is a
 //! terminal and whether allocations are checked, and [`finish`], which flushes the program's
 //! output and reports the allocations still live under the check. Every allocation goes through
-//! [`prism_rt_allocate`] and [`prism_rt_free`], over the pool allocator ([`pool`]); strings are [`PrismString`] values built and
-//! freed by the runtime's string functions (D2 to D8 of `runtime-strings-and-drops`). A runtime
+//! [`prism_rt_allocate`] and [`prism_rt_free`], over the pool allocator ([`pool`]); a string is
+//! a reference to an immutable object of the runtime's string descriptor, made by the string
+//! functions and freed with its last reference (D2 and D17 of `strings-as-objects`). A runtime
 //! error
 //! ([`prism_rt_panic`]) flushes the output, reports the error and ends the process with status
 //! [`PANIC_EXIT_STATUS`], without unwinding (D12).
@@ -44,7 +45,10 @@ mod process;
 pub mod reload;
 pub mod stack;
 mod string;
-pub use string::{prism_rt_string_descriptor, SharedString, StringView};
+pub use string::{
+    literal_contents, prism_rt_string_descriptor, SharedString, StringView,
+    STRING_DESCRIPTOR_SYMBOL,
+};
 pub mod type_registry;
 pub mod unwind;
 mod word;
@@ -90,10 +94,10 @@ pub use panic::{
 pub use prism_object::word as word_layout;
 pub use prism_object::{
     reference_count, DropEntry, EqualsEntry, HashEntry, Location, ObjectHeader, RuntimeTable,
-    TextEntry, TraceEntry, TypeDescriptor, VisitFunction, BOX_FLAG, CLASS_FLAG, COLLECTOR_MASK,
-    COUNT_SHIFT, DESTROYING_BIT, DESTROYING_COUNT_WORD, FLAGS_MASK, HEADER_SIZE, NEW_COUNT_WORD,
-    NO_CYCLE_FLAG, OBJECT_ALIGNMENT, OBJECT_LAYOUT_VERSION, ONE_REFERENCE, RUNTIME_TABLE_VERSION,
-    SHARED_BIT, STATIC_BIT, STATIC_COUNT_WORD, WEAK_BIT,
+    StringContents, TextEntry, TraceEntry, TypeDescriptor, VisitFunction, BOX_FLAG, CLASS_FLAG,
+    COLLECTOR_MASK, COUNT_SHIFT, DESTROYING_BIT, DESTROYING_COUNT_WORD, FLAGS_MASK, HEADER_SIZE,
+    NEW_COUNT_WORD, NO_CYCLE_FLAG, OBJECT_ALIGNMENT, OBJECT_LAYOUT_VERSION, ONE_REFERENCE,
+    RUNTIME_TABLE_VERSION, SHARED_BIT, STATIC_BIT, STATIC_COUNT_WORD, WEAK_BIT,
 };
 pub use process::{exit_status, prism_rt_exit};
 pub use stack::{
@@ -103,10 +107,10 @@ pub use stack::{
 pub use string::{
     prism_rt_bool_to_string, prism_rt_char_to_string, prism_rt_double_to_string,
     prism_rt_float_to_string, prism_rt_int_to_string, prism_rt_long_to_string,
-    prism_rt_print_string, prism_rt_string_character, prism_rt_string_clone,
-    prism_rt_string_concatenate, prism_rt_string_drop, prism_rt_string_equals,
-    prism_rt_string_template, PrismString, TemplatePart, TEMPLATE_BOOL, TEMPLATE_CHAR,
-    TEMPLATE_DOUBLE, TEMPLATE_FLOAT, TEMPLATE_INT, TEMPLATE_STRING, TEMPLATE_TEXT,
+    prism_rt_print_string, prism_rt_string_character, prism_rt_string_concatenate,
+    prism_rt_string_equals, prism_rt_string_equals_at, prism_rt_string_template, TemplatePart,
+    TEMPLATE_BOOL, TEMPLATE_CHAR, TEMPLATE_DOUBLE, TEMPLATE_FLOAT, TEMPLATE_INT, TEMPLATE_STRING,
+    TEMPLATE_TEXT,
 };
 pub use word::{
     box_counts, prism_rt_box_double, prism_rt_box_long, prism_rt_class_cast_failed,

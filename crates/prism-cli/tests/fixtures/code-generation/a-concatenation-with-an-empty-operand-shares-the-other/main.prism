@@ -1,0 +1,12 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+// The scenario "A concatenation with an empty operand shares the other": the one allocation
+// is the text of `a`; `b` and `c` are that same object, shared.
+fun main() {
+    val a = 77.toString()
+    val b = a + ""
+    val c = "" + b
+    println(c)
+}

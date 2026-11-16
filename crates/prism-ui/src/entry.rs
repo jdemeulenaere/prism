@@ -18,7 +18,7 @@ use crate::runtime::{
     ParentDataMirror, PlaceableMirror,
 };
 use crate::setters;
-use prism_runtime::PrismString;
+use prism_runtime::{SharedString, StringView};
 
 /// The value of `result`, or the runtime error it holds.
 fn or_raise<T>(result: UiResult<T>) -> T {
@@ -32,10 +32,14 @@ fn or_raise<T>(result: UiResult<T>) -> T {
 ///
 /// # Safety
 ///
-/// `text` must point at a string.
+/// `text` must be the address of a place holding a live string (a `&String`), which the
+/// caller keeps: the node takes a reference of its own when it keeps it.
 #[no_mangle]
-pub unsafe extern "C" fn prism_ui_set_text(node: u64, text: *const PrismString) {
-    or_raise(setters::set_text(NodeId(node), (*text).as_str()))
+pub unsafe extern "C" fn prism_ui_set_text(node: u64, text: *const *const u8) {
+    or_raise(setters::set_shared_text(
+        NodeId(node),
+        SharedString::from_borrowed(*text),
+    ))
 }
 
 /// Sets a node's text style: a colour's `argb` word and a font size, either unspecified.
@@ -315,11 +319,11 @@ pub unsafe extern "C" fn prism_ui_parent_data(result: *mut ParentDataMirror, nod
 ///
 /// # Safety
 ///
-/// `title` must point at a string, `content` at a `compose () -> Unit` function value the
+/// `title` must be the address of a place holding a live string, `content` at a `compose () -> Unit` function value the
 /// caller gives up, and `element_measurer` at a function value that outlives the call.
 #[no_mangle]
 pub unsafe extern "C" fn prism_ui_run_app(
-    title: *const PrismString,
+    title: *const *const u8,
     width: i32,
     height: i32,
     content: *mut u8,
@@ -333,7 +337,7 @@ pub unsafe extern "C" fn prism_ui_run_app(
     let element_measurer =
         HandlerId(prism_compose::handlers::register_held(element_measurer.cast()).word());
     or_raise(run_app(
-        (*title).as_str(),
+        &StringView::of(*title).to_text(),
         width,
         height,
         content,
@@ -385,8 +389,9 @@ mod tests {
                 seen.set(Some(node.0));
                 k.end_group().unwrap();
             } else {
-                let text = PrismString::of_static("a");
-                unsafe { prism_ui_set_text(seen.get().unwrap(), &text) };
+                let text = SharedString::new("a");
+                let place = text.reference() as *const u8;
+                unsafe { prism_ui_set_text(seen.get().unwrap(), &place) };
             }
         });
         let mut app =
@@ -472,7 +477,7 @@ mod tests {
 
     fn no_host_in_child() -> ! {
         crate::host::configure(crate::host::HostConfiguration::None);
-        let title = PrismString::of_static("Prism");
+        let title = SharedString::new("Prism");
         let prism_compose::RootContent::Composable(content) =
             prism_compose::test_support::composable_content(|_, _| {})
         else {
@@ -483,7 +488,7 @@ mod tests {
         let steps = crate::test_support::element_measurer();
         unsafe {
             prism_ui_run_app(
-                &title,
+                &(title.reference() as *const u8),
                 10,
                 10,
                 (&mut *content as *mut FunctionValue).cast(),

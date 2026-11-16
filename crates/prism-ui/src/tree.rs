@@ -15,7 +15,7 @@ use crate::error::{unknown_kind, UiResult};
 use crate::geometry::Size;
 use crate::handle::{Arena, HandlerId, NodeId};
 use crate::modifier::{compare_elements, ChainChange, Element};
-use crate::node::{ChainEntry, Node, NodeKind, OwnedText};
+use crate::node::{ChainEntry, Node, NodeKind, NodeText};
 use crate::properties::{Alignment, Arrangement, Color, TextStyle};
 
 /// What a property update changed.
@@ -266,13 +266,27 @@ impl UiTree {
         }
     }
 
-    /// Sets a text's text or a text field's value, copying it only when it differs.
+    /// Sets a text's text or a text field's value, making a string only when it differs.
     pub fn set_text(&mut self, id: NodeId, text: &str) -> Option<Update> {
-        let node = self.node_mut(id)?;
-        if node.text.as_str() == text {
+        if self.node_mut(id)?.text.as_str() == text {
             return Some(Update::default());
         }
-        node.text = OwnedText::new(text);
+        self.set_shared_text(id, prism_runtime::SharedString::new(text))
+    }
+
+    /// Sets a text's text or a text field's value to the string `text` (D18 of
+    /// `strings-as-objects`): the same object or an equal string changes nothing and the node
+    /// keeps its own; another one is held, the old one released, and layout marked.
+    pub fn set_shared_text(
+        &mut self,
+        id: NodeId,
+        text: prism_runtime::SharedString,
+    ) -> Option<Update> {
+        let node = self.node_mut(id)?;
+        if *node.text.string() == text {
+            return Some(Update::default());
+        }
+        node.text = NodeText::shared(text);
         let update = Update {
             layout: true,
             drawing: true,

@@ -166,7 +166,7 @@ mod tests {
         let string_result = machine_signature(&[Type::Int], &Type::String).unwrap();
         assert_eq!(
             string_result,
-            (vec![RuntimeType::Pointer, RuntimeType::I32], None, false)
+            (vec![RuntimeType::I32], Some(RuntimeType::Pointer), false)
         );
         let exit = machine_signature(&[Type::Int], &Type::Nothing).unwrap();
         assert_eq!(exit, (vec![RuntimeType::I32], None, true));
@@ -232,8 +232,8 @@ mod tests {
             clif
         );
         let entry = entry_point("prism_rt_int_to_string").unwrap();
-        assert_eq!(entry.parameters, [RuntimeType::Pointer, RuntimeType::I32]);
-        assert_eq!(entry.result, None);
+        assert_eq!(entry.parameters, [RuntimeType::I32]);
+        assert_eq!(entry.result, Some(RuntimeType::Pointer));
     }
 
     /// code-generation: "An external with the wrong signature".

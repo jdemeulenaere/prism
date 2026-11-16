@@ -275,13 +275,11 @@ mod tests {
         start(Vec::new(), false);
         prism_rt_print_int(1);
         write_output("window 4x3\n");
-        let string = crate::PrismString::owned("x");
+        let string = crate::SharedString::new("x");
         // SAFETY: `string` is a live string.
-        unsafe { crate::prism_rt_print_string(&string) };
+        unsafe { crate::prism_rt_print_string(string.reference()) };
         prism_rt_print_newline();
         assert_eq!(take_output(), b"1window 4x3\nx\n");
-        // SAFETY: `string` is dropped once.
-        unsafe { crate::prism_rt_string_drop(&string as *const _ as *mut _) };
     }
 
     #[test]

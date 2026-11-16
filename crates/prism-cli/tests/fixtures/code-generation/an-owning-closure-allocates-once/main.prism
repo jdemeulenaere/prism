@@ -2,8 +2,8 @@
 // run: 0
 import /prism/core
 
-fun make(s: String): () -> Int = { s.length }
+fun make(s: String, n: Int): () -> Int = { s.length + n }
 fun main() {
-    val g = make("abc")
+    val g = make("abc", 1)
     println(g() + g())
 }

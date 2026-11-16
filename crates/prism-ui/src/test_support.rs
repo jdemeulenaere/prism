@@ -40,7 +40,7 @@ use crate::runtime::{
 use crate::text::TextMeasurer;
 use crate::tree::UiTree;
 use prism_runtime::{
-    prism_rt_empty_environments_equal, Descriptor, FunctionValue, PrismList, PrismString,
+    prism_rt_empty_environments_equal, Descriptor, FunctionValue, PrismList, SharedString,
 };
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -141,11 +141,10 @@ unsafe extern "C" fn call_bool(environment: *mut u8, value: u8) -> u64 {
     0
 }
 
-/// Takes the string the caller moved in, as closure code owns its parameters, and drops it.
-unsafe extern "C" fn call_text(environment: *mut u8, value: *mut PrismString) -> u64 {
-    let mut value = std::ptr::read(value);
-    ((*(environment as *const TextEnvironment)).body)(value.as_str());
-    prism_runtime::prism_rt_string_drop(&mut value);
+/// Takes the string the caller gave, as closure code owns its parameters, and releases it.
+unsafe extern "C" fn call_text(environment: *mut u8, value: *mut u8) -> u64 {
+    let value = SharedString::from_owned(value);
+    ((*(environment as *const TextEnvironment)).body)(&value.to_text());
     0
 }
 

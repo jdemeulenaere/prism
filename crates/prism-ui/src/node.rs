@@ -5,7 +5,7 @@ use crate::geometry::{Constraints, Rect, Size};
 use crate::handle::{HandlerId, NodeId};
 use crate::modifier::Element;
 use crate::properties::{Alignment, Arrangement, Color, TextStyle};
-use prism_runtime::PrismString;
+use prism_runtime::SharedString;
 
 /// The kinds of nodes, by the codes of `/prism/compose/ui` (D3). The window root, 0, is no
 /// composable's.
@@ -79,36 +79,72 @@ impl NodeKind {
     }
 }
 
-/// A string a node owns, allocated by the runtime's allocator so the allocation check covers
-/// it, and freed when it is replaced or the node is released.
+/// A node's text (D18 of `strings-as-objects`): a share of a string object, which the node
+/// holds as any holder does, and, for a text that holds a lone surrogate and so cannot be lent
+/// as Rust text, a copy of it with U+FFFD for each, which measurement, drawing and dumps read.
+/// Text shaping counts and advances by scalar value; only the program sees units.
 #[derive(Debug)]
-pub struct OwnedText(PrismString);
+pub struct NodeText {
+    string: SharedString,
+    /// Owned for `text` to point into, when the string holds a lone surrogate.
+    #[allow(dead_code)]
+    replaced: Option<Box<str>>,
+    /// The text measurement and drawing read: the string's own bytes, or `replaced`. Both stay
+    /// where they are for as long as this value holds them, wherever it moves.
+    text: *const str,
+}
 
-impl OwnedText {
-    pub fn empty() -> OwnedText {
-        OwnedText(PrismString::empty())
+impl NodeText {
+    /// The empty text, the runtime's static empty string.
+    pub fn empty() -> NodeText {
+        NodeText::new("")
     }
 
-    pub fn new(text: &str) -> OwnedText {
-        OwnedText(PrismString::owned(text))
+    /// A new string holding `text`.
+    pub fn new(text: &str) -> NodeText {
+        NodeText::shared(SharedString::new(text))
+    }
+
+    /// The text of the string `string`, which the node now holds a reference to.
+    pub fn shared(string: SharedString) -> NodeText {
+        let replaced = match string.view().as_str() {
+            Some(_) => None,
+            None => Some(string.to_text().into_owned().into_boxed_str()),
+        };
+        let text: *const str = match &replaced {
+            Some(text) => &**text,
+            None => string
+                .view()
+                .as_str()
+                .expect("a string without a lone surrogate is UTF-8"),
+        };
+        NodeText {
+            string,
+            replaced,
+            text,
+        }
     }
 
     pub fn as_str(&self) -> &str {
-        self.0.as_str()
+        // SAFETY: `text` points at the string's bytes, which this value holds a reference to
+        // and which never change, or at `replaced`, which it owns.
+        unsafe { &*self.text }
     }
 
-    /// The string, which the caller owns from then on.
-    pub fn into_string(self) -> PrismString {
-        let text = std::mem::ManuallyDrop::new(self);
-        // SAFETY: the value is not dropped, so the string is moved out exactly once.
-        unsafe { std::ptr::read(&text.0) }
+    /// The string the node holds.
+    pub fn string(&self) -> &SharedString {
+        &self.string
+    }
+
+    /// The string, which the caller holds a reference to from then on.
+    pub fn into_string(self) -> SharedString {
+        self.string
     }
 }
 
-impl Drop for OwnedText {
-    fn drop(&mut self) {
-        // SAFETY: the string is owned by this value and not used again.
-        unsafe { prism_runtime::prism_rt_string_drop(&mut self.0) }
+impl Clone for NodeText {
+    fn clone(&self) -> NodeText {
+        NodeText::shared(self.string.clone())
     }
 }
 
@@ -150,7 +186,7 @@ pub struct Node {
     pub next: Option<NodeId>,
 
     /// A text's text or a text field's value.
-    pub text: OwnedText,
+    pub text: NodeText,
     pub style: TextStyle,
     pub arrangement: Arrangement,
     pub alignment: Alignment,
@@ -198,7 +234,7 @@ impl Node {
             last_child: None,
             previous: None,
             next: None,
-            text: OwnedText::empty(),
+            text: NodeText::empty(),
             style: TextStyle::DEFAULT,
             arrangement: kind.default_arrangement(),
             alignment: kind.default_alignment(),

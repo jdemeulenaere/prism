@@ -1,8 +1,8 @@
 //! Templates and concatenation (D15 of `strings-as-objects`): one allocation of exactly the
 //! result's size, none when the result is empty or is one of the parts.
 
-use super::create::{encode, join, Piece};
-use super::legacy::{
+use super::create::{join, Piece};
+use super::entries::{
     TemplatePart, TEMPLATE_BOOL, TEMPLATE_CHAR, TEMPLATE_DOUBLE, TEMPLATE_FLOAT, TEMPLATE_INT,
     TEMPLATE_STRING, TEMPLATE_TEXT,
 };
@@ -16,7 +16,7 @@ pub(crate) fn concatenate(a: StringView, b: StringView) -> *mut u8 {
 }
 
 /// The decimal digits of `value`, with its sign, at the end of `buffer`; where they start.
-fn int_digits(value: i64, buffer: &mut [u8; 20]) -> usize {
+pub(crate) fn int_digits(value: i64, buffer: &mut [u8; 20]) -> usize {
     let mut magnitude = value.unsigned_abs();
     let mut start = buffer.len();
     loop {
@@ -34,73 +34,131 @@ fn int_digits(value: i64, buffer: &mut [u8; 20]) -> usize {
     start
 }
 
+/// The text of one scalar part, formatted into the template's own memory: up to 24 bytes, its
+/// units, and whether it is a lone surrogate.
+#[derive(Clone, Copy)]
+struct Scalar {
+    bytes: [u8; 24],
+    start: usize,
+    end: usize,
+    units: usize,
+    surrogate: bool,
+}
+
+impl Scalar {
+    const EMPTY: Scalar = Scalar {
+        bytes: [0; 24],
+        start: 0,
+        end: 0,
+        units: 0,
+        surrogate: false,
+    };
+}
+
+/// How many parts a template formats on the stack, with no allocation of the runtime's own.
+const INLINE_PARTS: usize = 16;
+
 /// A template's value: the texts of `parts` in order (D15). A text part is the address, byte
 /// length and unit length of literal text; a string part a reference; a scalar its value, a
-/// `Char` its unit. The scalars are formatted into this call's own memory, which is not a
-/// program allocation; the result is made by the one joiner.
+/// `Char` its unit. The scalars are formatted into this call's own memory, on the stack for up
+/// to 16 parts, so that a template makes one allocation, the result, or none; the result is
+/// made by the one joiner.
 ///
 /// # Safety
 ///
 /// Every part must be what its kind says, its text and strings live for the call.
 pub(crate) unsafe fn template(parts: &[TemplatePart]) -> *mut u8 {
-    // The formatted scalars, kept until the join: digits and booleans in fixed buffers, the
-    // numbers with fractions in strings.
-    let mut digits: Vec<([u8; 20], usize)> = Vec::new();
-    let mut texts: Vec<String> = Vec::new();
-    let mut units: Vec<[u8; 4]> = Vec::new();
-    for part in parts {
-        let [first, _, _] = part.words;
+    if parts.len() <= INLINE_PARTS {
+        // Neither array is cleared: each part writes its scalar before it is read, and its
+        // piece before the join reads it.
+        let mut scalars = [const { std::mem::MaybeUninit::<Scalar>::uninit() }; INLINE_PARTS];
+        let mut pieces = [const { std::mem::MaybeUninit::<Piece>::uninit() }; INLINE_PARTS];
+        for scalar in &mut scalars[..parts.len()] {
+            scalar.write(Scalar::EMPTY);
+        }
+        for piece in &mut pieces[..parts.len()] {
+            piece.write(Piece::EMPTY);
+        }
+        // SAFETY: the first `parts.len()` elements of each are initialized.
+        let scalars = &mut *(&mut scalars[..parts.len()] as *mut [_] as *mut [Scalar]);
+        let pieces = &mut *(&mut pieces[..parts.len()] as *mut [_] as *mut [Piece]);
+        join_parts(parts, scalars, pieces)
+    } else {
+        let mut scalars = vec![Scalar::EMPTY; parts.len()];
+        let mut pieces = vec![Piece::EMPTY; parts.len()];
+        join_parts(parts, &mut scalars, &mut pieces)
+    }
+}
+
+/// [`template`] over storage of one scalar and one piece per part.
+unsafe fn join_parts<'a>(
+    parts: &'a [TemplatePart],
+    scalars: &'a mut [Scalar],
+    pieces: &mut [Piece<'a>],
+) -> *mut u8 {
+    // A `Double` or `Float` whose text does not fit 24 bytes (none does today) is kept here.
+    let mut long: Vec<String> = Vec::new();
+    for (part, scalar) in parts.iter().zip(scalars.iter_mut()) {
+        let first = part.words[0];
         match part.kind {
             TEMPLATE_INT => {
                 let mut buffer = [0u8; 20];
                 let start = int_digits(first as i64, &mut buffer);
-                digits.push((buffer, start));
+                let length = 20 - start;
+                scalar.bytes[..length].copy_from_slice(&buffer[start..]);
+                (scalar.end, scalar.units) = (length, length);
             }
-            TEMPLATE_DOUBLE => texts.push(format_double(f64::from_bits(first))),
-            TEMPLATE_FLOAT => texts.push(format_float(f32::from_bits(first as u32))),
+            TEMPLATE_DOUBLE | TEMPLATE_FLOAT => {
+                let text = if part.kind == TEMPLATE_DOUBLE {
+                    format_double(f64::from_bits(first))
+                } else {
+                    format_float(f32::from_bits(first as u32))
+                };
+                if text.len() <= scalar.bytes.len() {
+                    scalar.bytes[..text.len()].copy_from_slice(text.as_bytes());
+                    (scalar.end, scalar.units) = (text.len(), text.len());
+                } else {
+                    // Marked by an end past the buffer: the text is the next of `long`.
+                    scalar.end = usize::MAX;
+                    long.push(text);
+                }
+            }
             TEMPLATE_CHAR => {
-                let mut buffer = [0u8; 4];
-                encode(first as u16 as u32, &mut buffer);
-                units.push(buffer);
+                let (bytes, width, units, surrogate) = super::entries::char_encoding(first as u32);
+                scalar.bytes[..4].copy_from_slice(&bytes);
+                (scalar.end, scalar.units, scalar.surrogate) = (width, units, surrogate);
             }
             _ => {}
         }
     }
-    let (mut next_digits, mut next_text, mut next_unit) = (0, 0, 0);
-    let mut pieces: Vec<Piece> = Vec::with_capacity(parts.len());
-    for part in parts {
+    let scalars: &'a [Scalar] = scalars;
+    let mut long = long.iter();
+    for ((part, scalar), piece) in parts.iter().zip(scalars).zip(pieces.iter_mut()) {
         let [first, second, third] = part.words;
-        let piece = match part.kind {
+        *piece = match part.kind {
             TEMPLATE_TEXT => Piece::text(
                 std::slice::from_raw_parts(first as usize as *const u8, second as usize),
                 third as usize,
             ),
             TEMPLATE_STRING => Piece::of(StringView::of(first as usize as *const u8)),
-            TEMPLATE_INT => {
-                let (buffer, start) = &digits[next_digits];
-                next_digits += 1;
-                Piece::text(&buffer[*start..], 20 - start)
-            }
-            TEMPLATE_DOUBLE | TEMPLATE_FLOAT => {
-                let text = &texts[next_text];
-                next_text += 1;
-                Piece::text(text.as_bytes(), text.len())
-            }
             TEMPLATE_BOOL => {
                 let text = format_bool(first != 0);
                 Piece::text(text.as_bytes(), text.len())
             }
-            _ => {
-                let unit = first as u16;
-                let bytes = &units[next_unit];
-                next_unit += 1;
-                let width = super::create::unit_width(unit);
-                Piece::generalized(&bytes[..width], 1, (0xD800..0xE000).contains(&unit))
+            _ if scalar.end == usize::MAX => {
+                let text = long.next().expect("a long scalar's text");
+                // SAFETY: `long` outlives the join below, which is the pieces' only reader.
+                let text: &'a str = &*(text.as_str() as *const str);
+                Piece::text(text.as_bytes(), text.len())
             }
+            _ => Piece::generalized(
+                &scalar.bytes[scalar.start..scalar.end],
+                scalar.units,
+                scalar.surrogate,
+            ),
         };
-        pieces.push(piece);
     }
-    join(&pieces)
+    join(pieces)
 }
 
 #[cfg(test)]

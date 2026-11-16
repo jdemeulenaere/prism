@@ -1,11 +1,12 @@
 //! How values are represented, and the signatures of generated functions (D6 of
 //! `codegen-core`, D9 and D10 of `codegen-aggregates`).
 //!
-//! An `Int` is an `i64`, a `Double` an `f64`, a `Bool` an `i8` holding 0 or 1, a `Char` an
-//! `i32` holding a Unicode scalar value, and a reference, a `Heap<T>` and a nullable of either a
-//! pointer (0 for `null`). An `Any` is a word that is never 0, and an `Any?` the same word, 0
+//! An `Int` is an `i32`, a `Double` an `f64`, a `Bool` an `i8` holding 0 or 1, a `Char` an
+//! `i32` holding one UTF-16 unit, and a reference, a `Heap<T>`, a `String` (a reference to a
+//! string object, D1 of `strings-as-objects`) and a nullable of any of them a pointer (0 for
+//! `null`). An `Any` is a word that is never 0, and an `Any?` the same word, 0
 //! for `null` (D4 of `uniform-words`). A one-word intrinsic struct (a state handle) is an `i64` holding its
-//! handle. A `String`, a struct, an enum, a function value (a descriptor address
+//! handle. A struct, an enum, a function value (a descriptor address
 //! and an environment address, D2 of `closures`) and any other nullable live in memory, laid out
 //! as [`crate::layout`] says. `Unit` and `Nothing` have no representation: they are left out of
 //! signatures. A value in memory is passed as its address, and returned through an address the
@@ -36,11 +37,9 @@ pub enum Representation {
 pub fn representation(ty: &Type, pointer: MachineType) -> Option<Representation> {
     match ty {
         Type::Unit | Type::Nothing => Some(Representation::Empty),
-        Type::String
-        | Type::List(_)
-        | Type::Struct { .. }
-        | Type::Enum { .. }
-        | Type::Fn { .. } => Some(Representation::Memory),
+        Type::List(_) | Type::Struct { .. } | Type::Enum { .. } | Type::Fn { .. } => {
+            Some(Representation::Memory)
+        }
         Type::Nullable(inner) if !is_pointer(inner) => Some(Representation::Memory),
         _ => machine_type(ty, pointer).map(Representation::Scalar),
     }
@@ -53,7 +52,12 @@ pub fn representation(ty: &Type, pointer: MachineType) -> Option<Representation>
 pub fn is_pointer(ty: &Type) -> bool {
     matches!(
         ty,
-        Type::Reference { .. } | Type::Heap(_) | Type::Rc(_) | Type::Any | Type::Interface { .. }
+        Type::Reference { .. }
+            | Type::Heap(_)
+            | Type::Rc(_)
+            | Type::Any
+            | Type::Interface { .. }
+            | Type::String
     )
 }
 
@@ -77,7 +81,8 @@ pub fn machine_type(ty: &Type, pointer: MachineType) -> Option<MachineType> {
         | Type::Heap(_)
         | Type::Rc(_)
         | Type::Any
-        | Type::Interface { .. } => Some(pointer),
+        | Type::Interface { .. }
+        | Type::String => Some(pointer),
         Type::Nullable(inner) if is_pointer(inner) => Some(pointer),
         _ => None,
     }
@@ -207,7 +212,11 @@ mod tests {
             machine_type(&reference(reference(Type::Bool)), pointer),
             Some(pointer)
         );
-        assert_eq!(machine_type(&Type::String, pointer), None);
+        assert_eq!(machine_type(&Type::String, pointer), Some(pointer));
+        assert_eq!(
+            machine_type(&Type::String.nullable(), pointer),
+            Some(pointer)
+        );
         assert_eq!(
             representation(&Type::Unit, pointer),
             Some(Representation::Empty)
@@ -238,7 +247,7 @@ mod tests {
         }
         assert_eq!(
             representation(&Type::String, pointer),
-            Some(Representation::Memory)
+            Some(Representation::Scalar(pointer))
         );
         let function = Type::function(false, vec![Type::Int], Type::Unit);
         assert_eq!(
@@ -273,13 +282,13 @@ mod tests {
             closures,
             [
                 returned("(i64) -> i32 system_v"),
-                returned("(i64, i64, i32, i8 uext) system_v")
+                returned("(i64, i32, i8 uext) -> i64 system_v")
             ]
         );
         let value = function_value_signature(&[Type::Int], &Type::Int, CALL_CONV, pointer);
         assert_eq!(value.to_string(), returned("(i64, i32) -> i32 system_v"));
         let value = function_value_signature(&[], &Type::String, CALL_CONV, pointer);
-        assert_eq!(value.to_string(), returned("(i64, i64) system_v"));
+        assert_eq!(value.to_string(), returned("(i64) -> i64 system_v"));
     }
 
     #[test]

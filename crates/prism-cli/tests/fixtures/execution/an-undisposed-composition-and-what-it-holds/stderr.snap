@@ -1,2 +1,4 @@
 allocation check: compositions still live at exit: 1
-allocation check: allocations still live at exit: 2 (34 bytes)
+allocation check: allocations still live at exit: 1 (28 bytes)
+allocation check: objects still live at exit: 1
+  String, made by the runtime: 1

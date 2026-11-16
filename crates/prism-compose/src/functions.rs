@@ -73,8 +73,8 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
     RuntimeFunction {
         name: "prism_compose_dump",
         address: address(prism_compose_dump as *const ()),
-        parameters: &[Pointer, I64],
-        result: None,
+        parameters: &[I64],
+        result: Some(Pointer),
         never_returns: false,
         raises: false,
     },

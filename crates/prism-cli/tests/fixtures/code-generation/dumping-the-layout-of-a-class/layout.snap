@@ -1,9 +1,8 @@
 class main::Todo (size 8, align 8, reference)
-contents of main::Todo (size 48, align 8)
-  id: Int at 40
+contents of main::Todo (size 16, align 8)
+  id: Int at 8
   title: String? at 0
 nullable Int? (size 8, align 4, tag u8 at 0)
   payload Int at 4
-nullable String? (size 40, align 8, tag u8 at 0)
-  payload String at 8
+nullable String? (size 8, align 8, null pointer)
 nullable Todo? (size 8, align 8, null pointer)

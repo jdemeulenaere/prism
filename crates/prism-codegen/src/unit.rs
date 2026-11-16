@@ -37,7 +37,7 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module};
 use prism_abi::{ContentHash, DeterministicHasher};
 use prism_mir::{BodyId, BodyOwner, MirFile};
-use prism_runtime::{RuntimeType, STACK_LIMIT_SYMBOL};
+use prism_runtime::{RuntimeType, STACK_LIMIT_SYMBOL, STRING_DESCRIPTOR_SYMBOL};
 use prism_typed_tree::{ArenaId, DeclarationPath, NominalId, Type};
 use std::collections::HashMap;
 
@@ -349,6 +349,8 @@ pub(crate) struct UnitContext<'m, M: Module> {
     /// The file's path relative to the workspace root, which runtime errors report.
     file_name: (DataId, usize),
     texts: HashMap<String, DataId>,
+    /// The static string object of each distinct literal (D7 of `strings-as-objects`).
+    string_literals: HashMap<String, DataId>,
     /// The caller location record of each line and column the unit's calls of functions
     /// annotated `@TrackCaller` pass (D6 of `library-state`).
     caller_locations: HashMap<(u32, u32), DataId>,
@@ -412,6 +414,7 @@ impl<'m, M: Module> UnitContext<'m, M> {
             glue: GlueTable::default(),
             file_name: (DataId::from_u32(0), 0),
             texts: HashMap::new(),
+            string_literals: HashMap::new(),
             caller_locations: HashMap::new(),
             error_locations: HashMap::new(),
             runtime: HashMap::new(),
@@ -541,6 +544,37 @@ impl<'m, M: Module> UnitContext<'m, M> {
         let name = format!("{}#text{}", self.name, self.texts.len());
         let id = self.define_bytes(&name, text.as_bytes())?;
         self.texts.insert(text.to_string(), id);
+        Ok(id)
+    }
+
+    /// The static string object of the literal `text`, defined on first use (D7 of
+    /// `strings-as-objects`): a header whose count word has the static bit and whose
+    /// descriptor word is the address of the runtime's `String` descriptor, then the contents
+    /// the runtime would make for the text, its index included. It is writable, since a count
+    /// taken on it writes its count word, which the static bit keeps from ever destroying it,
+    /// and aligned as every object is. A string's reference is the object's address plus the
+    /// header's size.
+    pub fn string_literal(&mut self, text: &str) -> Result<DataId, BackendError> {
+        if let Some(id) = self.string_literals.get(text) {
+            return Ok(*id);
+        }
+        let name = format!("{}#string{}", self.name, self.string_literals.len());
+        let id = self
+            .module
+            .declare_data(&name, Linkage::Local, true, false)?;
+        let mut bytes = vec![0u8; prism_runtime::HEADER_SIZE];
+        bytes[..8].copy_from_slice(&prism_runtime::STATIC_COUNT_WORD.to_le_bytes());
+        bytes.extend_from_slice(&prism_runtime::literal_contents(text));
+        let mut description = DataDescription::new();
+        description.define(bytes.into_boxed_slice());
+        description.set_align(prism_runtime::OBJECT_ALIGNMENT as u64);
+        let descriptor = self.runtime_data(STRING_DESCRIPTOR_SYMBOL)?;
+        let descriptor = self
+            .module
+            .declare_data_in_data(descriptor, &mut description);
+        description.write_data_addr(8, descriptor, 0);
+        self.module.define_data(id, &description)?;
+        self.string_literals.insert(text.to_string(), id);
         Ok(id)
     }
 

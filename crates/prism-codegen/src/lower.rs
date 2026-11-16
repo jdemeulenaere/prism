@@ -32,7 +32,6 @@ use crate::error::BackendError;
 use crate::glue::{allocate_box, drop_list_elements, free_box, Glue, GlueKind};
 use crate::layout::{
     EnvironmentKind, EnvironmentLayout, FunctionField, Layout, ListField, Member, Shape,
-    StringField,
 };
 use crate::representation::{
     function_value_signature, is_pointer, machine_type, representation, signature, Representation,
@@ -1391,12 +1390,8 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                         .iconst(types::I32, i64::from(*value as u32)),
                 ),
                 Constant::Unit => Lowered::Empty,
-                // A literal used as an operand is built in a temporary.
-                Constant::String(text) => {
-                    let address = self.temporary(&Type::String)?;
-                    self.write_string_literal(address, text)?;
-                    Lowered::Memory(address)
-                }
+                // A literal used as an operand is its static object's reference, owned.
+                Constant::String(text) => Lowered::Scalar(self.string_literal(text)?),
                 Constant::TopLevelValue(path) => Lowered::Scalar(self.top_level_value(path, span)?),
                 // A body with a caller location forwards its own; any other passes the record
                 // of the call's span (D6 of `library-state`).
@@ -1454,58 +1449,47 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         }
     }
 
-    /// Writes the string literal `text` to the `String` at `address`: a pointer to the literal's
-    /// bytes in the unit's read-only data, its lengths in bytes and in characters, counted here,
-    /// and a capacity of 0, since the value owns no buffer (D3 of `runtime-strings-and-drops`).
-    fn write_string_literal(&mut self, address: Value, text: &str) -> Result<(), BackendError> {
-        let pointer = self.pointer();
-        let data = self.context.text(text)?;
-        let words = [
-            (StringField::Pointer, self.data(data)),
-            (
-                StringField::ByteLength,
-                self.builder.ins().iconst(pointer, text.len() as i64),
-            ),
-            (
-                StringField::CharacterCount,
-                self.builder
-                    .ins()
-                    .iconst(pointer, text.chars().count() as i64),
-            ),
-            (StringField::Capacity, self.builder.ins().iconst(pointer, 0)),
-        ];
-        for (field, value) in words {
-            let offset = field.offset(pointer) as i32;
-            self.builder.ins().store(aligned(), value, address, offset);
-        }
-        Ok(())
+    /// The reference of the string literal `text`, which the caller owns: the address of the
+    /// unit's static object of the literal past its header, with one count taken in place, as
+    /// for any owned reference (D7 of `strings-as-objects`). The static bit keeps the object
+    /// from ever being destroyed, whatever its holders release.
+    fn string_literal(&mut self, text: &str) -> Result<Value, BackendError> {
+        let reference = self.borrowed_string_literal(text)?;
+        crate::glue::retain_share(&mut self.builder, reference);
+        Ok(reference)
     }
 
-    /// The address of the `String` an operand of type `String`, `&String`, `&&String`, ... holds
-    /// or refers to.
-    fn string_address(&mut self, operand: &Operand, span: Span) -> Result<Value, BackendError> {
+    /// The reference of the string literal `text`, borrowed: no count is taken.
+    fn borrowed_string_literal(&mut self, text: &str) -> Result<Value, BackendError> {
+        let data = self.context.string_literal(text)?;
+        let address = self.data(data);
+        Ok(self
+            .builder
+            .ins()
+            .iadd_imm_s(address, prism_runtime::HEADER_SIZE as i64))
+    }
+
+    /// The reference to the string an operand of type `String`, `&String`, `&&String`, ...
+    /// holds or refers to, borrowed for as long as the operand's place holds it: a `String` is
+    /// its reference, and each reference layer is loaded.
+    fn string_reference(&mut self, operand: &Operand, span: Span) -> Result<Value, BackendError> {
+        if let Operand::Constant(Constant::String(text)) = operand {
+            return self.borrowed_string_literal(text);
+        }
         let ty = self
             .operand_type(operand)
             .ok_or_else(|| BackendError::new("operand of unknown type"))?;
         let pointer = self.pointer();
-        let mut address = match self.operand(operand, span)? {
-            Lowered::Memory(address) | Lowered::Scalar(address) => address,
-            Lowered::Empty => return Err(BackendError::new("a string without a value")),
-        };
-        // A `&String` is the string's address; each further layer is loaded.
+        let mut value = self.operand(operand, span)?.scalar()?;
         let mut referent = &ty;
-        let mut layers = 0;
         while let Type::Reference { inner, .. } = referent {
-            layers += 1;
+            value = self.builder.ins().load(pointer, aligned(), value, 0);
             referent = inner;
         }
         if *referent != Type::String {
             return Err(BackendError::new(format!("{} is not a string", ty)));
         }
-        for _ in 1..layers.max(1) {
-            address = self.builder.ins().load(pointer, aligned(), address, 0);
-        }
-        Ok(address)
+        Ok(value)
     }
 
     fn assign(&mut self, place: &Place, rvalue: &Rvalue, span: Span) -> Result<(), BackendError> {
@@ -1536,21 +1520,15 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 let location = self.location(place)?;
                 self.write_null(location, &ty)
             }
-            Rvalue::Use(Operand::Constant(Constant::String(text))) => {
-                let address = self.address(place)?;
-                self.write_string_literal(address, text)
-            }
             Rvalue::Binary(BinaryOperator::Add, left, right) if ty == Type::String => {
-                // The runtime reads both operands before it writes the result, so the
-                // destination may be either of them.
-                let left = self.string_address(left, span)?;
-                let right = self.string_address(right, span)?;
-                let destination = self.address(place)?;
+                // The runtime reads both operands and returns a string the destination owns,
+                // which may be either operand's place: it is written after the call.
+                let left = self.string_reference(left, span)?;
+                let right = self.string_reference(right, span)?;
                 let function = self.runtime_function("prism_rt_string_concatenate")?;
-                self.builder
-                    .ins()
-                    .call(function, &[destination, left, right]);
-                Ok(())
+                let call = self.builder.ins().call(function, &[left, right]);
+                let result = self.builder.inst_results(call)[0];
+                self.write_place(place, Lowered::Scalar(result), false)
             }
             Rvalue::Template(parts) => self.template(place, parts, span),
             Rvalue::Closure { body, captures } => self.closure(place, *body, captures, span),
@@ -1576,10 +1554,11 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         }
     }
 
-    /// A string template into `place` (D13 of `string-templates`): a table of its parts in a
-    /// stack slot, 32 bytes each (a kind word, then text's address, byte length and character
-    /// count, a string's address, or a scalar's value), then one call of
-    /// `prism_rt_string_template`, which measures the parts and allocates the result once.
+    /// A string template into `place` (D13 of `string-templates`, D15 of `strings-as-objects`):
+    /// a table of its parts in a stack slot, 32 bytes each (a kind word, then text's address,
+    /// byte length and UTF-16 length, a string's reference, or a scalar's value), then one call
+    /// of `prism_rt_string_template`, which measures the parts, allocates the result once, or
+    /// not at all, and returns it.
     fn template(
         &mut self,
         place: &Place,
@@ -1605,19 +1584,19 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     let data = self.context.text(text)?;
                     let address = self.data(data);
                     let bytes = self.builder.ins().iconst(types::I64, text.len() as i64);
-                    let characters = self
+                    let units = self
                         .builder
                         .ins()
-                        .iconst(types::I64, text.chars().count() as i64);
-                    (TEMPLATE_TEXT, vec![address, bytes, characters])
+                        .iconst(types::I64, text.encode_utf16().count() as i64);
+                    (TEMPLATE_TEXT, vec![address, bytes, units])
                 }
                 TemplatePart::Value(operand) => {
                     let ty = self
                         .operand_type(operand)
                         .ok_or_else(|| BackendError::new("template part of unknown type"))?;
                     if matches!(ty, Type::Reference { .. } | Type::String) {
-                        let address = self.string_address(operand, span)?;
-                        (TEMPLATE_STRING, vec![address])
+                        let reference = self.string_reference(operand, span)?;
+                        (TEMPLATE_STRING, vec![reference])
                     } else {
                         let kind = match ty {
                             Type::Byte | Type::Short | Type::Int | Type::Long => TEMPLATE_INT,
@@ -1666,12 +1645,10 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             }
         }
         let count = self.builder.ins().iconst(pointer, parts.len() as i64);
-        let destination = self.address(place)?;
         let function = self.runtime_function("prism_rt_string_template")?;
-        self.builder
-            .ins()
-            .call(function, &[destination, table, count]);
-        Ok(())
+        let call = self.builder.ins().call(function, &[table, count]);
+        let result = self.builder.inst_results(call)[0];
+        self.write_place(place, Lowered::Scalar(result), false)
     }
 
     /// The environment layout of the closure body `body`.
@@ -2270,8 +2247,11 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         ty: &Type,
         arguments: &[Value],
     ) -> Result<(), BackendError> {
-        // A share's clone is written in place, without glue (`clone_share_inline`).
-        if let (GlueKind::Clone, Type::Rc(_), [destination, source]) = (kind, ty, arguments) {
+        // A share's clone, and a string's, is written in place, without glue
+        // (`clone_share_inline`).
+        if let (GlueKind::Clone, Type::Rc(_) | Type::String, [destination, source]) =
+            (kind, ty, arguments)
+        {
             crate::glue::clone_share_inline(
                 &mut self.builder,
                 self.context.pointer,
@@ -2771,7 +2751,11 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             }
             // One more share: the count word plus one reference, in place, and the same
             // reference (D6 of `object-headers`).
-            Callee::Builtin(BuiltinFunction::Clone) if matches!(result_type, Type::Rc(_)) => {
+            // A string's clone is the same: a string object is immutable and shared (D10 of
+            // `strings-as-objects`).
+            Callee::Builtin(BuiltinFunction::Clone)
+                if matches!(result_type, Type::Rc(_) | Type::String) =>
+            {
                 let receiver = self.receiver(arguments, span)?;
                 let pointer = self.pointer();
                 let shared = self.builder.ins().load(pointer, aligned(), receiver, 0);
@@ -2813,18 +2797,25 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 self.write_place(destination, referent, true)?;
             }
             Callee::Builtin(BuiltinFunction::StringLength) => {
-                // The stored count of characters (D2 and D4 of `runtime-strings-and-drops`).
-                let string = self.receiver(arguments, span)?;
-                let offset = StringField::CharacterCount.offset(self.pointer()) as i32;
-                let length = self
-                    .builder
-                    .ins()
-                    .load(types::I64, aligned(), string, offset);
-                let length = self.word_to_int(length);
+                // The UTF-16 length, a 32-bit word of the string object (D2 of
+                // `strings-as-objects`).
+                let receiver = arguments
+                    .first()
+                    .ok_or_else(|| BackendError::new("a string length without a receiver"))?;
+                let string = self.string_reference(receiver, span)?;
+                let length = self.builder.ins().load(
+                    INT,
+                    aligned(),
+                    string,
+                    std::mem::offset_of!(prism_runtime::StringContents, length) as i32,
+                );
                 self.write_place(destination, Lowered::Scalar(length), false)?;
             }
             Callee::Builtin(BuiltinFunction::StringCharacter) => {
-                let string = self.receiver(arguments, span)?;
+                let receiver = arguments
+                    .first()
+                    .ok_or_else(|| BackendError::new("a string index without a receiver"))?;
+                let string = self.string_reference(receiver, span)?;
                 let index = arguments
                     .get(1)
                     .ok_or_else(|| BackendError::new("a string index without an index"))?;
@@ -2840,8 +2831,11 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             }
             Callee::Builtin(builtin @ (BuiltinFunction::Print | BuiltinFunction::PrintLine)) => {
                 let mut values = Vec::new();
-                for argument in arguments {
-                    if let Lowered::Scalar(value) = self.operand(argument, span)? {
+                for (argument, ty) in arguments.iter().zip(parameters.iter()) {
+                    // A string is printed through a borrow of it: its reference is loaded.
+                    if matches!(ty, Type::Reference { inner, .. } if **inner == Type::String) {
+                        values.push(self.string_reference(argument, span)?);
+                    } else if let Lowered::Scalar(value) = self.operand(argument, span)? {
                         values.push(value);
                     }
                 }
@@ -2951,6 +2945,15 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 // always zeroed (D13 of `interfaces-and-inheritance`): by the runtime.
                 let in_place = size <= crate::glue::ZEROED_IN_PLACE_LIMIT
                     && self.foreign_base(contents).is_none();
+                // Under `error-returns`, an error raised in a constructor between the
+                // allocation and the last initialization releases the object, whose drop glue
+                // then reads every property: zeroed, each one that is not initialized yet is
+                // `null` and skipped. A tagged nullable once hid this by testing for tag 1,
+                // which fresh bytes never are; a string is a nullable pointer since
+                // `strings-as-objects`, whose fresh bytes are not 0.
+                let zeroed = &(*zeroed
+                    || (self.error_returns
+                        && crate::glue::owns_storage(contents, &self.context.file.types)));
                 let allocate = if *zeroed && !in_place {
                     crate::glue::ALLOCATE_OBJECT_ZEROED
                 } else {

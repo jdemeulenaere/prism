@@ -148,6 +148,43 @@ pub(crate) unsafe fn write_index(reference: *mut u8) {
     }
 }
 
+/// The contents of the string object of the literal `text`, as the backend lays it out after
+/// the header of a static object (D7): the two words, the bytes, zero padding to a multiple of
+/// 4, and the index the runtime would write, so that a literal and a string made at run time
+/// from the same text cannot differ.
+pub fn literal_contents(text: &str) -> Vec<u8> {
+    let bytes = text.as_bytes();
+    let (units, _) = count(bytes);
+    assert!(
+        bytes.len() <= prism_object::STRING_MAXIMUM_BYTES,
+        "a literal of more than 2 GiB"
+    );
+    let contents = prism_object::StringContents {
+        bytes: bytes.len() as u32,
+        length: units as u32,
+    };
+    let size = prism_object::string_contents_size(contents.bytes, contents.length);
+    let mut out = vec![0u8; size];
+    out[0..4].copy_from_slice(&contents.bytes.to_le_bytes());
+    out[4..8].copy_from_slice(&contents.length.to_le_bytes());
+    out[8..8 + bytes.len()].copy_from_slice(bytes);
+    let count = prism_object::string_index_count(contents.bytes, contents.length);
+    let at = prism_object::string_index_offset(contents.bytes);
+    let (mut byte, mut unit) = (0usize, 0usize);
+    for k in 1..=count {
+        let target = k * STRING_STRIDE as usize;
+        (byte, unit) = advance(bytes, byte, unit, target);
+        let entry = byte as u32
+            | if target > unit {
+                STRING_INDEX_LOW_HALF
+            } else {
+                0
+            };
+        out[at + 4 * (k - 1)..at + 4 * k].copy_from_slice(&entry.to_le_bytes());
+    }
+    out
+}
+
 /// A new string of the canonical generalized UTF-8 `bytes`, of `units` units: the empty
 /// string, which allocates nothing, when it is empty.
 pub(crate) fn from_canonical(bytes: &[u8], units: usize, lone: bool) -> *mut u8 {
@@ -229,6 +266,14 @@ pub(crate) struct Piece<'a> {
 }
 
 impl<'a> Piece<'a> {
+    /// An empty piece, which a join skips.
+    pub(crate) const EMPTY: Piece<'static> = Piece {
+        bytes: &[],
+        units: 0,
+        surrogates: false,
+        whole: std::ptr::null_mut(),
+    };
+
     /// The whole of the string `view`.
     pub(crate) fn of(view: StringView<'a>) -> Piece<'a> {
         Piece {
@@ -501,6 +546,29 @@ pub(crate) mod tests {
                     units
                 );
             }
+        }
+    }
+
+    /// A literal's contents are the bytes of the same string made at run time.
+    #[test]
+    fn a_literal_is_laid_out_as_the_runtime_makes_it() {
+        let _lock = crate::allocation::test_lock();
+        let texts = [
+            String::new(),
+            "hi".to_string(),
+            "\u{e9}".repeat(200),
+            "a\u{1F680}".repeat(70),
+            "\u{65E5}".repeat(65),
+        ];
+        for text in &texts {
+            let made = SharedString::new(text);
+            let contents = literal_contents(text);
+            let view = made.view();
+            let words = view.contents();
+            let size = prism_object::string_contents_size(words.bytes, words.length);
+            // SAFETY: the string's contents span `size` bytes from its reference.
+            let runtime = unsafe { std::slice::from_raw_parts(view.reference(), size) };
+            assert_eq!(contents, runtime, "{}", text);
         }
     }
 

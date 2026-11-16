@@ -30,6 +30,9 @@ const STRING_FINGERPRINT: [u8; 32] = {
     fingerprint
 };
 
+/// The symbol of [`prism_rt_string_descriptor`], which a literal's header names.
+pub const STRING_DESCRIPTOR_SYMBOL: &str = "prism_rt_string_descriptor";
+
 /// The one descriptor of every string, literals of every unit included (D19): no drop entry
 /// and no trace entry, so a string is freed by the release of its last reference and never
 /// visited by the collector; variable-size, its allocation computed from its contents; a value

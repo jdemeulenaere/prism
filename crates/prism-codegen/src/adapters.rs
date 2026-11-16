@@ -71,7 +71,7 @@ impl<M: Module> UnitContext<'_, M> {
     }
 
     /// The C signature of the descriptor entry `member` fills: `equals(object, word) -> u8`,
-    /// `hash(object) -> i32` and `text(result, object)`.
+    /// `hash(object) -> i32` and `text(object) -> string` (D19 of `strings-as-objects`).
     pub(crate) fn adapter_signature(&self, member: AnyMember) -> ir::Signature {
         let mut signature = ir::Signature::new(self.call_conv);
         match member {
@@ -86,7 +86,7 @@ impl<M: Module> UnitContext<'_, M> {
             }
             AnyMember::ToString => {
                 signature.params.push(AbiParam::new(self.pointer));
-                signature.params.push(AbiParam::new(self.pointer));
+                signature.returns.push(AbiParam::new(self.pointer));
             }
         }
         signature
@@ -115,12 +115,9 @@ impl<M: Module> UnitContext<'_, M> {
         builder.append_block_params_for_function_params(entry);
         builder.switch_to_block(entry);
         let values = builder.block_params(entry).to_vec();
-        // The object is the first argument, but for the text entry, whose result address comes
-        // first, as the member's own result address does.
-        let object = match member {
-            AnyMember::ToString => values[1],
-            _ => values[0],
-        };
+        // The object is the first argument; the text entry returns the string the override
+        // returned, which the entry's caller owns.
+        let object = values[0];
         retain_share(&mut builder, object);
         if member == AnyMember::Equals {
             builder.ins().call(retain, &[values[1]]);

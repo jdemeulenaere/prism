@@ -17,7 +17,7 @@ use crate::slot::SlotType;
 use prism_runtime::errors::ErrorWord;
 use prism_runtime::unwind::raise_on_error;
 use prism_runtime::{
-    panic_at_caller, panic_without_location, CallerLocation, FunctionValue, PanicKind, PrismString,
+    panic_at_caller, panic_without_location, CallerLocation, FunctionValue, PanicKind, SharedString,
 };
 
 /// The value of `result`, or the runtime error of its misuse.
@@ -128,15 +128,15 @@ pub extern "C" fn prism_compose_root_scope(composition: u64) -> u64 {
     or_misuse(Composition::root_scope(Handle(composition))).word()
 }
 
-/// Writes the dump of a composition, a new string, to `destination`.
+/// The dump of a composition, a new string the caller owns.
 ///
 /// # Safety
 ///
-/// `destination` must point at writable memory for a string.
+/// `composition` must be a composition's handle.
 #[no_mangle]
-pub unsafe extern "C" fn prism_compose_dump(destination: *mut PrismString, composition: u64) {
+pub unsafe extern "C" fn prism_compose_dump(composition: u64) -> *mut u8 {
     let text = or_misuse(Composition::dump(Handle(composition)));
-    destination.write(PrismString::owned(&text));
+    SharedString::new(&text).into_owned()
 }
 
 /// Starts a replaceable group of `key`.

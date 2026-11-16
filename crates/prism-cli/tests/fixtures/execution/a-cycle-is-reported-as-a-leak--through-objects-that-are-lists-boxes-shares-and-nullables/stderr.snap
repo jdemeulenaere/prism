@@ -1,4 +1,4 @@
-allocation check: allocations still live at exit: 10 (448 bytes)
+allocation check: allocations still live at exit: 10 (352 bytes)
 allocation check: objects still live at exit: 8
   Heap<main::Holder>, created at main.prism:24:15: 1
   List<Rc<main::Node>>, created at main.prism:22:15: 1

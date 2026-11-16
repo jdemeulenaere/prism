@@ -21,7 +21,7 @@
 //! by every value built before it. Nothing here keeps a code address.
 
 use crate::errors::ErrorWord;
-use crate::string::PrismString;
+use crate::string::SharedString;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The static descriptor of a closure.
@@ -157,22 +157,21 @@ impl FunctionValue {
         ErrorWord::NONE
     }
 
-    /// Calls the value as a `(String) -> Unit` function with `value`, which the callee owns
-    /// from then on: a `String` is passed by address, as aggregates are, and the callee drops
-    /// it (D3 of `closures`).
+    /// Calls the value as a `(String) -> Unit` function with `value`, whose reference the
+    /// callee owns from then on and releases (D18 of `strings-as-objects`).
     ///
     /// # Safety
     ///
     /// The value must be a live function value of type `(String) -> Unit`.
-    pub unsafe fn call_with_string(&self, value: PrismString) -> ErrorWord {
+    pub unsafe fn call_with_string(&self, value: SharedString) -> ErrorWord {
         let code = (*(*self.descriptor).slot).load(Ordering::Acquire);
-        let mut value = std::mem::ManuallyDrop::new(value);
-        let string: *mut PrismString = &mut *value;
+        let reference = value.into_owned();
         if crate::errors::enabled() {
-            return crate::unwind::protected_call2(code, self.environment as u64, string as u64).0;
+            return crate::unwind::protected_call2(code, self.environment as u64, reference as u64)
+                .0;
         }
-        let code: unsafe extern "C" fn(*mut u8, *mut PrismString) = std::mem::transmute(code);
-        code(self.environment, string);
+        let code: unsafe extern "C" fn(*mut u8, *mut u8) = std::mem::transmute(code);
+        code(self.environment, reference);
         ErrorWord::NONE
     }
 
@@ -422,9 +421,9 @@ mod tests {
         0
     }
 
-    unsafe extern "C" fn take_string(_: *mut u8, value: *mut PrismString) -> u64 {
-        STRING.with(|length| length.set((*value).character_count));
-        crate::prism_rt_string_drop(value);
+    unsafe extern "C" fn take_string(_: *mut u8, value: *mut u8) -> u64 {
+        let value = SharedString::from_owned(value);
+        STRING.with(|length| length.set(value.view().length()));
         0
     }
 
@@ -464,7 +463,7 @@ mod tests {
             descriptor: &descriptor,
             environment: std::ptr::null_mut(),
         };
-        assert!(unsafe { value.call_with_string(PrismString::owned("abc")) }.is_none());
+        assert!(unsafe { value.call_with_string(SharedString::new("abc")) }.is_none());
         assert_eq!(STRING.with(Cell::get), 3);
         assert_eq!(crate::finish(), 0, "the callee freed the string");
     }

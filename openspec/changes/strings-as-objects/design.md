@@ -51,6 +51,17 @@ Applied on `main` at `f1983cf7`, where `numeric-tower`, `classes` and `explicit-
 - **The index walk** reads whole words while eight bytes remain and the last bytes one at a time, so it never reads past the text; the lead byte of the unit is then found by a byte loop of at most eight steps rather than a prefix sum.
 - **Tests.** The runtime's string tests take the process's allocation lock (`test_lock`), since a string made in the pool by one test and freed while another runs the allocation check is an invalid free to the check. Under Miri the generated lengths are cut to the boundaries (0 to 3, 8, 63 to 66, 70, 129): `MIRIFLAGS=-Zmiri-disable-isolation cargo +nightly miri test -p prism-runtime --lib string::`.
 
+**What the apply changed (group 3).**
+
+- **The library passes a `&String` to the toolkit**: `prism_ui_set_text` and `prism_ui_run_app` take the address of a place that holds the reference, as their declarations in `/prism/compose/ui` say, not the reference; every external taking a `&String` reads it the same way (D17's one rule).
+- **`entries.rs`** joins D17's table: the entry points generated code calls, apart from the files that implement them.
+- **A template formats its scalars on the stack** (up to 16 parts; more use the heap) and an `Int`'s text is formatted on the stack too, so a template or a `toString()` makes one allocation of the runtime's, the string, and none of Rust's; a number of one digit gives one of the 128 static ASCII strings. The frame-statistics test of a handler that makes a thousand strings went from 2,999 allocations to 1,999 (the number's text formatted into a Rust string, then copied, was two).
+- **A text node caches its text's address**: measurement and drawing read the node's text many times a frame, and reading it through the string's words each time cost 30,000 instructions of the 1,000-item toggle frame; the cache brought it back to +0.9 % of its record.
+- **Strings made by the runtime are named in leak reports** (`String, made by the runtime: 1`), where they would have read `created by foreign code`.
+- **Under `error-returns`, a class object that owns storage is allocated zeroed.** An error raised between a constructor's allocation and its last initialization releases the object, whose drop glue reads every property; a string property is a nullable pointer now, whose fresh bytes are not `null`. The tag byte of the old 40-byte `String?` hid this by testing for 1, which fresh bytes never are (the injected error at entry 4 of `code-generation/a-property-with-a-written-getter-is-a-call--properties-of-another-unit-s-class` read freed memory). Cost: a clear of the object's contents in that mode only.
+- **"An owning closure allocates once"** (code-generation) is restated with two captures, a string and an `Int`: a string alone is one word, which an environment holds inline, with no allocation.
+- **The `String` descriptor's fingerprint** is a constant (`prism::String`): there is one descriptor per process, matched by address.
+
 ## Goals / Non-Goals
 
 **Goals:**

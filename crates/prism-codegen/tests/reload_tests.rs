@@ -332,10 +332,10 @@ fn a_release_by_code_that_does_not_know_the_type() {
         make()
     };
     let old = make(&program);
-    // The object, a header and a `String`, and the string's buffer.
+    // The object, a header and a string reference, and the string object.
     let made = allocation_statistics();
     assert_eq!(made.live_allocations, 2);
-    let buffer = made.live_bytes - 48;
+    let buffer = made.live_bytes - 24;
 
     let file = lowered(
         "struct T { val id: Int, val name: String }\n\
@@ -345,21 +345,21 @@ fn a_release_by_code_that_does_not_know_the_type() {
     assert!(reload::apply_now().is_some());
     program.live_mut().settle(true);
     let new = make(&program);
-    assert_eq!(allocation_statistics().live_bytes, 48 + 56 + 2 * buffer);
+    assert_eq!(allocation_statistics().live_bytes, 24 + 32 + 2 * buffer);
     // SAFETY: both references are live, and each object's descriptor lives with its module,
     // which stays mapped.
     unsafe {
         let old_type = &*(*ObjectHeader::of(old)).descriptor;
         let new_type = &*(*ObjectHeader::of(new)).descriptor;
-        assert_eq!((old_type.name(), old_type.size), ("main::T", 32));
-        assert_eq!((new_type.name(), new_type.size), ("main::T", 40));
+        assert_eq!((old_type.name(), old_type.size), ("main::T", 8));
+        assert_eq!((new_type.name(), new_type.size), ("main::T", 16));
         assert!(!old_type.matches(new_type), "another definition");
-        // The release knows neither layout: the old object's own descriptor drops one string
-        // at offset 0 and frees 48 bytes; the glue of the new layout would drop the word at
-        // offset 8 as a string and free 56.
+        // The release knows neither layout: the old object's own descriptor releases one
+        // string at offset 0 and frees 24 bytes; the glue of the new layout would release the
+        // word at offset 8 as a string and free 32.
         prism_rt_object_release(old);
         let left = allocation_statistics();
-        assert_eq!((left.live_allocations, left.live_bytes), (2, 56 + buffer));
+        assert_eq!((left.live_allocations, left.live_bytes), (2, 32 + buffer));
         prism_rt_object_release(new);
     }
     // No allocation is live, and an invalid free would have ended the process.

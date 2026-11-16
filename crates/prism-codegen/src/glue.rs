@@ -3,8 +3,10 @@
 //!
 //! What dropping or cloning a value does depends only on its type. A type that owns no storage
 //! (no `String`, `Heap<T>` or function value in it, through any field, payload or nullable) has
-//! no glue: its drop runs no code and its clone is a bitwise copy. A `String` is dropped and
-//! cloned by the runtime (`prism_rt_string_drop`, `prism_rt_string_clone`). Every box, and every
+//! no glue: its drop runs no code and its clone is a bitwise copy. A `String` is a reference to
+//! a string object, released by the runtime (`prism_rt_object_release_at`), compared by it
+//! (`prism_rt_string_equals_at`) and cloned by a count taken in place, as a share is (D1 of
+//! `strings-as-objects`). Every box, and every
 //! other struct, enum and nullable that owns storage, gets generated glue functions:
 //!
 //! - `<unit module>#drop(<type>)`, taking the value's address, which drops a struct's owning
@@ -278,13 +280,14 @@ impl GlueKind {
         }
     }
 
-    /// The runtime function that is the glue of a `String`, which has no index-of glue.
+    /// The runtime function that is the glue of a `String`: a string object is released as
+    /// any object and compared by the runtime; its clone is a count taken in place, as a
+    /// share's is, and it has no index-of glue (D1 of `strings-as-objects`).
     fn string_function(self) -> Option<&'static str> {
         match self {
-            GlueKind::Drop => Some("prism_rt_string_drop"),
-            GlueKind::Clone => Some("prism_rt_string_clone"),
-            GlueKind::Equals => Some("prism_rt_string_equals"),
-            GlueKind::IndexOf | GlueKind::Identity | GlueKind::Trace => None,
+            GlueKind::Drop => Some(RELEASE_AT),
+            GlueKind::Equals => Some("prism_rt_string_equals_at"),
+            GlueKind::Clone | GlueKind::IndexOf | GlueKind::Identity | GlueKind::Trace => None,
         }
     }
 }
@@ -760,7 +763,7 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
             (GlueKind::Drop, Type::Heap(contents)) => lowering.drop_box(contents, parameters[0])?,
             // No share type has glue of its own (D6 of `object-headers`): a clone is written in
             // place and a drop is the runtime's release entry.
-            (GlueKind::Drop | GlueKind::Clone, Type::Rc(_)) => {
+            (GlueKind::Drop | GlueKind::Clone, Type::Rc(_) | Type::String) => {
                 return Err(BackendError::new(format!(
                     "{} glue for the share type {}",
                     kind.name(),
@@ -1420,7 +1423,9 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
         ty: &Type,
         arguments: &[Value],
     ) -> Result<(), BackendError> {
-        if let (GlueKind::Clone, Type::Rc(_), [destination, source]) = (kind, ty, arguments) {
+        if let (GlueKind::Clone, Type::Rc(_) | Type::String, [destination, source]) =
+            (kind, ty, arguments)
+        {
             clone_share_inline(
                 &mut self.builder,
                 self.context.pointer,

@@ -366,7 +366,7 @@ pub(crate) unsafe fn allocate_variable(descriptor: *const TypeDescriptor, size: 
     let allocation = prism_rt_allocate(HEADER_SIZE + size, OBJECT_ALIGNMENT);
     let reference = write_header(allocation.add(HEADER_SIZE), descriptor);
     if checking() {
-        record_object(reference, descriptor, std::ptr::null());
+        record_object(reference, descriptor, &RUNTIME_SITE);
     }
     reference
 }
@@ -702,8 +702,14 @@ const REPORTED_PATH: usize = 8;
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Site {
     At(String, u32, u32),
+    /// A string a runtime entry made, which has no creation site of its own (D19 of
+    /// `strings-as-objects`).
+    Runtime,
     Foreign,
 }
+
+/// The creation site the runtime records for the objects it makes itself: strings.
+pub(crate) static RUNTIME_SITE: Location = Location::new("<runtime>", 0, 0);
 
 impl Site {
     /// # Safety
@@ -711,6 +717,7 @@ impl Site {
     /// `site` must be null or point at a location record.
     unsafe fn of(site: *const Location) -> Site {
         match site.as_ref() {
+            Some(_) if std::ptr::eq(site, &RUNTIME_SITE) => Site::Runtime,
             Some(site) => Site::At(site.file().to_string(), site.line, site.column),
             None => Site::Foreign,
         }
@@ -720,6 +727,7 @@ impl Site {
     fn created(&self) -> String {
         match self {
             Site::At(file, line, column) => format!("created at {}:{}:{}", file, line, column),
+            Site::Runtime => "made by the runtime".to_string(),
             Site::Foreign => "created by foreign code".to_string(),
         }
     }
@@ -728,6 +736,7 @@ impl Site {
     fn place(&self) -> String {
         match self {
             Site::At(file, line, column) => format!("{}:{}:{}", file, line, column),
+            Site::Runtime => "the runtime".to_string(),
             Site::Foreign => "foreign code".to_string(),
         }
     }

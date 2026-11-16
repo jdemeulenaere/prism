@@ -3,7 +3,7 @@
 
 use prism_compose::test_support::content;
 use prism_compose::{compose_function, Composer};
-use prism_runtime::{FunctionValue, PrismString, PANIC_EXIT_STATUS};
+use prism_runtime::{FunctionValue, SharedString, PANIC_EXIT_STATUS};
 use std::process::Command;
 
 /// The entry point `name`, as a function of type `F`.
@@ -53,19 +53,16 @@ fn a_composition_through_the_entry_points() {
         let root_scope: extern "C" fn(u64) -> u64 = entry("prism_compose_root_scope");
         let invalidate: extern "C" fn(u64) = entry("prism_compose_invalidate");
         let recompose: extern "C" fn(u64) -> u8 = entry("prism_compose_recompose");
-        let dump: unsafe extern "C" fn(*mut PrismString, u64) = entry("prism_compose_dump");
+        let dump: unsafe extern "C" fn(u64) -> *mut u8 = entry("prism_compose_dump");
         let dispose: extern "C" fn(u64) = entry("prism_compose_dispose");
         assert_eq!(recompose(composition), 0);
         invalidate(root_scope(composition));
         assert_eq!(recompose(composition), 1);
-        let mut text = std::mem::MaybeUninit::<PrismString>::uninit();
-        dump(text.as_mut_ptr(), composition);
-        let text = text.assume_init();
+        let text = SharedString::from_owned(dump(composition));
         assert_eq!(
-            text.as_str(),
+            text.to_text(),
             "root\n  restart 10\n    word 0 = 3\n    node 30 #1 kind 5\nnodes\n  #1 kind 5\n"
         );
-        prism_runtime::prism_rt_string_drop(&text as *const PrismString as *mut PrismString);
         dispose(composition);
     }
 }

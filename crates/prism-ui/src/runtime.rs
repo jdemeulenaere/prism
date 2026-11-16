@@ -9,7 +9,7 @@ use crate::geometry::Constraints;
 use crate::modifier::ElementMirror;
 use prism_compose::Handle;
 use prism_runtime::errors::ErrorWord;
-use prism_runtime::{FunctionValue, PrismList, PrismString};
+use prism_runtime::{FunctionValue, PrismList, SharedString};
 
 /// Calls a `() -> Unit` function value, giving the error word it returns (D12 of
 /// `error-returns`): every call of program code here does.
@@ -35,7 +35,7 @@ pub unsafe fn call_with_bool(function: &FunctionValue, value: bool) -> ErrorWord
 /// # Safety
 ///
 /// `function` must be a live function value of type `(String) -> Unit`.
-pub unsafe fn call_with_string(function: &FunctionValue, value: PrismString) -> ErrorWord {
+pub unsafe fn call_with_string(function: &FunctionValue, value: SharedString) -> ErrorWord {
     function.call_with_string(value)
 }
 

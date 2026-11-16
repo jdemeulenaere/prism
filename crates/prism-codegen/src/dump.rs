@@ -212,9 +212,10 @@ mod tests {
         for platform in ["malloc", "free", "memcpy"] {
             assert!(!dump.contains(&format!("%\"{}\"", platform)), "{}", dump);
         }
-        // The result's address, then the operands' addresses.
+        // The operands' places, and the result's reference returned (D1 of
+        // `strings-as-objects`).
         assert!(
-            dump.contains("function %\"main::join\"(i64, i64, i64)"),
+            dump.contains("function %\"main::join\"(i64, i64) -> i64"),
             "{}",
             dump
         );

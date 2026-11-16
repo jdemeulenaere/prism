@@ -737,11 +737,11 @@ impl<'r, 'b, 'm, M: Module> Comparison<'r, 'b, 'm, M> {
                         .fcmp(FloatCC::Equal, left.scalar()?, right.scalar()?);
                 self.join(equal);
             }
-            // Strings compare their text, in the runtime (D11 of `runtime-strings-and-drops`).
+            // Strings compare their units, in the runtime, which answers at once for one object
+            // (D8 and D13 of `strings-as-objects`).
             Type::String => {
                 let id = self.context.runtime_function("prism_rt_string_equals")?;
-                let (left, right) = (self.address(left)?, self.address(right)?);
-                self.call(id, &[left, right])?;
+                self.call(id, &[left.scalar()?, right.scalar()?])?;
             }
             // Lists compare their elements in their equality glue (D15 of `collections`).
             Type::List(_) => {

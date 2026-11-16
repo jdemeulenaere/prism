@@ -466,6 +466,12 @@ impl Linker {
                         prism_runtime::DOUBLE_DESCRIPTOR_SYMBOL,
                         std::ptr::addr_of!(prism_runtime::DOUBLE_DESCRIPTOR).cast::<u8>(),
                     ),
+                    // The descriptor of every string, which a literal's header names (D7 of
+                    // `strings-as-objects`).
+                    (
+                        prism_runtime::STRING_DESCRIPTOR_SYMBOL,
+                        std::ptr::addr_of!(prism_runtime::prism_rt_string_descriptor).cast::<u8>(),
+                    ),
                 ]),
         );
         let resolved: Arc<Mutex<HashMap<String, usize>>> = Arc::default();

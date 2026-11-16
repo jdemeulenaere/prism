@@ -4,25 +4,23 @@
 //! descriptor ([`object`]), with Kotlin's UTF-16 semantics over generalized UTF-8 text.
 //! [`create`] makes strings and keeps their encoding canonical, [`index`] finds positions,
 //! [`compare`] compares and searches, [`convert`] converts, [`template`] joins.
-//!
-//! Until the backend is moved to the string object (task group 3 of `strings-as-objects`), the
-//! four-word `PrismString` of `runtime-strings-and-drops` lives in [`legacy`], and generated
-//! code calls its functions.
+//! [`entries`] holds the entry points generated code calls.
 
-// Task group 2 builds the string object beside the four-word string, which generated code
-// still uses: what group 3 calls is unused until then.
+// The searches, conversions and case mappings are the library's externals, which task group 9
+// of `strings-as-objects` declares; until then they are only tested.
 #![allow(dead_code)]
 
 pub(crate) mod compare;
 pub(crate) mod convert;
 pub(crate) mod create;
+pub(crate) mod entries;
 pub(crate) mod index;
-mod legacy;
 pub(crate) mod object;
 pub(crate) mod template;
 
-pub use legacy::*;
-pub use object::{prism_rt_string_descriptor, SharedString, StringView};
+pub use create::literal_contents;
+pub use entries::*;
+pub use object::{prism_rt_string_descriptor, SharedString, StringView, STRING_DESCRIPTOR_SYMBOL};
 
 /// The runtime table's `string_from_utf8` (D19): a new string of the `length` bytes at
 /// `bytes`, counted once. Text that is not valid UTF-8 has U+FFFD for each invalid sequence.
