@@ -172,6 +172,15 @@ impl<M: Module> UnitContext<'_, M> {
         };
         let (parameters, result) = member.types();
         let signature = signature(&parameters, &result, self.call_conv, self.pointer);
+        // Whether a property's equality, hash or text may run code, this class's members
+        // among it: only then can the member recurse, and only then does it check the stack.
+        let recursive = self
+            .file
+            .types
+            .struct_fields(id)
+            .unwrap_or_default()
+            .iter()
+            .any(|(_, _, ty)| may_run_code(ty));
         let function_id = self.declare_function(&symbol, &signature)?;
         let mut function =
             Function::with_name_signature(UserFuncName::user(0, function_id.as_u32()), signature);
@@ -197,6 +206,7 @@ impl<M: Module> UnitContext<'_, M> {
                 entry,
                 &arguments,
                 member == DataMember::Equals,
+                recursive,
             )?;
             builder.seal_all_blocks();
             builder.finalize(config);
@@ -319,10 +329,50 @@ impl<M: Module> UnitContext<'_, M> {
                 contract: Some(hasher.finish()),
             });
         }
+        // Glue that compares, hashes or prints a property of the class's own type (a data
+        // class holding itself through a `var`) calls itself: it checks the stack as a body
+        // does, releasing what it owns, so the recursion raises "stack overflow".
+        if recursive {
+            let owned: &[Value] = if lent { &[] } else { &arguments };
+            self.data_table_stack_check(&mut builder, owned)?;
+        }
+        // The member `equals` owns its operands: it calls its lent form, which compares in
+        // place, through the protected call, releases them, and raises an error an override
+        // raised then, holding nothing (D4).
+        if member == DataMember::Equals && !lent {
+            let (this, other) = (arguments[0], arguments[1]);
+            let lent_signature = builder.func.signature.clone();
+            let lent_id =
+                self.declare_function(&lent_equals_symbol(&owned_symbol), &lent_signature)?;
+            let lent_function = self.module.declare_func_in_func(lent_id, builder.func);
+            let pointer = self.pointer;
+            let code = builder.ins().func_addr(pointer, lent_function);
+            let (word, result) =
+                crate::errors::protected_call(&mut builder, self, code, &[this, other])?;
+            let release = self.runtime_function("prism_rt_word_release")?;
+            let release = self.module.declare_func_in_func(release, builder.func);
+            builder.ins().call(release, &[this]);
+            builder.ins().call(release, &[other]);
+            crate::errors::raise_if_error(&mut builder, self, word)?;
+            let result = builder.ins().ireduce(types::I8, result);
+            builder.ins().return_(&[result]);
+            builder.seal_all_blocks();
+            builder.finalize(config);
+            let mut hasher = prism_abi::DeterministicHasher::new();
+            hasher.write_str("data class glue, owned through the lent form");
+            hasher.write_str(&symbol);
+            return Ok(LoweredFunction {
+                symbol,
+                id: function_id,
+                function,
+                contract: Some(hasher.finish()),
+            });
+        }
         let mut lowering = DataGlue {
             context: self,
             builder,
             functions: HashMap::new(),
+            pending: !lent,
         };
         // The properties of an object at `object`, in the constructor's order.
         let properties = |lowering: &mut DataGlue<'_, '_, '_, M>, object: Value| {
@@ -396,6 +446,8 @@ impl<M: Module> UnitContext<'_, M> {
                     None => lowering.builder.ins().iconst(types::I32, 0),
                 };
                 lowering.release(this)?;
+                let nothing = lowering.builder.ins().iconst(lowering.context.pointer, 0);
+                lowering.call("prism_rt_raise_pending_releasing", &[nothing])?;
                 lowering.builder.ins().return_(&[hash]);
             }
             DataMember::ToString => {
@@ -417,6 +469,7 @@ impl<M: Module> UnitContext<'_, M> {
                 parts.push(lowering.literal(&text)?);
                 let string = lowering.template(&parts)?;
                 lowering.release(this)?;
+                lowering.call("prism_rt_raise_pending_releasing", &[string])?;
                 lowering.builder.ins().return_(&[string]);
             }
         }
@@ -442,6 +495,9 @@ struct DataGlue<'a, 'c, 'm, M: Module> {
     builder: FunctionBuilder<'a>,
     /// The functions called, declared once in the function.
     functions: HashMap<FuncId, ir::FuncRef>,
+    /// Whether the function owns shares: a word's hash and text then leave an error an
+    /// override raised pending, raised after the releases (D4 of `data-enum-sealed`).
+    pending: bool,
 }
 
 impl<M: Module> DataGlue<'_, '_, '_, M> {
@@ -647,7 +703,12 @@ impl<M: Module> DataGlue<'_, '_, '_, M> {
                 Some(Representation::Scalar(machine)) if machine == self.context.pointer
             ) =>
             {
-                self.call("prism_rt_word_hash", &[address])?
+                let entry = if self.pending {
+                    "prism_rt_word_hash_pending"
+                } else {
+                    "prism_rt_word_hash"
+                };
+                self.call(entry, &[address])?
                     .ok_or_else(|| BackendError::new("the word hash returns nothing"))?
             }
             Type::Nullable(inner) => {
@@ -817,8 +878,13 @@ impl<M: Module> DataGlue<'_, '_, '_, M> {
                 Some(Representation::Scalar(machine)) if machine == self.context.pointer
             ) =>
             {
+                let entry = if self.pending {
+                    "prism_rt_word_to_string_pending"
+                } else {
+                    "prism_rt_word_to_string"
+                };
                 let text = self
-                    .call("prism_rt_word_to_string", &[address])?
+                    .call(entry, &[address])?
                     .ok_or_else(|| BackendError::new("a word's text returns nothing"))?;
                 Part::Owned(text)
             }
@@ -969,6 +1035,31 @@ impl<M: Module> DataGlue<'_, '_, '_, M> {
             }
         }
         Ok(string)
+    }
+}
+
+/// Whether comparing, hashing or printing a property of type `ty` may run program code: a word
+/// (an object, an interface value, `Any`, a type parameter's value) may hold an object whose
+/// members are overridden, or a data class holding the one being compared. Numbers, `Char`,
+/// `Boolean`, strings, enum class entries and `Copy` structs and enums run none.
+fn may_run_code(ty: &Type) -> bool {
+    match ty {
+        Type::Nullable(inner) => may_run_code(inner),
+        Type::Bool
+        | Type::Char
+        | Type::Byte
+        | Type::Short
+        | Type::Int
+        | Type::Long
+        | Type::Float
+        | Type::Double
+        | Type::String
+        | Type::Unit
+        | Type::Nothing
+        | Type::EnumClass(_)
+        | Type::Struct { .. }
+        | Type::Enum { .. } => false,
+        _ => true,
     }
 }
 

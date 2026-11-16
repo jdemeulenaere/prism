@@ -504,7 +504,7 @@ pub unsafe extern "C" fn prism_rt_word_identical(left: u64, right: u64) -> u8 {
 }
 
 /// [`prism_rt_word_equals`] of two words that are not identical.
-unsafe fn different_words_equal(left: u64, right: u64) -> bool {
+pub(crate) unsafe fn different_words_equal(left: u64, right: u64) -> bool {
     if is_reference(left) {
         let descriptor = &*(*ObjectHeader::of(left as *mut u8)).descriptor;
         if descriptor.flags & EQUALS_TAKES_WORD_FLAG != 0 {
@@ -584,6 +584,35 @@ pub unsafe extern "C" fn prism_rt_word_hash(value: *const u64) -> i32 {
     hash
 }
 
+/// [`prism_rt_word_hash`] that leaves an error an override raised pending, for glue that owns
+/// shares: it releases them and then raises with
+/// [`crate::pending::prism_rt_raise_pending_releasing`] (D4 of `data-enum-sealed`).
+///
+/// # Safety
+///
+/// As for [`prism_rt_word_hash`].
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_word_hash_pending(value: *const u64) -> i32 {
+    hash_of(*value)
+}
+
+/// [`prism_rt_word_to_string`] that leaves an error an override raised pending, as
+/// [`prism_rt_word_hash_pending`]: the text `null` then, so that a template still reads a
+/// string.
+///
+/// # Safety
+///
+/// As for [`prism_rt_word_to_string`].
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_word_to_string_pending(value: *const u64) -> *mut u8 {
+    let text = word_text(*value);
+    if text.is_null() {
+        crate::string::object::NULL.share()
+    } else {
+        text
+    }
+}
+
 /// Whether the equality and the hash of `word`, compared with any word, run no entry of a
 /// type: `null`, and an immediate of one of the runtime's own kinds, compared and hashed by
 /// value. Only an entry, which may be an override's adapter, leaves an error pending, so an
@@ -592,7 +621,7 @@ fn reaches_no_entry(word: u64) -> bool {
     !is_reference(word) && (!is_narrow(word) || id_of(tag_of(word)) < FIRST_ASSIGNED_ID)
 }
 
-unsafe fn hash_of(word: u64) -> i32 {
+pub(crate) unsafe fn hash_of(word: u64) -> i32 {
     if is_reference(word) {
         let descriptor = &*(*ObjectHeader::of(word as *mut u8)).descriptor;
         return match descriptor.hash {
@@ -663,7 +692,7 @@ pub unsafe extern "C" fn prism_rt_word_to_string(value: *const u64) -> *mut u8 {
 }
 
 /// [`prism_rt_word_to_string`] of `word`, before a pending error is raised.
-unsafe fn word_text(word: u64) -> *mut u8 {
+pub(crate) unsafe fn word_text(word: u64) -> *mut u8 {
     if is_reference(word) {
         let descriptor = &*(*ObjectHeader::of(word as *mut u8)).descriptor;
         return match descriptor.text {

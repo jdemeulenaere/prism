@@ -36,6 +36,30 @@ fn take() -> Option<ErrorWord> {
     (error != 0).then_some(ErrorWord(error))
 }
 
+/// Whether an adapter left an error that is not raised yet: a runtime entry that reaches
+/// several entries (a data class's walk of its properties, D4 of `data-enum-sealed`) stops at
+/// the first, as Kotlin's generated member stops at the exception.
+pub(crate) fn is_pending() -> bool {
+    PENDING.with(|pending| pending.get() != 0)
+}
+
+/// Raises the pending error, if an adapter left one, after releasing `word` (a string glue
+/// made, or `0`): the last action of glue that owns shares and called the pending forms of the
+/// word operations (D4 of `data-enum-sealed`).
+///
+/// # Safety
+///
+/// `word` must be `0` or a share the caller owns; as for [`crate::unwind::raise`].
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_raise_pending_releasing(word: u64) {
+    if is_pending() {
+        if word != 0 {
+            crate::word::prism_rt_word_release(word);
+        }
+        raise_pending();
+    }
+}
+
 /// Raises the pending error, if an adapter left one: the last action of a word operation, whose
 /// frame holds nothing then.
 ///

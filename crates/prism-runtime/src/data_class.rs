@@ -7,13 +7,17 @@
 //! value, `Float` and `Double` by their bits with every NaN one value, strings by content,
 //! and words (objects, interface values, `Any`, type parameters' values, nullables of them)
 //! by the word's operations, which reach their descriptors' entries.
+//!
+//! An entry may be the adapter of an override that raised: it leaves its error pending
+//! (`crate::pending`). The walk then stops, as Kotlin's member stops at the exception, the
+//! entry releases what it owns, and raises the error as its last action, holding nothing.
 
 use crate::string::entries::{
     TemplatePart, TEMPLATE_BOOL, TEMPLATE_CHAR, TEMPLATE_DOUBLE, TEMPLATE_FLOAT, TEMPLATE_INT,
     TEMPLATE_STRING, TEMPLATE_TEXT,
 };
 use crate::string::object::StringView;
-use crate::word::{prism_rt_word_equals, prism_rt_word_hash, prism_rt_word_release};
+use crate::word::prism_rt_word_release;
 use prism_object::data_class::{
     DataClassTable, DATA_BITS, DATA_BOOLEAN, DATA_BYTE, DATA_CHAR, DATA_DOUBLE, DATA_FLOAT,
     DATA_INT, DATA_LONG, DATA_NULLABLE, DATA_SHORT, DATA_STRING, DATA_UNIT, DATA_WORD,
@@ -59,7 +63,10 @@ unsafe fn scalar_equal(kind: u32, left: *const u8, right: *const u8) -> bool {
                     && !right.is_null()
                     && crate::string::compare::equals(StringView::of(left), StringView::of(right)))
         }
-        DATA_WORD => prism_rt_word_equals(*(left as *const u64), *(right as *const u64)) != 0,
+        DATA_WORD => {
+            let (left, right) = (*(left as *const u64), *(right as *const u64));
+            left == right || crate::word::different_words_equal(left, right)
+        }
         _ => true,
     }
 }
@@ -88,7 +95,7 @@ unsafe fn scalar_hash(kind: u32, value: *const u8) -> i32 {
                 crate::string::compare::hash(StringView::of(string))
             }
         }
-        DATA_WORD => prism_rt_word_hash(value as *const u64),
+        DATA_WORD => crate::word::hash_of(*(value as *const u64)),
         _ => 0,
     }
 }
@@ -128,7 +135,7 @@ unsafe fn same_bytes(left: *const u8, right: *const u8, length: usize) -> bool {
 /// `equals` of the data class of `table` on the object `this` and the word `other`: `true`
 /// for the same object; `false` unless `other` is an object of the same class; otherwise each
 /// property by its type's rule, in order, stopping at the first that differs. Takes no share
-/// of either.
+/// of either. An error an override raised is left pending, for the caller to raise.
 ///
 /// # Safety
 ///
@@ -170,7 +177,7 @@ pub unsafe extern "C" fn prism_rt_data_equals(
         } else {
             scalar_equal(step.kind, left, right)
         };
-        if !equal {
+        if !equal || crate::pending::is_pending() {
             return 0;
         }
     }
@@ -191,6 +198,7 @@ pub unsafe extern "C" fn prism_rt_data_equals_owned(
     let equal = prism_rt_data_equals(table, this, other);
     prism_rt_word_release(this);
     prism_rt_word_release(other);
+    crate::pending::raise_pending();
     equal
 }
 
@@ -226,8 +234,12 @@ pub unsafe extern "C" fn prism_rt_data_hash_owned(table: *const DataClassTable, 
             scalar_hash(property.kind, value)
         };
         hash = hash.wrapping_mul(31).wrapping_add(property_hash);
+        if crate::pending::is_pending() {
+            break;
+        }
     }
     prism_rt_word_release(this);
+    crate::pending::raise_pending();
     hash
 }
 
@@ -268,8 +280,9 @@ unsafe fn value_part(kind: u32, value: *const u8) -> (TemplatePart, Option<*mut 
                 scalar(TEMPLATE_STRING, string as u64)
             }
         }
+        // A null text: an override raised, its error pending.
         DATA_WORD => {
-            let text = crate::word::prism_rt_word_to_string(value as *const u64);
+            let text = crate::word::word_text(*(value as *const u64));
             return (scalar(TEMPLATE_STRING, text as u64), Some(text));
         }
         DATA_UNIT => text_part(b"kotlin.Unit"),
@@ -325,12 +338,22 @@ pub unsafe extern "C" fn prism_rt_data_text_owned(
         };
         parts.push(part);
         made.extend(string);
+        if crate::pending::is_pending() {
+            break;
+        }
     }
-    parts.push(text_part(b")"));
-    let text = crate::string::template::template(&parts);
-    for string in made {
+    let text = if crate::pending::is_pending() {
+        std::ptr::null_mut()
+    } else {
+        parts.push(text_part(b")"));
+        crate::string::template::template(&parts)
+    };
+    for string in made.into_iter().filter(|string| !string.is_null()) {
         prism_rt_word_release(string as u64);
     }
     prism_rt_word_release(this);
+    // The Rust values go before the raise, which does not run their destructors.
+    drop(parts);
+    crate::pending::raise_pending();
     text
 }

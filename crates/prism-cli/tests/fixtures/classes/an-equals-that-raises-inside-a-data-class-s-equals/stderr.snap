@@ -1,0 +1,27 @@
+panic: division by zero
+  at main.prism:12:49
+  uncaught in an event handler
+panic: division by zero
+  at main.prism:12:49
+  uncaught in an event handler
+panic: division by zero
+  at main.prism:12:49
+  uncaught in an event handler
+panic: division by zero
+  at main.prism:13:36
+  uncaught in an event handler
+panic: division by zero
+  at main.prism:14:44
+  uncaught in an event handler
+panic: division by zero
+  at main.prism:12:49
+  uncaught in an event handler
+panic: division by zero
+  at main.prism:12:49
+  uncaught in an event handler
+panic: division by zero
+  at main.prism:13:36
+  uncaught in an event handler
+panic: division by zero
+  at main.prism:14:44
+  uncaught in an event handler

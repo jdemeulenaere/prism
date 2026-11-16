@@ -2136,7 +2136,7 @@ pub(crate) fn element_value(
 }
 
 /// The trap that ends a block after a call that never returns; it is never reached.
-const UNREACHABLE: TrapCode = match TrapCode::user(1) {
+pub(crate) const UNREACHABLE: TrapCode = match TrapCode::user(1) {
     Some(code) => code,
     None => panic!("1 is a user trap code"),
 };

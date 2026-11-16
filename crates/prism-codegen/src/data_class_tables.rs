@@ -256,8 +256,17 @@ impl<M: Module> UnitContext<'_, M> {
         entry: &'static str,
         arguments: &[Value],
         equals: bool,
+        recursive: bool,
     ) -> Result<(), BackendError> {
         let pointer = self.pointer;
+        // The runtime's walk calls the members of the properties' objects, which may be this
+        // one's again (a data class holding itself through a `var`): the member checks the
+        // stack, as a body does on entry, so the recursion stops with "stack overflow" here
+        // before the runtime's own frames run out of stack. It releases the shares it was
+        // given first. A class whose properties run no code needs no check.
+        if recursive {
+            self.data_table_stack_check(builder, arguments)?;
+        }
         let function = self.runtime_function(entry)?;
         let function = self.module.declare_func_in_func(function, builder.func);
         if equals {
@@ -287,6 +296,61 @@ impl<M: Module> UnitContext<'_, M> {
         let call = builder.ins().call(function, &all);
         let results = builder.inst_results(call).to_vec();
         builder.ins().return_(&results);
+        Ok(())
+    }
+
+    /// The stack check of a data class's member, a table's or glue's: as glue's, its cold path asks the runtime first (a
+    /// pending reload lowers the limit), and on an overflow releases `owned`, the member's
+    /// arguments, and raises "stack overflow" without a location.
+    pub(crate) fn data_table_stack_check(
+        &mut self,
+        builder: &mut FunctionBuilder,
+        owned: &[Value],
+    ) -> Result<(), BackendError> {
+        use cranelift_codegen::ir::condcodes::IntCC;
+        let pointer = self.pointer;
+        let limit = self.stack_limit()?;
+        let global = self.module.declare_data_in_func(limit, builder.func);
+        let limit_address = builder.ins().symbol_value(pointer, global);
+        let limit = builder.ins().load(
+            pointer,
+            cranelift_codegen::ir::MemFlagsData::trusted(),
+            limit_address,
+            0,
+        );
+        let stack_pointer = builder.ins().get_stack_pointer(pointer);
+        let below = builder
+            .ins()
+            .icmp(IntCC::UnsignedLessThan, stack_pointer, limit);
+        let cold = builder.create_block();
+        let failure = builder.create_block();
+        let success = builder.create_block();
+        builder.set_cold_block(cold);
+        builder.set_cold_block(failure);
+        builder.ins().brif(below, cold, &[], success, &[]);
+        builder.switch_to_block(cold);
+        let failed = self.runtime_function("prism_rt_stack_check_failed")?;
+        let failed = self.module.declare_func_in_func(failed, builder.func);
+        // Not an entry injection counts, as glue's (D19 of `error-returns`).
+        let glue = builder.ins().iconst(types::I8, 1);
+        let call = builder.ins().call(failed, &[stack_pointer, glue]);
+        let overflow = builder.inst_results(call)[0];
+        builder.ins().brif(overflow, failure, &[], success, &[]);
+        builder.switch_to_block(failure);
+        let release = self.runtime_function("prism_rt_word_release")?;
+        let release = self.module.declare_func_in_func(release, builder.func);
+        for argument in owned {
+            builder.ins().call(release, &[*argument]);
+        }
+        let raise = self.runtime_function("prism_rt_panic_without_location")?;
+        let raise = self.module.declare_func_in_func(raise, builder.func);
+        let kind = builder.ins().iconst(
+            types::I32,
+            i64::from(prism_runtime::PanicKind::StackOverflow as u32),
+        );
+        builder.ins().call(raise, &[kind]);
+        builder.ins().trap(crate::glue::UNREACHABLE);
+        builder.switch_to_block(success);
         Ok(())
     }
 }

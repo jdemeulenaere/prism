@@ -1,0 +1,23 @@
+// expect: ok
+// run: 101
+import /prism/core
+
+// A data class holding itself through a `var` recurses in its generated members until the
+// stack runs out, a fatal error without a location, as in glue (execution, "Stack Overflow Is
+// a Runtime Error"); `Tagged` holds an enum class entry, so its members are glue.
+enum class Tag { A }
+
+data class Node(val v: Int, var next: Node?)
+
+data class Tagged(val t: Tag, var next: Tagged?)
+
+fun main() {
+    val n = Node(1, null)
+    n.next = n
+    val m = Node(1, null)
+    m.next = m
+    val t = Tagged(Tag.A, null)
+    t.next = t
+    println("start")
+    println(n)
+}

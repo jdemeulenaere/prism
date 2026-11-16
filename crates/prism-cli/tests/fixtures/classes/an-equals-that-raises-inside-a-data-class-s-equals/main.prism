@@ -1,0 +1,35 @@
+// expect: ok
+// run: 101
+// events: events.txt
+import /prism/compose/material3/button
+import /prism/compose/material3/text
+import /prism/compose/layout/column
+import /prism/compose/ui/run_app
+import /prism/core
+
+fun zero(): Int = 0
+class Bad {
+    override fun equals(other: Any?): Boolean = 1 / zero() == 0
+    override fun hashCode(): Int = 2 / zero()
+    override fun toString(): String = "" + 3 / zero()
+}
+enum class Tone { Low }
+data class Holder(val b: Bad, val n: Int)
+data class Glued(val t: Tone, val b: Bad)
+
+fun main() {
+    runApp(width = 400, height = 600) {
+        Column {
+            Button(onClick = { println(Holder(Bad(), 1) == Holder(Bad(), 1)) }) { Text("typed") }
+            Button(onClick = { val a: Any = Holder(Bad(), 1); println(a == Holder(Bad(), 1)) }) { Text("word") }
+            Button(onClick = { println(Holder(Bad(), 1).equals(Holder(Bad(), 1))) }) { Text("member") }
+            Button(onClick = { println(Holder(Bad(), 1).hashCode()) }) { Text("hash") }
+            Button(onClick = { println(Holder(Bad(), 1)) }) { Text("text") }
+            Button(onClick = { println(Glued(Tone.Low, Bad()) == Glued(Tone.Low, Bad())) }) { Text("gtyped") }
+            Button(onClick = { println(Glued(Tone.Low, Bad()).equals(Glued(Tone.Low, Bad()))) }) { Text("gmember") }
+            Button(onClick = { println(Glued(Tone.Low, Bad()).hashCode()) }) { Text("ghash") }
+            Button(onClick = { println("${Glued(Tone.Low, Bad())}") }) { Text("gtext") }
+            Button(onClick = { println("next") }) { Text("next") }
+        }
+    }
+}

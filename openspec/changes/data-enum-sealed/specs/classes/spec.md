@@ -28,7 +28,11 @@ A generated `equals` MUST be true for the same object, false for an object of an
 
 #### Scenario: An equals that raises inside a data class's equals
 - **WHEN** `class Bad { override fun equals(other: Any?): Boolean = 1 / 0 == 0; override fun hashCode(): Int = 0 }` and `data class Holder(val b: Bad)` are declared, and a headless app's click handler compares two `Holder`s holding two `Bad`s
-- **THEN** the division error is reported as uncaught in an event handler and the app goes on, as for an error raised in the handler itself
+- **THEN** the division error is reported as uncaught in an event handler and the app goes on, as for an error raised in the handler itself, and so for `hashCode()` and `toString()` raising inside a data class's, through its table or its glue, with nothing left allocated
+
+#### Scenario: A data class holding itself
+- **WHEN** `data class Node(val v: Int, var next: Node?)` is declared and a `main` sets `n.next = n` and prints `n`, or compares two such nodes with `==`, or hashes a data class holding an enum class entry and itself
+- **THEN** the generated member recurses until the stack runs out, which ends the program with `panic: stack overflow` and no location, as an overflow inside glue does (`execution`, "Stack Overflow Is a Runtime Error"), never with the process's own stack overflow
 
 ### Requirement: A Data Class Is Copied With copy
 `copy` MUST take one parameter per constructor property, named like it and defaulting to the receiver's value, and MUST construct a new object, sharing or copying each property. It MUST have the primary constructor's visibility. It and each `componentK` MUST be callable from another file through the class's ABI entry, with named and default arguments, without reading the class's body.
