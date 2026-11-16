@@ -129,7 +129,7 @@ val store = TodoStore.open("todos.db")     // throws StoreError
 - Smart casts follow Kotlin's rules, and also reach a `val` property of a class of another module. Three cases ask for a second test or a `val` where Kotlin does not: a `var` that a lambda assigns is never smart cast, even before the lambda is created; what a `do`/`while` body learns does not hold after the loop; and `x == y` with a non-null `y` does not make `x` non-null. A smart cast that cannot be made is reported where the variable is read as non-null, which includes `val t = s`: `t` takes the non-null type.
 - Functions, extensions and constructors overload on their parameter types, and the most specific one is called, as in Kotlin; a lambda's parameters may write their types (`{ x: Int -> x + 1 }`).
 - Strings, generics and constructors behave as in Kotlin, except that a property read before it is initialized throws `UninitializedPropertyAccessException` where Kotlin would give `null`.
-- `==` compares contents and `===` identity, except that `===` means `==` for a data class whose properties are all `val`.
+- `==` compares contents and `===` identity, except that `===` means `==` on strings and for a data class whose properties are all `val`.
 - Errors are Kotlin's exceptions. One that nothing catches in an event handler or a composable is reported, and the app keeps running.
 - There are no finalizers: close resources with `use { }`, `onDispose` and `onCleared`.
 

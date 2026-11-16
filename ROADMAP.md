@@ -666,7 +666,7 @@ Follow-ups of `strings-as-objects`:
 - [ ] A `for` loop over a string that carries its byte position, instead of finding each unit through the index.
 - [ ] An inline ASCII path for `s[i]`, without the runtime call.
 - [ ] `var` properties of class type without a guard, as `var` string properties are.
-- [ ] Overloaded library functions annotated `@TrackCaller` (their paths are recorded without their signature), so that `substring` can be Kotlin's two overloads instead of one with a default.
+- [ ] **Memory-unsafe, found by the review of `strings-as-objects`, older than it:** a composable with an owned function parameter (`compose fun Row(onPick: () -> Unit) { Button(onClick = { onPick() }) { Text("x") } }`) called as `Row { labels.value = 5 }` on a remembered state, then clicked: `composition misuse: stale observation record` at `78af6163`, before the change; a segmentation fault after it, with an `Int` state as with a `String` one. Not found: the cause. `onPick: &() -> Unit`, as the examples write it, works.- [ ] Overloaded library functions annotated `@TrackCaller` (their paths are recorded without their signature), so that `substring` can be Kotlin's two overloads instead of one with a default.
 
 Follow-ups of `overloads`:
 - [ ] Members and secondary constructors as candidates, before extensions, with `classes` (packet 8), which also replaces the name test of `implicit_this_callee` by Kotlin's rule for implicit receivers.

@@ -116,11 +116,14 @@ A string whose text would be longer than 2,147,483,647 bytes MUST NOT be made, w
 - **THEN** it prints `6`, `9`, `12` and `10`
 
 ### Requirement: Prefixes, Suffixes and Regions
-`startsWith(prefix)`, `endsWith(suffix)` and `regionMatches(thisOffset, other, otherOffset, length)` MUST compare units, each with `ignoreCase` defaulting to `false`; `startsWith` and `endsWith` also take a `Char`. A region outside either string MUST be `false`, not an error. `a.equals(b, ignoreCase)` MUST compare whole strings. With `ignoreCase`, two units match when they are equal or when their one-unit uppercase or lowercase mappings are; two that do not are compared again, as the JVM does, as the scalars they belong to, a surrogate joined with its other half when that half is inside the same region, so that a letter outside the Basic Multilingual Plane matches its other case. `indexOf`, `lastIndexOf`, `contains`, `startsWith`, `endsWith` and `replace` of a `String` with `ignoreCase` compare regions so.
+`startsWith(prefix)`, `endsWith(suffix)` and `regionMatches(thisOffset, other, otherOffset, length)` MUST compare units, each with `ignoreCase` defaulting to `false`; `startsWith` and `endsWith` also take a `Char`. A region outside either string MUST be `false`, not an error. `a.equals(b, ignoreCase)` MUST compare whole strings. With `ignoreCase`, two units match when they are equal or when their one-unit uppercase or lowercase mappings are.
 
 #### Scenario: Prefixes, suffixes and regions
 - **WHEN** `fun main() { val s = "Hello.kt"; println(s.startsWith("Hell")); println(s.endsWith(".KT")); println(s.endsWith(".KT", ignoreCase = true)); println(s.startsWith('H')); println(s.regionMatches(5, "x.kt", 1, 3)); println(s.regionMatches(6, "kt!", 0, 3)); println(s.equals("HELLO.KT", ignoreCase = true)) }` runs
 - **THEN** it prints `true`, `false`, `true`, `true`, `true`, `false` and `true`
+
+### Requirement: Ignoring Case Compares Scalars Where Units Differ
+With `ignoreCase`, two units that do not match MUST be compared again, as the JVM does, as the scalars they belong to: a surrogate joined with its other half when that half is inside the same region. So a letter outside the Basic Multilingual Plane matches its other case in `equals`, `regionMatches`, `indexOf`, `lastIndexOf`, `contains`, `startsWith`, `endsWith` and `replace` of a `String`.
 
 #### Scenario: Letters outside the basic plane ignoring case
 - **WHEN** `fun main() { val small = "x\uD801\uDC28y"; val capital = "X\uD801\uDC00Y"; println(small.equals(capital, ignoreCase = true)); println(small.contains("\uD801\uDC00", ignoreCase = true)); println(small.regionMatches(2, capital, 2, 1, ignoreCase = true)); println(small.replace("\uD801\uDC00", "-", ignoreCase = true)) }` runs, with DESERET SMALL LETTER LONG I and its capital, whose high halves are equal
@@ -173,11 +176,14 @@ A string whose text would be longer than 2,147,483,647 bytes MUST NOT be made, w
 - **THEN** it prints `a`, `c`, `2`, `true`, `true` and `3`
 
 ### Requirement: Strings Convert to Numbers
-`toIntOrNull()` MUST give the `Int` that a decimal text with an optional leading `+` or `-` writes, its digits the units the JVM reads as decimal digits (the ASCII digits and the other decimal digits of the Basic Multilingual Plane, as Kotlin does), and `null` for any other text or a value outside `Int`. `toDoubleOrNull()` MUST accept what Kotlin's does for decimal and exponent notation, `NaN` and `Infinity`. `toInt()` and `toDouble()` MUST give the same values, and raise the located runtime error `number format: "<text>"` where the others give `null`.
+`toIntOrNull()` MUST give the `Int` that a decimal text of digits with an optional leading `+` or `-` writes, and `null` for any other text or a value outside `Int`. `toDoubleOrNull()` MUST accept what Kotlin's does for decimal and exponent notation, `NaN` and `Infinity`. `toInt()` and `toDouble()` MUST give the same values, and raise the located runtime error `number format: "<text>"` where the others give `null`.
 
 #### Scenario: Parsing numbers
 - **WHEN** `fun main() { println("42".toIntOrNull() ?: -1); println("-7".toInt()); println("4x".toIntOrNull() == null); println("".toIntOrNull() == null); println("1.5e2".toDoubleOrNull() ?: 0.0); println(" 1".toIntOrNull() == null); println("x".toInt()) }` runs
 - **THEN** stdout holds `42`, `-7`, `true`, `true`, `150.0` and `true`, stderr holds `panic: number format: "x"` and the location of the call, and the exit status is 101
+
+### Requirement: Digits of Other Scripts
+A digit of `toIntOrNull()` and `toInt()` MUST be any unit the JVM's `Character.digit(c, 10)` reads, as Kotlin's: the ASCII digits and the other decimal digits of the Basic Multilingual Plane.
 
 #### Scenario: Digits of other scripts
 - **WHEN** `fun main() { println("\u0663".toIntOrNull() ?: -1); println("-\u0661\u0662".toInt()); println("\uFF19\u0669".toIntOrNull() ?: -1); println("\u0669\u066A".toIntOrNull() == null) }` runs, with Arabic-Indic, fullwidth and Arabic-Indic digits and the Arabic percent sign

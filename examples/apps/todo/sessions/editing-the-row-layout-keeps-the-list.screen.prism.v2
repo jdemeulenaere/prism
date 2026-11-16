@@ -45,7 +45,7 @@ package compose fun TodoScreen(list: &TodoList) {
             Spacer(Modifier.width(8.dp))
             Button(
                 onClick = {
-                    list.add(draft.value.clone())
+                    list.add(draft.value)
                     draft.value = ""
                 },
             ) {
