@@ -14,6 +14,13 @@
 //! program as Kotlin source (the same text without the import) and the expected output beside
 //! it, for `kotlinc` to compile and run. The group 9 generator of `data-enum-sealed` extends this
 //! to enum classes and sealed hierarchies.
+//!
+//! Properties of an enum class (`Tone`, and its nullable) are drawn too (D9), and each program
+//! ends with operations on its entries (`name`, `ordinal`, `compareTo`, `<`, `valueOf`, a
+//! `when` over them, an entry in an `Any`). An entry's `hashCode()` is a hash of its qualified
+//! name in Prism and its identity in Kotlin, which differs on every run: a class holding an
+//! entry prints whether two equal objects have one hash instead of the hash itself, so no
+//! line Kotlin is compared on depends on it.
 
 use std::fmt::Write as _;
 use std::fs;
@@ -38,9 +45,11 @@ enum Ty {
     NullableDouble,
     Word,
     Leaf,
+    Entry,
+    NullableEntry,
 }
 
-const TYPES: [Ty; 14] = [
+const TYPES: [Ty; 16] = [
     Ty::Int,
     Ty::Long,
     Ty::Short,
@@ -55,7 +64,12 @@ const TYPES: [Ty; 14] = [
     Ty::NullableDouble,
     Ty::Word,
     Ty::Leaf,
+    Ty::Entry,
+    Ty::NullableEntry,
 ];
+
+/// The entries of the enum class `Tone` the programs declare.
+const ENTRIES: [&str; 3] = ["Low", "Mid", "High"];
 
 impl Ty {
     fn name(self) -> &'static str {
@@ -74,6 +88,8 @@ impl Ty {
             Ty::NullableDouble => "Double?",
             Ty::Word => "Any?",
             Ty::Leaf => "Leaf",
+            Ty::Entry => "Tone",
+            Ty::NullableEntry => "Tone?",
         }
     }
 }
@@ -86,6 +102,9 @@ struct Value {
     text: String,
     hash: i32,
     key: String,
+    /// Whether the hash is Kotlin's too: not for an entry of an enum class, whose hash is its
+    /// identity on the JVM.
+    stable: bool,
 }
 
 /// Kotlin's hash of a string: `31 * h + unit` over its UTF-16 units.
@@ -150,6 +169,7 @@ fn double_value(index: usize) -> Value {
         text: text.to_string(),
         hash: fold(double_bits(value)),
         key: format!("d{}", double_bits(value)),
+        stable: true,
     }
 }
 
@@ -159,6 +179,7 @@ fn string_value(text: &str) -> Value {
         text: text.to_string(),
         hash: string_hash(text),
         key: format!("s{}", text),
+        stable: true,
     }
 }
 
@@ -172,6 +193,7 @@ fn int_value(value: i64) -> Value {
         text: value.to_string(),
         hash: value as i32,
         key: format!("i{}", value),
+        stable: true,
     }
 }
 
@@ -180,6 +202,7 @@ const NULL: fn() -> Value = || Value {
     text: "null".to_string(),
     hash: 0,
     key: "null".to_string(),
+    stable: true,
 };
 
 fn value(rng: &mut Rng, ty: Ty) -> Value {
@@ -198,6 +221,7 @@ fn value(rng: &mut Rng, ty: Ty) -> Value {
                 text: value.to_string(),
                 hash: fold(value as u64),
                 key: format!("l{}", value),
+                stable: true,
             }
         }
         Ty::Char => {
@@ -207,6 +231,7 @@ fn value(rng: &mut Rng, ty: Ty) -> Value {
                 text: character.to_string(),
                 hash: code as i32,
                 key: format!("c{}", code),
+                stable: true,
             }
         }
         Ty::Bool => {
@@ -216,6 +241,7 @@ fn value(rng: &mut Rng, ty: Ty) -> Value {
                 text: value.to_string(),
                 hash: if value { 1231 } else { 1237 },
                 key: format!("b{}", value),
+                stable: true,
             }
         }
         Ty::Float => {
@@ -230,6 +256,7 @@ fn value(rng: &mut Rng, ty: Ty) -> Value {
                 text: text.to_string(),
                 hash: bits as i32,
                 key: format!("f{}", bits),
+                stable: true,
             }
         }
         Ty::Double => double_value(rng.below(DOUBLES.len())),
@@ -261,6 +288,23 @@ fn value(rng: &mut Rng, ty: Ty) -> Value {
             1 => value(rng, Ty::Int),
             _ => string_value(STRINGS[rng.below(STRINGS.len())]),
         },
+        Ty::Entry => {
+            let entry = ENTRIES[rng.below(ENTRIES.len())];
+            Value {
+                source: format!("Tone.{}", entry),
+                text: entry.to_string(),
+                hash: string_hash(&format!("Tone.{}", entry)),
+                key: format!("e{}", entry),
+                stable: false,
+            }
+        }
+        Ty::NullableEntry => {
+            if rng.below(3) == 0 {
+                NULL()
+            } else {
+                value(rng, Ty::Entry)
+            }
+        }
         Ty::Leaf => {
             let n = value(rng, Ty::Int);
             let s = string_value(STRINGS[rng.below(STRINGS.len())]);
@@ -269,6 +313,7 @@ fn value(rng: &mut Rng, ty: Ty) -> Value {
                 text: format!("Leaf(n={}, s={})", n.text, s.text),
                 hash: n.hash.wrapping_mul(31).wrapping_add(s.hash),
                 key: format!("leaf({},{})", n.key, s.key),
+                stable: true,
             }
         }
     }
@@ -332,7 +377,9 @@ fn program(seed: u64) -> (String, String) {
             changed,
         });
     }
-    let mut source = String::from("data class Leaf(val n: Int, val s: String)\n\n");
+    let mut source = String::from(
+        "data class Leaf(val n: Int, val s: String)\n\nenum class Tone { Low, Mid, High }\n\n",
+    );
     let mut expected = String::new();
     for case in &cases {
         let properties: Vec<String> = case
@@ -362,9 +409,29 @@ fn program(seed: u64) -> (String, String) {
         let b = format!("{}({})", case.name, arguments(&case.second));
         writeln!(source, "    val a{} = {}", case.name, a).unwrap();
         writeln!(source, "    println(a{})", case.name).unwrap();
-        writeln!(source, "    println(a{}.hashCode())", case.name).unwrap();
+        // A hash of an entry is the JVM's identity hash in Kotlin (D9): such a class prints
+        // whether equal objects hash alike.
+        let stable = case
+            .first
+            .iter()
+            .chain(&case.second)
+            .all(|value| value.stable);
+        if stable {
+            writeln!(source, "    println(a{}.hashCode())", case.name).unwrap();
+        } else {
+            writeln!(
+                source,
+                "    println(a{}.hashCode() == {}.hashCode())",
+                case.name, a
+            )
+            .unwrap();
+        }
         writeln!(source, "    println(a{} == {})", case.name, b).unwrap();
-        writeln!(source, "    println({}.hashCode())", b).unwrap();
+        if stable {
+            writeln!(source, "    println({}.hashCode())", b).unwrap();
+        } else {
+            writeln!(source, "    println({}.hashCode() == {}.hashCode())", b, b).unwrap();
+        }
         writeln!(
             source,
             "    println(a{} == a{}.copy())",
@@ -380,13 +447,52 @@ fn program(seed: u64) -> (String, String) {
         .unwrap();
         let mut copied = case.first.clone();
         copied[*at] = value.clone();
+        let stable = case
+            .first
+            .iter()
+            .chain(&case.second)
+            .all(|value| value.stable);
         writeln!(expected, "{}", text_of(&case.name, &case.first)).unwrap();
-        writeln!(expected, "{}", hash_of(&case.first)).unwrap();
+        if stable {
+            writeln!(expected, "{}", hash_of(&case.first)).unwrap();
+        } else {
+            writeln!(expected, "true").unwrap();
+        }
         writeln!(expected, "{}", equal(&case.first, &case.second)).unwrap();
-        writeln!(expected, "{}", hash_of(&case.second)).unwrap();
+        if stable {
+            writeln!(expected, "{}", hash_of(&case.second)).unwrap();
+        } else {
+            writeln!(expected, "true").unwrap();
+        }
         writeln!(expected, "true").unwrap();
         writeln!(expected, "{}", text_of(&case.name, &copied)).unwrap();
     }
+    // Operations on entries (D9): text, order, `valueOf`, a `when`, an entry in a word.
+    let (x, y) = (rng.below(ENTRIES.len()), rng.below(ENTRIES.len()));
+    let (first, second) = (ENTRIES[x], ENTRIES[y]);
+    writeln!(source, "    val x = Tone.{}", first).unwrap();
+    writeln!(source, "    val y = Tone.valueOf(\"{}\")", second).unwrap();
+    writeln!(source, "    println(\"${{x.name}} ${{x.ordinal}} $y\")").unwrap();
+    writeln!(source, "    println(x.compareTo(y))").unwrap();
+    writeln!(source, "    println(x < y)").unwrap();
+    writeln!(source, "    println(x == y)").unwrap();
+    writeln!(
+        source,
+        "    println(when (y) {{\n        Tone.Low -> 10\n        Tone.Mid -> 20\n        Tone.High -> 30\n    }})"
+    )
+    .unwrap();
+    writeln!(source, "    val word: Any = x").unwrap();
+    writeln!(source, "    println(word == y)").unwrap();
+    writeln!(source, "    println(word is Tone)").unwrap();
+    writeln!(source, "    println(Tone.entries.size)").unwrap();
+    writeln!(expected, "{} {} {}", first, x, second).unwrap();
+    writeln!(expected, "{}", x as i32 - y as i32).unwrap();
+    writeln!(expected, "{}", x < y).unwrap();
+    writeln!(expected, "{}", x == y).unwrap();
+    writeln!(expected, "{}", [10, 20, 30][y]).unwrap();
+    writeln!(expected, "{}", x == y).unwrap();
+    writeln!(expected, "true").unwrap();
+    writeln!(expected, "3").unwrap();
     source.push_str("}\n");
     (source, expected)
 }

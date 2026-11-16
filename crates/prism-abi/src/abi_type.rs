@@ -75,6 +75,9 @@ pub enum NominalKind {
     Class,
     /// An interface (D19 of `interfaces-and-inheritance`), recorded as a class is.
     Interface,
+    /// An enum class (D9 of `data-enum-sealed`): an enum whose values are ordinals with a word
+    /// form.
+    EnumClass,
 }
 
 /// What a struct or enum's declaration says about it, read from the AST alone: its kind, its
@@ -360,6 +363,7 @@ impl AbiType {
                     NominalKind::Enum => 1,
                     NominalKind::Class => 2,
                     NominalKind::Interface => 3,
+                    NominalKind::EnumClass => 4,
                 });
                 hash_marker(*marker, hasher);
                 hash_marker_parameters(marker_parameters, hasher);

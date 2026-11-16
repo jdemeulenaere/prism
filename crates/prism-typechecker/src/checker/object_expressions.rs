@@ -852,6 +852,7 @@ impl TypeChecker {
             supertypes,
             has_body: true,
             members,
+            entries: None,
             span,
         };
         let file = SourceFile {

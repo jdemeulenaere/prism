@@ -36,6 +36,7 @@ mod array;
 pub mod comparable;
 mod data_class;
 mod double;
+mod enum_class;
 pub mod errors;
 mod function_value;
 mod functions;
@@ -97,11 +98,12 @@ pub use panic::{
 /// The uniform word's encoding: `prism-object`'s constants (D1 and D2 of `uniform-words`).
 pub use prism_object::word as word_layout;
 pub use prism_object::{
-    reference_count, DropEntry, EqualsEntry, HashEntry, Location, ObjectHeader, RuntimeTable,
-    StringContents, TextEntry, TraceEntry, TypeDescriptor, VisitFunction, BOX_FLAG, CLASS_FLAG,
-    COLLECTOR_MASK, COUNT_SHIFT, DESTROYING_BIT, DESTROYING_COUNT_WORD, FLAGS_MASK, HEADER_SIZE,
-    NEW_COUNT_WORD, NO_CYCLE_FLAG, OBJECT_ALIGNMENT, OBJECT_LAYOUT_VERSION, ONE_REFERENCE,
-    RUNTIME_TABLE_VERSION, SHARED_BIT, STATIC_BIT, STATIC_COUNT_WORD, WEAK_BIT,
+    enum_table, reference_count, DropEntry, EqualsEntry, HashEntry, Location, ObjectHeader,
+    RuntimeTable, StringContents, TextEntry, TraceEntry, TypeDescriptor, VisitFunction, BOX_FLAG,
+    CLASS_FLAG, COLLECTOR_MASK, COUNT_SHIFT, DESTROYING_BIT, DESTROYING_COUNT_WORD, ENUM_FLAG,
+    FLAGS_MASK, HEADER_SIZE, NEW_COUNT_WORD, NO_CYCLE_FLAG, OBJECT_ALIGNMENT,
+    OBJECT_LAYOUT_VERSION, ONE_REFERENCE, RUNTIME_TABLE_VERSION, SHARED_BIT, STATIC_BIT,
+    STATIC_COUNT_WORD, WEAK_BIT,
 };
 pub use prism_object::{
     ArrayContents, ArrayListContents, ARRAY_ELEMENTS_OFFSET, ARRAY_INT_KIND, ARRAY_LENGTH_OFFSET,

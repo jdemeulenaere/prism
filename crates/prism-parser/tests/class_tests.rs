@@ -307,7 +307,26 @@ fn class_forms_of_later_packets_are_rejected() {
             "Members with a receiver",
         ),
         ("fun f() { class Local }", "Classes in a function body"),
-        ("enum class Color { Red }", "'enum' classes"),
+        (
+            "class K { enum class Color { Red } }",
+            "Enum classes declared in a body",
+        ),
+        (
+            "enum class Op { Plus { override fun f(): Int = 1 } }",
+            "Entries with bodies",
+        ),
+        (
+            "enum class S : Labelled { A }",
+            "Enum classes implementing interfaces",
+        ),
+        (
+            "enum class S { A; override fun toString(): String = \"s\" }",
+            "Open, abstract and overriding members of an enum class",
+        ),
+        (
+            "enum class S { A; val n = 1 }",
+            "A property of an enum class without a written type",
+        ),
         (
             "class F { fun <T> id(x: T): T = x }",
             "Type parameters on a member function",
@@ -377,6 +396,53 @@ fn parsing_the_modifiers() {
     // A plain class has no generated member.
     let plain = class_of("class P(val x: Int)");
     assert!(plain.members.is_empty());
+}
+
+/// syntax: "Parsing the modifiers" (the enum class half) and "Enum Class Bodies" (D9 of
+/// `data-enum-sealed`): an enum class is its type, a Prism enum of its entries that keeps the
+/// class as written, followed by the declarations it stands for; `enum` alone is a Prism enum.
+#[test]
+fn parsing_enum_classes() {
+    let file = parse(
+        "enum class Color(val rgb: Int) { Red(0xFF0000), Green(0x00FF00); fun hex(): String = \"\" }\nenum class E { A, B, }\nenum Old { A, B }",
+    );
+    let Declaration::Enum(color) = &file.declarations[0] else {
+        panic!("expected the enum class's type first");
+    };
+    let class = color.class_form.as_ref().expect("an enum class");
+    let entries: Vec<&str> = class
+        .entries
+        .iter()
+        .flatten()
+        .map(|entry| entry.name.as_str())
+        .collect();
+    assert_eq!(entries, ["Red", "Green"]);
+    assert_eq!(class.members.len(), 1);
+    assert!(class.entries.as_ref().unwrap()[0].arguments.is_some());
+    // Then the hidden entry class and table, the property, the member and `entries`, all
+    // generated.
+    let generated: Vec<&str> = file.declarations[1..]
+        .iter()
+        .take_while(|declaration| declaration.is_generated())
+        .map(Declaration::name)
+        .collect();
+    assert_eq!(
+        generated,
+        ["Color$Entry", "Color$table", "rgb", "hex", "Color$entries"]
+    );
+    let enums: Vec<(&str, bool)> = file
+        .declarations
+        .iter()
+        .filter_map(|declaration| match declaration {
+            Declaration::Enum(e) => Some((e.name.as_str(), e.is_class())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(enums, [("Color", true), ("E", true), ("Old", false)]);
+    // Members without the `;` (syntax: "Members without the semicolon").
+    let error = parse_source("enum class E { A, B fun f(): Int = 1 }").expect_err("no ';'");
+    assert_eq!(error.code, "E2001");
+    assert!(error.message.contains("';'"), "{}", error.message);
 }
 
 /// syntax: "Parsing a destructuring lambda" (`data-enum-sealed` D7): a destructuring parameter

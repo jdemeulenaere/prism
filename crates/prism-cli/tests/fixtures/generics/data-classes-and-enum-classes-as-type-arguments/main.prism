@@ -1,0 +1,19 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Box<T>(val value: T)
+
+data class Point(val x: Int)
+
+enum class Mode { On, Off }
+
+fun <T> first(a: T, b: T): T = a
+
+fun main() {
+    println(Box(Point(1)).value)
+    println(Box(Mode.Off).value)
+    val boxed: Box<Mode> = Box(Mode.On)
+    println(boxed.value == Mode.On)
+    println(first(Mode.Off, Mode.On))
+}

@@ -513,6 +513,28 @@ pub struct EnumDecl {
     pub marker: Option<TypeMarker>,
     pub variants: Vec<EnumVariant>,
     pub span: Span,
+    /// The enum class this enum stands for, as written (D9 of `data-enum-sealed`): its values
+    /// are then ordinals with a word form, and its members are the declarations that follow it
+    /// ([`crate::ClassDecl::enum_class_declarations`]). `None` for a Prism enum.
+    pub class_form: Option<Box<crate::class::ClassDecl>>,
+}
+
+impl EnumDecl {
+    /// Whether the enum is a Kotlin enum class.
+    pub fn is_class(&self) -> bool {
+        self.class_form.is_some()
+    }
+
+    /// The enum's name qualified by the package of its file, as Kotlin prints it in messages
+    /// (`probe.Plain`; `Plain` in a file without a package).
+    pub fn qualified_name(&self, package: Option<&PackageDecl>) -> String {
+        match package {
+            Some(package) if !package.path.is_empty() => {
+                format!("{}.{}", package.package_string(), self.name)
+            }
+            _ => self.name.clone(),
+        }
+    }
 }
 
 /// Top-level variable declaration. It is always a read-only `val`: a top-level `var` is rejected

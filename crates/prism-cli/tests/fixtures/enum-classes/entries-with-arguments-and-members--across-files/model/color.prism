@@ -1,0 +1,19 @@
+package model
+
+import /prism/core
+
+public enum class Color(val rgb: Int) {
+    Red(0xFF0000),
+    Green(0x00FF00),
+    Blue(0x0000FF);
+
+    fun label(): String = "$name=$rgb"
+
+    fun next(): Color = when (this) {
+        Red -> Green
+        Green -> Blue
+        Blue -> Red
+    }
+}
+
+public fun boxed(): Any = Color.Blue

@@ -201,6 +201,8 @@ impl<'t> LayoutTable<'t> {
             Type::Double => Layout::scalar(types::F64),
             Type::Bool => Layout::scalar(types::I8),
             Type::Char => Layout::scalar(types::I32),
+            // An enum class's value is its ordinal (D9 of `data-enum-sealed`).
+            Type::EnumClass(_) => Layout::scalar(types::I32),
             // A word: 8 bytes, whatever it holds (D4 of `uniform-words`).
             Type::Reference { .. }
             | Type::Heap(_)

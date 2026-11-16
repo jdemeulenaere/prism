@@ -62,7 +62,13 @@ impl<'a> Printer<'a> {
                 .zip(&file.imports)
                 .map(|(import, place)| TopLevelItem::Import(import, place.span)),
         );
-        items.extend(file.declarations.iter().map(TopLevelItem::Declaration));
+        // The declarations an enum class stands for are no source (D9 of `data-enum-sealed`).
+        items.extend(
+            file.declarations
+                .iter()
+                .filter(|declaration| !declaration.is_generated())
+                .map(TopLevelItem::Declaration),
+        );
         // One blank line after the package declaration, after the last import, and between
         // two declarations unless both are top-level `val`s (D8 of `prism-fmt`). The imports
         // are one block, without blank lines, unless a comment among them keeps them as
@@ -164,7 +170,14 @@ impl<'a> Printer<'a> {
         match declaration {
             Declaration::Function(function) => self.function(function),
             Declaration::Struct(structure) => self.structure(structure),
-            Declaration::Enum(enumeration) => self.enumeration(enumeration),
+            Declaration::Enum(enumeration) => match &enumeration.class_form {
+                Some(class) => {
+                    let mut class = class.as_ref().clone();
+                    class.span.start = enumeration.span.start;
+                    self.enum_class(&class)
+                }
+                None => self.enumeration(enumeration),
+            },
             Declaration::Class(class) => self.class(class),
             Declaration::Var(variable) => {
                 let mut parts = vec![self.visibility(variable.visibility, variable.span)];

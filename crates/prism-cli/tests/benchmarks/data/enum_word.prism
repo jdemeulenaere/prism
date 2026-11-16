@@ -1,0 +1,17 @@
+import /prism/core
+
+// An enum class's entry, chosen from the counter, stored in an `Any?` and tested.
+enum class Mode { Small, Medium, Large }
+
+fun pick(i: Int): Mode = if (i % 3 == 0) Mode.Small else if (i % 3 == 1) Mode.Medium else Mode.Large
+
+fun main() {
+    var total = 0
+    for (i in 0..<10000000) {
+        val word: Any? = pick(i)
+        if (word != null) {
+            total += 1
+        }
+    }
+    println(total)
+}

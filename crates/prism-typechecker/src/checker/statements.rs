@@ -805,6 +805,27 @@ impl TypeChecker {
             };
             checker.add(kind, ty, span)
         };
+        // A statement over an enum class must be exhaustive too, as in Kotlin since 1.7 (D12
+        // of `data-enum-sealed`); over any other subject it needs no coverage.
+        let over_enum_class = subject_ty.as_ref().is_some_and(|ty| {
+            let mut ty = ty;
+            while let Type::Reference { inner, .. } | Type::Nullable(inner) = ty {
+                ty = inner;
+            }
+            matches!(ty, Type::EnumClass(_))
+        });
+        if !value_position && over_enum_class && !covered && !pattern_errors {
+            if let Some(missing) = &missing {
+                self.errors.push(TypeError::NonExhaustiveWhen {
+                    message: format!(
+                        "'when' over an enum class must be exhaustive: '{}' is not covered",
+                        missing
+                    ),
+                    witness: Some(missing.clone()),
+                    span,
+                });
+            }
+        }
         if !value_position {
             for branch in &mut tree_branches {
                 branch.body = self.discard_branch(branch.body);

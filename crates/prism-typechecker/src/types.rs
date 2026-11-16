@@ -336,6 +336,7 @@ pub fn type_from_abi(ty: &AbiType, parameters: &[TypeParameter]) -> Type {
                 NominalKind::Enum => Type::Enum { id, arguments },
                 NominalKind::Class => Type::Class { id, arguments },
                 NominalKind::Interface => Type::Interface { id, arguments },
+                NominalKind::EnumClass => Type::EnumClass(id),
             }
         }
         AbiType::Range => Type::plain_struct(NominalId::builtin_range()),

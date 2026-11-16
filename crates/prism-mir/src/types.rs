@@ -126,6 +126,7 @@ impl Constant {
             Constant::String(_) => Some(Type::String),
             Constant::Unit => Some(Type::Unit),
             Constant::Null(ty) => Some(ty.clone()),
+            Constant::Entry { enum_id, .. } => Some(Type::EnumClass(enum_id.clone())),
             Constant::TopLevelValue(_) => None,
             Constant::CallerLocation => Some(Type::Long),
         }

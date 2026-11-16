@@ -1473,6 +1473,10 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                         .iconst(types::I32, i64::from(*value as u32)),
                 ),
                 Constant::Unit => Lowered::Empty,
+                // An entry of an enum class is its ordinal (D9 of `data-enum-sealed`).
+                Constant::Entry { ordinal, .. } => {
+                    Lowered::Scalar(self.builder.ins().iconst(types::I32, i64::from(*ordinal)))
+                }
                 // A literal used as an operand is its static object's reference, owned.
                 Constant::String(text) => Lowered::Scalar(self.string_literal(text)?),
                 Constant::TopLevelValue(path) => Lowered::Scalar(self.top_level_value(path, span)?),
@@ -2302,6 +2306,8 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 let address = self.address(place)?;
                 self.builder.ins().load(tag, aligned(), address, 0)
             }
+            // An enum class's value is its ordinal (D9 of `data-enum-sealed`).
+            Type::EnumClass(_) => self.read_place(place)?.scalar()?,
             other => return Err(BackendError::new(format!("discriminant of {}", other))),
         };
         // A discriminant is an `Int`; a tag has at most 32 bits.
@@ -2399,6 +2405,10 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 return self.integer_binary(operator, ty, left, right, span);
             }
             (Type::Char, comparison) => ins.icmp(signed_condition(comparison)?, left, right),
+            // Entries of an enum class compare by ordinal (D9 of `data-enum-sealed`).
+            (Type::EnumClass(_), comparison) => {
+                ins.icmp(signed_condition(comparison)?, left, right)
+            }
             (Type::Bool, comparison) => ins.icmp(unsigned_condition(comparison)?, left, right),
             (other, operator) => {
                 return Err(BackendError::new(format!(
@@ -3029,6 +3039,19 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 let receiver = self.receiver(arguments, span)?;
                 let referent = self.read_location(Location::Memory(receiver), &result_type)?;
                 self.write_place(destination, referent, true)?;
+            }
+            // The members every enum class has, from its static table (D9 of
+            // `data-enum-sealed`).
+            Callee::Builtin(
+                builtin @ (BuiltinFunction::EnumName
+                | BuiltinFunction::EnumOrdinal
+                | BuiltinFunction::EnumHash
+                | BuiltinFunction::EnumCompare
+                | BuiltinFunction::EnumValueOf),
+            ) => {
+                let value =
+                    self.enum_builtin(*builtin, arguments, parameters, &result_type, span)?;
+                self.write_place(destination, Lowered::Scalar(value), false)?;
             }
             Callee::Builtin(BuiltinFunction::StringLength) => {
                 // The UTF-16 length, a 32-bit word of the string object (D2 of
@@ -3902,6 +3925,72 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
 
     /// The address of the referent of the receiver borrow that a built-in member receives
     /// first.
+    /// A member every enum class has (D9 of `data-enum-sealed`), called with a shared borrow
+    /// of an entry, or of the name for `valueOf`: read from the unit's descriptor of the enum
+    /// class and its table, inline but for `valueOf`, a call of the runtime.
+    fn enum_builtin(
+        &mut self,
+        builtin: BuiltinFunction,
+        arguments: &[Operand],
+        parameters: &[Type],
+        result_type: &Type,
+        span: Span,
+    ) -> Result<Value, BackendError> {
+        let enum_type = match builtin {
+            BuiltinFunction::EnumValueOf => result_type,
+            _ => match parameters.first() {
+                Some(Type::Reference { inner, .. }) => inner.as_ref(),
+                other => other.unwrap_or(result_type),
+            },
+        };
+        let Type::EnumClass(id) = enum_type else {
+            return Err(BackendError::new(format!(
+                "{} of {}",
+                builtin.name(),
+                enum_type
+            )));
+        };
+        let id = id.clone();
+        let descriptor = self.context.enum_descriptor(&id)?;
+        let receiver = self.receiver(arguments, span)?;
+        if builtin == BuiltinFunction::EnumValueOf {
+            let record = self.location_record(span)?;
+            let address = self.data(descriptor);
+            let function = self.runtime_function("prism_rt_enum_value_of")?;
+            let call = self
+                .builder
+                .ins()
+                .call(function, &[address, receiver, record]);
+            return Ok(self.builder.inst_results(call)[0]);
+        }
+        let ordinal = self.builder.ins().load(types::I32, aligned(), receiver, 0);
+        Ok(match builtin {
+            BuiltinFunction::EnumOrdinal => ordinal,
+            BuiltinFunction::EnumCompare => {
+                let other = arguments
+                    .get(1)
+                    .ok_or_else(|| BackendError::new("compareTo without an argument"))?;
+                let other = self.operand(other, span)?.scalar()?;
+                self.builder.ins().isub(ordinal, other)
+            }
+            _ => {
+                let count = self.context.file.types.enum_entries(&id).len();
+                let (start, width) = match builtin {
+                    BuiltinFunction::EnumName => (prism_object::enum_table::NAMES, 8),
+                    _ => (prism_object::enum_table::hashes(count), 4),
+                };
+                let table = self.data(descriptor);
+                let index = self.builder.ins().uextend(types::I64, ordinal);
+                let offset = self.builder.ins().imul_imm_s(index, width);
+                let address = self.builder.ins().iadd(table, offset);
+                let at = (prism_object::enum_table::OFFSET + start) as i32;
+                let machine = if width == 8 { types::I64 } else { types::I32 };
+                // A name is a static string: the reference is owned without a count.
+                self.builder.ins().load(machine, aligned(), address, at)
+            }
+        })
+    }
+
     fn receiver(&mut self, arguments: &[Operand], span: Span) -> Result<Value, BackendError> {
         let receiver = arguments
             .first()

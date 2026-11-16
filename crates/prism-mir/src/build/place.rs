@@ -168,6 +168,18 @@ impl Builder<'_> {
                     }
                     _ => Vec::new(),
                 };
+                // An entry of an enum class is its ordinal (D9 of `data-enum-sealed`).
+                if let (Type::EnumClass(enum_id), ConstructKind::Variant { index, .. }) =
+                    (&ty, kind)
+                {
+                    let destination = self.destination_or_temporary(destination, &ty, span);
+                    let entry = Constant::Entry {
+                        enum_id: enum_id.clone(),
+                        ordinal: *index as u32,
+                    };
+                    self.assign(destination, Rvalue::Use(Operand::Constant(entry)), span);
+                    return;
+                }
                 let kind = match kind {
                     ConstructKind::Struct(id) => AggregateKind::Struct {
                         id: id.clone(),

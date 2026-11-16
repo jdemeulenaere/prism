@@ -1,0 +1,26 @@
+// expect: ok
+// entry: app/main.prism
+// run: 101
+// events: events.txt
+package app
+
+import /prism/compose/layout/column
+import /prism/compose/material3/button
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/compose/ui/run_app
+import /prism/core
+
+enum class Mode { On, Off }
+
+compose fun Screen() {
+    val mode = remember { mutableStateOf(Mode.Off) }
+    Column {
+        Text("Mode: ${mode.value}")
+        Button(onClick = { mode.value = Mode.valueOf("Up") }) { Text("up") }
+        Button(onClick = { mode.value = Mode.valueOf("On") }) { Text("on") }
+    }
+}
+
+fun main() { runApp(width = 400, height = 300) { Screen() } }

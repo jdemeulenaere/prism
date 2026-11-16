@@ -2304,3 +2304,21 @@ fn a_word_array_in_the_ir_dump() {
     assert!(swap.contains("load.i64"), "{}", swap);
     assert!(swap.contains("store"), "{}", swap);
 }
+
+/// code-generation: "The word of an entry" (D9 of `data-enum-sealed`): an entry of an enum
+/// class in a word is the narrow immediate of the id the registry gave the enum class's
+/// fingerprint, with the ordinal as payload.
+#[test]
+fn the_word_of_an_entry() {
+    let program = compile("enum class Mode { On, Off }\nfun word(): Any = Mode.Off\n");
+    let word = function::<extern "C" fn() -> u64>(&program, "main::word")();
+    // The registry assigned the id when the unit was linked; asking again gives it back.
+    let file = lower_source("enum class Mode { On, Off }\n");
+    let mut fingerprints = crate::contract::TypeFingerprints::new(&file.types);
+    let fingerprint = fingerprints.fingerprint(&prism_typed_tree::Type::EnumClass(
+        prism_typed_tree::NominalId::new("main", "Mode"),
+    ));
+    let id = prism_runtime::type_registry::type_id(&fingerprint.0);
+    assert!(id >= prism_object::word::FIRST_ASSIGNED_ID, "{}", id);
+    assert_eq!(word, 1 << 32 | u64::from(id) << 2 | 1);
+}

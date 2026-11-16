@@ -440,6 +440,70 @@ fn a_body_edit_rechecks_no_importer() {
     );
 }
 
+/// The files of the enum half of "Enum, Object and Sealed Entries" (`compilation-and-abi`, D9
+/// of `data-enum-sealed`): a library exporting an enum class whose entries pass arguments, and
+/// an importer reading an entry's property and matching every entry.
+const SIZE: &str = "package lib
+import /prism/core
+public enum class Size(val px: Int) {
+    Small(10),
+    Big(20);
+
+    fun twice(): Int = px * 2
+}
+";
+const SIZE_MAIN: &str = "package app
+import /lib/size
+import /prism/core
+fun main() {
+    println(Size.Big.px)
+    println(when (Size.Small) {
+        Size.Small -> \"s\"
+        Size.Big -> \"b\"
+    })
+}
+";
+
+/// compilation-and-abi: "Enum, Object and Sealed Entries", the enum half: an edit of an
+/// entry's arguments changes no importer's key, and an added entry does, so a `when` that no
+/// longer names every entry is reported.
+#[test]
+fn an_enum_class_entry() {
+    let workspace = Workspace::new(
+        "enum-entries",
+        &[("lib/size.prism", SIZE), ("app/main.prism", SIZE_MAIN)],
+    );
+    let output = workspace.run(&["abi", "lib/size.prism"]);
+    let text = String::from_utf8_lossy(&output.stdout).to_string();
+    assert!(
+        text.contains("public enum class Size { Small, Big }"),
+        "{}",
+        text
+    );
+    let (stdout, _) = workspace.run_explain("app/main.prism");
+    assert_eq!(stdout, "20\ns\n");
+    workspace.write("lib/size.prism", &SIZE.replace("Big(20)", "Big(30)"));
+    let (stdout, explained) = workspace.run_explain("app/main.prism");
+    assert_eq!(stdout, "30\ns\n");
+    assert!(
+        explained.contains(&"checked lib/size.prism".to_string())
+            && explained.contains(&"reused app/main.prism".to_string()),
+        "{:?}",
+        explained
+    );
+    workspace.write(
+        "lib/size.prism",
+        &SIZE.replace("Big(20);", "Big(20),\n    Huge(40);"),
+    );
+    let output = workspace.run(&["check", "app/main.prism"]);
+    let errors = String::from_utf8_lossy(&output.stderr).to_string();
+    assert!(
+        errors.contains("E4009") && errors.contains("Size.Huge"),
+        "{}",
+        errors
+    );
+}
+
 /// The files of "Changing a field default" and "A body edit beside a field default"
 /// (`compilation-and-abi`): a library exporting a struct whose field has a default, and an
 /// importer constructing it without that field.

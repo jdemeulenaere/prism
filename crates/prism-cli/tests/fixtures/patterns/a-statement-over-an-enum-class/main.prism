@@ -1,0 +1,21 @@
+// expect: E4009
+import /prism/core
+
+enum class Plain { A, B, C }
+
+enum Old { X, Y }
+
+fun f(p: Plain) {
+    when (p) {
+        Plain.A -> println("a")
+    }
+}
+
+fun g(o: Old, b: Boolean) {
+    when (o) {
+        Old.X -> println("x")
+    }
+    when (b) {
+        true -> println("t")
+    }
+}

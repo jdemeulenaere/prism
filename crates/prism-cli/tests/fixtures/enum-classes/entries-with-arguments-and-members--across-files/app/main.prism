@@ -1,0 +1,32 @@
+// expect: ok
+// entry: app/main.prism
+// run: 0
+package app
+
+import /model/color
+import /prism/core
+
+fun main() {
+    val green = Color.Green
+    println(green.name)
+    println(green.ordinal)
+    println(green.label())
+    println(green.next())
+    println(green.rgb)
+    for (color in Color.entries) {
+        println(color.label())
+    }
+    println(Color.valueOf("Blue").rgb)
+    val word = boxed()
+    println(word is Color)
+    println(word == Color.Blue)
+    println((word as Color).next())
+    println(Color.Red.hashCode() == "model.Color.Red".hashCode())
+    println(word.hashCode() == Color.Blue.hashCode())
+    val label = when (green) {
+        Color.Red -> "r"
+        Color.Green -> "g"
+        Color.Blue -> "b"
+    }
+    println(label)
+}

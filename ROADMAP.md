@@ -668,6 +668,8 @@ Follow-ups of `numeric-tower`:
 - [ ] `hashCode()` of a data class through its table costs about 7 ns for ten `Int`s, against D20's 2.5: hash runs of `Int`s in an inner loop, or compile `hashCode` as glue (about 0.03 ms per class) (`data-enum-sealed`, What the apply changed 21).
 - [x] `DefaultInputs` is a 64-bit set: a function of 64 parameters or more gives every default every input, which makes `copy` of a data class of many properties quadratic to compile (`compile_timing`'s `data-class-properties`). Bit 63 now stands for every later position (`data-enum-sealed`, What the apply changed 19).
 - [ ] Composables keep an interface value (a word) as they keep a class's share (`data-enum-sealed` D8).
+- [ ] Enum classes: a body property's initializer reading `name`, `ordinal` or a member, a body property without a written type, and enum classes nested in a class (all `E2001` today); a data class holding an entry hashes and prints it through glue where a table kind could serve it (`data-enum-sealed`, What the apply changed 25 and 29).
+- [ ] Enum classes' costs (`data-enum-sealed`, What the apply changed 32): a property read is a getter call and a table accessor call (3.6 ns against D20's 1.5): read the table's storage in place at the use, which needs the reading unit to name it; and `entries` is a hidden value compiled with every enum class (1.7 million instructions of its 2.05): compile it only when a file reads it.
 - [ ] A `Byte` or `Short` crossing an `external` is extended as the C convention of the host requires (`i8 uext` today, as a `Boolean`): no runtime entry takes one yet; interop's binding generator (`#[prism::export]`) must sign-extend them.
 
 Follow-ups of `strings-as-objects`:

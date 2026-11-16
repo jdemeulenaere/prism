@@ -79,6 +79,8 @@ pub fn machine_type(ty: &Type, pointer: MachineType) -> Option<MachineType> {
         Type::Double => Some(types::F64),
         Type::Bool => Some(types::I8),
         Type::Char => Some(types::I32),
+        // An enum class's value is its ordinal (D9 of `data-enum-sealed`).
+        Type::EnumClass(_) => Some(types::I32),
         Type::Reference { .. }
         | Type::Heap(_)
         | Type::Rc(_)

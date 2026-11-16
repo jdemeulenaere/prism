@@ -69,6 +69,14 @@ fn is_inheritance_modifier(word: &str) -> bool {
 }
 
 impl Parser {
+    /// Whether an enum class starts at the cursor: `enum class Name` (D9 of
+    /// `data-enum-sealed`). `enum Name` alone is a Prism enum.
+    pub(super) fn at_enum_class(&self) -> bool {
+        self.peek_kind() == &TokenKind::Enum
+            && matches!(self.peek_ahead(1), TokenKind::Ident(word) if word == CLASS)
+            && matches!(self.peek_ahead(2), TokenKind::Ident(_))
+    }
+
     /// Whether the word `class` stands at the cursor.
     pub(super) fn at_class_word(&self) -> bool {
         matches!(self.peek_kind(), TokenKind::Ident(word) if word == CLASS)
@@ -278,6 +286,128 @@ impl Parser {
         Ok((members, end))
     }
 
+    /// The body of an enum class from its `{` (D9 of `data-enum-sealed`): the entries,
+    /// separated by commas with an optional trailing one, then, after a `;`, the members.
+    fn parse_enum_body(
+        &mut self,
+        outer: &str,
+    ) -> Result<(Vec<EnumEntry>, Vec<ClassMember>, Span), ParseError> {
+        self.bump(); // `{`
+        let mut entries = Vec::new();
+        let mut members = Vec::new();
+        self.class_body_depth += 1;
+        let parsed = self.with_newlines(true, |parser| {
+            let mut members_follow = false;
+            while matches!(parser.peek_kind(), TokenKind::Ident(_)) {
+                entries.push(parser.parse_enum_entry(outer)?);
+                match parser.peek_kind() {
+                    TokenKind::Comma => {
+                        parser.bump();
+                    }
+                    TokenKind::Semicolon => {
+                        parser.bump();
+                        members_follow = true;
+                        break;
+                    }
+                    TokenKind::RBrace => break,
+                    _ => {
+                        return Err(ParseError::new(
+                            "Expected ',' between the entries of an enum class, or ';' to end them before its members",
+                            parser.peek().span,
+                        ))
+                    }
+                }
+            }
+            if !members_follow && parser.peek_kind() == &TokenKind::Semicolon {
+                parser.bump();
+                members_follow = true;
+            }
+            if !members_follow && parser.peek_kind() != &TokenKind::RBrace {
+                return Err(ParseError::new(
+                    "The entries of an enum class come first, and a ';' ends them before its members, as in 'enum class E { A, B; fun f(): Int = 1 }'",
+                    parser.peek().span,
+                ));
+            }
+            while parser.peek_kind() != &TokenKind::RBrace && !parser.is_eof() {
+                let member = parser.parse_class_member(outer, MemberPlace::Class)?;
+                // What group 5 of `data-enum-sealed` adds: members that entries override, and
+                // interfaces; and what a later packet adds.
+                match &member {
+                    ClassMember::Class(nested) => {
+                        return Err(not_supported_yet(
+                            "Classes declared in an enum class",
+                            nested.name_span,
+                        ));
+                    }
+                    ClassMember::Function(function)
+                        if function.modifiers.is_open
+                            || function.modifiers.is_abstract
+                            || function.modifiers.is_override =>
+                    {
+                        return Err(not_supported_yet(
+                            "Open, abstract and overriding members of an enum class",
+                            function.function.span,
+                        ));
+                    }
+                    ClassMember::Property(property)
+                        if property.modifiers.is_open
+                            || property.modifiers.is_abstract
+                            || property.modifiers.is_override =>
+                    {
+                        return Err(not_supported_yet(
+                            "Open, abstract and overriding members of an enum class",
+                            property.span,
+                        ));
+                    }
+                    ClassMember::Property(property) if property.ty.is_none() => {
+                        return Err(not_supported_yet(
+                            "A property of an enum class without a written type",
+                            property.name_span,
+                        ));
+                    }
+                    _ => {}
+                }
+                members.push(member);
+                if parser.peek_kind() == &TokenKind::Semicolon {
+                    parser.bump();
+                } else {
+                    parser.expect_separated("members", "a newline or ';'")?;
+                }
+            }
+            Ok(())
+        });
+        self.class_body_depth -= 1;
+        parsed?;
+        let end = self.expect(TokenKind::RBrace)?.span;
+        Ok((entries, members, end))
+    }
+
+    /// An entry of an enum class: its name, its arguments and its body, each when written.
+    fn parse_enum_entry(&mut self, _outer: &str) -> Result<EnumEntry, ParseError> {
+        let (name, name_span) = self.expect_ident()?;
+        let mut end = name_span;
+        let arguments = if self.peek_kind() == &TokenKind::LParen {
+            self.bump();
+            let arguments = self.with_newlines(false, Self::parse_call_args)?;
+            end = self.expect(TokenKind::RParen)?.span;
+            Some(arguments)
+        } else {
+            None
+        };
+        // Entries with bodies come with group 5 of `data-enum-sealed`.
+        if self.peek_kind() == &TokenKind::LBrace {
+            return Err(not_supported_yet("Entries with bodies", self.peek().span));
+        }
+        let body: Option<Vec<ClassMember>> = None;
+        Ok(EnumEntry {
+            name,
+            name_span,
+            arguments,
+            body,
+            span: name_span.merge(end),
+        })
+    }
+
     /// An interface declaration from `fun` or the word `interface` on (D1 of
     /// `interfaces-and-inheritance`).
     /// An interface declaration from the word `interface` (or `fun interface`) on. `outer` is
@@ -343,6 +473,7 @@ impl Parser {
             supertypes,
             has_body,
             members,
+            entries: None,
             span: start_span.merge(end_span),
         })
     }
@@ -410,6 +541,7 @@ impl Parser {
         visibility_written: bool,
         modifiers: Modifiers,
         outer: Option<&str>,
+        is_enum: bool,
         start_span: Span,
     ) -> Result<ClassDecl, ParseError> {
         let class_span = self.bump().span; // `class`
@@ -478,9 +610,22 @@ impl Parser {
             Vec::new()
         };
 
+        // Enum classes implementing interfaces come with group 5 of `data-enum-sealed`.
+        if let (true, Some(supertype)) = (is_enum, supertypes.first()) {
+            return Err(not_supported_yet(
+                "Enum classes implementing interfaces",
+                supertype.span,
+            ));
+        }
         let mut members = Vec::new();
+        let mut entries = is_enum.then(Vec::new);
         let has_body = self.peek_kind() == &TokenKind::LBrace;
-        if has_body {
+        if has_body && is_enum {
+            let (parsed_entries, parsed, end) = self.parse_enum_body(&qualified_name)?;
+            entries = Some(parsed_entries);
+            members = parsed;
+            end_span = end;
+        } else if has_body {
             let (parsed, end) = self.parse_member_block(&qualified_name, MemberPlace::Class)?;
             members = parsed;
             end_span = end;
@@ -499,6 +644,7 @@ impl Parser {
             supertypes,
             has_body,
             members,
+            entries,
             span: start_span.merge(end_span),
         };
         // A data class's generated members, derived from its header (D6 of
@@ -736,7 +882,10 @@ impl Parser {
             ));
         }
         if self.peek_kind() == &TokenKind::Enum {
-            return Err(not_supported_yet("'enum' classes", self.peek().span));
+            return Err(not_supported_yet(
+                "Enum classes declared in a body",
+                self.peek().span,
+            ));
         }
         let no_modifiers = |what: &str, parser: &Self| -> Result<(), ParseError> {
             if let Some(span) = composable {
@@ -807,6 +956,7 @@ impl Parser {
                     visibility.is_some(),
                     modifiers,
                     Some(class),
+                    false,
                     start_span,
                 )?;
                 nested.annotations = annotations;

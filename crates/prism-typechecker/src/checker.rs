@@ -59,6 +59,7 @@ mod declarations;
 mod destructuring;
 mod diagnostics;
 mod embedded;
+mod enum_classes;
 mod expressions;
 mod extensions;
 mod generated_calls;

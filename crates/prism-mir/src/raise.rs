@@ -132,6 +132,7 @@ pub fn builtin_raises(builtin: BuiltinFunction) -> bool {
             | BuiltinFunction::ArrayCopyOf
             | BuiltinFunction::ArrayCopyInto
             | BuiltinFunction::ArrayFill
+            | BuiltinFunction::EnumValueOf
             | BuiltinFunction::ListInsert
             | BuiltinFunction::ListRemoveAt
             | BuiltinFunction::ListRemoveLast

@@ -8,8 +8,8 @@ Kotlin's enum classes in Prism: how entries are declared and constructed, their 
 `enum class Name [(constructor)] [: Interfaces] { entries [; members] }` MUST declare a type whose only values are its entries, in order, each written as a name with optional constructor arguments and an optional body, separated by commas, with `;` before members. Its constructor MUST be private: constructing an enum class elsewhere MUST be `E4047`. Two entries of one name MUST be `E4010`.
 
 #### Scenario: Entries with arguments and members
-- **WHEN** `enum class Color(val rgb: Int) { Red(0xFF0000), Green(0x00FF00), Blue(0x0000FF); fun hex(): String = rgb.toString(16) }` is declared and a `main` prints `Color.Green.name`, `Color.Green.ordinal`, `Color.Green.hex()` and `Color.Red`, with `--check-allocations`
-- **THEN** stdout is `Green`, `1`, `ff00` and `Red`, as Kotlin 2.1 prints them, and the exit status is 0
+- **WHEN** `enum class Color(val rgb: Int) { Red(0xFF0000), Green(0x00FF00), Blue(0x0000FF); fun label(): String = "$name=$rgb" }` is declared and a `main` prints `Color.Green.name`, `Color.Green.ordinal`, `Color.Green.label()`, `Color.Red` and `Color.Blue.rgb`, with `--check-allocations`
+- **THEN** stdout is `Green`, `1`, `Green=65280`, `Red` and `255`, as Kotlin 2.1 prints them, and the exit status is 0
 
 #### Scenario: An enum class is not constructed
 - **WHEN** with that `Color`, `fun f(): Color = Color(1)` is checked
@@ -19,8 +19,8 @@ Kotlin's enum classes in Prism: how entries are declared and constructed, their 
 An enum class MUST have `entries`, a `List` of its entries in order, and `valueOf(name: String)`, which MUST raise the run-time error `IllegalArgumentException` with Kotlin's message `No enum constant <package>.<Enum>.<name>` for an unknown name. `compareTo` and `<` MUST order entries by ordinal, `compareTo` giving the difference of ordinals. `toString()` MUST give `name` unless overridden.
 
 #### Scenario: Kotlin's members of an enum
-- **WHEN** a file of `package probe` declares `enum class Plain { A, B, C }` and a `main` prints `Plain.entries`, `Plain.valueOf("B")`, `Plain.A < Plain.C`, `Plain.A.compareTo(Plain.C)` and `Plain.valueOf("A") === Plain.A`, then calls `Plain.valueOf("D")`
-- **THEN** stdout is `[A, B, C]`, `B`, `true`, `-2` and `true`, and the program then reports `No enum constant probe.Plain.D` as an uncaught `IllegalArgumentException`
+- **WHEN** a file of `package probe` declares `enum class Plain { A, B, C }` and a `main` prints each of `Plain.entries` with `print`, `Plain.entries.size`, `Plain.valueOf("B")`, `Plain.A < Plain.C`, `Plain.A.compareTo(Plain.C)` and `Plain.valueOf("A") == Plain.A`, then calls `Plain.valueOf("D")`
+- **THEN** stdout is `ABC3`, `B`, `true`, `-2` and `true`, and the program then reports `No enum constant probe.Plain.D` as an uncaught `IllegalArgumentException` (a list prints `[A, B, C]` from the collections' flag day, when `entries` becomes Kotlin's `List`)
 
 ### Requirement: Equality and Hash of Entries
 Two enum values MUST be equal, by `==` and by `===`, exactly when they are the same entry; `equals` and `hashCode` MUST NOT be overridden (`E4046`). An entry's hash MUST be the hash of the text of its package, its enum class's qualified name and its own name, joined by dots, the same in every run.
@@ -33,8 +33,12 @@ Two enum values MUST be equal, by `==` and by `===`, exactly when they are the s
 An enum value MUST be its ordinal in typed code and, in a word (`Any`, a type parameter, a nullable `E?`, a list, a state), a narrow immediate carrying the enum class's registered type id and the ordinal, so that no enum value is ever allocated or counted. An enum class MUST be a valid type argument, convert to `Any`, and be tested and cast with `is` and `as`.
 
 #### Scenario: Enum values through words
-- **WHEN** `enum class Plain { A, B, C }` and `class Box<T>(val value: T)` are declared and a `main` stores `Plain.C` in an `Any`, prints `x is Plain`, `x as Plain`, `Box(Plain.B).value`, `(x as? Plain)?.ordinal` and `listOf<Any>(Plain.A, 1)`, with `--check-allocations`
-- **THEN** stdout is `true`, `C`, `B`, `2` and `[A, 1]`, and the exit status is 0, and no allocation was made for an enum value
+- **WHEN** `enum class Plain { A, B, C }` and `class Box<T>(val value: T)` are declared and a `main` stores `Plain.C` in an `Any`, prints `x is Plain`, `x as Plain`, `Box(Plain.B).value`, `(x as? Plain)?.ordinal ?: -1` and the elements of `listOf<Any>(Plain.A, 1)`, with `--check-allocations`
+- **THEN** stdout is `true`, `C`, `B`, `2`, `A` and `1`, and the exit status is 0, and no allocation was made for an enum value
+
+#### Scenario: Two enum classes' entries of one ordinal
+- **WHEN** `enum class Color { Red, Green }` and `enum class Size { Small, Large }` are declared and a `main` stores `Color.Red` and `Size.Small`, both of ordinal 0, in `Any`s and compares and tests them, then casts the second to `Color`
+- **THEN** the words are not equal, `Color.Red is Size` and `Size.Small is Color` are `false`, their hashes and texts differ, and the cast reports a class-cast error naming both types
 
 ### Requirement: Properties of Entries Are Initialized on First Access
 An enum class whose entries pass constructor arguments or whose body declares stored properties MUST construct all its entries' properties together on the first access to one of them, in entry order, as a top-level value is initialized on its first read: a read during that initialization MUST raise the top-level value's error, and an initializer that raises MUST leave them uninitialized. `name`, `ordinal`, `toString()` and `hashCode()` MUST need no initialization.

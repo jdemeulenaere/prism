@@ -1,2 +1,0 @@
-// expect: E2001
-enum class Color { Red }

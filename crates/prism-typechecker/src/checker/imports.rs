@@ -90,6 +90,15 @@ impl TypeChecker {
             if let Some(index) = definition.embedded {
                 self.types.insert_embedded(id.clone(), index);
             }
+            // And whether it is an enum class (D9 of `data-enum-sealed`).
+            if let Some(qualified_name) = &definition.enum_class {
+                self.types.insert_enum_class(
+                    id.clone(),
+                    prism_typed_tree::EnumClassDef {
+                        qualified_name: qualified_name.clone(),
+                    },
+                );
+            }
             self.types
                 .insert_marker(id.clone(), marker.marker, marker.parameters);
             // A class's contents as this file sees them (D18 of `classes`). A class reached
@@ -182,13 +191,17 @@ impl TypeChecker {
                     Span::dummy(),
                 ),
                 ExportedSymbol::Enum {
-                    visibility, name, ..
+                    visibility,
+                    name,
+                    enum_class,
+                    ..
                 } => Symbol::enum_decl(
                     NominalId::new(abi.module.clone(), name.clone()),
                     *visibility,
                     abi.package.clone(),
                     Span::dummy(),
-                ),
+                )
+                .with_enum_class(enum_class.is_some()),
                 // A class is named as a type, and as its constructor where it is called; its
                 // members come with its entry ([`Self::ingest_class`]). A nested class is named
                 // through the class around it.
@@ -517,6 +530,7 @@ impl TypeChecker {
                     name,
                     type_parameters,
                     variants,
+                    enum_class,
                     ..
                 } => {
                     let parameters = type_parameters_from_abi(type_parameters);
@@ -528,9 +542,20 @@ impl TypeChecker {
                         })
                         .collect();
                     let id = NominalId::new(abi.module.clone(), name.clone());
-                    let enum_ty = Type::Enum {
-                        id: id.clone(),
-                        arguments: parameter_types(&parameters),
+                    let enum_ty = match enum_class {
+                        Some(qualified_name) => {
+                            self.types.insert_enum_class(
+                                id.clone(),
+                                prism_typed_tree::EnumClassDef {
+                                    qualified_name: qualified_name.clone(),
+                                },
+                            );
+                            Type::EnumClass(id.clone())
+                        }
+                        None => Type::Enum {
+                            id: id.clone(),
+                            arguments: parameter_types(&parameters),
+                        },
                     };
                     self.types.insert_definition(
                         id,

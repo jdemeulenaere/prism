@@ -229,6 +229,27 @@ pub unsafe extern "C" fn prism_rt_raise_index_out_of_bounds(
     crate::unwind::raise(word)
 }
 
+/// Raises `IllegalArgumentException: <message>` at `location`, the error holding a new string
+/// of `message`: `valueOf` of an enum class given an unknown name (D9 of `data-enum-sealed`).
+/// The kind's other errors (a negative count) print their text alone, as before Kotlin's
+/// exception names were printed.
+///
+/// # Safety
+///
+/// `location` as for [`prism_rt_raise_index_out_of_bounds`].
+pub(crate) unsafe fn raise_illegal_argument(message: &str, location: *const Location) -> ! {
+    let text = crate::string::create::from_utf8(message.as_bytes());
+    let word = make(
+        PanicKind::IllegalArgument,
+        HOLDS_STRING,
+        std::ptr::null(),
+        0,
+        [text as u64, 0],
+        location,
+    );
+    crate::unwind::raise(word)
+}
+
 /// Raises `NoSuchElementException: <message>` at `location`, the error holding another
 /// reference to the string `message` refers to (D10 of `kotlin-collections`): `List is
 /// empty.`, `Key b is missing in the map.`; an empty message is reported as the kind alone, as
@@ -535,6 +556,10 @@ pub unsafe fn report_text(word: ErrorWord) -> String {
         PanicKind::IndexOutOfBounds => format!(
             "Index {} out of bounds for length {}",
             error.words[0] as i64, error.words[1] as i64
+        ),
+        PanicKind::IllegalArgument if error.flags & HOLDS_STRING != 0 => format!(
+            "IllegalArgumentException: {}",
+            crate::string::StringView::of(error.words[0] as *const u8).to_text()
         ),
         PanicKind::NumberFormat
         | PanicKind::NoSuchElement

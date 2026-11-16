@@ -162,6 +162,9 @@ pub struct ClassDecl {
     /// Whether a body in braces is written, empty or not.
     pub has_body: bool,
     pub members: Vec<ClassMember>,
+    /// The entries of an enum class, before its members (D9 of `data-enum-sealed`); `None` for
+    /// any other class.
+    pub entries: Option<Vec<crate::enum_class::EnumEntry>>,
     pub span: Span,
 }
 

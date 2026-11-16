@@ -169,6 +169,20 @@ impl<'t> TypeFingerprints<'t> {
                 usize::MAX
             }
             Type::Error => tag(hasher, 16),
+            // An enum class is its ordinal, named by its identity (D9 of `data-enum-sealed`).
+            // Its fingerprint covers its entries in order, so an edit of them gives another
+            // type id (D16 of `data-enum-sealed`).
+            Type::EnumClass(id) => {
+                hasher.write_u8(30);
+                hasher.write_str(&id.module);
+                hasher.write_str(&id.name);
+                let entries = self.types.enum_entries(id);
+                hasher.write_u64(entries.len() as u64);
+                for entry in entries {
+                    hasher.write_str(entry);
+                }
+                usize::MAX
+            }
             // A word: the fingerprint says nothing of how one is encoded (D17 of
             // `uniform-words`).
             Type::Any => tag(hasher, 19),

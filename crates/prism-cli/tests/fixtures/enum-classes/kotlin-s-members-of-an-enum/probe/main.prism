@@ -1,0 +1,22 @@
+// expect: ok
+// entry: probe/main.prism
+// run: 101
+package probe
+
+import /prism/core
+
+enum class Plain { A, B, C }
+
+fun main() {
+    for (entry in Plain.entries) {
+        print(entry)
+    }
+    println(Plain.entries.size)
+    println(Plain.valueOf("B"))
+    println(Plain.A < Plain.C)
+    println(Plain.A.compareTo(Plain.C))
+    println(Plain.valueOf("A") == Plain.A)
+    println(Plain.C > Plain.B)
+    println(Plain.valueOf("C") === Plain.C)
+    println(Plain.valueOf("D"))
+}

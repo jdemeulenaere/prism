@@ -46,6 +46,130 @@ impl<'a> Printer<'a> {
             ClassKind::Interface => "interface",
             ClassKind::FunInterface => "fun interface",
         };
+        let mut parts = self.class_header(class, word);
+        if class.has_body {
+            parts.push(text(" "));
+            // A data class's generated members are no source (D6 of `data-enum-sealed`).
+            let written: Vec<ClassMember> = class
+                .members
+                .iter()
+                .filter(|member| {
+                    !matches!(member, ClassMember::Function(function) if function.generated.is_some())
+                })
+                .cloned()
+                .collect();
+            parts.push(self.class_member_body(&written, class.span.end - 1));
+        }
+        concat(parts)
+    }
+
+    /// An enum class (D9 of `data-enum-sealed`): the header of a class, then its entries, on
+    /// one line when the author wrote them so and no member follows, else one per line, the
+    /// last followed by `;` when members follow, then the members.
+    pub(crate) fn enum_class(&mut self, class: &ClassDecl) -> Document {
+        let mut parts = self.class_header(class, "enum class");
+        if !class.has_body {
+            return concat(parts);
+        }
+        parts.push(text(" "));
+        let entries = class.entries.as_deref().unwrap_or_default();
+        let close = class.span.end - 1;
+        let body_start = entries.first().map_or(close, |entry| entry.span.start).min(
+            class
+                .members
+                .first()
+                .map_or(close, |member| member.span().start),
+        );
+        let commented = self
+            .comments
+            .iter()
+            .any(|comment| comment.span.start >= body_start && comment.span.start < close);
+        let broken = entries
+            .iter()
+            .any(|entry| self.breaks_before(entry.span.start));
+        if class.members.is_empty() && !broken && !commented {
+            if entries.is_empty() {
+                parts.push(text("{}"));
+                return concat(parts);
+            }
+            let mut line = vec![text("{ ")];
+            for (index, entry) in entries.iter().enumerate() {
+                if index > 0 {
+                    line.push(text(", "));
+                }
+                line.push(self.enum_entry(entry));
+            }
+            line.push(text(" }"));
+            parts.push(concat(line));
+            return concat(parts);
+        }
+        enum Item<'a> {
+            Entry(&'a prism_ast::EnumEntry),
+            Member(&'a ClassMember),
+        }
+        let mut items: Vec<Item> = entries.iter().map(Item::Entry).collect();
+        items.extend(class.members.iter().map(Item::Member));
+        let last_entry = entries.len().checked_sub(1);
+        let members_follow = !class.members.is_empty();
+        let body = self.vertical_list(
+            &items,
+            |item| match item {
+                Item::Entry(entry) => entry.span,
+                Item::Member(member) => member.span(),
+            },
+            |printer, item| match item {
+                Item::Entry(entry) => {
+                    let index = entries
+                        .iter()
+                        .position(|other| std::ptr::eq(other, *entry))
+                        .unwrap_or(0);
+                    let separator = if Some(index) != last_entry {
+                        ","
+                    } else if members_follow {
+                        ";"
+                    } else {
+                        ""
+                    };
+                    concat(vec![printer.enum_entry(entry), text(separator)])
+                }
+                Item::Member(member) => printer.class_member(member),
+            },
+            close,
+            |_| BlankLine::AsWritten,
+        );
+        // Members without entries follow a lone `;`.
+        let body = match (body, entries.is_empty() && members_follow) {
+            (Some(body), true) => Some(concat(vec![text(";"), hard_line(), body])),
+            (body, _) => body,
+        };
+        parts.push(self.braced(body));
+        concat(parts)
+    }
+
+    /// An entry of an enum class: its name, its arguments and its body, as written.
+    fn enum_entry(&mut self, entry: &prism_ast::EnumEntry) -> Document {
+        let mut parts = vec![text(entry.name.clone())];
+        if let Some(arguments) = &entry.arguments {
+            let call = Expr::new(
+                ExprKind::Call {
+                    callee: Box::new(Expr::new(ExprKind::Ident(String::new()), entry.name_span)),
+                    type_arguments: Vec::new(),
+                    args: arguments.clone(),
+                },
+                entry.span,
+            );
+            parts.push(self.call_suffix(&call));
+        }
+        if let Some(members) = &entry.body {
+            parts.push(text(" "));
+            parts.push(self.class_member_body(members, entry.span.end - 1));
+        }
+        concat(parts)
+    }
+
+    /// The header of a class declared with `word`: its modifiers, name, type parameters,
+    /// primary constructor and supertypes.
+    fn class_header(&mut self, class: &ClassDecl, word: &str) -> Vec<Document> {
         let mut parts = vec![
             written_modifiers(
                 class.visibility_written.then_some(class.visibility),
@@ -73,20 +197,7 @@ impl<'a> Printer<'a> {
             ));
         }
         parts.push(self.supertype_list(&class.supertypes));
-        if class.has_body {
-            parts.push(text(" "));
-            // A data class's generated members are no source (D6 of `data-enum-sealed`).
-            let written: Vec<ClassMember> = class
-                .members
-                .iter()
-                .filter(|member| {
-                    !matches!(member, ClassMember::Function(function) if function.generated.is_some())
-                })
-                .cloned()
-                .collect();
-            parts.push(self.class_member_body(&written, class.span.end - 1));
-        }
-        concat(parts)
+        parts
     }
 
     /// The braced members of a class, an interface or an object expression body, whose

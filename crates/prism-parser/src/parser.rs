@@ -398,7 +398,18 @@ impl Parser {
 
         // 3. Parse declarations until EOF
         while !self.is_eof() {
-            declarations.push(self.parse_declaration()?);
+            let declaration = self.parse_declaration()?;
+            // An enum class stands for its type and the declarations it generates (D9 of
+            // `data-enum-sealed`), which follow it.
+            let generated = match &declaration {
+                Declaration::Enum(enumeration) => enumeration
+                    .class_form
+                    .as_ref()
+                    .map(|class| class.enum_class_declarations()),
+                _ => None,
+            };
+            declarations.push(declaration);
+            declarations.extend(generated.into_iter().flatten());
         }
 
         let end_span = self.peek().span;
@@ -767,14 +778,25 @@ impl Parser {
                 .unsupported_class_modifier()
                 .expect("an unsupported modifier is at the cursor"));
         }
-        if self.peek_kind() == &TokenKind::Enum
-            && matches!(self.peek_ahead(1), TokenKind::Ident(word) if word == classes::CLASS)
-            && matches!(self.peek_ahead(2), TokenKind::Ident(_))
-        {
-            return Err(ParseError::new(
-                "'enum' classes are not supported yet; an enum is declared 'enum Name { ... }'",
-                self.peek().span,
-            ));
+        // An enum class (D9 of `data-enum-sealed`): `enum` before `class` and a name.
+        if self.at_enum_class() {
+            if let Some(context) = &context {
+                return Err(ParseError::new(
+                    "A context parameter applies to a function declaration, as in 'context(scope: RowScope) fun Modifier.weight()'",
+                    context.span,
+                ));
+            }
+            let visibility_written = self.cursor != unmarked;
+            self.bump(); // `enum`
+            let class = self.parse_class(
+                visibility,
+                visibility_written,
+                Default::default(),
+                None,
+                true,
+                start_span,
+            )?;
+            return Ok(Declaration::Enum(class.enum_type_declaration()));
         }
         let visibility_written = self.cursor != unmarked;
         let modifiers_start = self.peek().span;
@@ -804,8 +826,14 @@ impl Parser {
             return Ok(Declaration::Class(interface));
         }
         if self.at_class_word() {
-            let class =
-                self.parse_class(visibility, visibility_written, modifiers, None, start_span)?;
+            let class = self.parse_class(
+                visibility,
+                visibility_written,
+                modifiers,
+                None,
+                false,
+                start_span,
+            )?;
             return Ok(Declaration::Class(class));
         }
         if modifiers.is_data {
@@ -2111,6 +2139,7 @@ impl Parser {
             marker,
             variants,
             span: start_span.merge(end_span),
+            class_form: None,
         })
     }
 

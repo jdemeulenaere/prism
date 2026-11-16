@@ -564,6 +564,10 @@ impl Codec for Type {
                 id.encode(encoder);
                 arguments.encode(encoder);
             }
+            Type::EnumClass(id) => {
+                encoder.u8(30);
+                id.encode(encoder);
+            }
         }
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -625,6 +629,7 @@ impl Codec for Type {
                 id: decoder.decode()?,
                 arguments: decoder.decode()?,
             },
+            30 => Type::EnumClass(decoder.decode()?),
             _ => return None,
         })
     }
@@ -772,6 +777,14 @@ impl Codec for TypeTable {
                 .expect("a recorded interface")
                 .encode(encoder);
         }
+        // The enum classes (D9 of `data-enum-sealed`), each with its record.
+        let enum_classes: Vec<&NominalId> = self.enum_class_ids().collect();
+        encoder.length(enum_classes.len());
+        for id in enum_classes {
+            id.encode(encoder);
+            let record = self.enum_class(id).expect("a recorded enum class");
+            record.qualified_name.encode(encoder);
+        }
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
         let length = decoder.sequence_length()?;
@@ -832,6 +845,12 @@ impl Codec for TypeTable {
             let id: NominalId = decoder.decode()?;
             let interface: prism_typed_tree::InterfaceDef = decoder.decode()?;
             table.replace_interface(id, interface);
+        }
+        let enum_classes = decoder.sequence_length()?;
+        for _ in 0..enum_classes {
+            let id: NominalId = decoder.decode()?;
+            let qualified_name: String = decoder.decode()?;
+            table.insert_enum_class(id, prism_typed_tree::EnumClassDef { qualified_name });
         }
         Some(table)
     }
@@ -1034,6 +1053,11 @@ impl Codec for BuiltinFunction {
             BuiltinFunction::ArrayCopyOf => 74,
             BuiltinFunction::ArrayCopyInto => 75,
             BuiltinFunction::ArrayFill => 76,
+            BuiltinFunction::EnumName => 80,
+            BuiltinFunction::EnumOrdinal => 81,
+            BuiltinFunction::EnumHash => 82,
+            BuiltinFunction::EnumCompare => 83,
+            BuiltinFunction::EnumValueOf => 84,
         });
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -1079,6 +1103,11 @@ impl Codec for BuiltinFunction {
             74 => BuiltinFunction::ArrayCopyOf,
             75 => BuiltinFunction::ArrayCopyInto,
             76 => BuiltinFunction::ArrayFill,
+            80 => BuiltinFunction::EnumName,
+            81 => BuiltinFunction::EnumOrdinal,
+            82 => BuiltinFunction::EnumHash,
+            83 => BuiltinFunction::EnumCompare,
+            84 => BuiltinFunction::EnumValueOf,
             _ => return None,
         })
     }
@@ -1422,6 +1451,11 @@ impl Codec for Constant {
                 encoder.u8(12);
                 encoder.u32(value.to_bits());
             }
+            Constant::Entry { enum_id, ordinal } => {
+                encoder.u8(13);
+                enum_id.encode(encoder);
+                encoder.u32(*ordinal);
+            }
         }
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -1439,6 +1473,10 @@ impl Codec for Constant {
             10 => Constant::Short(i16::try_from(decoder.i64()?).ok()?),
             11 => Constant::Long(decoder.i64()?),
             12 => Constant::Float(f32::from_bits(decoder.u32()?)),
+            13 => Constant::Entry {
+                enum_id: decoder.decode()?,
+                ordinal: decoder.u32()?,
+            },
             _ => return None,
         })
     }

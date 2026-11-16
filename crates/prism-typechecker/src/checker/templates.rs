@@ -93,6 +93,9 @@ impl TypeChecker {
             // A class value has the `toString()` of `Any` (D16 of `classes`), and so has an
             // interface value (D15 of `interfaces-and-inheritance`).
             Type::Class { .. } | Type::Interface { .. } => None,
+            // An enum class's value has the `toString()` of its entries (D9 of
+            // `data-enum-sealed`).
+            Type::EnumClass(_) => None,
             _ => self.template_to_string_problem(&ty, part.span),
         };
         if let Some(reason) = reason {

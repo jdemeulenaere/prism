@@ -1,0 +1,7 @@
+// expect: E4047
+enum class Color(val rgb: Int) {
+    Red(0xFF0000),
+    Green(0x00FF00),
+}
+
+fun f(): Color = Color(1)

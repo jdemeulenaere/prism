@@ -70,6 +70,10 @@ impl TypeChecker {
                 span,
             );
         }
+        // The list an enum class's hidden values are built with (D9 of `data-enum-sealed`).
+        if matches!(&callee.kind, ExprKind::Ident(name) if name == prism_ast::LIST_BUILDER) {
+            return self.infer_list_builder(args, expected.as_ref(), span);
+        }
         // So does `Rc(...)` a share (D1 of `shared-references`).
         if matches!(&callee.kind, ExprKind::Ident(name) if name == RC) {
             return self.infer_heap_construction(
@@ -143,6 +147,12 @@ impl TypeChecker {
                 );
                 return self.infer_call_expr(&callee, type_arguments, args, span, expected);
             }
+            // `E.valueOf(name)` of an enum class (D9 of `data-enum-sealed`).
+            if let Some(Type::EnumClass(id)) = self.type_name_symbol(target).map(|sym| sym.ty()) {
+                if let Some(call) = self.enum_class_static_call(&id, member, args, span) {
+                    return call;
+                }
+            }
             if self.type_name_symbol(target).is_none() {
                 let call = MethodCall {
                     callee,
@@ -162,6 +172,18 @@ impl TypeChecker {
             Some(sym) if !self.check_visibility(sym, callee.span) => (None, Type::Error),
             Some(sym) => match sym.kind {
                 SymbolKind::Struct { .. } => (None, sym.ty()),
+                // Kotlin: "enum types cannot be instantiated" (D9 of `data-enum-sealed`).
+                SymbolKind::Enum { is_class: true, .. } => {
+                    self.errors.push(TypeError::AbstractMemberNotImplemented {
+                        message: format!("enum class '{}' cannot be instantiated", sym.name),
+                        help: Some(format!(
+                            "name one of its entries, as in '{}.<entry>'",
+                            sym.name
+                        )),
+                        span,
+                    });
+                    (None, Type::Error)
+                }
                 _ => {
                     self.errors.push(TypeError::CallSignatureMismatch {
                         message: format!(

@@ -1,0 +1,16 @@
+// expect: ok
+// entry: probe/main.prism
+// run: 0
+package probe
+
+import /prism/core
+
+enum class Plain { A, B }
+
+fun main() {
+    println(Plain.B.hashCode() == "probe.Plain.B".hashCode())
+    println(Plain.A.hashCode() == "probe.Plain.A".hashCode())
+    println(Plain.A == Plain.B)
+    println((Plain.B as Any).hashCode() == Plain.B.hashCode())
+    println(Plain.A != Plain.B)
+}

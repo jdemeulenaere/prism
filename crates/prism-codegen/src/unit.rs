@@ -76,6 +76,9 @@ pub struct CodeUnit {
     /// The ids of the classes and interfaces the unit's code and tables hold, with their
     /// types' names, in id order (D7 of `interfaces-and-inheritance`).
     pub type_claims: Vec<(u64, String)>,
+    /// The data objects that are descriptors asking for a type id, by name (D14 of
+    /// `uniform-words`): the enum classes' (D9 of `data-enum-sealed`).
+    pub type_ids: Vec<String>,
 }
 
 /// The values of a top-level `val`'s initialization state byte (D18).
@@ -207,8 +210,11 @@ impl CodeUnit {
         let type_claims = std::mem::take(&mut context.type_claims)
             .into_iter()
             .collect();
+        let mut type_ids = std::mem::take(&mut context.type_ids);
+        type_ids.sort();
         Ok(CodeUnit {
             type_claims,
+            type_ids,
             module: file.module.clone(),
             name: name.to_string(),
             functions,
@@ -220,6 +226,13 @@ impl CodeUnit {
             sized_descriptors,
         })
     }
+}
+
+/// Kotlin's `String.hashCode()` of `text`: `31 * h + unit` over its UTF-16 units.
+pub(crate) fn kotlin_string_hash(text: &str) -> i32 {
+    text.encode_utf16().fold(0i32, |hash, unit| {
+        hash.wrapping_mul(31).wrapping_add(i32::from(unit))
+    })
 }
 
 /// Whether a closure of environment `environment` is comparable: each capture is a pointer, a
@@ -402,6 +415,11 @@ pub(crate) struct UnitContext<'m, M: Module> {
     descriptor_offsets: HashMap<DataId, i64>,
     /// The ids the unit holds, with their types' names.
     pub type_claims: std::collections::BTreeMap<u64, String>,
+    /// The descriptor of each enum class the unit's code uses, followed by its table (D9 of
+    /// `data-enum-sealed`).
+    enum_descriptors: HashMap<NominalId, DataId>,
+    /// The names of the data objects that are descriptors asking for a type id, in order.
+    type_ids: Vec<String>,
 }
 
 impl<'m, M: Module> UnitContext<'m, M> {
@@ -441,6 +459,8 @@ impl<'m, M: Module> UnitContext<'m, M> {
             sized_descriptors: Vec::new(),
             descriptor_offsets: HashMap::new(),
             type_claims: std::collections::BTreeMap::new(),
+            enum_descriptors: HashMap::new(),
+            type_ids: Vec::new(),
         };
         let id = context.define_bytes(&format!("{}#file", unit_name), name.as_bytes())?;
         context.file_name = (id, name.len());
@@ -908,6 +928,80 @@ impl<'m, M: Module> UnitContext<'m, M> {
             },
         );
         Ok(id)
+    }
+
+    /// The descriptor of the enum class `id`, `<unit>#enum(<module>::<Name>)`, followed by the
+    /// enum class's static table (`prism_object::enum_table`), defined on first use (D9 of
+    /// `data-enum-sealed`). It asks for a type id: every unit that uses the enum class defines
+    /// one, of one fingerprint, so all of them get the enum class's one id, and its table is
+    /// read by generated code (names, hashes) and by the runtime (a word's text and hash,
+    /// `valueOf`). Nothing in it depends on the entries' properties.
+    pub fn enum_descriptor(&mut self, id: &NominalId) -> Result<DataId, BackendError> {
+        if let Some(data) = self.enum_descriptors.get(id) {
+            return Ok(*data);
+        }
+        let symbol = format!("{}#enum({}::{})", self.name, id.module, id.name);
+        let data = self
+            .module
+            .declare_data(&symbol, Linkage::Local, false, false)?;
+        let entries: Vec<String> = self
+            .file
+            .types
+            .enum_entries(id)
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        let qualified = self
+            .file
+            .types
+            .enum_class(id)
+            .map(|record| record.qualified_name.clone())
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| id.name.clone());
+        let name = format!("{}::{}", id.module, id.name);
+        let text = self.text(&name)?;
+        let fingerprint = self.fingerprints.fingerprint(&Type::EnumClass(id.clone()));
+        let table = prism_object::enum_table::OFFSET;
+        let count = entries.len();
+        let mut bytes = vec![0u8; table + prism_object::enum_table::size(count)];
+        bytes[DESCRIPTOR_SIZE_OFFSET..][..8].copy_from_slice(&4u64.to_le_bytes());
+        bytes[DESCRIPTOR_ALIGNMENT_OFFSET..][..4].copy_from_slice(&4u32.to_le_bytes());
+        let flags = prism_runtime::NO_CYCLE_FLAG | prism_object::ENUM_FLAG;
+        bytes[DESCRIPTOR_FLAGS_OFFSET..][..4].copy_from_slice(&flags.to_le_bytes());
+        bytes[DESCRIPTOR_NAME_LENGTH_OFFSET..][..8]
+            .copy_from_slice(&(name.len() as u64).to_le_bytes());
+        bytes[DESCRIPTOR_FINGERPRINT_OFFSET..][..32].copy_from_slice(&fingerprint.0);
+        bytes[table + prism_object::enum_table::COUNT..][..4]
+            .copy_from_slice(&(count as u32).to_le_bytes());
+        for (index, entry) in entries.iter().enumerate() {
+            let hash = kotlin_string_hash(&format!("{}.{}", qualified, entry));
+            let at = table + prism_object::enum_table::hashes(count) + 4 * index;
+            bytes[at..][..4].copy_from_slice(&hash.to_le_bytes());
+        }
+        let mut literals = Vec::with_capacity(count + 1);
+        literals.push((
+            table + prism_object::enum_table::QUALIFIED_NAME,
+            self.string_literal(&qualified)?,
+        ));
+        for (index, entry) in entries.iter().enumerate() {
+            literals.push((
+                table + prism_object::enum_table::NAMES + 8 * index,
+                self.string_literal(entry)?,
+            ));
+        }
+        let mut description = DataDescription::new();
+        description.define(bytes.into_boxed_slice());
+        description.set_align(8);
+        let text = self.module.declare_data_in_data(text, &mut description);
+        description.write_data_addr(DESCRIPTOR_NAME_OFFSET as u32, text, 0);
+        for (offset, literal) in literals {
+            let literal = self.module.declare_data_in_data(literal, &mut description);
+            description.write_data_addr(offset as u32, literal, prism_runtime::HEADER_SIZE as i64);
+        }
+        self.module.define_data(data, &description)?;
+        self.type_ids.push(symbol);
+        self.enum_descriptors.insert(id.clone(), data);
+        Ok(data)
     }
 
     /// The tables of the class whose contents are `ty`, when this unit declares it.

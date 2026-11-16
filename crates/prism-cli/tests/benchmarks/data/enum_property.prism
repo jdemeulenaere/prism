@@ -1,0 +1,15 @@
+import /prism/core
+
+// An enum class whose entries hold a `String`, one chosen from the counter, then its
+// property read.
+enum class Mode(val label: String) { Small("s"), Medium("m"), Large("l") }
+
+fun pick(i: Int): Mode = if (i % 3 == 0) Mode.Small else if (i % 3 == 1) Mode.Medium else Mode.Large
+
+fun main() {
+    var total = 0
+    for (i in 0..<10000000) {
+        total += pick(i).label.length
+    }
+    println(total)
+}

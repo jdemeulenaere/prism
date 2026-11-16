@@ -713,6 +713,7 @@ fn run_abi(path: &str) {
                 equality,
                 drop_hook,
                 clone_hook,
+                enum_class,
             } => {
                 let v_str = variants
                     .iter()
@@ -727,8 +728,13 @@ fn run_abi(path: &str) {
                     .collect::<Vec<_>>()
                     .join(", ");
                 println!(
-                    "  {} enum {}{}{} {{ {} }}{}",
+                    "  {} {} {}{}{} {{ {} }}{}",
                     visibility,
+                    if enum_class.is_some() {
+                        "enum class"
+                    } else {
+                        "enum"
+                    },
                     name,
                     type_parameter_list(type_parameters),
                     generic_marker_suffix(*marker, type_parameters, marker_parameters),
@@ -801,6 +807,7 @@ fn run_abi(path: &str) {
             prism_abi::NominalKind::Enum => "enum",
             prism_abi::NominalKind::Class => "class",
             prism_abi::NominalKind::Interface => "interface",
+            prism_abi::NominalKind::EnumClass => "enum class",
         };
         println!(
             "  {}{} {}::{}{}{} {{ {} }}{}",

@@ -1,0 +1,19 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+enum class Color(val rgb: Int) {
+    Red(0xFF0000),
+    Green(0x00FF00),
+    Blue(0x0000FF);
+
+    fun label(): String = "$name=$rgb"
+}
+
+fun main() {
+    println(Color.Green.name)
+    println(Color.Green.ordinal)
+    println(Color.Green.label())
+    println(Color.Red)
+    println(Color.Blue.rgb)
+}

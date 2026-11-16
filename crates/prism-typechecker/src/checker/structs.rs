@@ -236,6 +236,10 @@ impl TypeChecker {
         }
         let generic_callee = std::mem::take(&mut self.generic_callee);
         let ty = sym.ty();
+        // An entry, or `entries`, of an enum class (D9 of `data-enum-sealed`).
+        if let Type::EnumClass(id) = &ty {
+            return Some((self.enum_class_type_member(id, member, span), None));
+        }
         if let SymbolKind::Struct { .. } = sym.kind {
             self.errors.push(TypeError::UnknownField {
                 target_type: ty,
@@ -364,6 +368,14 @@ impl TypeChecker {
         member_ty: Type,
         span: Span,
     ) -> ExpressionId {
+        // An entry of an enum class, named bare in its file (D9 of `data-enum-sealed`).
+        if let Type::EnumClass(id) = peel_indirection(enum_ty) {
+            let id = id.clone();
+            return match self.variant_index(&id, member) {
+                Some(index) => self.enum_entry_node(&id, index, member, span),
+                None => self.error_node(Vec::new(), span),
+            };
+        }
         let Type::Enum { id: enum_id, .. } = peel_indirection(enum_ty).clone() else {
             return self.error_node(Vec::new(), span);
         };
@@ -766,6 +778,8 @@ impl TypeChecker {
                 Type::Struct { id, .. } => return self.visible_field_index(id, name).is_some(),
                 // A property of a class reads like a field, stored or computed (D11 of
                 // `classes`).
+                // `name` and `ordinal` of an enum class (D9 of `data-enum-sealed`).
+                Type::EnumClass(_) => return Self::enum_class_property_type(name).is_some(),
                 Type::Class { id, .. } | Type::Interface { id, .. } => {
                     return self.class_property(id, name).is_some()
                         || self
@@ -800,8 +814,21 @@ impl TypeChecker {
     ) -> ExpressionId {
         let result = match builtin {
             BuiltinFunction::StringCharacter => Type::Char,
+            BuiltinFunction::EnumName => Type::String,
             _ => Type::Int,
         };
+        self.builtin_member_call_typed(builtin, base, arguments, result, span)
+    }
+
+    /// [`Self::builtin_member_call`] of a built-in whose result is of type `result`.
+    pub(super) fn builtin_member_call_typed(
+        &mut self,
+        builtin: BuiltinFunction,
+        base: ExpressionId,
+        arguments: Vec<ExpressionId>,
+        result: Type,
+        span: Span,
+    ) -> ExpressionId {
         let borrow = self.borrow(false, BorrowOrigin::Receiver, base);
         let mut parameters = vec![(Some(THIS.to_string()), self.ty(borrow))];
         let mut written = vec![Argument::Written(borrow)];
@@ -1022,6 +1049,11 @@ impl TypeChecker {
                 let builtin = self.member_property_builtin(&reached, member);
                 self.list_member_read(builtin, (**element).clone(), base, span)
             }
+            // `name` and `ordinal` of an enum class's value (D9 of `data-enum-sealed`).
+            Type::EnumClass(_) => {
+                let builtin = Self::enum_class_property_builtin(member);
+                self.builtin_member_call(builtin, base, Vec::new(), span)
+            }
             _ => {
                 let variant = self.variant_node(&reached, member, reached.clone(), span);
                 self.discard_then(base, variant)
@@ -1050,6 +1082,7 @@ impl TypeChecker {
         }
         match ty {
             Type::Enum { id, .. } => self.variant_index(id, name).is_some(),
+            Type::EnumClass(_) => Self::enum_class_property_type(name).is_some(),
             _ => false,
         }
     }
@@ -1099,6 +1132,20 @@ impl TypeChecker {
             return (Type::Error, None);
         }
         match &peeled_ty {
+            // `name` and `ordinal` of an enum class's value (D9 of `data-enum-sealed`).
+            Type::EnumClass(_) => match Self::enum_class_property_type(member) {
+                Some(ty) => (wrap(ty), Some(false)),
+                None => {
+                    self.errors.push(TypeError::UnknownField {
+                        target_type: peeled_ty.clone(),
+                        field_name: member.to_string(),
+                        span,
+                        help: None,
+                        import_suggestions: Vec::new(),
+                    });
+                    (Type::Error, None)
+                }
+            },
             // A property of a class: its declared type, inferred first when its declaration
             // leaves it to its initializer (D11 and D14 of `classes`).
             Type::Class { id, .. } => {

@@ -148,6 +148,7 @@ fn owns_storage_at(ty: &Type, types: &TypeTable, depth: usize) -> bool {
         | Type::Double
         | Type::Bool
         | Type::Char
+        | Type::EnumClass(_)
         | Type::Unit
         | Type::Nothing
         | Type::Reference { .. }
@@ -236,6 +237,7 @@ fn reaches_reference(
         | Type::Unit
         | Type::Nothing
         | Type::String
+        | Type::EnumClass(_)
         | Type::Reference { .. } => false,
     }
 }
