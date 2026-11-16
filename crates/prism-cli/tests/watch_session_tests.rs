@@ -265,3 +265,75 @@ fn a_broken_file_created_beside_the_program_does_nothing() {
     assert_eq!(session.watched(), std::slice::from_ref(&entry));
     std::fs::remove_dir_all(&root).ok();
 }
+
+/// package-resolution: "A Grouped Import Is One Import per Name" (what a file reads is its
+/// expansion's) and hot-reload's watched files: a session watches the same files for a grouped
+/// program as for the program with its lines written out, the target of a missing name in a
+/// group included, and never a file of the group's directory that no name names.
+#[test]
+fn a_group_is_watched_as_its_lines() {
+    let _lock = one_at_a_time();
+    let watched = |name: &str, imports: &str, runs: bool| -> Vec<PathBuf> {
+        let source = format!(
+            "import /prism/core\n{}\nfun main() {{ println(greet()) }}\n",
+            imports
+        );
+        let root = workspace(name, &source);
+        let lib = root.join("lib");
+        std::fs::create_dir_all(&lib).unwrap();
+        std::fs::write(
+            lib.join("text.prism"),
+            "package lib\n\npublic fun greet(): String = \"hi\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            lib.join("math.prism"),
+            "package lib\n\npublic fun twice(x: Int): Int = x * 2\n",
+        )
+        .unwrap();
+        std::fs::write(
+            lib.join("draft.prism"),
+            "package lib\n\nthis is not Prism\n",
+        )
+        .unwrap();
+        let entry = prism_resolver::absolute_path(&root.join("main.prism"));
+        let root = prism_resolver::absolute_path(&root);
+        let mut session = WatchSession::new(&entry, RunOptions::default());
+        session.install_stop_handler();
+        if runs {
+            assert_eq!(session.start(), ReloadOutcome::Started, "{}", name);
+            assert_eq!(wait_for_return(&mut session), 0, "{}", name);
+        } else {
+            assert_eq!(session.start(), ReloadOutcome::Failed, "{}", name);
+        }
+        let files = session
+            .watched()
+            .iter()
+            .map(|path| path.strip_prefix(&root).unwrap().to_path_buf())
+            .collect();
+        std::fs::remove_dir_all(&root).ok();
+        files
+    };
+    let grouped = watched("grouped", "import /lib/{text, math}", true);
+    assert_eq!(
+        grouped,
+        watched("lines", "import /lib/text\nimport /lib/math", true)
+    );
+    assert_eq!(
+        grouped,
+        ["lib/math.prism", "lib/text.prism", "main.prism"]
+            .map(PathBuf::from)
+            .to_vec()
+    );
+    let missing = watched("grouped_missing", "import /lib/{text, nothing}", false);
+    assert_eq!(
+        missing,
+        watched(
+            "lines_missing",
+            "import /lib/text\nimport /lib/nothing",
+            false
+        )
+    );
+    assert!(missing.contains(&PathBuf::from("lib/nothing.prism")));
+    assert!(!missing.contains(&PathBuf::from("lib/draft.prism")));
+}

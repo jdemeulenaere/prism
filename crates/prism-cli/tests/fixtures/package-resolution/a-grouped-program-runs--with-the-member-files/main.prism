@@ -1,0 +1,13 @@
+// expect: ok
+// run: 0
+// The interfaces of the member files need no import (D-021): naming them in a group, beside
+// files that do, is allowed and redundant, as a plain import of one is.
+import /prism/collections/{collection, iterable, list, list_of, map, map_of, set}
+import /prism/core
+import /prism/core/{pair, primitives}
+
+fun total(xs: List<Int>, m: Map<String, Int>): Int = xs.size + m.size
+
+fun main() {
+    println(total(listOf(1, 2), mapOf("a" to 1)))
+}
