@@ -1,0 +1,17 @@
+// expect: E4042 E4003
+class D {
+    val w: Int
+
+    constructor(a: Int) {
+        w = a
+    }
+
+    constructor(s: String) {
+    }
+}
+
+class F(val w: Int) {
+    constructor(a: Int, b: Int) : this(a) {
+        w = b
+    }
+}

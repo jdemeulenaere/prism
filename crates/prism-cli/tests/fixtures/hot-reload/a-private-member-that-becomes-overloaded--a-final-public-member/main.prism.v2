@@ -1,0 +1,24 @@
+import /prism/core
+
+class Counter {
+    var count: Int = 0
+
+    fun step(n: Int) {
+        count += n
+    }
+
+    fun step(s: String) {
+        count += s.length
+    }
+}
+
+val counter: Counter = Counter()
+
+fun main() {
+    var i = 0
+    while (i < 3) {
+        counter.step(1)
+        println(counter.count)
+        i += 1
+    }
+}

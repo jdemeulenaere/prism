@@ -656,6 +656,13 @@ impl TypeChecker {
         context: &Option<Type>,
     ) -> Option<prism_typed_tree::Signature> {
         let receiver = f.receiver.as_ref()?;
+        // A member function's path carries its key's parameter types (D2 of
+        // `class-constructors-and-overloads`).
+        if let Type::Class { id, .. } | Type::Interface { id, .. } = receiver_ty {
+            if let Some(function) = self.member_function_at(id, &f.name, f.span) {
+                return function.extension.symbol.signature();
+            }
+        }
         let key = (
             ReceiverKey::of(receiver_ty),
             operator_declarations::extension_name(&f.name, receiver.mode, f.is_operator),
@@ -810,15 +817,8 @@ impl TypeChecker {
         let convention = match self.written_views.get(&path) {
             Some(_) => match f.receiver.as_ref().and(receiver_ty.as_ref()) {
                 Some(Type::Class { id, .. } | Type::Interface { id, .. }) => self
-                    .classes
-                    .get(id)
-                    .and_then(|info| info.members.get(&super::classes::function_key(&f.name)))
-                    .and_then(|member| match member {
-                        super::classes::Member::Function(function) => {
-                            Some(function.extension.symbol.ty())
-                        }
-                        _ => None,
-                    }),
+                    .member_function_at(id, &f.name, f.span)
+                    .map(|function| function.extension.symbol.ty()),
                 _ => None,
             },
             None => None,
@@ -1001,10 +1001,25 @@ impl TypeChecker {
                                 );
                                 // A member function's symbol is in its class's table.
                                 if let Type::Class { id, .. } = receiver_ty {
-                                    if let Some(super::classes::Member::Function(member)) =
-                                        self.classes.get_mut(id).and_then(|info| {
-                                            info.members
-                                                .get_mut(&super::classes::function_key(&f.name))
+                                    // Among the overloads of its name, the one declared here.
+                                    let key = self.classes.get(id).and_then(|info| {
+                                        let single = super::classes::function_key(&f.name);
+                                        std::iter::once(&single)
+                                            .chain(
+                                                info.overloads.get(&f.name).into_iter().flatten(),
+                                            )
+                                            .find(|key| {
+                                                matches!(info.members.get(*key),
+                                                    Some(super::classes::Member::Function(member))
+                                                        if member.span == f.span)
+                                            })
+                                            .cloned()
+                                    });
+                                    if let Some(super::classes::Member::Function(member)) = key
+                                        .and_then(|key| {
+                                            self.classes
+                                                .get_mut(id)
+                                                .and_then(|info| info.members.get_mut(&key))
                                         })
                                     {
                                         if let SymbolKind::Function { fn_type, .. } =

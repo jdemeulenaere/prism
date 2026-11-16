@@ -109,12 +109,17 @@ struct Pass<'a> {
 }
 
 /// Runs the pass over the constructor body `body` of the class named `class`, whose own
-/// object is the local `this` and whose stored properties are `properties`, by field index.
-pub(crate) fn check(
+/// object is the local `this` and whose stored properties are `properties`, by field index,
+/// from a state where every property is already initialized when `initialized`:
+/// the body of a constructor that delegates runs after the constructor it calls (D7 of
+/// `class-constructors-and-overloads`), so a `val` it assigns is assigned twice and no write
+/// is a first one.
+pub(crate) fn check_from(
     body: &Body,
     this: LocalId,
     class: &str,
     properties: &[StoredProperty],
+    initialized: bool,
 ) -> Initialization {
     let mut pass = Pass {
         body,
@@ -138,6 +143,13 @@ pub(crate) fn check(
     };
     // The body is a block whose tail gives the object to the caller: that move is the end of
     // construction, not a use of `this`.
+    if initialized {
+        for index in 0..properties.len() {
+            pass.state.definite.insert(index);
+            pass.state.maybe.insert(index);
+        }
+        pass.state.escaped = true;
+    }
     if let Some(ExpressionKind::Block { statements, .. }) =
         body.value.map(|value| &body.expressions[value].kind)
     {

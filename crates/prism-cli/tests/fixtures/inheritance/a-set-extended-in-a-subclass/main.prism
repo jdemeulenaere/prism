@@ -1,0 +1,21 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+open class B {
+    open fun f(x: Int): String = "B.int"
+}
+
+class S : B() {
+    fun f(x: String): String = "S.str"
+
+    override fun f(x: Int): String = "S.int"
+}
+
+fun main() {
+    val o = S()
+    println(o.f(1))
+    println(o.f("a"))
+    val b: B = o
+    println(b.f(2))
+}

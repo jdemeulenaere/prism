@@ -1290,7 +1290,7 @@ impl TypeChecker {
         if abstract_functions.next().is_some() {
             return None;
         }
-        let name = key.strip_suffix("()")?.to_string();
+        let name = prism_typed_tree::hierarchy::function_name(&key)?.to_string();
         let extension = self.member(&Type::plain_interface(id.clone()), &name)?;
         let SymbolKind::Function {
             fn_type:

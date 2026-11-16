@@ -1,5 +1,5 @@
-// expect: E4006
-// run: 1
+// expect: ok
+// run: 0
 import /prism/core
 
 interface Named { fun id(): Int }
@@ -7,7 +7,8 @@ open class Shape {
     fun area(): Int = 1
     val side: Int = 2
 }
+class Sq : Shape(), Named { override fun id(): Int = 3 }
 
 fun f(x: Any): Int = if (x is Shape && x is Named) x.id() + x.area() else 0
 fun g(x: Shape): Int = if (x is Named) x.id() + x.side else 0
-fun main() { println(f(1) + g(Shape())) }
+fun main() { println(f(1) + g(Shape()) + f(Sq()) + g(Sq())) }

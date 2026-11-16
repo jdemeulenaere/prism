@@ -52,19 +52,80 @@ pub struct TableMember {
     pub is_open: bool,
     /// Whether it is marked `override`.
     pub is_override: bool,
+    /// A member function's parameter types as its declaration writes them, in the declaring
+    /// type's own type parameters; empty for a property. An override is matched to what it
+    /// overrides by them (D2 and D4 of `class-constructors-and-overloads`).
+    pub parameters: crate::Signature,
+    /// The parameter types its key carries when its name is overloaded where it is introduced
+    /// (`add(Int, E)`), in the introducing type's terms; `None` for a key that is the name
+    /// alone. A member's symbol carries them too.
+    pub signature: Option<crate::Signature>,
 }
 
 impl TableMember {
-    /// The member's name in symbols: its key without the function suffix (`area`, `name`,
+    /// The member's name in symbols: its key without its parameter list (`area`, `name`,
     /// `name#set`).
     pub fn symbol(&self) -> &str {
         member_symbol(&self.key)
     }
+
+    /// Whether it is a member function.
+    pub fn is_function(&self) -> bool {
+        self.key.ends_with(')')
+    }
 }
 
-/// The name in symbols of the member keyed `key`.
+/// The name in symbols of the member keyed `key`: a function's key without its parameter list,
+/// whose types a signature carries.
 pub fn member_symbol(key: &str) -> &str {
+    if let Some(stripped) = key.strip_suffix(FUNCTION_KEY_SUFFIX) {
+        return stripped;
+    }
+    match key.find('(') {
+        Some(open) if key.ends_with(')') => &key[..open],
+        _ => key,
+    }
+}
+
+/// The member part of the name of a thunk of the member keyed `key`: its symbol name, with
+/// the parameter types a key of an overload carries (`add(Int, E)#as(Line)`).
+pub fn thunk_member_name(key: &str) -> &str {
     key.strip_suffix(FUNCTION_KEY_SUFFIX).unwrap_or(key)
+}
+
+/// The member functions named `name` among `members`, sorted by key: `name#set` and
+/// `name(...)` follow `name`, and `(` sorts before every character a longer name can go on
+/// with, so the functions of `name` are contiguous.
+fn functions_named<'a>(members: &'a [TableMember], name: &str) -> &'a [TableMember] {
+    let is_function = |key: &str| {
+        key.len() > name.len() && key.starts_with(name) && key.as_bytes()[name.len()] == b'('
+    };
+    let mut start = members.partition_point(|member| member.key.as_str() < name);
+    while start < members.len()
+        && members[start].key.starts_with(name)
+        && !is_function(&members[start].key)
+    {
+        start += 1;
+    }
+    let end = start
+        + members[start..]
+            .iter()
+            .take_while(|member| is_function(&member.key))
+            .count();
+    &members[start..end]
+}
+
+/// The name of the member function keyed `key`, `None` for a property's key.
+pub fn function_name(key: &str) -> Option<&str> {
+    key.ends_with(')').then(|| member_symbol(key))
+}
+
+/// The key of the member function `name` whose key carries `signature`, or the name alone.
+pub fn function_key_of(name: &str, signature: Option<&crate::Signature>) -> String {
+    match signature {
+        Some(signature) => format!("{}{}", name, signature.text(|ty| ty.to_string())),
+        None => format!("{}{}", name, FUNCTION_KEY_SUFFIX),
+    }
 }
 
 /// Where a class sits in its hierarchy.
@@ -529,6 +590,222 @@ impl TypeTable {
             }
         }
         keys.into_iter().collect()
+    }
+
+    /// The member functions named `name` that the type `id` itself declares, from its record.
+    pub fn declared_functions(&self, id: &NominalId, name: &str) -> &[TableMember] {
+        let members = match self.interfaces.get(id) {
+            Some(interface) => &interface.members,
+            None => match self.class_hierarchy(id) {
+                Some(hierarchy) => &hierarchy.members,
+                None => return &[],
+            },
+        };
+        functions_named(members, name)
+    }
+
+    /// The ancestors of the class or interface `id`: its superclasses, nearest first, then the
+    /// interfaces it implements.
+    pub fn ancestors(&self, id: &NominalId) -> Vec<NominalId> {
+        self.ancestor_references(id).into_iter().cloned().collect()
+    }
+
+    /// [`Self::ancestors`], borrowed from the records: one walk of the chain, a set guarding a
+    /// cycle, linear in the ancestors and copying no name.
+    pub fn ancestor_references<'a>(&'a self, id: &'a NominalId) -> Vec<&'a NominalId> {
+        let mut seen: std::collections::HashSet<&NominalId> = std::collections::HashSet::new();
+        seen.insert(id);
+        let mut ancestors: Vec<&NominalId> = Vec::new();
+        let mut pending: Vec<&NominalId> = Vec::new();
+        match self.interfaces.get(id) {
+            Some(interface) => pending.extend(interface.supertypes.iter()),
+            None => {
+                let mut current = self.class_hierarchy(id);
+                while let Some(hierarchy) = current {
+                    pending.extend(hierarchy.interfaces.iter());
+                    let Some(superclass) = hierarchy.superclass.as_ref() else {
+                        break;
+                    };
+                    if !seen.insert(superclass) {
+                        break;
+                    }
+                    ancestors.push(superclass);
+                    current = self.class_hierarchy(superclass);
+                }
+            }
+        }
+        let mut interfaces: BTreeSet<&NominalId> = BTreeSet::new();
+        while let Some(interface) = pending.pop() {
+            if interface == id || !interfaces.insert(interface) {
+                continue;
+            }
+            if let Some(record) = self.interfaces.get(interface) {
+                pending.extend(record.supertypes.iter());
+            }
+        }
+        ancestors.extend(interfaces);
+        ancestors
+    }
+
+    /// Gives the members `members` of the class or interface `id`, as its declaration lists
+    /// them, their keys (D2 of `class-constructors-and-overloads`), its ancestors' records
+    /// holding theirs already: a member function with the parameter types of an inherited one
+    /// takes its key, so an override (or a member that should be one) shares its position; an
+    /// override of a name inherited under one key takes that key; any other member function
+    /// is keyed by its name alone unless `id` sees several member functions of its name, in
+    /// which case its key carries its parameter types. Sorted by key on return. Each member
+    /// costs a lookup of its name in each ancestor's record, and a substitution of the
+    /// inherited parameter types only for a name some ancestor declares.
+    pub fn assign_member_keys(&self, id: &NominalId, members: &mut [TableMember]) {
+        if !members.iter().any(TableMember::is_function) {
+            members.sort_by(|a, b| a.key.cmp(&b.key));
+            return;
+        }
+        let ancestors = self.ancestor_references(id);
+        let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+        for member in members.iter() {
+            if let Some(name) = function_name(&member.key) {
+                *counts.entry(name.to_string()).or_default() += 1;
+            }
+        }
+        // The ancestors' member functions of the names `id` declares, by name: a search of each
+        // ancestor's record per name, which allocates nothing.
+        let mut by_name: std::collections::HashMap<&str, Vec<(&NominalId, &TableMember)>> =
+            std::collections::HashMap::new();
+        // Each ancestor's record looked up once.
+        let records: Vec<(&NominalId, &[TableMember])> = ancestors
+            .iter()
+            .copied()
+            .filter_map(|ancestor| {
+                let members: &[TableMember] = match self.interfaces.get(ancestor) {
+                    Some(interface) => &interface.members,
+                    None => &self.class_hierarchy(ancestor)?.members,
+                };
+                (!members.is_empty()).then_some((ancestor, members))
+            })
+            .collect();
+        for name in counts.keys() {
+            let mut found = Vec::new();
+            for (ancestor, members) in &records {
+                for function in functions_named(members, name) {
+                    found.push((*ancestor, function));
+                }
+            }
+            if !found.is_empty() {
+                by_name.insert(name.as_str(), found);
+            }
+        }
+        for member in members.iter_mut() {
+            let Some(name) = function_name(&member.key).map(str::to_string) else {
+                continue;
+            };
+            // The inherited member functions of the name.
+            let inherited: &[(&NominalId, &TableMember)] =
+                by_name.get(name.as_str()).map_or(&[], Vec::as_slice);
+            let one_key = inherited
+                .first()
+                .filter(|(_, first)| inherited.iter().all(|(_, other)| other.key == first.key));
+            let found = match one_key {
+                Some((_, function)) if member.is_override => {
+                    Some((function.key.clone(), function.signature.clone()))
+                }
+                _ => inherited
+                    .iter()
+                    .find(|(ancestor, function)| {
+                        self.inherited_parameters(id, ancestor, function)
+                            == member.parameters.parameters
+                    })
+                    .map(|(_, function)| (function.key.clone(), function.signature.clone())),
+            };
+            let (key, signature) = match found {
+                Some(found) => found,
+                None if member.is_override || (inherited.is_empty() && counts[&name] < 2) => {
+                    (function_key_of(&name, None), None)
+                }
+                None => {
+                    let signature = member.parameters.clone();
+                    (function_key_of(&name, Some(&signature)), Some(signature))
+                }
+            };
+            member.key = key;
+            member.signature = signature;
+        }
+        members.sort_by(|a, b| a.key.cmp(&b.key));
+    }
+
+    /// The parameter types of `function`, a member function of `ancestor`, in the terms of its
+    /// subtype `id`.
+    pub fn inherited_parameters(
+        &self,
+        id: &NominalId,
+        ancestor: &NominalId,
+        function: &TableMember,
+    ) -> Vec<Type> {
+        match self.supertype_arguments(id, ancestor) {
+            Some(arguments) if !arguments.is_empty() => function
+                .parameters
+                .parameters
+                .iter()
+                .map(|ty| ty.substitute(&arguments))
+                .collect(),
+            _ => function.parameters.parameters.clone(),
+        }
+    }
+
+    /// Gives every record of the table its members' keys ([`Self::assign_member_keys`]),
+    /// each after its supertypes: what an importer does once the records of its imports are
+    /// in, so that a record made from an ABI entry has the keys its own file gave it.
+    pub fn assign_all_member_keys(&mut self) {
+        let mut ids: Vec<NominalId> = self.classes.keys().cloned().collect();
+        ids.extend(self.interfaces.keys().cloned());
+        let mut done = std::collections::HashSet::new();
+        for id in &ids {
+            self.assign_keys_after_supertypes(id, &mut done);
+        }
+    }
+
+    /// Gives the record of `id` its keys after those of its supertypes, each record once.
+    pub fn assign_keys_after_supertypes(
+        &mut self,
+        id: &NominalId,
+        done: &mut std::collections::HashSet<NominalId>,
+    ) {
+        if !done.insert(id.clone()) {
+            return;
+        }
+        let supertypes: Vec<NominalId> = match self.interfaces.get(id) {
+            Some(interface) => interface.supertypes.clone(),
+            None => match self.class_hierarchy(id) {
+                Some(hierarchy) => hierarchy
+                    .superclass
+                    .iter()
+                    .chain(hierarchy.interfaces.iter())
+                    .cloned()
+                    .collect(),
+                None => return,
+            },
+        };
+        for supertype in &supertypes {
+            self.assign_keys_after_supertypes(supertype, done);
+        }
+        let mut members = match self.interfaces.get(id) {
+            Some(interface) => interface.members.clone(),
+            None => self
+                .class_hierarchy(id)
+                .map(|h| h.members.clone())
+                .unwrap_or_default(),
+        };
+        let before = members.clone();
+        self.assign_member_keys(id, &mut members);
+        if members == before {
+            return;
+        }
+        if let Some(interface) = self.interfaces.get_mut(id) {
+            interface.members = members;
+        } else if let Some(class) = self.classes.get_mut(id) {
+            class.hierarchy.members = members;
+        }
+        self.class_tables.clear();
     }
 
     /// The member keyed `key` that the type `id` itself declares.

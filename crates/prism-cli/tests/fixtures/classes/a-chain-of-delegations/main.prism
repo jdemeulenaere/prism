@@ -1,0 +1,21 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class R(val w: Int) {
+    init {
+        println("primary")
+    }
+
+    constructor(x: Int, y: Int) : this(x + y) {
+        println("two")
+    }
+
+    constructor(s: String) : this(s.length, 1) {
+        println("text " + w.toString())
+    }
+}
+
+fun main() {
+    println(R("ab").w)
+}

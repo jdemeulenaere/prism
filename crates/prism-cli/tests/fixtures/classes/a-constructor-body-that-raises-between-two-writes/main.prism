@@ -1,0 +1,29 @@
+// expect: ok
+// run: 101
+import /prism/core
+
+class Child(val k: Int)
+
+fun compute(d: Int): Int = 10 / d
+
+class Holder {
+    val c: Child
+    val n: Int
+    val t: Child
+
+    constructor(d: Int) {
+        c = Child(d)
+        n = compute(d)
+        t = Child(d)
+    }
+}
+
+fun main() {
+    var i = 0
+    while (i < 1000) {
+        val h = Holder(1)
+        i += h.n / 10
+    }
+    val broken = Holder(0)
+    println(broken.n)
+}

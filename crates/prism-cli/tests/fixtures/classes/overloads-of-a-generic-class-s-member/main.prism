@@ -1,0 +1,14 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Bag<E>(var last: E) {
+    fun put(element: E): Int = 1
+
+    fun put(index: Int, element: E): Int = 2
+}
+
+fun main() {
+    val b = Bag<String>("x")
+    println(b.put("y") + b.put(0, "z"))
+}

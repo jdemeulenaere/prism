@@ -1,0 +1,11 @@
+// expect: E4042
+import /prism/core
+
+class E {
+    val w: Int
+
+    constructor(a: Int) {
+        println(w)
+        w = a
+    }
+}

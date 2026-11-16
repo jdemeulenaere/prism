@@ -913,6 +913,31 @@ impl TypeChecker {
                 }
             }
         }
+        // An extension on a class of the file named like one of its member functions, which
+        // is reached when no member accepts a call (D3 of
+        // `class-constructors-and-overloads`), has a symbol apart from the member's.
+        let beside_members: Vec<(ReceiverKey, String)> = self
+            .own_extensions
+            .keys()
+            .filter(|(receiver, name)| match receiver {
+                ReceiverKey::Nominal(id) => {
+                    self.classes.get(id).is_some_and(|info| info.own)
+                        && !self.member_functions(id, name).is_empty()
+                }
+                _ => false,
+            })
+            .cloned()
+            .collect();
+        for key in beside_members {
+            if let Some(extensions) = self.own_extensions.get_mut(&key) {
+                for declared in extensions.contexts_mut() {
+                    for (_, extension) in declared.iter_mut() {
+                        extension.symbol.set_signature(true);
+                    }
+                }
+            }
+            self.overloaded_extensions.insert(key);
+        }
         for decl in &source_file.declarations {
             let Declaration::Function(f) = decl else {
                 continue;

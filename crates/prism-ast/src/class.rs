@@ -284,6 +284,9 @@ pub struct SecondaryConstructor {
     pub params: Vec<Param>,
     /// The arguments of `: this(...)`, with the span from `this` to the closing `)`.
     pub delegation: Option<(Vec<CallArg>, Span)>,
+    /// Whether the delegation is `super(...)`, the superclass's constructor, rather than
+    /// `this(...)`.
+    pub super_call: bool,
     pub body: Option<Block>,
     pub span: Span,
 }

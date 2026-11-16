@@ -1,0 +1,6 @@
+// expect: E4004
+class P(val x: Int) {
+    constructor(s: String) : this(s.length)
+}
+
+fun f(): P = P(1.5)

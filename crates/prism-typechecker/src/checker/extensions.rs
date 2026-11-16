@@ -498,6 +498,12 @@ impl TypeChecker {
         layers: &mut Vec<Layer>,
     ) -> (ExtensionLookup, Type) {
         loop {
+            // Several member functions of the name, or one beside extensions of the name: the
+            // call's arguments choose, members first (D3 of
+            // `class-constructors-and-overloads`).
+            if self.member_call_is_overloaded(&reached, member) {
+                return (ExtensionLookup::Overloaded, reached);
+            }
             // An intrinsic member takes precedence over every extension (D7 of
             // `standard-library`): the list members.
             if let Some(extension) = self.member(&reached, member).filter(|m| !m.property) {
@@ -542,6 +548,24 @@ impl TypeChecker {
                 _ => return (ExtensionLookup::None, reached),
             }
         }
+    }
+
+    /// Whether a call of `name` on a value of the class or interface type `reached` chooses
+    /// among several candidates: several member functions of the name are visible, or one is
+    /// and an extension of the name is too. A name no known type overloads costs one member
+    /// lookup, and an extension lookup only when it has a member.
+    pub(super) fn member_call_is_overloaded(&self, reached: &Type, name: &str) -> bool {
+        let (Type::Class { id, .. } | Type::Interface { id, .. }) = reached else {
+            return false;
+        };
+        let members = if self.overloaded_member_names.contains(name) {
+            self.visible_member_functions(id, name).len()
+        } else {
+            usize::from(self.member(reached, name).is_some_and(|m| !m.property))
+        };
+        members > 1
+            || (members == 1
+                && !matches!(self.find_extension(reached, name), ExtensionLookup::None))
     }
 
     /// Whether the extensions named `member` on the type constructor of `reached` that the file

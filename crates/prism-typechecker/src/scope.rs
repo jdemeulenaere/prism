@@ -279,6 +279,24 @@ impl Symbol {
         self
     }
 
+    /// Sets the parameter types its path carries to `signature`: a member function's are its
+    /// key's, which an override takes from what it overrides (D2 of
+    /// `class-constructors-and-overloads`).
+    pub fn set_path_signature(&mut self, signature: Option<Signature>) {
+        if let SymbolKind::Function { signature: own, .. } = &mut self.kind {
+            *own = signature.map(Box::new);
+        }
+    }
+
+    /// The function symbol with `arguments` given for the type parameters of its class in its
+    /// type: a member of a generic class as a value of `Box<Int>` sees it.
+    pub fn with_class_arguments(mut self, arguments: &[Type]) -> Self {
+        if let SymbolKind::Function { fn_type, .. } = &mut self.kind {
+            *fn_type = fn_type.substitute(arguments);
+        }
+        self
+    }
+
     /// [`Self::with_signature`], in place.
     pub fn set_signature(&mut self, overloaded: bool) {
         let own = if overloaded {

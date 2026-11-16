@@ -1,0 +1,29 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+open class A(val n: Int) {
+    init {
+        println("A " + n.toString())
+    }
+}
+
+class B : A {
+    val k: Int = 1
+
+    init {
+        println("B init")
+    }
+
+    constructor(x: Int) : super(x) {
+        println("B ctor")
+    }
+
+    constructor() : this(7) {
+        println("B ctor2")
+    }
+}
+
+fun main() {
+    println(B().n)
+}

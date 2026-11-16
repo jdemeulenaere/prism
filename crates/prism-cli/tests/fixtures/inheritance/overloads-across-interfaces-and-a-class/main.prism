@@ -1,0 +1,35 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+interface Bag<E> {
+    fun add(element: E): Boolean
+}
+
+interface Line<E> : Bag<E> {
+    fun add(index: Int, element: E)
+}
+
+class Store : Line<String> {
+    var log: String = ""
+
+    override fun add(element: String): Boolean {
+        log += element
+        return true
+    }
+
+    override fun add(index: Int, element: String) {
+        log += index.toString() + element
+    }
+}
+
+fun main() {
+    val s = Store()
+    val l: Line<String> = s
+    val b: Bag<String> = s
+    l.add(0, "a")
+    l.add("b")
+    b.add("c")
+    s.add(1, "d")
+    println(s.log)
+}

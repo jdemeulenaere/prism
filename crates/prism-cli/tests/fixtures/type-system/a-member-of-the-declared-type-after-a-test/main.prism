@@ -1,0 +1,21 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+interface Named {
+    fun name(): String
+}
+
+open class Shape {
+    fun area(): Int = 1
+}
+
+class Sq : Shape(), Named {
+    override fun name(): String = "sq"
+}
+
+fun h(x: Shape): Int = if (x is Named) x.area() + x.name().length else 0
+
+fun main() {
+    println(h(Sq()))
+}

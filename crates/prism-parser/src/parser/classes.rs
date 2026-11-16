@@ -836,21 +836,20 @@ impl Parser {
         let params = self.with_newlines(false, Self::parse_params)?;
         let mut end_span = self.expect(TokenKind::RParen)?.span;
         let mut delegation = None;
+        let mut super_call = false;
         if self.peek_kind() == &TokenKind::Colon {
             self.bump();
-            if self.peek_kind() != &TokenKind::This {
-                return Err(match self.peek_kind() {
-                    TokenKind::Ident(word) if word == "super" => {
-                        not_supported_yet("Supertypes", self.peek().span)
-                    }
-                    other => ParseError::new(
-                        format!(
-                            "Expected 'this(arguments)' after ':' in a secondary constructor, found '{}'",
-                            other
-                        ),
-                        self.peek().span,
+            // `: this(arguments)` or, in a class without a primary constructor,
+            // `: super(arguments)` (`class-constructors-and-overloads`).
+            super_call = matches!(self.peek_kind(), TokenKind::Ident(word) if word == "super");
+            if self.peek_kind() != &TokenKind::This && !super_call {
+                return Err(ParseError::new(
+                    format!(
+                        "Expected 'this(arguments)' or 'super(arguments)' after ':' in a secondary constructor, found '{}'",
+                        self.peek_kind()
                     ),
-                });
+                    self.peek().span,
+                ));
             }
             let this_span = self.bump().span;
             self.expect(TokenKind::LParen)?;
@@ -871,6 +870,7 @@ impl Parser {
             visibility,
             params,
             delegation,
+            super_call,
             body,
             span: start_span.merge(end_span),
         })

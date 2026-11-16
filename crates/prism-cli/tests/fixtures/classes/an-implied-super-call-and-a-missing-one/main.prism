@@ -1,0 +1,18 @@
+// expect: E4044 E4045
+open class A(val n: Int = 0)
+
+open class N(val n: Int)
+
+class B : A {
+    constructor() {
+    }
+}
+
+class H : N {
+    constructor() {
+    }
+}
+
+class I : N(1) {
+    constructor(x: Int) : super(x)
+}

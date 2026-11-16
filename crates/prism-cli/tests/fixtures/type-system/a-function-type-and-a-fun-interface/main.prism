@@ -1,0 +1,16 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun interface F {
+    fun f(x: Int): Int
+}
+
+fun g(f: F): String = "F"
+
+fun g(f: (Int) -> Int): String = "fn"
+
+fun main() {
+    println(g { it })
+    println(g(F { it }))
+}

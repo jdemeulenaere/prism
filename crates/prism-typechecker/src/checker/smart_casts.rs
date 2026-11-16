@@ -1001,6 +1001,77 @@ impl TypeChecker {
         ))
     }
 
+    /// When `receiver` is a read that a type test narrowed to a type without a member named
+    /// `member`, and another type known of the path, or its declared type, has one: the read
+    /// made as that type instead, a cast that cannot fail there, and its type (D10 of
+    /// `class-constructors-and-overloads`).
+    pub(super) fn read_as_type_with_member(
+        &mut self,
+        receiver: ExpressionId,
+        member: &str,
+    ) -> Option<Type> {
+        if self.narrowed_alternatives.is_empty() {
+            return None;
+        }
+        // The nodes that pass the narrowed read on unchanged, outermost first.
+        let mut chain = Vec::new();
+        let mut current = receiver;
+        loop {
+            match self.builder.kind(current) {
+                ExpressionKind::Coerce {
+                    kind: CoercionKind::Unbox,
+                    ..
+                } => break,
+                ExpressionKind::Move { place: next }
+                | ExpressionKind::Copy { place: next }
+                | ExpressionKind::Share { place: next } => {
+                    chain.push(current);
+                    current = *next;
+                }
+                _ => return None,
+            }
+        }
+        let (_, lost) = self
+            .narrowed_alternatives
+            .get(&self.builder.span_of(current))?
+            .clone();
+        let narrowed = self.builder.type_of(current).clone();
+        let has = |checker: &Self, ty: &Type| {
+            checker.has_field(ty, member)
+                || checker.member(ty, member).is_some()
+                || matches!(ty, Type::Class { id, .. } | Type::Interface { id, .. }
+                    if !checker.member_functions(id, member).is_empty())
+        };
+        if has(self, &narrowed) {
+            return None;
+        }
+        let owner = lost.iter().find(|ty| has(self, ty))?.clone();
+        let ExpressionKind::Coerce { value, .. } = self.builder.kind(current).clone() else {
+            return None;
+        };
+        let span = self.builder.span_of(current);
+        // The declared type is the read as it is: no cast.
+        let kind = if *self.builder.type_of(value) == owner {
+            ExpressionKind::Block {
+                statements: Vec::new(),
+                tail: Some(value),
+                close_brace: span,
+            }
+        } else {
+            ExpressionKind::Coerce {
+                value,
+                kind: CoercionKind::Unbox,
+            }
+        };
+        self.builder.replace(current, kind, owner.clone(), span);
+        for wrapper in chain {
+            let kind = self.builder.kind(wrapper).clone();
+            let span = self.builder.span_of(wrapper);
+            self.builder.replace(wrapper, kind, owner.clone(), span);
+        }
+        Some(owner)
+    }
+
     /// When `call` reads a property that a subclass may give a getter (open, an open override,
     /// an interface's), which no test narrows (the requirement "Open Properties Are Not
     /// Narrowed"): why, and the `val` to test instead.

@@ -352,7 +352,24 @@ impl TypeChecker {
                 );
                 continue;
             }
-            if supertype.arguments.is_none() {
+            // A class without a primary constructor initializes its superclass in its
+            // constructors (D6 of `class-constructors-and-overloads`).
+            let without_primary =
+                class.constructor.is_none() && class.secondary_constructors().next().is_some();
+            if supertype.arguments.is_some() && without_primary {
+                self.supertype_error(
+                    format!(
+                        "'{}' has no primary constructor, so it cannot call the constructor of '{}' here",
+                        class.name, found.name
+                    ),
+                    Some(format!(
+                        "write '{}' without arguments, and call ': super(...)' in each constructor",
+                        found.name
+                    )),
+                    span,
+                );
+            }
+            if supertype.arguments.is_none() && !without_primary {
                 self.supertype_error(
                     format!(
                         "'{}' is a class: its constructor is called where it is extended",
@@ -397,6 +414,7 @@ impl TypeChecker {
             self.types.set_class_hierarchy(id, record);
         }
         self.member_owners.borrow_mut().clear();
+        self.member_sets.borrow_mut().clear();
         self.table_positions.borrow_mut().clear();
     }
 
@@ -415,12 +433,27 @@ impl TypeChecker {
                 || modifiers.is_open
                 || modifiers.is_abstract
                 || (modifiers.is_override && !modifiers.is_final && info.is_extensible());
+            let (parameters, signature) = match member {
+                Member::Function(function) => (
+                    function.parameters.clone(),
+                    function.extension.symbol.signature(),
+                ),
+                Member::Property(_) => (
+                    prism_typed_tree::Signature {
+                        parameters: Vec::new(),
+                        vararg: None,
+                    },
+                    None,
+                ),
+            };
             for key in table_keys(name, member) {
                 members.push(TableMember {
                     key,
                     has_body: modifiers.has_body,
                     is_open,
                     is_override: modifiers.is_override,
+                    parameters: parameters.clone(),
+                    signature: signature.clone(),
                 });
             }
         }
@@ -438,7 +471,9 @@ impl TypeChecker {
                 ClassMember::Function(function)
                     if function.modifiers.is_override && !function.visibility_written =>
                 {
-                    unwritten.push(function_key(&function.function.name));
+                    if let Some(key) = self.declared_function_key(id, &function.function) {
+                        unwritten.push(key);
+                    }
                 }
                 ClassMember::Property(property)
                     if property.modifiers.is_override && property.visibility.is_none() =>
@@ -483,6 +518,259 @@ impl TypeChecker {
         }
     }
 
+    /// Gives the member functions of the file's classes and interfaces `own`, and once those
+    /// of the types its imports give it, their keys (D2 of
+    /// `class-constructors-and-overloads`): the records are given theirs by the type table,
+    /// each after its supertypes, and each type's own table of members takes them, with the
+    /// signature its symbols carry.
+    pub(super) fn finish_member_keys(&mut self, own: &[NominalId]) {
+        for id in own {
+            self.record_hierarchy(id);
+        }
+        let mut retake: Vec<NominalId> = own.to_vec();
+        if !self.imported_keys_given {
+            self.imported_keys_given = true;
+            self.types.assign_all_member_keys();
+            retake = self.classes.keys().cloned().collect();
+            retake.sort();
+        } else {
+            let mut done = std::collections::HashSet::new();
+            for id in own {
+                self.types.assign_keys_after_supertypes(id, &mut done);
+            }
+        }
+        for id in &retake {
+            self.take_record_keys(id);
+        }
+        self.member_owners.borrow_mut().clear();
+        self.member_sets.borrow_mut().clear();
+        self.table_positions.borrow_mut().clear();
+    }
+
+    /// Re-keys the member functions of the class or interface `id` as its record keys them: a
+    /// member that is not private by the record entry of its parameter types, a private one by
+    /// its name alone unless the type sees another member function of its name.
+    fn take_record_keys(&mut self, id: &NominalId) {
+        let Some(info) = self.classes.get(id) else {
+            return;
+        };
+        let has_functions = info.members.keys().any(|key| key.ends_with(')'));
+        // Nothing to re-key, the common case: every function keyed by its name here and in the
+        // record, and none private, whose key would depend on the supertypes'.
+        let untyped = |key: &String| !key.ends_with(')') || key.ends_with("()");
+        let unchanged = info.members.iter().all(|(key, member)| {
+            untyped(key)
+                && !matches!(member, Member::Function(function)
+                    if function.visibility == Visibility::Private)
+        }) && self.types.interface(id).map_or_else(
+            || {
+                self.types
+                    .class_hierarchy(id)
+                    .is_none_or(|hierarchy| hierarchy.members.iter().all(|m| untyped(&m.key)))
+            },
+            |interface| interface.members.iter().all(|m| untyped(&m.key)),
+        );
+        if has_functions && !unchanged {
+            let ancestors = self.types.ancestors(id);
+            let old = std::mem::take(&mut self.classes.get_mut(id).expect("known").members);
+            let mut renamed: std::collections::HashMap<String, Member> =
+                std::collections::HashMap::with_capacity(old.len());
+            let mut names: std::collections::HashMap<String, usize> =
+                std::collections::HashMap::new();
+            for key in old.keys() {
+                if let Some(name) = prism_typed_tree::hierarchy::function_name(key) {
+                    *names.entry(name.to_string()).or_default() += 1;
+                }
+            }
+            for (key, member) in old {
+                let Member::Function(mut function) = member else {
+                    renamed.insert(key, member);
+                    continue;
+                };
+                let name = prism_typed_tree::hierarchy::member_symbol(&key).to_string();
+                let (new_key, signature) = if function.visibility != Visibility::Private {
+                    match self
+                        .types
+                        .declared_functions(id, &name)
+                        .iter()
+                        .find(|entry| entry.parameters == function.parameters)
+                    {
+                        Some(entry) => (entry.key.clone(), entry.signature.clone()),
+                        None => (key.clone(), function.extension.symbol.signature()),
+                    }
+                } else {
+                    let several = names.get(&name).is_some_and(|count| *count > 1)
+                        || ancestors.iter().any(|ancestor| {
+                            !self.types.declared_functions(ancestor, &name).is_empty()
+                        });
+                    if several {
+                        let signature = function.parameters.clone();
+                        (
+                            prism_typed_tree::hierarchy::function_key_of(&name, Some(&signature)),
+                            Some(signature),
+                        )
+                    } else {
+                        (function_key(&name), None)
+                    }
+                };
+                function.extension.symbol.set_path_signature(signature);
+                renamed.insert(new_key, Member::Function(function));
+            }
+            // The names some of whose functions are keyed by their parameter types.
+            let mut overloads: std::collections::HashMap<String, Vec<String>> =
+                std::collections::HashMap::new();
+            for key in renamed.keys() {
+                if key.ends_with(')') && !key.ends_with("()") {
+                    let name = prism_typed_tree::hierarchy::member_symbol(key).to_string();
+                    overloads.entry(name).or_default();
+                }
+            }
+            for (name, keys) in overloads.iter_mut() {
+                let single = function_key(name);
+                keys.extend(
+                    renamed
+                        .keys()
+                        .filter(|key| {
+                            **key == single
+                                || (key.ends_with(')')
+                                    && prism_typed_tree::hierarchy::member_symbol(key) == name)
+                        })
+                        .cloned(),
+                );
+                keys.sort();
+                self.overloaded_member_names.insert(name.clone());
+            }
+            let info = self.classes.get_mut(id).expect("known");
+            info.members = renamed;
+            info.overloads = overloads;
+        }
+        // A type known for its contents alone keeps the signatures of its functions by key.
+        if let Some(signatures) = self.hidden_member_signatures.remove(id) {
+            let mut renamed = std::collections::HashMap::with_capacity(signatures.len());
+            for (key, (ty, is_override)) in signatures {
+                let name = prism_typed_tree::hierarchy::member_symbol(&key).to_string();
+                let parameters = match &ty {
+                    Type::Fn { params, .. } => params.clone(),
+                    _ => Vec::new(),
+                };
+                let new_key = self
+                    .types
+                    .declared_functions(id, &name)
+                    .iter()
+                    .find(|entry| entry.parameters.parameters == parameters)
+                    .map_or(key.clone(), |entry| entry.key.clone());
+                if self
+                    .hidden_operator_members
+                    .remove(&(id.clone(), key.clone()))
+                {
+                    self.hidden_operator_members
+                        .insert((id.clone(), new_key.clone()));
+                }
+                renamed.insert(new_key, (ty, is_override));
+            }
+            self.hidden_member_signatures.insert(id.clone(), renamed);
+        }
+    }
+
+    /// The member functions named `name` that the class or interface `id` inherits, written
+    /// with their parameter types as `id` sees them (`'f(Int)'`).
+    fn inherited_overload_texts(&self, id: &NominalId, name: &str) -> Vec<String> {
+        let mut texts = Vec::new();
+        for ancestor in self.types.ancestors(id) {
+            for function in self.types.declared_functions(&ancestor, name) {
+                let parameters: Vec<String> = self
+                    .types
+                    .inherited_parameters(id, &ancestor, function)
+                    .iter()
+                    .map(|ty| ty.to_string())
+                    .collect();
+                let text = format!("'{}({})'", name, parameters.join(", "));
+                if !texts.contains(&text) {
+                    texts.push(text);
+                }
+            }
+        }
+        texts
+    }
+
+    /// Reports `E4046` at the class or interface `id`, declared at `span`, for each key that
+    /// two of its supertypes give members of different parameter types: two supertypes that
+    /// each declare a function of one name once, differently (D4 of
+    /// `class-constructors-and-overloads`, not supported yet). One pass over the supertypes'
+    /// member functions.
+    pub(super) fn check_member_joins(&mut self, id: &NominalId, span: Span) -> bool {
+        // Two supertypes meet only in a type that lists two: below one, the set is its
+        // supertype's, already checked (a chain stays linear).
+        let direct = self.types.direct_supertypes(id).len();
+        if direct < 2 {
+            return true;
+        }
+        let mut seen: std::collections::HashMap<String, (NominalId, Vec<Type>)> =
+            std::collections::HashMap::new();
+        let mut reported: Vec<String> = Vec::new();
+        let mut errors = Vec::new();
+        for ancestor in self.types.ancestors(id) {
+            let members: &[TableMember] = match self.types.interface(&ancestor) {
+                Some(interface) => &interface.members,
+                None => match self.types.class_hierarchy(&ancestor) {
+                    Some(hierarchy) => &hierarchy.members,
+                    None => continue,
+                },
+            };
+            for function in members.iter().filter(|member| member.is_function()) {
+                let parameters = self.types.inherited_parameters(id, &ancestor, function);
+                match seen.get(&function.key) {
+                    Some((first, known))
+                        if *known != parameters && !reported.contains(&function.key) =>
+                    {
+                        reported.push(function.key.clone());
+                        errors.push(format!(
+                            "joining the members '{}' of '{}' and '{}', which take different parameter types, is not supported yet",
+                            member_name(&function.key),
+                            first.name,
+                            ancestor.name
+                        ));
+                    }
+                    Some(_) => {}
+                    None => {
+                        seen.insert(function.key.clone(), (ancestor.clone(), parameters));
+                    }
+                }
+            }
+        }
+        let joined = errors.is_empty();
+        for message in errors {
+            self.override_error(
+                message,
+                Some(
+                    "declare both members in one supertype, or give one of them another name"
+                        .to_string(),
+                ),
+                span,
+            );
+        }
+        joined
+    }
+
+    /// The key under which the class or interface `id` keeps the member function `function`
+    /// it declares.
+    pub(super) fn declared_function_key(
+        &self,
+        id: &NominalId,
+        function: &prism_ast::FunctionDecl,
+    ) -> Option<String> {
+        // One probe for a name declared once, else the keys of its overloads.
+        let info = self.classes.get(id)?;
+        let single = function_key(&function.name);
+        std::iter::once(&single)
+            .chain(info.overloads.get(&function.name).into_iter().flatten())
+            .find(|key| {
+                matches!(info.members.get(*key),
+                    Some(Member::Function(registered)) if registered.span == function.span)
+            })
+            .cloned()
+    }
+
     /// Records the members of the class or interface `id` in its type-table record.
     pub(super) fn record_hierarchy(&mut self, id: &NominalId) {
         let Some(info) = self.classes.get(id) else {
@@ -508,6 +796,7 @@ impl TypeChecker {
             self.types.set_class_hierarchy(id, record);
         }
         self.member_owners.borrow_mut().clear();
+        self.member_sets.borrow_mut().clear();
         self.table_positions.borrow_mut().clear();
     }
 
@@ -709,6 +998,37 @@ impl TypeChecker {
         Some(self.coerce_to(object, &target))
     }
 
+    /// The receiver `receiver` of type `reached` upcast to `owner`, the class or interface type
+    /// that declares a member chosen among overloads, with the arguments `reached` gives it;
+    /// `None` when `reached` is that type already.
+    pub(super) fn upcast_to_owner(
+        &mut self,
+        receiver: prism_typed_tree::ExpressionId,
+        reached: &Type,
+        owner: &Type,
+    ) -> Option<(prism_typed_tree::ExpressionId, Type)> {
+        let (Type::Class { id, .. } | Type::Interface { id, .. }) = reached else {
+            return None;
+        };
+        let (Type::Class { id: owner, .. } | Type::Interface { id: owner, .. }) = owner else {
+            return None;
+        };
+        if id == owner {
+            return None;
+        }
+        let target = match (
+            self.object_type(owner),
+            self.arguments_toward(reached, owner),
+        ) {
+            (Type::Class { id, .. }, Some(arguments)) => Type::Class { id, arguments },
+            (Type::Interface { id, .. }, Some(arguments)) => Type::Interface { id, arguments },
+            (target, _) => target,
+        };
+        let object = self.peel_indirection_nodes(receiver);
+        let object = self.consume(object);
+        Some((self.coerce_to(object, &target), target))
+    }
+
     /// `this`, as a value of the supertype `target`, for a `super` call or read.
     pub(super) fn super_receiver(
         &mut self,
@@ -835,7 +1155,12 @@ impl TypeChecker {
         let key = if extension.property || member.ends_with(prism_ast::decl::SETTER_SUFFIX) {
             member.to_string()
         } else {
-            function_key(member)
+            // An overload's key carries the parameter types its symbol carries (D2 of
+            // `class-constructors-and-overloads`).
+            prism_typed_tree::hierarchy::function_key_of(
+                member,
+                extension.symbol.signature().as_ref(),
+            )
         };
         let Some(info) = self.classes.get(&id) else {
             return direct;
@@ -1007,7 +1332,8 @@ impl TypeChecker {
             .iter()
             .filter_map(|member| match member {
                 ClassMember::Function(function) => Some((
-                    function_key(&function.function.name),
+                    self.declared_function_key(id, &function.function)
+                        .unwrap_or_else(|| function_key(&function.function.name)),
                     function.function.span,
                     function.modifiers,
                     function.function.body.is_some(),
@@ -1128,10 +1454,19 @@ impl TypeChecker {
                     span,
                 ),
                 (true, None, None) => self.override_error(
-                    format!(
-                        "'{}' overrides nothing: no supertype of '{}' declares it",
-                        name, class.name
-                    ),
+                    match self.inherited_overload_texts(id, &name) {
+                        texts if texts.is_empty() => format!(
+                            "'{}' overrides nothing: no supertype of '{}' declares it",
+                            name, class.name
+                        ),
+                        texts => format!(
+                            "'{}' overrides nothing: no member '{}' that '{}' inherits has its parameter types; the inherited ones are {}",
+                            name,
+                            name,
+                            class.name,
+                            texts.join(" and ")
+                        ),
+                    },
                     Some(
                         "remove 'override', or check the member's name and parameters".to_string(),
                     ),
@@ -1469,6 +1804,19 @@ impl TypeChecker {
                 && !ANY_MEMBERS.contains(&function_key(name).as_str())
             {
                 return None;
+            }
+            // An overloaded name: one of its functions implemented, the call choosing among
+            // them (D3 of `class-constructors-and-overloads`).
+            if checker.overloaded_member_names.contains(name) {
+                let set = checker.member_functions(owner, name);
+                if !set.is_empty() {
+                    return Some(set.iter().any(|(_, key)| {
+                        matches!(
+                            checker.types.implementation(owner, key),
+                            Implementation::Declared(_) | Implementation::Any
+                        )
+                    }));
+                }
             }
             // The key the member has: a function's, else a property's.
             let function = function_key(name);

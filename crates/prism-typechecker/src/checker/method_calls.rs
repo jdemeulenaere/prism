@@ -90,7 +90,13 @@ impl TypeChecker {
         if let ExprKind::Super { qualifier } = &target.kind {
             let receiver = self.super_class(target.span).and_then(|class| {
                 let owner = self.super_target(&class, qualifier.as_ref(), member, span)?;
-                let owner = self.super_implementer(&owner, &super::classes::function_key(member));
+                // An overloaded name is chosen among the supertype's members by the call's
+                // arguments (D3 of `class-constructors-and-overloads`).
+                let owner = if self.overloaded_member_names.contains(member) {
+                    owner
+                } else {
+                    self.super_implementer(&owner, &super::classes::function_key(member))
+                };
                 self.super_receiver(&owner, target.span)
             });
             let Some(receiver) = receiver else {
@@ -148,8 +154,8 @@ impl TypeChecker {
     pub(super) fn method_call_on(
         &mut self,
         call: MethodCall,
-        receiver: ExpressionId,
-        is_place: bool,
+        mut receiver: ExpressionId,
+        mut is_place: bool,
         writable: bool,
         span: Span,
     ) -> ExpressionId {
@@ -162,7 +168,13 @@ impl TypeChecker {
             args,
             expected,
         } = call;
-        let receiver_ty = self.ty(receiver);
+        let mut receiver_ty = self.ty(receiver);
+        // A member the narrowed type does not have is looked up in the other types known of
+        // the path, then its declared type, as Kotlin's intersection types do (D10 of
+        // `class-constructors-and-overloads`).
+        if let Some(retyped) = self.read_as_type_with_member(receiver, member) {
+            receiver_ty = retyped;
+        }
         if receiver_ty == Type::Error {
             return self.give_up_call(receiver, args, span);
         }
@@ -406,6 +418,19 @@ impl TypeChecker {
                     span,
                 ) {
                     Ok((found, call)) => {
+                        // A member a supertype declares receives the object as that supertype,
+                        // as an inherited member does (D3 of
+                        // `class-constructors-and-overloads`).
+                        if let ExtensionLookup::Found { extension, .. } = &found {
+                            if let Some((upcast, target)) =
+                                self.upcast_to_owner(receiver, &reached, &extension.receiver)
+                            {
+                                receiver = upcast;
+                                receiver_ty = target.clone();
+                                reached = target;
+                                is_place = false;
+                            }
+                        }
                         lookup = found;
                         overloaded = call.map(|call| (call, name));
                     }
@@ -669,25 +694,41 @@ impl TypeChecker {
                 if self.class_member(id, member).is_some() =>
             {
                 let id = id.clone();
+                // Private to `this` by name: every overload of a private name that breaks
+                // variance is (D8 of `generic-classes`).
                 self.check_private_to_this(&id, &format!("{}()", member), receiver, callee.span);
+                // The member function the call chose, among the overloads of its name.
+                let chosen = self
+                    .member_function_like(&id, member, &extension)
+                    .map(|function| (function.span, function.written));
                 if self.classes.get(&id).is_some_and(|info| info.own) {
                     let key = InferenceKey::Extension {
                         receiver: ReceiverKey::Nominal(id.clone()),
                         name: member.to_string(),
                         context: None,
-                        at: self
-                            .class_function(&id, member)
-                            .map_or(0, |function| function.span.start),
+                        at: match chosen {
+                            Some((span, _)) => span.start,
+                            None => self
+                                .class_function(&id, member)
+                                .map_or(0, |function| function.span.start),
+                        },
                     };
                     self.ensure_key_inferred(&key, callee.span);
-                    match self.class_member_extension(&id, member) {
-                        Some(refined) => Box::new(refined.clone()),
+                    let refined = match chosen {
+                        Some(_) => self
+                            .member_function_like(&id, member, &extension)
+                            .map(|function| function.extension.clone()),
+                        // An extension, or a member another type declares: the one chosen.
+                        None => None,
+                    };
+                    match refined {
+                        Some(refined) => Box::new(refined),
                         None => extension,
                     }
-                } else if matches!(
-                    self.class_member(&id, member),
-                    Some(super::classes::Member::Function(function)) if !function.written
-                ) {
+                } else if match chosen {
+                    Some((_, written)) => !written,
+                    None => false,
+                } {
                     self.report_unwritten_member(&id, member, callee.span);
                     return self.give_up_call(receiver, args, span);
                 } else {

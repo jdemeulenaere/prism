@@ -1,0 +1,12 @@
+// expect: E4046
+open class A {
+    open fun f(x: Int): Int = 1
+}
+
+interface I {
+    fun f(x: String): Int
+}
+
+class C : A(), I {
+    override fun f(x: String): Int = 2
+}

@@ -184,7 +184,7 @@ const BACKEND_GROWTH: f64 = 4.6;
 /// conversions to `Any`, type tests, casts and comparisons of words cost a constant in every
 /// stage. Their `type`, `mir`, `borrow`, `lower` and `clif` times may each grow at most
 /// `BACKEND_GROWTH` per x4 on average from the smallest size to the largest.
-const LINEAR_STAGES: [&str; 13] = [
+const LINEAR_STAGES: [&str; 14] = [
     "word-coercions",
     "generic-classes",
     "generic-uses",
@@ -193,6 +193,7 @@ const LINEAR_STAGES: [&str; 13] = [
     "generic-overrides",
     "class-objects",
     "class-members",
+    "overloaded-members",
     "deep-hierarchies",
     "wide-interfaces",
     "many-overrides",
@@ -482,6 +483,52 @@ fn class_members(n: usize) -> String {
         writeln!(source, "    w.p{i} += 1\n    sum += w.f{i}({i}) + w.p{i}").unwrap();
     }
     source.push_str("    return sum\n}\nfun main() {\n    println(total(Wide(1)))\n}\n");
+    source
+}
+
+/// `n / 8` open classes of eight overloaded members (four names, an `Int` and a `String`
+/// overload each), each extended by a class that overrides one overload and adds a `Long`
+/// one, and `n` call sites choosing among them through both types (D3 and D12 of
+/// `class-constructors-and-overloads`).
+fn overloaded_members(n: usize) -> String {
+    let classes = (n / 8).max(1);
+    let names = ["a", "b", "c", "d"];
+    let mut source = String::from("import /prism/core\n");
+    for class in 0..classes {
+        writeln!(source, "open class O{class}(val seed: Int) {{").unwrap();
+        for name in names {
+            writeln!(source, "    open fun {name}(x: Int): Int = seed + x").unwrap();
+            writeln!(
+                source,
+                "    open fun {name}(x: String): Int = seed + x.length"
+            )
+            .unwrap();
+        }
+        writeln!(source, "}}\nclass P{class} : O{class}(1) {{").unwrap();
+        writeln!(source, "    override fun a(x: Int): Int = 2 + x").unwrap();
+        writeln!(source, "    fun a(x: Long): Int = 3").unwrap();
+        source.push_str("}\n");
+    }
+    source.push_str("fun main() {\n    var sum = 0\n");
+    for site in 0..n {
+        let class = site % classes;
+        let name = names[site % 4];
+        let argument = match site % 3 {
+            0 => "1".to_string(),
+            1 => "\"ab\"".to_string(),
+            _ => site.to_string(),
+        };
+        if site % 2 == 0 {
+            writeln!(source, "    sum += P{class}().{name}({argument})").unwrap();
+        } else {
+            writeln!(
+                source,
+                "    val o{site}: O{class} = P{class}()\n    sum += o{site}.{name}({argument})"
+            )
+            .unwrap();
+        }
+    }
+    source.push_str("    println(sum)\n}\n");
     source
 }
 
@@ -2524,6 +2571,7 @@ fn shapes() -> Vec<Shape> {
         shape("shared-captures", true, SIZES, shared_captures),
         shape("class-objects", true, SIZES, class_objects),
         shape("class-members", true, SIZES, class_members),
+        shape("overloaded-members", true, SIZES, overloaded_members),
         shape("deep-hierarchies", true, SIZES, deep_hierarchies),
         shape("wide-interfaces", true, SIZES, wide_interfaces),
         shape("many-overrides", true, SIZES, many_overrides),
