@@ -3152,6 +3152,73 @@ fn measure_shape(shape: &Shape) -> Misses {
     misses
 }
 
+/// The shapes [`smallest_sizes_grow_linearly_in_instructions`] checks in the default
+/// `cargo test`, each at [`QUICK_SIZES`].
+const QUICK_SHAPES: [&str; 2] = ["moves-and-drops", "arguments-clone"];
+const QUICK_SIZES: [usize; 2] = [256, 1024];
+
+/// A check of the default `cargo test`, about a second of its time, so that a quadratic step
+/// of the backend is not left to the benchmark above, which `strings-as-objects` did not run:
+/// each shape of [`QUICK_SHAPES`] is compiled twice at each of [`QUICK_SIZES`], keeping each
+/// stage's fewest instructions, and its `lower` and `clif` may grow at most
+/// [`BACKEND_GROWTH`] per x4, any other stage twice as fast as the size, where the stage runs at
+/// least [`JUDGED_INSTRUCTIONS`] at the larger size. Instructions do not depend on the
+/// machine's load, so the check is judged at any load; where the platform counts none, it is
+/// skipped. A quadratic `lower` grew x10.1 here (`moves-and-drops`), a linear one x4.0.
+#[test]
+fn smallest_sizes_grow_linearly_in_instructions() {
+    if !counts_instructions() {
+        return;
+    }
+    let mut misses = Vec::new();
+    for name in QUICK_SHAPES {
+        let shape = shapes()
+            .into_iter()
+            .find(|shape| shape.name == name)
+            .unwrap_or_else(|| panic!("no shape {}", name));
+        let [small, large] = QUICK_SIZES.map(|size| {
+            let program = Generated {
+                size,
+                source: (shape.generate)(size),
+            };
+            let mut best = compile(&program, shape.compiled);
+            for (best, cost) in best.iter_mut().zip(compile(&program, shape.compiled)) {
+                *best = best.zip(cost).map(|(a, b)| a.least(b));
+            }
+            best
+        });
+        let steps = (QUICK_SIZES[1] as f64 / QUICK_SIZES[0] as f64).log(4.0);
+        for (stage, name) in STAGES.iter().enumerate() {
+            let (Some(Some(small)), Some(Some(large))) = (
+                small[stage].map(|cost| cost.instructions),
+                large[stage].map(|cost| cost.instructions),
+            ) else {
+                continue;
+            };
+            if large < JUDGED_INSTRUCTIONS {
+                continue;
+            }
+            let growth = (large as f64 / small.max(1) as f64).powf(1.0 / steps);
+            let bound = if matches!(*name, "lower" | "clif") {
+                BACKEND_GROWTH
+            } else {
+                8.0
+            };
+            if growth > bound {
+                misses.push(format!(
+                    "{} ({} x{:.2} per x4 in instructions, bound x{})",
+                    shape.name, name, growth, bound
+                ));
+            }
+        }
+    }
+    assert!(
+        misses.is_empty(),
+        "compilation grows super-linearly for {:?}",
+        misses
+    );
+}
+
 #[test]
 #[ignore = "a benchmark: run it with --ignored --nocapture"]
 fn every_stage_compiles_in_linear_time() {
