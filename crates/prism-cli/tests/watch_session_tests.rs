@@ -158,6 +158,69 @@ fn a_file_imported_again_is_read_again() {
     std::fs::remove_dir_all(&root).ok();
 }
 
+/// hot-reload: "Editing the library's sources on disk does nothing": a workspace that holds a
+/// `prism/core.prism` of its own, edited during the session, changes nothing of what the
+/// session runs: `println` is the executable's, which writes the program's line, the file is
+/// never watched, and a save of the entry reloads the entry alone.
+#[test]
+fn editing_the_library_s_sources_on_disk_does_nothing() {
+    let _lock = one_at_a_time();
+    let program = |value: i64| {
+        format!(
+            "package app\nimport /prism/core\nfun main() {{ println({}) }}\n",
+            value
+        )
+    };
+    let root = workspace("library_on_disk", "");
+    std::fs::remove_file(root.join("main.prism")).unwrap();
+    std::fs::create_dir_all(root.join("app")).unwrap();
+    std::fs::create_dir_all(root.join("prism")).unwrap();
+    std::fs::write(root.join("app/main.prism"), program(1)).unwrap();
+    let library_file = prism_resolver::absolute_path(&root.join("prism/core.prism"));
+    std::fs::write(
+        &library_file,
+        "package prism\npublic fun println(x: Int) {}\n",
+    )
+    .unwrap();
+    let entry = prism_resolver::absolute_path(&root.join("app/main.prism"));
+    let mut session = WatchSession::new(&entry, RunOptions::default());
+    session.install_stop_handler();
+    session.install_line_hook();
+    session.stop_at_line(1);
+    assert_eq!(session.start(), ReloadOutcome::Started);
+    // The executable's `println` wrote the program's line: the file on disk declares one that
+    // writes nothing.
+    match session.next_event() {
+        Some(SessionEvent::LineWritten(1)) => session.resume(),
+        other => panic!("expected the program's line, got {:?}", other),
+    }
+    assert_eq!(wait_for_return(&mut session), 0);
+    assert_eq!(session.watched(), std::slice::from_ref(&entry));
+
+    // The workspace's `prism/core.prism` changes: no file of the program, nothing is reloaded.
+    std::fs::write(
+        &library_file,
+        "package prism\npublic fun println(x: Int) { val broken: String = 1 }\n",
+    )
+    .unwrap();
+    assert_eq!(
+        session.reload(std::slice::from_ref(&library_file), Instant::now()),
+        ReloadOutcome::Unchanged
+    );
+    assert_eq!(session.watched(), std::slice::from_ref(&entry));
+
+    // A save of the entry reloads it alone and runs `main` again.
+    session.overlay(entry.clone(), program(2));
+    assert_eq!(
+        session.reload(std::slice::from_ref(&entry), Instant::now()),
+        ReloadOutcome::Started
+    );
+    assert_eq!(wait_for_return(&mut session), 0);
+    assert_eq!(session.exit_status(), 0);
+    assert_eq!(session.watched(), std::slice::from_ref(&entry));
+    std::fs::remove_dir_all(&root).ok();
+}
+
 /// hot-reload: "A broken file created beside the program does nothing": a file that no file of
 /// the program imports is neither watched nor read, so creating it with text that does not
 /// parse, in the directory of the entry, reloads nothing and reports nothing, and a later save

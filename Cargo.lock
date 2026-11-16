@@ -1537,6 +1537,7 @@ dependencies = [
  "prism-formatter",
  "prism-lexer",
  "prism-library",
+ "prism-library-image",
  "prism-mir",
  "prism-parser",
  "prism-pipeline",
@@ -1624,6 +1625,14 @@ dependencies = [
 [[package]]
 name = "prism-library"
 version = "0.1.0"
+
+[[package]]
+name = "prism-library-image"
+version = "0.1.0"
+dependencies = [
+ "prism-library",
+ "prism-pipeline",
+]
 
 [[package]]
 name = "prism-mir"

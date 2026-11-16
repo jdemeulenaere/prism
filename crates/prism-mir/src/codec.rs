@@ -107,6 +107,11 @@ impl<'a> Decoder<'a> {
         Self { bytes, position: 0 }
     }
 
+    /// The number of bytes read.
+    pub fn position(&self) -> usize {
+        self.position
+    }
+
     /// Whether every byte was read.
     pub fn is_finished(&self) -> bool {
         self.position == self.bytes.len()

@@ -29,12 +29,13 @@ struct Program {
     entry: &'static str,
 }
 
-/// The bounds, in millions of instructions to `main`. Before `precompiled-library`: what
-/// `main` measured at `eafaff71` plus 5% (task 1.2; the measured figures are in its
-/// `design.md`).
-const TODO_BOUND: u64 = 646_000_000;
-const MAP_SET_BOUND: u64 = 1_177_000_000;
-const PRINTLN_BOUND: u64 = 62_000_000;
+/// The bounds in instructions to `main`: what stopping point 1 of `precompiled-library`
+/// measured (211.6 M, 266.7 M and 44.5 M, the library precompiled) plus 5%, the owner's rule
+/// (its `design.md`, "Measured at stopping point 1"). The design's interim bounds were 255 M,
+/// 325 M and 55 M.
+const TODO_BOUND: u64 = 223_000_000;
+const MAP_SET_BOUND: u64 = 281_000_000;
+const PRINTLN_BOUND: u64 = 47_000_000;
 
 fn todo_files(main: &str) -> Vec<(String, String)> {
     let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/apps/todo");

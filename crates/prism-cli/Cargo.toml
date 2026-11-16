@@ -28,6 +28,9 @@ prism-runtime = { path = "../prism-runtime" }
 prism-library = { path = "../prism-library" }
 # The per-file pipeline, shared with the precompiled library's builder (D12 of `precompiled-library`).
 prism-pipeline = { path = "../prism-pipeline" }
+# The precompiled library, built by its build script with the pipeline above (D4 of
+# `precompiled-library`).
+prism-library-image = { path = "../prism-library-image" }
 # The UI runtime's host configuration and event script parser, for `prism run --headless`
 # (D16 of `ui-toolkit`).
 prism-ui = { path = "../prism-ui" }

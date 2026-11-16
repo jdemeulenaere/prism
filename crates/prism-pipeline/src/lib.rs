@@ -13,6 +13,7 @@
 pub mod definitions;
 pub mod diagnostics;
 mod error;
+pub mod image;
 mod library_index;
 mod phases;
 mod unwritten_members;

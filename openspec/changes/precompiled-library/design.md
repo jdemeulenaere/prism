@@ -261,3 +261,53 @@ Task 1.3, build times of `prism-cli` (clean: after `cargo clean -p` of the works
 Task 2.2: `cold_start_timing` 615.1 M (todo), 770.0 M (list), 1,120.5 M (map-set), 59.0 M (println): within 0.1% of group 1. `compile_timing` (with `PRISM_ASSERT_TIMING=1`, at load averages 10 to 20 while this worktree's suite ran): two shapes over a bound, neither in code this group moved: `deep-hierarchies` (mir x4.60 per x4, in time only, instructions within bound) and `small-files` (resolve x4.66 per x4 in instructions, bound x4.6), whose stage times `DependencyGraph::from_entries_with_library` alone, in `prism-resolver`, which no group of this change edits. Rerun at stopping point 1 (3.9).
 
 Task 2.3: `[profile.release.build-override] opt-level = 3` is in the workspace `Cargo.toml`. With no build script yet, `prism_codegen` is compiled once in each profile; the count that matters is 3.3's.
+
+### Group 3: the precompiled library
+
+What was built, and where it departs from D3 to D11:
+
+- **The image** (`prism-pipeline/src/image.rs`) is D3's without group 4's parts. Each entry also ends with its **key**, the BLAKE3 hash of its body, written by the builder. A served file's plan entry takes it as both its check key and its code key: a served file needs no key from the cache's inputs (no `file_check_key`, D5's 0.07 M per file), a watch session compares plans by it as by any key, and no cache key can equal it. The key is not checked against the body when an entry is decoded: hashing every reached unit would cost a start more than decoding it, and `the_shipped_library_is_the_library` compares every entry with a fresh compilation in the default suite.
+- **The rule of D6** is `LibraryImage::serves`: a library node; its module's entry; its source byte for byte; its own ABI hash and each direct import's module path and ABI hash, in order, as Phase 1 of this program gives them (group 3 still runs Phase 1 for every file); the target identity compared once per build. Its own ABI hash is compared too, which D6 does not ask: it costs nothing and makes the rule independent of Phase 1's determinism.
+- **What a served file costs a start**: its summary decoded when the plan is made, its unit decoded only when the build needs it (never in a reload, D10), its records decoded only when an instance misses. `record_of` takes a served file's records from its entry, never from the cache, and never writes them.
+- **The cache**: `LibraryBundle::read` reads no library entry when every library file is served (an empty key list), so a program the image serves reads and writes no entry of the library (`build-cache`'s new scenario). Unserved library files keep the library entry exactly as before.
+- **`prism check`** serves the same files by the same rule (`CheckOptions::library_image`), with summaries from the image.
+- **The builder** (`build_library_image`) leaves out a file that fails with every file that imports it, directly or not (a second pass catches files of an import cycle compiled before the failure was known), and returns an error only when the library's graph, its Phase 1 or the backend cannot start; the build script then writes an empty image (read as none) with a warning, and does the same if the builder panics (D11).
+- **Tests**: the new scenarios of `compilation-and-abi`, `build-cache` ("A cold and a warm run of a program over the library", "A program the precompiled library serves writes no library entry") and `standard-library` ("A cold start compiles no library file") are in a new file, `crates/prism-cli/tests/precompiled_library_tests.rs`, rather than `cache_tests.rs` (2,900 lines, tests of the `prism` binary): they compile in the process with test libraries and images, and run a program whose output they compare in a child process of the test binary. "Another target compiles the library" re-encodes the shipped image with another identity string (`ImageEntry::to_module`, `encode_image`). The scenarios of a program's library entry run on a test library in which every file has one more comment (`commented_library`), so that the image serves none. `the_shipped_library_is_the_library`, `a_changed_entry_is_not_the_library` (one byte of `prism/core/pair`'s unit changed in a copy of the image: the comparison names `prism/core/pair: unit` and nothing else) and both halves of "A broken library module is compiled at run time" are in `library_tests.rs`; the builder's half lives there too, since it needs a program run beside it. The test that the bundled library leaves nothing out is `the_shipped_library_is_the_library` itself (every bundled module has an entry, and the build script prints a warning for any left out).
+- **Byte for byte in the shipping configuration**: `the_shipped_library_is_the_library` passes in the debug suite and in `cargo test --release` (the release image, built by the opt-level 3 build script, against a release test binary). The debug and release images differ only in their target identity string (the backend's flags differ between the two builds), so a debug image never serves a release `prism` or the reverse.
+- **Hot reload** needed no code: a watch session's builds take the image through `BuildRequest::image`; library files were never watched. `watch_session_tests.rs`' `editing_the_library_s_sources_on_disk_does_nothing` holds the scenario.
+
+**Sharing the compiled crates** (task 3.3), counted in `cargo build -v` after `cargo clean -p` of each crate: in release, `prism_codegen`, `prism_typechecker`, `cranelift_codegen` and `blake3` are each compiled once (opt-level 3), and `prism_pipeline` once; in debug the same five once each; in a test build (`cargo test --workspace --no-run -v`) `prism_typechecker` once, with the `test-support` feature, and `prism_pipeline` once, so the build script runs the code the tests run. The build script runs once; a second `cargo build` runs nothing; touching `library/prism/core.prism` recompiles `prism-library` (its `include_str!`), reruns the build script and rebuilds `prism-library-image` and `prism-cli`.
+
+**Sizes**: the image is 1,266,762 bytes for 104 files: units 0.97 MB, sources 0.17 MB, records 0.09 MB, summaries 8 KB, imports and hashes 25 KB, header and index 5 KB. `prism` (release) from 16,555,088 to 17,850,144 bytes (+1.30 MB).
+
+**Build times** (task 3.3, the six figures of 1.3 again, at load averages 12 to 17):
+
+| | clean | touch `lower.rs` | touch `core.prism` |
+|---|---|---|---|
+| debug, before | 6.0 s | 1.0 s | 0.8 s |
+| debug, after | 8.2 s | 2.2 s | 2.1 s |
+| release, before | 20.5 s | 6.2 s | 4.0 s |
+| release, after | 24.5 s | 13.1 s | 5.2 s |
+
+The release figure after an edit of a compiler crate is the cost to watch. A `--timings` report of it shows the build script's link (0.7 s) and run (0.4 s) are small; the rest is lost pipelining: `prism-cli` now depends on `prism-library-image`, whose build script needs `prism-codegen` and `prism-pipeline` fully compiled rather than their metadata, so `prism-cli`'s own compilation (9 s in release) no longer overlaps theirs. Not addressed here (D4's risk entry offered a switch to skip the image; it would not restore the overlap). A follow-up for `ROADMAP.md`: let `prism-cli` compile without the image's crate, the `prism` binary and the test binaries linking the image in (a symbol `prism-cli` declares and the leaf crate defines), so that only the final links wait for the build script.
+
+### Measured at stopping point 1
+
+Release build, 2026-11-16, at load averages 12 to 41 (other agents' builds): instructions are the compiling thread's, which load does not move; times are for scale.
+
+| | before (group 1) | after group 3 | design's interim bound | bound set |
+|---|---|---|---|---|
+| todo, to `main` | 615.0 M | 211.6 M (15.1 to 17.0 ms) | 255 M | 223 M |
+| `list` (reported) | 769.9 M | 227.4 M | | |
+| `map-set` | 1,120.7 M | 266.6 M (20.0 to 22.9 ms) | 325 M | 281 M |
+| `println` | 59.2 M | 44.5 M (1.3 ms) | 55 M | 47 M |
+
+Each bound set in `cold_start_timing.rs` and in the `example-apps` delta is the measured figure plus 5%, the owner's rule; the delta's figures were group 4's projections (230 M, 280 M, 50 M), which group 4 replaces with its own measurement plus 5%. The image does better than D5's floor A (254.6 M for the todo app), which read 51 unit entries from disk: D5's projection of about 218 M is met. `PRISM_CACHE=off cold_start_timing` passes with `PRISM_ASSERT_TIMING=1`.
+
+The todo app's cold first frame (`app_frame_timing`, twenty runs, at load averages 41 falling to about 20): median 17.4 ms (smallest 14.7, largest 40.2; 15.5 to 21.1 in its bracket), against 45.2 ms in D5; warm 8.0 ms (5.1 to 14.5). Gate 3's 50 ms is met; group 5's 25 ms target would be.
+
+A debug build's cold start of the todo app (what each of the suite's executable cases pays): 78 to 99 ms to `main` (about 0.99 G instructions), against 241 ms in D5. `cargo test --workspace`: 6,120 passed, 0 failed, 33 ignored (13 more tests than group 2's 6,107), in 152 s at load averages 15 to 20 (207 s before at 15 to 65; the suite's time follows the machine's load more than this change).
+
+`compile_timing` with `PRISM_ASSERT_TIMING=1`: one shape over a bound, `generic-overrides` (type x4.62 per x4, in time only: its instructions are within bound; while other processes used 30% of the cores; the type checker is not touched by this change). The two misses of group 2's run (`deep-hierarchies` mir, `small-files` resolve) are within their bounds here (x4.48 in time and x4.00 in instructions; x4.09 in instructions).
+
+Stopping point 1 is reached: `kotlin-collections` group 5 may start. D15's bound for it stands: a library file it adds costs a program about 0.25 M instructions when reached (decoding and defining its unit; its parse and Phase 1, about 0.47 M, until group 4); instances of generic functions are still compiled per program; the todo app after its flag day at most +5% over this record (211.6 M).

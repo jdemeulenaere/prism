@@ -1,0 +1,13 @@
+[package]
+name = "prism-library-image"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+# The precompiled library (D4 of `precompiled-library`): the build script compiles every bundled
+# library file with the compiler's own pipeline, in the same `cargo build`, and the crate embeds
+# the result. It has no dependencies of its own.
+[build-dependencies]
+prism-pipeline = { path = "../prism-pipeline" }
+prism-library = { path = "../prism-library" }

@@ -18,7 +18,17 @@ use std::sync::Arc;
 
 // The per-file pipeline lives in `prism-pipeline` (D12 of `precompiled-library`); its items keep
 // their paths here.
+use prism_pipeline::image::LibraryImage;
 pub use prism_pipeline::{check_library, WorkspaceError};
+
+/// The precompiled library this executable ships (D4 of `precompiled-library`), parsed once;
+/// `None` when its build script could build none.
+pub fn shipped_library_image() -> Option<&'static LibraryImage> {
+    static IMAGE: std::sync::OnceLock<Option<LibraryImage>> = std::sync::OnceLock::new();
+    IMAGE
+        .get_or_init(|| LibraryImage::parse(prism_library_image::IMAGE))
+        .as_ref()
+}
 pub(crate) use prism_pipeline::{
     elaborate_and_summarize, elaborate_file, extract_abis, module_path, source_of, typecheck_file,
     ElaboratedFile, ProgramAbis,
@@ -45,6 +55,10 @@ pub enum CacheOutcome {
     /// Under `prism run`: the cached verdict was reused, but the file's code was generated
     /// (D9 of `instance-cache`).
     Compiled,
+    /// A library file the precompiled library serves: its summary and code came from the
+    /// executable, and no cache entry was read or written for it (D9 of
+    /// `precompiled-library`).
+    Precompiled,
 }
 
 /// An instance of the program, and whether the cache holds its code (D10 of
@@ -69,6 +83,9 @@ pub struct CheckOptions {
     /// The bundled library, which tests replace to add modules to it (D13 of
     /// `standard-library`). The command line never does.
     pub library: Arc<Library>,
+    /// The precompiled library: the shipped one by default, `None` to check every library
+    /// file (D6 of `precompiled-library`).
+    pub library_image: Option<&'static LibraryImage>,
 }
 
 impl Default for CheckOptions {
@@ -77,6 +94,7 @@ impl Default for CheckOptions {
             cache: None,
             explain_cache: false,
             library: Library::shared(),
+            library_image: shipped_library_image(),
         }
     }
 }
@@ -319,20 +337,31 @@ fn validate_and_extract_abi(
 ) -> Result<CheckReport, WorkspaceError> {
     let (abis, definitions) = extract_abis(graph)?;
     let cache = options.cache.as_ref();
+    // The library files the precompiled library serves, whose summaries come from it (D6 of
+    // `precompiled-library`); the image is compared with the target once.
+    let image = match options.library_image {
+        Some(image) => {
+            let target = prism_codegen::isa::target_identity().map_err(WorkspaceError::Backend)?;
+            image.is_for(&target).then_some(image)
+        }
+        None => None,
+    };
+    let mut served = crate::run::served_library_files(graph, &abis, image);
 
     // Phase 2: Typecheck function bodies and expressions in topological SCC order
     let mut checked_files = Vec::new();
     let mut library_files = Vec::new();
     let mut summaries: Vec<FileSummary> = Vec::new();
 
-    // A check reads the check entries of its library files with one read (R2 of
-    // `explicit-file-imports`), as a start reads their units.
+    // A check reads the check entries of its library files that the precompiled library does
+    // not serve with one read (R2 of `explicit-file-imports`), as a start reads their units.
     let mut library = cache.map(|cache| {
         let library_keys = graph
             .topological_order()
             .iter()
             .flat_map(|cluster| &cluster.files)
             .filter(|path| graph.get_node(path).is_some_and(SourceNode::is_library))
+            .filter(|path| !served.contains_key(path))
             .map(|path| file_check_key(cache.keys(), graph, &abis, path))
             .collect();
         LibraryBundle::read(
@@ -346,7 +375,10 @@ fn validate_and_extract_abi(
     for cluster in graph.topological_order() {
         for file_path in &cluster.files {
             let node = graph.get_node(file_path).expect("node must exist in graph");
-            let key = cache.map(|cache| file_check_key(cache.keys(), graph, &abis, file_path));
+            let precompiled = served.remove(file_path);
+            let key = cache
+                .filter(|_| precompiled.is_none())
+                .map(|cache| file_check_key(cache.keys(), graph, &abis, file_path));
             let cached = match (cache, key.as_ref(), &mut library) {
                 (Some(cache), Some(key), Some(library)) if node.is_library() => {
                     library.body(cache, key, FileSummary::decode)
@@ -355,9 +387,10 @@ fn validate_and_extract_abi(
                 _ => None,
             };
 
-            let (outcome, summary) = match cached {
-                Some(summary) => (CacheOutcome::Reused, summary),
-                None => {
+            let (outcome, summary) = match (precompiled, cached) {
+                (Some((_, summary)), _) => (CacheOutcome::Precompiled, summary),
+                (None, Some(summary)) => (CacheOutcome::Reused, summary),
+                (None, None) => {
                     let file = elaborate_and_summarize(graph, &abis, file_path)?;
                     if let Some((cache, key)) = cache.zip(key.as_ref()) {
                         record_file(&file, cache, key);
@@ -561,6 +594,7 @@ pub fn explain_cache(
             CacheOutcome::Checked => "checked",
             CacheOutcome::Reused => "reused",
             CacheOutcome::Compiled => "compiled",
+            CacheOutcome::Precompiled => "precompiled",
         };
         text.push_str(&format!("  {} {}\n", outcome, shown.join("/")));
     }
@@ -1131,7 +1165,10 @@ mod tests {
             .iter_mut()
             .chain(&mut expected.library_files)
         {
-            file.cache = CacheOutcome::Reused;
+            // A library file the precompiled library serves stays so with a cache.
+            if file.cache != CacheOutcome::Precompiled {
+                file.cache = CacheOutcome::Reused;
+            }
         }
         assert_eq!(warm, expected);
         assert_eq!(uncached.total_files, 2, "library modules are not counted");
@@ -1156,6 +1193,7 @@ mod tests {
                 cache: None,
                 explain_cache: true,
                 library: Arc::clone(&options.library),
+                library_image: options.library_image,
             },
         )
         .unwrap();
@@ -1187,7 +1225,14 @@ mod tests {
             .library_files
             .iter()
             .chain(&warm.checked_files)
-            .all(|file| file.cache == CacheOutcome::Reused));
+            .all(|file| matches!(file.cache, CacheOutcome::Reused | CacheOutcome::Precompiled)));
+        // The injected module differs from the precompiled library, which serves no file named
+        // so: it is checked and reused from the cache (D6 of `precompiled-library`).
+        assert!(warm
+            .library_files
+            .iter()
+            .any(|file| file.path == Path::new("prism/test.prism")
+                && file.cache == CacheOutcome::Reused));
 
         fs::remove_dir_all(&temp).ok();
     }

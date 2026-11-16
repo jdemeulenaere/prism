@@ -1214,8 +1214,8 @@ fn explaining_a_warm_check() {
     let output = workspace.run(&["run", "app/main.prism"]);
     assert_success(&output);
     assert_eq!(workspace.explain("app/main.prism"), lines(&WARM));
-    // The library modules come first, reused here: the workspace's cache already holds the
-    // entries another workspace wrote for them.
+    // The library modules come first, served by the precompiled library: no cache entry was
+    // read or written for them.
     let output = workspace.run(&["check", "--explain-cache", "app/main.prism"]);
     let all = all_explanation_lines(&output);
     // The member files, and `/prism/core` for the program's `println`: the library files
@@ -1223,11 +1223,11 @@ fn explaining_a_warm_check() {
     assert_eq!(
         all[..6],
         lines(&[
-            "reused prism/collections/list.prism",
-            "reused prism/core/bits.prism",
-            "reused prism/core/conversions.prism",
-            "reused prism/core/primitives.prism",
-            "reused prism/core.prism",
+            "precompiled prism/collections/list.prism",
+            "precompiled prism/core/bits.prism",
+            "precompiled prism/core/conversions.prism",
+            "precompiled prism/core/primitives.prism",
+            "precompiled prism/core.prism",
             "reused lib/box.prism"
         ])
     );
@@ -1259,10 +1259,10 @@ fn unreached_modules_are_not_parsed() {
     assert_eq!(
         all_explanation_lines(&output),
         lines(&[
-            "checked prism/collections/list.prism",
-            "checked prism/core/bits.prism",
-            "checked prism/core/conversions.prism",
-            "checked prism/core/primitives.prism",
+            "precompiled prism/collections/list.prism",
+            "precompiled prism/core/bits.prism",
+            "precompiled prism/core/conversions.prism",
+            "precompiled prism/core/primitives.prism",
             "checked main.prism"
         ])
     );
@@ -1288,11 +1288,11 @@ fn an_imported_module_is_parsed() {
     assert_eq!(
         all_explanation_lines(&output),
         lines(&[
-            "checked prism/collections/list.prism",
-            "checked prism/compose/runtime/remember.prism",
-            "checked prism/core/bits.prism",
-            "checked prism/core/conversions.prism",
-            "checked prism/core/primitives.prism",
+            "precompiled prism/collections/list.prism",
+            "precompiled prism/compose/runtime/remember.prism",
+            "precompiled prism/core/bits.prism",
+            "precompiled prism/core/conversions.prism",
+            "precompiled prism/core/primitives.prism",
             "checked main.prism",
         ])
     );
@@ -1433,58 +1433,74 @@ fn the_ui_modules_are_not_in_the_prelude() {
     fs::remove_dir_all(&base).ok();
 }
 
-/// build-cache: "Library entries are shared between workspaces".
+/// build-cache: "Library entries are shared between workspaces": with the bundled library in
+/// which `prism/core/primitives` has one more comment, which the precompiled library therefore
+/// does not serve, the second workspace reuses the entry the first wrote; `remember`, which the
+/// precompiled library serves, has no entry.
 #[test]
 fn library_entries_are_shared_between_workspaces() {
     let base = unique_temp_dir("shared_library");
-    let cache = base.join("cache");
-    let mut outputs = Vec::new();
+    let primitives = prism_library::Library::bundled()
+        .module("prism/core/primitives")
+        .expect("a bundled module")
+        .source
+        .clone();
+    let library = std::sync::Arc::new(prism_library::Library::with_modules(vec![(
+        "prism/core/primitives".to_string(),
+        format!("{}// One more comment.\n", primitives),
+    )]));
+    let options = prism_cli::CheckOptions {
+        cache: Some(prism_cli::cache::BuildCache::open(
+            base.join("cache"),
+            prism_abi::ContentHash::of(b"a compiler"),
+        )),
+        explain_cache: true,
+        library,
+        ..prism_cli::CheckOptions::default()
+    };
+    let mut reports = Vec::new();
     for name in ["first", "second"] {
         let root = base.join(name);
         fs::create_dir_all(&root).unwrap();
         fs::write(
             root.join("main.prism"),
-            format!(
-                "import /prism/collections/list_of\nimport /prism/core\n\nfun main() {{ println(listOf(\"{}\").size) }}\n",
-                name
-            ),
+            "import /prism/compose/runtime/remember\n\nfun main() {}\n",
         )
         .unwrap();
-        let output = Command::new(env!("CARGO_BIN_EXE_prism"))
-            .current_dir(&root)
-            .env("PRISM_CACHE", &cache)
-            .args(["check", "--explain-cache", "main.prism"])
-            .output()
-            .unwrap();
-        outputs.push(all_explanation_lines(&output));
+        let report = prism_cli::check_path_with(&root.join("main.prism"), &options)
+            .unwrap_or_else(|error| panic!("{}", error.render()));
+        reports.push(report);
     }
+    let outcome = |report: &prism_cli::CheckReport, module: &str| {
+        report
+            .library_files
+            .iter()
+            .find(|file| file.path == Path::new(module))
+            .map(|file| file.cache)
+    };
+    use prism_cli::CacheOutcome::{Checked, Precompiled, Reused};
+    for (report, primitives) in reports.iter().zip([Checked, Reused]) {
+        assert_eq!(
+            outcome(report, "prism/core/primitives.prism"),
+            Some(primitives)
+        );
+        assert_eq!(
+            outcome(report, "prism/compose/runtime/remember.prism"),
+            Some(Precompiled)
+        );
+        assert!(report
+            .library_files
+            .iter()
+            .filter(|file| file.path != Path::new("prism/core/primitives.prism"))
+            .all(|file| file.cache == Precompiled));
+    }
+    // The cache holds the check entry of `primitives` alone of the library's, and no library
+    // entry: a library entry of one file is never written.
+    let cache = options.cache.as_ref().unwrap();
     assert_eq!(
-        outputs[0],
-        lines(&[
-            "checked prism/collections/list.prism",
-            "checked prism/collections/list_of.prism",
-            "checked prism/core/bits.prism",
-            "checked prism/core/conversions.prism",
-            "checked prism/core/primitives.prism",
-            "checked prism/core.prism",
-            "checked main.prism",
-            // `listOf` is a library generic (D10 of `vararg`), instantiated for the program.
-            "instantiate prism/collections/list_of::listOf<String>",
-        ])
-    );
-    assert_eq!(
-        outputs[1],
-        lines(&[
-            "reused prism/collections/list.prism",
-            "reused prism/collections/list_of.prism",
-            "reused prism/core/bits.prism",
-            "reused prism/core/conversions.prism",
-            "reused prism/core/primitives.prism",
-            "reused prism/core.prism",
-            "checked main.prism",
-            // A check plans instances without caching their code.
-            "instantiate prism/collections/list_of::listOf<String>",
-        ])
+        cache.reads(),
+        2,
+        "the second check's entry of primitives and of main"
     );
     fs::remove_dir_all(&base).ok();
 }
@@ -2489,11 +2505,42 @@ fn unit_entries_workspace(name: &str) -> Workspace {
 /// One start of `workspace`'s program in this process, with the cache `in-process` of the
 /// workspace: the program, and what the start read and wrote.
 fn start_in_process(workspace: &Workspace) -> (prism_cli::CompiledProgram, usize, usize) {
+    start_in_process_with(workspace, prism_library::Library::shared())
+}
+
+/// The bundled library in which every file has one more comment, so that the precompiled
+/// library serves none of them and they go through the cache: the test library of the
+/// scenarios of a program's library entry (`build-cache`).
+fn commented_library() -> std::sync::Arc<prism_library::Library> {
+    static LIBRARY: std::sync::OnceLock<std::sync::Arc<prism_library::Library>> =
+        std::sync::OnceLock::new();
+    std::sync::Arc::clone(LIBRARY.get_or_init(|| {
+        std::sync::Arc::new(prism_library::Library::with_modules(
+            prism_library::Library::bundled()
+                .modules()
+                .iter()
+                .map(|module| {
+                    (
+                        module.path.clone(),
+                        format!("{}// One more comment.\n", module.source),
+                    )
+                })
+                .collect(),
+        ))
+    }))
+}
+
+/// [`start_in_process`] with `library` as the bundled library.
+fn start_in_process_with(
+    workspace: &Workspace,
+    library: std::sync::Arc<prism_library::Library>,
+) -> (prism_cli::CompiledProgram, usize, usize) {
     let options = prism_cli::RunOptions {
         cache: Some(prism_cli::cache::BuildCache::open(
             workspace.cache.join("in-process"),
             prism_abi::ContentHash::of(b"a compiler"),
         )),
+        library,
         ..prism_cli::RunOptions::default()
     };
     let program = prism_cli::compile_program_with(&workspace.root.join("app/main.prism"), &options)
@@ -2511,16 +2558,16 @@ fn library_files(program: &prism_cli::CompiledProgram) -> usize {
         .count()
 }
 
-/// build-cache: "An unchanged program reads one entry per file" and "The library's units are
-/// read once": a file's unit entry holds its summary with its code, and the library entry the
-/// units of the program's library files, so the second start of a program reads one entry for
-/// each workspace file, one for each instance and one for the library, and no check entry.
+/// build-cache: "An unchanged program reads one entry per file": a file's unit entry holds its
+/// summary with its code, and the precompiled library serves the program's library files, so
+/// the second start of a program reads one entry for each workspace file and one for each
+/// instance, none for its library files, and no check entry.
 #[test]
 fn an_unchanged_program_reads_one_entry_per_file() {
     let workspace = unit_entries_workspace("unit_summaries");
     let (first, _, written) = start_in_process(&workspace);
     assert!(first.compiled_functions > 0 && written > 0);
-    assert_eq!(entries_of_kind(&workspace, "library").len(), 1);
+    assert_eq!(entries_of_kind(&workspace, "library").len(), 0);
     let (second, reads, written) = start_in_process(&workspace);
     assert_eq!(second.compiled_functions, 0);
     assert_eq!(written, 0, "a warm start writes nothing");
@@ -2535,10 +2582,10 @@ fn an_unchanged_program_reads_one_entry_per_file() {
     );
     let library = library_files(&second);
     assert!(library >= 3, "{:?}", second.files);
-    // One entry per workspace file and per instance, and one for the library's files.
+    // One entry per workspace file and per instance, and none for the library's files.
     assert_eq!(
         reads,
-        second.files.len() - library + 1 + second.instances.len(),
+        second.files.len() - library + second.instances.len(),
         "{:?} {:?}",
         second.files,
         second.instances
@@ -2584,7 +2631,7 @@ fn entries_of_kind(workspace: &Workspace, kind: &str) -> Vec<PathBuf> {
 #[test]
 fn a_library_entry_stands_for_its_unit_entries() {
     let workspace = unit_entries_workspace("library_entry_alone");
-    let (second, _, _) = start_in_process(&workspace);
+    let (second, _, _) = start_in_process_with(&workspace, commented_library());
     assert_eq!(entries_of_kind(&workspace, "library").len(), 1);
     // Every unit entry is removed, the library files' and the two workspace files': the
     // start takes the library's code from the library entry and compiles the two files again.
@@ -2593,7 +2640,7 @@ fn a_library_entry_stands_for_its_unit_entries() {
     for unit in &units {
         fs::remove_file(unit).unwrap();
     }
-    let (third, _, written) = start_in_process(&workspace);
+    let (third, _, written) = start_in_process_with(&workspace, commented_library());
     assert_eq!(written, 2, "the two workspace files' unit entries");
     for (path, outcome) in &third.files {
         let expected = if path.starts_with("prism/") {
@@ -2614,14 +2661,14 @@ fn a_library_entry_stands_for_its_unit_entries() {
 #[test]
 fn a_damaged_library_entry_is_ignored() {
     let workspace = unit_entries_workspace("library_entry_damaged");
-    let (second, _, _) = start_in_process(&workspace);
+    let (second, _, _) = start_in_process_with(&workspace, commented_library());
     let entries = entries_of_kind(&workspace, "library");
     assert_eq!(entries.len(), 1);
     let mut bytes = fs::read(&entries[0]).unwrap();
     let middle = bytes.len() / 2;
     bytes[middle] ^= 0xff;
     fs::write(&entries[0], &bytes).unwrap();
-    let (third, reads, written) = start_in_process(&workspace);
+    let (third, reads, written) = start_in_process_with(&workspace, commented_library());
     assert_eq!(third.compiled_functions, 0);
     assert_eq!(
         third.files.iter().map(|file| &file.0).collect::<Vec<_>>(),
@@ -2629,7 +2676,7 @@ fn a_damaged_library_entry_is_ignored() {
     );
     assert_eq!(reads, third.files.len() + third.instances.len());
     assert_eq!(written, 1, "the library entry is written again");
-    let (fourth, reads, written) = start_in_process(&workspace);
+    let (fourth, reads, written) = start_in_process_with(&workspace, commented_library());
     assert_eq!(written, 0);
     assert_eq!(
         reads,
@@ -2643,7 +2690,7 @@ fn a_damaged_library_entry_is_ignored() {
 #[test]
 fn a_program_keeps_one_library_entry() {
     let workspace = unit_entries_workspace("library_entry_per_program");
-    start_in_process(&workspace);
+    start_in_process_with(&workspace, commented_library());
     assert_eq!(entries_of_kind(&workspace, "library").len(), 1);
     let main = |imports: &str| {
         format!(
@@ -2659,7 +2706,7 @@ fn a_program_keeps_one_library_entry() {
         "import /prism/collections/fold\nimport /prism/system\n",
     ] {
         workspace.write("app/main.prism", &main(imports));
-        let (_, _, written) = start_in_process(&workspace);
+        let (_, _, written) = start_in_process_with(&workspace, commented_library());
         assert!(written > 0);
         assert_eq!(
             entries_of_kind(&workspace, "library").len(),
@@ -2667,7 +2714,7 @@ fn a_program_keeps_one_library_entry() {
             "{}",
             imports
         );
-        let (program, reads, written) = start_in_process(&workspace);
+        let (program, reads, written) = start_in_process_with(&workspace, commented_library());
         assert_eq!((program.compiled_functions, written), (0, 0), "{}", imports);
         assert_eq!(
             reads,
@@ -2680,7 +2727,7 @@ fn a_program_keeps_one_library_entry() {
     let entry = entries_of_kind(&workspace, "library").remove(0);
     let bytes = fs::read(&entry).unwrap();
     fs::write(&entry, &bytes[..bytes.len() / 3]).unwrap();
-    let (program, reads, written) = start_in_process(&workspace);
+    let (program, reads, written) = start_in_process_with(&workspace, commented_library());
     assert_eq!(program.compiled_functions, 0);
     assert_eq!(reads, program.files.len() + program.instances.len());
     assert_eq!(written, 1, "the library entry is written again");
@@ -2694,6 +2741,7 @@ fn a_program_keeps_one_library_entry() {
             workspace.cache.join("in-process"),
             prism_abi::ContentHash::of(b"a compiler"),
         )),
+        library: commented_library(),
         ..prism_cli::RunOptions::default()
     };
     let other = prism_cli::compile_program_with(&workspace.root.join("app/other.prism"), &options)
@@ -2702,14 +2750,15 @@ fn a_program_keeps_one_library_entry() {
     assert_eq!(entries_of_kind(&workspace, "library").len(), 2);
 }
 
-/// One `prism check` of `workspace`'s program in this process, with its in-process cache: the
-/// report, and what the check read and wrote.
+/// One `prism check` of `workspace`'s program in this process, with its in-process cache and
+/// the test library of [`commented_library`]: the report, and what the check read and wrote.
 fn check_in_process(workspace: &Workspace) -> (prism_cli::CheckReport, usize, usize) {
     let options = prism_cli::CheckOptions {
         cache: Some(prism_cli::cache::BuildCache::open(
             workspace.cache.join("in-process"),
             prism_abi::ContentHash::of(b"a compiler"),
         )),
+        library: commented_library(),
         ..prism_cli::CheckOptions::default()
     };
     let report = prism_cli::check_path_with(&workspace.root.join("app/main.prism"), &options)

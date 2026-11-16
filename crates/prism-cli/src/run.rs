@@ -29,6 +29,7 @@ use prism_codegen::{
     PlannedInstance, Program, UnitArtifact, ValueKeys,
 };
 use prism_mir::{FileSummary, GenericRecord, MirFile};
+use prism_pipeline::image::{ImageEntry, LibraryImage};
 use prism_resolver::{DependencyGraph, SourceNode};
 use prism_typed_tree::instantiation::generic_name;
 use prism_typed_tree::{DeclarationPath, Item, NominalId, TypeTable};
@@ -60,6 +61,10 @@ pub struct RunOptions {
     /// The bundled library, which tests replace to add modules to it (D13 of
     /// `standard-library`). The command line never does.
     pub library: std::sync::Arc<prism_library::Library>,
+    /// The precompiled library, which serves each library file whose inputs are its entry's
+    /// (D6 of `precompiled-library`): the shipped one by default, `None` to compile every
+    /// library file, as tests that compare with a fresh compilation do.
+    pub library_image: Option<&'static LibraryImage>,
     /// `--headless[=<w>x<h>] [--events <script>]`: `runApp` runs headless, with the parsed
     /// script (D16 of `ui-toolkit`); `None` leaves the host as configured.
     pub headless: Option<HeadlessOptions>,
@@ -135,6 +140,7 @@ impl Default for RunOptions {
             cache: None,
             explain_cache: false,
             library: prism_library::Library::shared(),
+            library_image: crate::workspace::shipped_library_image(),
             headless: None,
             screenshot: None,
             frame_stats: false,
@@ -305,6 +311,8 @@ pub(crate) struct BuildRequest<'a> {
     /// The plan of the code that is running, or `None` to build every unit: only the units
     /// whose code key is not in it are built (D9 of `hot-reload`).
     pub running: Option<&'a BuildPlan>,
+    /// The precompiled library, or `None` to compile every library file.
+    pub image: Option<&'a LibraryImage>,
 }
 
 /// One unit a build defines, with its artifact.
@@ -351,6 +359,9 @@ struct FileState {
     checked_now: bool,
     check_key: ContentHash,
     code_key: ContentHash,
+    /// Its entry of the precompiled library, when the library file is served from it: its
+    /// summary, code and records come from there, and its keys are the entry's.
+    precompiled: Option<ImageEntry>,
 }
 
 /// One instance of a program being built: its plan and its code key.
@@ -377,10 +388,14 @@ pub(crate) fn build_program(
         keys,
         kept,
         running,
+        image,
     } = request;
     let (graph, cache, running) = (*graph, *cache, *running);
     let (abis, definitions) = extract_abis(graph)?;
     let target = prism_codegen::isa::target_identity().map_err(WorkspaceError::Backend)?;
+    // The library files the precompiled library serves: no check key, no cache entry, no
+    // Phase 2 (D6 and D9 of `precompiled-library`).
+    let mut served = served_library_files(graph, &abis, image.filter(|i| i.is_for(&target)));
 
     let mut files: Vec<FileState> = Vec::new();
     // The code of the files whose unit entry gave their summary, by position in `files`.
@@ -392,12 +407,18 @@ pub(crate) fn build_program(
         .flat_map(|cluster| &cluster.files)
         .map(|path| {
             let node = graph.get_node(path).expect("node must exist in graph");
-            let check_key = file_check_key(keys, graph, &abis, path);
-            let code_key = keys.unit_key(&check_key, &target);
+            let (check_key, code_key) = match served.get(path) {
+                Some((entry, _)) => (entry.key, entry.key),
+                None => {
+                    let check_key = file_check_key(keys, graph, &abis, path);
+                    (check_key, keys.unit_key(&check_key, &target))
+                }
+            };
             (path, node, check_key, code_key)
         })
         .collect();
-    // A program that starts reads the units of its library files with one read.
+    // A program that starts reads the units of its library files that the precompiled
+    // library does not serve with one read.
     let mut library = match (cache, running) {
         (Some(cache), None) => Some(LibraryBundle::read(
             cache,
@@ -405,7 +426,7 @@ pub(crate) fn build_program(
             &crate::workspace::program_identity(graph),
             keyed
                 .iter()
-                .filter(|(_, node, _, _)| node.is_library())
+                .filter(|(path, node, _, _)| node.is_library() && !served.contains_key(*path))
                 .map(|(_, _, _, code_key)| *code_key)
                 .collect(),
         )),
@@ -413,6 +434,21 @@ pub(crate) fn build_program(
     };
     for (path, node, check_key, code_key) in keyed {
         let module = module_path(node);
+        if let Some((entry, summary)) = served.remove(path) {
+            loaded_units.push(None);
+            files.push(FileState {
+                path: path.clone(),
+                module,
+                outcome: CacheOutcome::Precompiled,
+                summary,
+                elaborated: None,
+                checked_now: false,
+                check_key,
+                code_key,
+                precompiled: Some(entry),
+            });
+            continue;
+        }
         let kept = kept
             .files
             .get(path)
@@ -439,6 +475,7 @@ pub(crate) fn build_program(
                 checked_now: false,
                 check_key,
                 code_key,
+                precompiled: None,
             });
             continue;
         }
@@ -453,6 +490,7 @@ pub(crate) fn build_program(
                 checked_now: false,
                 check_key,
                 code_key,
+                precompiled: None,
             },
             None => match cache.and_then(|cache| cache.read_check(&check_key)) {
                 Some(summary) => FileState {
@@ -464,6 +502,7 @@ pub(crate) fn build_program(
                     checked_now: false,
                     check_key,
                     code_key,
+                    precompiled: None,
                 },
                 None => {
                     let file = elaborate_and_summarize(graph, &abis, path)?;
@@ -479,6 +518,7 @@ pub(crate) fn build_program(
                         checked_now: true,
                         check_key,
                         code_key,
+                        precompiled: None,
                     }
                 }
             },
@@ -536,6 +576,11 @@ pub(crate) fn build_program(
         .zip(loaded_units)
         .map(|(file, loaded)| match (loaded, cache, file.checked_now) {
             (Some(artifact), _, _) => Some(artifact),
+            (None, _, _) if file.precompiled.is_some() => file
+                .precompiled
+                .as_ref()
+                .filter(|_| is_needed(UnitId::File(file.module.clone())))
+                .and_then(ImageEntry::unit),
             (None, Some(cache), false) if is_needed(UnitId::File(file.module.clone())) => {
                 read_unit(cache, &file.code_key).map(|(_, artifact)| artifact)
             }
@@ -680,6 +725,29 @@ pub(crate) fn build_program(
     })
 }
 
+/// The library files of `graph` that `image` serves (`compilation-and-abi`, "A Precompiled
+/// Library File Serves Only Its Own Inputs"), each with its entry and its decoded summary. The
+/// caller passes the image only when it was built for the process's target.
+pub(crate) fn served_library_files<'a>(
+    graph: &'a DependencyGraph,
+    abis: &crate::workspace::ProgramAbis,
+    image: Option<&LibraryImage>,
+) -> HashMap<&'a PathBuf, (ImageEntry, FileSummary)> {
+    let Some(image) = image else {
+        return HashMap::new();
+    };
+    graph
+        .nodes
+        .iter()
+        .filter(|(_, node)| node.is_library())
+        .filter_map(|(path, _)| {
+            let entry = image.serves(graph, abis, path)?;
+            let summary = entry.summary()?;
+            Some((path, (entry, summary)))
+        })
+        .collect()
+}
+
 /// The initializer hash of each top-level value of the file `node` of module `module`, by the
 /// value's symbol (D8 of `hot-reload`).
 fn initializer_hashes<'a>(
@@ -733,6 +801,7 @@ pub fn compile_program_with(
             keys: &keys,
             kept: &KeptFiles::default(),
             running: None,
+            image: options.library_image,
         },
         &mut linker,
     )?;
@@ -893,8 +962,12 @@ fn record_of<'a>(
             )))
         })?;
     if files[position].elaborated.is_none() && !stored.contains_key(&name) {
-        let from_entry =
-            cache.and_then(|cache| cache.read_record(&ContentHash(planned.record_hash)));
+        // A precompiled file's records are in its entry (D9 of `precompiled-library`).
+        let record_hash = ContentHash(planned.record_hash);
+        let from_entry = match &files[position].precompiled {
+            Some(entry) => entry.record(&record_hash),
+            None => cache.and_then(|cache| cache.read_record(&record_hash)),
+        };
         match from_entry {
             Some(record) => {
                 stored.insert(name.clone(), record);
@@ -904,7 +977,7 @@ fn record_of<'a>(
                 // rewrite its records.
                 let file = &mut files[position];
                 let elaborated = elaborate_and_summarize(graph, abis, &file.path)?;
-                if let Some(cache) = cache {
+                if let (Some(cache), None) = (cache, &file.precompiled) {
                     crate::workspace::record_file(&elaborated, cache, &file.check_key);
                 }
                 file.outcome = CacheOutcome::Checked;

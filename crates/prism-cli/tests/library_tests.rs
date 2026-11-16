@@ -1229,3 +1229,138 @@ fn misused_fact_annotations_in_the_library() {
         rendered
     );
 }
+
+/// What differs between `image` and the bundled library compiled from its sources in this
+/// process, one line per file: a file without an entry, or each output of an entry that is not
+/// byte for byte the fresh compilation's (`standard-library`, "The Precompiled Library Matches
+/// Its Sources").
+fn differences_from_sources(image: &prism_pipeline::image::LibraryImage) -> Vec<String> {
+    let graph = prism_resolver::DependencyGraph::from_library(Library::bundled()).unwrap();
+    let (abis, _) =
+        prism_pipeline::extract_abis(&graph).unwrap_or_else(|error| panic!("{}", error.render()));
+    let mut linker = prism_codegen::Linker::new().unwrap();
+    let mut differences = Vec::new();
+    for cluster in graph.topological_order() {
+        for path in &cluster.files {
+            let fresh =
+                prism_pipeline::image::compile_library_file(&graph, &abis, &mut linker, path)
+                    .unwrap_or_else(|error| panic!("{}", error.render()));
+            let Some(entry) = image
+                .entry(&fresh.module)
+                .and_then(|entry| entry.to_module())
+            else {
+                differences.push(format!("{}: no entry", fresh.module));
+                continue;
+            };
+            for (output, same) in [
+                ("source", entry.source == fresh.source),
+                ("imports", entry.imports == fresh.imports),
+                ("ABI hash", entry.abi_hash == fresh.abi_hash),
+                ("summary", entry.summary == fresh.summary),
+                ("records", entry.records == fresh.records),
+                ("unit", entry.unit == fresh.unit),
+            ] {
+                if !same {
+                    differences.push(format!("{}: {}", fresh.module, output));
+                }
+            }
+        }
+    }
+    differences
+}
+
+/// standard-library: "The shipped library is the library": every bundled file has an entry in
+/// the precompiled library this binary ships, for this process's target, and each entry is
+/// byte for byte what compiling the file from its embedded source gives.
+#[test]
+fn the_shipped_library_is_the_library() {
+    let image = prism_cli::shipped_library_image().expect("the build script built an image");
+    let target = prism_codegen::isa::target_identity().unwrap();
+    assert!(image.is_for(&target), "{}", image.target_identity());
+    assert_eq!(image.modules().count(), MODULES.len());
+    let differences = differences_from_sources(image);
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
+/// The comparison of "The shipped library is the library" names an entry one byte of whose
+/// unit was changed.
+#[test]
+fn a_changed_entry_is_not_the_library() {
+    let image = prism_cli::shipped_library_image().unwrap();
+    let unit = image.entry("prism/core/pair").unwrap().unit;
+    let offset = unit.as_ptr() as usize - prism_library_image::IMAGE.as_ptr() as usize;
+    let mut bytes = prism_library_image::IMAGE.to_vec();
+    bytes[offset + unit.len() / 2] ^= 1;
+    let changed = prism_pipeline::image::LibraryImage::parse(Box::leak(bytes.into_boxed_slice()))
+        .expect("an image");
+    assert_eq!(
+        differences_from_sources(&changed),
+        vec!["prism/core/pair: unit".to_string()]
+    );
+}
+
+/// standard-library: "A broken library module is compiled at run time": the builder leaves
+/// out a module with a type error and every module that imports it, and a program that reaches
+/// it reports the error at the module's path, as without a precompiled library.
+#[test]
+fn a_broken_library_module_is_compiled_at_run_time() {
+    let pair = &Library::bundled().module("prism/core/pair").unwrap().source;
+    let broken = std::sync::Arc::new(Library::with_modules(vec![(
+        "prism/core/pair".to_string(),
+        format!("{}\npublic fun broken(): Int = \"text\"\n", pair),
+    )]));
+    let (bytes, left_out) = prism_pipeline::image::build_library_image(&broken).unwrap();
+    let left_out: BTreeSet<String> = left_out.into_iter().map(|file| file.module).collect();
+    // `pair` and every file that imports it, directly or not.
+    let graph = prism_resolver::DependencyGraph::from_library(&broken).unwrap();
+    let mut expected = BTreeSet::from(["prism/core/pair".to_string()]);
+    loop {
+        let before = expected.len();
+        for node in graph.nodes.values() {
+            if node.direct_imports.iter().any(|import| {
+                expected.contains(&prism_pipeline::module_path(
+                    graph.get_node(import).unwrap(),
+                ))
+            }) {
+                expected.insert(prism_pipeline::module_path(node));
+            }
+        }
+        if expected.len() == before {
+            break;
+        }
+    }
+    assert!(expected.contains("prism/collections/map_of"));
+    assert_eq!(left_out, expected);
+    let image = prism_pipeline::image::LibraryImage::parse(Box::leak(bytes.into_boxed_slice()))
+        .expect("an image");
+    assert_eq!(image.modules().count(), MODULES.len() - expected.len());
+
+    let directory =
+        std::env::temp_dir().join(format!("prism_broken_library_{}", std::process::id()));
+    std::fs::create_dir_all(directory.join("app")).unwrap();
+    let entry = directory.join("app/main.prism");
+    std::fs::write(
+        &entry,
+        "package app\nimport /prism/collections/map_of\nfun main() {}\n",
+    )
+    .unwrap();
+    let error_with = |image| {
+        let options = prism_cli::RunOptions {
+            library: std::sync::Arc::clone(&broken),
+            library_image: image,
+            ..prism_cli::RunOptions::default()
+        };
+        match prism_cli::compile_program_with(&entry, &options) {
+            Ok(_) => panic!("the broken module compiled"),
+            Err(error) => error.render(),
+        }
+    };
+    let with_image = error_with(Some(&*Box::leak(Box::new(image))));
+    assert!(
+        with_image.contains("prism/core/pair.prism"),
+        "{}",
+        with_image
+    );
+    assert_eq!(with_image, error_with(None));
+    std::fs::remove_dir_all(&directory).ok();
+}

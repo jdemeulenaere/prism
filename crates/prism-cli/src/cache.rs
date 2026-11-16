@@ -392,9 +392,14 @@ impl LibraryBundle {
         entry_keys: Vec<ContentHash>,
     ) -> Self {
         let key = cache.keys().library_key(kind, program);
-        let bodies = cache
-            .read_entry(EntryKind::Library, &key)
-            .and_then(|bytes| Self::decode(&bytes, &entry_keys));
+        // A program whose library files the precompiled library all serves has no library
+        // entry to read (`build-cache`, "A program the precompiled library serves writes no
+        // library entry").
+        let bodies = match entry_keys.is_empty() {
+            true => None,
+            false => cache.read_entry(EntryKind::Library, &key),
+        }
+        .and_then(|bytes| Self::decode(&bytes, &entry_keys));
         Self {
             kind,
             key,
