@@ -1,0 +1,18 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun h(x: Int): Int = 1
+fun h(x: Long): Int = 2
+fun k(x: Byte): Int = 3
+fun k(x: Any): Int = 4
+fun s(x: Short): Int = 5
+fun s(x: Long): Int = 6
+
+fun main() {
+    println(h(1 + 2))
+    println(h(3000000000 + 1))
+    println(k(1 + 2))
+    println(k(3))
+    println(s(1 + 2))
+}

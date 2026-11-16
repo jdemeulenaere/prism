@@ -8,8 +8,8 @@
 - **THEN** the first typechecks, and the second is rejected with `E4010`
 
 #### Scenario: No implicit conversion between number types
-- **WHEN** `fun wide(l: Long) {}` and `fun f(n: Int, x: Float) { val l: Long = n; val d: Double = x; wide(n) }` are checked
-- **THEN** the type checker emits `E4002` for each declaration and `E4004` for the call, with help naming `n.toLong()`, `x.toDouble()` and `n.toLong()`
+- **WHEN** `fun wide(l: Long) {}` and `fun f(n: Int, x: Float) { val l: Long = n; val d: Double = x; wide(n); val m: Long = n * 2 }` are checked
+- **THEN** the type checker emits `E4002` for each declaration and `E4004` for the call, with help naming `n.toLong()`, `x.toDouble()`, `n.toLong()` and `(n * 2).toLong()`
 
 ### Requirement: The Number Types Are Scalars
 Wherever these specifications give a rule for the scalars `Int` and `Double` (being `Copy`, `toString()`, the text form of a template part or of a printed argument, equality, a value passed by copy, a `const val`, `++` and `--`), the rule MUST hold for `Byte`, `Short`, `Long` and `Float` too.
@@ -33,12 +33,12 @@ An integer literal without a suffix MUST have the expected type when that is `By
 - **WHEN** `fun f() { val a: Byte = 128; val b: Int = 2147483648; val c: Int = 0xFFFFFFFF; val d: Short = 1L }` is checked
 - **THEN** the type checker emits `E4002` for each declaration
 
-### Requirement: Literal-Only Expressions Take the Expected Type
-An expression made only of unsuffixed integer literals, parentheses, unary `-` and `+`, and binary `+`, `-`, `*`, `/` and `%` MUST, under an expected integer type, be typed with that type given to each of its literals. Without one, each literal MUST be typed on its own. No other operator MUST pass an expected type to a literal operand.
+### Requirement: Literal-Only Expressions Widen to an Expected Long
+An expression made only of unsuffixed integer literals, parentheses, unary `-` and `+`, and binary `+`, `-`, `*`, `/` and `%`, other than a single literal or its negation, MUST be typed as without an expected type: each literal on its own, each operation by "Arithmetic on Number Types". Where a `Long` is expected, an `Int` result MUST then be widened to a `Long`, as in Kotlin, which computes it in `Int`. No operator MUST pass an expected type to a literal operand.
 
 #### Scenario: Arithmetic of literals under an expected Long
-- **WHEN** `fun f() { val year: Long = 24 * 60 * 60 * 1000 * 365; val big = 24 * 60 * 60 * 1000 * 365 }` is checked
-- **THEN** it typechecks, every literal of `year` is a `Long`, and `big` is an `Int`
+- **WHEN** a program declares `val year: Long = 24 * 60 * 60 * 1000 * 365`, `val big: Long = 3000000000 * 2 + 1` and `val small = 24 * 60 * 60 * 1000 * 365` and prints the three, and `fun wide(l: Long): Long = l` printing `wide(2147483647 + 1)`, under `--check-allocations`
+- **THEN** it prints `1471228928`, `6000000001`, `1471228928` and `-2147483648`: the `Int` products wrap before they are widened, and a literal over 32 bits makes a `Long` product
 
 #### Scenario: The expected type stops at a name or a bit function
 - **WHEN** `fun f(n: Int) { val a: Long = n + 1; val b: Long = 1 shl 40 }` is checked
@@ -46,7 +46,7 @@ An expression made only of unsuffixed integer literals, parentheses, unary `-` a
 
 #### Scenario: Literals under an expected Byte
 - **WHEN** `fun f() { val b: Byte = 1 + 2 }` is checked
-- **THEN** the type checker emits `E4002`: both literals are `Byte`s, and their sum is an `Int`
+- **THEN** the type checker emits `E4002`: `1 + 2` is an `Int`
 
 ### Requirement: Floating-Point Literals
 A literal with a fraction or an exponent MUST be a `Double`, and a literal ending in `f` or `F` a `Float`, whatever type is expected: neither MUST adapt to the other, and an integer literal MUST NOT be accepted where a `Float` or a `Double` is expected.
@@ -222,7 +222,7 @@ The type checker MUST infer types for unannotated `val` and `var` bindings, enfo
 - **THEN** the first typechecks, and the type checker emits `E4002` for `b += 1`, whose sum is an `Int`, and for `i += 1L`, whose sum is a `Long`
 
 ### Requirement: The Most Specific Candidate Wins
-Among the candidates that accept a call, the one whose parameter types are each the other's, assignable to them, or met by a type parameter of the other MUST be chosen, an integer literal expression ("Literal-Only Expressions Take the Expected Type") preferring `Int`, then `Long`. Ties MUST be broken, in order, by a candidate that is not generic, by the fewest parameters left to their defaults, and by having no `vararg`.
+Among the candidates that accept a call, the one whose parameter types are each the other's, assignable to them, or met by a type parameter of the other MUST be chosen, an integer literal expression preferring `Int`, then `Long`: a single literal is accepted by an integer type its value fits, and an expression of several literals by the type it has ("Literal-Only Expressions Widen to an Expected Long") or by `Long` for an `Int`. Ties MUST be broken, in order, by a candidate that is not generic, by the fewest parameters left to their defaults, and by having no `vararg`.
 
 #### Scenario: A subtype before its supertype
 - **WHEN** `fun show(x: Int): Int = 1`, `fun show(x: Int?): Int = 2`, `fun pass(n: Int?): Int = show(n)` and a `main` that prints `show(1)`, `pass(3)` and `show(null)` run
@@ -235,6 +235,10 @@ Among the candidates that accept a call, the one whose parameter types are each 
 #### Scenario: An integer literal among overloads
 - **WHEN** `fun f(x: Long): Int = 1`, `fun f(x: Int): Int = 2`, `fun g(x: Long): Int = 3`, `fun g(x: String): Int = 4`, `fun h(x: Int): Int = 5`, `fun h(x: Long): Int = 6` and a `main` that prints `f(1)`, `g(1)`, `g(2 * 3)`, `h(3000000000)` and `f(1L)` run
 - **THEN** it prints `2`, `3`, `3`, `6` and `1`
+
+#### Scenario: Several literals among overloads
+- **WHEN** `fun h(x: Int): Int = 1`, `fun h(x: Long): Int = 2`, `fun k(x: Byte): Int = 3`, `fun k(x: Any): Int = 4`, `fun s(x: Short): Int = 5`, `fun s(x: Long): Int = 6` and a `main` that prints `h(1 + 2)`, `h(3000000000 + 1)`, `k(1 + 2)`, `k(3)` and `s(1 + 2)` run
+- **THEN** it prints `1`, `2`, `4`, `3` and `6`
 
 ### Requirement: Each Argument Is Checked Once
 Each argument expression MUST be checked once, whatever the number of candidates: against the parameter type that the candidates left (those of the call's shape that accept the arguments before it) agree on; otherwise alone, with no expected type, then fitted to the chosen parameter; a lambda, `null` and an integer literal expression after the choice. An error inside an argument MUST be reported once. An argument checked alone that needs its expected type MUST be `E4013`, with help saying what to write.

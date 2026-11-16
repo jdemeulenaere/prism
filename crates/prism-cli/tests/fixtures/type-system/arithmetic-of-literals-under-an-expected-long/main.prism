@@ -1,7 +1,17 @@
 // expect: ok
-fun f(): Long {
+// run: 0
+import /prism/core
+
+fun wide(l: Long): Long = l
+
+fun main() {
+    // Kotlin computes a product of `Int` literals in `Int` and widens it to the `Long`.
     val year: Long = 24 * 60 * 60 * 1000 * 365
-    val big = 24 * 60 * 60 * 1000 * 365
-    val check: Int = big
-    return year
+    // A literal over 32 bits is a `Long`, and so is the arithmetic it takes part in.
+    val big: Long = 3000000000 * 2 + 1
+    val small = 24 * 60 * 60 * 1000 * 365
+    println(year)
+    println(big)
+    println(small)
+    println(wide(2147483647 + 1))
 }

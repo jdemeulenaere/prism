@@ -1,0 +1,20 @@
+error[E4002]: type mismatch: expected 'Long', found 'Int'
+  --> main.prism:5:19
+    5 |     val l: Long = n
+      |                   ^
+   = help: a number is not converted to 'Long' implicitly: convert this 'Int' with 'n.toLong()'
+error[E4002]: type mismatch: expected 'Double', found 'Float'
+  --> main.prism:6:21
+    6 |     val d: Double = x
+      |                     ^
+   = help: a number is not converted to 'Double' implicitly: convert this 'Float' with 'x.toDouble()'
+error[E4004]: argument type mismatch: expected 'Long', found 'Int'
+  --> main.prism:7:10
+    7 |     wide(n)
+      |          ^
+   = help: a number is not converted to 'Long' implicitly: convert this 'Int' with 'n.toLong()'
+error[E4002]: type mismatch: expected 'Long', found 'Int'
+  --> main.prism:8:19
+    8 |     val m: Long = n * 2
+      |                   ^
+   = help: a number is not converted to 'Long' implicitly: convert this 'Int' with '(n * 2).toLong()'

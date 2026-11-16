@@ -49,28 +49,46 @@ impl TypeChecker {
         self.add(kind, ty, span)
     }
 
-    /// Types the literal-only expression `expr` (rule 4 of D3) with `ty`, an integer type, given
-    /// to each of its literals; the operations then run at the types their operands have, by
-    /// the rank rule (D5), so `val b: Byte = 1 + 2` is an `Int` given to a `Byte`. The caller
-    /// has tested `expr` with [`is_integer_literal_expression`]; nothing below tests it again.
-    pub(super) fn infer_literal_arithmetic(&mut self, expr: &Expr, ty: &Type) -> ExpressionId {
+    /// Types the literal-only expression `expr` (rule 4 of D3) where the integer type `ty` is
+    /// expected, as Kotlin does: a single literal, negated or not, takes `ty` when its value fits
+    /// (rules 2 and 3); an expression of several literals is typed as without an expected type,
+    /// each literal on its own and the operations by the rank rule (D5), and an `Int` result is
+    /// then widened where a `Long` is expected. So `val big: Long = 1000000 * 1000000` is
+    /// -727,379,968, computed in `Int` as Kotlin computes it, and `val b: Byte = 1 + 2` is an
+    /// `Int` given to a `Byte`. The caller has tested `expr` with
+    /// [`is_integer_literal_expression`]; nothing below tests it again.
+    pub(super) fn infer_literal_expression(&mut self, expr: &Expr, ty: &Type) -> ExpressionId {
+        if is_single_literal(expr) {
+            return self.infer_literal_arithmetic(expr, Some(ty));
+        }
+        let value = self.infer_literal_arithmetic(expr, None);
+        if *ty == Type::Long && self.ty(value) == Type::Int {
+            self.convert_number(value, &Type::Long)
+        } else {
+            value
+        }
+    }
+
+    /// Types the literal-only expression `expr`, each literal with `expected` (rules 2 and 3
+    /// of D3) and each operation by the rank rule (D5).
+    fn infer_literal_arithmetic(&mut self, expr: &Expr, expected: Option<&Type>) -> ExpressionId {
         match &expr.kind {
             ExprKind::Literal(Literal::Int(value)) => {
-                self.infer_integer_literal(*value, Some(ty), expr.span)
+                self.infer_integer_literal(*value, expected, expr.span)
             }
             ExprKind::Unary {
                 op: UnaryOp::Neg,
                 expr: inner,
             } => {
                 if let ExprKind::Literal(Literal::Int(magnitude)) = &inner.kind {
-                    return self.infer_negated_literal(*magnitude, inner.span, Some(ty), expr.span);
+                    return self.infer_negated_literal(*magnitude, inner.span, expected, expr.span);
                 }
-                let operand = self.infer_literal_arithmetic(inner, ty);
+                let operand = self.infer_literal_arithmetic(inner, expected);
                 self.builtin_unary(UnaryOp::Neg, operand, expr.span)
             }
             ExprKind::Binary { op, left, right } => {
-                let left = self.infer_literal_arithmetic(left, ty);
-                let right = self.infer_literal_arithmetic(right, ty);
+                let left = self.infer_literal_arithmetic(left, expected);
+                let right = self.infer_literal_arithmetic(right, expected);
                 self.builtin_binary(*op, left, right, expr.span)
             }
             _ => unreachable!("only literal-only expressions are typed by their literals"),
@@ -110,7 +128,10 @@ pub(super) fn conversion_help(expr: &Expr, found: &Type, expected: &Type) -> Opt
         ExprKind::Ident(_)
         | ExprKind::This
         | ExprKind::MemberAccess { .. }
-        | ExprKind::Call { .. } => expr.to_string(),
+        | ExprKind::Call { .. }
+        // An operation's text is parenthesized already.
+        | ExprKind::Binary { .. }
+        | ExprKind::Unary { .. } => expr.to_string(),
         _ => format!("({})", expr),
     };
     // A floating-point number has no `toByte()` or `toShort()`: it goes through an `Int`.
@@ -143,7 +164,9 @@ pub(super) fn narrowing_conversion_help(
         ExprKind::Ident(_)
         | ExprKind::This
         | ExprKind::MemberAccess { .. }
-        | ExprKind::Call { .. } => receiver.to_string(),
+        | ExprKind::Call { .. }
+        | ExprKind::Binary { .. }
+        | ExprKind::Unary { .. } => receiver.to_string(),
         _ => format!("({})", receiver),
     };
     Some(format!(
@@ -185,6 +208,46 @@ pub(super) fn fits(value: i64, ty: &Type) -> bool {
         Type::Int => prism_ast::fits_int(value),
         Type::Long => true,
         _ => false,
+    }
+}
+
+/// Whether `expr` is an unsuffixed integer literal or the negation of one (rules 2 and 3 of
+/// D3): the literal-only expressions that take an expected `Byte` or `Short`.
+pub(super) fn is_single_literal(expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::Literal(Literal::Int(_)) => true,
+        ExprKind::Unary {
+            op: UnaryOp::Neg,
+            expr: inner,
+        } => matches!(inner.kind, ExprKind::Literal(Literal::Int(_))),
+        _ => false,
+    }
+}
+
+/// The type of the literal-only expression `expr` of several literals, as
+/// [`TypeChecker::infer_literal_expression`] gives it without an expected type: a `Long` when
+/// one of its literals does not fit an `Int`, else an `Int`.
+pub(super) fn literal_expression_type(expr: &Expr) -> Type {
+    fn has_long(expr: &Expr) -> bool {
+        match &expr.kind {
+            ExprKind::Literal(Literal::Int(value)) => !prism_ast::fits_int(*value),
+            ExprKind::Unary {
+                op: UnaryOp::Neg,
+                expr: inner,
+            } => match &inner.kind {
+                ExprKind::Literal(Literal::Int(magnitude)) => {
+                    !prism_ast::fits_int(magnitude.wrapping_neg())
+                }
+                _ => has_long(inner),
+            },
+            ExprKind::Binary { left, right, .. } => has_long(left) || has_long(right),
+            _ => false,
+        }
+    }
+    if has_long(expr) {
+        Type::Long
+    } else {
+        Type::Int
     }
 }
 

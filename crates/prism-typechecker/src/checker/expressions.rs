@@ -419,13 +419,13 @@ impl TypeChecker {
             return self.fit(expr, inferred, expected, Site::Value, false);
         }
 
-        // An expression of integer literals alone gives each literal the expected integer
-        // type (rule 4 of D3 of `numeric-tower`), tested once here at its root.
+        // An expression of integer literals alone is typed from the expected integer type
+        // (rule 4 of D3 of `numeric-tower`), tested once here at its root.
         if let Some(integer) = super::numbers::expected_integer(Some(expected)) {
             if super::numbers::is_integer_literal_expression(expr) {
                 let integer = integer.clone();
                 let inferred = self.with_origin(Origin::Value, |c| {
-                    c.infer_literal_arithmetic(expr, &integer)
+                    c.infer_literal_expression(expr, &integer)
                 });
                 return self.fit(expr, inferred, expected, Site::Value, false);
             }
@@ -846,7 +846,7 @@ impl TypeChecker {
                         let literal_id = match super::numbers::expected_integer(Some(&other_ty)) {
                             Some(integer) => {
                                 let integer = integer.clone();
-                                self.infer_literal_arithmetic(literal_expr, &integer)
+                                self.infer_literal_expression(literal_expr, &integer)
                             }
                             None => self.infer_equality_operand(literal_expr),
                         };

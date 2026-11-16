@@ -183,20 +183,35 @@ fn literal_preference(ty: &Type) -> u8 {
 }
 
 /// Whether the integer literal expression `expr` can be given for a parameter of type `ty`:
-/// an integer type its value fits (any for an expression of several literals, whose type its
-/// operations give), a type parameter, or a type an `Int` or a `Long` is given to (`Any?`).
+/// an integer type its value fits; for an expression of several literals, the type its
+/// literals and operations give alone, or a `Long` for an `Int` (rule 4 of D3 of
+/// `numeric-tower`); a type parameter; or a type that type is given to (`Any?`).
 fn literal_fits(expr: &Expr, ty: &Type) -> bool {
     let ty = super::ownership::peel_references(ty);
     if ty.mentions_parameter() {
         return true;
     }
-    if let Some(integer) = super::numbers::expected_integer(Some(ty)) {
-        return match &expr.kind {
-            ExprKind::Literal(Literal::Int(value)) => super::numbers::fits(*value, integer),
-            _ => true,
-        };
+    let single = match &expr.kind {
+        ExprKind::Literal(Literal::Int(value)) => Some(*value),
+        ExprKind::Unary { expr: inner, .. } if super::numbers::is_single_literal(expr) => {
+            match &inner.kind {
+                ExprKind::Literal(Literal::Int(magnitude)) => Some(magnitude.wrapping_neg()),
+                _ => None,
+            }
+        }
+        _ => None,
+    };
+    let alone = match single {
+        Some(value) => super::numbers::integer_literal_type(value, None),
+        None => super::numbers::literal_expression_type(expr),
+    };
+    match (super::numbers::expected_integer(Some(ty)), single) {
+        (Some(integer), Some(value)) => super::numbers::fits(value, integer),
+        (Some(integer), None) => {
+            *integer == alone || (*integer == Type::Long && alone == Type::Int)
+        }
+        (None, _) => alone.is_assignable_to(ty),
     }
-    Type::Int.is_assignable_to(ty) || Type::Long.is_assignable_to(ty)
 }
 
 /// The function type a lambda passed for a parameter of type `ty` is checked against: `ty`
