@@ -29,5 +29,5 @@
 
 ## 6. Measurements and documents
 
-- [ ] 6.1 `compile_timing` shape `overloaded-members`; the whole suite with `PRISM_ASSERT_TIMING=1`, every shape over a bound named in the design.
-- [ ] 6.2 The diagnostics catalog (`E4044`, `E4045`, `E4046`), the guide's notes, `ROADMAP.md` (the `class-constructors-and-overloads` line ticked, D4's join as a follow-up); `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets`, the examples' checks, `openspec validate class-constructors-and-overloads --strict`.
+- [x] 6.1 `compile_timing` shape `overloaded-members`; the whole suite with `PRISM_ASSERT_TIMING=1`, every shape over a bound named in the design.
+- [x] 6.2 The diagnostics catalog (`E4044`, `E4045`, `E4046`), the guide's notes, `ROADMAP.md` (the `class-constructors-and-overloads` line ticked, D4's join as a follow-up); `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets`, the examples' checks, `openspec validate class-constructors-and-overloads --strict`.

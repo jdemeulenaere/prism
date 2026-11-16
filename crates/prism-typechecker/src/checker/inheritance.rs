@@ -555,7 +555,22 @@ impl TypeChecker {
             return;
         };
         let has_functions = info.members.keys().any(|key| key.ends_with(')'));
-        if has_functions {
+        // Nothing to re-key, the common case: every function keyed by its name here and in the
+        // record, and none private, whose key would depend on the supertypes'.
+        let untyped = |key: &String| !key.ends_with(')') || key.ends_with("()");
+        let unchanged = info.members.iter().all(|(key, member)| {
+            untyped(key)
+                && !matches!(member, Member::Function(function)
+                    if function.visibility == Visibility::Private)
+        }) && self.types.interface(id).map_or_else(
+            || {
+                self.types
+                    .class_hierarchy(id)
+                    .is_none_or(|hierarchy| hierarchy.members.iter().all(|m| untyped(&m.key)))
+            },
+            |interface| interface.members.iter().all(|m| untyped(&m.key)),
+        );
+        if has_functions && !unchanged {
             let ancestors = self.types.ancestors(id);
             let old = std::mem::take(&mut self.classes.get_mut(id).expect("known").members);
             let mut renamed: std::collections::HashMap<String, Member> =
@@ -684,6 +699,12 @@ impl TypeChecker {
     /// `class-constructors-and-overloads`, not supported yet). One pass over the supertypes'
     /// member functions.
     pub(super) fn check_member_joins(&mut self, id: &NominalId, span: Span) -> bool {
+        // Two supertypes meet only in a type that lists two: below one, the set is its
+        // supertype's, already checked (a chain stays linear).
+        let direct = self.types.direct_supertypes(id).len();
+        if direct < 2 {
+            return true;
+        }
         let mut seen: std::collections::HashMap<String, (NominalId, Vec<Type>)> =
             std::collections::HashMap::new();
         let mut reported: Vec<String> = Vec::new();
@@ -738,16 +759,16 @@ impl TypeChecker {
         id: &NominalId,
         function: &prism_ast::FunctionDecl,
     ) -> Option<String> {
-        self.classes
-            .get(id)?
-            .members
-            .iter()
-            .find_map(|(key, member)| match member {
-                Member::Function(registered) if registered.span == function.span => {
-                    Some(key.clone())
-                }
-                _ => None,
+        // One probe for a name declared once, else the keys of its overloads.
+        let info = self.classes.get(id)?;
+        let single = function_key(&function.name);
+        std::iter::once(&single)
+            .chain(info.overloads.get(&function.name).into_iter().flatten())
+            .find(|key| {
+                matches!(info.members.get(*key),
+                    Some(Member::Function(registered)) if registered.span == function.span)
             })
+            .cloned()
     }
 
     /// Records the members of the class or interface `id` in its type-table record.

@@ -1535,7 +1535,11 @@ impl TypeChecker {
     pub(super) fn class_member(&self, id: &NominalId, name: &str) -> Option<&Member> {
         self.visible_member(id, &function_key(name))
             .or_else(|| {
-                // An overloaded name: the first of its functions the class declares.
+                // An overloaded name: the first of its functions the class declares. A name no
+                // known type overloads costs nothing more.
+                if !self.overloaded_member_names.contains(name) {
+                    return None;
+                }
                 let set = self.member_functions(id, name);
                 let (_, key) = set
                     .iter()
@@ -1621,6 +1625,11 @@ impl TypeChecker {
         extension: &Extension,
     ) -> Option<&MemberFunction> {
         let wanted = extension.symbol.parameter_signature();
+        if !self.overloaded_member_names.contains(name) {
+            return self
+                .member_function_with_key(id, &function_key(name))
+                .filter(|function| function.extension.symbol.parameter_signature() == wanted);
+        }
         let set = self.member_functions(id, name);
         set.iter()
             .filter(|(owner, _)| owner == id)

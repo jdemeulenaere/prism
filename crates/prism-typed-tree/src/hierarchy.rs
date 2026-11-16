@@ -93,6 +93,28 @@ pub fn thunk_member_name(key: &str) -> &str {
     key.strip_suffix(FUNCTION_KEY_SUFFIX).unwrap_or(key)
 }
 
+/// The member functions named `name` among `members`, sorted by key: `name#set` and
+/// `name(...)` follow `name`, and `(` sorts before every character a longer name can go on
+/// with, so the functions of `name` are contiguous.
+fn functions_named<'a>(members: &'a [TableMember], name: &str) -> &'a [TableMember] {
+    let is_function = |key: &str| {
+        key.len() > name.len() && key.starts_with(name) && key.as_bytes()[name.len()] == b'('
+    };
+    let mut start = members.partition_point(|member| member.key.as_str() < name);
+    while start < members.len()
+        && members[start].key.starts_with(name)
+        && !is_function(&members[start].key)
+    {
+        start += 1;
+    }
+    let end = start
+        + members[start..]
+            .iter()
+            .take_while(|member| is_function(&member.key))
+            .count();
+    &members[start..end]
+}
+
 /// The name of the member function keyed `key`, `None` for a property's key.
 pub fn function_name(key: &str) -> Option<&str> {
     key.ends_with(')').then(|| member_symbol(key))
@@ -579,25 +601,49 @@ impl TypeTable {
                 None => return &[],
             },
         };
-        let prefix = format!("{}(", name);
-        let start = members.partition_point(|member| member.key.as_str() < prefix.as_str());
-        let end = start
-            + members[start..]
-                .iter()
-                .take_while(|member| member.key.starts_with(&prefix))
-                .count();
-        &members[start..end]
+        functions_named(members, name)
     }
 
     /// The ancestors of the class or interface `id`: its superclasses, nearest first, then the
     /// interfaces it implements.
     pub fn ancestors(&self, id: &NominalId) -> Vec<NominalId> {
-        let mut ancestors: Vec<NominalId> = if self.is_interface(id) {
-            Vec::new()
-        } else {
-            self.superclass_chain(id).into_iter().skip(1).collect()
-        };
-        ancestors.extend(self.implemented_interfaces(id));
+        self.ancestor_references(id).into_iter().cloned().collect()
+    }
+
+    /// [`Self::ancestors`], borrowed from the records: one walk of the chain, a set guarding a
+    /// cycle, linear in the ancestors and copying no name.
+    pub fn ancestor_references<'a>(&'a self, id: &'a NominalId) -> Vec<&'a NominalId> {
+        let mut seen: std::collections::HashSet<&NominalId> = std::collections::HashSet::new();
+        seen.insert(id);
+        let mut ancestors: Vec<&NominalId> = Vec::new();
+        let mut pending: Vec<&NominalId> = Vec::new();
+        match self.interfaces.get(id) {
+            Some(interface) => pending.extend(interface.supertypes.iter()),
+            None => {
+                let mut current = self.class_hierarchy(id);
+                while let Some(hierarchy) = current {
+                    pending.extend(hierarchy.interfaces.iter());
+                    let Some(superclass) = hierarchy.superclass.as_ref() else {
+                        break;
+                    };
+                    if !seen.insert(superclass) {
+                        break;
+                    }
+                    ancestors.push(superclass);
+                    current = self.class_hierarchy(superclass);
+                }
+            }
+        }
+        let mut interfaces: BTreeSet<&NominalId> = BTreeSet::new();
+        while let Some(interface) = pending.pop() {
+            if interface == id || !interfaces.insert(interface) {
+                continue;
+            }
+            if let Some(record) = self.interfaces.get(interface) {
+                pending.extend(record.supertypes.iter());
+            }
+        }
+        ancestors.extend(interfaces);
         ancestors
     }
 
@@ -615,25 +661,47 @@ impl TypeTable {
             members.sort_by(|a, b| a.key.cmp(&b.key));
             return;
         }
-        let ancestors = self.ancestors(id);
+        let ancestors = self.ancestor_references(id);
         let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
         for member in members.iter() {
             if let Some(name) = function_name(&member.key) {
                 *counts.entry(name.to_string()).or_default() += 1;
             }
         }
+        // The ancestors' member functions of the names `id` declares, by name: a search of each
+        // ancestor's record per name, which allocates nothing.
+        let mut by_name: std::collections::HashMap<&str, Vec<(&NominalId, &TableMember)>> =
+            std::collections::HashMap::new();
+        // Each ancestor's record looked up once.
+        let records: Vec<(&NominalId, &[TableMember])> = ancestors
+            .iter()
+            .copied()
+            .filter_map(|ancestor| {
+                let members: &[TableMember] = match self.interfaces.get(ancestor) {
+                    Some(interface) => &interface.members,
+                    None => &self.class_hierarchy(ancestor)?.members,
+                };
+                (!members.is_empty()).then_some((ancestor, members))
+            })
+            .collect();
+        for name in counts.keys() {
+            let mut found = Vec::new();
+            for (ancestor, members) in &records {
+                for function in functions_named(members, name) {
+                    found.push((*ancestor, function));
+                }
+            }
+            if !found.is_empty() {
+                by_name.insert(name.as_str(), found);
+            }
+        }
         for member in members.iter_mut() {
             let Some(name) = function_name(&member.key).map(str::to_string) else {
                 continue;
             };
-            // The inherited member functions of the name: key, signature, parameter types in
-            // `id`'s terms.
-            let mut inherited: Vec<(&NominalId, &TableMember)> = Vec::new();
-            for ancestor in &ancestors {
-                for function in self.declared_functions(ancestor, &name) {
-                    inherited.push((ancestor, function));
-                }
-            }
+            // The inherited member functions of the name.
+            let inherited: &[(&NominalId, &TableMember)] =
+                by_name.get(name.as_str()).map_or(&[], Vec::as_slice);
             let one_key = inherited
                 .first()
                 .filter(|(_, first)| inherited.iter().all(|(_, other)| other.key == first.key));
