@@ -138,5 +138,5 @@ The stack check on entry to every compiled body and to glue MUST, on its cold pa
 A cast whose check fails MUST call `prism_rt_raise_class_cast`, which never returns, from a cold block of its own, with the word, the descriptor tested for or null, the name of the cast's type and the cast's location. A failed safe cast MUST NOT call it: it gives `null`, after releasing its operand, as a dropped word is released, when the cast consumed it.
 
 #### Scenario: A safe cast in the IR dump
-- **WHEN** `struct Todo { val id: Int }` and `fun f(x: Any): Rc<Todo>? = x as? Rc<Todo>` are declared and `prism dump-clif main.prism` runs
-- **THEN** `f` calls `prism_rt_object_release` with its parameter and returns 0 on the path where the test fails, returns its parameter on the other, and never calls `prism_rt_raise_class_cast`
+- **WHEN** `struct Todo { val id: Int }`, `fun make(): Any = Rc(Todo(1))` and `fun f(): Rc<Todo>? = make() as? Rc<Todo>` are declared and `prism dump-clif main.prism` runs
+- **THEN** `f` calls `prism_rt_object_release` with the call's result and returns 0 on the path where the test fails, returns the result on the other, and never calls `prism_rt_raise_class_cast`
