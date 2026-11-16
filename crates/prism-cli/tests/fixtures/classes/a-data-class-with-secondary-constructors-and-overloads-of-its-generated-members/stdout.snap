@@ -1,0 +1,9 @@
+P(x=3, y=abc)
+P(x=4, y=dflt)
+P(x=3, y=q)
+P(x=50, y=abc)
+P(x=3, y=abc)
+3
+zabc
+true
+4dflt

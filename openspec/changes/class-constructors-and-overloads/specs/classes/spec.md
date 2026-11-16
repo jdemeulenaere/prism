@@ -83,6 +83,10 @@ A call `C(...)`, a `this(...)` delegation, a supertype call and a `super(...)` c
 - **WHEN** `class Code private constructor(val n: Int) { constructor(s: String) : this(s.length) { }; fun twice(): Code = Code(n * 2) }` is declared and `fun main() { val c = Code("abc"); println(c.n); println(c.twice().n) }` runs with `--check-allocations`
 - **THEN** stdout is `3` and `6`, one per line, and the exit status is 0: outside the class the one visible constructor is chosen, and inside it both are candidates
 
+#### Scenario: A data class with secondary constructors and overloads of its generated members
+- **WHEN** `data class P(val x: Int, val y: String) { constructor(s: String) : this(s.length, s); constructor() : this("dflt"); fun copy(x: Long): P = P(x.toInt() * 10, y); fun component1(s: String): String = s + y }` is declared and a `main` prints `P("abc")`, `P()`, `p.copy(y = "q")`, `p.copy(5L)`, `p.copy()`, `p.component1()`, `p.component1("z")` and `p == P(3, "abc")` for `p = P("abc")`, then destructures `P()`, with `--check-allocations`
+- **THEN** stdout is `P(x=3, y=abc)`, `P(x=4, y=dflt)`, `P(x=3, y=q)`, `P(x=50, y=abc)`, `P(x=3, y=abc)`, `3`, `zabc`, `true` and `4dflt`, one per line, as Kotlin prints, and the exit status is 0: the generated members follow the primary constructor, and a written member of another signature overloads them
+
 #### Scenario: Two constructors of one signature
 - **WHEN** `class C(val a: String) { constructor(x: Int) : this(x.toString()) { }; constructor(y: Int) : this("b") { } }` and `class D { constructor(a: Int) { }; constructor(b: Int) { } }` are checked
 - **THEN** the type checker emits `E4010` at the second constructor of each, showing `C(Int)` and `D(Int)`, as two functions of one signature are

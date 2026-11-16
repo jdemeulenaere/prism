@@ -1,0 +1,27 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+data class P(val x: Int, val y: String) {
+    constructor(s: String) : this(s.length, s)
+
+    constructor() : this("dflt")
+
+    fun copy(x: Long): P = P(x.toInt() * 10, y)
+
+    fun component1(s: String): String = s + y
+}
+
+fun main() {
+    val p = P("abc")
+    println(p)
+    println(P())
+    println(p.copy(y = "q"))
+    println(p.copy(5L))
+    println(p.copy())
+    println(p.component1())
+    println(p.component1("z"))
+    println(p == P(3, "abc"))
+    val (n, s) = P()
+    println(n.toString() + s)
+}
