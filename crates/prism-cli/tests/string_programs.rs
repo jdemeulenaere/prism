@@ -62,7 +62,8 @@ impl Rng {
 /// and the case mappings have one answer.
 const ALPHABET: &[char] = &[
     'a', 'b', 'c', 'A', 'B', 'x', 'X', '0', '7', ' ', '-', '/', '.', ':', 'é', 'É', 'ö', 'Ö', 'ß',
-    'ﬁ', 'α', 'Α', 'д', 'Д', '中', '文', '🚀', '😀', '𐐀', '𐐨', '\t', '\u{a0}', '\u{3000}',
+    'ﬁ', 'α', 'Α', 'д', 'Д', '中', '文', '🚀', '😀', '𐐀', '𐐨', '\t', '\u{a0}', '\u{3000}', '٣',
+    '+',
 ];
 
 /// Kotlin's whitespace (`Char.isWhitespace()`).
@@ -101,6 +102,102 @@ fn units_match(a: u16, b: u16, ignore_case: bool) -> bool {
     ua == ub || lower_unit(ua) == lower_unit(ub)
 }
 
+/// Values of the other built-in types appended to a string or put in a template, as the code that
+/// writes them and the text Kotlin gives them.
+const SCALAR_PARTS: &[(&str, &str)] = &[
+    ("7", "7"),
+    ("-12", "-12"),
+    ("5L", "5"),
+    ("true", "true"),
+    ("false", "false"),
+    ("'q'", "q"),
+    ("'é'", "é"),
+    ("1.5", "1.5"),
+    ("-0.25", "-0.25"),
+    ("100.0", "100.0"),
+    ("1.0E10", "1.0E10"),
+    ("0.001", "0.001"),
+    ("1.0E-5", "1.0E-5"),
+];
+
+/// Whether a text holds a surrogate that is not half of a pair.
+fn has_lone_surrogate(units: &[u16]) -> bool {
+    char::decode_utf16(units.iter().copied()).any(|item| item.is_err())
+}
+
+/// A literal that writes `units`, every unit outside printable ASCII as a `\u` escape (a pair as
+/// two, which the lexer joins); `units` must hold no lone surrogate.
+fn escaped_literal(units: &[u16]) -> Text {
+    let mut code = String::from("\"");
+    for unit in units {
+        match *unit {
+            0x20..=0x7E if *unit != u16::from(b'"') && *unit != u16::from(b'\\') && *unit != u16::from(b'$') => {
+                code.push(char::from(*unit as u8))
+            }
+            _ => {
+                let _ = write!(code, "\\u{:04X}", unit);
+            }
+        }
+    }
+    code.push('"');
+    Text {
+        code,
+        value: units.to_vec(),
+    }
+}
+
+/// The JVM's `regionMatches(true, ...)` over two regions of equal length (`compareToCIImpl`):
+/// units that differ are compared again as the scalars they belong to inside their region.
+fn regions_match_ignoring_case(a: &[u16], b: &[u16]) -> bool {
+    fn scalar(region: &[u16], index: usize) -> (u32, bool) {
+        let unit = region[index];
+        let join = |high: u16, low: u16| {
+            0x10000 + ((u32::from(high) - 0xD800) << 10) + (u32::from(low) - 0xDC00)
+        };
+        let high = |u: u16| (0xD800..0xDC00).contains(&u);
+        let low = |u: u16| (0xDC00..0xE000).contains(&u);
+        if low(unit) && index > 0 && high(region[index - 1]) {
+            return (join(region[index - 1], unit), false);
+        }
+        if high(unit) && index + 1 < region.len() && low(region[index + 1]) {
+            return (join(unit, region[index + 1]), true);
+        }
+        (u32::from(unit), false)
+    }
+    fn one(code: u32, upper: bool) -> u32 {
+        match char::from_u32(code) {
+            Some(c) => {
+                let mapped: Vec<char> = if upper {
+                    c.to_uppercase().collect()
+                } else {
+                    c.to_lowercase().collect()
+                };
+                match mapped.as_slice() {
+                    [m] => *m as u32,
+                    _ => code,
+                }
+            }
+            None => code,
+        }
+    }
+    let (mut i, mut j) = (0, 0);
+    while i < a.len() && j < b.len() {
+        if units_match(a[i], b[j], true) {
+            i += 1;
+            j += 1;
+            continue;
+        }
+        let ((x, pair_x), (y, pair_y)) = (scalar(a, i), scalar(b, j));
+        let (ux, uy) = (one(x, true), one(y, true));
+        if ux != uy && one(ux, false) != one(uy, false) {
+            return false;
+        }
+        i += 1 + usize::from(pair_x);
+        j += 1 + usize::from(pair_y);
+    }
+    true
+}
+
 /// The full case mapping of a text, scalar by scalar, a lone surrogate unchanged.
 fn change_case(units: &[u16], upper: bool) -> Units {
     let mut out = Vec::new();
@@ -134,11 +231,13 @@ fn index_of(text: &[u16], needle: &[u16], from: i64, ignore_case: bool) -> i32 {
     let mut index = from;
     while index + needle.len() as i64 <= length {
         let at = index as usize;
-        if needle
-            .iter()
-            .zip(&text[at..])
-            .all(|(a, b)| units_match(*a, *b, ignore_case))
-        {
+        let region = &text[at..at + needle.len()];
+        let found = if ignore_case {
+            regions_match_ignoring_case(needle, region)
+        } else {
+            needle == region
+        };
+        if found {
             return index as i32;
         }
         index += 1;
@@ -203,12 +302,28 @@ fn hash(units: &[u16]) -> i32 {
 }
 
 fn to_int(units: &[u16]) -> Option<i32> {
-    let text = String::from_utf16(units).ok()?;
-    let digits = text.strip_prefix(['+', '-']).unwrap_or(&text);
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+    // The JVM's `Character.digit(c, 10)` for the digits of the alphabet: ASCII and Arabic-Indic.
+    let digit = |unit: u16| match unit {
+        0x30..=0x39 => Some(i64::from(unit - 0x30)),
+        0x660..=0x669 => Some(i64::from(unit - 0x660)),
+        _ => None,
+    };
+    let (negative, digits) = match units.first()? {
+        0x2D => (true, &units[1..]),
+        0x2B => (false, &units[1..]),
+        _ => (false, units),
+    };
+    if digits.is_empty() {
         return None;
     }
-    text.parse::<i32>().ok()
+    let mut value: i64 = 0;
+    for unit in digits {
+        value = value * 10 + digit(*unit)?;
+        if value > 1 << 31 {
+            return None;
+        }
+    }
+    i32::try_from(if negative { -value } else { value }).ok()
 }
 
 /// A string expression: its Prism (and Kotlin) text and its value.
@@ -294,7 +409,7 @@ impl Generator {
         }
         let a = self.string(depth - 1);
         let length = a.value.len();
-        match self.rng.below(17) {
+        match self.rng.below(19) {
             0 => {
                 let b = self.string(depth - 1);
                 let mut value = a.value.clone();
@@ -482,6 +597,43 @@ impl Generator {
                 code: format!("{}.toString()", a.code),
                 value: a.value,
             },
+            // `String + Any?` and template parts of every built-in type.
+            17 => {
+                let (code, text) = SCALAR_PARTS[self.rng.below(SCALAR_PARTS.len())];
+                let mut value = a.value.clone();
+                value.extend(text.encode_utf16());
+                Text {
+                    code: if self.rng.chance(50) {
+                        format!("({} + {})", a.code, code)
+                    } else {
+                        format!("\"${{{}}}${{{}}}\"", a.code, code)
+                    },
+                    value,
+                }
+            }
+            // A string as the subject of a `when`, against its own text written as a literal.
+            18 => {
+                let b = self.string(depth - 1);
+                let c = self.string(depth - 1);
+                let same = self.rng.chance(50) && !has_lone_surrogate(&a.value);
+                let pattern = if same {
+                    escaped_literal(&a.value)
+                } else {
+                    self.literal()
+                };
+                let matched = if same {
+                    true
+                } else {
+                    a.value == pattern.value
+                };
+                Text {
+                    code: format!(
+                        "(when ({}) {{ {} -> {}\n        else -> {} }})",
+                        a.code, pattern.code, b.code, c.code
+                    ),
+                    value: if matched { b.value } else { c.value },
+                }
+            }
             _ => {
                 let b = self.string(depth - 1);
                 let mut value = a.value.clone();
@@ -590,7 +742,7 @@ impl Generator {
                 } else {
                     self.string(2)
                 };
-                let (code, value) = match self.rng.below(8) {
+                let (code, value) = match self.rng.below(10) {
                     0 => (format!("({} == {})", a.code, b.code), a.value == b.value),
                     1 => (format!("({} === {})", a.code, b.code), a.value == b.value),
                     2 => (
@@ -612,11 +764,29 @@ impl Generator {
                     6 => (
                         format!("{}.equals({}, ignoreCase = true)", a.code, b.code),
                         a.value.len() == b.value.len()
-                            && a.value
-                                .iter()
-                                .zip(&b.value)
-                                .all(|(x, y)| units_match(*x, *y, true)),
+                            && regions_match_ignoring_case(&a.value, &b.value),
                     ),
+                    8 => (
+                        format!("{}.startsWith({}, ignoreCase = true)", a.code, b.code),
+                        a.value.len() >= b.value.len()
+                            && regions_match_ignoring_case(&a.value[..b.value.len()], &b.value),
+                    ),
+                    9 => {
+                        let (ao, bo) = (self.rng.below(4), self.rng.below(4));
+                        let n = self.rng.below(5);
+                        let inside = ao + n <= a.value.len() && bo + n <= b.value.len();
+                        (
+                            format!(
+                                "{}.regionMatches({}, {}, {}, {}, ignoreCase = true)",
+                                a.code, ao, b.code, bo, n
+                            ),
+                            inside
+                                && regions_match_ignoring_case(
+                                    &a.value[ao..ao + n],
+                                    &b.value[bo..bo + n],
+                                ),
+                        )
+                    }
                     _ => (
                         format!("(pass({}) == pass({}))", a.code, b.code),
                         a.value == b.value,

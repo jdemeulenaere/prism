@@ -561,7 +561,7 @@ A function used without its import is the error of any unresolved library name, 
 | `format`, `Regex` | tier 2 of `surface.md` §5 |
 | `isNullOrEmpty()`, `isNullOrBlank()`, `orEmpty()` | extensions on a nullable receiver, which the parser rejects today (`E2001`), and the library annotation for the smart cast they give |
 
-`toIntOrNull` accepts what Kotlin accepts for ASCII digits and signs; another Unicode digit gives `null` where Kotlin parses it, until the tables above exist.
+`toIntOrNull` accepts what Kotlin accepts: signs and the decimal digits of the Basic Multilingual Plane, a table of 37 runs (review R2; another Unicode digit gave `null` where Kotlin parses it).
 
 **Compile-time cost.** A program parses and checks the text files it imports, each under 200 lines and cached like any library unit; the member file grows by four declarations. The `string-members` shape calls `n` of these functions.
 
