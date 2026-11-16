@@ -22,7 +22,6 @@ pub mod validate;
 pub use build::{lower_file, lower_owned_file, merge_goto_blocks};
 pub use instantiate::instantiate;
 pub use mir::*;
-pub use raise::error_returns_enabled;
 pub use record::GenericRecord;
 pub use regions::{has_markers, open_regions};
 pub use summary::{DefaultParameter, DefaultSummary, FileSummary, GenericSummary, InstanceRequest};

@@ -323,7 +323,6 @@ impl BodyChecker<'_> {
             StatementKind::StorageLive(_)
             | StatementKind::StorageDead(_)
             | StatementKind::GroupStart(_)
-            | StatementKind::OnError(_)
             | StatementKind::GroupEnd(_)
             | StatementKind::AccessDepth { .. }
             | StatementKind::EndAccesses { .. } => None,
@@ -375,10 +374,7 @@ impl BodyChecker<'_> {
 
     fn terminator(&self, terminator: &TerminatorKind) -> Option<Construct> {
         match terminator {
-            TerminatorKind::Goto(_)
-            | TerminatorKind::Return
-            | TerminatorKind::ReturnError
-            | TerminatorKind::Unreachable => None,
+            TerminatorKind::Goto(_) | TerminatorKind::Return | TerminatorKind::Unreachable => None,
             TerminatorKind::SwitchInt { value, .. } => self.operand(value),
             // A supported value's drop runs its drop glue, if it has any (D9 of
             // `runtime-strings-and-drops`).

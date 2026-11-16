@@ -63,7 +63,7 @@ pub fn statement_effects(statement: &Statement) -> Vec<PlaceEffect> {
             }
         }
         // Region markers read, write, move and drop nothing (D6 of `compose-transform`).
-        StatementKind::GroupStart(_) | StatementKind::GroupEnd(_) | StatementKind::OnError(_) => {}
+        StatementKind::GroupStart(_) | StatementKind::GroupEnd(_) => {}
         // An access writes its record; its end reads the records (D8 of
         // `mutable-fields-through-references`).
         StatementKind::BeginAccess { record, .. } | StatementKind::AccessDepth { record, .. } => {
@@ -110,7 +110,6 @@ pub fn terminator_effects(terminator: &Terminator) -> Vec<PlaceEffect> {
         TerminatorKind::Goto(_)
         | TerminatorKind::Drop { .. }
         | TerminatorKind::Return
-        | TerminatorKind::ReturnError
         | TerminatorKind::Unreachable => {}
     }
     effects

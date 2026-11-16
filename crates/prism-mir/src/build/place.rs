@@ -1162,8 +1162,8 @@ impl Builder<'_> {
             let place = self.place(target);
             // A value in memory is computed in a temporary and copied, so that a call never
             // writes its result over memory that holds a value: a callee that raises leaves
-            // its result unspecified (D3 of `error-returns`).
-            if crate::error_returns_enabled() && is_in_memory(&target_ty) {
+            // its result unspecified (ER-D3 of `error-unwinding`).
+            if is_in_memory(&target_ty) {
                 let value_span = self.expression(value).span;
                 let temporary = self.new_temporary(target_ty.clone(), value_span);
                 self.expression_into(Some(&Place::local(temporary)), value);

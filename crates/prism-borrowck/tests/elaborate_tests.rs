@@ -61,10 +61,6 @@ const TAKE: &str = "fun take(s: String) {}\n";
 /// mir: "A moved value is not dropped".
 #[test]
 fn a_moved_value_is_not_dropped() {
-    // Its dump is the one without error paths (D19 of `error-returns`).
-    if prism_mir::error_returns_enabled() {
-        return;
-    }
     let file = elaborate(&format!("{}fun f(s: String) {{ take(s) }}\n", TAKE));
     let f = body_dump(&file, "f");
     assert!(f.contains("call main::take(move _2)"), "{}", f);
@@ -77,10 +73,6 @@ fn a_moved_value_is_not_dropped() {
 /// mir: "A conditionally moved value is dropped under a flag".
 #[test]
 fn a_conditionally_moved_value_is_dropped_under_a_flag() {
-    // Its dump is the one without error paths (D19 of `error-returns`).
-    if prism_mir::error_returns_enabled() {
-        return;
-    }
     let file = elaborate(&format!(
         "{}fun f(c: Bool, s: String) {{ if (c) take(s) }}\n",
         TAKE
@@ -105,10 +97,6 @@ fn a_conditionally_moved_value_is_dropped_under_a_flag() {
 /// mir: "Assigning over a possibly moved variable".
 #[test]
 fn assigning_over_a_possibly_moved_variable() {
-    // Its dump is the one without error paths (D19 of `error-returns`).
-    if prism_mir::error_returns_enabled() {
-        return;
-    }
     let file = elaborate(&format!(
         "{}fun f(c: Bool) {{ var s = \"a\"; if (c) take(s); s = \"b\" }}\n",
         TAKE
@@ -326,204 +314,4 @@ fn a_conditional_take_apart_drops_its_subject_under_a_flag() {
     let destructure = dump.find("destructure move _2").unwrap();
     assert!(clear < destructure, "{}", dump);
     assert!(dump.contains("drop _2"), "{}", dump);
-}
-
-// Error paths (D7 and D8 of `error-returns`), with the error word on.
-
-/// The block an error of the call in block `block` of `name` continues at, and the drops its
-/// chain makes down to the block that returns, as `(local, flagged)`.
-fn chain(file: &MirFile, name: &str, start: prism_mir::BlockId) -> Vec<(u32, bool)> {
-    let (_, body) = file
-        .bodies
-        .iter()
-        .find(|(_, body)| {
-            matches!(&body.owner, prism_mir::BodyOwner::Function(path) if path.name == name)
-        })
-        .expect("the body");
-    let mut drops = Vec::new();
-    let mut block = start;
-    loop {
-        match &body.blocks[block].terminator.kind {
-            TerminatorKind::Drop { place, target } => {
-                drops.push((place.local.0, false));
-                block = *target;
-            }
-            TerminatorKind::SwitchInt {
-                targets, otherwise, ..
-            } => {
-                let TerminatorKind::Drop { place, .. } = &body.blocks[*otherwise].terminator.kind
-                else {
-                    panic!("a switch on an error path that guards no drop");
-                };
-                drops.push((place.local.0, true));
-                block = targets[0].1;
-            }
-            TerminatorKind::ReturnError => return drops,
-            other => panic!("{:?} on an error path", other),
-        }
-    }
-}
-
-/// The error blocks of the calls of `callee` in `name`, in block order.
-fn call_errors(file: &MirFile, name: &str, callee: &str) -> Vec<prism_mir::BlockId> {
-    let (_, body) = file
-        .bodies
-        .iter()
-        .find(|(_, body)| {
-            matches!(&body.owner, prism_mir::BodyOwner::Function(path) if path.name == name)
-        })
-        .expect("the body");
-    body.blocks
-        .iter()
-        .filter_map(|(_, data)| match &data.terminator.kind {
-            TerminatorKind::Call {
-                callee: prism_mir::Callee::Function(path),
-                error,
-                ..
-            } if path.name == callee => Some(error.expect("an error block")),
-            _ => None,
-        })
-        .collect()
-}
-
-/// The local named `name` of the body of `function`.
-fn local_named(file: &MirFile, function: &str, name: &str) -> u32 {
-    let (_, body) = file
-        .bodies
-        .iter()
-        .find(|(_, body)| {
-            matches!(&body.owner, prism_mir::BodyOwner::Function(path) if path.name == function)
-        })
-        .expect("the body");
-    body.locals
-        .iter()
-        .find(|(_, local)| local.name.as_deref() == Some(name))
-        .map(|(id, _)| id.0)
-        .expect("the local")
-}
-
-#[test]
-fn a_value_moved_before_a_later_call() {
-    if !prism_mir::error_returns_enabled() {
-        return;
-    }
-    let file = elaborate(&format!(
-        "{}fun g() {{}}\nfun f() {{ val a = \"a\"; val b = \"b\"; take(a); g() }}\n",
-        TAKE
-    ));
-    let b = local_named(&file, "f", "b");
-    for error in call_errors(&file, "f", "take")
-        .into_iter()
-        .chain(call_errors(&file, "f", "g"))
-    {
-        assert_eq!(chain(&file, "f", error), [(b, false)], "{}", file.dump());
-    }
-}
-
-#[test]
-fn a_conditionally_moved_value() {
-    if !prism_mir::error_returns_enabled() {
-        return;
-    }
-    let file = elaborate(&format!(
-        "{}fun g() {{}}\nfun f(c: Bool) {{ val s = \"s\"; if (c) take(s); g() }}\n",
-        TAKE
-    ));
-    let s = local_named(&file, "f", "s");
-    let take = call_errors(&file, "f", "take");
-    assert_eq!(chain(&file, "f", take[0]), [], "{}", file.dump());
-    let g = call_errors(&file, "f", "g");
-    assert_eq!(chain(&file, "f", g[0]), [(s, true)], "{}", file.dump());
-}
-
-#[test]
-fn calls_share_their_error_blocks() {
-    if !prism_mir::error_returns_enabled() {
-        return;
-    }
-    let file = elaborate("fun g() {}\nfun f() { val a = \"a\"; g(); val b = \"b\"; g(); g() }\n");
-    let (a, b) = (local_named(&file, "f", "a"), local_named(&file, "f", "b"));
-    let errors = call_errors(&file, "f", "g");
-    assert_eq!(chain(&file, "f", errors[0]), [(a, false)]);
-    assert_eq!(errors[1], errors[2], "{}", file.dump());
-    assert_eq!(chain(&file, "f", errors[1]), [(b, false), (a, false)]);
-}
-
-#[test]
-fn a_hole_gets_a_flag_not_a_second_chain() {
-    if !prism_mir::error_returns_enabled() {
-        return;
-    }
-    let file = elaborate(&format!(
-        "{}fun g() {{}}\nfun f() {{ val a = \"a\"; val b = \"b\"; g(); take(a); g() }}\n",
-        TAKE
-    ));
-    let (a, b) = (local_named(&file, "f", "a"), local_named(&file, "f", "b"));
-    let errors: Vec<_> = call_errors(&file, "f", "g")
-        .into_iter()
-        .chain(call_errors(&file, "f", "take"))
-        .collect();
-    assert!(
-        errors.iter().all(|error| *error == errors[0]),
-        "{}",
-        file.dump()
-    );
-    assert_eq!(chain(&file, "f", errors[0]), [(b, false), (a, true)]);
-}
-
-#[test]
-fn nothing_raises_after_the_return_place_is_assigned() {
-    if !prism_mir::error_returns_enabled() {
-        return;
-    }
-    let file = elaborate(
-        "struct Noisy { val name: String }\noperator mut fun Noisy.drop() { println(name) }\n\
-         fun make(): Noisy { val n = Noisy(\"n\"); return Noisy(\"r\") }\n",
-    );
-    let dump = body_dump(&file, "make");
-    assert!(!dump.contains("drop _0"), "{}", dump);
-}
-
-#[test]
-fn a_var_moved_and_reassigned_in_a_loop_around_a_raising_call() {
-    if !prism_mir::error_returns_enabled() {
-        return;
-    }
-    elaborate(&format!(
-        "{}fun g() {{}}\nfun f(n: Int) {{ var s = \"a\"; var i = 0; while (i < n) {{ take(s); g(); s = \"b\"; g(); i += 1 }} }}\n",
-        TAKE
-    ));
-}
-
-#[test]
-fn a_chain_that_loses_a_value_is_reported() {
-    if !prism_mir::error_returns_enabled() {
-        return;
-    }
-    let mut file = elaborate(&format!(
-        "{}fun g() {{}}\nfun f() {{ val a = \"a\"; g() }}\n",
-        TAKE
-    ));
-    let id = file
-        .bodies
-        .iter()
-        .find(|(_, body)| {
-            matches!(&body.owner, prism_mir::BodyOwner::Function(path) if path.name == "f")
-        })
-        .map(|(id, _)| id)
-        .unwrap();
-    let error = call_errors(&file, "f", "g")[0];
-    let body = &mut file.bodies[id];
-    let TerminatorKind::Drop { target, .. } = body.blocks[error].terminator.kind else {
-        panic!("the error block drops a");
-    };
-    body.blocks[error].terminator.kind = TerminatorKind::Goto(target);
-    let violations = verify_elaborated(&file);
-    assert!(
-        violations
-            .iter()
-            .any(|violation| violation.contains("returns an error while")),
-        "{:?}",
-        violations
-    );
 }

@@ -97,7 +97,6 @@ pub(crate) fn restart_body(
                 destination: Place::local(*local),
                 target: Some(prism_mir::BlockId((index + 1) as u32)),
                 is_compose: false,
-                error: None,
             },
             span,
         ));
@@ -147,10 +146,6 @@ pub(crate) fn restart_body(
             destination: Place::return_place(),
             target: Some(prism_mir::BlockId((call_block + 1) as u32)),
             is_compose: true,
-            // An error of the composable returns from the restart function, after the
-            // block of the return: the kept arguments need no drop (D7 of `error-returns`).
-            error: prism_mir::error_returns_enabled()
-                .then_some(prism_mir::BlockId((call_block + 2) as u32)),
         },
         span,
     ));
@@ -163,17 +158,6 @@ pub(crate) fn restart_body(
         })
         .collect();
     blocks.alloc(block(deads, TerminatorKind::Return, span));
-    if prism_mir::error_returns_enabled() {
-        let error = blocks.alloc(block(Vec::new(), TerminatorKind::ReturnError, span));
-        // The entry check raises there too (D17 of `error-returns`).
-        blocks[prism_mir::BlockId(0)].statements.insert(
-            0,
-            Statement {
-                kind: StatementKind::OnError(error),
-                span,
-            },
-        );
-    }
     let mut body = Body {
         owner: BodyOwner::Restart { function },
         is_compose: false,

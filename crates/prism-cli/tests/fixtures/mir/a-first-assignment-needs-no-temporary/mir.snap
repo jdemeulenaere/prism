@@ -1,0 +1,32 @@
+module main
+fun main::compute(_1: Int): Point @3:1
+  local _0: Point (return)
+  local _1 n: Int (argument)
+  bb0:
+    _0 = struct main::Point(copy _1, copy _1) @3:30
+    return @3:1
+fun main::f(): Int @4:1
+  local _0: Int (return)
+  local _1 p: Point (user, var)
+  local _2: Point (temporary)
+  bb0:
+    storage_live _1 @4:16
+    _1 = struct main::Point(const 1, const 1) @4:24
+    storage_live _2 @4:41
+    _2 = call main::compute(const 2) -> bb1 @4:41
+  bb1:
+    _1 = copy _2 @4:37
+    storage_dead _2 @4:37
+    _0 = copy _1.x @4:60
+    storage_dead _1 @4:53
+    return @4:1
+fun main::g(): Int @5:1
+  local _0: Int (return)
+  local _1 p: Point (user)
+  bb0:
+    storage_live _1 @5:16
+    _1 = call main::compute(const 3) -> bb1 @5:24
+  bb1:
+    _0 = copy _1.y @5:43
+    storage_dead _1 @5:36
+    return @5:1

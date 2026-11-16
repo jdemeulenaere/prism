@@ -134,12 +134,6 @@ pub(crate) struct Rewriter<'a> {
     call_site_ordinals: HashMap<GroupId, u32>,
     /// A `Unit` temporary that operations without a result write.
     unit: Option<LocalId>,
-    /// The error block in effect in the block being replayed (its last `OnError`), which every
-    /// block the replay splits it into starts with again (D7 of `error-returns`).
-    on_error: Option<BlockId>,
-    /// The error block of the compose intrinsic being expanded, which the calls of its
-    /// calculation or content continue at, through a drop of the closure they call in place.
-    intrinsic_error: Option<BlockId>,
 }
 
 impl<'a> Rewriter<'a> {
@@ -172,8 +166,6 @@ impl<'a> Rewriter<'a> {
             key_ordinals: HashMap::new(),
             call_site_ordinals: HashMap::new(),
             unit: None,
-            on_error: None,
-            intrinsic_error: None,
         }
     }
 
@@ -234,13 +226,6 @@ impl<'a> Rewriter<'a> {
         let block = &mut self.blocks[self.current.index()];
         block.statements = std::mem::take(&mut self.pending);
         block.terminator = Terminator { kind, span };
-        // The block that continues the replayed one raises to the same error block.
-        if let Some(target) = self.on_error {
-            self.pending.push(Statement {
-                kind: StatementKind::OnError(target),
-                span,
-            });
-        }
     }
 
     fn push(&mut self, kind: StatementKind, span: Span) {
@@ -302,7 +287,6 @@ impl<'a> Rewriter<'a> {
                 destination,
                 target: Some(next),
                 is_compose: false,
-                error: None,
             },
             span,
         );
@@ -320,19 +304,6 @@ impl<'a> Rewriter<'a> {
         destination: Place,
         span: Span,
     ) {
-        let error = self.intrinsic_error.map(|error| {
-            let current = self.current;
-            let pending = std::mem::take(&mut self.pending);
-            let on_error = self.on_error.take();
-            let cleanup = self.new_block();
-            self.current = cleanup;
-            self.drop_then(Place::local(callee), error, span);
-            self.current = current;
-            self.pending = pending;
-            self.on_error = on_error;
-            cleanup
-        });
-        let calling = self.current;
         self.call(
             Callee::Value(Place::local(callee), span),
             arguments,
@@ -340,11 +311,6 @@ impl<'a> Rewriter<'a> {
             destination,
             span,
         );
-        if let TerminatorKind::Call { error: slot, .. } =
-            &mut self.blocks[calling.index()].terminator.kind
-        {
-            *slot = error;
-        }
     }
 
     /// A call of a composer operation.
@@ -453,7 +419,6 @@ impl<'a> Rewriter<'a> {
             self.current = BlockId(index as u32);
             self.sources.clear();
             self.regions = open.unwrap_or_default();
-            self.on_error = None;
             self.pending.clear();
             let block = std::mem::replace(
                 &mut self.original[index],
@@ -470,17 +435,12 @@ impl<'a> Rewriter<'a> {
             }
             self.terminator(block.terminator);
         }
-        self.on_error = None;
         self.pending.clear();
     }
 
     fn statement(&mut self, statement: Statement) {
         let span = statement.span;
         match statement.kind {
-            StatementKind::OnError(target) => {
-                self.on_error = Some(target);
-                self.push(StatementKind::OnError(target), span);
-            }
             StatementKind::GroupStart(group) => {
                 let key = GroupKey {
                     hash: self.keys.region_or_body(self.id, Some(group)),
@@ -708,9 +668,7 @@ impl<'a> Rewriter<'a> {
                 destination,
                 target,
                 is_compose,
-                error,
             } if builtin.is_compose_runtime() => {
-                self.intrinsic_error = error;
                 let call = IntrinsicCall {
                     builtin,
                     arguments,
@@ -755,12 +713,10 @@ impl<'a> Rewriter<'a> {
                             destination,
                             target,
                             is_compose,
-                            error,
                         },
                         span,
                     );
                 }
-                self.intrinsic_error = None;
             }
             TerminatorKind::Call {
                 callee,
@@ -771,7 +727,6 @@ impl<'a> Rewriter<'a> {
                 destination,
                 target,
                 is_compose: true,
-                error,
             } if self.body.is_compose => {
                 let wrapped = self.start_call_site_group(span);
                 let words = self.change_words(&arguments, span);
@@ -805,7 +760,6 @@ impl<'a> Rewriter<'a> {
                         destination,
                         target: call_target,
                         is_compose: true,
-                        error,
                     },
                     span,
                 );
@@ -1180,10 +1134,7 @@ impl<'a> Rewriter<'a> {
             })
             .collect();
         for block in &mut self.blocks {
-            if matches!(
-                block.terminator.kind,
-                TerminatorKind::Return | TerminatorKind::ReturnError
-            ) {
+            if matches!(block.terminator.kind, TerminatorKind::Return) {
                 block.statements.extend(deads.iter().cloned());
             }
         }
@@ -1208,28 +1159,6 @@ impl<'a> Rewriter<'a> {
         let moved = self.new_block();
         self.blocks.swap(0, moved.index());
         self.entry = moved;
-        // The entry check raises to the error block the replayed entry starts with (D17 of
-        // `error-returns`): the prologue starts with it too.
-        let entry_error = self.blocks[moved.index()]
-            .statements
-            .first()
-            .and_then(|statement| match statement.kind {
-                StatementKind::OnError(target) => Some(target),
-                _ => None,
-            });
-        // So do the drop flags the replayed entry sets first, which that chain may read.
-        let entry_flags: Vec<Statement> = self.blocks[moved.index()]
-            .statements
-            .iter()
-            .skip(usize::from(entry_error.is_some()))
-            .take_while(|statement| match &statement.kind {
-                StatementKind::Assign(place, _) => place.as_local().is_some_and(|local| {
-                    self.body.locals[local].kind == prism_mir::LocalKind::DropFlag
-                }),
-                _ => false,
-            })
-            .cloned()
-            .collect();
         for block in &mut self.blocks {
             for successor in block.terminator.kind.successors_mut() {
                 if *successor == BlockId(0) {
@@ -1243,10 +1172,6 @@ impl<'a> Rewriter<'a> {
             label: label.to_string(),
         };
         self.current = BlockId(0);
-        if let Some(target) = entry_error {
-            self.push(StatementKind::OnError(target), self.span);
-            self.pending.extend(entry_flags);
-        }
         let end = self.end.expect("a composable body has an end");
         let ret = self.new_block();
         if self.body.explicit_groups {
@@ -1574,9 +1499,7 @@ pub(crate) fn renumber_locals(body: &mut Body, first: usize, by: usize) {
                         shift(target);
                     }
                 }
-                StatementKind::GroupStart(_)
-                | StatementKind::GroupEnd(_)
-                | StatementKind::OnError(_) => {}
+                StatementKind::GroupStart(_) | StatementKind::GroupEnd(_) => {}
                 StatementKind::BeginAccess {
                     place: p,
                     record,
@@ -1626,10 +1549,7 @@ pub(crate) fn renumber_locals(body: &mut Body, first: usize, by: usize) {
                 operand(composer, &shift);
                 place(destination, &shift);
             }
-            TerminatorKind::Goto(_)
-            | TerminatorKind::Return
-            | TerminatorKind::ReturnError
-            | TerminatorKind::Unreachable => {}
+            TerminatorKind::Goto(_) | TerminatorKind::Return | TerminatorKind::Unreachable => {}
         }
     }
 }

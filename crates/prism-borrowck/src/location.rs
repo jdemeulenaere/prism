@@ -54,7 +54,7 @@ pub fn successor(kind: &TerminatorKind, index: usize) -> Option<BlockId> {
             1 => Some(*missing),
             _ => None,
         },
-        TerminatorKind::Return | TerminatorKind::ReturnError | TerminatorKind::Unreachable => None,
+        TerminatorKind::Return | TerminatorKind::Unreachable => None,
     }
 }
 

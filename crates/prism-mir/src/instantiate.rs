@@ -220,7 +220,6 @@ impl Instance<'_> {
                 StatementKind::assign(self.place(place), self.rvalue(rvalue))
             }
             StatementKind::Read(place) => StatementKind::Read(self.place(place)),
-            StatementKind::OnError(target) => StatementKind::OnError(*target),
             StatementKind::KeepShare(place) => StatementKind::KeepShare(self.place(place)),
             StatementKind::CheckInitialized {
                 place,
@@ -293,9 +292,7 @@ impl Instance<'_> {
                 destination,
                 target,
                 is_compose,
-                error,
             } => TerminatorKind::Call {
-                error: *error,
                 parameter_kinds: parameter_kinds.clone(),
                 callee: match callee {
                     Callee::Value(place, span) => Callee::Value(self.place(place), *span),
@@ -324,7 +321,6 @@ impl Instance<'_> {
                 target: *target,
                 is_compose: *is_compose,
             },
-            TerminatorKind::ReturnError => TerminatorKind::ReturnError,
             TerminatorKind::Drop { place, target } => {
                 let place = self.place(place);
                 let drops = place

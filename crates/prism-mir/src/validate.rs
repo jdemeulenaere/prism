@@ -63,13 +63,7 @@ impl Validator<'_> {
             return;
         }
         for (block, data) in self.body.blocks.iter() {
-            for target in data
-                .terminator
-                .kind
-                .successors()
-                .into_iter()
-                .chain(data.error_targets())
-            {
+            for target in data.terminator.kind.successors() {
                 if !self.body.blocks.contains(target) {
                     self.report(format!(
                         "bb{} jumps to bb{}, which does not exist",
@@ -267,16 +261,8 @@ impl Validator<'_> {
         let mut queue = VecDeque::from([BlockId(0)]);
         reached[0] = true;
         while let Some(block) = queue.pop_front() {
-            // Error edges count: an error block is reached only through them (D7 of
-            // `error-returns`).
             let data = &self.body.blocks[block];
-            for target in data
-                .terminator
-                .kind
-                .successors()
-                .into_iter()
-                .chain(data.error_targets())
-            {
+            for target in data.terminator.kind.successors() {
                 if !reached[target.index()] {
                     reached[target.index()] = true;
                     queue.push_back(target);
@@ -565,25 +551,11 @@ impl Validator<'_> {
                         self.access_record(*end, &at);
                     }
                 }
-                // Error edges are drop elaboration's (D7 of `error-returns`).
-                StatementKind::OnError(_) => {
-                    if self.file.phase == MirPhase::Built {
-                        self.report(format!("{} names an error block in MIR as lowered", at));
-                    }
-                }
             }
         }
         let at = format!("bb{}[terminator]", block.0);
-        if data.terminator.kind.error_successors().is_some() && self.file.phase == MirPhase::Built {
-            self.report(format!("{} names an error block in MIR as lowered", at));
-        }
         match &data.terminator.kind {
             TerminatorKind::Goto(_) | TerminatorKind::Return | TerminatorKind::Unreachable => {}
-            TerminatorKind::ReturnError => {
-                if self.file.phase == MirPhase::Built {
-                    self.report(format!("{} returns an error in MIR as lowered", at));
-                }
-            }
             TerminatorKind::Remembered {
                 composer,
                 slot_type,
@@ -972,10 +944,7 @@ impl Validator<'_> {
                 used_by_operand(composer, &mut used);
                 used_by_place(destination, &mut used);
             }
-            TerminatorKind::Goto(_)
-            | TerminatorKind::Return
-            | TerminatorKind::ReturnError
-            | TerminatorKind::Unreachable => {}
+            TerminatorKind::Goto(_) | TerminatorKind::Return | TerminatorKind::Unreachable => {}
         }
         self.check_no_drop_flag(&used, &at);
     }
@@ -1459,9 +1428,7 @@ impl Validator<'_> {
                         }
                     }
                 }
-                TerminatorKind::Goto(_)
-                | TerminatorKind::ReturnError
-                | TerminatorKind::Unreachable => {}
+                TerminatorKind::Goto(_) | TerminatorKind::Unreachable => {}
             }
             self.check_live(&used, &must, &at);
         }
@@ -1748,7 +1715,6 @@ mod tests {
             destination: Place::local(LocalId(2)),
             target: None,
             is_compose: false,
-            error: None,
         });
         assert_reports(&file, "operand 0 has type Int, expected String");
         assert_reports(&file, "has a String destination and no successor");
@@ -1775,7 +1741,6 @@ mod tests {
             destination: Place::local(LocalId(2)),
             target: Some(BlockId(1)),
             is_compose: false,
-            error: None,
         });
         assert_reports(
             &file,
@@ -1803,7 +1768,6 @@ mod tests {
                 destination: Place::local(LocalId(2)),
                 target: Some(BlockId(1)),
                 is_compose: false,
-                error: None,
             })
         };
         let mut file = small_file();
@@ -2102,7 +2066,6 @@ mod tests {
                 destination: Place::return_place(),
                 target: Some(BlockId(target)),
                 is_compose: false,
-                error: None,
             })
         };
         let mut blocks = prism_typed_tree::Arena::new();

@@ -35,7 +35,6 @@ pub mod analyses;
 pub mod borrows;
 pub mod captures;
 mod check;
-mod cleanup;
 mod conflicts;
 pub mod dataflow;
 pub mod dominators;
@@ -142,13 +141,7 @@ pub(crate) fn check_moves_and_elaborate(
         let reaching = solve(body, ReachingUninitializations { data: &data });
         errors.extend(check::check_body(file, body, &data, &maybe, &reaching));
         if errors.is_empty() {
-            elaborated.alloc(elaborate::elaborate_body(
-                body,
-                &file.types,
-                &data,
-                &maybe,
-                &reaching,
-            ));
+            elaborated.alloc(elaborate::elaborate_body(body, &data, &maybe, &reaching));
         }
     }
     if !errors.is_empty() {

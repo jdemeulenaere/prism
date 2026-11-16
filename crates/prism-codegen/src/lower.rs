@@ -199,9 +199,8 @@ pub(crate) struct BodyLowering<'a, 'm, M: Module> {
     /// Whether errors are raised (`PRISM_ERROR_RETURNS=1`, D16 of `error-unwinding`): checks
     /// call the raise entries, which unwind, rather than the fatal ones.
     error_returns: bool,
-    /// The MIR blocks reached only through error edges, which drop elaboration still emits
-    /// with the error word gone: never lowered.
-    error_blocks: Vec<bool>,
+    /// The MIR blocks no path from `bb0` reaches: never lowered.
+    unreached: Vec<bool>,
     /// The cold blocks of inline checks that raise, filled once the body is lowered so that
     /// their code and data come after the normal path's.
     deferred_raises: Vec<DeferredRaise>,
@@ -284,7 +283,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             replaced: HashMap::new(),
             framed: HashSet::new(),
             error_returns: crate::errors::enabled(),
-            error_blocks: error_blocks(body),
+            unreached: unreached_blocks(body),
             deferred_raises: Vec::new(),
             recording: crate::errors::enabled(),
             records: Vec::new(),
@@ -453,7 +452,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         // straight-line run of calls is one Cranelift block, so Cranelift's SSA construction
         // finds a variable's value without walking a chain of blocks.
         for (index, (_, block)) in self.body.blocks.iter().enumerate() {
-            if self.continued[index] || self.error_blocks[index] {
+            if self.continued[index] || self.unreached[index] {
                 continue;
             }
             self.builder.switch_to_block(self.blocks[index]);
@@ -644,9 +643,6 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                         }
                     }
                 }
-                // An error unwinds: the error edges elaboration still emits are not lowered (D2
-                // of `error-unwinding`).
-                StatementKind::OnError(_) => {}
                 // Composed MIR has no region marker (D19 of `compose-transform`).
                 StatementKind::GroupStart(_) | StatementKind::GroupEnd(_) => {
                     return Err(BackendError::new(
@@ -735,13 +731,8 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         {
             return Ok(false);
         }
-        // The write may follow the error blocks it raises to (D7 of `error-returns`).
         let statements = &self.body.blocks[target].statements;
-        let leading = statements
-            .iter()
-            .take_while(|statement| matches!(statement.kind, StatementKind::OnError(_)))
-            .count();
-        let Some(statement) = statements.get(leading) else {
+        let Some(statement) = statements.first() else {
             return Ok(false);
         };
         let StatementKind::Assign(written, rvalue) = &statement.kind else {
@@ -754,7 +745,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             return Ok(false);
         };
         let old = self.read_location(Location::Memory(address), ty)?;
-        let skipped = leading + 1;
+        let skipped = 1;
         // A replaced share is one reference, kept in a variable and given up after the write.
         if let (Type::Rc(_), Lowered::Scalar(shared)) = (ty, old) {
             self.span = statement.span;
@@ -1042,10 +1033,9 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         }
         self.body.blocks[target]
             .statements
-            .iter()
-            .find(|statement| !matches!(statement.kind, StatementKind::OnError(_)))
+            .first()
             .is_some_and(|statement| {
-                matches!(&statement.kind, StatementKind::Assign(written, _) if written == place)
+                matches!(&statement.kind, StatementKind::Assign(written, _) if *written == *place)
             })
     }
 
@@ -2627,7 +2617,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         parameters: &[Type],
         type_arguments: &[Type],
         destination: &Place,
-        (target, _): (Option<prism_mir::BlockId>, Option<prism_mir::BlockId>),
+        target: Option<prism_mir::BlockId>,
         span: Span,
     ) -> Result<(), BackendError> {
         let result_type = destination.ty(self.body, self.types());
@@ -3743,7 +3733,6 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 type_arguments,
                 destination,
                 target,
-                error,
                 ..
             } => {
                 if self.shadow.is_some() {
@@ -3755,7 +3744,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     parameters,
                     type_arguments,
                     destination,
-                    (*target, *error),
+                    *target,
                     span,
                 )?;
                 self.pending_destination = None;
@@ -3796,10 +3785,6 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 self.builder.ins().return_(&values);
             }
             TerminatorKind::Unreachable => self.panic(PanicKind::Unreachable, "", span)?,
-            // Error blocks are never lowered (D2 of `error-unwinding`).
-            TerminatorKind::ReturnError => {
-                return Err(BackendError::new("an error block reached the backend"))
-            }
             TerminatorKind::Remembered {
                 composer,
                 slot_type,
@@ -3817,7 +3802,6 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                         // replaces it, with nothing between that could raise (D4).
                         Some(local)
                             if self.record_offset(local).is_some()
-                                && !self.error_blocks[self.current_block.0 as usize]
                                 && !self.replacement_follows(place, *target) =>
                         {
                             return Err(BackendError::new(format!(
@@ -3870,9 +3854,9 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
     }
 }
 
-/// The blocks of `body` that are reached only through error edges (D7 of `error-returns`):
+/// The blocks of `body` that no path from `bb0` reaches (D7 of `error-returns`):
 /// those not reached from `bb0` through the successors of terminators.
-fn error_blocks(body: &Body) -> Vec<bool> {
+fn unreached_blocks(body: &Body) -> Vec<bool> {
     let count = body.blocks.len();
     let mut reached = vec![false; count];
     let mut stack = if count == 0 { Vec::new() } else { vec![0usize] };
@@ -3900,15 +3884,10 @@ pub(crate) fn continued_blocks(body: &Body) -> Vec<bool> {
     let count = body.blocks.len();
     // Every block's predecessors, reached or not, once per edge.
     let mut predecessors: Vec<Vec<usize>> = vec![Vec::new(); count];
-    // An error edge's target is entered from its cold entry, so it starts a block of its own
     // (D9 of `error-returns`).
-    let mut entered = vec![false; count];
     for (block, data) in body.blocks.iter() {
         for successor in data.terminator.kind.successors() {
             predecessors[successor.0 as usize].push(block.0 as usize);
-        }
-        for target in data.error_targets() {
-            entered[target.0 as usize] = true;
         }
     }
     let mut reached = vec![false; count];
@@ -3943,7 +3922,7 @@ pub(crate) fn continued_blocks(body: &Body) -> Vec<bool> {
                 } => target.0 as usize == block,
                 _ => false,
             };
-            block != 0 && predecessor != block && reached[block] && only_exit && !entered[block]
+            block != 0 && predecessor != block && reached[block] && only_exit
         })
         .collect()
 }
@@ -4032,7 +4011,6 @@ fn block_local_temporaries(body: &Body) -> Vec<bool> {
                 }
                 StatementKind::StorageLive(_)
                 | StatementKind::StorageDead(_)
-                | StatementKind::OnError(_)
                 | StatementKind::GroupStart(_)
                 | StatementKind::GroupEnd(_) => {}
                 StatementKind::BeginAccess { place, record, .. } => {
@@ -4086,10 +4064,7 @@ fn block_local_temporaries(body: &Body) -> Vec<bool> {
                 }
                 seen[destination.local.0 as usize] = Seen::Disqualified;
             }
-            TerminatorKind::Goto(_)
-            | TerminatorKind::Return
-            | TerminatorKind::ReturnError
-            | TerminatorKind::Unreachable => {}
+            TerminatorKind::Goto(_) | TerminatorKind::Return | TerminatorKind::Unreachable => {}
         }
     }
     body.locals

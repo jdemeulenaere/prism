@@ -1,5 +1,4 @@
 // expect: ok
-// error-returns: only
 struct Point : Copy { val x: Int, val y: Int }
 fun compute(n: Int): Point = Point(n, n)
 fun f(): Int { var p = Point(1, 1); p = compute(2); return p.x }

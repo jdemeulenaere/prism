@@ -444,7 +444,6 @@ impl Builder<'_> {
             destination: destination.clone(),
             target,
             is_compose,
-            error: None,
         };
         self.terminate(kind, span);
         self.current = target;

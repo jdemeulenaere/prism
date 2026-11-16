@@ -235,17 +235,9 @@ pub fn merge_goto_blocks(body: &mut Body) {
 
 /// [`merge_goto_blocks`] over the blocks of a body being finished.
 fn merge_blocks(mut blocks: Vec<BasicBlock>) -> Arena<BlockId, BasicBlock> {
-    // Error edges count as ways in, so that an error block is never merged into a block that
-    // reaches it otherwise (D7 of `error-returns`).
     let mut predecessors = vec![0usize; blocks.len()];
     for block in &blocks {
-        for target in block
-            .terminator
-            .kind
-            .successors()
-            .into_iter()
-            .chain(block.error_targets())
-        {
+        for target in block.terminator.kind.successors() {
             predecessors[target.0 as usize] += 1;
         }
     }
@@ -292,17 +284,6 @@ fn merge_blocks(mut blocks: Vec<BasicBlock>) -> Arena<BlockId, BasicBlock> {
         }
         for target in block.terminator.kind.successors_mut() {
             renumber(target);
-        }
-        if let TerminatorKind::Call {
-            error: Some(error), ..
-        } = &mut block.terminator.kind
-        {
-            renumber(error);
-        }
-        for statement in &mut block.statements {
-            if let StatementKind::OnError(target) = &mut statement.kind {
-                renumber(target);
-            }
         }
         arena.alloc(block);
     }

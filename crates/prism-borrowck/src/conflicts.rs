@@ -116,8 +116,7 @@ pub(crate) fn location_events(
                 // Region markers access nothing (D6 of `compose-transform`).
                 StatementKind::StorageLive(_)
                 | StatementKind::GroupStart(_)
-                | StatementKind::GroupEnd(_)
-                | StatementKind::OnError(_) => {}
+                | StatementKind::GroupEnd(_) => {}
                 StatementKind::BeginAccess { record, .. }
                 | StatementKind::AccessDepth { record, .. } => {
                     destination_events(&Place::local(*record), span, &mut events)
@@ -225,9 +224,7 @@ pub(crate) fn location_events(
                 TerminatorKind::Remembered { destination, .. } => {
                     destination_events(destination, span, &mut events)
                 }
-                TerminatorKind::Goto(_)
-                | TerminatorKind::ReturnError
-                | TerminatorKind::Unreachable => {}
+                TerminatorKind::Goto(_) | TerminatorKind::Unreachable => {}
             }
         }
     }

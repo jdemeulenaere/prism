@@ -1824,10 +1824,6 @@ impl Codec for StatementKind {
                 property.encode(encoder);
                 class.encode(encoder);
             }
-            StatementKind::OnError(target) => {
-                encoder.u8(12);
-                target.encode(encoder);
-            }
         }
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -1864,7 +1860,6 @@ impl Codec for StatementKind {
                 property: decoder.decode()?,
                 class: decoder.decode()?,
             },
-            12 => StatementKind::OnError(decoder.decode()?),
             _ => return None,
         })
     }
@@ -2102,7 +2097,6 @@ impl Codec for TerminatorKind {
                 destination,
                 target,
                 is_compose,
-                error,
             } => {
                 encoder.u8(2);
                 callee.encode(encoder);
@@ -2113,7 +2107,6 @@ impl Codec for TerminatorKind {
                 destination.encode(encoder);
                 target.encode(encoder);
                 is_compose.encode(encoder);
-                error.encode(encoder);
             }
             TerminatorKind::Drop { place, target } => {
                 encoder.u8(3);
@@ -2122,7 +2115,6 @@ impl Codec for TerminatorKind {
             }
             TerminatorKind::Return => encoder.u8(4),
             TerminatorKind::Unreachable => encoder.u8(5),
-            TerminatorKind::ReturnError => encoder.u8(7),
             TerminatorKind::Remembered {
                 composer,
                 slot_type,
@@ -2156,7 +2148,6 @@ impl Codec for TerminatorKind {
                 destination: decoder.decode()?,
                 target: decoder.decode()?,
                 is_compose: decoder.decode()?,
-                error: decoder.decode()?,
             },
             3 => TerminatorKind::Drop {
                 place: decoder.decode()?,
@@ -2164,7 +2155,6 @@ impl Codec for TerminatorKind {
             },
             4 => TerminatorKind::Return,
             5 => TerminatorKind::Unreachable,
-            7 => TerminatorKind::ReturnError,
             6 => TerminatorKind::Remembered {
                 composer: decoder.decode()?,
                 slot_type: decoder.decode()?,

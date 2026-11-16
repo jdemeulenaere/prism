@@ -1,15 +1,15 @@
-//! Which parts of MIR can raise a runtime error (D5 and D7 of `error-returns`): the table drop
-//! elaboration builds error edges from and the backend checks its raise sites against.
+//! Which parts of MIR can raise a runtime error (D3 of `error-unwinding`): the raise sites the
+//! backend's shadow frames are planned around, and the compose validator's rule for framed
+//! closures.
 //!
 //! - **Inline checks** fail in a statement, in the evaluation of a terminator's operands, or in
 //!   a built-in the terminator calls, which checks before it consumes anything: arithmetic on
 //!   integers (division by zero: since `numeric-tower` the other operators wrap), a checked unbox, a place or an operand with an
 //!   [`Projection::Index`] (bounds), an operand reading a top-level value (its accessor, which
 //!   runs the initializer), a field access (`BeginAccess`), a checked property, and the
-//!   built-ins that check an index or an empty list, or index a string. They continue at the
-//!   `OnError` target in effect.
-//! - **Calls** of a function, a function value, a default generator and an `external fun`
-//!   return an error word, and continue at their own error block when it is not zero.
+//!   built-ins that check an index or an empty list, or index a string.
+//! - **Calls** of a function, a function value, a default generator, a dispatched member,
+//!   `remember` and `key` ([`call_raises`]), and of an external the runtime's table marks.
 //!
 //! Glue, composer operations and the other built-ins raise nothing (D15).
 
@@ -18,16 +18,6 @@ use crate::mir::{
     TemplatePart, Terminator, TerminatorKind,
 };
 use prism_typed_tree::{BinaryOperator, BuiltinFunction, Type, TypeTable};
-use std::sync::OnceLock;
-
-/// Whether functions return an error word and errors propagate (`PRISM_ERROR_RETURNS=1`, D19
-/// of `error-returns`), read once per process: what drop elaboration and the compose transform
-/// follow while the convention is behind its switch.
-pub fn error_returns_enabled() -> bool {
-    static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED
-        .get_or_init(|| std::env::var_os("PRISM_ERROR_RETURNS").is_some_and(|value| value == "1"))
-}
 
 /// Whether reading or addressing `place` can raise: a bounds check of an element.
 pub fn place_raises(place: &Place) -> bool {
@@ -101,8 +91,7 @@ pub fn statement_raises(body: &Body, types: &TypeTable, statement: &Statement) -
         | StatementKind::GroupStart(_)
         | StatementKind::GroupEnd(_)
         | StatementKind::AccessDepth { .. }
-        | StatementKind::EndAccesses { .. }
-        | StatementKind::OnError(_) => false,
+        | StatementKind::EndAccesses { .. } => false,
     }
 }
 
@@ -115,20 +104,6 @@ pub fn builtin_raises(builtin: BuiltinFunction) -> bool {
             | BuiltinFunction::ListInsert
             | BuiltinFunction::ListRemoveAt
             | BuiltinFunction::ListRemoveLast
-    )
-}
-
-/// Whether a call of `callee` returns an error word, and so has an error block of its own:
-/// also `remember` and `key`, whose calculation and content the compose transform calls (D7 of
-/// `error-returns`), with what the intrinsic moved gone.
-pub fn call_has_error_edge(callee: &Callee) -> bool {
-    matches!(
-        callee,
-        Callee::Function(_)
-            | Callee::Value(..)
-            | Callee::Default { .. }
-            | Callee::External(_)
-            | Callee::Builtin(BuiltinFunction::Remember | BuiltinFunction::Key)
     )
 }
 
@@ -149,8 +124,8 @@ pub fn call_raises(callee: &Callee) -> bool {
 }
 
 /// Whether `terminator` can raise an inline check's error: in evaluating its operands or its
-/// callee's place, in the drop of an element, or in a built-in that checks. A call's own error
-/// word is not one ([`call_has_error_edge`]).
+/// callee's place, in the drop of an element, or in a built-in that checks. A raise in a call's
+/// callee is not one ([`call_raises`]).
 pub fn terminator_raises(terminator: &Terminator) -> bool {
     match &terminator.kind {
         TerminatorKind::SwitchInt { value, .. } => operand_raises(value),
@@ -166,10 +141,7 @@ pub fn terminator_raises(terminator: &Terminator) -> bool {
         }
         TerminatorKind::Drop { place, .. } => place_raises(place),
         TerminatorKind::Remembered { composer, .. } => operand_raises(composer),
-        TerminatorKind::Goto(_)
-        | TerminatorKind::Return
-        | TerminatorKind::ReturnError
-        | TerminatorKind::Unreachable => false,
+        TerminatorKind::Goto(_) | TerminatorKind::Return | TerminatorKind::Unreachable => false,
     }
 }
 

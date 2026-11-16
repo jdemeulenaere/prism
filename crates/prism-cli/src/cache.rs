@@ -23,7 +23,7 @@ use std::sync::OnceLock;
 
 /// The version of the entry format and key derivation. A new version uses a new `v<N>`
 /// directory, so compilers of different versions never read each other's entries.
-pub const FORMAT_VERSION: u64 = 14;
+pub const FORMAT_VERSION: u64 = 15;
 
 /// The environment variable naming the cache directory, or `off` to disable the cache.
 pub const CACHE_VARIABLE: &str = "PRISM_CACHE";

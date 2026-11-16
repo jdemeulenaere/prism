@@ -408,35 +408,6 @@ pub struct BasicBlock {
     pub terminator: Terminator,
 }
 
-impl BasicBlock {
-    /// The blocks errors of this block continue at (D7 of `error-returns`): the target of each
-    /// [`StatementKind::OnError`], then the error block of its call, in order, repeats kept.
-    pub fn error_targets(&self) -> Vec<BlockId> {
-        let mut targets: Vec<BlockId> = self
-            .statements
-            .iter()
-            .filter_map(|statement| match statement.kind {
-                StatementKind::OnError(target) => Some(target),
-                _ => None,
-            })
-            .collect();
-        targets.extend(self.terminator.kind.error_successors());
-        targets
-    }
-
-    /// The `OnError` target in effect at statement `index` (the terminator at `statements.len()`):
-    /// that of the last `OnError` before it in the block, if any.
-    pub fn on_error_at(&self, index: usize) -> Option<BlockId> {
-        self.statements[..index.min(self.statements.len())]
-            .iter()
-            .rev()
-            .find_map(|statement| match statement.kind {
-                StatementKind::OnError(target) => Some(target),
-                _ => None,
-            })
-    }
-}
-
 /// A statement, with the span of the source it comes from.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Statement {
@@ -518,11 +489,6 @@ pub enum StatementKind {
         end: Option<LocalId>,
         handed_over: bool,
     },
-    /// From here to the end of the block, a run-time check that fails, in a statement, in
-    /// evaluating the terminator's operands or in a built-in the terminator calls, continues at
-    /// the block, an error block (D7 of `error-returns`). Only elaborated and composed MIR have
-    /// one; it reads, writes, moves and drops nothing.
-    OnError(BlockId),
 }
 
 impl StatementKind {
@@ -570,11 +536,6 @@ pub enum TerminatorKind {
         destination: Place,
         target: Option<BlockId>,
         is_compose: bool,
-        /// Where the call continues when its callee returns an error (D7 of `error-returns`):
-        /// an error block, on every call of a function, a function value, a default generator
-        /// and an `external fun` in elaborated and composed MIR when errors propagate; `None`
-        /// in MIR as lowered.
-        error: Option<BlockId>,
     },
     /// Drops the value of `place` and continues at `target`. As lowered, drops are not refined
     /// by moves (D6); in elaborated MIR a drop runs only where its value is present.
@@ -583,10 +544,6 @@ pub enum TerminatorKind {
         target: BlockId,
     },
     Return,
-    /// Returns from the body with the error in flight, ending the field accesses the body
-    /// holds (D7 and D8 of `error-returns`). Only elaborated and composed MIR have one, at the
-    /// end of the error blocks.
-    ReturnError,
     Unreachable,
     /// Reads the slot at the composer's cursor (D19 of `compose-transform`): when it holds a
     /// value of `slot_type`, copies it to `destination`, moves the cursor past it and continues
@@ -630,19 +587,7 @@ impl TerminatorKind {
             TerminatorKind::Call { target, .. } => target.iter().copied().collect(),
             TerminatorKind::Drop { target, .. } => vec![*target],
             TerminatorKind::Remembered { found, missing, .. } => vec![*found, *missing],
-            TerminatorKind::Return | TerminatorKind::ReturnError | TerminatorKind::Unreachable => {
-                Vec::new()
-            }
-        }
-    }
-
-    /// The error block a call continues at when its callee returns an error: not among
-    /// [`Self::successors`], which the borrow checker's judging passes follow (D7 of
-    /// `error-returns`).
-    pub fn error_successors(&self) -> Option<BlockId> {
-        match self {
-            TerminatorKind::Call { error, .. } => *error,
-            _ => None,
+            TerminatorKind::Return | TerminatorKind::Unreachable => Vec::new(),
         }
     }
 
@@ -660,9 +605,7 @@ impl TerminatorKind {
             TerminatorKind::Call { target, .. } => target.iter_mut().collect(),
             TerminatorKind::Drop { target, .. } => vec![target],
             TerminatorKind::Remembered { found, missing, .. } => vec![found, missing],
-            TerminatorKind::Return | TerminatorKind::ReturnError | TerminatorKind::Unreachable => {
-                Vec::new()
-            }
+            TerminatorKind::Return | TerminatorKind::Unreachable => Vec::new(),
         }
     }
 }
