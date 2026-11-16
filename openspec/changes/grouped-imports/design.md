@@ -65,6 +65,7 @@ A group where a file imports three or more files of one directory, in `examples/
 - **Sibling groups (`import {model, screen}`) are accepted.** Options: (a) accept (chosen): the rule is uniform (braces name files of the directory written before them, the importer's own when none is), it costs no more than the root-anchored form, and the library has 16 files importing three or more siblings (up to nine: `hash_map_views`); (b) reject, as the brief leaned: one form fewer to teach, but a library or app directory of many small files keeps long sibling blocks. Reversible either way before release; (a) to (b) would rewrite the files that use it.
 - **A group of one is printed as a plain line by `prism fmt`.** Options: keep it as written; print it plain (chosen, as `rustfmt` does); reject it (`E2001`). An error would punish an edit in progress.
 - **A group sorts by its text, after the plain imports of its directory.** The alternative, by its first name, is equally simple to implement.
+- **A group too long for a line is one name per line**, as every list of "Breaking Lists" is, so the tour's header (`examples/demo/ui/ui.prism`) went from 39 import lines to 7 import lines over 38 lines of text. Options: keep Kotlin's list rule (chosen: one rule for every list, and a name added or removed is a one-line diff); fill each line with as many names as fit, as `rustfmt` does for `use` lists (a second list layout for the formatter, shorter headers). Changing it later rewrites only the formatting of long groups.
 
 ## Risks / Trade-offs
 

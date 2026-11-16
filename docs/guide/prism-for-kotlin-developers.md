@@ -11,7 +11,7 @@ This page lists only what differs.
 - Source files end in `.prism`; a `.kt` file that follows this page is accepted too. There is no Gradle and no build file.
 - A file's folder must match its package: `package app.ui` lives in `…/app/ui/`. The folder that contains `app` is the project; nothing marks it.
 - `prism run app/Main.prism` runs that file's `main`. `prism check <path>` reports errors. `prism fmt <path>` formats in Kotlin's style and keeps your line breaks.
-- A file imports the files it uses, one line each: a library file by its path (`import /prism/compose/material3/button`), a file of the project by its path from the project folder (`import /app/ui/theme`), a file of the same folder by its name (`import model`). The library's files are named after Compose's own source files, one component each. A file sees nothing it does not import: not another file of its folder, and not `println` (`import /prism/core`). Only the built-in types and their members need no import (`Int`, `String`, `List`, `xs.size`). When a name is missing, the error gives the import line to add, and `prism fmt` keeps the lines sorted. There is no `import a.b.C`, no `*` and no `as`.
+- A file imports the files it uses, one name each: a library file by its path (`import /prism/compose/material3/button`), a file of the project by its path from the project folder (`import /app/ui/theme`), a file of the same folder by its name (`import model`). Files of one folder can share a line, one name per file: `import /prism/compose/material3/{button, text}`. The library's files are named after Compose's own source files, one component each. A file sees nothing it does not import: not another file of its folder, and not `println` (`import /prism/core`). Only the built-in types and their members need no import (`Int`, `String`, `List`, `xs.size`). When a name is missing, the error gives the import line to add, and `prism fmt` keeps the lines sorted. There is no `import a.b.C`, no `*` and no `as`.
 
 ```kotlin
 import /prism/compose/layout/column
@@ -159,6 +159,6 @@ Some errors still end the program where they happen, with the same report and st
 ## Porting a Kotlin file
 
 1. Copy each `.kt` file to a `.prism` file in the folder of its package.
-2. Rewrite the imports. A Prism file imports the files it uses, by path: `import /prism/compose/material3/button` for a library file, `import model` for a file beside it. Nothing is visible without an import, not even another file of the same folder, and there are no default imports (`import /prism/core` for `println`).
+2. Rewrite the imports. A Prism file imports the files it uses, by path: `import /prism/compose/material3/button` for a library file, `import model` for a file beside it, and `import /prism/compose/material3/{button, text}` for several files of one folder. Nothing is visible without an import, not even another file of the same folder, and there are no default imports (`import /prism/core` for `println`).
 3. Run `prism check`. Add the types it asks for (section 1), and move sealed subclasses into their parent's file (section 5).
 4. Run `prism run` on the file that has `main`.
