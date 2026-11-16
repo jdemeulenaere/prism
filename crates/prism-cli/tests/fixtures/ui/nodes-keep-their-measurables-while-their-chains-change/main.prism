@@ -1,0 +1,36 @@
+// expect: ok
+// run: 0
+// headless: 300x200
+// events: events.txt
+// ui: "A Node Keeps Its Measurables" (kotlin-collections D14): a text whose chain grows from no
+// step to three and back on each click is measured through the measurables its node keeps,
+// which the node functions make only for positions the node lacks. Thirty passes make four
+// objects for the text; a run that made objects without end (as a measurable read from the
+// wrong place once did) stops at the memory limit instead of passing.
+import /prism/compose/layout/{column, padding}
+import /prism/compose/material3/{button, text}
+import /prism/compose/runtime/{remember, state}
+import /prism/compose/ui/{dp, modifier, run_app}
+
+// The text's chain: `steps` paddings of 1.
+fun paddings(steps: Int): Modifier {
+    var modifier: Modifier = Modifier
+    for (n in 1..steps) {
+        modifier = modifier.padding(1.dp)
+    }
+    return modifier
+}
+
+compose fun Growing() {
+    val clicks = remember { mutableStateOf(0) }
+    Column {
+        Button(onClick = { clicks.value += 1 }) {
+            Text("Grow")
+        }
+        Text("steps ${clicks.value % 4}", modifier = paddings(clicks.value % 4))
+    }
+}
+
+fun main() {
+    runApp(width = 300, height = 200) { Growing() }
+}

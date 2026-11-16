@@ -3,11 +3,24 @@ package prism.compose.ui
 
 // A measured child or rest of a chain, of its measured size, which the policy or step that
 // measured it places in its placement block. Compose's `Placeable`.
-public struct Placeable : Copy {
-    internal val node: Long
-    internal val element: Int
-    val width: Int
-    val height: Int
+public abstract class Placeable {
+    // The measured width.
+    public var width: Int = 0
+        private set
+
+    // The measured height.
+    public var height: Int = 0
+        private set
+
+    // Gives this its measured size: Compose's `measuredSize` setter, which a subclass calls.
+    protected fun measured(width: Int, height: Int) {
+        this.width = width
+        this.height = height
+    }
+
+    // Places this at `(x, y)` in the placement block of the measurement of `parent` from
+    // `parentElement`. Compose's `placeAt`.
+    internal abstract fun placeAt(parent: Long, parentElement: Int, x: Int, y: Int): Unit
 }
 
 // The receiver of a placement block, which gives it `place`. Compose's `PlacementScope`.
@@ -19,23 +32,14 @@ public struct PlacementScope : Copy {
 // Places this child, or rest of a chain, with its top-left corner at `(x, y)` from the content's
 // top-left corner, or from the step's.
 context(scope: PlacementScope)
-public fun Placeable.place(x: Int, y: Int): Unit = prism_ui_place(
-    scope.node,
-    scope.element,
-    node,
-    element,
-    x,
-    y,
-)
+public fun Placeable.place(x: Int, y: Int): Unit = placeAt(scope.node, scope.element, x, y)
 
 // Places this child at `(x, y)`, mirrored in a right-to-left layout, which Prism does not have
 // yet: as `place`.
 context(scope: PlacementScope)
-public fun Placeable.placeRelative(x: Int, y: Int): Unit = prism_ui_place(
+public fun Placeable.placeRelative(x: Int, y: Int): Unit = placeAt(
     scope.node,
     scope.element,
-    node,
-    element,
     x,
     y,
 )

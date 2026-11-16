@@ -97,20 +97,11 @@ impl From<ConstraintsMirror> for Constraints {
     }
 }
 
-/// `Measurable`: its node's word and chain position, as the lent buffer holds it.
+/// `MeasuredSize` of `/prism/compose/ui/measurable`: the `width` and `height` a measurement
+/// gave.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MeasurableMirror {
-    pub node: u64,
-    pub element: i32,
-}
-
-/// `Placeable`: `node`, `element`, `width` and `height`.
-#[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PlaceableMirror {
-    pub node: u64,
-    pub element: i32,
+pub struct MeasuredSizeMirror {
     pub width: i32,
     pub height: i32,
 }
@@ -187,18 +178,21 @@ pub unsafe fn call_measure_policy(
 }
 
 /// Calls the app's element measurer with its scope, a built-in layout element, the measurable of
-/// the rest of the chain and the constraints (D2 of `layout-in-prism`).
+/// the rest of the chain and the constraints (D2 of `layout-in-prism`). The measurable is lent:
+/// the address of the word its node holds (D14 of `kotlin-collections`), so a built-in step
+/// takes no share of it.
 ///
 /// # Safety
 ///
 /// `function` must be a live function value of type `MeasureScope.(&ModifierElement,
-/// Measurable, Constraints) -> MeasureResult`, and `element` must hold a `ModifierElement` laid
-/// out as Prism lays it out.
+/// &Measurable, Constraints) -> MeasureResult`, `element` must hold a `ModifierElement` laid
+/// out as Prism lays it out, and `measurable` must hold a live reference, or an immediate,
+/// that stays during the call.
 pub unsafe fn call_element_measurer(
     function: &FunctionValue,
     scope: &MeasureScopeMirror,
     element: &ElementMirror,
-    measurable: &MeasurableMirror,
+    measurable: &u64,
     constraints: &ConstraintsMirror,
 ) -> (MeasureResultMirror, ErrorWord) {
     let mut result = MeasureResultMirror::default();
@@ -206,30 +200,31 @@ pub unsafe fn call_element_measurer(
         (&mut result as *mut MeasureResultMirror).cast(),
         (scope as *const MeasureScopeMirror).cast(),
         (element as *const ElementMirror).cast(),
-        (measurable as *const MeasurableMirror).cast(),
+        (measurable as *const u64).cast(),
         (constraints as *const ConstraintsMirror).cast(),
     );
     (result, error)
 }
 
 /// Calls a `Modifier.layout` step with its scope, the measurable of the rest of the chain and
-/// the constraints (D3 of `layout-in-prism`).
+/// the constraints (D3 of `layout-in-prism`), the measurable passed as
+/// [`call_element_measurer`] passes it.
 ///
 /// # Safety
 ///
 /// `function` must be a live function value of type `MeasureScope.(Measurable, Constraints) ->
-/// MeasureResult`.
+/// MeasureResult`, and `measurable` a reference the caller gives up, or an immediate.
 pub unsafe fn call_layout_modifier(
     function: &FunctionValue,
     scope: &MeasureScopeMirror,
-    measurable: &MeasurableMirror,
+    measurable: u64,
     constraints: &ConstraintsMirror,
 ) -> (MeasureResultMirror, ErrorWord) {
     let mut result = MeasureResultMirror::default();
     let error = function.call_with_addresses(
         (&mut result as *mut MeasureResultMirror).cast(),
         (scope as *const MeasureScopeMirror).cast(),
-        (measurable as *const MeasurableMirror).cast(),
+        std::ptr::without_provenance(measurable as usize),
         (constraints as *const ConstraintsMirror).cast(),
     );
     (result, error)

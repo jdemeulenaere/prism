@@ -4,6 +4,7 @@
 // which the compose runtime validates: misusing them is the runtime error `composition misuse`.
 package prism
 
+import /prism/compose/ui/node
 import /prism/core/conversions
 
 // Starts a composition of `content`, composes it once and gives its handle.
@@ -42,9 +43,12 @@ public fun startRestartGroup(composer: Long, key: Long) {
     prism_compose_start_restart_group(composer, key)
 }
 
-// Starts a node group of `key` whose node has `kind`, giving its node.
+// Starts a node group of `key` whose node has `kind`, giving its node, which gets the measurable
+// its parent's policy measures it by, as the toolkit's nodes do (D14 of `kotlin-collections`).
 public fun startNodeGroup(composer: Long, key: Long, kind: Int): Long {
-    return prism_compose_start_node_group(composer, key, kind)
+    val node = prism_compose_start_node_group(composer, key, kind)
+    provideMeasurables(node)
+    return node
 }
 
 // Ends a replaceable, movable or node group.

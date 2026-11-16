@@ -9,7 +9,8 @@
 //! the pass.
 
 use crate::error::{
-    UiError, UiResult, HANDLER_WITHOUT_APP, OUTSIDE_COMPOSITION, OUTSIDE_RUN_APP, STALE_NODE,
+    UiError, UiResult, HANDLER_WITHOUT_APP, NOT_A_MEASURABLE, OUTSIDE_COMPOSITION, OUTSIDE_RUN_APP,
+    STALE_NODE,
 };
 use crate::handle::{HandlerId, NodeId};
 use crate::handlers::{self, HandlerKind};
@@ -126,6 +127,51 @@ pub fn set_on_value_change(node: NodeId, handler: HandlerId) -> UiResult<()> {
         state.tree.set_on_value_change(node, handler);
         Ok(())
     })
+}
+
+/// `prism_ui_missing_measurable`: the first position of `node`'s chain whose measurable the
+/// node lacks (D14 of `kotlin-collections`); none when no app runs or the node is not in its
+/// tree, since nothing measures such a node (a composition of node groups without `runApp`,
+/// which `/prism/composer`'s `startNodeGroup` serves too).
+pub fn missing_measurable(node: NodeId) -> Option<usize> {
+    with_state(|state| {
+        state.app.as_ref()?;
+        if node == state.tree.root() {
+            return None;
+        }
+        let held = state.tree.node(node)?;
+        held.measurables.missing(&held.chain)
+    })
+}
+
+/// `prism_ui_set_measurable`: gives `node` the measurable `word` of its chain from `position`,
+/// a reference it takes, released when the node goes. On a misuse the word is released and the
+/// misuse returned. Only an object is a measurable, and only a position the node lacks one
+/// at, which the node functions ask for one at a time (`prism_ui_missing_measurable`): anything
+/// else would leave the position missing and the node functions making objects for it without
+/// end, so it is a misuse that ends the program at once.
+pub fn set_measurable(node: NodeId, position: usize, word: u64) -> UiResult<()> {
+    if !prism_runtime::word_layout::is_reference(word) {
+        return Err(NOT_A_MEASURABLE);
+    }
+    let result = with_node(node, |state| {
+        let held = state.tree.node(node).unwrap();
+        if held.measurables.missing(&held.chain) != Some(position) {
+            return Err(NOT_A_MEASURABLE);
+        }
+        state
+            .tree
+            .node_mut(node)
+            .unwrap()
+            .measurables
+            .set(position, word);
+        Ok(())
+    });
+    if result.is_err() {
+        // SAFETY: the word is the reference the caller gave up.
+        unsafe { prism_runtime::prism_rt_word_release(word) };
+    }
+    result
 }
 
 /// `prism_ui_set_measure_policy`: a layout node's measure policy (D8 of `layout-primitive`),

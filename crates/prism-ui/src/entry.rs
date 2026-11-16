@@ -15,7 +15,7 @@ use crate::layout::{self, Position};
 use crate::modifier::ModifierMirror;
 use crate::runtime::{
     narrow, AlignmentMirror, ConstraintsMirror, LinePropertiesMirror, MeasuredChildMirror,
-    ParentDataMirror, PlaceableMirror,
+    MeasuredSizeMirror, ParentDataMirror,
 };
 use crate::setters;
 use prism_runtime::{SharedString, StringView};
@@ -160,15 +160,16 @@ pub extern "C" fn prism_ui_set_measure_policy(node: u64, policy: u64) {
     or_raise(setters::set_measure_policy(NodeId(node), HandlerId(policy)))
 }
 
-/// `Measurable.measure(constraints)`: measures a child of the running policy's node and
-/// writes its `Placeable` to `result` (D6 of `layout-primitive`).
+/// `Measurable.measure(constraints)`: measures a child of the running policy's node, or the
+/// rest of the running step's chain, and writes its size to `result` (D6 of
+/// `layout-primitive`).
 ///
 /// # Safety
 ///
-/// `result` must point at storage for a `Placeable`, and `constraints` at a `Constraints`.
+/// `result` must point at storage for a `MeasuredSize`, and `constraints` at a `Constraints`.
 #[no_mangle]
 pub unsafe extern "C" fn prism_ui_measure(
-    result: *mut PlaceableMirror,
+    result: *mut MeasuredSizeMirror,
     node: u64,
     element: i32,
     constraints: *const ConstraintsMirror,
@@ -176,12 +177,25 @@ pub unsafe extern "C" fn prism_ui_measure(
     let element = element as u64;
     let position = Position::of_words(node, element);
     let size = or_raise(layout::measure_position(position, (*constraints).into()));
-    result.write(PlaceableMirror {
-        node,
-        element: element as i32,
+    result.write(MeasuredSizeMirror {
         width: narrow(size.width),
         height: narrow(size.height),
     });
+}
+
+/// The first position of `node`'s chain whose measurable the node lacks, or -1: the node
+/// functions of `/prism/compose/ui` make one for each (D14 of `kotlin-collections`).
+#[no_mangle]
+pub extern "C" fn prism_ui_missing_measurable(node: u64) -> i32 {
+    setters::missing_measurable(NodeId(node)).map_or(-1, |position| position as i32)
+}
+
+/// Gives `node` the measurable of its chain from `element`: `measurable`, a `NodeMeasurable`
+/// passed by value as every class value is, whose reference it takes and holds until it goes.
+#[no_mangle]
+pub extern "C" fn prism_ui_set_measurable(node: u64, element: i32, measurable: u64) {
+    let position = usize::try_from(element).unwrap_or(usize::MAX);
+    or_raise(setters::set_measurable(NodeId(node), position, measurable))
 }
 
 /// The size and own alignment of a child measured by the running policy, which a container's

@@ -40,7 +40,7 @@ internal fun MeasureScope.measureBox(
     var largestWidth = 0
     var largestHeight = 0
     for (measurable in measurables) {
-        val placeable = prism_ui_measure(measurable.node, 0, loose)
+        val placeable = prism_ui_measure((measurable as NodeMeasurable).node, 0, loose)
         if (placeable.width > largestWidth) {
             largestWidth = placeable.width
         }
@@ -56,7 +56,7 @@ internal fun MeasureScope.measureBox(
     val alignment = prism_ui_alignment(node).code
     return layout(width, height) {
         for (measurable in measurables) {
-            val child = measurable.node
+            val child = (measurable as NodeMeasurable).node
             val placeable = prism_ui_measured(child)
             val code = if (placeable.alignment >= 0) placeable.alignment else alignment
             prism_ui_place(

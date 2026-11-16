@@ -143,6 +143,22 @@ pub static UI_FUNCTIONS: &[RuntimeFunction] = &[
         raises: false,
     },
     RuntimeFunction {
+        name: "prism_ui_missing_measurable",
+        address: address(prism_ui_missing_measurable as *const ()),
+        parameters: &[I64],
+        result: Some(I32),
+        never_returns: false,
+        raises: false,
+    },
+    RuntimeFunction {
+        name: "prism_ui_set_measurable",
+        address: address(prism_ui_set_measurable as *const ()),
+        parameters: &[I64, I32, Pointer],
+        result: None,
+        never_returns: false,
+        raises: false,
+    },
+    RuntimeFunction {
         name: "prism_ui_measured",
         address: address(prism_ui_measured as *const ()),
         parameters: &[Pointer, I64],

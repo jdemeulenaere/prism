@@ -173,6 +173,80 @@ impl ChainEntry {
     }
 }
 
+/// The measurables of a node's chain positions (D14 of `kotlin-collections`): the words of the
+/// `NodeMeasurable` objects of `/prism/compose/ui/measurable` that the node functions made for
+/// it, one for the node as its parent's child (position 0) and one for the rest of its chain
+/// after each layout step (the step's position plus one), each a counted reference the node
+/// holds until it goes. A measurable names a node and a position, nothing else, so one made for
+/// a position stays the position's whatever chain the node is given later.
+#[derive(Debug, Default)]
+pub struct Measurables {
+    /// By position; 0 where the node has none.
+    words: Vec<u64>,
+}
+
+impl Measurables {
+    /// The measurable of `position`, if the node has one.
+    pub fn get(&self, position: usize) -> Option<u64> {
+        self.words.get(position).copied().filter(|word| *word != 0)
+    }
+
+    /// The word a policy or a step is given for `position`: its measurable, or
+    /// [`ABSENT_MEASURABLE`].
+    pub fn word(&self, position: usize) -> u64 {
+        self.get(position).unwrap_or(ABSENT_MEASURABLE)
+    }
+
+    /// Holds `word`, a reference the caller gives up, as the measurable of `position`,
+    /// releasing the one it replaces.
+    pub fn set(&mut self, position: usize, word: u64) {
+        if self.words.len() <= position {
+            self.words.resize(position + 1, 0);
+        }
+        let old = std::mem::replace(&mut self.words[position], word);
+        release_word(old);
+    }
+
+    /// The first position `chain` needs a measurable at that the node lacks: 0, then each
+    /// layout step's position plus one.
+    pub fn missing(&self, chain: &[ChainEntry]) -> Option<usize> {
+        if self.get(0).is_none() {
+            return Some(0);
+        }
+        chain
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| entry.element.is_step())
+            .map(|(position, _)| position + 1)
+            .find(|position| self.get(*position).is_none())
+    }
+}
+
+impl Drop for Measurables {
+    fn drop(&mut self) {
+        for word in self.words.drain(..) {
+            release_word(word);
+        }
+    }
+}
+
+/// The word a policy or a step is given for a position whose node has no measurable: the `Int`
+/// 0, an immediate that owns nothing. Only a node the node functions of `/prism/compose/ui` did
+/// not make lacks one (the runtime's own tests build such trees), and Prism code that met it
+/// would fail its cast to `NodeMeasurable` rather than read through it.
+pub const ABSENT_MEASURABLE: u64 =
+    prism_runtime::word_layout::narrow(prism_runtime::word_layout::INT, 0);
+
+/// Releases a measurable's word, if it holds one: a `NodeMeasurable` has no drop entry, so this
+/// calls no generated code. The words of the crate's own tests are immediates, which own
+/// nothing.
+fn release_word(word: u64) {
+    if word != 0 {
+        // SAFETY: the word is a reference the node held, or an immediate.
+        unsafe { prism_runtime::prism_rt_word_release(word) }
+    }
+}
+
 /// A node of the tree.
 #[derive(Debug)]
 pub struct Node {
@@ -222,6 +296,9 @@ pub struct Node {
     /// placed it (D6).
     pub stamp: u64,
     pub placed_stamp: u64,
+    /// The measurables of its chain's positions, which its parent's policy and its steps are
+    /// given (D14 of `kotlin-collections`).
+    pub measurables: Measurables,
 }
 
 impl Node {
@@ -255,6 +332,7 @@ impl Node {
             placed: true,
             stamp: 0,
             placed_stamp: 0,
+            measurables: Measurables::default(),
         }
     }
 
@@ -352,5 +430,42 @@ mod tests {
         }
         assert_eq!(node.weight(), Some((2.0, false)));
         assert_eq!(node.own_alignment(), Some(Alignment::END));
+    }
+}
+
+#[cfg(test)]
+mod measurable_tests {
+    use super::*;
+
+    /// D14 of `kotlin-collections`: a node lacks a measurable at 0 and after each step, and a
+    /// measurable it holds stays its own whatever chain it is given.
+    #[test]
+    fn a_node_lacks_a_measurable_at_zero_and_after_each_step() {
+        let word = |n: u32| prism_runtime::word_layout::narrow(prism_runtime::word_layout::INT, n);
+        let entry = |element: Element| ChainEntry::new(element);
+        let chain = [
+            entry(Element::Padding {
+                start: 1,
+                top: 1,
+                end: 1,
+                bottom: 1,
+            }),
+            entry(Element::Weight {
+                weight: 1.0,
+                fill: true,
+            }),
+            entry(Element::Offset { x: 1, y: 1 }),
+        ];
+        let mut measurables = Measurables::default();
+        assert_eq!(measurables.missing(&chain), Some(0));
+        measurables.set(0, word(1));
+        assert_eq!(measurables.missing(&chain), Some(1));
+        measurables.set(1, word(2));
+        assert_eq!(measurables.missing(&chain), Some(3));
+        measurables.set(3, word(3));
+        assert_eq!(measurables.missing(&chain), None);
+        assert_eq!(measurables.missing(&chain[..1]), None);
+        assert_eq!(measurables.word(2), ABSENT_MEASURABLE);
+        assert_eq!(measurables.word(3), word(3));
     }
 }

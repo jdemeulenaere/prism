@@ -34,9 +34,7 @@ use crate::layout::{self, Layout, Position};
 use crate::modifier::{Element, ElementMirror};
 use crate::node::NodeKind;
 use crate::properties::{Alignment, Arrangement, Color, Role, Shape, TextStyle};
-use crate::runtime::{
-    ConstraintsMirror, MeasurableMirror, MeasureResultMirror, MeasureScopeMirror,
-};
+use crate::runtime::{ConstraintsMirror, MeasureResultMirror, MeasureScopeMirror};
 use crate::text::TextMeasurer;
 use crate::tree::UiTree;
 use prism_runtime::{
@@ -52,6 +50,25 @@ thread_local! {
     static INLINE_LAST: Cell<u64> = const { Cell::new(0) };
     static POLICY_CALLS: Cell<u64> = const { Cell::new(0) };
     static PROBE: RefCell<Option<ProbeBody>> = const { RefCell::new(None) };
+    static TEST_MEASURABLES: Cell<u32> = const { Cell::new(0) };
+    /// Buffers of [`policy_arguments`], given back by each policy after its run, so that a
+    /// layout pass of Rust policies allocates nothing once warm (`tests/allocations.rs`).
+    static MEASURABLE_BUFFERS: RefCell<Vec<Vec<MeasurableMirror>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Gives back a buffer [`policy_arguments`] gave, for the next policy to reuse.
+pub fn give_back(mut measurables: Vec<MeasurableMirror>) {
+    measurables.clear();
+    MEASURABLE_BUFFERS.with(|buffers| buffers.borrow_mut().push(measurables));
+}
+
+/// A child as a Rust policy sees it: its node, and the word its parent's policy was lent for it
+/// (D14 of `kotlin-collections`): the measurable [`TreeBuilder`] gave the node, or
+/// [`crate::node::ABSENT_MEASURABLE`] for a node built otherwise.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MeasurableMirror {
+    pub node: u64,
+    pub word: u64,
 }
 
 /// The body of a [`probe_policy`]: its scope, its lent measurables and its constraints.
@@ -392,6 +409,13 @@ impl TreeBuilder {
     /// has one.
     pub fn add(&mut self, parent: NodeId, kind: NodeKind) -> NodeId {
         let node = self.tree.create_kind(kind);
+        // A measurable of its own, an immediate standing for the `NodeMeasurable` the node
+        // functions would make, distinct for each node of the thread.
+        let word = TEST_MEASURABLES.with(|count| {
+            count.set(count.get() + 1);
+            prism_runtime::word_layout::narrow(prism_runtime::word_layout::INT, count.get())
+        });
+        self.tree.node_mut(node).unwrap().measurables.set(0, word);
         let last = self.tree.node(parent).unwrap().last_child;
         self.tree.place_after(parent, last, node);
         if let Some(policy) = policy(kind) {
@@ -655,7 +679,8 @@ unsafe extern "C" fn probe_policy_code(
     let body = PROBE
         .with(|probe| probe.borrow().clone())
         .expect("a probe policy's body");
-    write_result(result, scope, body(scope, measurables, c));
+    write_result(result, scope, body(scope, &measurables, c));
+    give_back(measurables);
     0
 }
 
@@ -728,20 +753,36 @@ fn or_raise<T>(result: UiResult<T>) -> T {
     result.unwrap_or_else(|error| raise(&error))
 }
 
-/// The scope, measurables and constraints a policy is called with.
+/// The scope, measurables and constraints a policy is called with: each lent word with the
+/// child it was lent for, the node's children in order, one word each.
 ///
 /// # Safety
 ///
 /// The pointers must be those the layout pass passes.
-pub unsafe fn policy_arguments<'a>(
+pub unsafe fn policy_arguments(
     scope: *const MeasureScopeMirror,
     list: *const PrismList,
     constraints: *const ConstraintsMirror,
-) -> (Position, &'a [MeasurableMirror], Constraints) {
+) -> (Position, Vec<MeasurableMirror>, Constraints) {
     let list = &*list;
-    let measurables =
-        std::slice::from_raw_parts(list.pointer as *const MeasurableMirror, list.size);
+    let words = std::slice::from_raw_parts(list.pointer as *const u64, list.size);
     let scope = Position::of_words((*scope).node, (*scope).element);
+    let measurables = crate::thread::with_state(|state| {
+        let mut child = state.tree.node(scope.node).unwrap().first_child;
+        let mut measurables = MEASURABLE_BUFFERS
+            .with(|buffers| buffers.borrow_mut().pop())
+            .unwrap_or_default();
+        for word in words {
+            let node = child.expect("a word lent for each child");
+            measurables.push(MeasurableMirror {
+                node: node.word(),
+                word: *word,
+            });
+            child = state.tree.node(node).unwrap().next;
+        }
+        assert!(child.is_none(), "a word lent for each child");
+        measurables
+    });
     (scope, measurables, (*constraints).into())
 }
 
@@ -767,7 +808,8 @@ unsafe extern "C" fn column_policy(
     constraints: *const ConstraintsMirror,
 ) -> u64 {
     let (scope, measurables, c) = policy_arguments(scope, list, constraints);
-    write_result(result, scope, measure_line(scope, measurables, c, true));
+    write_result(result, scope, measure_line(scope, &measurables, c, true));
+    give_back(measurables);
     0
 }
 
@@ -779,7 +821,8 @@ unsafe extern "C" fn row_policy(
     constraints: *const ConstraintsMirror,
 ) -> u64 {
     let (scope, measurables, c) = policy_arguments(scope, list, constraints);
-    write_result(result, scope, measure_line(scope, measurables, c, false));
+    write_result(result, scope, measure_line(scope, &measurables, c, false));
+    give_back(measurables);
     0
 }
 
@@ -791,7 +834,8 @@ unsafe extern "C" fn box_policy(
     constraints: *const ConstraintsMirror,
 ) -> u64 {
     let (scope, measurables, c) = policy_arguments(scope, list, constraints);
-    write_result(result, scope, measure_box(scope, measurables, c));
+    write_result(result, scope, measure_box(scope, &measurables, c));
+    give_back(measurables);
     0
 }
 
@@ -802,7 +846,8 @@ unsafe extern "C" fn spacer_policy(
     list: *const PrismList,
     constraints: *const ConstraintsMirror,
 ) -> u64 {
-    let (scope, _, c) = policy_arguments(scope, list, constraints);
+    let (scope, measurables, c) = policy_arguments(scope, list, constraints);
+    give_back(measurables);
     let size = c.constrain(Size::ZERO);
     or_raise(layout::begin_placement(scope, size.width, size.height));
     or_raise(layout::end_placement(scope));
@@ -1070,11 +1115,13 @@ unsafe extern "C" fn element_step(
     _: *mut u8,
     scope: *const MeasureScopeMirror,
     element: *const ElementMirror,
-    measurable: *const MeasurableMirror,
+    measurable: *const u64,
     constraints: *const ConstraintsMirror,
 ) -> u64 {
     let scope = Position::of_words((*scope).node, (*scope).element);
-    let rest = Position::of_words((*measurable).node, (*measurable).element);
+    // The measurable is the rest of the chain, the scope's next position, lent.
+    let _ = measurable;
+    let rest = scope.next();
     let c: Constraints = (*constraints).into();
     let element = (*element).decode();
     // The constraints of the rest, and where it goes.

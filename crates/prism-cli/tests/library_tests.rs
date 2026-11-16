@@ -898,18 +898,18 @@ fn the_modifier_mirrors_match_the_layout_of_the_ui_module() {
 }
 
 /// `layout-primitive` task 3.2: `prism-ui`'s mirrors of the measurement protocol's structs
-/// (`Constraints`, `Measurable`, `Placeable`, `MeasureScope`, `MeasureResult`, `ParentData`,
+/// (`Constraints`, `MeasuredSize`, `MeasureScope`, `MeasureResult`, `ParentData`,
 /// `MeasuredChild`, `LineProperties`, `Alignment`) have the sizes and field offsets `prism
 /// dump-layout` gives their declarations, so that their field order cannot drift. `ParentData`,
-/// `MeasuredChild` and `LineProperties` are not public (the first two are `internal`, which a
-/// workspace file cannot name), so their declarations are copied out of the library into the
-/// probe as structs of its own.
+/// `MeasuredSize`, `MeasuredChild` and `LineProperties` are not public (the first three are
+/// `internal`, which a workspace file cannot name), so their declarations are copied out of the
+/// library into the probe as structs of its own. `Measurable` and `Placeable` are an interface
+/// and a class (D14 of `kotlin-collections`), which cross as words.
 #[test]
 fn the_measurement_mirrors_match_the_layout_of_the_library() {
     use prism_ui::runtime::{
-        AlignmentMirror, ConstraintsMirror, LinePropertiesMirror, MeasurableMirror,
-        MeasureResultMirror, MeasureScopeMirror, MeasuredChildMirror, ParentDataMirror,
-        PlaceableMirror,
+        AlignmentMirror, ConstraintsMirror, LinePropertiesMirror, MeasureResultMirror,
+        MeasureScopeMirror, MeasuredChildMirror, MeasuredSizeMirror, ParentDataMirror,
     };
     use std::mem::{offset_of, size_of};
     let library = Library::bundled();
@@ -926,6 +926,10 @@ fn the_measurement_mirrors_match_the_layout_of_the_library() {
     let private = copy("prism/compose/ui/measurable", "internal struct ParentData")
         + &copy(
             "prism/compose/ui/measurable",
+            "internal struct MeasuredSize",
+        )
+        + &copy(
+            "prism/compose/ui/measurable",
             "internal struct MeasuredChild",
         )
         + &copy(
@@ -939,7 +943,7 @@ fn the_measurement_mirrors_match_the_layout_of_the_library() {
     std::fs::write(
         &entry,
         format!(
-            "import /prism/compose/ui/alignment\nimport /prism/compose/ui/constraints\nimport /prism/compose/ui/measurable\nimport /prism/compose/ui/measure_scope\nimport /prism/compose/ui/placeable\n{}\nfun f(c: Constraints, m: Measurable, p: Placeable, s: MeasureScope, r: MeasureResult, d: ParentData, k: MeasuredChild, a: LineProperties, l: Alignment): Int = 0\n",
+            "import /prism/compose/ui/alignment\nimport /prism/compose/ui/constraints\nimport /prism/compose/ui/measurable\nimport /prism/compose/ui/measure_scope\nimport /prism/compose/ui/placeable\n{}\nfun f(c: Constraints, z: MeasuredSize, s: MeasureScope, r: MeasureResult, d: ParentData, k: MeasuredChild, a: LineProperties, l: Alignment): Int = 0\n",
             private
         ),
     )
@@ -982,11 +986,11 @@ fn the_measurement_mirrors_match_the_layout_of_the_library() {
         ],
     );
     expect(
-        "struct prism/compose/ui/measurable::Measurable",
-        size_of::<MeasurableMirror>(),
+        "struct main::MeasuredSize",
+        size_of::<MeasuredSizeMirror>(),
         &[
-            ("node", "Long", offset_of!(MeasurableMirror, node)),
-            ("element", "Int", offset_of!(MeasurableMirror, element)),
+            ("width", "Int", offset_of!(MeasuredSizeMirror, width)),
+            ("height", "Int", offset_of!(MeasuredSizeMirror, height)),
         ],
     );
     expect(
@@ -995,16 +999,6 @@ fn the_measurement_mirrors_match_the_layout_of_the_library() {
         &[
             ("node", "Long", offset_of!(MeasureScopeMirror, node)),
             ("element", "Int", offset_of!(MeasureScopeMirror, element)),
-        ],
-    );
-    expect(
-        "struct prism/compose/ui/placeable::Placeable",
-        size_of::<PlaceableMirror>(),
-        &[
-            ("node", "Long", offset_of!(PlaceableMirror, node)),
-            ("element", "Int", offset_of!(PlaceableMirror, element)),
-            ("width", "Int", offset_of!(PlaceableMirror, width)),
-            ("height", "Int", offset_of!(PlaceableMirror, height)),
         ],
     );
     expect(

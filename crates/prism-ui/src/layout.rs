@@ -70,9 +70,7 @@ use crate::handle::NodeId;
 use crate::modifier::{Element, ElementMirror, CAPACITY};
 use crate::node::{Node, NodeKind};
 use crate::properties::{Alignment, Arrangement};
-use crate::runtime::{
-    self, ConstraintsMirror, MeasurableMirror, MeasureResultMirror, MeasureScopeMirror,
-};
+use crate::runtime::{self, ConstraintsMirror, MeasureResultMirror, MeasureScopeMirror};
 use crate::text::{break_lines, line_width, Line, TextMeasurer};
 use crate::thread::{with_state, State};
 use prism_compose::Handle;
@@ -118,9 +116,9 @@ impl Position {
         }
     }
 
-    /// The words of a `Measurable`, a `MeasureScope` or a `PlacementScope` naming it.
-    fn mirror(self) -> MeasurableMirror {
-        MeasurableMirror {
+    /// The words of a `MeasureScope` or a `PlacementScope` naming it.
+    fn scope(self) -> MeasureScopeMirror {
+        MeasureScopeMirror {
             node: self.node.word(),
             element: self.element as i32,
         }
@@ -284,6 +282,9 @@ struct StepCall {
     element: Option<ElementMirror>,
     /// The step's position.
     scope: Position,
+    /// The measurable of the rest of the chain after the step, which the node holds (D14 of
+    /// `kotlin-collections`).
+    measurable: u64,
     constraints: Constraints,
     composition: Option<Handle>,
 }
@@ -412,11 +413,13 @@ fn next_from(state: &mut State, position: Position, c: Constraints) -> UiResult<
                 Some(ElementMirror::encode(&entry.element)),
             ),
         };
+        let measurable = node.measurables.word(element + 1);
         push_frame(state, id, element, true, (0, 0), 1, true);
         return Ok(Next::Step(StepCall {
             function,
             element: encoded,
             scope: Position { node: id, element },
+            measurable,
             constraints: c,
             composition: state.layout.composition,
         }));
@@ -513,12 +516,7 @@ fn report_measurement_error(error: prism_runtime::errors::ErrorWord) -> bool {
 /// Calls a step with no state borrowed, as a handler of the app's composition when an app runs,
 /// and gives whether it raised.
 fn call_step(call: &StepCall) -> bool {
-    let scope = call.scope.mirror();
-    let scope = MeasureScopeMirror {
-        node: scope.node,
-        element: scope.element,
-    };
-    let measurable = call.scope.next().mirror();
+    let scope = call.scope.scope();
     let constraints = ConstraintsMirror::from(call.constraints);
     let run = || {
         // SAFETY: the element measurer is the app's, of its function type, live while the app
@@ -527,15 +525,25 @@ fn call_step(call: &StepCall) -> bool {
         // runs then.
         unsafe {
             match &call.element {
+                // A built-in step is lent the node's measurable (D14 of `kotlin-collections`),
+                // which stays with the node: no layout pass changes a chain.
                 Some(element) => runtime::call_element_measurer(
                     &call.function,
                     &scope,
                     element,
-                    &measurable,
+                    &call.measurable,
                     &constraints,
                 ),
+                // A `Modifier.layout` step owns its `Measurable` parameter, a share of the
+                // node's.
                 None => {
-                    runtime::call_layout_modifier(&call.function, &scope, &measurable, &constraints)
+                    prism_runtime::prism_rt_word_retain(call.measurable);
+                    runtime::call_layout_modifier(
+                        &call.function,
+                        &scope,
+                        call.measurable,
+                        &constraints,
+                    )
                 }
             }
         }
@@ -750,7 +758,8 @@ fn native_content(state: &mut State, id: NodeId, c: Constraints) -> Size {
 
 /// Prepares the call of a node's policy (D6): pushes its frame, at the chain's length and with
 /// the content's last origin, and lends its children as measurables, in the buffer of the
-/// frame's depth.
+/// frame's depth: the word of each child's `NodeMeasurable`, which the child holds (D14 of
+/// `kotlin-collections`), so the list lends words it does not own.
 fn prepare_policy(state: &mut State, id: NodeId, c: Constraints) -> UiResult<PolicyCall> {
     let State { tree, layout, .. } = state;
     let node = tree.node(id).unwrap();
@@ -771,14 +780,13 @@ fn prepare_policy(state: &mut State, id: NodeId, c: Constraints) -> UiResult<Pol
     let mut child = node.first_child;
     let mut all_placed_before = true;
     while let Some(current) = child {
-        // A `Measurable`: the child's word and element 0.
-        buffer.push(current.word());
-        buffer.push(0);
         let node = tree.node(current).unwrap();
+        // A `Measurable`: the child's own, at position 0.
+        buffer.push(node.measurables.word(0));
         all_placed_before &= node.placed;
         child = node.next;
     }
-    let children = buffer.len() / 2;
+    let children = buffer.len();
     // The list header over the buffer: never null, as an empty list's pointer is its element
     // alignment.
     let list = PrismList {
@@ -812,10 +820,11 @@ fn prepare_policy(state: &mut State, id: NodeId, c: Constraints) -> UiResult<Pol
 /// Calls a node's policy with no state borrowed, as a handler of the app's composition when an
 /// app runs (D14), and gives whether it raised.
 fn call_policy(id: NodeId, call: &PolicyCall) -> bool {
-    let scope = MeasureScopeMirror {
-        node: id.word(),
-        element: call.element as i32,
-    };
+    let scope = Position {
+        node: id,
+        element: call.element,
+    }
+    .scope();
     let constraints = ConstraintsMirror::from(call.constraints);
     let run = || {
         // SAFETY: the node was given the entry as a measure policy, tagged with the policy's
@@ -1850,11 +1859,11 @@ mod tests {
             _: *mut u8,
             scope: *const MeasureScopeMirror,
             _: *const ElementMirror,
-            measurable: *const MeasurableMirror,
+            _: *const u64,
             constraints: *const ConstraintsMirror,
         ) -> u64 {
             let scope = Position::of_words((*scope).node, (*scope).element);
-            let rest = Position::of_words((*measurable).node, (*measurable).element);
+            let rest = scope.next();
             let size = measure_position(rest, (*constraints).into()).unwrap();
             begin_placement(scope, size.width, size.height).unwrap();
             end_placement(scope).unwrap();

@@ -46,7 +46,8 @@ internal fun MeasureScope.measureLine(
     var totalWeight = 0.0
     var weighted = 0
     for (measurable in measurables) {
-        val weight = prism_ui_parent_data(measurable.node).weight
+        val child = (measurable as NodeMeasurable).node
+        val weight = prism_ui_parent_data(child).weight
         if (bounded && weight > 0.0) {
             totalWeight += weight
             weighted += 1
@@ -59,7 +60,7 @@ internal fun MeasureScope.measureLine(
                 }
             }
             val placeable = prism_ui_measure(
-                measurable.node,
+                child,
                 0,
                 oriented(vertical, 0, remaining, crossMaximum),
             )
@@ -78,7 +79,8 @@ internal fun MeasureScope.measureLine(
         var given = 0
         var seen = 0
         for (measurable in measurables) {
-            val data = prism_ui_parent_data(measurable.node)
+            val child = (measurable as NodeMeasurable).node
+            val data = prism_ui_parent_data(child)
             if (data.weight > 0.0) {
                 seen += 1
                 val share = if (seen == weighted) {
@@ -89,7 +91,7 @@ internal fun MeasureScope.measureLine(
                 given += share
                 val mainMinimum = if (data.fill) share else 0
                 val placeable = prism_ui_measure(
-                    measurable.node,
+                    child,
                     0,
                     oriented(vertical, mainMinimum, share, crossMaximum),
                 )
@@ -113,7 +115,7 @@ internal fun MeasureScope.measureLine(
     return layout(width, height) {
         var position = start
         for (measurable in measurables) {
-            val child = measurable.node
+            val child = (measurable as NodeMeasurable).node
             val placeable = prism_ui_measured(child)
             val code = if (placeable.alignment >= 0) placeable.alignment else alignment
             if (vertical) {

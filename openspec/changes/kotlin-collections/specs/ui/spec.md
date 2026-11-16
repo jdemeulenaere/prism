@@ -20,6 +20,10 @@
 - **WHEN** `examples/apps/todo/large.prism` runs headless with the script `frame`, then `resize 801 600`, `frame`, `resize 800 600`, `frame`, under `--frame-stats`
 - **THEN** the frames after the first allocate nothing, and the layouts match those of the same script before this change
 
+#### Scenario: Nodes keep their measurables while their chains change
+- **WHEN** a text whose chain holds no step, then one, two and three paddings and none again, on each of thirty clicks, runs headless under `--check-allocations`
+- **THEN** it lays out as the chain says on every pass and passes the allocation check, the node functions making an object only for a position its node lacks (four for the text), and a measurable given for any other position, or that is no object, ends the program as a misuse rather than leaving the position to be filled again
+
 #### Scenario: A policy that keeps its list
 - **WHEN** a measure policy stores its `measurables` in a remembered `MutableList` holder and a later frame lays the node out again
 - **THEN** the kept list still holds the measurables it was given, unchanged by the later pass, and the program passes `--check-allocations`

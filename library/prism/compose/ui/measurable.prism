@@ -6,20 +6,38 @@ import constraints
 import placeable
 
 // A child of a layout, which its parent's measure policy measures once, or the rest of a modifier
-// chain, which a layout modifier's step measures once: a node and the position in its chain that
-// measuring starts at, 0 for a child. Compose's `Measurable`.
-public struct Measurable : Copy {
-    internal val node: Long
-    internal val element: Int
+// chain, which a layout modifier's step measures once. Compose's `Measurable`.
+public interface Measurable {
+    // Measures this child, or rest of a chain, under `constraints` and gives its placeable: once
+    // per measurement, from the measure policy of the child's parent or the step the rest
+    // follows only.
+    public fun measure(constraints: Constraints): Placeable
 }
 
-// Measures this child, or rest of a chain, under `constraints` and gives its placeable: once per
-// measurement, from the measure policy of the child's parent or the step the rest follows only.
-public fun Measurable.measure(constraints: Constraints): Placeable = prism_ui_measure(
-    node,
-    element,
-    constraints,
-)
+// The measurable of a node's chain from `element`, 0 for the node as its parent's child and a
+// step's position plus one for the rest of the chain after the step, which is also its own
+// placeable once measured, as Compose's `LayoutNode` is both: measuring it allocates nothing.
+// The node functions make one for each such position a node lacks, when the node is created or
+// its chain grows, and hand it to the runtime, which holds it until the node goes (D14 of
+// `kotlin-collections`). Final, so that `measurable as NodeMeasurable` is one class test.
+internal class NodeMeasurable(internal val node: Long, internal val element: Int) : Placeable(),
+    Measurable {
+    override fun measure(constraints: Constraints): Placeable {
+        val size = prism_ui_measure(node, element, constraints)
+        measured(size.width, size.height)
+        return this
+    }
+
+    override fun placeAt(parent: Long, parentElement: Int, x: Int, y: Int) {
+        prism_ui_place(parent, parentElement, node, element, x, y)
+    }
+}
+
+// The size a measurement gave a child or the rest of a chain.
+internal struct MeasuredSize : Copy {
+    val width: Int
+    val height: Int
+}
 
 // A child's data for the toolkit's layouts: the first `weight` of its chain (0.0 for none)
 // with its `fill`, and the code of its first `align` (-1 for none).
@@ -30,7 +48,7 @@ internal struct ParentData : Copy {
 }
 
 // This child's data for the toolkit's layouts.
-internal val Measurable.parentData: ParentData get() = prism_ui_parent_data(node)
+internal val NodeMeasurable.parentData: ParentData get() = prism_ui_parent_data(node)
 
 // A child measured in the running measurement of its parent, as the toolkit's layouts place it
 // without keeping a list of placeables: its size, and the code of its first `align` (-1 for
@@ -42,12 +60,12 @@ internal struct MeasuredChild : Copy {
 }
 
 // Measures a child of the running measure policy's node (`element` 0), or the rest of the chain
-// after the running step (`element` the step's plus one).
+// after the running step (`element` the step's plus one), and gives its size.
 internal external fun prism_ui_measure(
     node: Long,
     element: Int,
     constraints: Constraints,
-): Placeable
+): MeasuredSize
 
 // The size and alignment of a child measured by the running measure policy.
 internal external fun prism_ui_measured(node: Long): MeasuredChild

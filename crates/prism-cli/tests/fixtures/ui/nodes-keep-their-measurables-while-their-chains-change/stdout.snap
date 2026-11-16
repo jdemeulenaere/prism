@@ -1,0 +1,6 @@
+window 300x200
+  column #1 0,0 80x64
+    box #2 0,0 80x40 contentColor #FFFFFFFF background(#FF6750A4 RoundedCorner(50%)) clickable(Button)
+      row #3 0,0 80x40 arrangement Center alignment CenterVertically defaultMinSize(58x40) padding(24,8,24,8)
+        text #4 24,10 32x20 "Grow"
+    text #5 0,40 60x24 "steps 2" padding(1) padding(1)

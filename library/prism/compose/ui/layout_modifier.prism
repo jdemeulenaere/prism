@@ -28,142 +28,146 @@ public fun Modifier.layout(
 // see every variant.
 internal fun MeasureScope.measureElement(
     layoutElement: &ModifierElement,
-    measurable: Measurable,
+    measurable: &Measurable,
     constraints: Constraints,
-): MeasureResult = when (layoutElement) {
-    ModifierElement.Padding(val start, val top, val end, val bottom) -> {
-        // `constraints.offset(-horizontal, -vertical)`, then the rest's size plus the padding
-        // clamped into the constraints, written out: each call is a call through the function
-        // table in Tier 1 code, and a step runs for every padding of every measured node.
-        val horizontal = start + end
-        val vertical = top + bottom
-        val minWidth = if (constraints.minWidth > horizontal) {
-            constraints.minWidth - horizontal
-        } else {
-            0
-        }
-        val minHeight = if (constraints.minHeight > vertical) {
-            constraints.minHeight - vertical
-        } else {
-            0
-        }
-        val infinity = Constraints.Infinity
-        val maxWidth = if (constraints.maxWidth == infinity) {
-            infinity
-        } else if (constraints.maxWidth > horizontal) {
-            constraints.maxWidth - horizontal
-        } else {
-            0
-        }
-        val maxHeight = if (constraints.maxHeight == infinity) {
-            infinity
-        } else if (constraints.maxHeight > vertical) {
-            constraints.maxHeight - vertical
-        } else {
-            0
-        }
-        val rest = prism_ui_measure(
-            measurable.node,
-            measurable.element,
-            Constraints(minWidth, maxWidth, minHeight, maxHeight),
-        )
-        var width = sizeSum(rest.width, horizontal)
-        if (width > constraints.maxWidth) {
-            width = constraints.maxWidth
-        }
-        if (width < constraints.minWidth) {
-            width = constraints.minWidth
-        }
-        var height = sizeSum(rest.height, vertical)
-        if (height > constraints.maxHeight) {
-            height = constraints.maxHeight
-        }
-        if (height < constraints.minHeight) {
-            height = constraints.minHeight
-        }
-        prism_ui_layout_rest(node, element, width, height, start, top)
-        MeasureResult(width, height, node, element)
-    }
-    ModifierElement.Size(val width, val height) -> {
-        // Each set axis exact at its size clamped into the constraints.
-        var minWidth = constraints.minWidth
-        var maxWidth = constraints.maxWidth
-        if (width != -1) {
-            minWidth = if (width < constraints.minWidth) {
-                constraints.minWidth
-            } else if (width > constraints.maxWidth) {
-                constraints.maxWidth
+): MeasureResult {
+    // `measurable` is the rest of the chain: the scope's node from the next position.
+    val restElement = element + 1
+    return when (layoutElement) {
+        ModifierElement.Padding(val start, val top, val end, val bottom) -> {
+            // `constraints.offset(-horizontal, -vertical)`, then the rest's size plus the padding
+            // clamped into the constraints, written out: each call is a call through the function
+            // table in Tier 1 code, and a step runs for every padding of every measured node.
+            val horizontal = start + end
+            val vertical = top + bottom
+            val minWidth = if (constraints.minWidth > horizontal) {
+                constraints.minWidth - horizontal
             } else {
-                width
+                0
             }
-            maxWidth = minWidth
-        }
-        var minHeight = constraints.minHeight
-        var maxHeight = constraints.maxHeight
-        if (height != -1) {
-            minHeight = if (height < constraints.minHeight) {
-                constraints.minHeight
-            } else if (height > constraints.maxHeight) {
-                constraints.maxHeight
+            val minHeight = if (constraints.minHeight > vertical) {
+                constraints.minHeight - vertical
             } else {
-                height
+                0
             }
-            maxHeight = minHeight
-        }
-        val rest = prism_ui_measure(
-            measurable.node,
-            measurable.element,
-            Constraints(minWidth, maxWidth, minHeight, maxHeight),
-        )
-        prism_ui_layout_rest(node, element, rest.width, rest.height, 0, 0)
-        MeasureResult(rest.width, rest.height, node, element)
-    }
-    ModifierElement.DefaultMinSize(val width, val height) -> {
-        // A minimum of 0 raised to each specified size, at most the maximum.
-        var minWidth = constraints.minWidth
-        if (minWidth == 0 && width >= 0) {
-            minWidth = if (width < constraints.maxWidth) width else constraints.maxWidth
-        }
-        var minHeight = constraints.minHeight
-        if (minHeight == 0 && height >= 0) {
-            minHeight = if (height < constraints.maxHeight) height else constraints.maxHeight
-        }
-        val rest = prism_ui_measure(
-            measurable.node,
-            measurable.element,
-            Constraints(minWidth, constraints.maxWidth, minHeight, constraints.maxHeight),
-        )
-        prism_ui_layout_rest(node, element, rest.width, rest.height, 0, 0)
-        MeasureResult(rest.width, rest.height, node, element)
-    }
-    ModifierElement.FillMax(val width, val height, val fraction) -> {
-        // Each bounded axis exact at the fraction of its maximum, clamped into the constraints.
-        var exact = constraints
-        if (width && constraints.maxWidth != Constraints.Infinity) {
-            val share = constraints.constrainWidth(
-                (constraints.maxWidth.toDouble() * fraction).toInt(),
+            val infinity = Constraints.Infinity
+            val maxWidth = if (constraints.maxWidth == infinity) {
+                infinity
+            } else if (constraints.maxWidth > horizontal) {
+                constraints.maxWidth - horizontal
+            } else {
+                0
+            }
+            val maxHeight = if (constraints.maxHeight == infinity) {
+                infinity
+            } else if (constraints.maxHeight > vertical) {
+                constraints.maxHeight - vertical
+            } else {
+                0
+            }
+            val rest = prism_ui_measure(
+                node,
+                restElement,
+                Constraints(minWidth, maxWidth, minHeight, maxHeight),
             )
-            exact = Constraints(share, share, exact.minHeight, exact.maxHeight)
+            var width = sizeSum(rest.width, horizontal)
+            if (width > constraints.maxWidth) {
+                width = constraints.maxWidth
+            }
+            if (width < constraints.minWidth) {
+                width = constraints.minWidth
+            }
+            var height = sizeSum(rest.height, vertical)
+            if (height > constraints.maxHeight) {
+                height = constraints.maxHeight
+            }
+            if (height < constraints.minHeight) {
+                height = constraints.minHeight
+            }
+            prism_ui_layout_rest(node, element, width, height, start, top)
+            MeasureResult(width, height, node, element)
         }
-        if (height && constraints.maxHeight != Constraints.Infinity) {
-            val share = constraints.constrainHeight(
-                (constraints.maxHeight.toDouble() * fraction).toInt(),
+        ModifierElement.Size(val width, val height) -> {
+            // Each set axis exact at its size clamped into the constraints.
+            var minWidth = constraints.minWidth
+            var maxWidth = constraints.maxWidth
+            if (width != -1) {
+                minWidth = if (width < constraints.minWidth) {
+                    constraints.minWidth
+                } else if (width > constraints.maxWidth) {
+                    constraints.maxWidth
+                } else {
+                    width
+                }
+                maxWidth = minWidth
+            }
+            var minHeight = constraints.minHeight
+            var maxHeight = constraints.maxHeight
+            if (height != -1) {
+                minHeight = if (height < constraints.minHeight) {
+                    constraints.minHeight
+                } else if (height > constraints.maxHeight) {
+                    constraints.maxHeight
+                } else {
+                    height
+                }
+                maxHeight = minHeight
+            }
+            val rest = prism_ui_measure(
+                node,
+                restElement,
+                Constraints(minWidth, maxWidth, minHeight, maxHeight),
             )
-            exact = Constraints(exact.minWidth, exact.maxWidth, share, share)
+            prism_ui_layout_rest(node, element, rest.width, rest.height, 0, 0)
+            MeasureResult(rest.width, rest.height, node, element)
         }
-        val rest = prism_ui_measure(measurable.node, measurable.element, exact)
-        prism_ui_layout_rest(node, element, rest.width, rest.height, 0, 0)
-        MeasureResult(rest.width, rest.height, node, element)
-    }
-    ModifierElement.Offset(val x, val y) -> {
-        val rest = prism_ui_measure(measurable.node, measurable.element, constraints)
-        prism_ui_layout_rest(node, element, rest.width, rest.height, x, y)
-        MeasureResult(rest.width, rest.height, node, element)
-    }
-    else -> {
-        val rest = prism_ui_measure(measurable.node, measurable.element, constraints)
-        prism_ui_layout_rest(node, element, rest.width, rest.height, 0, 0)
-        MeasureResult(rest.width, rest.height, node, element)
+        ModifierElement.DefaultMinSize(val width, val height) -> {
+            // A minimum of 0 raised to each specified size, at most the maximum.
+            var minWidth = constraints.minWidth
+            if (minWidth == 0 && width >= 0) {
+                minWidth = if (width < constraints.maxWidth) width else constraints.maxWidth
+            }
+            var minHeight = constraints.minHeight
+            if (minHeight == 0 && height >= 0) {
+                minHeight = if (height < constraints.maxHeight) height else constraints.maxHeight
+            }
+            val rest = prism_ui_measure(
+                node,
+                restElement,
+                Constraints(minWidth, constraints.maxWidth, minHeight, constraints.maxHeight),
+            )
+            prism_ui_layout_rest(node, element, rest.width, rest.height, 0, 0)
+            MeasureResult(rest.width, rest.height, node, element)
+        }
+        ModifierElement.FillMax(val width, val height, val fraction) -> {
+            // Each bounded axis exact at the fraction of its maximum, clamped into the constraints.
+            var exact = constraints
+            if (width && constraints.maxWidth != Constraints.Infinity) {
+                val share = constraints.constrainWidth(
+                    (constraints.maxWidth.toDouble() * fraction).toInt(),
+                )
+                exact = Constraints(share, share, exact.minHeight, exact.maxHeight)
+            }
+            if (height && constraints.maxHeight != Constraints.Infinity) {
+                val share = constraints.constrainHeight(
+                    (constraints.maxHeight.toDouble() * fraction).toInt(),
+                )
+                exact = Constraints(exact.minWidth, exact.maxWidth, share, share)
+            }
+            val rest = prism_ui_measure(node, restElement, exact)
+            prism_ui_layout_rest(node, element, rest.width, rest.height, 0, 0)
+            MeasureResult(rest.width, rest.height, node, element)
+        }
+        ModifierElement.Offset(val x, val y) -> {
+            val rest = prism_ui_measure(node, restElement, constraints)
+            prism_ui_layout_rest(node, element, rest.width, rest.height, x, y)
+            MeasureResult(rest.width, rest.height, node, element)
+        }
+        else -> {
+            val rest = prism_ui_measure(node, restElement, constraints)
+            prism_ui_layout_rest(node, element, rest.width, rest.height, 0, 0)
+            MeasureResult(rest.width, rest.height, node, element)
+        }
     }
 }
 

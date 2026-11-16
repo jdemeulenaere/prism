@@ -15,7 +15,11 @@ internal struct NodeId : Copy { internal val word: Long }
 @ExplicitGroupsComposable
 internal compose fun Node(kind: Int, update: (NodeId) -> Unit, content: compose () -> Unit) {
     val composer = currentComposer()
-    update(NodeId(prism_compose_start_node_group(composer, 125, kind)))
+    val node = prism_compose_start_node_group(composer, 125, kind)
+    update(NodeId(node))
+    if (prism_ui_missing_measurable(node) >= 0) {
+        provideMeasurables(node)
+    }
     content()
     prism_compose_end_group(composer)
 }
@@ -24,7 +28,11 @@ internal compose fun Node(kind: Int, update: (NodeId) -> Unit, content: compose 
 @ExplicitGroupsComposable
 internal compose fun LeafNode(kind: Int, update: (NodeId) -> Unit) {
     val composer = currentComposer()
-    update(NodeId(prism_compose_start_node_group(composer, 125, kind)))
+    val node = prism_compose_start_node_group(composer, 125, kind)
+    update(NodeId(node))
+    if (prism_ui_missing_measurable(node) >= 0) {
+        provideMeasurables(node)
+    }
     prism_compose_end_group(composer)
 }
 
@@ -92,6 +100,9 @@ internal compose fun LayoutNode(
     prism_ui_set_measure_policy(node, policy)
     prism_ui_set_modifier(node, modifier)
     update(NodeId(node))
+    if (prism_ui_missing_measurable(node) >= 0) {
+        provideMeasurables(node)
+    }
     content()
     prism_compose_end_group(composer)
 }
@@ -111,8 +122,31 @@ internal compose fun LeafLayoutNode(
     prism_ui_set_measure_policy(node, policy)
     prism_ui_set_modifier(node, modifier)
     update(NodeId(node))
+    if (prism_ui_missing_measurable(node) >= 0) {
+        provideMeasurables(node)
+    }
     prism_compose_end_group(composer)
 }
+
+// Gives the runtime the measurable of each position of `node`'s chain that it lacks: the node as
+// its parent's child, and the rest of the chain after each layout step (D14 of
+// `kotlin-collections`). A node keeps its measurables until it goes, whatever its chain becomes,
+// so only a new node or a chain with more steps than before makes any. `/prism/composer`'s
+// `startNodeGroup` calls it too, for nodes started by hand.
+internal fun provideMeasurables(node: Long) {
+    var element = prism_ui_missing_measurable(node)
+    while (element >= 0) {
+        prism_ui_set_measurable(node, element, NodeMeasurable(node, element))
+        element = prism_ui_missing_measurable(node)
+    }
+}
+
+// The first position of `node`'s chain whose measurable the runtime lacks, or -1.
+private external fun prism_ui_missing_measurable(node: Long): Int
+
+// Hands the runtime the measurable of `node`'s chain from `element`, which it holds until the
+// node goes.
+private external fun prism_ui_set_measurable(node: Long, element: Int, measurable: NodeMeasurable)
 
 // Starts a node group.
 private external fun prism_compose_start_node_group(composer: Long, key: Long, kind: Int): Long
