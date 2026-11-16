@@ -297,9 +297,8 @@ impl TypeChecker {
                         && member.function.visibility == prism_ast::Visibility::Private;
                     let checked = variance && !private;
                     let key = format!("{}()", member.function.name);
-                    let unchecked = |position: Position| {
-                        (variance && private).then(|| (key.clone(), position))
-                    };
+                    let unchecked =
+                        |position: Position| (variance && private).then(|| (key.clone(), position));
                     declared.extend(member.function.params.iter().map(|param| Declared {
                         written: &param.ty,
                         member: true,
@@ -429,7 +428,9 @@ impl TypeChecker {
         span: Span,
     ) {
         if self.private_to_this.is_empty()
-            || !self.private_to_this.contains(&(id.clone(), key.to_string()))
+            || !self
+                .private_to_this
+                .contains(&(id.clone(), key.to_string()))
         {
             return;
         }

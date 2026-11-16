@@ -583,7 +583,10 @@ fn use_joins(rng: &mut Rng, program: &Program, main: &mut Main) {
                 kind.show(&format!("{source}.produce()")),
                 kind.show(&cast(&format!("{source}.produce()"), kind)),
             );
-            main.print(format!("{source}.describe()"), format!("{source}.describe()"));
+            main.print(
+                format!("{source}.describe()"),
+                format!("{source}.describe()"),
+            );
         }
     }
     if program.bounded {
