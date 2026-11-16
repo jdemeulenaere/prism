@@ -19,8 +19,8 @@ An enum class's entry MUST list its entries in order with its constructor and me
 - **THEN** `model`'s ABI hash changes, `app/main.prism` is checked again, and it reports `E4009` asking for `else`
 
 ### Requirement: Data, Enum and Sealed Declarations Cost Linear Compile Time
-The `compile_timing` shapes `data-classes`, `data-class-properties`, `enum-entries`, `sealed-whens`, `objects` and `type-aliases` MUST grow at most x4.6 per x4 in instructions in every stage, at 256, 1,024 and 4,096 declarations, properties, entries, subtypes or aliases.
+The `compile_timing` shapes `data-classes`, `data-class-properties`, `enum-entries`, `sealed-whens` and `objects` MUST grow at most x4.6 per x4 in instructions in every stage, at 256, 1,024 and 4,096 declarations, properties, entries, or subtypes.
 
 #### Scenario: The shapes
 - **WHEN** `PRISM_ASSERT_TIMING=1 cargo test --release -p prism-cli --test compile_timing -- --ignored --nocapture` runs
-- **THEN** each of the six shapes stays within its bound
+- **THEN** each of the five shapes stays within its bound

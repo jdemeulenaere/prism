@@ -1053,6 +1053,15 @@ impl Parser {
                 let v = self.parse_top_level_var(visibility, start_span)?;
                 Ok(Declaration::Var(v))
             }
+            // Kotlin's type aliases wait for a packet of their own (`ROADMAP.md`).
+            TokenKind::Ident(word)
+                if word == "typealias" && matches!(self.peek_ahead(1), TokenKind::Ident(_)) =>
+            {
+                Err(ParseError::new(
+                    "Type aliases are not supported yet: write the type they stand for",
+                    self.peek().span,
+                ))
+            }
             _ => Err(ParseError::new(
                 format!(
                     "Expected declaration (fun, struct, enum, val), found '{}'",

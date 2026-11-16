@@ -39,21 +39,14 @@ A lambda's parameter MUST be accepted as a parenthesized list of destructuring e
 - **WHEN** parsing `xs.forEach { (author, count) -> println(author) }` and `ys.forEachIndexed { i, (k, _) -> println(k) }`
 - **THEN** the first lambda has one destructuring parameter of two entries, and the second a plain parameter `i` and a destructuring one of two entries, the second skipped
 
-### Requirement: Type Alias Declarations
-`[visibility] typealias Name [<T, …>] = Type` MUST parse as a type alias declaration at top level. `typealias` in a class body or a function MUST be `E2001`, naming nested aliases as not supported, and the word MUST stay an identifier where no declaration starts.
-
-#### Scenario: Parsing aliases
-- **WHEN** parsing `typealias Handler = (Int) -> Unit`, `public typealias Grid<T> = List<List<T>>` and `fun f(typealias: Int): Int = typealias`
-- **THEN** the first two are type aliases, the second with one type parameter, and the function's parameter is named `typealias`
-
 ## MODIFIED Requirements
 
 ### Requirement: Class Forms That Are Not Supported Yet Are Rejected
-The parser MUST reject with `E2001`, naming the form as not supported yet: a type parameter list on a member function; the modifiers `value`, `inner`, `annotation`, `lateinit`, `inline`, `infix` and `suspend` on a declaration or a member; a delegate (`by`), also after a supertype; a member with a receiver; a class or an object in a function body; and a labelled `this@`.
+The parser MUST reject with `E2001`, naming the form as not supported yet: a type parameter list on a member function; the modifiers `value`, `inner`, `annotation`, `lateinit`, `inline`, `infix` and `suspend` on a declaration or a member; a delegate (`by`), also after a supertype; a member with a receiver; a class or an object in a function body; a labelled `this@`; and a top-level `typealias`, which says to write the type it stands for.
 
 #### Scenario: Forms of later packets
-- **WHEN** parsing `class K { fun <T> id(x: T): T = x }`, `value class Dp(val value: Float)`, `class D { val x by lazy { 1 } }`, `class F(l: Listener) : Listener by l`, `class E { fun Int.twice(): Int = this * 2 }`, `fun f() { class Local }` or `fun g() { object Local }`
-- **THEN** the parser reports `E2001` for each, naming type parameters on a member function, `value`, `by` twice, a member with a receiver, a class in a function body and an object in a function body
+- **WHEN** parsing `class K { fun <T> id(x: T): T = x }`, `value class Dp(val value: Float)`, `class D { val x by lazy { 1 } }`, `class F(l: Listener) : Listener by l`, `class E { fun Int.twice(): Int = this * 2 }`, `fun f() { class Local }`, `fun g() { object Local }` or `typealias Handler = (Int) -> Unit`
+- **THEN** the parser reports `E2001` for each, naming type parameters on a member function, `value`, `by` twice, a member with a receiver, a class in a function body, an object in a function body and type aliases
 
 #### Scenario: Forms that are supported now
 - **WHEN** parsing `class Vm : ViewModel()`, `open class A`, `class B : A() { override fun toString(): String = "b" }`, `abstract class S { protected abstract fun f(): Int }`, `class Box<T>(val value: T)`, `interface Source<out T> { fun next(): T }`, `data class P(val x: Int)`, `sealed interface Expr`, `class C { companion object { } }` and `object Registry`
