@@ -976,6 +976,11 @@ impl TypeChecker {
                                 | "unaryMinus"
                                 | "not"
                                 | "invoke"
+                                | "get"
+                                | "set"
+                                | "iterator"
+                                | "hasNext"
+                                | "next"
                         ) && !is_component_name(&declaration.name)
                         {
                             self.invalid_class(

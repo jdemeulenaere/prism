@@ -1181,6 +1181,15 @@ impl Walk<'_> {
                 body: loop_body,
             } => {
                 self.expression(*iterable);
+                // Kotlin's protocol holds the iterable and its iterator in locals of the loop
+                // (D6 of `kotlin-collections`), declared as `val`s of their values.
+                if let ForIteration::Protocol(protocol) = iteration {
+                    self.declare_let(protocol.collection, *iterable);
+                    self.expression(protocol.iterator_call);
+                    self.declare_let(protocol.iterator, protocol.iterator_call);
+                    self.expression(protocol.has_next);
+                    self.expression(protocol.next);
+                }
                 self.declared_in[variable.0 as usize] = self.context().id;
                 // An element of a durable list is durable.
                 if let ForIteration::List { mutable: false } = iteration {

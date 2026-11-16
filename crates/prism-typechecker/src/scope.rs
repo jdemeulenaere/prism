@@ -820,6 +820,23 @@ impl ScopeStack {
         }
     }
 
+    /// The function `name` that the module declares or imports, past any local of the name
+    /// (D16 of `kotlin-collections`: `a to b` calls the function `to` whatever local is named
+    /// `to`). `None` when there is none, or the imports give several.
+    pub fn lookup_module_function(&self, name: &str) -> Option<&Symbol> {
+        let is_function = |symbol: &Symbol| matches!(symbol.kind, SymbolKind::Function { .. });
+        if let Some((_, symbol)) = self
+            .visible(name)
+            .find(|(level, symbol)| *level == 0 && is_function(symbol))
+        {
+            return Some(symbol);
+        }
+        match self.lookup_import(name, is_function) {
+            ImportLookup::One(symbol) => Some(symbol),
+            ImportLookup::None | ImportLookup::Ambiguous(_) => None,
+        }
+    }
+
     /// The innermost visible binding of `name` that is a local: declared in a scope nested
     /// inside the module scope.
     fn local(&self, name: &str) -> Option<&Symbol> {

@@ -799,7 +799,8 @@ impl Parser {
                     modifiers_start,
                 ));
             }
-            let interface = self.parse_interface(visibility, visibility_written, start_span)?;
+            let interface =
+                self.parse_interface(visibility, visibility_written, None, start_span)?;
             return Ok(Declaration::Class(interface));
         }
         if self.at_class_word() {
@@ -4627,8 +4628,9 @@ fn capitalized(text: &str) -> String {
     }
 }
 
-/// Whether `name` is one of the six words a call is written infix with (D7 of
-/// `numeric-tower`): the bit functions `shl`, `shr`, `ushr`, `and`, `or` and `xor`.
+/// Whether `name` is one of the words a call is written infix with: the bit functions `shl`,
+/// `shr`, `ushr`, `and`, `or` and `xor` (D7 of `numeric-tower`), and `to`, which makes a pair
+/// (D16 of `kotlin-collections`).
 pub fn is_infix_word(name: &str) -> bool {
-    matches!(name, "shl" | "shr" | "ushr" | "and" | "or" | "xor")
+    matches!(name, "shl" | "shr" | "ushr" | "and" | "or" | "xor" | "to")
 }

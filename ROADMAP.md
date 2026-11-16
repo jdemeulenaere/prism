@@ -896,7 +896,9 @@ Agreed with the user in the post–Milestone 2 review ([`docs/milestone-2-review
 - [ ] `generics-surface`: type parameters on member functions, `where` clauses, use-site projections.
 - [ ] `generic-classes` follow-up: a property of a type parameter overridden at a concrete type (`override val value: Int` over `open val value: T`, `E4046` today): accessor thunks for the getter's word result and the setter's word parameter, and the property paths that read in place (design, group 9).
 - [ ] `generic-classes` follow-up: a word unboxed to an immediate needs no release at its drop, and a word parameter read only by such an unbox needs no shadow root: the +0.6 ns of a direct call in the generic form over its target (design, "Measurements of the apply").
-- [ ] `generic-classes` follow-up: `@UnsafeVariance` on a part of a declared type (`Box<@UnsafeVariance E>`), which Kotlin honours and Prism rejects with `E4049`; and a star read through a supertype keeps a bound that mentions parameters (`T : Comparable<T>`) as `Any?` (review R7).
+- [ ] `generic-classes` follow-up: ~~`@UnsafeVariance` on a part of a declared type~~ (done by `kotlin-collections` 3.4); a a star read through a supertype keeps a bound that mentions parameters (`T : Comparable<T>`) as `Any?` (review R7).
+- [ ] type names: a name no declaration or import gives is read as an opaque type in a declaration (`fun f(x: Zzz)` checks) and fails only where a value meets it; report `E4001` where it is written, so that an interface nested in a generic one does not see its parameters (`kotlin-collections`, `syntax` "A nested interface does not see the outer parameters").
+- [ ] operators: a compound index assignment on a computed receiver (`f()[i] += 1`), evaluated once into a local as Kotlin does; it is `E4003` today (`kotlin-collections` 3.2).
 
 ## Phase 5: Tier 2 Release Backend (LLVM AOT), LSP & Self-Hosting (Milestone 3) (Current)
 - [ ] Tier 2 LLVM AOT native code generator (`prism build --release`) with whole-program optimization and LTO.

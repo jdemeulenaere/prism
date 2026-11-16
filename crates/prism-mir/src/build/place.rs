@@ -1006,6 +1006,9 @@ impl Builder<'_> {
                     ForIteration::Cursor(protocol) => {
                         self.lower_cursor_for(id, *variable, *iterable, protocol, *body, span)
                     }
+                    ForIteration::Protocol(protocol) => {
+                        self.lower_protocol_for(id, *variable, *iterable, protocol, *body, span)
+                    }
                 }
                 self.pop_scope();
             }

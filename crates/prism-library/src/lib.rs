@@ -54,6 +54,10 @@ pub const MODULES: &[(&str, &str)] = &[
         include_str!("../../../library/prism/core/equality.prism"),
     ),
     (
+        "prism/core/pair",
+        include_str!("../../../library/prism/core/pair.prism"),
+    ),
+    (
         "prism/core/primitives",
         include_str!("../../../library/prism/core/primitives.prism"),
     ),
@@ -88,6 +92,10 @@ pub const MODULES: &[(&str, &str)] = &[
     (
         "prism/collections/index_of_first",
         include_str!("../../../library/prism/collections/index_of_first.prism"),
+    ),
+    (
+        "prism/collections/iterator",
+        include_str!("../../../library/prism/collections/iterator.prism"),
     ),
     (
         "prism/collections/join_to_string",

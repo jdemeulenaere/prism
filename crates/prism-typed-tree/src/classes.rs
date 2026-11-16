@@ -131,6 +131,10 @@ fn lower_body(body: &mut Body) {
                 lower(&mut protocol.cursor);
                 lower(&mut protocol.element);
             }
+            StatementKind::For {
+                iteration: ForIteration::Protocol(protocol),
+                ..
+            } => lower(&mut protocol.element),
             StatementKind::Destructure { pattern, .. } => lower_pattern(pattern),
             _ => {}
         }

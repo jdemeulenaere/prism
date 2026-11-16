@@ -527,6 +527,31 @@ impl Validator<'_> {
                             ));
                         }
                     }
+                    // D6 of `kotlin-collections`: the loop's two locals, the protocol's calls,
+                    // a `Boolean` `hasNext` and a variable of `next`'s result type.
+                    ForIteration::Protocol(protocol) => {
+                        self.check_local(protocol.collection);
+                        self.check_local(protocol.iterator);
+                        for expression in protocol.expressions() {
+                            self.expression(expression);
+                        }
+                        if self.error_free {
+                            if self.type_of(protocol.has_next) != Some(&Type::Bool) {
+                                self.report(format!(
+                                    "protocol loop {} tests a 'hasNext' that is not a Boolean",
+                                    id.0
+                                ));
+                            }
+                            if variable_ty != Some(protocol.element.clone())
+                                || self.type_of(protocol.next) != Some(&protocol.element)
+                            {
+                                self.report(format!(
+                                    "protocol loop {} binds a variable that is not a {}",
+                                    id.0, protocol.element
+                                ));
+                            }
+                        }
+                    }
                 }
                 self.loops.push(id);
                 self.expression(*body);
@@ -1719,12 +1744,15 @@ impl Validator<'_> {
                 | StatementKind::DoWhile { body, condition } => vec![*condition, *body],
                 StatementKind::For {
                     variable,
-                    iterable,
-                    body,
+                    iteration,
                     ..
                 } => {
                     declared.insert(*variable);
-                    vec![*iterable, *body]
+                    if let ForIteration::Protocol(protocol) = iteration {
+                        declared.insert(protocol.collection);
+                        declared.insert(protocol.iterator);
+                    }
+                    statement.kind.children()
                 }
                 StatementKind::Destructure { pattern, value } => {
                     declared.extend(pattern.bindings().into_iter().map(|(local, _)| local));

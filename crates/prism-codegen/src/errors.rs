@@ -42,6 +42,53 @@ pub(crate) fn fatal_if_error<M: Module>(
     Ok(())
 }
 
+/// Raises the error `word` again when it is not zero (`prism_rt_unwind`), from a raise site of
+/// generated code (D9 of `kotlin-collections`).
+pub(crate) fn raise_if_error<M: Module>(
+    builder: &mut FunctionBuilder,
+    context: &mut UnitContext<'_, M>,
+    word: Value,
+) -> Result<(), BackendError> {
+    let failed = builder.create_block();
+    let resume = builder.create_block();
+    builder.set_cold_block(failed);
+    builder.ins().brif(word, failed, &[], resume, &[]);
+    builder.switch_to_block(failed);
+    let id = context.runtime_function("prism_rt_unwind")?;
+    let function = context.module.declare_func_in_func(id, builder.func);
+    builder.ins().call(function, &[word]);
+    builder.ins().trap(NEVER_RETURNS);
+    builder.switch_to_block(resume);
+    Ok(())
+}
+
+/// Gives `result` when `word` is zero, else leaves the error `word` pending for the runtime's
+/// word operation that called the current entry (`prism_rt_pend_error`) and gives zero (D9 of
+/// `kotlin-collections`).
+pub(crate) fn pend_if_error<M: Module>(
+    builder: &mut FunctionBuilder,
+    context: &mut UnitContext<'_, M>,
+    word: Value,
+    result: Value,
+) -> Result<Value, BackendError> {
+    let failed = builder.create_block();
+    let resume = builder.create_block();
+    let pointer = context.pointer;
+    builder.append_block_param(resume, pointer);
+    builder.set_cold_block(failed);
+    builder
+        .ins()
+        .brif(word, failed, &[], resume, &[result.into()]);
+    builder.switch_to_block(failed);
+    let id = context.runtime_function("prism_rt_pend_error")?;
+    let function = context.module.declare_func_in_func(id, builder.func);
+    builder.ins().call(function, &[word]);
+    let zero = builder.ins().iconst(pointer, 0);
+    builder.ins().jump(resume, &[zero.into()]);
+    builder.switch_to_block(resume);
+    Ok(builder.block_params(resume)[0])
+}
+
 /// Calls `target` with `arguments`, one or two words, through the register form of the runtime's
 /// protected call (D7 of `error-unwinding`): the error it gives, or zero, and the callee's
 /// integer result.

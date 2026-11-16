@@ -243,10 +243,47 @@ pub unsafe extern "C" fn prism_rt_raise_no_such_element(
     message: *const *const u8,
     location: *const Location,
 ) -> ! {
+    raise_with_message(PanicKind::NoSuchElement, message, location)
+}
+
+/// Raises `UnsupportedOperationException: <message>` at `location`, as
+/// [`prism_rt_raise_no_such_element`] does its kind.
+///
+/// # Safety
+///
+/// As for [`prism_rt_raise_no_such_element`].
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_raise_unsupported_operation(
+    message: *const *const u8,
+    location: *const Location,
+) -> ! {
+    raise_with_message(PanicKind::UnsupportedOperation, message, location)
+}
+
+/// Raises `IllegalStateException: <message>` at `location`, as
+/// [`prism_rt_raise_no_such_element`] does its kind.
+///
+/// # Safety
+///
+/// As for [`prism_rt_raise_no_such_element`].
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_raise_illegal_state(
+    message: *const *const u8,
+    location: *const Location,
+) -> ! {
+    raise_with_message(PanicKind::IllegalState, message, location)
+}
+
+/// Raises an error of `kind` holding another reference to the string `message` refers to.
+unsafe fn raise_with_message(
+    kind: PanicKind,
+    message: *const *const u8,
+    location: *const Location,
+) -> ! {
     let text = *message as *mut u8;
     crate::object::prism_rt_object_retain(text);
     let word = make(
-        PanicKind::NoSuchElement,
+        kind,
         HOLDS_STRING,
         std::ptr::null(),
         0,
@@ -499,7 +536,12 @@ pub unsafe fn report_text(word: ErrorWord) -> String {
             "Index {} out of bounds for length {}",
             error.words[0] as i64, error.words[1] as i64
         ),
-        PanicKind::NumberFormat | PanicKind::NoSuchElement if error.flags & HOLDS_STRING != 0 => {
+        PanicKind::NumberFormat
+        | PanicKind::NoSuchElement
+        | PanicKind::UnsupportedOperation
+        | PanicKind::IllegalState
+            if error.flags & HOLDS_STRING != 0 =>
+        {
             crate::string::StringView::of(error.words[0] as *const u8)
                 .to_text()
                 .into_owned()

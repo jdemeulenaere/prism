@@ -1,0 +1,30 @@
+// expect: ok
+// run: 101
+// events: events.txt
+import /prism/compose/layout/column
+import /prism/compose/material3/button
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/compose/ui/run_app
+import /prism/core
+
+// The scenario reaches the override through a list's `contains`, which waits for Kotlin's lists
+// (group 4 of `kotlin-collections`); here `==` on two `Any` values reaches it.
+fun zero(): Int = 0
+
+class Bad {
+    override fun equals(other: Any?): Boolean = 1 / zero() == 0
+}
+
+fun same(a: Any, b: Any): Boolean = a == b
+
+compose fun Screen() {
+    val clicks = remember { mutableStateOf(0) }
+    Column {
+        Text("Clicks: ${clicks.value}")
+        Button(onClick = { clicks.value += 1; println(same(Bad(), Bad())) }) { Text("compare") }
+    }
+}
+
+fun main() { runApp(width = 400, height = 300) { Screen() } }

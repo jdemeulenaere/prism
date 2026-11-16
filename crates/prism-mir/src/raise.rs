@@ -42,6 +42,31 @@ fn arithmetic_raises(operator: BinaryOperator, ty: &Type) -> bool {
         && matches!(operator, BinaryOperator::Divide | BinaryOperator::Remainder)
 }
 
+/// Whether `operator` on operands of type `ty` may run an override of `equals`, which may
+/// raise (D9 of `kotlin-collections`): `==` and `!=` of anything but a number, a `Boolean`, a
+/// `Char`, a `String`, `Unit` and their nullables, whose equality runs no program code.
+fn equality_raises(operator: BinaryOperator, ty: &Type) -> bool {
+    fn runs_no_code(ty: &Type) -> bool {
+        match ty {
+            Type::Bool
+            | Type::Char
+            | Type::Byte
+            | Type::Short
+            | Type::Int
+            | Type::Long
+            | Type::Float
+            | Type::Double
+            | Type::String
+            | Type::Unit
+            | Type::Nothing
+            | Type::Error => true,
+            Type::Nullable(inner) => runs_no_code(inner),
+            _ => false,
+        }
+    }
+    matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual) && !runs_no_code(ty)
+}
+
 /// Whether computing `rvalue` in `body` can raise.
 pub fn rvalue_raises(body: &Body, types: &TypeTable, rvalue: &Rvalue) -> bool {
     match rvalue {
@@ -57,9 +82,9 @@ pub fn rvalue_raises(body: &Body, types: &TypeTable, rvalue: &Rvalue) -> bool {
         Rvalue::Binary(operator, left, right) => {
             operand_raises(left)
                 || operand_raises(right)
-                || left
-                    .try_ty(body, types)
-                    .is_some_and(|ty| arithmetic_raises(*operator, &ty))
+                || left.try_ty(body, types).is_some_and(|ty| {
+                    arithmetic_raises(*operator, &ty) || equality_raises(*operator, &ty)
+                })
         }
         Rvalue::Unary(_, operand) => operand_raises(operand),
         Rvalue::Bits(_, left, right) => operand_raises(left) || operand_raises(right),

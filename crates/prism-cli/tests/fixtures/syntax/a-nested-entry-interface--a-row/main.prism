@@ -1,0 +1,26 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+// The scenario's `rows()` returns a `List` of rows, which a member's declared type may hold once
+// lists are Kotlin's (group 5 of `kotlin-collections`); this form returns one row.
+interface Table<K, out V> {
+    interface Row<out A, out B> {
+        val key: A
+        val value: B
+    }
+
+    fun row(): Table.Row<K, V>
+}
+
+class Cell<A, B>(override val key: A, override val value: B) : Table.Row<A, B>
+
+class Prices : Table<String, Int> {
+    override fun row(): Table.Row<String, Int> = Cell("tea", 3)
+}
+
+fun main() {
+    val row = Prices().row()
+    println(row.key)
+    println(row.value)
+}

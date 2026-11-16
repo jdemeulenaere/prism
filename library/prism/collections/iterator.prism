@@ -1,0 +1,15 @@
+// `Iterator` and `MutableIterator`, as Kotlin's `kotlin.collections.Iterator` and
+// `MutableIterator`: what a `for` loop calls (D6 of `kotlin-collections`).
+package prism.collections
+
+// A walk over the elements of a collection: `hasNext()` before each element, `next()` for it.
+// `next()` past the last element raises `NoSuchElementException`.
+public interface Iterator<out T> {
+    public operator fun next(): T
+    public operator fun hasNext(): Boolean
+}
+
+// An iterator that can remove the element `next()` gave last from its collection.
+public interface MutableIterator<out T> : Iterator<T> {
+    public fun remove(): Unit
+}

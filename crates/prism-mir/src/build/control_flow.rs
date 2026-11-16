@@ -918,7 +918,7 @@ impl Builder<'_> {
 
     /// Where control leaves the loop body `body` when it falls through: its closing brace, or
     /// its span when it is not a block.
-    fn block_exit_span(&self, body: ExpressionId) -> Span {
+    pub(super) fn block_exit_span(&self, body: ExpressionId) -> Span {
         let expression = self.expression(body);
         match expression.kind {
             ExpressionKind::Block { close_brace, .. } => close_brace,
@@ -936,7 +936,7 @@ impl Builder<'_> {
     }
 
     /// The exit block of the open loop `index`, created if needed.
-    fn loop_exit(&mut self, index: usize) -> BlockId {
+    pub(super) fn loop_exit(&mut self, index: usize) -> BlockId {
         match self.loops[index].exit {
             Some(block) => block,
             None => {
@@ -996,7 +996,7 @@ impl Builder<'_> {
     }
 
     /// Ends the open loop: its exit, if anything reaches it, is the current block.
-    fn close_loop(&mut self) {
+    pub(super) fn close_loop(&mut self) {
         let context = self.loops.pop().expect("the loop is open");
         self.current = context.exit;
     }

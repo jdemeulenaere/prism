@@ -65,13 +65,15 @@ fn the_files_of_each_directory() {
             "bits",
             "equality",
             "comparable",
-            "comparator"
+            "comparator",
+            "pair"
         ])
     );
     assert_eq!(
         held("prism/collections"),
         sorted(&[
             "array",
+            "iterator",
             "list",
             "list_of",
             "for_each",

@@ -221,11 +221,13 @@ impl TypeChecker {
                 body,
                 ..
             } => {
+                // The hidden locals of Kotlin's protocol live in a scope of the loop's own.
+                self.env.enter_scope();
                 let (iterable_id, iteration, variable_ty) = self.check_iterable(iterable);
                 let shared = match &iteration {
                     ForIteration::List { mutable } => !mutable,
                     ForIteration::Cursor(protocol) => !protocol.mutable,
-                    ForIteration::Range | ForIteration::String => false,
+                    ForIteration::Range | ForIteration::String | ForIteration::Protocol(_) => false,
                 };
                 if shared {
                     self.shared_loop_variables
@@ -253,6 +255,7 @@ impl TypeChecker {
                 let pass = self.builder.flow.close();
                 self.builder.flow.absorb(pass);
                 self.builder.flow.exit_loop();
+                self.env.exit_scope();
                 self.env.exit_scope();
                 self.builder.set_statement(
                     id,
@@ -302,6 +305,9 @@ impl TypeChecker {
                 Type::Int,
             ),
             Type::Error => (self.wrap_error(peeled), ForIteration::Range, Type::Int),
+            // Kotlin's protocol, unless the type's `hasNext` takes a cursor (D6 of
+            // `kotlin-collections`).
+            ty if self.takes_kotlin_iteration(&ty) => self.kotlin_iteration(iterable, peeled),
             ty => {
                 // Any other type iterates through its cursor protocol (D11 of
                 // `operator-conventions`).

@@ -178,6 +178,15 @@ impl TypeChecker {
         if receiver_ty == Type::Error {
             return self.give_up_call(receiver, args, span);
         }
+        // `a to b`, or `a.to(b)`, is the call `to(a, b)` of a function in scope when the
+        // receiver's type has no `to` (D16 of `kotlin-collections`): Kotlin's `to` is an
+        // extension of a bare type parameter, which `/prism/core/pair` declares as a function
+        // of two parameters until such receivers exist.
+        if member == "to" && args.len() == 1 && !is_safe_nav && type_arguments.is_empty() {
+            if let Some(id) = self.call_to_as_function(target, receiver, is_place, args, span) {
+                return id;
+            }
+        }
 
         // A member the receiver's type inherits is called on the receiver upcast to the
         // supertype that declares it (D6 of `interfaces-and-inheritance`). When an extension
@@ -1511,5 +1520,77 @@ impl TypeChecker {
         } else {
             read
         })
+    }
+}
+
+impl TypeChecker {
+    /// `target.to(argument)` as the call `to(target, argument)` (D16 of `kotlin-collections`),
+    /// with `receiver`, the target's node, passed on as the first argument; `None` when the
+    /// receiver's type has a function `to` of its own, or no function `to` is in scope.
+    fn call_to_as_function(
+        &mut self,
+        target: &Expr,
+        receiver: ExpressionId,
+        is_place: bool,
+        args: &[CallArg],
+        span: Span,
+    ) -> Option<ExpressionId> {
+        let receiver_ty = self.ty(receiver);
+        let mut layers = Vec::new();
+        let (own, _) = self.find_extension_through_indirection(receiver_ty, "to", &mut layers);
+        if !matches!(own, ExtensionLookup::None) {
+            return None;
+        }
+        let function = self.env.lookup_module_function("to")?.clone();
+        // A local named `to` does not hide the function: the call is checked in a scope
+        // where the name is the function.
+        let shadowed = !matches!(
+            self.env.lookup("to").map(|symbol| &symbol.kind),
+            Some(SymbolKind::Function { .. })
+        );
+        let first = CallArg {
+            name: None,
+            value: target.clone(),
+            span: target.span,
+            is_trailing_lambda: false,
+            is_spread: false,
+        };
+        let callee = Expr::new(ExprKind::Ident("to".to_string()), span);
+        let call = Expr::new(
+            ExprKind::Call {
+                callee: Box::new(callee),
+                type_arguments: Vec::new(),
+                args: vec![first, args[0].clone()],
+            },
+            span,
+        );
+        let ExprKind::Call {
+            args: arguments, ..
+        } = &call.kind
+        else {
+            unreachable!("the call just built");
+        };
+        let key = &arguments[0].value as *const Expr as usize;
+        self.preinferred_arguments.insert(key, (receiver, is_place));
+        // The second operand sees the names where it is written.
+        let second_key = shadowed.then(|| {
+            let second = self.infer_operator_operand(&arguments[1].value);
+            let second_key = &arguments[1].value as *const Expr as usize;
+            self.preinferred_arguments.insert(second_key, second);
+            second_key
+        });
+        if shadowed {
+            self.env.enter_scope();
+            self.define_local(function);
+        }
+        let id = self.infer_expr(&call);
+        if shadowed {
+            self.env.exit_scope();
+        }
+        self.preinferred_arguments.remove(&key);
+        if let Some(second_key) = second_key {
+            self.preinferred_arguments.remove(&second_key);
+        }
+        Some(id)
     }
 }

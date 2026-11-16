@@ -64,6 +64,7 @@ mod extensions;
 mod generic_members;
 mod imports;
 mod inheritance;
+mod iteration;
 mod method_calls;
 mod names;
 mod numbers;

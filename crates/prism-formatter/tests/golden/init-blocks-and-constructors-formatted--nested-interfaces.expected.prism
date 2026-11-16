@@ -1,0 +1,15 @@
+interface Map<K, out V> {
+    interface Entry<out K, out V> {
+        val key: K
+        val value: V
+    }
+    fun entry(): Map.Entry<K, V>
+}
+
+class Outer {
+    interface Visitor {
+        fun visit(n: Int): Int
+    }
+}
+
+val p = 1 to 2

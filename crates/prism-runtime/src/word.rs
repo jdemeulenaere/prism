@@ -472,7 +472,11 @@ pub unsafe extern "C" fn prism_rt_word_equals(left: u64, right: u64) -> u8 {
     if left == right {
         return 1;
     }
-    u8::from(different_words_equal(left, right))
+    let equal = different_words_equal(left, right);
+    // An override that raised left its error: raised here, as the last action (D9 of
+    // `kotlin-collections`).
+    crate::pending::raise_pending();
+    u8::from(equal)
 }
 
 /// `===` on two words (D16 of `classes`, D15 of `interfaces-and-inheritance`): 1 when they
@@ -568,7 +572,9 @@ pub unsafe extern "C" fn prism_rt_word_equals_at(left: *const u64, right: *const
 /// `value` must hold a word whose reference, if it is one, is to a live object.
 #[no_mangle]
 pub unsafe extern "C" fn prism_rt_word_hash(value: *const u64) -> i32 {
-    hash_of(*value)
+    let hash = hash_of(*value);
+    crate::pending::raise_pending();
+    hash
 }
 
 unsafe fn hash_of(word: u64) -> i32 {
@@ -627,7 +633,15 @@ fn hash_of_fingerprint(fingerprint: &[u8; 32]) -> i32 {
 /// `value` must hold a word whose reference, if it is one, is to a live object.
 #[no_mangle]
 pub unsafe extern "C" fn prism_rt_word_to_string(value: *const u64) -> *mut u8 {
-    let word = *value;
+    // An override that raised returned no string and left its error, raised here as the last
+    // action (D9 of `kotlin-collections`).
+    let text = word_text(*value);
+    crate::pending::raise_pending();
+    text
+}
+
+/// [`prism_rt_word_to_string`] of `word`, before a pending error is raised.
+unsafe fn word_text(word: u64) -> *mut u8 {
     if is_reference(word) {
         let descriptor = &*(*ObjectHeader::of(word as *mut u8)).descriptor;
         return match descriptor.text {
@@ -688,7 +702,9 @@ pub unsafe extern "C" fn prism_rt_word_default_text(value: *const u64) -> *mut u
     let word = *value;
     if is_reference(word) {
         let descriptor = &*(*ObjectHeader::of(word as *mut u8)).descriptor;
-        return default_text(descriptor.name(), hash_of(word));
+        let text = default_text(descriptor.name(), hash_of(word));
+        crate::pending::raise_pending();
+        return text;
     }
     prism_rt_word_to_string(value)
 }

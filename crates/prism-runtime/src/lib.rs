@@ -42,6 +42,7 @@ mod list;
 mod object;
 mod output;
 mod panic;
+mod pending;
 pub mod pool;
 mod process;
 pub mod reload;
