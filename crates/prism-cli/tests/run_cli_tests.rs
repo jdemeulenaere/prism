@@ -4080,7 +4080,7 @@ fn equality_of_data_objects_in_the_ir_dump() {
     let dump = clif_of(
         "data_class_equality",
         &[],
-        "import /prism/core\ndata class P(val x: Int, val s: String)\nfun same(a: P, b: P): Boolean = a == b\nfun main() { println(same(P(1, \"a\"), P(1, \"a\"))) }\n",
+        "import /prism/core\ndata class P(val x: Int, val s: String)\nfun same(a: P, b: P): Boolean = a == b\nfun main() { val p = P(1, \"a\"); val (a, b) = p.copy(x = 2); println(same(p, P(a, b))) }\n",
     );
     let same = function_ir(&dump, "main::same");
     assert!(same.contains("call_indirect"), "{}", same);
@@ -4094,6 +4094,8 @@ fn equality_of_data_objects_in_the_ir_dump() {
     assert!(!dump.contains("prism_rt_word_equals"), "{}", dump);
     assert!(!dump.contains("P.copy"), "{}", dump);
     assert!(!dump.contains("P.component1"), "{}", dump);
+    let hash = function_ir(&dump, "main::main.P.hashCode");
+    assert!(hash.contains("prism_rt_data_hash_owned"), "{}", hash);
 }
 
 /// classes: "Identity Is Not Tested on a Data Class of Values" (`data-enum-sealed` D5): the
