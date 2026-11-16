@@ -58,10 +58,6 @@ pub struct Group {
     /// Whether the restart group raised before it first ended, so that it has no restart
     /// function and its enclosing scope recomposes it (D13 of `error-returns`).
     pub never_ended: bool,
-    /// The values its slots held before a pass that raised replaced them, kept alive until the
-    /// group next ends in a pass that does not raise, or is removed (D13 of `error-returns`):
-    /// what the error skipped may still name them by address.
-    pub parked: Vec<crate::slot::Slot>,
     /// Whether the scope is invalid and queued for the next pass.
     pub invalid: bool,
     /// Whether the scope was invalidated during the current pass, for the next one.
@@ -96,7 +92,6 @@ impl Group {
             last_node: None,
             restart: None,
             never_ended: false,
-            parked: Vec::new(),
             invalid: false,
             pending: false,
             removed: false,

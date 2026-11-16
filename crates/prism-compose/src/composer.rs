@@ -572,7 +572,11 @@ pub fn invalidate(scope: Handle) {
 pub(crate) fn invalidate_in(state: &mut State, mut scope: Handle) {
     // A restart group without a restart function raised before it first ended: its nearest
     // enclosing scope that has one recomposes it (D13 of `error-returns`).
-    while let Some(group) = state.groups.get(scope) {
+    while let Some(group) = state
+        .groups
+        .get(scope)
+        .filter(|_| prism_runtime::errors::enabled())
+    {
         if group.kind != GroupKind::Restart || !group.never_ended || group.restart.is_some() {
             break;
         }
@@ -653,9 +657,11 @@ unsafe fn store(state: &mut State, slot_type: *const SlotType, value: *mut u8) -
             } else {
                 let old = std::mem::replace(slot, Slot::typed(slot_type, value));
                 let stored = slot.typed_match(slot_type).expect("the slot just stored");
-                state
-                    .replaced_slots
-                    .push((frame.group, state.releases.len()));
+                if prism_runtime::errors::enabled() {
+                    state
+                        .replaced_slots
+                        .push((frame.group, state.releases.len()));
+                }
                 state.releases.push_back(Release::Slot(old));
                 stored
             }
@@ -686,9 +692,11 @@ unsafe fn store_new(state: &mut State, slot_type: *const SlotType, value: *mut u
     match slots.get_mut(cursor) {
         Some(old) => {
             let old = std::mem::replace(old, slot);
-            state
-                .replaced_slots
-                .push((frame.group, state.releases.len()));
+            if prism_runtime::errors::enabled() {
+                state
+                    .replaced_slots
+                    .push((frame.group, state.releases.len()));
+            }
             state.releases.push_back(Release::Slot(old));
         }
         None => slots.push(slot),
@@ -706,9 +714,11 @@ fn store_word(state: &mut State, tag: i64, value: i64) {
         Some(slot @ Slot::Word { .. }) => *slot = Slot::Word { tag, value },
         Some(slot) => {
             let old = std::mem::replace(slot, Slot::Word { tag, value });
-            state
-                .replaced_slots
-                .push((frame.group, state.releases.len()));
+            if prism_runtime::errors::enabled() {
+                state
+                    .replaced_slots
+                    .push((frame.group, state.releases.len()));
+            }
             state.releases.push_back(Release::Slot(old));
         }
         None => slots.push(Slot::Word { tag, value }),
@@ -1070,9 +1080,9 @@ pub(crate) fn finish_frame(state: &mut State) {
     let group = frame.group;
     // A group that ends in a pass that does not raise names nothing a pass that raised kept
     // for it any more (D13 of `error-returns`).
-    if !state.aborting && frame.kind != FrameKind::Window {
-        if let Some(record) = state.groups.get_mut(group) {
-            for slot in std::mem::take(&mut record.parked) {
+    if !state.parked.is_empty() && !state.aborting && frame.kind != FrameKind::Window {
+        if let Some(index) = state.parked.iter().position(|(owner, _)| *owner == group) {
+            for slot in state.parked.swap_remove(index).1 {
                 state.releases.push_back(Release::Slot(slot));
             }
         }

@@ -204,6 +204,11 @@ pub struct State {
     pub replaced_slots: Vec<(Handle, usize)>,
     /// Whether the pass is closing the frames a raised error left open.
     pub aborting: bool,
+    /// The values the slots of a group held before a pass that raised replaced them, by group,
+    /// kept alive until the group next ends in a pass that does not raise, or is removed (D13
+    /// of `error-returns`): what the error skipped may still name them by address. Empty
+    /// unless a pass raised, so that ending a group looks it up only then.
+    pub parked: Vec<(Handle, Vec<crate::slot::Slot>)>,
     /// The pass whose releases run now, 0 outside them.
     pub releasing_pass: u64,
     /// A spare effect queue, swapped with a composition's while its effects run.
@@ -257,6 +262,7 @@ impl State {
             pass_error_in_effect: false,
             replaced_slots: Vec::new(),
             aborting: false,
+            parked: Vec::new(),
             releasing_pass: 0,
             spare_effects: Vec::new(),
             handlers: Arena::new(),

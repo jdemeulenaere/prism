@@ -16,14 +16,31 @@
 use crate::panic::{panic_message, text, PanicKind};
 use prism_object::{Location, ObjectHeader, TypeDescriptor, BOX_FLAG, NO_CYCLE_FLAG};
 use std::cell::Cell;
-use std::sync::OnceLock;
+
+/// Whether errors propagate: 0 before the variable is read, then 1 when they do not and 2 when
+/// they do.
+static ENABLED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 /// Whether functions return an error word and errors are raised (`PRISM_ERROR_RETURNS=1`),
-/// read once per process (D19 of `error-returns`).
+/// read once per process (D19 of `error-returns`). Inlined into the runtimes' calls of program
+/// code, where it is one load and a compare: the switch off must cost those paths nothing.
+#[inline]
 pub fn enabled() -> bool {
-    static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED
-        .get_or_init(|| std::env::var_os("PRISM_ERROR_RETURNS").is_some_and(|value| value == "1"))
+    match ENABLED.load(std::sync::atomic::Ordering::Relaxed) {
+        1 => false,
+        2 => true,
+        _ => read_enabled(),
+    }
+}
+
+#[cold]
+fn read_enabled() -> bool {
+    let enabled = std::env::var_os("PRISM_ERROR_RETURNS").is_some_and(|value| value == "1");
+    ENABLED.store(
+        if enabled { 2 } else { 1 },
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    enabled
 }
 
 /// The error word a function returns after its result: zero for a normal return, otherwise the
@@ -38,17 +55,20 @@ impl ErrorWord {
     pub const NONE: ErrorWord = ErrorWord(0);
 
     /// Whether the word holds no error.
+    #[inline]
     pub fn is_none(self) -> bool {
         self.0 == 0
     }
 
     /// Whether the word holds an error.
+    #[inline]
     pub fn is_error(self) -> bool {
         self.0 != 0
     }
 
     /// The word a call of generated code returned in `register`: the error, or [`Self::NONE`]
     /// when the mechanism is off and the register holds whatever the callee left there.
+    #[inline]
     pub fn from_register(register: u64) -> ErrorWord {
         if enabled() {
             ErrorWord(register)
@@ -394,6 +414,7 @@ pub unsafe fn fatal(word: ErrorWord) -> ! {
 /// # Safety
 ///
 /// `word` must be null or refer to a live error object.
+#[inline]
 pub unsafe fn fatal_if_error(word: ErrorWord) {
     if word.is_error() {
         fatal(word)

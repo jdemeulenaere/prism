@@ -256,7 +256,11 @@ fn run_pass(composition: Handle) -> ComposeResult<bool> {
         let Some((function, composable)) = with_state(|state| open_scope(state, index)) else {
             continue;
         };
-        let windows = with_state(|state| (state.creation_windows, state.remember_windows.len()));
+        // What `abort_scope` restores, read only when a pass can raise.
+        let windows = match prism_runtime::errors::enabled() {
+            true => with_state(|state| (state.creation_windows, state.remember_windows.len())),
+            false => (0, 0),
+        };
         // SAFETY: the runtime keeps the function value alive until the end of the pass at
         // least, since a replaced one is released only then.
         error = unsafe {
@@ -303,14 +307,14 @@ fn run_pass(composition: Handle) -> ComposeResult<bool> {
     if in_effect {
         error = run_effects(composition);
     }
-    with_state(|state| {
-        if error.is_error() {
+    if error.is_error() {
+        with_state(|state| {
             // An error no driver took is still the error object's only reference.
             let old = std::mem::replace(&mut state.pass_error, error.0);
             debug_assert_eq!(old, 0, "a pass's error that nobody took");
             state.pass_error_in_effect = in_effect;
-        }
-    });
+        });
+    }
     Ok(true)
 }
 
@@ -351,9 +355,12 @@ fn abort_scope(state: &mut State, index: usize, windows: (u32, usize)) {
         let releases = std::mem::take(&mut state.releases);
         for (index, release) in releases.into_iter().enumerate() {
             match (owners.get(&index), release) {
-                (Some(group), Release::Slot(slot)) => match state.groups.get_mut(*group) {
-                    Some(record) => record.parked.push(slot),
-                    None => state.releases.push_back(Release::Slot(slot)),
+                (Some(group), Release::Slot(slot)) => match state.groups.contains(*group) {
+                    true => match state.parked.iter_mut().find(|(owner, _)| owner == group) {
+                        Some((_, slots)) => slots.push(slot),
+                        None => state.parked.push((*group, vec![slot])),
+                    },
+                    false => state.releases.push_back(Release::Slot(slot)),
                 },
                 (_, release) => state.releases.push_back(release),
             }
@@ -695,9 +702,15 @@ fn next_release(state: &mut State) -> ReleaseStep {
                     return ReleaseStep::Slot(slot);
                 }
                 // What a pass that raised kept for it goes with it.
-                if let Some(slot) = record.parked.pop() {
-                    state.release_work.push(work);
-                    return ReleaseStep::Slot(slot);
+                if !state.parked.is_empty() {
+                    if let Some(index) = state.parked.iter().position(|(owner, _)| *owner == group)
+                    {
+                        if let Some(slot) = state.parked[index].1.pop() {
+                            state.release_work.push(work);
+                            return ReleaseStep::Slot(slot);
+                        }
+                        state.parked.swap_remove(index);
+                    }
                 }
                 state.groups.remove(group);
                 return ReleaseStep::Continue;
