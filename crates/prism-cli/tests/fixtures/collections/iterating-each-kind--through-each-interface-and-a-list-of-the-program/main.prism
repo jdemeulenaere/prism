@@ -1,0 +1,151 @@
+// expect: ok
+// run: 0
+import /prism/collections/array_list
+import /prism/collections/collection
+import /prism/collections/iterable
+import /prism/collections/iterator
+import /prism/collections/mutable_list
+import /prism/collections/mutable_list_of
+import /prism/core
+
+class Todo(val name: String) {
+    override fun toString(): String = "Todo($name)"
+}
+
+// A list of the program's: no `ArrayList` is the object a loop or an index reads, so they take
+// the protocol and the interface calls.
+class Ring(private val items: ArrayList<Int>) : MutableList<Int> {
+    override val size: Int get() = items.size
+    override fun isEmpty(): Boolean = items.isEmpty()
+    override fun contains(element: Int): Boolean = items.contains(element)
+    override fun containsAll(elements: Collection<Int>): Boolean = items.containsAll(elements)
+    override fun iterator(): MutableIterator<Int> = items.iterator()
+    override fun add(element: Int): Boolean = items.add(element)
+    override fun remove(element: Int): Boolean = items.remove(element)
+    override fun addAll(elements: Collection<Int>): Boolean = items.addAll(elements)
+    override fun removeAll(elements: Collection<Int>): Boolean = items.removeAll(elements)
+    override fun retainAll(elements: Collection<Int>): Boolean = items.retainAll(elements)
+    override fun clear() = items.clear()
+    override fun get(index: Int): Int = items[index]
+    override fun indexOf(element: Int): Int = items.indexOf(element)
+    override fun lastIndexOf(element: Int): Int = items.lastIndexOf(element)
+    override fun set(index: Int, element: Int): Int = items.set(index, element)
+    override fun add(index: Int, element: Int) = items.add(index, element)
+    override fun addAll(index: Int, elements: Collection<Int>): Boolean = items.addAll(index, elements)
+    override fun removeAt(index: Int): Int = items.removeAt(index)
+    override fun toString(): String = items.toString()
+}
+
+class Holder(var list: MutableList<Int>) {
+    fun replace(): Int {
+        list = mutableListOf(7, 8)
+        return 0
+    }
+}
+
+fun sumIterable(xs: Iterable<Int>): Int {
+    var s = 0
+    for (x in xs) s += x
+    return s
+}
+
+fun sumMutableIterable(xs: MutableIterable<Int>): Int {
+    var s = 0
+    for (x in xs) s += x
+    return s
+}
+
+fun sumCollection(xs: Collection<Int>): Int {
+    var s = 0
+    for (x in xs) s += x
+    return s
+}
+
+fun sumMutableCollection(xs: MutableCollection<Int>): Int {
+    var s = 0
+    for (x in xs) s += x
+    return s
+}
+
+fun sumMutableList(xs: MutableList<Int>): Int {
+    var s = 0
+    for (x in xs) s += x
+    return s
+}
+
+fun sumArrayList(xs: ArrayList<Int>): Int {
+    var s = 0
+    for (x in xs) s += x
+    return s
+}
+
+fun removeTwo(xs: MutableList<Int>): String {
+    for (x in xs) if (x == 2) xs.remove(2)
+    return xs.toString()
+}
+
+fun setEach(xs: MutableCollection<Int>, list: MutableList<Int>): String {
+    for (x in xs) list[0] = x
+    return list.toString()
+}
+
+fun read(list: MutableList<Int>, collection: Collection<Int>): String = "${list[1]} ${list.size} ${collection.size}"
+
+fun main() {
+    val xs = arrayListOf(1, 2, 3, 4)
+    println("${sumIterable(xs)} ${sumMutableIterable(xs)} ${sumCollection(xs)} ${sumMutableCollection(xs)} ${sumMutableList(xs)} ${sumArrayList(xs)}")
+    val ring = Ring(arrayListOf(1, 2, 3, 4))
+    println("${sumIterable(ring)} ${sumMutableIterable(ring)} ${sumCollection(ring)} ${sumMutableCollection(ring)} ${sumMutableList(ring)}")
+    println(removeTwo(mutableListOf(1, 2, 3)) + " " + removeTwo(Ring(arrayListOf(1, 2, 3))))
+    val ys = mutableListOf(1, 2, 3)
+    println(setEach(ys, ys))
+    // `break`, `continue` and nested loops over one list.
+    val zs = mutableListOf(1, 2, 3, 4, 5)
+    var trace = ""
+    for (a in zs) {
+        if (a == 2) continue
+        if (a == 5) break
+        for (b in zs) {
+            if (b > a) break
+            trace += "$a$b "
+        }
+    }
+    println(trace)
+    // Objects: the loop variable holds its element whatever the list does to its slot.
+    val todos = mutableListOf(Todo("a"), Todo("b"), Todo("c"))
+    var seen = ""
+    for (t in todos) {
+        todos[2] = Todo("z")
+        seen += t.name
+    }
+    println("$seen $todos")
+    // A loop over an empty list and over one replaced in its `var`.
+    var empty = 0
+    for (e in mutableListOf<Int>()) empty += 1
+    var replaced = mutableListOf(1, 2, 3)
+    var visited = ""
+    for (r in replaced) {
+        replaced = mutableListOf(9)
+        visited += r
+    }
+    println("$empty $visited $replaced")
+    // Strings, longs, doubles and nullables as elements.
+    val words = mutableListOf("x", "yy")
+    val longs = mutableListOf(5000000000L, -1L)
+    val doubles = mutableListOf(-0.0, 1.5)
+    val maybe = mutableListOf<String?>("a", null)
+    var text = ""
+    for (w in words) text += w.length
+    for (l in longs) text += " $l"
+    for (d in doubles) text += " $d"
+    for (m in maybe) text += " $m"
+    println(text)
+    // `get` and `size` through each interface, on an `ArrayList` and on a list of the program's.
+    println(read(xs, xs) + " " + read(ring, ring))
+    // The receiver of `get` is read before its index.
+    val holder = Holder(mutableListOf(1, 2))
+    val first = holder.list[holder.replace()]
+    println("$first ${holder.list}")
+    xs[0] = xs[0]
+    println(xs)
+}

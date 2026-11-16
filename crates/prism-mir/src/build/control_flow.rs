@@ -95,7 +95,7 @@ impl Builder<'_> {
     }
 
     /// Branches on the `Bool` operand `value`, returning the `true` and `false` blocks.
-    fn switch_on_bool(&mut self, value: Operand, span: Span) -> (BlockId, BlockId) {
+    pub(super) fn switch_on_bool(&mut self, value: Operand, span: Span) -> (BlockId, BlockId) {
         let on_true = self.new_block();
         let on_false = self.new_block();
         let kind = TerminatorKind::SwitchInt {

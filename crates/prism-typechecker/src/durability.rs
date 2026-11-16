@@ -1189,6 +1189,12 @@ impl Walk<'_> {
                     self.declare_let(protocol.iterator, protocol.iterator_call);
                     self.expression(protocol.has_next);
                     self.expression(protocol.next);
+                    // The index form's word, an `Any?` the MIR writes, then reads as the
+                    // variable.
+                    if let Some(array_list) = &protocol.array_list {
+                        self.declare_let(array_list.word, array_list.element);
+                        self.expression(array_list.element);
+                    }
                 }
                 self.declared_in[variable.0 as usize] = self.context().id;
                 // An element of a durable list is durable.

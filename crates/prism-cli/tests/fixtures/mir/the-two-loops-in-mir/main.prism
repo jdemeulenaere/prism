@@ -1,0 +1,8 @@
+// expect: ok
+import /prism/collections/iterable
+
+fun f(xs: Iterable<String>): Int {
+    var n = 0
+    for (s in xs) n += s.length
+    return n
+}

@@ -577,6 +577,15 @@ fn level(
             tag("f"),
             tag("h")
         );
+        // The `for` loop's index form over the list, reached as itself and as an `Iterable`
+        // (D6 of `kotlin-collections`), its variable and the element's word held across the
+        // calls of the body; and `get` and `size` inline through the interface.
+        if rng.chance(70) {
+            let _ = writeln!(
+                body,
+                "    var k8 = 0\n    val k9: Iterable<Tag> = k5\n    for (k in k5) k8 = k8 + k.n.name.length + plusOne(0)\n    for (k in k9) k8 = k8 + k.n.name.length\n    k8 = k8 + k5[k5.size - 1].n.name.length"
+            );
+        }
     }
     // A word read by sharing out of a cell's `var` field, then the field replaced.
     if rng.chance(30) {

@@ -19,7 +19,7 @@ use prism_object::{CLASS_TABLE_OFFSET, DIRECTORY_ENTRY_SIZE, DIRECTORY_MASK_SHIF
 use prism_typed_tree::{Dispatch, DispatchKind};
 
 /// The offset of a descriptor's directory word.
-const DIRECTORY_WORD_OFFSET: i32 = 56;
+pub(super) const DIRECTORY_WORD_OFFSET: i32 = 56;
 
 impl<M: Module> BodyLowering<'_, '_, M> {
     /// The code a dispatched call of `dispatch` on `receiver` (an object reference or a word)

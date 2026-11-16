@@ -8,11 +8,11 @@ A `WordArray` or `IntArray` read, write and `size` MUST be MIR rvalues and state
 - **THEN** the body holds an `array_get` and an `array_set` statement, and no call of a list built-in
 
 ### Requirement: For Loops Over Interfaces Branch on ArrayList
-A `for` loop whose iterable's static type is an interface `ArrayList` implements, or `ArrayList`, MUST evaluate the iterable once, test its class id, and build two loops: the index loop over the object's array with the modification checks of collections' "Changing a Collection While Iterating It Raises", and the protocol loop of `iterator`, `hasNext` and `next`; the variable MUST be a fresh local each iteration in both.
+A `for` loop whose iterable's static type is `ArrayList` or an interface it implements MUST evaluate the iterable once, test its class (`isArrayList`), and build one loop with one body whose start, test and step branch on the test: on an `ArrayList`, the count read once (`arrayListModifications`), the cursor against `arrayListLength`, and `arrayListNext` with the checks of "Changing a Collection While Iterating It Raises"; otherwise the protocol. The variable MUST be fresh each iteration.
 
 #### Scenario: The two loops in MIR
 - **WHEN** `prism dump-mir` runs on `fun f(xs: Iterable<String>): Int { var n = 0; for (s in xs) n += s.length; return n }`
-- **THEN** after the iterable's local, a branch on a class test leads to a loop reading the array at a counter and comparing the modification count, and to a loop calling `iterator`, `hasNext` and `next`
+- **THEN** after the iterable's local, a call of the built-in `isArrayList` decides between the built-in `arrayListModifications` and the interface call of `iterator`, the loop's test between `arrayListLength` against the cursor and `hasNext`, and its step between `arrayListNext` with the cursor and the count and the interface call of `next`, before one body
 
 ### Requirement: Vararg Lists Are Built by the Library Before the Call
 A vararg's elements MUST be evaluated into operands in order, then passed to a call of the library's `ArrayList` builder writing a temporary of type `List<E>`, which the call takes in the vararg's place; no element passes the shared empty list, and a spread passes the builder's copy of its collection.

@@ -1,0 +1,19 @@
+// A million `add`s to one `mutableListOf` and their sum: list_timing's program on Kotlin's list (collection_timing.rs).
+import /prism/collections/array_list
+import /prism/collections/collection
+import /prism/collections/iterable
+import /prism/collections/iterator
+import /prism/collections/map_of
+import /prism/collections/maps
+import /prism/collections/mutable_list
+import /prism/collections/mutable_list_of
+import /prism/core
+
+fun main() {
+    val xs = mutableListOf<Int>()
+    for (i in 0..<1000000) xs.add(i)
+    var sum = 0L
+    for (x in xs) sum += x
+    if (sum != 499999500000L) println(sum)
+    println(1000000)
+}

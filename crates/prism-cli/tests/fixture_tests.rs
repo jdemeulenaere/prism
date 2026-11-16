@@ -731,6 +731,11 @@ fn leaks_only_cycles(stderr: &str) -> bool {
         let Some(object) = line.strip_prefix("  ") else {
             break;
         };
+        // A runtime array (`WordArray`, `IntArray`) is held by a collection, the cycle's member
+        // or reached from one: what the objects with a creation site say is what counts.
+        if object.contains(", made by the runtime: ") {
+            continue;
+        }
         let Some((name, rest)) = object.split_once(", created at ") else {
             return false;
         };

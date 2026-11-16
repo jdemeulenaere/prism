@@ -1,6 +1,6 @@
 panic: ConcurrentModificationException
-  at prism/collections/array_list_iterator.prism:21:45
+  at main.prism:19:5
   uncaught in an event handler
 panic: ConcurrentModificationException
-  at prism/collections/array_list_iterator.prism:21:45
+  at main.prism:19:5
   uncaught in an event handler

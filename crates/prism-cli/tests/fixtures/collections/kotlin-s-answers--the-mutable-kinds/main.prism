@@ -1,4 +1,5 @@
 // expect: ok
+// injection: leaves a cycle
 // run: 0
 import /prism/collections/map_of
 import /prism/collections/maps

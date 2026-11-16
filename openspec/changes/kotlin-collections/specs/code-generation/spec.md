@@ -15,8 +15,8 @@ The runtime MUST provide one array object, the standard header, a 32-bit length 
 A `for` loop, `xs[i]` or `xs.size` on a receiver whose static type is an interface `ArrayList` implements MUST compare the object's class id with `ArrayList`'s and, when equal, run inline (the index loop with its modification checks, the bounds-checked load), and otherwise the interface call; both MUST give the same results and errors.
 
 #### Scenario: Two forms of one loop
-- **WHEN** `prism dump-mir` runs on `fun f(xs: List<Int>): Int { var s = 0; for (x in xs) s += x; return s + xs[0] }`
-- **THEN** the loop and the read each branch on a class test of `xs`, an inline form on one side and calls of `iterator`, `hasNext`, `next` and `get` through `List`'s table on the other
+- **WHEN** `prism dump-mir` and `prism dump-clif` run on `fun f(xs: MutableList<Int>): Int { var s = 0; for (x in xs) s += x; return s + xs[0] + xs.size }`
+- **THEN** the MIR's loop branches on the built-in `isArrayList` (`mir`, "For Loops Over Interfaces Branch on ArrayList") and its read and size are interface calls, which the IR branches on a class test of `xs` into an inline load after the bounds check against the length and the length's load, and the interface call otherwise
 
 ### Requirement: Word Equality, Hash and Text Reach Overrides From Generated Code
 `==`, `hashCode()` and `toString()` on words in generated code MUST test identical words, immediates and null inline and call an object's descriptor entry from generated code, so that an error raised by a user's `equals`, `hashCode` or `toString` unwinds like any other; only the runtime's own Rust callers keep the protected call that ends the program on an error.

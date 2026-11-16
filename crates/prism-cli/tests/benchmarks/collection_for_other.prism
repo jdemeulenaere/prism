@@ -1,0 +1,52 @@
+// A `for` over a 1,000-element list of the program's (`Ring`), 10,000 times: the protocol (collection_timing.rs).
+import /prism/collections/array_list
+import /prism/collections/collection
+import /prism/collections/iterable
+import /prism/collections/iterator
+import /prism/collections/map_of
+import /prism/collections/maps
+import /prism/collections/mutable_list
+import /prism/collections/mutable_list_of
+import /prism/core
+fun thousand(): ArrayList<Int> {
+    val xs = ArrayList<Int>()
+    for (i in 0..<1000) xs.add(i)
+    return xs
+}
+
+// A list of the program's, which the loops of `collection_timing.rs` reach through its
+// iterator: Kotlin's protocol, with interface calls and one iterator allocated per loop.
+class Ring(private val items: ArrayList<Int>) : MutableList<Int> {
+    override val size: Int get() = items.size
+    override fun isEmpty(): Boolean = items.isEmpty()
+    override fun contains(element: Int): Boolean = items.contains(element)
+    override fun containsAll(elements: Collection<Int>): Boolean = items.containsAll(elements)
+    override fun iterator(): MutableIterator<Int> = items.iterator()
+    override fun add(element: Int): Boolean = items.add(element)
+    override fun remove(element: Int): Boolean = items.remove(element)
+    override fun addAll(elements: Collection<Int>): Boolean = items.addAll(elements)
+    override fun removeAll(elements: Collection<Int>): Boolean = items.removeAll(elements)
+    override fun retainAll(elements: Collection<Int>): Boolean = items.retainAll(elements)
+    override fun clear() = items.clear()
+    override fun get(index: Int): Int = items[index]
+    override fun indexOf(element: Int): Int = items.indexOf(element)
+    override fun lastIndexOf(element: Int): Int = items.lastIndexOf(element)
+    override fun set(index: Int, element: Int): Int = items.set(index, element)
+    override fun add(index: Int, element: Int) = items.add(index, element)
+    override fun addAll(index: Int, elements: Collection<Int>): Boolean = items.addAll(index, elements)
+    override fun removeAt(index: Int): Int = items.removeAt(index)
+}
+
+fun pass(xs: MutableList<Int>): Int {
+    var sum = 0
+    for (x in xs) sum += x
+    return sum
+}
+
+fun main() {
+    val xs = Ring(thousand())
+    var sum = 0
+    for (round in 0..<10000) sum += pass(xs)
+    if (sum < 0) println(sum)
+    println(10000000)
+}

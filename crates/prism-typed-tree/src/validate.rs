@@ -530,8 +530,9 @@ impl Validator<'_> {
                     // D6 of `kotlin-collections`: the loop's two locals, the protocol's calls,
                     // a `Boolean` `hasNext` and a variable of `next`'s result type.
                     ForIteration::Protocol(protocol) => {
-                        self.check_local(protocol.collection);
-                        self.check_local(protocol.iterator);
+                        for local in protocol.locals() {
+                            self.check_local(local);
+                        }
                         for expression in protocol.expressions() {
                             self.expression(expression);
                         }
@@ -542,8 +543,13 @@ impl Validator<'_> {
                                     id.0
                                 ));
                             }
+                            let index_form_differs =
+                                protocol.array_list.as_ref().is_some_and(|array_list| {
+                                    self.type_of(array_list.element) != Some(&protocol.element)
+                                });
                             if variable_ty != Some(protocol.element.clone())
                                 || self.type_of(protocol.next) != Some(&protocol.element)
+                                || index_form_differs
                             {
                                 self.report(format!(
                                     "protocol loop {} binds a variable that is not a {}",
@@ -1749,8 +1755,7 @@ impl Validator<'_> {
                 } => {
                     declared.insert(*variable);
                     if let ForIteration::Protocol(protocol) = iteration {
-                        declared.insert(protocol.collection);
-                        declared.insert(protocol.iterator);
+                        declared.extend(protocol.locals());
                     }
                     statement.kind.children()
                 }

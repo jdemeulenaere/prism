@@ -1,0 +1,19 @@
+// expect: ok
+// run: 101
+import /prism/collections/collection
+import /prism/collections/iterable
+import /prism/collections/mutable_list
+import /prism/collections/mutable_list_of
+import /prism/core
+
+class Todo(val name: String, val weight: Int)
+
+fun main() {
+    val todos = mutableListOf(Todo("a", 1), Todo("b", 0))
+    var total = 0
+    for (t in todos) {
+        print("${t.name} ")
+        total += 10 / t.weight
+    }
+    println(total)
+}

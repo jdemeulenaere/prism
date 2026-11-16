@@ -1,0 +1,211 @@
+module main
+fun main::f(_1: Any): Int @10:1
+  local _0: Int (return)
+  local _1 xs: Any (argument)
+  local _2 s: Int (user, var)
+  local _3 collection#1: Any (user)
+  local _4: Boolean (temporary)
+  local _5: Int (temporary)
+  local _6: Int (temporary)
+  local _7: Int (temporary)
+  local _8: Boolean (temporary)
+  local _9: &Any (temporary)
+  local _10 iterator#2: Any (user)
+  local _11: &Any (temporary)
+  local _12: Any (temporary)
+  local _13: Any (temporary)
+  local _14: &Any (temporary)
+  local _15: Any (temporary)
+  local _16: Any (temporary)
+  local _17 x: Int (user)
+  local _18 element#3: Any? (user)
+  local _19: &Any (temporary)
+  local _20: &Any? (temporary)
+  local _21: Any? (temporary)
+  local _22: Any (temporary)
+  local _23: Any (temporary)
+  local _24: &Any? (temporary)
+  local _25: Int (temporary)
+  local _26: Int (temporary)
+  local _27: Int (temporary)
+  local _28: Any? (temporary)
+  local _29: Any (temporary)
+  local _30: &Any? (temporary)
+  local _31: Int (temporary)
+  local _32: Any (temporary)
+  local _33: Any (temporary)
+  bb0:
+    storage_live _2 @11:5
+    _2 = const 0 @11:13
+    storage_live _3 @12:5
+    _3 = share _1 @12:15
+    storage_live _4 @12:5
+    storage_live _5 @12:5
+    storage_live _6 @12:5
+    storage_live _7 @12:5
+    storage_live _8 @12:5
+    storage_live _9 @12:5
+    _9 = &_3 (receiver) @12:5
+    _4 = call builtin isArrayList(move _9) -> bb1 @12:5
+  bb1:
+    storage_dead _9 @12:5
+    _5 = const 0 @12:5
+    _6 = const 0 @12:5
+    storage_live _10 @12:5
+    switch copy _4 [0 -> bb4, otherwise -> bb3] @12:5
+  bb2:
+    goto -> bb7 @12:5
+  bb3:
+    storage_live _11 @12:5
+    _11 = &_3 (receiver) @12:5
+    _6 = call builtin arrayListModifications(move _11) -> bb5 @12:5
+  bb4:
+    storage_live _12 @12:15
+    storage_live _13 @12:15
+    _13 = share _3 @12:15
+    _12 = move _13 @12:15
+    _10 = call interface prism/collections/collection::MutableCollection.iterator[6](move _12) -> bb6 @12:15
+  bb5:
+    storage_dead _11 @12:5
+    _10 = share _3 @12:5
+    goto -> bb2 @12:5
+  bb6:
+    storage_dead _13 @12:5
+    storage_dead _12 @12:5
+    goto -> bb2 @12:5
+  bb7:
+    switch copy _4 [0 -> bb10, otherwise -> bb9] @12:5
+  bb8:
+    switch copy _8 [0 -> bb14, otherwise -> bb13] @12:5
+  bb9:
+    storage_live _14 @12:5
+    _14 = &_3 (receiver) @12:5
+    _7 = call builtin arrayListLength(move _14) -> bb11 @12:5
+  bb10:
+    storage_live _15 @12:15
+    storage_live _16 @12:15
+    _16 = share _10 @12:15
+    _15 = move _16 @12:15
+    _8 = call interface prism/collections/iterator::Iterator.hasNext[0](move _15) -> bb12 @12:15
+  bb11:
+    storage_dead _14 @12:5
+    _8 = copy _5 != copy _7 @12:5
+    goto -> bb8 @12:5
+  bb12:
+    storage_dead _16 @12:5
+    storage_dead _15 @12:5
+    goto -> bb8 @12:5
+  bb13:
+    storage_live _17 @12:5
+    switch copy _4 [0 -> bb17, otherwise -> bb16] @12:5
+  bb14:
+    drop _10 -> bb22 @12:5
+  bb15:
+    _2 = copy _2 + copy _17 @12:19
+    storage_dead _17 @12:19
+    goto -> bb7 @12:5
+  bb16:
+    storage_live _18 @12:5
+    storage_live _19 @12:5
+    _19 = &_3 (receiver) @12:5
+    _18 = call builtin arrayListNext(move _19, copy _5, copy _6) -> bb18 @12:5
+  bb17:
+    storage_live _21 @12:15
+    storage_live _22 @12:15
+    storage_live _23 @12:15
+    _23 = share _10 @12:15
+    _22 = move _23 @12:15
+    _21 = call interface prism/collections/iterator::Iterator.next[1](move _22) -> bb20 @12:15
+  bb18:
+    storage_dead _19 @12:5
+    _5 = copy _5 + const 1 @12:5
+    storage_live _20 @12:15
+    _20 = &_18 (operator) @12:15
+    _17 = unbox move _20 @12:15
+    storage_dead _20 @12:5
+    drop _18 -> bb19 @12:5
+  bb19:
+    storage_dead _18 @12:5
+    goto -> bb15 @12:5
+  bb20:
+    storage_live _24 @12:15
+    _24 = &_21 (operator) @12:15
+    _17 = unbox move _24 @12:15
+    storage_dead _24 @12:5
+    storage_dead _23 @12:5
+    storage_dead _22 @12:5
+    drop _21 -> bb21 @12:5
+  bb21:
+    storage_dead _21 @12:5
+    goto -> bb15 @12:5
+  bb22:
+    storage_dead _10 @12:5
+    storage_dead _8 @12:5
+    storage_dead _7 @12:5
+    storage_dead _6 @12:5
+    storage_dead _5 @12:5
+    storage_dead _4 @12:5
+    drop _3 -> bb23 @12:5
+  bb23:
+    storage_dead _3 @12:5
+    storage_live _25 @13:12
+    storage_live _26 @13:12
+    _26 = copy _2 @13:12
+    storage_live _27 @13:16
+    storage_live _28 @13:16
+    storage_live _29 @13:16
+    _29 = share _1 @13:16
+    _28 = call interface prism/collections/mutable_list::MutableList.get[7](move _29, const 0) -> bb24 @13:16
+  bb24:
+    storage_live _30 @13:16
+    _30 = &_28 (operator) @13:16
+    _27 = unbox move _30 @13:16
+    _25 = move _26 + move _27 @13:12
+    storage_live _31 @13:24
+    storage_live _32 @13:24
+    storage_live _33 @13:24
+    _33 = share _1 @13:24
+    _32 = move _33 @13:24
+    _31 = call interface prism/collections/collection::Collection.size[4](move _32) -> bb25 @13:24
+  bb25:
+    _0 = move _25 + move _31 @13:12
+    storage_dead _33 @13:5
+    storage_dead _32 @13:5
+    storage_dead _31 @13:5
+    storage_dead _30 @13:5
+    storage_dead _29 @13:5
+    drop _28 -> bb26 @13:5
+  bb26:
+    storage_dead _28 @13:5
+    storage_dead _27 @13:5
+    storage_dead _26 @13:5
+    storage_dead _25 @13:5
+    storage_dead _2 @13:5
+    drop _1 -> bb27 @10:1
+  bb27:
+    return @10:1
+fun main::main(): Unit @16:1
+  local _0: Unit (return)
+  local _1: Int (temporary)
+  local _2: Any (temporary)
+  local _3: List<Int> (temporary)
+  local _4: Unit (temporary)
+  bb0:
+    storage_live _1 @17:13
+    storage_live _2 @17:15
+    storage_live _3 @17:29
+    _3 = call builtin varargList<Int>(const 1, const 2, const 3) -> bb1 @17:29
+  bb1:
+    _2 = call prism/collections/mutable_list_of::mutableListOf<Int>(move _3) -> bb2 @17:15
+  bb2:
+    _1 = call main::f(move _2) -> bb3 @17:13
+  bb3:
+    storage_live _4 @17:5
+    _4 = call builtin println(move _1) -> bb4 @17:5
+  bb4:
+    storage_dead _4 @17:5
+    storage_dead _3 @17:5
+    storage_dead _2 @17:5
+    storage_dead _1 @17:5
+    _0 = const () @16:12
+    return @16:1

@@ -1078,6 +1078,20 @@ pub enum BuiltinFunction {
     ArrayCopyOf,
     ArrayCopyInto,
     ArrayFill,
+    /// The index form of a `for` loop over a collection (D6 of `kotlin-collections`), which the
+    /// MIR builds for a loop whose iterable's type is `ArrayList` or an interface it implements.
+    /// Each takes a shared borrow of the collection, an object, and reads it through the
+    /// contract `prism-object` gives `ArrayList`'s class (`ArrayListContents`, its class id and
+    /// display depth): `ArrayListTest` whether the object is an `ArrayList`;
+    /// `ArrayListModifications` its count of structural changes and `ArrayListLength` its
+    /// length, read only once the test passed; `ArrayListNext(cursor, expected)` raises
+    /// `ConcurrentModificationException` when the count is not `expected` or `cursor` is not
+    /// below the length, as Java's `ArrayList.Itr.next` does, and gives the element at
+    /// `cursor`, shared.
+    ArrayListTest,
+    ArrayListModifications,
+    ArrayListLength,
+    ArrayListNext,
 }
 
 /// The declared signature of a built-in list member (D5 of `collections`), written with the
@@ -1135,6 +1149,10 @@ impl BuiltinFunction {
             BuiltinFunction::ArrayCopyOf => "copyOf",
             BuiltinFunction::ArrayCopyInto => "copyInto",
             BuiltinFunction::ArrayFill => "fill",
+            BuiltinFunction::ArrayListTest => "isArrayList",
+            BuiltinFunction::ArrayListModifications => "arrayListModifications",
+            BuiltinFunction::ArrayListLength => "arrayListLength",
+            BuiltinFunction::ArrayListNext => "arrayListNext",
         }
     }
 
@@ -1334,12 +1352,43 @@ pub struct IterationProtocol {
     pub next: ExpressionId,
     /// The variable's type, `next()`'s result.
     pub element: Type,
+    /// The loop's index form, when the iterable's type is `ArrayList` or an interface it
+    /// implements (D6 of `kotlin-collections`): the MIR tests the object's class and walks an
+    /// `ArrayList` by index, with Java's `ArrayList.Itr` checks, taking the protocol for any
+    /// other class.
+    pub array_list: Option<ArrayListIteration>,
+}
+
+/// What the index form of a loop over an `ArrayList` needs of the checker (D6 of
+/// `kotlin-collections`): the element, read as a word by the MIR's built-ins, becomes the
+/// variable as `next()`'s result does.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ArrayListIteration {
+    /// A hidden `val` of each iteration, an `Any?`, holding the element's word.
+    pub word: LocalId,
+    /// `word` read as the variable's type, evaluated into the variable.
+    pub element: ExpressionId,
 }
 
 impl IterationProtocol {
-    /// The protocol's expressions, in the order the loop first evaluates them.
-    pub fn expressions(&self) -> [ExpressionId; 3] {
-        [self.iterator_call, self.has_next, self.next]
+    /// The protocol's expressions, in the order the loop first evaluates them, the index
+    /// form's element last.
+    pub fn expressions(&self) -> Vec<ExpressionId> {
+        let mut expressions = vec![self.iterator_call, self.has_next, self.next];
+        if let Some(array_list) = &self.array_list {
+            expressions.push(array_list.element);
+        }
+        expressions
+    }
+
+    /// The hidden locals the loop declares: the collection, the iterator, and the index form's
+    /// word.
+    pub fn locals(&self) -> Vec<LocalId> {
+        let mut locals = vec![self.collection, self.iterator];
+        if let Some(array_list) = &self.array_list {
+            locals.push(array_list.word);
+        }
+        locals
     }
 }
 

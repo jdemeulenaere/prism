@@ -447,6 +447,10 @@ impl<'a> Pass<'a> {
                         protocol.iterator_call,
                         protocol.has_next,
                         protocol.next,
+                        protocol
+                            .array_list
+                            .as_ref()
+                            .map_or(protocol.next, |array_list| array_list.element),
                         *body,
                     ],
                 );

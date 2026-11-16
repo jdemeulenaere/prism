@@ -72,9 +72,11 @@ public class ArrayList<E>(initialCapacity: Int) : MutableList<E> {
 
     override fun add(element: E): Boolean {
         modifications += 1
-        if (length == storage.size) grow(length + 1)
-        storage.set(length, element)
-        length += 1
+        val count = length
+        var words = storage // one share of the array on the common path
+        if (count == words.size) words = grow(count + 1)
+        words.set(count, element)
+        length = count + 1
         return true
     }
 
@@ -160,12 +162,13 @@ public class ArrayList<E>(initialCapacity: Int) : MutableList<E> {
         return true
     }
 
-    // Makes room for at least `minimum` elements: half as many again, at least 10.
-    private fun grow(minimum: Int) {
+    // Gives a new array for at least `minimum` elements: half as many again, at least 10.
+    private fun grow(minimum: Int): WordArray {
         var capacity = storage.size + storage.size / 2
         if (capacity < minimum) capacity = minimum
         if (capacity < 10) capacity = 10
         storage = storage.copyOf(capacity)
+        return storage
     }
 
     override fun equals(other: Any?): Boolean {

@@ -328,21 +328,45 @@ pub const fn array_contents_size(kind: u32, length: u32) -> usize {
     ARRAY_ELEMENTS_OFFSET + elements.div_ceil(8) * 8
 }
 
-/// The fields of an `ArrayList` object that the toolkit's Rust side reads and writes (D14 of
-/// `kotlin-collections`), in the order the compiler lays the class out: its array of words and
-/// its length. A test of the library checks these offsets against the compiler's layout of the
-/// class (task 4.2), so that a change of the class's properties fails a test, not a run.
+/// The fields of an `ArrayList` object (`/prism/collections/array_list`), in the order the
+/// compiler lays the class out, which code that does not import the class's file reads through
+/// this contract rather than the class's layout (D6, D7 and D14 of `kotlin-collections`,
+/// owner's decision 9): the `for` loop's index form and the inline `get` and `size` on an
+/// interface receiver, after the class-id test, and the toolkit's Rust side. A test of the CLI
+/// compares these offsets with the compiler's layout of the class, so that a change of the
+/// class's properties fails a test, not a run.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ArrayListContents {
     /// A reference to the list's word array, never null: the runtime's static empty array
-    /// until the first element is added.
-    pub elements: *mut u8,
+    /// until the first element is added. Its length is at least `length`.
+    pub storage: *mut u8,
     /// The number of elements in use, at most the array's length.
     pub length: i32,
     /// Kotlin's `modCount`: changed by every structural change.
     pub modifications: i32,
 }
+
+/// The module of `ArrayList`'s file, from which, with its name, its class id is derived
+/// (D-019).
+pub const ARRAY_LIST_MODULE: &str = "prism/collections/array_list";
+
+/// The name of the class `ArrayList`.
+pub const ARRAY_LIST_NAME: &str = "ArrayList";
+
+/// The entry of `ArrayList`'s display that holds its own id: its depth, 0, since it extends no
+/// class. `ArrayList` is final, so an object whose display holds its id there is one.
+pub const ARRAY_LIST_DISPLAY_DEPTH: usize = 0;
+
+/// The offset of [`ArrayListContents::storage`] from an `ArrayList`'s reference.
+pub const ARRAY_LIST_STORAGE_OFFSET: usize = core::mem::offset_of!(ArrayListContents, storage);
+
+/// The offset of [`ArrayListContents::length`] from an `ArrayList`'s reference.
+pub const ARRAY_LIST_LENGTH_OFFSET: usize = core::mem::offset_of!(ArrayListContents, length);
+
+/// The offset of [`ArrayListContents::modifications`] from an `ArrayList`'s reference.
+pub const ARRAY_LIST_MODIFICATIONS_OFFSET: usize =
+    core::mem::offset_of!(ArrayListContents, modifications);
 
 /// The offset, from a class's descriptor, of its [`ClassTables`] (D8 of
 /// `interfaces-and-inheritance`): right after the descriptor.
@@ -1087,5 +1111,13 @@ mod tests {
         );
         assert_eq!(align_of::<ArrayListContents>(), 8);
         assert_eq!(size_of::<ArrayListContents>(), 16);
+        assert_eq!(
+            (
+                ARRAY_LIST_STORAGE_OFFSET,
+                ARRAY_LIST_LENGTH_OFFSET,
+                ARRAY_LIST_MODIFICATIONS_OFFSET
+            ),
+            (0, 8, 12)
+        );
     }
 }

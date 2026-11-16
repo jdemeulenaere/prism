@@ -61,6 +61,7 @@ use prism_typed_tree::{BinaryOperator, BuiltinFunction, DeclarationPath, Type, U
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+mod array_lists;
 mod dispatch;
 mod words;
 
@@ -2922,6 +2923,77 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     }
                     return self.finish_call(target);
                 }
+                // `get` of a value of the class `ArrayList` itself reads it inline, as the call
+                // would, raising at the caller's line (task 4.6 of `kotlin-collections`).
+                if let Callee::Function(path) = callee {
+                    if path.module == prism_object::ARRAY_LIST_MODULE
+                        && path.name == "get"
+                        && values.len() == 2
+                        && !self.is_memory(&result_type)
+                    {
+                        let receiver = values[0];
+                        let consumed = !matches!(
+                            arguments.first().and_then(|first| self.operand_type(first)),
+                            Some(Type::Reference { .. })
+                        );
+                        self.clear_moved_operands(arguments)?;
+                        let value = self.array_list_member(
+                            array_lists::ArrayListMember::Get,
+                            receiver,
+                            &values,
+                            consumed,
+                            span,
+                        )?;
+                        self.write_place(destination, Lowered::Scalar(value), false)?;
+                        return self.finish_call(target);
+                    }
+                }
+                // `get` and `size` through an interface read an `ArrayList` inline, after its
+                // class test, and call through the interface otherwise (D7 of
+                // `kotlin-collections`).
+                if let Callee::Dispatched(dispatch) = callee {
+                    let member = array_lists::ArrayListMember::of(&dispatch.member, &dispatch.kind);
+                    if let (Some(member), false) = (member, self.is_memory(&result_type)) {
+                        let receiver = values[0];
+                        let consumed = !matches!(
+                            arguments.first().and_then(|first| self.operand_type(first)),
+                            Some(Type::Reference { .. })
+                        );
+                        let code = |lowering: &mut Self| {
+                            lowering.dispatched_code(dispatch, receiver, span)
+                        };
+                        let signature = signature(
+                            parameters,
+                            &result_type,
+                            self.context.call_conv,
+                            self.pointer(),
+                        );
+                        self.clear_moved_operands(arguments)?;
+                        let fast = self.builder.create_block();
+                        let slow = self.builder.create_block();
+                        let done = self.builder.create_block();
+                        self.array_list_check(receiver, fast, slow)?;
+                        self.builder.switch_to_block(fast);
+                        let value =
+                            self.array_list_member(member, receiver, &values, consumed, span)?;
+                        let machine = self.builder.func.dfg.value_type(value);
+                        self.builder.append_block_param(done, machine);
+                        self.builder.ins().jump(done, &[value.into()]);
+                        self.builder.switch_to_block(slow);
+                        let target_code = code(self)?;
+                        let signature = self.builder.import_signature(signature);
+                        let call =
+                            self.builder
+                                .ins()
+                                .call_indirect(signature, target_code, &values);
+                        let result = self.builder.inst_results(call)[0];
+                        self.builder.ins().jump(done, &[result.into()]);
+                        self.builder.switch_to_block(done);
+                        let result = self.builder.block_params(done)[0];
+                        self.write_place(destination, Lowered::Scalar(result), false)?;
+                        return self.finish_call(target);
+                    }
+                }
                 // A dispatched call finds its code in the receiver's tables (D9 of
                 // `interfaces-and-inheritance`); the receiver is the first argument after a
                 // result address.
@@ -3076,6 +3148,15 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 if let Some(value) = value {
                     self.write_place(destination, Lowered::Scalar(value), false)?;
                 }
+            }
+            Callee::Builtin(
+                builtin @ (BuiltinFunction::ArrayListTest
+                | BuiltinFunction::ArrayListModifications
+                | BuiltinFunction::ArrayListLength
+                | BuiltinFunction::ArrayListNext),
+            ) => {
+                let value = self.array_list_builtin(*builtin, arguments, span)?;
+                self.write_place(destination, Lowered::Scalar(value), false)?;
             }
             Callee::Builtin(builtin @ (BuiltinFunction::Print | BuiltinFunction::PrintLine)) => {
                 let mut values = Vec::new();

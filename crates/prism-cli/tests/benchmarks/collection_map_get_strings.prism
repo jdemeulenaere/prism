@@ -1,0 +1,28 @@
+// 1 million `get`s of 8-byte `String` keys, equal but not identical to the map's (collection_timing.rs).
+import /prism/collections/array_list
+import /prism/collections/collection
+import /prism/collections/iterable
+import /prism/collections/iterator
+import /prism/collections/map_of
+import /prism/collections/maps
+import /prism/collections/mutable_list
+import /prism/collections/mutable_list_of
+import /prism/core
+fun keys(): ArrayList<String> {
+    val keys = ArrayList<String>()
+    for (i in 0..<1000) keys.add("k" + (1000000 + i).toString())
+    return keys
+}
+
+fun main() {
+    val map = mutableMapOf<String, Int>()
+    val stored = keys()
+    for (i in 0..<1000) map[stored[i]] = i
+    val queries: MutableList<String> = keys()
+    var sum = 0
+    for (round in 0..<1000) {
+        for (i in 0..<1000) sum += map[queries[i]] ?: 0
+    }
+    if (sum < 0) println(sum)
+    println(1000000)
+}

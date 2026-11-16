@@ -901,6 +901,12 @@ impl Printer<'_> {
                         self.expression(protocol.iterator_call, depth + 1, "iterator");
                         self.expression(protocol.has_next, depth + 1, "hasNext");
                         self.expression(protocol.next, depth + 1, "next");
+                        if let Some(array_list) = &protocol.array_list {
+                            let text =
+                                format!("array list: word {}", self.local_name(array_list.word));
+                            self.line(depth + 1, "", &text);
+                            self.expression(array_list.element, depth + 1, "element");
+                        }
                     }
                 }
                 self.expression(*body, depth + 1, "body");

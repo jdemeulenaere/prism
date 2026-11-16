@@ -15,7 +15,20 @@ use crate::scope::SymbolKind;
 use crate::types::Type;
 use crate::Mutability;
 use prism_ast::expr::{Expr, ExprKind};
-use prism_typed_tree::{ExpressionId, ForIteration, IterationProtocol, LocalKind, SpelledOperator};
+use prism_typed_tree::{
+    ArrayListIteration, ExpressionId, ForIteration, IterationProtocol, LocalKind, SpelledOperator,
+};
+
+/// The types a `for` loop walks by index when their object is an `ArrayList` (D6 of
+/// `kotlin-collections`): the class, and the interfaces it implements, by module and name.
+const ARRAY_LIST_VIEWS: [(&str, &str); 6] = [
+    ("prism/collections/array_list", "ArrayList"),
+    ("prism/collections/iterable", "Iterable"),
+    ("prism/collections/iterable", "MutableIterable"),
+    ("prism/collections/collection", "Collection"),
+    ("prism/collections/collection", "MutableCollection"),
+    ("prism/collections/mutable_list", "MutableList"),
+];
 
 impl TypeChecker {
     /// Whether a `for` loop over a value of type `collection` takes Kotlin's protocol: the type
@@ -56,7 +69,8 @@ impl TypeChecker {
         let span = iterable.span;
         let collection_ty = self.ty(peeled);
         let value = self.consume(peeled);
-        let (collection, collection_name) = self.hidden_local("collection", collection_ty, span);
+        let (collection, collection_name) =
+            self.hidden_local("collection", collection_ty.clone(), span);
         let iterator_call = self.protocol_operator(
             "iterator",
             &collection_name,
@@ -98,6 +112,7 @@ impl TypeChecker {
             ),
         );
         let element = self.ty(next);
+        let array_list = self.array_list_iteration(&collection_ty, &iterator_ty, &element, span);
         let protocol = IterationProtocol {
             collection,
             iterator,
@@ -105,8 +120,55 @@ impl TypeChecker {
             has_next,
             next,
             element: element.clone(),
+            array_list,
         };
         (value, ForIteration::Protocol(Box::new(protocol)), element)
+    }
+
+    /// The index form of a loop over a value of type `collection` whose elements are of type
+    /// `element` (D6 of `kotlin-collections`), when `collection` is `ArrayList` or an interface
+    /// it implements and its `iterator()` gives an interface (`iterator`), which an `ArrayList`
+    /// can stand for in the iterator's local: a hidden `val` holding each element's word, which
+    /// the MIR writes, and its read as `element`, moved out, as `next()`'s result is read.
+    /// `None` for any other type, which the protocol alone iterates. A comparison of names per
+    /// loop.
+    fn array_list_iteration(
+        &mut self,
+        collection: &Type,
+        iterator: &Type,
+        element: &Type,
+        span: prism_ast::Span,
+    ) -> Option<ArrayListIteration> {
+        if !matches!(iterator, Type::Interface { .. }) {
+            return None;
+        }
+        let (Type::Class { id, .. } | Type::Interface { id, .. }) =
+            super::ownership::peel_indirection(collection)
+        else {
+            return None;
+        };
+        let viewed = ARRAY_LIST_VIEWS
+            .iter()
+            .any(|(module, name)| id.module == *module && id.name == *name);
+        if !viewed || *element == Type::Error {
+            return None;
+        }
+        let (word, word_name) =
+            self.hidden_local("element", super::generic_members::nullable_any(), span);
+        let target = Expr::new(ExprKind::Ident(word_name), span);
+        // A `Copy` element is read out of the word in place; any other is moved out of its
+        // local, which the element then owns: no count pair per element (a word read as a
+        // value would be shared, D-020).
+        let read = self.infer_read(&target);
+        let element = if self.is_copy(element) {
+            self.read_word(read, element, true, span)
+        } else {
+            let place = self.as_place(read);
+            let ty = self.ty(place);
+            let moved = self.add(prism_typed_tree::ExpressionKind::Move { place }, ty, span);
+            self.read_word(moved, element, false, span)
+        };
+        Some(ArrayListIteration { word, element })
     }
 
     /// Binds a hidden `val` of the loop, named `<role>#<n>`, which no source can name.

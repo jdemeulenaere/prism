@@ -1,0 +1,2 @@
+panic: IndexOutOfBoundsException: Index -1 out of bounds for length 4
+  at main.prism:11:11

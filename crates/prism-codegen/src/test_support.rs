@@ -85,27 +85,44 @@ pub fn lower_files(files: &[(&str, &str)]) -> Vec<MirFile> {
             .map(|import| import_target(module, import))
             .collect()
     };
+    let binder = |module: &str, file: &prism_ast::SourceFile, name: &str| {
+        let imports = imports_of(module, file);
+        parsed
+            .iter()
+            .filter(|(other, _)| imports.iter().any(|import| import == other))
+            .find_map(|(other, other_file)| {
+                let header = declared_types(other_file, true).get(name)?.clone();
+                Some((header, other.to_string()))
+            })
+    };
+    // The definitions of every file's types, which an ABI records for the types its exports
+    // reach, as the driver gives them (a class reached so has its members: owner's decision 6
+    // of `kotlin-collections`).
+    let mut definitions = std::collections::HashMap::new();
+    for (module, file) in &parsed {
+        let bind = |name: &str| binder(module, file, name);
+        for definition in prism_abi::type_definitions(file, module, &bind) {
+            definitions
+                .entry((definition.module.clone(), definition.name.clone()))
+                .or_insert(definition);
+        }
+    }
+    let definition = |defining: &str, name: &str| {
+        definitions
+            .get(&(defining.to_string(), name.to_string()))
+            .cloned()
+    };
     let abis: Vec<FileAbi> = parsed
         .iter()
         .map(|(module, file)| {
-            let imports = imports_of(module, file);
-            let bind = |name: &str| {
-                parsed
-                    .iter()
-                    .filter(|(other, _)| imports.iter().any(|import| import == other))
-                    .find_map(|(other, other_file)| {
-                        let header = declared_types(other_file, true).get(name)?.clone();
-                        Some((header, other.to_string()))
-                    })
-            };
+            let bind = |name: &str| binder(module, file, name);
             // A module under `prism/` is a library module, which may declare externals and
             // intrinsics (D12 of `standard-library`).
-            let no_definition = |_: &str, _: &str| None;
             FileAbi::extract_with_origin(
                 file,
                 module,
                 &bind,
-                &no_definition,
+                &definition,
                 module.starts_with("prism/"),
             )
             .unwrap_or_else(|error| panic!("{} has no ABI: {:?}", module, error))

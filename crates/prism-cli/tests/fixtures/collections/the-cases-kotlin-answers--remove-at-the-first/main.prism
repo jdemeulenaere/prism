@@ -1,0 +1,16 @@
+// expect: ok
+// run: 101
+import /prism/collections/collection
+import /prism/collections/iterable
+import /prism/collections/mutable_list
+import /prism/collections/mutable_list_of
+import /prism/core
+
+fun main() {
+    val list = mutableListOf(1, 2, 3)
+    val xs: Iterable<Int> = list
+    for (x in xs) {
+        print("$x ")
+        list.removeAt(0)
+    }
+}

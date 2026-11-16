@@ -2304,3 +2304,59 @@ fn a_word_array_in_the_ir_dump() {
     assert!(swap.contains("load.i64"), "{}", swap);
     assert!(swap.contains("store"), "{}", swap);
 }
+
+/// Task 4.2 of `kotlin-collections` (owner's decision 9): `prism-object`'s contract for
+/// `ArrayList` is the compiler's layout of the class, which the fast paths of code that does
+/// not import the class read: its three properties at the contract's offsets, in that order, its
+/// own id at the contract's entry of its display, and no subclass (the class is final), so that
+/// an object passing the class test is an `ArrayList`.
+#[test]
+fn array_list_contents_is_the_class_layout() {
+    use crate::layout::{LayoutTable, Shape};
+    use prism_typed_tree::{NominalId, Type};
+    let files = lower_files(&with_library(&["prism/collections/array_list"], &[]));
+    let file = file_named(files, prism_object::ARRAY_LIST_MODULE);
+    let id = NominalId::new(
+        prism_object::ARRAY_LIST_MODULE.to_string(),
+        prism_object::ARRAY_LIST_NAME.to_string(),
+    );
+    let layouts = LayoutTable::new(&file.types, cranelift_codegen::ir::types::I64);
+    let contents = Type::Struct {
+        id: id.clone(),
+        arguments: vec![Type::Nullable(Box::new(Type::Any))],
+    };
+    let layout = layouts.layout(&contents).expect("ArrayList's layout");
+    let Shape::Struct { fields } = &layout.shape else {
+        panic!("ArrayList's contents are not a struct: {:?}", layout.shape);
+    };
+    let offsets: Vec<(&str, u32)> = fields
+        .iter()
+        .map(|field| (field.name.as_str(), field.offset))
+        .collect();
+    assert_eq!(
+        offsets,
+        [
+            ("storage", prism_object::ARRAY_LIST_STORAGE_OFFSET as u32),
+            ("length", prism_object::ARRAY_LIST_LENGTH_OFFSET as u32),
+            (
+                "modifications",
+                prism_object::ARRAY_LIST_MODIFICATIONS_OFFSET as u32
+            ),
+        ]
+    );
+    // The array, a pointer (nullable while the object is being initialized, D13 of `classes`:
+    // no code reads the list before its constructor has stored it).
+    assert!(
+        matches!(&fields[0].ty, Type::WordArray)
+            || matches!(&fields[0].ty, Type::Nullable(inner) if **inner == Type::WordArray),
+        "{:?}",
+        fields[0]
+    );
+    assert!(matches!(fields[1].ty, Type::Int) && matches!(fields[2].ty, Type::Int));
+    assert_eq!(
+        file.types.superclass_chain(&id).len() - 1,
+        prism_object::ARRAY_LIST_DISPLAY_DEPTH
+    );
+    let hierarchy = file.types.class_hierarchy(&id).expect("a class");
+    assert!(!hierarchy.is_open && !hierarchy.is_abstract);
+}

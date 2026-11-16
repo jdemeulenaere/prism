@@ -1,0 +1,23 @@
+// expect: ok
+// run: 0
+import /prism/collections/array_list
+import /prism/core
+
+// `ArrayList<E>` is compiled once, in the library's unit, whatever `E` is (D3 of
+// `kotlin-collections`, D-020): the program's instances (`instances-mir.snap`) hold no body of
+// `ArrayList.add` or `ArrayList.get`, only this file's functions, each of which calls the one
+// body of each.
+
+class Todo(val id: Int)
+
+fun main() {
+    val ints = ArrayList<Int>()
+    ints.add(1)
+    val strings = ArrayList<String>()
+    strings.add("a")
+    val todos = ArrayList<Todo>()
+    todos.add(Todo(2))
+    val lists = ArrayList<ArrayList<Int>>()
+    lists.add(ints)
+    println("${ints.get(0)} ${strings.get(0)} ${todos.get(0).id} ${lists.get(0).get(0)}")
+}

@@ -1034,6 +1034,10 @@ impl Codec for BuiltinFunction {
             BuiltinFunction::ArrayCopyOf => 74,
             BuiltinFunction::ArrayCopyInto => 75,
             BuiltinFunction::ArrayFill => 76,
+            BuiltinFunction::ArrayListTest => 77,
+            BuiltinFunction::ArrayListModifications => 78,
+            BuiltinFunction::ArrayListLength => 79,
+            BuiltinFunction::ArrayListNext => 80,
         });
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -1079,6 +1083,10 @@ impl Codec for BuiltinFunction {
             74 => BuiltinFunction::ArrayCopyOf,
             75 => BuiltinFunction::ArrayCopyInto,
             76 => BuiltinFunction::ArrayFill,
+            77 => BuiltinFunction::ArrayListTest,
+            78 => BuiltinFunction::ArrayListModifications,
+            79 => BuiltinFunction::ArrayListLength,
+            80 => BuiltinFunction::ArrayListNext,
             _ => return None,
         })
     }

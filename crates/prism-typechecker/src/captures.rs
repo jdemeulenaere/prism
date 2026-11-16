@@ -853,8 +853,9 @@ impl<'a> Graph<'a> {
                 self.enter_scope();
                 // The hidden locals of Kotlin's protocol (D6 of `kotlin-collections`).
                 if let ForIteration::Protocol(protocol) = iteration {
-                    self.declare(protocol.collection);
-                    self.declare(protocol.iterator);
+                    for local in protocol.locals() {
+                        self.declare(local);
+                    }
                     for expression in protocol.expressions() {
                         self.expression(expression);
                     }

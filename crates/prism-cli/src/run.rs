@@ -1089,13 +1089,31 @@ pub fn start_run(
     options: &RunOptions,
     on_return: impl FnOnce(i32, bool) + Send + 'static,
 ) -> Result<prism_codegen::RunningProgram, WorkspaceError> {
+    // With `--timings` and `PRISM_INSTRUCTION_STATS`, the instructions the program's thread ran
+    // until `main` returned, where the platform counts them: what the run-time benchmarks
+    // compare a program with its baseline by (`collection_timing.rs`), which a loaded machine
+    // does not move.
+    let instructions = options.timings && std::env::var_os("PRISM_INSTRUCTION_STATS").is_some();
     compiled
         .program
         .start(
             &compiled.main,
             options.arguments.clone(),
             options.check_allocations,
-            on_return,
+            move |status, reported| {
+                if instructions {
+                    let clock = prism_ui::thread_clock::ThreadClock::new();
+                    if let Some(usage) = clock.now().filter(|_| clock.capabilities().instructions) {
+                        eprintln!("timing: instructions of main {}", usage.instructions);
+                    }
+                    // Under the allocation check, the allocations the run made.
+                    let made = prism_runtime::allocation_statistics().allocations_made;
+                    if made > 0 {
+                        eprintln!("timing: allocations of main {}", made);
+                    }
+                }
+                on_return(status, reported)
+            },
         )
         .map_err(WorkspaceError::Backend)
 }
