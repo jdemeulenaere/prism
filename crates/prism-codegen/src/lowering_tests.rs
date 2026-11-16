@@ -2195,6 +2195,38 @@ fn arrays_held_by_objects() {
     checked(|| assert_eq!(keep(), 5));
 }
 
+/// A `var` array property is not guarded, its nullable during initialization included (D3 of
+/// `kotlin-collections`): a read shares the array, so a write of the property while that share
+/// is in use frees nothing it reaches. The receiver of `set` is read before its argument
+/// replaces the property: the first array is still written and released once, after the call,
+/// and no access to the property is taken.
+#[test]
+fn array_properties_are_not_guarded() {
+    const REPLACED: &str = "package prism.test\n\
+    import /prism/collections/array\n\
+    internal class Box(n: Int) {\n\
+        internal var words: WordArray = WordArray(n)\n\
+        internal fun replace(): Int { words = WordArray(7); return 1 }\n\
+        internal fun firstSize(): Int { val first = words; words.set(0, replace()); return first.size }\n\
+    }\n\
+    internal fun replaced(): Int {\n\
+        val b = Box(3)\n\
+        val old = b.words\n\
+        b.words.set(0, b.replace())\n\
+        return old.size * 100 + b.firstSize() * 10 + b.words.size\n\
+    }\n";
+    let files = lower_files(&with_library(
+        &["prism/collections/array"],
+        &[("prism/test", REPLACED)],
+    ));
+    let file = file_named(files.clone(), "prism/test");
+    let dump = crate::dump::dump_file(&file).expect("it lowers");
+    assert!(!dump.contains("prism_rt_access_begin"), "{}", dump);
+    let program = compile_files(files);
+    let replaced: ToInt = function(&program, "prism/test::replaced");
+    checked(|| assert_eq!(replaced(), 377));
+}
+
 /// code-generation, "The Runtime's Arrays": an index outside the array, a negative one
 /// included, raises `IndexOutOfBoundsException` at the access, before anything changes.
 #[test]

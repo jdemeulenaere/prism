@@ -1428,8 +1428,20 @@ impl Type {
     /// is reached only through a share or an unbox that takes one. Replacing such a place frees
     /// nothing a borrow reaches, so a `var` field of the type is not guarded, and a shared
     /// borrow of one lends a share taken where it is made.
+    ///
+    /// An array's nullable counts too: a class's `WordArray` property is laid out as one while
+    /// the object is initialized (D3 of `kotlin-collections`), and replacing it frees nothing a
+    /// borrow reaches either.
     pub fn is_counted_reference(&self) -> bool {
-        self.is_string_value() || self.is_word_value() || self.is_array()
+        self.is_string_value() || self.is_word_value() || self.is_array_value()
+    }
+
+    /// Whether the type is an array or the nullable of one.
+    pub fn is_array_value(&self) -> bool {
+        match self {
+            Type::Nullable(inner) => inner.is_array(),
+            other => other.is_array(),
+        }
     }
 
     /// Whether a value of the type is a word shared as an interface value is (D10 of
