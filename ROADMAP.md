@@ -622,7 +622,7 @@ Follow-ups of `classes` (packet 8 of [`docs/design/surface.md`](docs/design/surf
 - [ ] Composables keeping parameters of class type by value (stage 4): such a composable is not skippable today; one taking `&C` skips when given the same object.
 - [ ] The name of a `val` or `var` constructor parameter as the parameter again in initializers and `init` blocks (stage 3, once a second reference to a string costs a count); it denotes the property today.
 - [x] `E4043`'s help quoting the declaration with its inferred type: done at the review, from a check of the declaring file made when the error is reported.
-- [ ] Operator members whose convention lends its receiver (`get`, `set`, `contains`, `compareTo`, `iterator`) and `override` of `toString`, `hashCode` and `equals`, with `interfaces-and-inheritance`.
+- [ ] Operator members whose convention lends its receiver (`get`, `set`, `contains`, `compareTo`, `iterator`). (`override` of `toString`, `hashCode` and `equals`: done in `interfaces-and-inheritance`.)
 
 Follow-ups of `interfaces-and-inheritance` (packet 9 of [`docs/design/surface.md`](docs/design/surface.md) §8; its design names what each needs):
 - [ ] An object expression capturing a reference or a value of a type parameter's type (`E4044` today, D18), and a captured non-`Copy` value shared rather than moved (a string after `strings-as-objects`, a struct after stage 3): a later use of a moved capture is `E5001`, whose help names a `.clone()` the user cannot write at the expression.
@@ -712,7 +712,7 @@ Follow-ups of `object-headers`:
 - [ ] The backend's support check rejects a type that reaches more than 127 struct or enum types in a chain through shares, boxes or lists (`classify_at`'s depth guard in `crates/prism-codegen/src/supported.rs`): 200 structs each holding a `Heap` of the one before give `E6001` "unknown type" on a valid program. Found by the `object-descriptors` timing shape, which restarts its chain every 32 types; older than the change.
 
 Follow-ups of `smart-casts`:
-- [ ] `is` and `!is` facts with `interfaces-and-inheritance` (packet 9; `is` and `as` exist since `uniform-words`, on an `Any`, and give no fact yet): the `types` of `Fact` in `crates/prism-typechecker/src/flow.rs` already hold them; an entry then needs a loop depth per piece of knowledge (D19), and two `is` facts of different types meet as their common supertype or as nothing (open question of the design).
+- [x] `is` and `!is` facts: done in `interfaces-and-inheritance` (`type-system`, "Type Tests Give Facts"; two unrelated facts narrow to the one tested last).
 - [ ] `!!` and `try` as sources of facts with `exceptions-surface` (packet 14), and `throw` as an exit, which a `Nothing` type already is.
 - [ ] Annotate `require`, `check`, `requireNotNull`, `checkNotNull`, `isNullOrEmpty` and `isNullOrBlank` with `@Asserts` and `@TrueForNull` when `exceptions-surface` and `stdlib-core` declare them; the mechanism is tested by library test modules only (D11).
 - [ ] At stage 3 (no more moves or borrows), delete what smart casts do for today's ownership rules: the place rule that ends facts on a mutable borrow or a write through the local (D10, D17), the declared-type read of a place lent as `&T?` (D16), the reference clauses of D5 and D7, and the rule that no path goes through a reference to a `Copy` value (D26), which asks extensions of `Copy` structs for a `val` before they test their own fields.
