@@ -309,6 +309,7 @@ fn test_fixture_9_workspace_jail_relative_traversal() {
         is_root: true,
         path: vec!["..".to_string(), "etc".to_string(), "passwd".to_string()],
         span: Span::dummy(),
+        group: None,
     };
 
     let err = prism_resolver::resolve_import(dummy_file, &invalid_import, dummy_root)
@@ -471,6 +472,7 @@ fn test_sibling_import_multi_identifier_rejected() {
         is_root: false,
         path: vec!["foo".to_string(), "bar".to_string()],
         span: Span::dummy(),
+        group: None,
     };
 
     let err = prism_resolver::resolve_import(dummy_file, &invalid_sibling, dummy_root)
@@ -488,6 +490,7 @@ fn test_candidate_target_path_helper() {
         is_root: true,
         path: vec!["core".to_string(), "fmt".to_string()],
         span: Span::dummy(),
+        group: None,
     };
     let candidate = candidate_target_path(source_file, &root_import, root).unwrap();
     assert_eq!(candidate, Path::new("/demo/core/fmt.prism"));
@@ -496,6 +499,7 @@ fn test_candidate_target_path_helper() {
         is_root: false,
         path: vec!["widgets".to_string()],
         span: Span::dummy(),
+        group: None,
     };
     let candidate = candidate_target_path(source_file, &sibling_import, root).unwrap();
     assert_eq!(candidate, Path::new("/demo/app/ui/widgets.prism"));
@@ -528,6 +532,7 @@ fn test_adv01_relative_path_case_sensitivity() {
         is_root: false,
         path: vec!["helper".to_string()],
         span: Span::dummy(),
+        group: None,
     };
     ws.write_file("Helper.prism", "fun help() {}\n");
     let sibling_err = prism_resolver::resolve_import(sibling_file, &import_decl, Path::new("."))
@@ -595,6 +600,7 @@ fn test_adv05_empty_import_path_component_rejected() {
         is_root: true,
         path: vec!["core".to_string(), "".to_string(), "fmt".to_string()],
         span: Span::dummy(),
+        group: None,
     };
 
     let err = prism_resolver::resolve_import(dummy_file, &invalid_import, dummy_root)

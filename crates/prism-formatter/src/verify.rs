@@ -75,6 +75,8 @@ pub(crate) fn erase_file(file: &mut SourceFile) {
     }
     for import in &mut file.imports {
         erase(&mut import.span);
+        // Which line an import was written in has no meaning (D2 of `grouped-imports`).
+        import.group = None;
     }
     // The declarations an enum class stands for follow from its written form, compared
     // below (D9 of `data-enum-sealed`).

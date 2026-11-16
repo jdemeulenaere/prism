@@ -3098,6 +3098,134 @@ fn the_word_as_stays_an_identifier() {
     assert_eq!(file.declarations.len(), 1);
 }
 
+/// The text a span covers in `source`.
+fn spanned(source: &str, span: Span) -> &str {
+    &source[span.start..span.end]
+}
+
+/// syntax: "The grouped forms": a group after a root-anchored directory, after the root, and
+/// alone is one import per name, in written order, each located at its name and recording its
+/// whole line (D1 and D2 of `grouped-imports`).
+#[test]
+fn the_grouped_forms() {
+    let source = "import /a/b/{c, d}\nimport /{e, f}\nimport {g, h}\nfun main() {}";
+    let file = parse(source);
+    let printed: Vec<String> = file.imports.iter().map(ImportDecl::path_string).collect();
+    assert_eq!(printed, ["/a/b/c", "/a/b/d", "/e", "/f", "g", "h"]);
+    let names: Vec<&str> = file
+        .imports
+        .iter()
+        .map(|import| spanned(source, import.span))
+        .collect();
+    assert_eq!(names, ["c", "d", "e", "f", "g", "h"]);
+    let lines: Vec<&str> = file
+        .imports
+        .iter()
+        .map(|import| spanned(source, import.group.expect("a grouped import")))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "import /a/b/{c, d}",
+            "import /a/b/{c, d}",
+            "import /{e, f}",
+            "import /{e, f}",
+            "import {g, h}",
+            "import {g, h}",
+        ]
+    );
+    // A plain line records no group, and is located at the whole line.
+    let file = parse("import /a/b\nfun main() {}");
+    assert_eq!(file.imports[0].group, None);
+    assert_eq!(spanned("import /a/b", file.imports[0].span), "import /a/b");
+}
+
+/// syntax: "A group over several lines": the braces may hold line breaks and a trailing comma.
+#[test]
+fn a_group_over_several_lines() {
+    let file = parse("import /prism/compose/material3/{\n    button,\n    text,\n}\nfun main() {}");
+    let printed: Vec<String> = file.imports.iter().map(ImportDecl::path_string).collect();
+    assert_eq!(
+        printed,
+        [
+            "/prism/compose/material3/button",
+            "/prism/compose/material3/text"
+        ]
+    );
+    assert_eq!(file.declarations.len(), 1);
+}
+
+/// syntax: "A group of one and a repeated name": each name is one import, as written.
+#[test]
+fn a_group_of_one_and_a_repeated_name() {
+    let printed = |source: &str| -> Vec<String> {
+        parse(source)
+            .imports
+            .iter()
+            .map(ImportDecl::path_string)
+            .collect()
+    };
+    assert_eq!(printed("import /a/{b}"), ["/a/b"]);
+    assert_eq!(printed("import /a/{b, b}"), ["/a/b", "/a/b"]);
+}
+
+/// syntax: "Malformed groups rejected": each malformed group is `E2001` at the token that is
+/// wrong, with a message that says what a group is.
+#[test]
+fn malformed_groups_rejected() {
+    for (source, wrong, message) in [
+        (
+            "import /a/{}",
+            "}",
+            "an import group names at least one file",
+        ),
+        (
+            "import /a/{b/c}",
+            "/",
+            "each name of an import group is one file",
+        ),
+        (
+            "import /a/{b.c}",
+            ".",
+            "each name of an import group is one file",
+        ),
+        (
+            "import /a/{b, {c}}",
+            "{",
+            "each name of an import group is one file",
+        ),
+        (
+            "import /a/{..}",
+            "..",
+            "import paths cannot contain '.' or '..'",
+        ),
+        ("import /a/{*}", "*", "there is no star import"),
+        ("import a/{b}", "/", "an import names a file"),
+        (
+            "import /a/{b}/c",
+            "/",
+            "an import group ends its import line",
+        ),
+        ("import /a/{b} as c", "as", "an import takes no alias"),
+        ("import /a/{b as c}", "as", "an import takes no alias"),
+        (
+            "import /a/{b, c\nfun main() {}",
+            "fun",
+            "expected ',' or '}' in an import group",
+        ),
+    ] {
+        let error = parse_source(source).expect_err(source);
+        assert_eq!(error.code, "E2001", "{}", source);
+        assert!(
+            error.message.contains(message),
+            "{}: {}",
+            source,
+            error.message
+        );
+        assert_eq!(spanned(source, error.span), wrong, "{}", source);
+    }
+}
+
 /// syntax: "Internal declarations and fields".
 #[test]
 fn internal_declarations_and_fields() {

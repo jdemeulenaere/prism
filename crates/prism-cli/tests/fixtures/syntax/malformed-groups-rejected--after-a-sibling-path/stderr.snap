@@ -1,0 +1,5 @@
+error[E2001]: syntax error
+  --> main.prism:3:9
+    3 | import a/{b, c}
+      |         ^
+   = note: an import names a file: a group of another directory is written from the root, as in 'import /a/b/{c, d}', and a group of the files beside this one alone, as in 'import {c, d}'

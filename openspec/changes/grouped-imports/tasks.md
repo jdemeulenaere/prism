@@ -2,19 +2,21 @@
 
 ## 1. The grouped form in the parser
 
-- [ ] 1.1 Add `group: Option<Span>` to `ImportDecl` (`prism-ast`), `None` for a plain line, and set it in every constructor of an import; verify `cargo build --workspace`.
-- [ ] 1.2 Parse a group after a root-anchored directory, after `/`, and alone, into one import per name with the name's span and the line's span (D1, D2); verify parser tests for "The grouped forms", "A group over several lines" and "A group of one and a repeated name".
-- [ ] 1.3 Reject the malformed groups with `E2001` at the wrong token (D1, D3); verify a parser test of "Malformed groups rejected" asserting each message and span, and `prism check` fixtures `syntax/malformed-groups-rejected--*` for an empty group, a nested group and a group after a sibling path.
+- [x] 1.1 Add `group: Option<Span>` to `ImportDecl` (`prism-ast`), `None` for a plain line, and set it in every constructor of an import; verify `cargo build --workspace`.
+- [x] 1.2 Parse a group after a root-anchored directory, after `/`, and alone, into one import per name with the name's span and the line's span (D1, D2); verify parser tests for "The grouped forms", "A group over several lines" and "A group of one and a repeated name".
+- [x] 1.3 Reject the malformed groups with `E2001` at the wrong token (D1, D3); verify a parser test of "Malformed groups rejected" asserting each message and span, and `prism check` fixtures `syntax/malformed-groups-rejected--*` for an empty group, a nested group and a group after a sibling path.
 
-## 2. Resolution per name, and the place of an import error
+## 2. The formatter
 
-- [ ] 2.1 Give `E1002`, `E1005` and `E1006` of an import the importing file and the import's span, attached where the resolver walks a file's imports (workspace and library files), and render it as `--> file:line:column` (D5); verify a fixture "A missing file is shown at its import" with its `stderr.snap`, and that the watch session still watches a missing import's target.
-- [ ] 2.2 Verify that a group resolves as its lines: a resolver test of "A group resolves as its lines" comparing the two graphs and direct imports; fixtures for "A grouped program runs" (executable, `--check-allocations`), "A missing name in a group" (workspace and library), "A directory named in a group", "A file imports itself in a group", "A name imported twice", and "A group names one file per name" (`system-invariants`).
+The formatter comes before resolution because every fixture that parses is formatted by the corpus test: a fixture with a group needs the formatter to print groups.
 
-## 3. The formatter
+- [ ] 2.1 Print a group as its directory and a comma list in braces, a group of one as a plain line, and sort lines by their text and names within a group unless a comment lies among the imports (D3, D6); verify golden files for each scenario of "Import Groups Are Printed" and "Imports Are Sorted", and a `fmt` CLI test of idempotency on a broken group with comments inside it.
+- [ ] 2.2 Erase the group span in the meaning check (done with group 1, so that the parser's change formats as before), and make the corpus test read an import to its closing brace, compare imports as their sorted expansion, and treat a group's braces as a list in its layout variants (D7); verify `cargo test -p prism-formatter` and the fixture `syntax/the-grouped-forms`.
 
-- [ ] 3.1 Print a group as its directory and a comma list in braces, a group of one as a plain line, and sort lines by their text and names within a group unless a comment lies among the imports (D3, D6); verify golden files for each scenario of "Import Groups Are Printed" and "Imports Are Sorted", and a `fmt` CLI test of idempotency on a broken group with comments inside it.
-- [ ] 3.2 Erase the group span in the meaning check, and make the corpus test read an import to its closing brace, compare imports as their sorted expansion, and treat a group's braces as a list in its layout variants (D7); verify `cargo test -p prism-formatter`.
+## 3. Resolution per name, and the place of an import error
+
+- [ ] 3.1 Give `E1002`, `E1005` and `E1006` of an import the importing file and the import's span, attached where the resolver walks a file's imports (workspace and library files), and render it as `--> file:line:column` (D5); verify a fixture "A missing file is shown at its import" with its `stderr.snap`, and that the watch session still watches a missing import's target.
+- [ ] 3.2 Verify that a group resolves as its lines: a resolver test of "A group resolves as its lines" comparing the two graphs and direct imports; fixtures for "A grouped program runs" (executable, `--check-allocations`), "A missing name in a group" (workspace and library), "A directory named in a group", "A file imports itself in a group", "A name imported twice", and "A group names one file per name" (`system-invariants`).
 
 ## 4. Measurements and the cache
 

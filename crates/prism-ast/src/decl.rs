@@ -58,14 +58,19 @@ impl PackageDecl {
     }
 }
 
-/// Import declaration (e.g. `import /core/fmt` or `import doo`).
+/// Import declaration (e.g. `import /core/fmt` or `import doo`): one file. A grouped import
+/// line (`import /core/{fmt, io}`) is one declaration per name (D2 of `grouped-imports`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ImportDecl {
     /// True if anchored to workspace root (`/`), e.g. `/core/fmt`.
     pub is_root: bool,
     /// The import path components, e.g. `["core", "fmt"]` or `["doo"]`.
     pub path: Vec<String>,
+    /// The import line, or the name in a group.
     pub span: Span,
+    /// The grouped import line this import was written in, from `import` to `}`; `None` for
+    /// an import written on a line of its own. Only the formatter reads it.
+    pub group: Option<Span>,
 }
 
 impl ImportDecl {

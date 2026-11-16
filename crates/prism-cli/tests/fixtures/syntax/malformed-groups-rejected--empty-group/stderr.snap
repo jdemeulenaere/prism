@@ -1,0 +1,5 @@
+error[E2001]: syntax error
+  --> main.prism:3:12
+    3 | import /a/{}
+      |            ^
+   = note: an import group names at least one file: write the names of its files between the braces, as in 'import /core/{fmt, io}'

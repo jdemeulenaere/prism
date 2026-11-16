@@ -1,0 +1,5 @@
+error[E2001]: syntax error
+  --> main.prism:5:5
+    5 |     {c},
+      |     ^
+   = note: each name of an import group is one file of its directory: write 'import /a/b/{c, d}' for files of one directory, and a line of its own for a file of another

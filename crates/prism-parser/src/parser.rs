@@ -66,6 +66,10 @@ fn is_assignment_operator(kind: &TokenKind) -> bool {
 /// The use-site target of a file's annotations (`@file:JvmName("Utils")`).
 const FILE_TARGET: &str = "file";
 
+/// The message of a name of an import group that is not one file of its directory (D1 of
+/// `grouped-imports`).
+const GROUP_NAME_MESSAGE: &str = "each name of an import group is one file of its directory: write 'import /a/b/{c, d}' for files of one directory, and a line of its own for a file of another";
+
 /// The visibility modifier `internal`, a word of the language only where a visibility modifier
 /// may stand (D14 of `packages-and-imports`).
 const INTERNAL: &str = "internal";
@@ -382,7 +386,7 @@ impl Parser {
         // 2. Parse imports
         let mut imports = Vec::new();
         while self.peek_kind() == &TokenKind::Import {
-            imports.push(self.parse_import_decl()?);
+            self.parse_import_line(&mut imports)?;
         }
         Ok(FileHeader {
             annotations,
@@ -468,7 +472,10 @@ impl Parser {
         })
     }
 
-    fn parse_import_decl(&mut self) -> Result<ImportDecl, ParseError> {
+    /// One import line: a root-anchored or a sibling import, or a group of names of one
+    /// directory (`import /a/{b, c}`, `import /{b, c}`, `import {b, c}`), pushed as one import
+    /// per name in written order (D1 and D2 of `grouped-imports`).
+    fn parse_import_line(&mut self, imports: &mut Vec<ImportDecl>) -> Result<(), ParseError> {
         let start_span = self.expect(TokenKind::Import)?.span;
         let mut is_root = false;
         let mut path = Vec::new();
@@ -477,6 +484,11 @@ impl Parser {
         if self.peek_kind() == &TokenKind::Slash {
             self.bump(); // '/'
             is_root = true;
+        }
+        // A group of the root's files (`import /{a, b}`) or of the importer's own directory
+        // (`import {a, b}`).
+        if self.peek_kind() == &TokenKind::LBrace {
+            return self.parse_import_group(start_span, is_root, path, imports);
         }
 
         self.reject_relative_import_segment()?;
@@ -493,6 +505,18 @@ impl Parser {
                 misplaced = Some(self.peek().span);
             }
             self.bump();
+            if self.peek_kind() == &TokenKind::LBrace {
+                // A group of the directory read so far (`import /a/b/{c, d}`). There is no
+                // sibling path with a `/`, so there is no group after one (D1 of
+                // `grouped-imports`).
+                if let Some(span) = misplaced {
+                    return Err(ParseError::new(
+                        "an import names a file: a group of another directory is written from the root, as in 'import /a/b/{c, d}', and a group of the files beside this one alone, as in 'import {c, d}'",
+                        span,
+                    ));
+                }
+                return self.parse_import_group(start_span, is_root, path, imports);
+            }
             self.reject_relative_import_segment()?;
             self.reject_star_import()?;
             let (part, s) = self.expect_ident()?;
@@ -503,25 +527,105 @@ impl Parser {
             // `import a..b`: the lexer reads `..` as one token right after a segment.
             self.reject_relative_import_segment()?;
         }
-        // `import a.b.C as D`: an import names a file, whose declarations keep their names.
-        // `as` is a name everywhere else, so only the one on the import's own line counts.
+        self.reject_import_alias(end_span)?;
+        if let Some(span) = misplaced {
+            return Err(ParseError::new(Self::dotted_import_message(&path), span));
+        }
+
+        imports.push(ImportDecl {
+            is_root,
+            path,
+            span: start_span.merge(end_span),
+            group: None,
+        });
+        Ok(())
+    }
+
+    /// `import a.b.C as D`: an import names a file, whose declarations keep their names. `as`
+    /// is a name everywhere else, so only the one on the import's own line, the line of `end`,
+    /// counts.
+    fn reject_import_alias(&self, end: Span) -> Result<(), ParseError> {
         if matches!(self.peek_kind(), TokenKind::Ident(word) if word == "as")
-            && self.peek().span.line == end_span.line
+            && self.peek().span.line == end.line
         {
             return Err(ParseError::new(
                 "an import takes no alias: it names a file, whose declarations are used under their own names",
                 self.peek().span,
             ));
         }
-        if let Some(span) = misplaced {
-            return Err(ParseError::new(Self::dotted_import_message(&path), span));
-        }
+        Ok(())
+    }
 
-        Ok(ImportDecl {
-            is_root,
-            path,
-            span: start_span.merge(end_span),
-        })
+    /// The braces of a grouped import line, at `{`, after `directory` (root-anchored when
+    /// `is_root`): one import per name, each located at its name and recording the whole line
+    /// (D1, D2 and D3 of `grouped-imports`).
+    fn parse_import_group(
+        &mut self,
+        start_span: Span,
+        is_root: bool,
+        directory: Vec<String>,
+        imports: &mut Vec<ImportDecl>,
+    ) -> Result<(), ParseError> {
+        self.expect(TokenKind::LBrace)?;
+        let first = imports.len();
+        while self.peek_kind() != &TokenKind::RBrace {
+            self.reject_relative_import_segment()?;
+            self.reject_star_import()?;
+            if self.peek_kind() == &TokenKind::LBrace {
+                return Err(ParseError::new(GROUP_NAME_MESSAGE, self.peek().span));
+            }
+            let (name, span) = self.expect_ident()?;
+            let mut path = Vec::with_capacity(directory.len() + 1);
+            path.extend(directory.iter().cloned());
+            path.push(name);
+            imports.push(ImportDecl {
+                is_root,
+                path,
+                span,
+                group: None,
+            });
+            match self.peek_kind() {
+                TokenKind::Comma => {
+                    self.bump();
+                }
+                TokenKind::RBrace => {}
+                TokenKind::Ident(word) if word == "as" => self.reject_import_alias(span)?,
+                TokenKind::Slash | TokenKind::Dot | TokenKind::DotDot | TokenKind::LBrace => {
+                    return Err(ParseError::new(GROUP_NAME_MESSAGE, self.peek().span));
+                }
+                other => {
+                    return Err(ParseError::new(
+                        format!("expected ',' or '}}' in an import group, found '{}'", other),
+                        self.peek().span,
+                    ))
+                }
+            }
+        }
+        let close = self.expect(TokenKind::RBrace)?.span;
+        if imports.len() == first {
+            return Err(ParseError::new(
+                "an import group names at least one file: write the names of its files between the braces, as in 'import /core/{fmt, io}'",
+                close,
+            ));
+        }
+        let next = self.peek();
+        if !next.is_preceded_by_newline
+            && matches!(
+                next.kind,
+                TokenKind::Slash | TokenKind::Dot | TokenKind::DotDot | TokenKind::LBrace
+            )
+        {
+            return Err(ParseError::new(
+                "an import group ends its import line: its names are files of the directory written before the braces",
+                next.span,
+            ));
+        }
+        self.reject_import_alias(close)?;
+        let line = start_span.merge(close);
+        for import in &mut imports[first..] {
+            import.group = Some(line);
+        }
+        Ok(())
     }
 
     /// The message of an import whose path is not a file's (`import shop.models.Order`, as a

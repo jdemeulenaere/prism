@@ -1,0 +1,8 @@
+// expect: E2001
+// run: 1
+import /a/{
+    b,
+    {c},
+}
+
+fun main() {}

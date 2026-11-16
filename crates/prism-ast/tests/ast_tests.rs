@@ -38,11 +38,13 @@ mod tests {
             is_root: true,
             path: vec!["core".to_string(), "fmt".to_string()],
             span: dummy,
+            group: None,
         };
         let sibling_import = ImportDecl {
             is_root: false,
             path: vec!["doo".to_string()],
             span: dummy,
+            group: None,
         };
         assert_eq!(root_import.path_string(), "/core/fmt");
         assert_eq!(sibling_import.path_string(), "doo");
