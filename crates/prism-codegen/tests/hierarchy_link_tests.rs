@@ -73,8 +73,11 @@ fn three_levels_in_three_units() {
         let total = program
             .function_address("app/c::total")
             .expect("total is linked");
+        // Generated code called directly runs while this thread holds the program role (D23
+        // of `error-unwinding`).
+        prism_runtime::unwind::hold_role_on_this_thread();
         // SAFETY: `total` takes nothing and returns an `Int`, with the host's C calling
-        // convention, when the error word is off, as it is in this process.
+        // convention.
         let total: extern "C" fn() -> i32 = unsafe { std::mem::transmute(total) };
         assert_eq!(total(), 123, "in the order {:?}", order);
         let make = program

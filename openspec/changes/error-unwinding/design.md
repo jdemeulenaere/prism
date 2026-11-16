@@ -241,6 +241,24 @@ The record of a struct of a string and a list is set and cleared on each of 20 m
 - **Stage 5's count pass**: counted temporaries kept across a call get inline records (two stores per counted argument); the tables need a kind per record and no glue pointer; the moved-only glue goes.
 - **Ahead-of-time builds**: the tables are static data with function relocations, like closure descriptors; nothing is registered.
 
+### D23. The program role: how Rust tests and embedders meet D12
+
+Found after group 4 (the second implementer, `main` at `9333cd67`): `PRISM_ERROR_RETURNS=1 cargo test -p prism-compose --lib` ended, one run in two, with a segmentation fault, a bus error or `the shadow frames do not reach the protected call`. Rust's test harness runs tests on many threads, and `prism-compose`'s tests drive compositions and function values on several at once; their protected records interleaved on the one head, and a raise resumed on another thread's stack. D12's check, armed only in checked runs and keyed to the thread `reset` last saw, never fired. With `--test-threads=1` the crate passed; the switch-on workspace runs of groups 3 and 4 passed by the luck of scheduling.
+
+**The program thread is a role that one thread holds at a time** (`unwind::take_role`, a guard; `unwind::holds_role`):
+
+- A run's thread takes it before `reset` and holds it until the run has ended (`Program::start`), waiting for the thread of a run still ending. A fatal error parked under `--watch` gives it up with its heads cleared (`abandon_role`, from `panic::stop_program`), before the session is told.
+- The runtime's wrappers of the protected call (`protected_call`, `protected_call1`, `protected_call2`), through which every runtime call of generated code goes (D7), take it around the call when the calling thread does not hold it, waiting while another thread does. A thread that holds it pays one comparison of its thread register; nested calls take nothing.
+- Rust tests that call generated code directly, without a protected call, hold it for the test (`take_role`, or `hold_role_on_this_thread` in the helpers that hand out compiled functions).
+- Taking a free role and giving it back check that no shadow frame and no protected record is linked, and `reset` on a thread without the role is an internal error.
+- **Code that bypasses the role fails loudly.** The trampoline stores its caller's thread register in the protected record (two instructions), and a raise compares it with its own and checks that the record and every frame it walks lie between its stack pointer and the record; otherwise the program ends with D12's internal error (`generated code called from a thread that is not the program's`) before anything is released. That catches the races of a glue entry or a direct call made on a thread without the role, and a frame or record of another thread on the heads.
+
+**Run-time cost.** A real program's thread takes the role once per run. Per protected call from Rust: a read of the thread register, a load and a compare, where the checked-runs flag was loaded before. Per protected call of any kind: two instructions in the trampoline. Per raise: two comparisons per frame left. Per change of hands (tests, an embedder that calls from several threads): an uncontended lock and unlock. **Compile-time cost.** None.
+
+Rejected: **a test-only lock** (embedders and real races stay silent, and every test crate must remember it); **failing a second thread's protected call instead of waiting** (tests and embedders that use threads one after another are correct and would end); **per-thread heads reached through a static pointer the role's holder installs** (a load more per link and unlink in every body, and the role is still needed to say whose pointer is installed); **thread-local heads** (a `tlv_get_addr` call per link on macOS, D12).
+
+**What isolates will need** (`docs/design/memory-model.md`, "Objects belong to one thread"): several roles, one per isolate, each holding its heads, its walk flag and its stack limit in a block that generated code reaches through a pointer (D12's two options); the role's change of hands becomes the point where a thread takes an isolate. The record's thread register and the walk's bounds stay as they are, and keep catching a thread that runs an isolate's code without holding it.
+
 ## Decisions carried from `error-returns`
 
 The text of the decisions that stand, edited for unwinding. Their rejected alternatives and measurements are in `error-returns`' design at `30e29b78`.

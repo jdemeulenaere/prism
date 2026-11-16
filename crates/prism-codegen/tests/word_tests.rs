@@ -24,6 +24,9 @@ fn compile(source: &str) -> Program {
 
 /// The address of `main::<name>` in `program`.
 fn address(program: &Program, name: &str) -> *const u8 {
+    // Generated code called directly runs while this thread holds the program role (D23 of
+    // `error-unwinding`).
+    prism_runtime::unwind::hold_role_on_this_thread();
     program
         .function_address(&format!("main::{}", name))
         .unwrap_or_else(|| panic!("no function {}", name))

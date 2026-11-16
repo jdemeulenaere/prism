@@ -105,6 +105,7 @@ fn raise_rounds(root: &Path) {
     // calling convention; it is called through the protected call, which gives the error it
     // raised (D7 of `error-unwinding`).
     let once = once as usize;
+    let _role = prism_runtime::unwind::take_role();
     prism_runtime::start(Vec::new(), false);
     prism_runtime::unwind::reset();
     // A list of three elements, laid out as generated code lays it out.

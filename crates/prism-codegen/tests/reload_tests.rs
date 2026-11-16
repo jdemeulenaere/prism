@@ -65,6 +65,8 @@ fn request_reload(
 #[test]
 fn a_repointed_slot_keeps_its_address() {
     let _lock = prism_runtime::test_lock();
+    // Generated code is called directly on this thread (D23 of `error-unwinding`).
+    let _role = prism_runtime::unwind::take_role();
     let mut program = compile("fun value(): Int = 1\nfun main() { println(value()) }\n");
     let slot = slot_address(&program, "main::value");
     let before = program.function_address("main::value").unwrap();
@@ -88,6 +90,8 @@ fn a_repointed_slot_keeps_its_address() {
 #[test]
 fn a_different_contract_gets_a_new_slot() {
     let _lock = prism_runtime::test_lock();
+    // Generated code is called directly on this thread (D23 of `error-unwinding`).
+    let _role = prism_runtime::unwind::take_role();
     let mut program = compile("fun step(i: Int): Int = i\nfun main() { println(step(1)) }\n");
     let old_slot = slot_address(&program, "main::step");
     let old_code = program.function_address("main::step").unwrap();
@@ -322,6 +326,8 @@ fn a_changed_composable_signature_retires_its_restart_function_too() {
 fn a_release_by_code_that_does_not_know_the_type() {
     use prism_runtime::{allocation_statistics, prism_rt_object_release, ObjectHeader};
     let _lock = prism_runtime::test_lock();
+    // Generated code is called directly on this thread (D23 of `error-unwinding`).
+    let _role = prism_runtime::unwind::take_role();
     let mut program =
         compile("struct T { val name: String }\nfun make(): Rc<T> = Rc(T(\"a\" + \"b\"))\n");
     prism_runtime::start(Vec::new(), true);

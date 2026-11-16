@@ -23,14 +23,20 @@
 //! ([`raise_on_error`]), so that a raise never leaves a frame of the runtime that holds
 //! anything.
 //!
-//! One thread runs generated code, the program thread of the current run ([`reset`]): the heads
-//! are process statics, as the stack limit is.
+//! One thread at a time runs generated code: the thread that holds the *program role*
+//! ([`take_role`], D23). A run's thread holds it for the whole run; any other thread that calls
+//! generated code through the runtime takes it around its outermost protected call, and waits
+//! while another thread holds it. The heads are process statics, as the stack limit is, and a
+//! raise checks that the protected record and the frames it walks are its own thread's, so that
+//! two threads in generated code at once end the program instead of walking each other's
+//! frames.
 //!
 //! The trampoline is written for aarch64 with Mach-O objects (macOS, iOS) and with ELF objects
 //! (Linux, Android); every other target fails to build (D15).
 
 use crate::errors::ErrorWord;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Condvar, Mutex};
 
 #[cfg(not(all(
     target_arch = "aarch64",
@@ -75,8 +81,10 @@ pub static mut prism_rt_shadow_head: *mut ShadowFrame = std::ptr::null_mut();
 
 /// A protected call's record, at the bottom of the trampoline's frame: the frame record, the
 /// registers the calling convention preserves (x19 to x28, d8 to d15), the previous record, the
-/// shadow head at the call and the arguments' array of the array form (null for the register
-/// forms). The trampoline's assembly addresses its fields by these offsets.
+/// shadow head at the call, the arguments' array of the array form (null for the register
+/// forms) and the thread register of the thread that made the call ([`thread_register`]),
+/// which a raise compares with its own (D23). The trampoline's assembly addresses its fields by
+/// these offsets.
 #[repr(C)]
 pub struct ProtectedRecord {
     frame: [u64; 2],
@@ -85,7 +93,7 @@ pub struct ProtectedRecord {
     previous: *mut ProtectedRecord,
     shadow_head: *mut ShadowFrame,
     arguments: *mut u64,
-    pad: u64,
+    thread: u64,
 }
 
 #[cfg(target_pointer_width = "64")]
@@ -98,17 +106,16 @@ pub static mut prism_rt_protected_head: *mut ProtectedRecord = std::ptr::null_mu
 /// Whether a walk runs: a raise from cleanup is fatal (D8).
 static WALKING: AtomicBool = AtomicBool::new(false);
 
-/// Whether checked runs' checks are armed (D11, D12).
+/// Whether checked runs' check of the frames a raise leaves is armed (D11).
 static CHECKS: AtomicBool = AtomicBool::new(false);
 
-/// The identity of the program thread, which [`reset`] records: the address of its
-/// [`THREAD_MARK`].
-static PROGRAM_THREAD: AtomicUsize = AtomicUsize::new(0);
+/// The thread register ([`thread_register`]) of the thread that holds the program role, or 0
+/// when none does (D23).
+static ROLE: AtomicUsize = AtomicUsize::new(0);
 
-thread_local! {
-    /// A byte whose address identifies the thread.
-    static THREAD_MARK: u8 = const { 0 };
-}
+/// Held while the role changes hands; [`ROLE_FREED`] wakes the threads waiting for it.
+static ROLE_LOCK: Mutex<()> = Mutex::new(());
+static ROLE_FREED: Condvar = Condvar::new();
 
 /// The two words the register forms of the protected call return: the error, or zero, and
 /// the callee's integer result after a normal return.
@@ -124,10 +131,11 @@ pub const PAIR_RESULT_ENTRIES: [&str; 2] = ["prism_rt_protected_call1", "prism_r
 
 /// Writes the trampoline: the three entries of the protected call and the resume, for one
 /// object format. `$elf` is `""` on ELF and `"//"` (a comment) on Mach-O, which has no `.type`,
-/// `.size` or landing pad; `$page`, `$low` and `$offset` spell the relocations of an address.
+/// `.size` or landing pad; `$page`, `$low` and `$offset` spell the relocations of an address;
+/// `$thread` names the thread register ([`thread_register`]), which the record keeps.
 #[allow(unused_macros)]
 macro_rules! trampoline {
-    ($elf:literal, $page:literal, $low:literal, $offset:literal) => {
+    ($elf:literal, $page:literal, $low:literal, $offset:literal, $thread:literal) => {
         std::arch::global_asm!(
             // prism_rt_protected_call(code, arguments) -> error
             ".p2align 2",
@@ -156,6 +164,8 @@ macro_rules! trampoline {
             "ldr x12, [x11]",
             "str x12, [sp, #168]",
             "str x1, [sp, #176]",
+            concat!("mrs x10, ", $thread),
+            "str x10, [sp, #184]",
             "mov x10, sp",
             "str x10, [x9]",
             "mov x16, x0",
@@ -206,6 +216,8 @@ macro_rules! trampoline {
             "ldr x12, [x11]",
             "str x12, [sp, #168]",
             "str xzr, [sp, #176]",
+            concat!("mrs x10, ", $thread),
+            "str x10, [sp, #184]",
             "mov x10, sp",
             "str x10, [x9]",
             "mov x16, x0",
@@ -249,6 +261,8 @@ macro_rules! trampoline {
             "ldr x12, [x11]",
             "str x12, [sp, #168]",
             "str xzr, [sp, #176]",
+            concat!("mrs x10, ", $thread),
+            "str x10, [sp, #184]",
             "mov x10, sp",
             "str x10, [x9]",
             "mov x16, x0",
@@ -308,13 +322,13 @@ macro_rules! trampoline {
 }
 
 #[cfg(all(target_arch = "aarch64", target_vendor = "apple"))]
-trampoline!("//", "@PAGE", "", "@PAGEOFF");
+trampoline!("//", "@PAGE", "", "@PAGEOFF", "tpidrro_el0");
 
 #[cfg(all(
     target_arch = "aarch64",
     any(target_os = "linux", target_os = "android")
 ))]
-trampoline!("", "", ":lo12:", "");
+trampoline!("", "", ":lo12:", "", "tpidr_el0");
 
 extern "C" {
     /// Calls `code` with the eight words at `arguments` in the eight integer argument
@@ -332,8 +346,8 @@ extern "C" {
 
 /// Calls the generated code at `code` with `arguments` through the trampoline
 /// ([`prism_rt_protected_call`]): the error a raise inside it unwound to, or none, the results
-/// written over `arguments` after a normal return. In checked runs, a call from another thread
-/// than the program's is an internal error (D12).
+/// written over `arguments` after a normal return. The calling thread holds the program role
+/// for the call, waiting for it while another thread holds it (D23).
 ///
 /// # Safety
 ///
@@ -341,7 +355,7 @@ extern "C" {
 /// by [`prism_rt_unwind`].
 #[inline]
 pub unsafe fn protected_call(code: usize, arguments: &mut [u64; 8]) -> ErrorWord {
-    check_thread();
+    let _role = take_role();
     ErrorWord(prism_rt_protected_call(code, arguments.as_mut_ptr()))
 }
 
@@ -353,7 +367,7 @@ pub unsafe fn protected_call(code: usize, arguments: &mut [u64; 8]) -> ErrorWord
 /// As for [`protected_call`].
 #[inline]
 pub unsafe fn protected_call1(code: usize, a: u64) -> (ErrorWord, u64) {
-    check_thread();
+    let _role = take_role();
     let result = prism_rt_protected_call1(code, a);
     (ErrorWord(result.error), result.result)
 }
@@ -365,30 +379,178 @@ pub unsafe fn protected_call1(code: usize, a: u64) -> (ErrorWord, u64) {
 /// As for [`protected_call`].
 #[inline]
 pub unsafe fn protected_call2(code: usize, a: u64, b: u64) -> (ErrorWord, u64) {
-    check_thread();
+    let _role = take_role();
     let result = prism_rt_protected_call2(code, a, b);
     (ErrorWord(result.error), result.result)
 }
 
-/// The report of a protected call on another thread than the program's (D12).
+/// The report of a raise that finds a protected record or a shadow frame of another thread
+/// than its own: two threads ran generated code at once, one of them without the program role
+/// (D12, D23).
 pub const THREAD_MESSAGE: &str =
     "panic: internal error: generated code called from a thread that is not the program's\n";
 
 /// The first line of the report of a raise that would leave a frame of the runtime (D11).
 pub const FRAME_MESSAGE: &str = "panic: internal error: a raise would leave a frame of the runtime";
 
-/// With the checks armed, ends the program when the current thread is not the program's.
+/// A word that tells the calling thread from every other live thread, never 0, and that the
+/// trampoline reads the same way: the thread register (`TPIDRRO_EL0` on Apple's systems, whose
+/// three low bits hold the processor number and are masked, `TPIDR_EL0` on Linux and
+/// Android).
+#[inline(always)]
+pub fn thread_register() -> usize {
+    let register: usize;
+    // SAFETY: reading the thread register has no effect.
+    #[cfg(all(target_arch = "aarch64", target_vendor = "apple"))]
+    unsafe {
+        std::arch::asm!(
+            "mrs {register}, tpidrro_el0",
+            register = out(reg) register,
+            options(nomem, nostack, preserves_flags, pure)
+        )
+    };
+    // SAFETY: as above.
+    #[cfg(all(
+        target_arch = "aarch64",
+        any(target_os = "linux", target_os = "android")
+    ))]
+    unsafe {
+        std::arch::asm!(
+            "mrs {register}, tpidr_el0",
+            register = out(reg) register,
+            options(nomem, nostack, preserves_flags, pure)
+        )
+    };
+    register & !7
+}
+
+/// The program role, held by the thread that runs generated code (D23): [`take_role`] gives
+/// it, and dropping what it gave releases it if that call took it. A thread that already holds
+/// the role gets a guard that releases nothing, so the role is taken once, around the
+/// outermost protected call of a thread that is not a run's, or for a whole run.
+#[must_use]
+pub struct ProgramRole {
+    taken: bool,
+}
+
+/// Takes the program role for the calling thread, waiting while another thread holds it
+/// (D23). A thread that holds it already pays one comparison of its thread register.
 #[inline]
-fn check_thread() {
-    if CHECKS.load(Ordering::Relaxed) && !on_program_thread() {
-        crate::panic::report_fatal(THREAD_MESSAGE)
+pub fn take_role() -> ProgramRole {
+    let thread = thread_register();
+    if ROLE.load(Ordering::Relaxed) == thread {
+        return ProgramRole { taken: false };
+    }
+    take_role_slowly(thread)
+}
+
+#[cold]
+#[inline(never)]
+fn take_role_slowly(thread: usize) -> ProgramRole {
+    let mut lock = ROLE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    while ROLE.load(Ordering::Acquire) != 0 {
+        lock = ROLE_FREED
+            .wait(lock)
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+    }
+    ROLE.store(thread, Ordering::Release);
+    drop(lock);
+    // A role released or abandoned leaves no frame and no protected call linked.
+    if !heads_are_clear() {
+        crate::panic::report_fatal(
+            "panic: internal error: the program role was taken with frames still linked\n",
+        )
+    }
+    ProgramRole { taken: true }
+}
+
+impl Drop for ProgramRole {
+    #[inline]
+    fn drop(&mut self) {
+        if self.taken {
+            release_role();
+        }
     }
 }
 
-/// Whether the current thread is the one [`reset`] recorded.
-fn on_program_thread() -> bool {
-    THREAD_MARK.with(|mark| std::ptr::from_ref(mark) as usize)
-        == PROGRAM_THREAD.load(Ordering::Relaxed)
+#[cold]
+#[inline(never)]
+fn release_role() {
+    // Every protected call of the thread returned and every frame it linked is unlinked.
+    if !heads_are_clear() {
+        crate::panic::report_fatal(
+            "panic: internal error: the program role was released with frames still linked\n",
+        )
+    }
+    let lock = ROLE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    ROLE.store(0, Ordering::Release);
+    drop(lock);
+    ROLE_FREED.notify_all();
+}
+
+/// Makes the calling thread hold the program role until it ends, taking it as [`take_role`]
+/// does: for Rust tests that call generated code directly, without a protected call, on a
+/// thread of the test harness that ends with the test. A run must not start on such a thread,
+/// whose role its own thread would wait for.
+pub fn hold_role_on_this_thread() {
+    thread_local! {
+        static HELD: std::cell::RefCell<Option<ProgramRole>> =
+            const { std::cell::RefCell::new(None) };
+    }
+    if holds_role() {
+        return;
+    }
+    let role = take_role();
+    HELD.with(|held| *held.borrow_mut() = Some(role));
+}
+
+/// Whether the calling thread holds the program role.
+pub fn holds_role() -> bool {
+    ROLE.load(Ordering::Relaxed) == thread_register()
+}
+
+/// Gives up the program role of a thread that never runs generated code again: one that a
+/// fatal error parked under `--watch` (`panic::stop_program`). Its heads, stale, are cleared,
+/// so that the next run's thread can take the role. Does nothing on a thread without it.
+pub fn abandon_role() {
+    if !holds_role() {
+        return;
+    }
+    // SAFETY: the calling thread holds the role, and never runs generated code again.
+    unsafe {
+        *std::ptr::addr_of_mut!(prism_rt_shadow_head) = std::ptr::null_mut();
+        *std::ptr::addr_of_mut!(prism_rt_protected_head) = std::ptr::null_mut();
+    }
+    WALKING.store(false, Ordering::Relaxed);
+    let lock = ROLE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    ROLE.store(0, Ordering::Release);
+    drop(lock);
+    ROLE_FREED.notify_all();
+}
+
+/// Whether no shadow frame and no protected call is linked.
+fn heads_are_clear() -> bool {
+    // SAFETY: the calling thread holds the role, or takes it under the lock its last holder
+    // released it with: no other thread writes the heads.
+    unsafe {
+        (*std::ptr::addr_of!(prism_rt_shadow_head)).is_null()
+            && (*std::ptr::addr_of!(prism_rt_protected_head)).is_null()
+    }
+}
+
+/// The stack pointer of the caller.
+#[inline(always)]
+fn stack_pointer() -> usize {
+    let sp: usize;
+    // SAFETY: reads a register.
+    unsafe { std::arch::asm!("mov {}, sp", out(reg) sp, options(nomem, nostack, preserves_flags)) };
+    sp
 }
 
 /// Raises the error `word`: releases what the shadow frames above the innermost protected
@@ -405,6 +567,15 @@ fn on_program_thread() -> bool {
 #[no_mangle]
 pub unsafe extern "C" fn prism_rt_unwind(word: u64) -> ! {
     let record = *std::ptr::addr_of!(prism_rt_protected_head);
+    // The frames of this raise lie between its stack pointer and the protected record, on this
+    // thread's stack; a record or a frame elsewhere is another thread's, which ran generated
+    // code at the same time as this one (D23).
+    let floor = stack_pointer();
+    if !record.is_null()
+        && (((*record).thread as usize & !7) != thread_register() || (record as usize) <= floor)
+    {
+        crate::panic::report_fatal(THREAD_MESSAGE)
+    }
     if record.is_null() || WALKING.load(Ordering::Relaxed) {
         crate::errors::fatal(ErrorWord(word))
     }
@@ -423,6 +594,9 @@ pub unsafe extern "C" fn prism_rt_unwind(word: u64) -> ! {
             crate::panic::report_fatal(
                 "panic: internal error: the shadow frames do not reach the protected call\n",
             )
+        }
+        if (frame as usize) <= floor || (frame as usize) >= record as usize {
+            crate::panic::report_fatal(THREAD_MESSAGE)
         }
         let table = (*frame).table;
         let count = (*table).count;
@@ -488,25 +662,24 @@ pub unsafe fn raise_on_error<T>(result: Result<T, ErrorWord>) -> T {
     }
 }
 
-/// Clears the heads and records the current thread as the program's: called when a run starts,
-/// before any generated code runs on it (D12). A run that a fatal error ended under `--watch`
-/// left its thread parked with stale heads, which this clears.
+/// Clears the heads: called by a run's thread, which holds the program role ([`take_role`]),
+/// before any generated code runs on it (D12, D23). A thread without the role is an internal
+/// error.
 pub fn reset() {
-    // SAFETY: called on the program thread before generated code runs; no other thread reads
-    // the heads.
+    if !holds_role() {
+        crate::panic::report_fatal(
+            "panic: internal error: a run started on a thread without the program role\n",
+        )
+    }
+    // SAFETY: the calling thread holds the role: no other thread reads the heads.
     unsafe {
         *std::ptr::addr_of_mut!(prism_rt_shadow_head) = std::ptr::null_mut();
         *std::ptr::addr_of_mut!(prism_rt_protected_head) = std::ptr::null_mut();
     }
     WALKING.store(false, Ordering::Relaxed);
-    PROGRAM_THREAD.store(
-        THREAD_MARK.with(|mark| std::ptr::from_ref(mark) as usize),
-        Ordering::Relaxed,
-    );
 }
 
-/// Arms the checks of checked runs (`--check-allocations`): the frames a raise leaves (D11) and
-/// the thread of protected calls (D12).
+/// Arms the check of checked runs (`--check-allocations`): the frames a raise leaves (D11).
 pub fn arm_checks() {
     CHECKS.store(true, Ordering::Relaxed);
 }

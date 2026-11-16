@@ -16,6 +16,7 @@ extern "C" fn add_and_swap(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u6
 #[test]
 fn a_protected_call_that_returns_writes_its_results_back() {
     let _lock = crate::test_lock();
+    let _role = take_role();
     reset();
     let mut arguments = [1, 2, 3, 4, 5, 6, 7, 8];
     // SAFETY: a Rust function of eight words.
@@ -37,6 +38,7 @@ extern "C" fn subtract(a: u64, b: u64) -> u64 {
 #[test]
 fn the_register_forms_give_the_result() {
     let _lock = crate::test_lock();
+    let _role = take_role();
     reset();
     // SAFETY: Rust functions of one and two words.
     unsafe {
@@ -60,6 +62,7 @@ extern "C" fn raises_last(a: u64) -> u64 {
 #[test]
 fn a_rust_function_that_raises_last_returns_its_error() {
     let _lock = crate::test_lock();
+    let _role = take_role();
     reset();
     // SAFETY: a Rust function that holds nothing when it raises.
     unsafe {
@@ -90,6 +93,7 @@ extern "C" fn calls_inner(a: u64) -> u64 {
 #[test]
 fn nested_protected_calls_unwind_to_the_inner_one() {
     let _lock = crate::test_lock();
+    let _role = take_role();
     reset();
     // SAFETY: Rust functions that hold nothing when they raise.
     let result = unsafe { protected_call1(calls_inner as *const () as usize, 1) };
@@ -102,9 +106,23 @@ fn nested_protected_calls_unwind_to_the_inner_one() {
 /// What the glue of the hand-built frames released, in order.
 static RELEASED: Mutex<Vec<u64>> = Mutex::new(Vec::new());
 
-/// Glue taking the address of a value: logs the value.
+/// Glue taking the address of a value: logs the value, or 0 when a record of the hand-built
+/// frames still held it while it ran (the walk clears a record before releasing it).
 unsafe extern "C" fn log_at(address: *mut u8) {
-    RELEASED.lock().unwrap().push(*(address as *const u64));
+    let value = *(address as *const u64);
+    let mut still_set = false;
+    if !FRAMES.is_null() {
+        for frame in [(*FRAMES).older, (*FRAMES).newer] {
+            if !frame.is_null() {
+                let records = (*frame).records;
+                still_set |= records[0] == address as usize || records[1] == value as usize;
+            }
+        }
+    }
+    RELEASED
+        .lock()
+        .unwrap()
+        .push(if still_set { 0 } else { value });
 }
 
 /// A shadow table of three records, as generated code lays it out: an address record, an
@@ -122,40 +140,57 @@ struct Frame3 {
     records: [usize; 3],
 }
 
-/// What [`links_frames_and_raises`] links: two frames, each with a value in memory, a value
-/// held inline and an access record.
+/// What [`links_frames_and_raises`] links: two frames of its own stack, each with a value in
+/// memory, a value held inline and an access record.
 struct Frames {
     table: Table3,
-    older: Frame3,
-    newer: Frame3,
+    older: *mut Frame3,
+    newer: *mut Frame3,
     values: [u64; 2],
     positions: [i64; 2],
 }
 
 static mut FRAMES: *mut Frames = std::ptr::null_mut();
 
+/// A frame of the raising function's own stack, as generated code keeps it: the walk releases
+/// only frames between the raise and the protected record (D23).
+fn blank_frame() -> Frame3 {
+    Frame3 {
+        previous: std::ptr::null_mut(),
+        table: std::ptr::null(),
+        records: [0; 3],
+    }
+}
+
 extern "C" fn links_frames_and_raises(_: u64) -> u64 {
-    // SAFETY: the frames outlive the call; the head is this thread's.
+    let mut older = blank_frame();
+    let mut newer = blank_frame();
+    // SAFETY: the frames live in this function's frame, which the raise leaves; the head is
+    // this thread's.
     unsafe {
         let frames = &mut *FRAMES;
+        frames.older = std::ptr::addr_of_mut!(older);
+        frames.newer = std::ptr::addr_of_mut!(newer);
+        let older = &mut *frames.older;
+        let newer = &mut *frames.newer;
         let head = std::ptr::addr_of_mut!(prism_rt_shadow_head);
-        frames.older.previous = *head;
-        frames.older.table = std::ptr::addr_of!(frames.table).cast();
-        frames.older.records = [
+        older.previous = *head;
+        older.table = std::ptr::addr_of!(frames.table).cast();
+        older.records = [
             std::ptr::addr_of_mut!(frames.values[0]) as usize,
             11,
             std::ptr::addr_of_mut!(frames.positions[0]) as usize,
         ];
-        *head = std::ptr::addr_of_mut!(frames.older).cast();
-        frames.newer.previous = *head;
-        frames.newer.table = std::ptr::addr_of!(frames.table).cast();
+        *head = std::ptr::addr_of_mut!(*older).cast();
+        newer.previous = *head;
+        newer.table = std::ptr::addr_of!(frames.table).cast();
         // The inline record is not set: the frame does not hold that value.
-        frames.newer.records = [
+        newer.records = [
             std::ptr::addr_of_mut!(frames.values[1]) as usize,
             0,
             std::ptr::addr_of_mut!(frames.positions[1]) as usize,
         ];
-        *head = std::ptr::addr_of_mut!(frames.newer).cast();
+        *head = std::ptr::addr_of_mut!(*newer).cast();
         raise(ERROR)
     }
 }
@@ -163,6 +198,7 @@ extern "C" fn links_frames_and_raises(_: u64) -> u64 {
 #[test]
 fn a_walk_releases_set_records_in_table_order_newest_frame_first() {
     let _lock = crate::test_lock();
+    let _role = take_role();
     reset();
     RELEASED.lock().unwrap().clear();
     let table = Table3 {
@@ -176,19 +212,10 @@ fn a_walk_releases_set_records_in_table_order_newest_frame_first() {
             ACCESS_RECORD,
         ],
     };
-    let empty = Frame3 {
-        previous: std::ptr::null_mut(),
-        table: std::ptr::null(),
-        records: [0; 3],
-    };
     let mut frames = Box::new(Frames {
         table,
-        older: empty,
-        newer: Frame3 {
-            previous: std::ptr::null_mut(),
-            table: std::ptr::null(),
-            records: [0; 3],
-        },
+        older: std::ptr::null_mut(),
+        newer: std::ptr::null_mut(),
         values: [10, 20],
         positions: [-1, -1],
     });
@@ -211,13 +238,14 @@ fn a_walk_releases_set_records_in_table_order_newest_frame_first() {
         *std::ptr::addr_of_mut!(prism_rt_shadow_head) = std::ptr::null_mut();
         FRAMES = std::ptr::null_mut();
     }
+    // Each value logged rather than 0: its record was cleared before its glue ran.
     assert_eq!(*RELEASED.lock().unwrap(), vec![20, 10, 11]);
-    assert_eq!(frames.newer.records, [0; 3]);
-    assert_eq!(frames.older.records, [0; 3]);
 }
 
 extern "C" fn begins_accesses_and_raises(_: u64) -> u64 {
-    // SAFETY: the frames outlive the call; the head is this thread's.
+    let mut newer = blank_frame();
+    // SAFETY: the frame lives in this function's frame, which the raise leaves; the head is
+    // this thread's.
     unsafe {
         let frames = &mut *FRAMES;
         let memory = [0u8; 4];
@@ -228,10 +256,10 @@ extern "C" fn begins_accesses_and_raises(_: u64) -> u64 {
         crate::access::prism_rt_access_end(second, second + 1);
         frames.positions = [first, -1];
         let head = std::ptr::addr_of_mut!(prism_rt_shadow_head);
-        frames.newer.previous = *head;
-        frames.newer.table = std::ptr::addr_of!(frames.table).cast();
-        frames.newer.records = [0, 0, std::ptr::addr_of_mut!(frames.positions[0]) as usize];
-        *head = std::ptr::addr_of_mut!(frames.newer).cast();
+        newer.previous = *head;
+        newer.table = std::ptr::addr_of!(frames.table).cast();
+        newer.records = [0, 0, std::ptr::addr_of_mut!(frames.positions[0]) as usize];
+        *head = std::ptr::addr_of_mut!(newer).cast();
         raise(ERROR)
     }
 }
@@ -239,12 +267,8 @@ extern "C" fn begins_accesses_and_raises(_: u64) -> u64 {
 #[test]
 fn a_walk_ends_the_accesses_its_frames_began() {
     let _lock = crate::test_lock();
+    let _role = take_role();
     reset();
-    let blank = || Frame3 {
-        previous: std::ptr::null_mut(),
-        table: std::ptr::null(),
-        records: [0; 3],
-    };
     let mut frames = Box::new(Frames {
         table: Table3 {
             count: 3,
@@ -257,8 +281,8 @@ fn a_walk_ends_the_accesses_its_frames_began() {
                 ACCESS_RECORD,
             ],
         },
-        older: blank(),
-        newer: blank(),
+        older: std::ptr::null_mut(),
+        newer: std::ptr::null_mut(),
         values: [0; 2],
         positions: [-1, -1],
     });
@@ -390,6 +414,7 @@ extern "C" fn three_frames(_: u64) -> u64 {
 #[test]
 fn registers_survive_a_raise() {
     let _lock = crate::test_lock();
+    let _role = take_role();
     reset();
     let values: [u64; 18] = std::array::from_fn(|index| 0x1000 + index as u64);
     let mut out = [0u64; 18];
@@ -421,6 +446,7 @@ extern "C" fn rust_chain(a: u64) -> u64 {
 #[test]
 fn a_chain_of_rust_frames_that_raises_passes_the_frame_check() {
     let _lock = crate::test_lock();
+    let _role = take_role();
     reset();
     arm_checks();
     // SAFETY: both frames are the raising entry's, holding nothing.
@@ -430,21 +456,78 @@ fn a_chain_of_rust_frames_that_raises_passes_the_frame_check() {
 }
 
 #[test]
-fn a_protected_call_from_another_thread_is_reported() {
+fn a_protected_call_from_another_thread_waits_for_the_role() {
+    // A run's thread holds the role; another thread's protected call runs once it is given back
+    // (D23).
+    let _lock = crate::test_lock();
+    let role = take_role();
+    reset();
+    let started = std::sync::Arc::new(AtomicBool::new(false));
+    let thread = std::thread::spawn({
+        let started = started.clone();
+        move || {
+            started.store(true, Ordering::SeqCst);
+            // SAFETY: a Rust function of one word.
+            let result = unsafe { protected_call1(double as *const () as usize, 21) };
+            (result, holds_role())
+        }
+    });
+    while !started.load(Ordering::SeqCst) {
+        std::thread::yield_now();
+    }
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    assert!(
+        !thread.is_finished(),
+        "the call waits while the role is held"
+    );
+    drop(role);
+    assert_eq!(thread.join().unwrap(), ((ErrorWord::NONE, 42), false));
+    assert!(!holds_role());
+}
+
+/// What the threads of [`two_threads_in_generated_code_at_once_end_the_program`] wait on.
+static STEP: AtomicUsize = AtomicUsize::new(0);
+
+extern "C" fn waits_then_raises(_: u64) -> u64 {
+    STEP.store(1, Ordering::SeqCst);
+    while STEP.load(Ordering::SeqCst) != 2 {
+        std::thread::yield_now();
+    }
+    // SAFETY: holds nothing; the head is the other thread's record, which the raise finds.
+    unsafe { raise(ERROR) }
+}
+
+extern "C" fn waits_forever(_: u64) -> u64 {
+    STEP.store(2, Ordering::SeqCst);
+    loop {
+        std::thread::park();
+    }
+}
+
+#[test]
+fn two_threads_in_generated_code_at_once_end_the_program() {
+    // A thread that calls generated code without the role (here through the trampoline
+    // itself) while the role's holder is in it: the holder's raise finds the other thread's
+    // record and ends the program instead of resuming on the other thread's stack (D23).
     if std::env::var_os(CHILD).is_some() {
+        let _role = take_role();
         reset();
-        arm_checks();
-        let thread = std::thread::spawn(|| {
-            // SAFETY: a Rust function of one word; the check ends the program first.
-            unsafe { protected_call1(double as *const () as usize, 1) }
+        let intruder = std::thread::spawn(|| {
+            while STEP.load(Ordering::SeqCst) != 1 {
+                std::thread::yield_now();
+            }
+            // SAFETY: a Rust function of one word, which never returns.
+            unsafe { prism_rt_protected_call1(waits_forever as *const () as usize, 0) }
         });
-        let _ = thread.join();
+        // SAFETY: a Rust function of one word; the check ends the program.
+        let _ = unsafe { protected_call1(waits_then_raises as *const () as usize, 0) };
+        let _ = intruder;
         unreachable!("the check ends the program");
     }
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            "unwind::tests::a_protected_call_from_another_thread_is_reported",
+            "unwind::tests::two_threads_in_generated_code_at_once_end_the_program",
             "--nocapture",
             "--test-threads=1",
         ])
@@ -454,6 +537,27 @@ fn a_protected_call_from_another_thread_is_reported() {
     assert_eq!(output.status.code(), Some(crate::PANIC_EXIT_STATUS));
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains(THREAD_MESSAGE), "{}", stderr);
+}
+
+#[test]
+fn a_run_without_the_role_is_an_internal_error() {
+    if std::env::var_os(CHILD).is_some() {
+        reset();
+        unreachable!("the check ends the program");
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "unwind::tests::a_run_without_the_role_is_an_internal_error",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(crate::PANIC_EXIT_STATUS));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("without the program role"), "{}", stderr);
 }
 
 #[test]

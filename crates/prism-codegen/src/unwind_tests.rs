@@ -66,6 +66,7 @@ fn a_runtime_frame_between_two_prism_frames() {
     if is_child(name) {
         let program = compile(DIVIDES);
         let divide = program.function_address("main::divide").unwrap() as u64;
+        let _role = prism_runtime::unwind::take_role();
         prism_runtime::unwind::reset();
         prism_runtime::unwind::arm_checks();
         // SAFETY: the Rust function takes one word.
@@ -99,6 +100,7 @@ fn a_handlers_error_comes_back_as_a_value() {
     let name = "a_handlers_error_comes_back_as_a_value";
     if is_child(name) {
         let program = compile(DIVIDES);
+        let _role = prism_runtime::unwind::take_role();
         prism_runtime::unwind::reset();
         prism_runtime::unwind::arm_checks();
         let make = program.function_address("main::handler").unwrap();
@@ -134,27 +136,37 @@ fn a_handlers_error_comes_back_as_a_value() {
     assert_eq!(status, Some(0), "{}", stderr);
 }
 
-/// code-generation: "A call from another thread".
+/// code-generation: "A call from another thread": while the program role is held, a protected
+/// call of compiled code from a second thread waits for it, and gives its error once the role
+/// is given back (D23).
 #[test]
 fn a_call_from_another_thread() {
     let name = "a_call_from_another_thread";
     if is_child(name) {
         let program = compile(DIVIDES);
         let divide = program.function_address("main::divide").unwrap() as usize;
+        let role = prism_runtime::unwind::take_role();
         prism_runtime::unwind::reset();
         prism_runtime::unwind::arm_checks();
         let thread = std::thread::spawn(move || {
-            // SAFETY: `divide` takes nothing; the check ends the program first.
-            unsafe { prism_runtime::unwind::protected_call1(divide, 0) }
+            // SAFETY: `divide` takes nothing.
+            unsafe { prism_runtime::unwind::protected_call1(divide, 0) }.0
         });
-        let _ = thread.join();
-        unreachable!("the thread check ends the program");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert!(!thread.is_finished(), "the call waits for the role");
+        drop(role);
+        let error = thread.join().unwrap();
+        // SAFETY: the call gave the word of a live error object.
+        unsafe {
+            assert_eq!(
+                prism_runtime::errors::kind_of(error),
+                prism_runtime::PanicKind::DivisionByZero
+            );
+            prism_runtime::prism_rt_object_release(error.0 as *mut u8);
+        }
+        println!("returned");
+        std::process::exit(0);
     }
     let (status, stderr) = run_child(name);
-    assert_eq!(status, Some(101), "{}", stderr);
-    assert!(
-        stderr.contains(prism_runtime::unwind::THREAD_MESSAGE),
-        "{}",
-        stderr
-    );
+    assert_eq!(status, Some(0), "{}", stderr);
 }

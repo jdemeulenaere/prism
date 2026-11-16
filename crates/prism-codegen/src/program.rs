@@ -127,10 +127,14 @@ impl Program {
                 prism_runtime::reload::set_applied_hook(Some(
                     prism_compose::reload::reload_applied,
                 ));
+                // This thread runs the program's generated code: it holds the program role for
+                // the whole run, waiting for the thread of a run still ending, and no other
+                // thread runs generated code until it gives the role back (D12 and D23 of
+                // `error-unwinding`).
+                let role = prism_runtime::unwind::take_role();
                 prism_runtime::start(arguments, check_allocations);
-                // This thread runs the program's generated code, with no shadow frame and no
-                // protected call yet; checked runs verify what a raise leaves and where
-                // generated code is called from (D11 and D12 of `error-unwinding`).
+                // No shadow frame and no protected call yet; checked runs verify what a raise
+                // leaves (D11).
                 prism_runtime::unwind::reset();
                 if check_allocations {
                     prism_runtime::unwind::arm_checks();
@@ -179,8 +183,9 @@ impl Program {
                 };
                 prism_runtime::clear_stack_limit();
                 // The thread of the next run may start before this one has ended: the place
-                // of the program thread is free from here.
+                // of the program thread and the program role are free from here.
                 prism_runtime::pool::leave_program_thread();
+                drop(role);
                 on_return(status, raised);
                 status
             })

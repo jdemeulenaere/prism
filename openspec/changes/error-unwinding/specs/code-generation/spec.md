@@ -101,11 +101,15 @@ The protected call and its resume MUST be written for each target the runtime is
 - **THEN** it succeeds: the trampoline's ELF form assembles
 
 ### Requirement: Generated Code Runs on the Program's Thread
-The heads of the shadow frames and of the protected calls MUST belong to the program's thread and be reset when a run starts. Under `--check-allocations`, a protected call made on another thread MUST end the program with `panic: internal error: generated code called from a thread that is not the program's`.
+One thread at a time MUST run generated code: the thread that holds the program role. A run's thread MUST hold it from before the heads of the shadow frames and of the protected calls are reset, when the run starts, until the run has ended, and a fatal error that parks the thread under `--watch` MUST give it up. A runtime call of generated code through the protected call on a thread that does not hold the role MUST take it for the call, waiting while another thread holds it. A raise that finds a protected record or a shadow frame of another thread than its own MUST end the program with `panic: internal error: generated code called from a thread that is not the program's` before anything is released.
 
 #### Scenario: A call from another thread
-- **WHEN** a Rust test with the check armed makes a protected call of generated code from a second thread
-- **THEN** the call ends the program with that internal error
+- **WHEN** a Rust test holds the program role and makes a protected call of a compiled function that divides by zero from a second thread
+- **THEN** the call waits until the role is given back, and then gives the error
+
+#### Scenario: Two threads in generated code at once
+- **WHEN** a Rust test holds the role and raises inside a protected call while a second thread, which does not hold it, is inside a call made through the trampoline itself
+- **THEN** the raise ends the program with that internal error
 
 ### Requirement: Errors Add Linear Compile Time
 Keeping records MUST add at most one pass over each body's statements and work per record, and no work to the borrow-checking stage. `compile_timing` MUST hold the shapes `error-edges` (values that need a drop, live across calls that can raise and moved in creation order) and `raise-sites` (run-time checks among live values), and every shape MUST keep its growth assertion.

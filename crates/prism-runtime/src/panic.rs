@@ -48,6 +48,9 @@ pub(crate) fn stop_program(status: i32, exited: bool) -> ! {
             // The session may start the next run as soon as it is told: the place of the
             // program thread is free before that.
             crate::pool::leave_program_thread();
+            // Nor does it run generated code again: the program role goes to the next run's
+            // thread, with the heads this run left cleared (D23 of `error-unwinding`).
+            crate::unwind::abandon_role();
             on_stop(status, exited);
             // This thread never runs again: the free memory of its cache serves the next run
             // (D4 of `pool-allocator`).

@@ -36,6 +36,9 @@ fn function<F: Copy>(program: &Program, symbol: &str) -> F {
     let address =
         unsafe { (*program.table().slot(symbol)).load(std::sync::atomic::Ordering::Acquire) };
     assert_eq!(std::mem::size_of::<F>(), std::mem::size_of::<usize>());
+    // Generated code called directly runs while this thread holds the program role (D23 of
+    // `error-unwinding`).
+    prism_runtime::unwind::hold_role_on_this_thread();
     // SAFETY: the tests name each function with the type of its signature.
     unsafe { std::mem::transmute_copy(&address) }
 }
