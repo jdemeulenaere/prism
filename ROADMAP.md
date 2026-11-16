@@ -634,7 +634,11 @@ Follow-ups of `numeric-tower`:
 - [ ] `LongRange` and `CharRange` (`0L..<n`, `'a'..'z'`) and progressions, with `stdlib-core`.
 - [ ] The toolkit's `Float` parameters (`fillMaxWidth(fraction)`, `weight`, `Dp` over a `Float`), with `toolkit-as-compose`.
 - [ ] The `infix` modifier and its check (any `infix fun` called infix; the six bit functions are the only infix words today), with packet 13.
-- [ ] `c += 1` and `c -= 1` of a `Char` (`E4002` today; Kotlin accepts them through `Char.plus(Int)`).
+- [ ] `c += 1`, `c -= 1`, `c++` and `c--` of a `Char` (`E4002` today; Kotlin accepts them through `Char.plus(Int)` and `Char.inc()`).
+- [ ] `hashCode()` as a member of every number, `Boolean` and `Char` (only `Any.hashCode()` exists; Kotlin has `7.hashCode()`), from the review of `numeric-tower`.
+- [ ] Literals Kotlin accepts and Prism rejects (`E2001`): `.5` and `.5f`, and a floating-point literal past its type's range (`1e39f`, which Kotlin reads as `Infinity`).
+- [ ] Where Prism accepts what Kotlin 2 rejects, decide whether to follow it: an integer literal compared with a `Long` (`x == 0`, a `when` branch), the literal `-9223372036854775808`, and `f(3)` between `f(Short)` and `f(Long)` (Kotlin: ambiguous); and the reverse, a bit function of literals given to a `Long` (`val m: Long = 1 shl 40`, which Kotlin computes in `Int`, 256).
+- [ ] `==` of structs and `List<Double>.contains`/`indexOf` compare floating-point parts with IEEE `==` (`execution`, "Fields compare as their types do"), where Kotlin's `equals` makes NaN equal itself and `0.0` differ from `-0.0`; decide with data classes and `equals`.
 - [ ] A `Byte` or `Short` crossing an `external` is extended as the C convention of the host requires (`i8 uext` today, as a `Boolean`): no runtime entry takes one yet; interop's binding generator (`#[prism::export]`) must sign-extend them.
 
 Follow-ups of `overloads`:
