@@ -1,0 +1,18 @@
+package app
+
+import /lib/counter
+import /prism/core
+
+// An own property of a subclass of another file's class read 50 million times: its offset is
+// the unit's base cell plus a constant (D13 of `interfaces-and-inheritance`). Its baseline is
+// class_reads.prism, a property of a final class of the file.
+class Counter(val n: Int) : Base(0)
+
+fun main() {
+    val c = Counter(1)
+    var total = 0
+    for (i in 0..<50000000) {
+        total += c.n
+    }
+    println(total)
+}

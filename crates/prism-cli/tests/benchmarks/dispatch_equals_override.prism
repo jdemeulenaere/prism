@@ -1,0 +1,22 @@
+import /prism/core
+
+// `==` on two objects of a class that overrides `equals`, 10 million times: the call of
+// position 0 of the left object's table (D15 of `interfaces-and-inheritance`). Its baseline
+// is dispatch_equals_baseline.prism.
+public open class Point(val x: Int) {
+    override fun equals(other: Any?): Boolean = other is Point && other.x != x
+}
+
+fun main() {
+    val a = Point(1)
+    val b = Point(1)
+    var total = 0
+    for (i in 0..<10000000) {
+        if (a == b) {
+            total += 2
+        } else {
+            total += 1
+        }
+    }
+    println(total)
+}

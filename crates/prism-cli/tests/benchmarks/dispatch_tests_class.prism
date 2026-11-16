@@ -1,0 +1,19 @@
+import /prism/core
+
+// `is` to a subclass on a value of the open class's type, 50 million times: one entry of the
+// object's display compared with the subclass's id (D16 of `interfaces-and-inheritance`).
+// Its baseline, dispatch_tests_baseline.prism, reads a property of the same object instead.
+public open class Shape(val n: Int)
+
+public class Circle(n: Int) : Shape(n)
+
+fun main() {
+    val s: Shape = Circle(1)
+    var total = 0
+    for (i in 0..<50000000) {
+        if (s is Circle) {
+            total += 1
+        }
+    }
+    println(total)
+}

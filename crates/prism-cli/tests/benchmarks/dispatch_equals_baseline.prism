@@ -1,0 +1,19 @@
+import /prism/core
+
+// The loop of dispatch_equals_open.prism on a final class without an override: `==` compares
+// the two references.
+public class Point(val x: Int)
+
+fun main() {
+    val a = Point(1)
+    val b = Point(1)
+    var total = 0
+    for (i in 0..<10000000) {
+        if (a == b) {
+            total += 2
+        } else {
+            total += 1
+        }
+    }
+    println(total)
+}

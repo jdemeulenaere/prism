@@ -1,0 +1,21 @@
+import /prism/core
+
+// `==` on two objects of an open class that no class overrides `equals` in, 10 million times:
+// the test of the left object's equality entry before the comparison (D15 of
+// `interfaces-and-inheritance`). Its baseline, dispatch_equals_baseline.prism, compares two
+// objects of a final class, where the comparison is all.
+public open class Point(val x: Int)
+
+fun main() {
+    val a = Point(1)
+    val b = Point(1)
+    var total = 0
+    for (i in 0..<10000000) {
+        if (a == b) {
+            total += 2
+        } else {
+            total += 1
+        }
+    }
+    println(total)
+}

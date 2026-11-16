@@ -49,6 +49,19 @@ fn table_keys(name: &str, member: &Member) -> Vec<String> {
     }
 }
 
+/// The member of `info` that has the key `key`, with its name in the record, when it is not
+/// private: one probe, by the function's key or the property's name (`name#set` is the setter
+/// of the property `name`).
+fn member_with_key<'a>(info: &'a ClassInfo, key: &str) -> Option<&'a Member> {
+    let name = key
+        .strip_suffix(prism_ast::decl::SETTER_SUFFIX)
+        .unwrap_or(key);
+    let member = info.members.get(name)?;
+    (member.visibility() != Visibility::Private
+        && table_keys(name, member).iter().any(|known| known == key))
+    .then_some(member)
+}
+
 /// What a member is called in a diagnostic: `f` for `f()`, `name` for a property.
 fn member_name(key: &str) -> &str {
     prism_typed_tree::hierarchy::member_symbol(key)
@@ -283,6 +296,7 @@ impl TypeChecker {
             self.types.set_class_hierarchy(id, record);
         }
         self.member_owners.borrow_mut().clear();
+        self.table_positions.borrow_mut().clear();
     }
 
     // --- The records the tables are built from (D10).
@@ -390,6 +404,7 @@ impl TypeChecker {
             self.types.set_class_hierarchy(id, record);
         }
         self.member_owners.borrow_mut().clear();
+        self.table_positions.borrow_mut().clear();
     }
 
     // --- Abstract members (D5).
@@ -412,15 +427,32 @@ impl TypeChecker {
     /// Reports `E4047` at `span` when the class `id`, named `name`, has a member without an
     /// implementation or with two.
     pub(super) fn check_implemented(&mut self, id: &NominalId, name: &str, span: Span) {
+        // Below a concrete superclass, which implements every member it has, a class that
+        // lists no interface and declares no abstract member implements them too: a chain of
+        // depth `d` is checked in `d` steps, not `d^2 / 2` positions.
+        if let Some(hierarchy) = self.types.class_hierarchy(id) {
+            let complete_above = hierarchy.superclass.as_ref().is_some_and(|superclass| {
+                self.types
+                    .class_hierarchy(superclass)
+                    .is_some_and(|above| !above.is_abstract)
+            });
+            if complete_above
+                && hierarchy.interfaces.is_empty()
+                && hierarchy.members.iter().all(|member| member.has_body)
+            {
+                return;
+            }
+        }
         let mut keys: Vec<String> = self
             .types
             .class_table(id)
             .into_iter()
             .map(|position| position.key)
             .collect();
+        let mut seen: std::collections::HashSet<String> = keys.iter().cloned().collect();
         for interface in self.types.implemented_interfaces(id) {
             for key in self.types.interface_table(&interface) {
-                if !keys.contains(&key) {
+                if seen.insert(key.clone()) {
                     keys.push(key);
                 }
             }
@@ -461,12 +493,9 @@ impl TypeChecker {
     /// chain, nearest first, then its interfaces.
     fn declaring_types(&self, id: &NominalId, key: &str) -> Vec<NominalId> {
         let declares = |owner: &NominalId| {
-            self.classes.get(owner).is_some_and(|info| {
-                info.members.iter().any(|(name, member)| {
-                    member.visibility() != Visibility::Private
-                        && table_keys(name, member).iter().any(|known| known == key)
-                })
-            })
+            self.classes
+                .get(owner)
+                .is_some_and(|info| member_with_key(info, key).is_some())
         };
         let mut found: Vec<NominalId> = self
             .types
@@ -693,7 +722,7 @@ impl TypeChecker {
             return direct;
         };
         if interface {
-            return match self.types.interface_position(&id, &key) {
+            return match self.table_position(&id, &key) {
                 Some(position) => Callee::Dispatched(Box::new(Dispatch {
                     member: path,
                     kind: DispatchKind::Interface { interface: id },
@@ -725,7 +754,7 @@ impl TypeChecker {
         {
             return direct;
         }
-        match self.types.class_position(&id, &key) {
+        match self.table_position(&id, &key) {
             Some(position) => Callee::Dispatched(Box::new(Dispatch {
                 member: path,
                 kind: DispatchKind::Virtual { class: id },
@@ -733,6 +762,37 @@ impl TypeChecker {
             })),
             None => direct,
         }
+    }
+
+    /// The position of the member keyed `key` in the table of the class or interface `id`,
+    /// from the table ordered once per type and kept until a hierarchy record changes.
+    fn table_position(&self, id: &NominalId, key: &str) -> Option<usize> {
+        let positions = self.table_positions.borrow().get(id).cloned();
+        let positions = match positions {
+            Some(positions) => positions,
+            None => {
+                let keys: Vec<String> = if self.types.is_interface(id) {
+                    self.types.interface_table(id)
+                } else {
+                    self.types
+                        .class_table(id)
+                        .into_iter()
+                        .map(|position| position.key)
+                        .collect()
+                };
+                let positions: std::collections::HashMap<String, usize> = keys
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, key)| (key, index))
+                    .collect();
+                let positions = std::rc::Rc::new(positions);
+                self.table_positions
+                    .borrow_mut()
+                    .insert(id.clone(), positions.clone());
+                positions
+            }
+        };
+        positions.get(key).copied()
     }
 
     /// Records, for each override of the file's class `id`, that each of its ancestors has the
@@ -788,11 +848,7 @@ impl TypeChecker {
         candidates.extend(all);
         candidates.into_iter().find_map(|owner| {
             let owner_info = self.classes.get(&owner)?;
-            owner_info.members.iter().find_map(|(name, member)| {
-                (member.visibility() != Visibility::Private
-                    && table_keys(name, member).iter().any(|known| known == key))
-                .then(|| (owner.clone(), member.clone()))
-            })
+            member_with_key(owner_info, key).map(|member| (owner.clone(), member.clone()))
         })
     }
 

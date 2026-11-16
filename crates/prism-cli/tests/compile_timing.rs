@@ -143,7 +143,8 @@ const HEAVY_BORROW_GROWTH: f64 = 4.8;
 /// the deepest. A step quadratic in the depth grows x4; the closures' symbols, which name every
 /// enclosing closure (`main::f#closure0#closure0`), leave the backend's growth slightly above
 /// x2.
-const LINEAR_DEPTH: [&str; 9] = [
+const LINEAR_DEPTH: [&str; 10] = [
+    "hierarchy-depth",
     "nested-receivers",
     "smart-cast-nesting",
     "nested-path-captures",
@@ -155,6 +156,13 @@ const LINEAR_DEPTH: [&str; 9] = [
     "nested-compose-ui",
 ];
 const DEPTH_GROWTH: f64 = 2.5;
+/// The growth per doubling of the depth that `hierarchy-depth`'s `lower` may reach: a chain of
+/// depth `d` that adds a member per level has `d^2 / 2` table positions in all (D10 of
+/// `interfaces-and-inheritance`), which the backend lays out, so its stage is quadratic in the
+/// depth by design and held to x4.4 rather than [`DEPTH_GROWTH`].
+const TABLE_DEPTH_GROWTH: f64 = 4.4;
+/// The depths of `hierarchy-depth`'s one chain of classes.
+const HIERARCHY_DEPTHS: &[usize] = &[8, 16, 32, 64];
 /// The shapes whose backend stages are held to near-linear growth (`object-headers`): type
 /// descriptors, drop glue and trace glue per constructed type, and one trace function over many
 /// fields. Their `lower` and `clif` times may each grow at most `BACKEND_GROWTH` per x4 on
@@ -165,7 +173,15 @@ const BACKEND_GROWTH: f64 = 4.6;
 /// conversions to `Any`, type tests, casts and comparisons of words cost a constant in every
 /// stage. Their `type`, `mir`, `borrow`, `lower` and `clif` times may each grow at most
 /// `BACKEND_GROWTH` per x4 on average from the smallest size to the largest.
-const LINEAR_STAGES: [&str; 3] = ["word-coercions", "class-objects", "class-members"];
+const LINEAR_STAGES: [&str; 7] = [
+    "word-coercions",
+    "class-objects",
+    "class-members",
+    "deep-hierarchies",
+    "wide-interfaces",
+    "many-overrides",
+    "interface-calls",
+];
 /// The shapes whose type check is held to near-linear growth (`overloads`): a call of an
 /// overloaded name checks each of its arguments once, whatever the number of candidates, and
 /// costs its candidates besides. Their `type` time may grow at most `BACKEND_GROWTH` per x4
@@ -449,6 +465,142 @@ fn class_members(n: usize) -> String {
         writeln!(source, "    w.p{i} += 1\n    sum += w.f{i}({i}) + w.p{i}").unwrap();
     }
     source.push_str("    return sum\n}\nfun main() {\n    println(total(Wide(1)))\n}\n");
+    source
+}
+
+/// `n` classes in chains of depth 8, each level overriding the member the level above added and
+/// adding one, each leaf constructed and its members called through the root (D10 and D24 of
+/// `interfaces-and-inheritance`): a table per class, with a prefix per ancestor.
+fn deep_hierarchies(n: usize) -> String {
+    let mut source = String::from("import /prism/core\n");
+    for chain in 0..n / 8 {
+        writeln!(
+            source,
+            "public open class H{chain}x0 {{\n    public open fun m0(): Int = 0\n}}"
+        )
+        .unwrap();
+        for level in 1..8 {
+            let above = level - 1;
+            let open = if level == 7 { "" } else { "open " };
+            writeln!(
+                source,
+                "public {open}class H{chain}x{level} : H{chain}x{above}() {{\n    override fun m{above}(): Int = {level}\n    public open fun m{level}(): Int = {level}\n}}"
+            )
+            .unwrap();
+        }
+        writeln!(
+            source,
+            "fun use{chain}(): Int {{\n    val x: H{chain}x0 = H{chain}x7()\n    val y = H{chain}x7()\n    return x.m0() + y.m6() + y.m7()\n}}"
+        )
+        .unwrap();
+    }
+    source.push_str("fun main() {\n    println(use0())\n}\n");
+    source
+}
+
+/// An interface of `n` members, four classes implementing it, and each member called once
+/// through the interface (D10 of `interfaces-and-inheritance`): an interface table of `n`
+/// positions per class.
+fn wide_interfaces(n: usize) -> String {
+    let mut source = String::from("import /prism/core\npublic interface Wide {\n");
+    for i in 0..n {
+        writeln!(source, "    public fun f{i}(): Int").unwrap();
+    }
+    source.push_str("}\n");
+    for class in 0..4 {
+        writeln!(source, "public class W{class} : Wide {{").unwrap();
+        for i in 0..n {
+            writeln!(source, "    override fun f{i}(): Int = {class}").unwrap();
+        }
+        source.push_str("}\n");
+    }
+    source.push_str("fun total(w: Wide): Int {\n    var sum = 0\n");
+    for i in 0..n {
+        writeln!(source, "    sum += w.f{i}()").unwrap();
+    }
+    source.push_str("    return sum\n}\nfun main() {\n    println(total(W0()))\n}\n");
+    source
+}
+
+/// One open class of 16 members and `n / 16` subclasses overriding all of them, `n`
+/// overrides in all, each subclass constructed and called through the base (D5 and D10 of
+/// `interfaces-and-inheritance`).
+fn many_overrides(n: usize) -> String {
+    let mut source = String::from("import /prism/core\npublic open class Base {\n");
+    for i in 0..16 {
+        writeln!(source, "    public open fun m{i}(): Int = {i}").unwrap();
+    }
+    source.push_str("}\n");
+    for class in 0..n / 16 {
+        writeln!(source, "public class S{class} : Base() {{").unwrap();
+        for i in 0..16 {
+            writeln!(source, "    override fun m{i}(): Int = {class}").unwrap();
+        }
+        writeln!(
+            source,
+            "}}\nfun use{class}(): Int {{\n    val b: Base = S{class}()\n    return b.m{}()\n}}",
+            class % 16
+        )
+        .unwrap();
+    }
+    source.push_str("fun main() {\n    println(use0())\n}\n");
+    source
+}
+
+/// `n` interfaces of one member, `n` classes each implementing four of them, and `n` calls
+/// through an interface (D8 and D9 of `interfaces-and-inheritance`): a directory of four
+/// entries per class, searched for a size and a shift.
+fn interface_calls(n: usize) -> String {
+    let mut source = String::from("import /prism/core\n");
+    for i in 0..n {
+        writeln!(
+            source,
+            "public interface I{i} {{\n    public fun g{i}(): Int\n}}"
+        )
+        .unwrap();
+    }
+    for i in 0..n {
+        let listed: Vec<usize> = (0..4).map(|k| (i + k) % n).collect();
+        writeln!(
+            source,
+            "public class K{i} : {} {{",
+            listed
+                .iter()
+                .map(|j| format!("I{j}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+        .unwrap();
+        for j in &listed {
+            writeln!(source, "    override fun g{j}(): Int = {i}").unwrap();
+        }
+        writeln!(source, "}}\nfun c{i}(x: I{i}): Int = x.g{i}()").unwrap();
+    }
+    source.push_str("fun main() {\n    println(c0(K0()))\n}\n");
+    source
+}
+
+/// One chain of classes `d` deep, each level overriding the member the level above added and
+/// adding one, the leaf called through the root (D10 of `interfaces-and-inheritance`): the
+/// tables hold `d^2 / 2` positions in all.
+fn hierarchy_depth(d: usize) -> String {
+    let mut source = String::from(
+        "import /prism/core\npublic open class L0 {\n    public open fun m0(): Int = 0\n}\n",
+    );
+    for level in 1..d {
+        let above = level - 1;
+        writeln!(
+            source,
+            "public open class L{level} : L{above}() {{\n    override fun m{above}(): Int = {level}\n    public open fun m{level}(): Int = {level}\n}}"
+        )
+        .unwrap();
+    }
+    writeln!(
+        source,
+        "fun main() {{\n    val x: L0 = L{}()\n    println(x.m0())\n}}",
+        d - 1
+    )
+    .unwrap();
     source
 }
 
@@ -2106,6 +2258,11 @@ fn shapes() -> Vec<Shape> {
         shape("shared-captures", true, SIZES, shared_captures),
         shape("class-objects", true, SIZES, class_objects),
         shape("class-members", true, SIZES, class_members),
+        shape("deep-hierarchies", true, SIZES, deep_hierarchies),
+        shape("wide-interfaces", true, SIZES, wide_interfaces),
+        shape("many-overrides", true, SIZES, many_overrides),
+        shape("interface-calls", true, SIZES, interface_calls),
+        shape("hierarchy-depth", true, HIERARCHY_DEPTHS, hierarchy_depth),
         shape("nested-receivers", true, CALL_DEPTHS, nested_receivers),
         shape("object-descriptors", true, SIZES, object_descriptors),
         shape("traced-fields", true, SIZES, traced_fields),
@@ -2697,9 +2854,18 @@ fn measure_shape(shape: &Shape) -> Misses {
                         .then(|| (stage, count as f64 / previous as f64))
                 })
                 .max_by(|a, b| a.1.total_cmp(&b.1));
+            // A step is super-linear past twice the size's factor, but for the stage that lays
+            // out `hierarchy-depth`'s tables, quadratic in the depth by design.
+            let step_bound = |stage: &str| {
+                if shape.name == "hierarchy-depth" && stage == "lower" {
+                    TABLE_DEPTH_GROWTH / 2.0 * size_factor
+                } else {
+                    2.0 * size_factor
+                }
+            };
             if let Some((stage, factor)) = worst_time {
                 write!(line, "   {} x{:.1} for x{:.1}", stage, factor, size_factor).unwrap();
-                if factor > 2.0 * size_factor {
+                if factor > step_bound(stage) {
                     misses
                         .time
                         .push(format!("{}-{} ({} in time)", shape.name, size, stage));
@@ -2712,7 +2878,7 @@ fn measure_shape(shape: &Shape) -> Misses {
                     stage, factor, size_factor
                 )
                 .unwrap();
-                if factor > 2.0 * size_factor {
+                if factor > step_bound(stage) {
                     misses.instructions.push(format!(
                         "{}-{} ({} in instructions)",
                         shape.name, size, stage
@@ -2819,7 +2985,12 @@ fn measure_shape(shape: &Shape) -> Misses {
                     stage,
                     growth.describe("x2")
                 );
-                let bounds = bounds(shape.name, stage, DEPTH_GROWTH);
+                let limit = if shape.name == "hierarchy-depth" && *stage == "lower" {
+                    TABLE_DEPTH_GROWTH
+                } else {
+                    DEPTH_GROWTH
+                };
+                let bounds = bounds(shape.name, stage, limit);
                 misses.judge(growth, *last, bounds, |measure, factor| {
                     format!(
                         "{} ({} x{:.2} per x2 in {})",

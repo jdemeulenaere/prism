@@ -1,0 +1,40 @@
+import /prism/core
+import /prism/collections/list_of
+import /prism/collections/list
+
+// The loop of dispatch_shuffled.prism over 4,096 objects of one class: the same calls through
+// the class's table, with a branch the predictor learns.
+public open class Counter(val n: Int) {
+    public open fun get(): Int = 0
+}
+
+public class One(n: Int) : Counter(n) {
+    override fun get(): Int = n
+}
+
+public class Two(n: Int) : Counter(n) {
+    override fun get(): Int = n * 1
+}
+
+fun make(seed: Int): Counter {
+    if (seed < 0) {
+        return Two(1)
+    }
+    return One(1)
+}
+
+fun main() {
+    var all = listOf<Counter>()
+    var seed = 12345
+    for (i in 0..<4096) {
+        seed = (seed * 1103 + 12849) % 65536
+        all.add(make(seed / 7))
+    }
+    var total = 0
+    for (round in 0..<2442) {
+        for (c in all) {
+            total += c.get()
+        }
+    }
+    println(total + 10000000 - 2442 * 4096)
+}

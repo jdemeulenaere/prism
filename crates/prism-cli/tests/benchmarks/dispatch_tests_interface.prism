@@ -1,0 +1,21 @@
+import /prism/core
+
+// `is` to an interface on a value of an open class's type, 50 million times: the probe of the
+// object's directory (D16 of `interfaces-and-inheritance`). Its baseline is
+// dispatch_tests_baseline.prism.
+public interface Named
+
+public open class Shape(val n: Int)
+
+public class Circle(n: Int) : Shape(n), Named
+
+fun main() {
+    val s: Shape = Circle(1)
+    var total = 0
+    for (i in 0..<50000000) {
+        if (s is Named) {
+            total += 1
+        }
+    }
+    println(total)
+}

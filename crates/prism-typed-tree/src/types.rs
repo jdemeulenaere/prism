@@ -155,6 +155,9 @@ pub struct TypeTable {
     /// The interfaces (D2 of `interfaces-and-inheritance`): a type without contents, whose
     /// record is all the table knows of it.
     pub(crate) interfaces: BTreeMap<NominalId, crate::hierarchy::InterfaceDef>,
+    /// The class tables computed so far, each from its superclass's (D10 of
+    /// `interfaces-and-inheritance`); emptied whenever a hierarchy record changes.
+    pub(crate) class_tables: crate::hierarchy::TableCache,
 }
 
 /// The position of each member of `definition` by name, the first of a repeated name.
@@ -198,6 +201,7 @@ impl TypeTable {
     /// Records that the struct definition of `id` is the contents of a class.
     pub fn insert_class(&mut self, id: NominalId, class: ClassDef) {
         self.classes.insert(id, class);
+        self.class_tables.clear();
     }
 
     /// The class record of `id`, when `id` is a class.
@@ -796,6 +800,7 @@ impl TypeTable {
                 }
             }
         }
+        self.class_tables.clear();
         self.embedded.extend(
             other
                 .embedded

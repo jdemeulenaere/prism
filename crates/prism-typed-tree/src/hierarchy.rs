@@ -128,6 +128,58 @@ impl Implementation {
     }
 }
 
+/// The class tables a [`TypeTable`] has computed, by class: a cache, which compares equal to any
+/// other and clones empty, so that it changes nothing a table is compared or copied for.
+#[derive(Default)]
+pub struct TableCache(
+    std::sync::Mutex<std::collections::HashMap<NominalId, std::sync::Arc<Vec<Position>>>>,
+);
+
+impl TableCache {
+    fn get(&self, id: &NominalId) -> Option<std::sync::Arc<Vec<Position>>> {
+        self.lock().get(id).cloned()
+    }
+
+    fn insert(&self, id: NominalId, table: std::sync::Arc<Vec<Position>>) {
+        self.lock().insert(id, table);
+    }
+
+    pub(crate) fn clear(&self) {
+        self.lock().clear();
+    }
+
+    fn lock(
+        &self,
+    ) -> std::sync::MutexGuard<
+        '_,
+        std::collections::HashMap<NominalId, std::sync::Arc<Vec<Position>>>,
+    > {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+impl Clone for TableCache {
+    fn clone(&self) -> Self {
+        TableCache::default()
+    }
+}
+
+impl PartialEq for TableCache {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for TableCache {}
+
+impl std::fmt::Debug for TableCache {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("TableCache")
+    }
+}
+
 /// The subtype relation between classes and interfaces, as the type checker asks it.
 pub trait Hierarchy {
     /// Whether the class or interface `sub` is `sup` or a subtype of it.
@@ -176,6 +228,7 @@ impl TypeTable {
             Some(existing) if !existing.imported || interface.imported => {}
             _ => {
                 self.interfaces.insert(id, interface);
+                self.class_tables.clear();
             }
         }
     }
@@ -183,6 +236,7 @@ impl TypeTable {
     /// Replaces the record of the interface `id`.
     pub fn replace_interface(&mut self, id: NominalId, interface: InterfaceDef) {
         self.interfaces.insert(id, interface);
+        self.class_tables.clear();
     }
 
     /// The record of the interface `id`.
@@ -205,6 +259,7 @@ impl TypeTable {
         if let Some(class) = self.classes.get_mut(id) {
             class.hierarchy = hierarchy;
         }
+        self.class_tables.clear();
     }
 
     /// The hierarchy record of the class `id`.
@@ -390,20 +445,137 @@ impl TypeTable {
     /// a position, and, when it is open or abstract, the members of its interfaces that have
     /// none. Each position names what fills it in this class.
     pub fn class_table(&self, id: &NominalId) -> Vec<Position> {
+        self.shared_class_table(id).as_ref().clone()
+    }
+
+    /// [`Self::class_table`], computed once per class from its superclass's: the inherited
+    /// positions keep the superclass's implementation unless the class declares the member or
+    /// the superclass's is not a class's body, so that a chain of depth `d` costs its `d^2 / 2`
+    /// positions and no walk of the chain per position.
+    fn shared_class_table(&self, id: &NominalId) -> std::sync::Arc<Vec<Position>> {
+        if let Some(table) = self.class_tables.get(id) {
+            return table;
+        }
+        let chain = self.superclass_chain(id);
+        let parent = chain.get(1).cloned();
+        // A cycle, which the type checker reports, or a class without a record: the full walk.
+        let acyclic = self
+            .superclass(chain.last().expect("the chain holds the class"))
+            .is_none();
+        let table = match (&parent, acyclic, self.class_hierarchy(id)) {
+            (Some(parent), true, Some(hierarchy)) => {
+                let inherited = self.shared_class_table(parent);
+                let mut positions: Vec<Position> = Vec::with_capacity(inherited.len() + 4);
+                let mut positioned: std::collections::HashSet<String> =
+                    std::collections::HashSet::with_capacity(inherited.len());
+                for position in inherited.iter() {
+                    positioned.insert(position.key.clone());
+                    let implementation = match self.declared_member(id, &position.key) {
+                        Some(member) if member.has_body => Implementation::Declared(id.clone()),
+                        Some(_) => Implementation::Abstract,
+                        None => match &position.implementation {
+                            Implementation::Declared(owner) if !self.is_interface(owner) => {
+                                position.implementation.clone()
+                            }
+                            _ => self.implementation(id, &position.key),
+                        },
+                    };
+                    positions.push(Position {
+                        key: position.key.clone(),
+                        introducer: position.introducer.clone(),
+                        implementation,
+                    });
+                }
+                let introduced = self.introduced_keys(id, hierarchy, &positioned);
+                for (key, introducer) in introduced {
+                    positions.push(Position {
+                        implementation: self.implementation(id, &key),
+                        key,
+                        introducer,
+                    });
+                }
+                positions
+            }
+            _ => self.walked_class_table(id),
+        };
+        let table = std::sync::Arc::new(table);
+        self.class_tables.insert(id.clone(), table.clone());
+        table
+    }
+
+    /// The members the class `id` introduces into its table, sorted by key, each with its
+    /// introducer: the open members it declares that override nothing with a position, and,
+    /// when it is open or abstract, the members of its interfaces that have none.
+    fn introduced_keys(
+        &self,
+        class: &NominalId,
+        hierarchy: &ClassHierarchy,
+        positioned: &std::collections::HashSet<String>,
+    ) -> Vec<(String, Option<NominalId>)> {
+        let mut introduced: Vec<(String, Option<NominalId>)> = Vec::new();
+        let mut introducing: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for member in &hierarchy.members {
+            if !member.is_open || positioned.contains(&member.key) {
+                continue;
+            }
+            // An override of an interface's member is introduced by that interface, whose
+            // declaration gives the convention.
+            let introducer = if member.is_override {
+                hierarchy
+                    .interfaces
+                    .iter()
+                    .flat_map(|interface| {
+                        let mut all = self.implemented_interfaces(interface);
+                        all.insert(interface.clone());
+                        all
+                    })
+                    .find(|interface| self.declared_member(interface, &member.key).is_some())
+                    .unwrap_or_else(|| class.clone())
+            } else {
+                class.clone()
+            };
+            introducing.insert(member.key.clone());
+            introduced.push((member.key.clone(), Some(introducer)));
+        }
+        if hierarchy.is_open || hierarchy.is_abstract {
+            for interface in &hierarchy.interfaces {
+                let mut all = self.implemented_interfaces(interface);
+                all.insert(interface.clone());
+                for key in self.interface_table(interface) {
+                    if positioned.contains(&key) || !introducing.insert(key.clone()) {
+                        continue;
+                    }
+                    let introducer = all
+                        .iter()
+                        .find(|candidate| self.declared_member(candidate, &key).is_some())
+                        .cloned();
+                    introduced.push((key, introducer));
+                }
+            }
+        }
+        introduced.sort_by(|a, b| a.0.cmp(&b.0));
+        introduced
+    }
+
+    /// [`Self::class_table`] by a walk of the whole chain: for a root class, and for a chain
+    /// that a cycle ends.
+    fn walked_class_table(&self, id: &NominalId) -> Vec<Position> {
         let mut keys: Vec<(String, Option<NominalId>)> = Vec::new();
+        // The keys with a position so far, for a constant-time test per member.
+        let mut positioned: std::collections::HashSet<String> = std::collections::HashSet::new();
         for class in self.superclass_chain(id).iter().rev() {
             let Some(hierarchy) = self.class_hierarchy(class) else {
                 continue;
             };
             if keys.is_empty() {
                 keys.extend(ANY_MEMBERS.iter().map(|key| (key.to_string(), None)));
+                positioned.extend(ANY_MEMBERS.iter().map(|key| key.to_string()));
             }
-            let has_position = |keys: &[(String, Option<NominalId>)], key: &str| {
-                keys.iter().any(|(known, _)| known == key)
-            };
             let mut introduced: Vec<(String, Option<NominalId>)> = Vec::new();
+            let mut introducing: std::collections::HashSet<String> =
+                std::collections::HashSet::new();
             for member in &hierarchy.members {
-                if !member.is_open || has_position(&keys, &member.key) {
+                if !member.is_open || positioned.contains(&member.key) {
                     continue;
                 }
                 // An override of an interface's member is introduced by that interface,
@@ -422,6 +594,7 @@ impl TypeTable {
                 } else {
                     class.clone()
                 };
+                introducing.insert(member.key.clone());
                 introduced.push((member.key.clone(), Some(introducer)));
             }
             if hierarchy.is_open || hierarchy.is_abstract {
@@ -429,7 +602,7 @@ impl TypeTable {
                     let mut all = self.implemented_interfaces(interface);
                     all.insert(interface.clone());
                     for key in self.interface_table(interface) {
-                        if has_position(&keys, &key) || has_position(&introduced, &key) {
+                        if positioned.contains(&key) || !introducing.insert(key.clone()) {
                             continue;
                         }
                         let introducer = all
@@ -441,6 +614,7 @@ impl TypeTable {
                 }
             }
             introduced.sort_by(|a, b| a.0.cmp(&b.0));
+            positioned.extend(introduced.iter().map(|(key, _)| key.clone()));
             keys.extend(introduced);
         }
         if keys.is_empty() {

@@ -917,6 +917,7 @@ impl TypeChecker {
             self.types.insert_class(id.clone(), record);
         }
         self.member_owners.borrow_mut().clear();
+        self.table_positions.borrow_mut().clear();
         let known = self.seen_nominals.entry(id.name.clone()).or_default();
         if !known.contains(id) {
             known.push(id.clone());

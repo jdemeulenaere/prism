@@ -1,0 +1,6 @@
+package lib
+
+// The superclass of the counter of dispatch_subclass_reads, in another file than its subclass.
+public open class Base(val seed: Int) {
+    private val pad: Int = 0
+}

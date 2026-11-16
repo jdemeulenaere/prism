@@ -1,0 +1,23 @@
+import /prism/core
+
+// An open member called 10 million times through its class's table on an object of a
+// subclass (D9 of `interfaces-and-inheritance`): the classes are public, so no call is known
+// within the file. Its baseline is class_calls.prism, a final member called directly.
+// The override reads its own class's property, as the baseline's member does: an inherited
+// one is read through the superclass's type, which costs a share until counts are removed.
+public open class Counter {
+    public open fun get(): Int = 0
+}
+
+public class One(val n: Int) : Counter() {
+    override fun get(): Int = n
+}
+
+fun main() {
+    val c: Counter = One(1)
+    var total = 0
+    for (i in 0..<10000000) {
+        total += c.get()
+    }
+    println(total)
+}

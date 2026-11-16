@@ -1,0 +1,56 @@
+import /prism/core
+import /prism/collections/list_of
+import /prism/collections/list
+
+// The calls of dispatch_virtual.prism over four classes in a fixed shuffle of 4,096 objects:
+// a branch the predictor cannot learn. Its baseline, dispatch_shuffled_baseline.prism, makes
+// the same loop over objects of one class.
+public open class Counter(val n: Int) {
+    public open fun get(): Int = 0
+}
+
+public class One(n: Int) : Counter(n) {
+    override fun get(): Int = n
+}
+
+public class Two(n: Int) : Counter(n) {
+    override fun get(): Int = n * 1
+}
+
+public class Three(n: Int) : Counter(n) {
+    override fun get(): Int = n + 0
+}
+
+public class Four(n: Int) : Counter(n) {
+    override fun get(): Int = n - 0
+}
+
+fun make(seed: Int): Counter {
+    val kind = seed % 4
+    if (kind == 0) {
+        return One(1)
+    }
+    if (kind == 1) {
+        return Two(1)
+    }
+    if (kind == 2) {
+        return Three(1)
+    }
+    return Four(1)
+}
+
+fun main() {
+    var all = listOf<Counter>()
+    var seed = 12345
+    for (i in 0..<4096) {
+        seed = (seed * 1103 + 12849) % 65536
+        all.add(make(seed / 7))
+    }
+    var total = 0
+    for (round in 0..<2442) {
+        for (c in all) {
+            total += c.get()
+        }
+    }
+    println(total + 10000000 - 2442 * 4096)
+}
