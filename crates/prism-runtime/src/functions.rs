@@ -8,9 +8,13 @@ use crate::access::{
 use crate::allocation::{
     prism_rt_allocate, prism_rt_free, prism_rt_reallocate, prism_rt_register_top_level_value,
 };
+use crate::array::{
+    prism_rt_array_copy_into, prism_rt_array_copy_of, prism_rt_array_fill, prism_rt_array_new,
+};
 use crate::errors::{
-    prism_rt_fatal, prism_rt_raise, prism_rt_raise_class_cast, prism_rt_raise_list_empty,
-    prism_rt_raise_list_index,
+    prism_rt_fatal, prism_rt_raise, prism_rt_raise_class_cast,
+    prism_rt_raise_concurrent_modification, prism_rt_raise_index_out_of_bounds,
+    prism_rt_raise_list_empty, prism_rt_raise_list_index, prism_rt_raise_no_such_element,
 };
 use crate::function_value::prism_rt_empty_environments_equal;
 use crate::list::{
@@ -41,9 +45,9 @@ use crate::unwind::{
     prism_rt_protected_call, prism_rt_protected_call1, prism_rt_protected_call2, prism_rt_unwind,
 };
 use crate::word::{
-    prism_rt_box_double, prism_rt_box_long, prism_rt_class_is, prism_rt_word_clone_at,
-    prism_rt_word_default_text, prism_rt_word_descriptor, prism_rt_word_equals,
-    prism_rt_word_equals_at, prism_rt_word_hash, prism_rt_word_identical,
+    prism_rt_box_double, prism_rt_box_long, prism_rt_class_is, prism_rt_removed_word,
+    prism_rt_word_clone_at, prism_rt_word_default_text, prism_rt_word_descriptor,
+    prism_rt_word_equals, prism_rt_word_equals_at, prism_rt_word_hash, prism_rt_word_identical,
     prism_rt_word_identity_hash, prism_rt_word_is, prism_rt_word_release, prism_rt_word_release_at,
     prism_rt_word_retain, prism_rt_word_to_string,
 };
@@ -159,6 +163,74 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: true,
         raises: false,
+    },
+    // The errors of collections (D10 of `kotlin-collections`), raised by the library's classes
+    // through private `@TrackCaller` externals.
+    RuntimeFunction {
+        name: "prism_rt_raise_index_out_of_bounds",
+        address: RuntimeAddress(prism_rt_raise_index_out_of_bounds as *const u8),
+        parameters: &[I32, I32, Pointer],
+        result: None,
+        never_returns: true,
+        raises: true,
+    },
+    RuntimeFunction {
+        name: "prism_rt_raise_no_such_element",
+        address: RuntimeAddress(prism_rt_raise_no_such_element as *const u8),
+        parameters: &[Pointer, Pointer],
+        result: None,
+        never_returns: true,
+        raises: true,
+    },
+    RuntimeFunction {
+        name: "prism_rt_raise_concurrent_modification",
+        address: RuntimeAddress(prism_rt_raise_concurrent_modification as *const u8),
+        parameters: &[Pointer],
+        result: None,
+        never_returns: true,
+        raises: true,
+    },
+    // The runtime's arrays (D3 of `kotlin-collections`): what `WordArray` and `IntArray` do
+    // beyond their inline `size`, `get` and `set`. Each raises before it changes anything.
+    RuntimeFunction {
+        name: "prism_rt_removed_word",
+        address: RuntimeAddress(prism_rt_removed_word as *const u8),
+        parameters: &[],
+        result: Some(I64),
+        never_returns: false,
+        raises: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_array_new",
+        address: RuntimeAddress(prism_rt_array_new as *const u8),
+        parameters: &[I32, I32, Pointer],
+        result: Some(Pointer),
+        never_returns: false,
+        raises: true,
+    },
+    RuntimeFunction {
+        name: "prism_rt_array_copy_of",
+        address: RuntimeAddress(prism_rt_array_copy_of as *const u8),
+        parameters: &[Pointer, I32, Pointer],
+        result: Some(Pointer),
+        never_returns: false,
+        raises: true,
+    },
+    RuntimeFunction {
+        name: "prism_rt_array_copy_into",
+        address: RuntimeAddress(prism_rt_array_copy_into as *const u8),
+        parameters: &[Pointer, Pointer, I32, I32, I32, Pointer],
+        result: None,
+        never_returns: false,
+        raises: true,
+    },
+    RuntimeFunction {
+        name: "prism_rt_array_fill",
+        address: RuntimeAddress(prism_rt_array_fill as *const u8),
+        parameters: &[Pointer, I64, I32, I32, Pointer],
+        result: None,
+        never_returns: false,
+        raises: true,
     },
     RuntimeFunction {
         name: "prism_rt_raise_list_empty",
@@ -878,6 +950,7 @@ mod tests {
             include_str!("string/template.rs"),
             include_str!("string/library.rs"),
             include_str!("list.rs"),
+            include_str!("array.rs"),
             include_str!("stack.rs"),
             include_str!("process.rs"),
             include_str!("function_value.rs"),

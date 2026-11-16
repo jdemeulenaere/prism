@@ -1,2 +1,2 @@
-panic: Char sequence is empty.
+panic: NoSuchElementException: Char sequence is empty.
   at main.prism:8:13

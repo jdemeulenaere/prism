@@ -60,7 +60,8 @@
 
 use crate::allocation::{prism_rt_allocate, prism_rt_free};
 use prism_object::{
-    string_contents_size, StringContents, VARIABLE_KIND_STRING, VARIABLE_SIZE_FLAG,
+    array_contents_size, string_contents_size, ArrayContents, StringContents, VARIABLE_KIND_ARRAY,
+    VARIABLE_KIND_STRING, VARIABLE_SIZE_FLAG,
 };
 use prism_object::{
     Location, ObjectHeader, RuntimeTable, TypeDescriptor, BOX_FLAG, DESTROYING_COUNT_WORD,
@@ -332,8 +333,8 @@ unsafe fn free_object(reference: *mut u8, descriptor: &TypeDescriptor) {
 
 /// The size of the contents of the object `reference` refers to, of `descriptor`: the
 /// descriptor's size, or, for a variable-size object ([`VARIABLE_SIZE_FLAG`], D19 of
-/// `strings-as-objects`), the size its contents give, computed by the one function its
-/// allocation used.
+/// `strings-as-objects`; an array, D3 of `kotlin-collections`), the size its contents give,
+/// computed by the one function its allocation used.
 ///
 /// # Safety
 ///
@@ -342,6 +343,10 @@ unsafe fn free_object(reference: *mut u8, descriptor: &TypeDescriptor) {
 pub(crate) unsafe fn contents_size(reference: *const u8, descriptor: &TypeDescriptor) -> usize {
     if descriptor.flags & VARIABLE_SIZE_FLAG == 0 {
         return descriptor.size;
+    }
+    if descriptor.variable_kind == VARIABLE_KIND_ARRAY {
+        let contents = *(reference as *const ArrayContents);
+        return array_contents_size(contents.kind, contents.length);
     }
     debug_assert_eq!(descriptor.variable_kind, VARIABLE_KIND_STRING);
     let contents = *(reference as *const StringContents);

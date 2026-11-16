@@ -138,6 +138,52 @@ static FLOAT_DESCRIPTOR: TypeDescriptor = TypeDescriptor {
     ..TypeDescriptor::new("Float", 4, 4, runtime_fingerprint("Float"))
 };
 
+/// The descriptor of the runtime's one `REMOVED` object (D3 of `kotlin-collections`): no
+/// entry, no identity but its address.
+static REMOVED_DESCRIPTOR: TypeDescriptor = TypeDescriptor {
+    flags: NO_CYCLE_FLAG,
+    ..TypeDescriptor::new(
+        "prism::Removed",
+        0,
+        8,
+        runtime_fingerprint("prism::Removed"),
+    )
+};
+
+/// The `REMOVED` object: a static object, never freed whatever its count, whose word marks a
+/// removed entry of a hash table, the hole that iteration skips and growth compacts (D3 of
+/// `kotlin-collections`). No program value is ever this word: no Prism code can make it but
+/// the map and set classes, through their private external.
+#[repr(C, align(16))]
+struct RemovedObject {
+    // In a cell, so that the static is writable memory: counting it writes its count word.
+    count: std::cell::UnsafeCell<u64>,
+    descriptor: *const TypeDescriptor,
+}
+
+// SAFETY: never freed; its count word is only changed by counting on the program thread, where
+// the static bit keeps it alive.
+unsafe impl Sync for RemovedObject {}
+
+static REMOVED: RemovedObject = RemovedObject {
+    count: std::cell::UnsafeCell::new(prism_object::STATIC_COUNT_WORD),
+    descriptor: &REMOVED_DESCRIPTOR,
+};
+
+/// The `REMOVED` word, which the caller owns: a share of the static object, so that a table
+/// that stores it releases it like any word.
+#[no_mangle]
+pub extern "C" fn prism_rt_removed_word() -> u64 {
+    // SAFETY: the contents start 16 bytes after the start, past the header; the object is
+    // static and live.
+    unsafe {
+        let reference =
+            (&REMOVED as *const RemovedObject as *mut u8).add(prism_object::HEADER_SIZE);
+        object::prism_rt_object_retain(reference);
+        reference as u64
+    }
+}
+
 /// The runtime's own descriptor of the immediates of `id`, for the ids below
 /// [`FIRST_ASSIGNED_ID`] whose kinds exist: what the registry publishes for them from the
 /// start.

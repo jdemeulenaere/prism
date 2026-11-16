@@ -148,14 +148,22 @@ pub enum PanicKind {
     /// `toInt()` or `toDouble()` of a text that is no number; the detail is the text. Kotlin's
     /// `NumberFormatException`.
     NumberFormat = 26,
-    /// `first()` or `last()` of an empty string; the detail is the message. Kotlin's
-    /// `NoSuchElementException`.
+    /// `first()` or `last()` of an empty string or collection, an iterator past its end, a
+    /// missing key of `getValue`; the detail is the message. Kotlin's `NoSuchElementException`,
+    /// whose name the report prints (D10 of `kotlin-collections`).
     NoSuchElement = 27,
+    /// An index outside a collection or an array; the detail is `Index <i> out of bounds for
+    /// length <n>`. Kotlin's `IndexOutOfBoundsException` (D10 of `kotlin-collections`).
+    IndexOutOfBounds = 28,
+    /// A collection changed structurally while an iterator or a loop walked it, or while a
+    /// key's `equals` or `hashCode` ran; no detail. Kotlin's `ConcurrentModificationException`
+    /// (D10 of `kotlin-collections`).
+    ConcurrentModification = 29,
 }
 
 impl PanicKind {
     /// Every kind, in code order.
-    pub const ALL: [PanicKind; 24] = [
+    pub const ALL: [PanicKind; 26] = [
         PanicKind::DivisionByZero,
         PanicKind::ValueReadDuringInitialization,
         PanicKind::Unreachable,
@@ -180,6 +188,8 @@ impl PanicKind {
         PanicKind::IllegalArgument,
         PanicKind::NumberFormat,
         PanicKind::NoSuchElement,
+        PanicKind::IndexOutOfBounds,
+        PanicKind::ConcurrentModification,
     ];
 
     /// The kind with code `code`.
@@ -226,7 +236,10 @@ pub fn panic_message(kind: PanicKind, detail: &str) -> String {
         PanicKind::StringRangeOutOfRange => format!("string range {}", detail),
         PanicKind::IllegalArgument => detail.to_string(),
         PanicKind::NumberFormat => format!("number format: \"{}\"", detail),
-        PanicKind::NoSuchElement => detail.to_string(),
+        PanicKind::NoSuchElement if detail.is_empty() => "NoSuchElementException".to_string(),
+        PanicKind::NoSuchElement => format!("NoSuchElementException: {}", detail),
+        PanicKind::IndexOutOfBounds => format!("IndexOutOfBoundsException: {}", detail),
+        PanicKind::ConcurrentModification => "ConcurrentModificationException".to_string(),
     }
 }
 
@@ -456,8 +469,26 @@ mod tests {
                 "repeat count -1 is less than zero",
             ),
             (PanicKind::NumberFormat, "x", "number format: \"x\""),
-            (PanicKind::NoSuchElement, "string is empty", "string is empty"),
+            (
+                PanicKind::NoSuchElement,
+                "List is empty.",
+                "NoSuchElementException: List is empty.",
+            ),
+            (
+                PanicKind::IndexOutOfBounds,
+                "Index 3 out of bounds for length 1",
+                "IndexOutOfBoundsException: Index 3 out of bounds for length 1",
+            ),
+            (
+                PanicKind::ConcurrentModification,
+                "",
+                "ConcurrentModificationException",
+            ),
         ];
+        assert_eq!(
+            panic_message(PanicKind::NoSuchElement, ""),
+            "NoSuchElementException"
+        );
         assert_eq!(cases.len(), PanicKind::ALL.len());
         for (kind, detail, message) in cases {
             assert_eq!(panic_message(kind, detail), message);

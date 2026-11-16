@@ -194,6 +194,80 @@ pub unsafe extern "C" fn prism_rt_raise(
     crate::unwind::raise(word)
 }
 
+/// The error `kind` whose detail is two numbers, formatted when it is reported: an index and a
+/// length for [`PanicKind::IndexOutOfBounds`].
+///
+/// # Safety
+///
+/// As for [`prism_rt_raise`].
+pub(crate) unsafe fn error_with_words(
+    kind: PanicKind,
+    words: [u64; 2],
+    location: *const Location,
+) -> ErrorWord {
+    make(kind, 0, std::ptr::null(), 0, words, location)
+}
+
+/// Raises `IndexOutOfBoundsException: Index <index> out of bounds for length <length>` at
+/// `location` (D10 of `kotlin-collections`): what the collection classes raise, through a
+/// private `@TrackCaller` external, for an index outside the collection.
+///
+/// # Safety
+///
+/// `location` must be null or a caller location record valid for the run.
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_raise_index_out_of_bounds(
+    index: i32,
+    length: i32,
+    location: *const Location,
+) -> ! {
+    let word = error_with_words(
+        PanicKind::IndexOutOfBounds,
+        [index as i64 as u64, length as i64 as u64],
+        location,
+    );
+    crate::unwind::raise(word)
+}
+
+/// Raises `NoSuchElementException: <message>` at `location`, the error holding another
+/// reference to the string `message` refers to (D10 of `kotlin-collections`): `List is
+/// empty.`, `Key b is missing in the map.`; an empty message is reported as the kind alone, as
+/// Kotlin prints an iterator's.
+///
+/// # Safety
+///
+/// `message` must hold a reference to a live string; `location` as for
+/// [`prism_rt_raise_index_out_of_bounds`].
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_raise_no_such_element(
+    message: *const *const u8,
+    location: *const Location,
+) -> ! {
+    let text = *message as *mut u8;
+    crate::object::prism_rt_object_retain(text);
+    let word = make(
+        PanicKind::NoSuchElement,
+        HOLDS_STRING,
+        std::ptr::null(),
+        0,
+        [text as u64, 0],
+        location,
+    );
+    crate::unwind::raise(word)
+}
+
+/// Raises `ConcurrentModificationException` at `location` (D10 of `kotlin-collections`): a
+/// collection changed while an iterator, a loop or a key's `equals` ran.
+///
+/// # Safety
+///
+/// As for [`prism_rt_raise_index_out_of_bounds`].
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_raise_concurrent_modification(location: *const Location) -> ! {
+    let word = error_with_words(PanicKind::ConcurrentModification, [0; 2], location);
+    crate::unwind::raise(word)
+}
+
 /// Raises "list index <i> out of range for size <n>" at `location`.
 ///
 /// # Safety
@@ -421,7 +495,11 @@ pub unsafe fn report_text(word: ErrorWord) -> String {
             };
             negative_count_text(error.words[0] as i64, what)
         }
-        PanicKind::NumberFormat if error.flags & HOLDS_STRING != 0 => {
+        PanicKind::IndexOutOfBounds => format!(
+            "Index {} out of bounds for length {}",
+            error.words[0] as i64, error.words[1] as i64
+        ),
+        PanicKind::NumberFormat | PanicKind::NoSuchElement if error.flags & HOLDS_STRING != 0 => {
             crate::string::StringView::of(error.words[0] as *const u8)
                 .to_text()
                 .into_owned()
@@ -555,5 +633,84 @@ mod tests {
             );
             crate::object::prism_rt_object_release(word.0 as *mut u8);
         }
+    }
+
+    /// `execution`, "The Errors of Collections Are Raised": each raise entry of the collections
+    /// raises through a protected call, as its last action, an error of its kind with Kotlin's
+    /// message and the caller's location; the string a `NoSuchElementException` holds is
+    /// released with it.
+    #[test]
+    fn the_errors_of_collections_raise_their_kinds() {
+        let _lock = crate::test_lock();
+        crate::allocation::start_tracking(true);
+        static SITE: Location = Location::new("main.prism", 4, 7);
+        unsafe extern "C" fn index(_: u64) {
+            prism_rt_raise_index_out_of_bounds(3, 1, &SITE)
+        }
+        unsafe extern "C" fn modification(_: u64) {
+            prism_rt_raise_concurrent_modification(&SITE)
+        }
+        unsafe extern "C" fn no_such_element(message: u64) {
+            let place = message as *const u8;
+            prism_rt_raise_no_such_element(&place, &SITE)
+        }
+        let message = crate::string::SharedString::new("Key b is missing in the map.");
+        let empty = crate::string::SharedString::new("");
+        let cases: [(unsafe extern "C" fn(u64), u64, PanicKind, &str); 4] = [
+            (
+                index,
+                0,
+                PanicKind::IndexOutOfBounds,
+                "IndexOutOfBoundsException: Index 3 out of bounds for length 1",
+            ),
+            (
+                modification,
+                0,
+                PanicKind::ConcurrentModification,
+                "ConcurrentModificationException",
+            ),
+            (
+                no_such_element,
+                message.reference() as u64,
+                PanicKind::NoSuchElement,
+                "NoSuchElementException: Key b is missing in the map.",
+            ),
+            (
+                no_such_element,
+                empty.reference() as u64,
+                PanicKind::NoSuchElement,
+                "NoSuchElementException",
+            ),
+        ];
+        for (function, argument, kind, text) in cases {
+            // SAFETY: each function raises last, holding nothing; the error is released.
+            unsafe {
+                let (word, _) =
+                    crate::unwind::protected_call1(function as *const () as usize, argument);
+                assert!(word.is_error());
+                assert_eq!(kind_of(word), kind);
+                assert_eq!(
+                    report_text(word),
+                    format!("panic: {}\n  at main.prism:4:7\n", text)
+                );
+                crate::object::prism_rt_object_release(word.0 as *mut u8);
+            }
+        }
+        drop((message, empty));
+        assert_eq!(crate::allocation_statistics().live_allocations, 0);
+        crate::allocation::start_tracking(false);
+    }
+
+    /// The `REMOVED` word of hash tables is a static object that survives every release.
+    #[test]
+    fn the_removed_word_is_never_freed() {
+        let _lock = crate::test_lock();
+        let word = crate::word::prism_rt_removed_word();
+        assert!(prism_object::word::is_reference(word));
+        for _ in 0..100_001 {
+            // SAFETY: the static bit keeps the object from being destroyed.
+            unsafe { crate::word::prism_rt_word_release(word) };
+        }
+        assert_eq!(crate::word::prism_rt_removed_word(), word);
     }
 }

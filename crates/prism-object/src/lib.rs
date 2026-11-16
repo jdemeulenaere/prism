@@ -271,6 +271,77 @@ pub const fn string_contents_size(bytes: u32, length: u32) -> usize {
     string_index_offset(bytes) + 4 * string_index_count(bytes, length)
 }
 
+/// The [`variable_kind`](TypeDescriptor::variable_kind) of arrays (D3 of `kotlin-collections`):
+/// the contents are an [`ArrayContents`] and the elements, [`array_contents_size`] bytes in
+/// all.
+pub const VARIABLE_KIND_ARRAY: u32 = 2;
+
+/// The start of an array object's contents (D3 of `kotlin-collections`): what an array
+/// reference points at. The elements follow at [`ARRAY_ELEMENTS_OFFSET`], `length` of them, of
+/// the one kind fixed when the array was made: words of 8 bytes ([`ARRAY_WORD_KIND`]), which
+/// the array holds a reference each to, or 32-bit integers ([`ARRAY_INT_KIND`]). An array
+/// never changes its length: a longer one is made and the old released.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ArrayContents {
+    /// The number of elements, at most [`ARRAY_MAXIMUM_LENGTH`].
+    pub length: u32,
+    /// [`ARRAY_WORD_KIND`] or [`ARRAY_INT_KIND`].
+    pub kind: u32,
+}
+
+/// The kind of an array of words: 8 bytes each, released and traced with the array.
+pub const ARRAY_WORD_KIND: u32 = 1;
+
+/// The kind of an array of 32-bit integers: 4 bytes each, nothing to release.
+pub const ARRAY_INT_KIND: u32 = 2;
+
+/// The offset of an array's first element from its reference.
+pub const ARRAY_ELEMENTS_OFFSET: usize = 8;
+
+/// The offset of an array's length from its reference.
+pub const ARRAY_LENGTH_OFFSET: usize = 0;
+
+/// The largest length of an array, the largest `Int` (D-017: sizes and indices are `Int`).
+pub const ARRAY_MAXIMUM_LENGTH: usize = 0x7FFF_FFFF;
+
+/// The size of one element of an array of `kind`: 8 for words, 4 for integers.
+#[inline(always)]
+pub const fn array_element_size(kind: u32) -> usize {
+    if kind == ARRAY_INT_KIND {
+        4
+    } else {
+        8
+    }
+}
+
+/// The size of the contents of an array of `kind` holding `length` elements: its two words and
+/// its elements, padded to a multiple of 8. One function, which allocation and free both call,
+/// so that an array is freed with the size it was allocated with. It cannot overflow: a length
+/// is at most [`ARRAY_MAXIMUM_LENGTH`], so the size is under 2^35. Its allocation is
+/// [`HEADER_SIZE`] more.
+#[inline(always)]
+pub const fn array_contents_size(kind: u32, length: u32) -> usize {
+    let elements = length as usize * array_element_size(kind);
+    ARRAY_ELEMENTS_OFFSET + elements.div_ceil(8) * 8
+}
+
+/// The fields of an `ArrayList` object that the toolkit's Rust side reads and writes (D14 of
+/// `kotlin-collections`), in the order the compiler lays the class out: its array of words and
+/// its length. A test of the library checks these offsets against the compiler's layout of the
+/// class (task 4.2), so that a change of the class's properties fails a test, not a run.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ArrayListContents {
+    /// A reference to the list's word array, never null: the runtime's static empty array
+    /// until the first element is added.
+    pub elements: *mut u8,
+    /// The number of elements in use, at most the array's length.
+    pub length: i32,
+    /// Kotlin's `modCount`: changed by every structural change.
+    pub modifications: i32,
+}
+
 /// The offset, from a class's descriptor, of its [`ClassTables`] (D8 of
 /// `interfaces-and-inheritance`): right after the descriptor.
 pub const TABLES_OFFSET: usize = 120;
@@ -977,5 +1048,42 @@ mod tests {
             8 + 0x8000_0000 + 4 * ((units as usize - 1) / 64)
         );
         assert_eq!(core::mem::size_of::<StringContents>(), STRING_TEXT_OFFSET);
+    }
+
+    /// `code-generation`, "The Runtime's Arrays": the size of an array of each kind from 0 to
+    /// 300 elements, its two words before its elements, and every size a multiple of 8.
+    #[test]
+    fn array_sizes() {
+        assert_eq!(size_of::<ArrayContents>(), ARRAY_ELEMENTS_OFFSET);
+        assert_eq!(offset_of!(ArrayContents, length), ARRAY_LENGTH_OFFSET);
+        for length in 0..=300u32 {
+            let words = array_contents_size(ARRAY_WORD_KIND, length);
+            assert_eq!(words, 8 + 8 * length as usize);
+            let integers = array_contents_size(ARRAY_INT_KIND, length);
+            assert_eq!(integers, 8 + (4 * length as usize).div_ceil(8) * 8);
+            assert!(integers >= 8 + 4 * length as usize && integers.is_multiple_of(8));
+        }
+        assert_eq!(array_contents_size(ARRAY_INT_KIND, 1), 16);
+        assert_eq!(array_contents_size(ARRAY_INT_KIND, 2), 16);
+        assert_eq!(array_contents_size(ARRAY_INT_KIND, 3), 24);
+        assert_eq!(array_element_size(ARRAY_WORD_KIND), 8);
+        assert_eq!(array_element_size(ARRAY_INT_KIND), 4);
+    }
+
+    /// The largest array, 2^31 - 1 elements of either kind, has a size computed without
+    /// overflow.
+    #[test]
+    fn the_largest_array() {
+        let length = ARRAY_MAXIMUM_LENGTH as u32;
+        assert_eq!(
+            array_contents_size(ARRAY_WORD_KIND, length),
+            8 + 8 * 0x7FFF_FFFF
+        );
+        assert_eq!(
+            array_contents_size(ARRAY_INT_KIND, length),
+            8 + 4 * 0x8000_0000
+        );
+        assert_eq!(align_of::<ArrayListContents>(), 8);
+        assert_eq!(size_of::<ArrayListContents>(), 16);
     }
 }
