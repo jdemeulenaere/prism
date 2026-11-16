@@ -1670,9 +1670,13 @@ impl Parser {
     /// Function parameters up to (not including) the closing `)`.
     fn parse_params(&mut self) -> Result<Vec<Param>, ParseError> {
         let mut params: Vec<Param> = Vec::new();
+        // Kept as the list grows: asking the list for each parameter made a declaration of
+        // `n` parameters cost `n^2` (`compile_timing`'s `arguments-*` shapes).
+        let mut has_vararg = false;
         while self.peek_kind() != &TokenKind::RParen && !self.is_eof() {
-            let has_vararg = params.iter().any(|param| param.is_vararg);
-            params.push(self.parse_param(has_vararg)?);
+            let param = self.parse_param(has_vararg)?;
+            has_vararg |= param.is_vararg;
+            params.push(param);
             if self.peek_kind() == &TokenKind::Comma {
                 self.bump();
             } else {
