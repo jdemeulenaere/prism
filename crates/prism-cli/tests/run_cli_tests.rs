@@ -4095,3 +4095,33 @@ fn equality_of_data_objects_in_the_ir_dump() {
     assert!(!dump.contains("P.copy"), "{}", dump);
     assert!(!dump.contains("P.component1"), "{}", dump);
 }
+
+/// classes: "Identity Is Not Tested on a Data Class of Values" (`data-enum-sealed` D5): the
+/// error's headline is Kotlin's, not a type mismatch between a type and itself.
+#[test]
+fn identity_of_a_value_has_kotlins_headline() {
+    let directory = single_file(
+        "identity_of_a_value",
+        "import /prism/core\ndata class Point(val x: Int)\nfun same(a: Point, b: Point): Boolean = a === b\nfun text(a: String, b: String): Boolean = a !== b\nfun main() {}\n",
+    );
+    let output = prism(&["check", "main.prism"], &directory);
+    let errors = stderr(&output);
+    assert!(
+        errors.contains("error[E4002]: identity equality '===' for arguments of types 'Point' and 'Point' is prohibited"),
+        "{}",
+        errors
+    );
+    assert!(
+        errors.contains(
+            "identity equality '!==' for arguments of types 'String' and 'String' is prohibited"
+        ),
+        "{}",
+        errors
+    );
+    assert!(
+        errors.contains("compare values with 'a == b'"),
+        "{}",
+        errors
+    );
+    assert!(!errors.contains("type mismatch"), "{}", errors);
+}

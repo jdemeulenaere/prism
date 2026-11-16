@@ -415,6 +415,7 @@ pub fn format_type_error(path: &Path, source: Option<&str>, err: &TypeError) -> 
         | TypeError::OperatorMismatch {
             help: Some(help), ..
         }
+        | TypeError::IdentityOfValue { help, .. }
         | TypeError::ArgumentTypeMismatch {
             help: Some(help), ..
         }

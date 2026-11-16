@@ -775,8 +775,26 @@ impl<'r, 'b, 'm, M: Module> Comparison<'r, 'b, 'm, M> {
             // Strings compare their units, in the runtime, which answers at once for one object
             // (D8 and D13 of `strings-as-objects`).
             Type::String => {
+                // One object is equal without the call (D20 of `data-enum-sealed`).
+                let (left, right) = (left.scalar()?, right.scalar()?);
+                self.flush();
+                let identical = self.builder.ins().icmp(IntCC::Equal, left, right);
+                let compare = self.builder.create_block();
+                let done = self.builder.create_block();
+                self.builder.append_block_param(done, types::I8);
+                let one = self.builder.ins().iconst(types::I8, 1);
+                self.builder
+                    .ins()
+                    .brif(identical, done, &[one.into()], compare, &[]);
+                self.builder.switch_to_block(compare);
                 let id = self.context.runtime_function("prism_rt_string_equals")?;
-                self.call(id, &[left.scalar()?, right.scalar()?])?;
+                let function = self.function(id);
+                let call = self.builder.ins().call(function, &[left, right]);
+                let equal = self.builder.inst_results(call)[0];
+                self.builder.ins().jump(done, &[equal.into()]);
+                self.builder.switch_to_block(done);
+                let equal = self.builder.block_params(done)[0];
+                self.join(equal);
             }
             // Lists compare their elements in their equality glue (D15 of `collections`).
             Type::List(_) => {

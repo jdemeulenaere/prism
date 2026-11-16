@@ -211,6 +211,17 @@ pub enum TypeError {
     /// E4002: A struct or enum name used where a value is expected (`val u = User`).
     TypeNameAsValue { name: String, span: Span },
 
+    /// E4002: `===` or `!==` with an operand typed as a value without identity: a `String` or
+    /// a data class whose properties are all `val`s (D5 of `data-enum-sealed`), Kotlin's
+    /// "identity equality ... is prohibited".
+    IdentityOfValue {
+        operator: String,
+        left: Type,
+        right: Type,
+        span: Span,
+        help: String,
+    },
+
     /// E4003: Reassigning to an immutable `val` binding or mutating a `val` struct instance/field.
     ImmutabilityViolation {
         message: String,
@@ -926,6 +937,7 @@ impl TypeError {
             TypeError::TypeMismatch { .. } => "E4002",
             TypeError::OperatorMismatch { .. } => "E4002",
             TypeError::TypeNameAsValue { .. } => "E4002",
+            TypeError::IdentityOfValue { .. } => "E4002",
             TypeError::ImmutabilityViolation { .. } => "E4003",
             TypeError::CallSignatureMismatch { .. } => "E4004",
             TypeError::MissingFunctionValueReceiver { .. } => "E4004",
@@ -1009,6 +1021,7 @@ impl TypeError {
             TypeError::TypeMismatch { span, .. } => *span,
             TypeError::OperatorMismatch { span, .. } => *span,
             TypeError::TypeNameAsValue { span, .. } => *span,
+            TypeError::IdentityOfValue { span, .. } => *span,
             TypeError::ImmutabilityViolation { span, .. } => *span,
             TypeError::CallSignatureMismatch { span, .. } => *span,
             TypeError::MissingFunctionValueReceiver { span, .. } => *span,
@@ -1234,6 +1247,18 @@ impl TypeError {
                 format!(
                     "argument type mismatch: expected '{}', found '{}'",
                     expected, found
+                )
+            }
+            TypeError::IdentityOfValue {
+                operator,
+                left,
+                right,
+                ..
+            } => {
+                let (left, right) = Type::render_pair(left, right);
+                format!(
+                    "identity equality '{}' for arguments of types '{}' and '{}' is prohibited",
+                    operator, left, right
                 )
             }
             TypeError::TypeNameAsValue { name, .. } => {

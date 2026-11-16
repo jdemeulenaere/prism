@@ -1002,18 +1002,18 @@ impl TypeChecker {
                         .filter(|_| !against_null)
                         .cloned();
                     if let Some(hidden) = hidden {
-                        self.errors.push(TypeError::TypeMismatch {
-                            expected: left_ty,
-                            found: right_ty,
+                        self.errors.push(TypeError::IdentityOfValue {
+                            operator: op.as_str().to_string(),
+                            left: left_ty,
+                            right: right_ty,
                             span,
-                            help: Some(format!(
-                                "'{}' is not allowed on a '{}': it is a value, whose identity no code can test; compare values with '{} {} {}'",
-                                op.as_str(),
+                            help: format!(
+                                "a '{}' is a value, whose identity no code can test; compare values with '{} {} {}'",
                                 hidden,
                                 left,
                                 if positive { "==" } else { "!=" },
                                 right
-                            )),
+                            ),
                         });
                         return self.error_node(vec![left_id, right_id], span);
                     }
