@@ -18,13 +18,21 @@
 //! over lists of a common supertype; it prints the objects whose text is overridden and
 //! compares objects with `==` through `Any` and through a common superclass.
 //!
+//! `main` also makes object expressions (D18): in `main`, returned by a function, in a member of
+//! a class whose receiver they capture, and in a loop, implementing a program interface,
+//! capturing a number, an object of a program class and an earlier object expression's object,
+//! and calling their own members; and lambdas converted to a `fun interface` `F`, written
+//! `F { ... }`, where an `F` is expected and as `F(f)`.
+//!
 //! **The translation.** One final class `Obj` holds a tag (the concrete class) and every
 //! property of every class as a `var`, zero until written. Each body that a declaration
 //! gives is a function `b_<T>_m<k>(o, x)`, each member a dispatcher `d_m<k>(o, x)` that tests
 //! the tag and calls the body the generator resolved for that class, a `super` call the body
 //! the generator resolved for the supertype, and each constructor a function that writes the
 //! properties and runs the `init` blocks level by level from the root, as Kotlin's order
-//! says. Tests and casts are the constants the generator computes.
+//! says. Tests and casts are the constants the generator computes. An object expression is a
+//! named final class `T<j>` whose constructor is given what the expression captures, and a
+//! lambda converted to `F` is a function value.
 //!
 //! Both forms must be accepted, and `prism run --check-allocations` must give them the same
 //! exit status and output: no use after a release, no leak, and the same function reached by

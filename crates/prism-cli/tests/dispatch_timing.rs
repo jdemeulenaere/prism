@@ -11,9 +11,9 @@
 //!   class (D15);
 //! - an own property of a subclass of another file's class, reached from its base cell,
 //!   against a final class's property (D13);
-//! - a subclass of depth 2 constructed and dropped, against a final class (D13, D14).
-//!
-//! The object expression of D24's table waits for object expressions (group 8).
+//! - a subclass of depth 2 constructed and dropped, against a final class (D13, D14);
+//! - an object expression that captures one object, evaluated and called once, against a
+//!   lambda that owns the same capture (D18).
 //!
 //! It is ignored by default, since a debug build or a busy machine says nothing about the cost.
 //! Run it on a release build with
@@ -150,6 +150,13 @@ const FIGURES: &[Figure] = &[
         baseline: "tests/benchmarks/class_objects.prism",
         iterations: 10_000_000,
         target: Some(2.5),
+    },
+    Figure {
+        name: "an object expression evaluated and called, over a lambda that owns its capture",
+        program: "tests/benchmarks/dispatch_objects.prism",
+        baseline: "tests/benchmarks/dispatch_objects_baseline.prism",
+        iterations: 10_000_000,
+        target: Some(1.0),
     },
 ];
 

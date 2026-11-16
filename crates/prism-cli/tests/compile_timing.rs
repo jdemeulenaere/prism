@@ -173,7 +173,7 @@ const BACKEND_GROWTH: f64 = 4.6;
 /// conversions to `Any`, type tests, casts and comparisons of words cost a constant in every
 /// stage. Their `type`, `mir`, `borrow`, `lower` and `clif` times may each grow at most
 /// `BACKEND_GROWTH` per x4 on average from the smallest size to the largest.
-const LINEAR_STAGES: [&str; 7] = [
+const LINEAR_STAGES: [&str; 8] = [
     "word-coercions",
     "class-objects",
     "class-members",
@@ -181,6 +181,7 @@ const LINEAR_STAGES: [&str; 7] = [
     "wide-interfaces",
     "many-overrides",
     "interface-calls",
+    "object-expressions",
 ];
 /// The shapes whose type check is held to near-linear growth (`overloads`): a call of an
 /// overloaded name checks each of its arguments once, whatever the number of candidates, and
@@ -577,6 +578,34 @@ fn interface_calls(n: usize) -> String {
         writeln!(source, "}}\nfun c{i}(x: I{i}): Int = x.g{i}()").unwrap();
     }
     source.push_str("fun main() {\n    println(c0(K0()))\n}\n");
+    source
+}
+
+/// `n` object expressions and `n` lambdas converted to a `fun interface`, each in a function of
+/// its own and capturing what the function is given (D18 of `interfaces-and-inheritance`): a
+/// class per expression, registered where the expression is checked, its captures found by one
+/// walk of its members.
+fn object_expressions(n: usize) -> String {
+    let mut source = String::from(
+        "import /prism/core\n\
+         public class Model(public var count: Int)\n\
+         public interface Listener {\n    public fun fire(x: Int): Int\n\n    \
+         public fun twice(x: Int): Int = fire(fire(x))\n}\n\
+         public fun interface Transform {\n    public fun apply(x: Int): Int\n}\n",
+    );
+    for i in 0..n {
+        writeln!(
+            source,
+            "fun make{i}(m: Model, step: Int): Listener = object : Listener {{\n    \
+             override fun fire(x: Int): Int {{\n        m.count += step\n        \
+             return x + m.count + {i}\n    }}\n}}\n\
+             fun sam{i}(k: Int): Transform = Transform {{ it * k + {i} }}"
+        )
+        .unwrap();
+    }
+    source.push_str(
+        "fun main() {\n    val m = Model(0)\n    println(make0(m, 1).twice(2) + sam0(3).apply(1))\n}\n",
+    );
     source
 }
 
@@ -2262,6 +2291,7 @@ fn shapes() -> Vec<Shape> {
         shape("wide-interfaces", true, SIZES, wide_interfaces),
         shape("many-overrides", true, SIZES, many_overrides),
         shape("interface-calls", true, SIZES, interface_calls),
+        shape("object-expressions", true, SIZES, object_expressions),
         shape("hierarchy-depth", true, HIERARCHY_DEPTHS, hierarchy_depth),
         shape("nested-receivers", true, CALL_DEPTHS, nested_receivers),
         shape("object-descriptors", true, SIZES, object_descriptors),

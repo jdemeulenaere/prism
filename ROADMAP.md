@@ -631,6 +631,7 @@ Follow-ups of `interfaces-and-inheritance` (packet 9 of [`docs/design/surface.md
 - [ ] An inline cache in front of the interface call's probe (D8): best for unpredicted calls, invisible to the tables.
 - [ ] Raising descriptor entries (with `exceptions-surface`): an error escaping an override of `equals`, `hashCode` or `toString` reached through the runtime's word operations is fatal today (D15).
 - [ ] SAM lambdas without captures allocated once (D18), with object expressions.
+- [ ] An object expression's captures stored unchecked (D18): they are written before anything can read them, so its members' reads of a captured object need no null test; with the count work of stage 5, what `dispatch_objects`' missed target (+6.52 ns against 1.0, 2026-11-16) asks.
 - [ ] Proving that a same-file superclass's constructor keeps `this`, so that a subclass's object need not be zeroed (D13).
 - [ ] `protected` checked on the receiver's type too (D5): a member is visible in the bodies of its class and subclasses, whatever the receiver.
 - [ ] The help texts of D17 that are not written: two unrelated facts (`(x as Shape).area()`) and an open property that is not narrowed.

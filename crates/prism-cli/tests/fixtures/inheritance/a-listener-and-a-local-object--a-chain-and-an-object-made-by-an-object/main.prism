@@ -1,0 +1,43 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+interface Listener {
+    fun fire(): Int
+}
+
+class Button(val id: Int) {
+    var listener: Listener? = null
+
+    fun click(): Int = listener?.fire() ?: -1
+}
+
+// A composite of listeners each holding the next: a chain that is freed from its head, and
+// an object whose member makes and returns another object.
+fun chain(n: Int): Listener {
+    var last: Listener = object : Listener {
+        override fun fire(): Int = 0
+    }
+    for (i in 1..n) {
+        val next = last
+        last = object : Listener {
+            override fun fire(): Int = next.fire() + i
+        }
+    }
+    return last
+}
+
+fun main() {
+    println(chain(4).fire())
+    val b = Button(3)
+    b.listener = object : Listener {
+        override fun fire(): Int = 42
+    }
+    println(b.click())
+    val factory = object {
+        fun make(k: Int): Listener = object : Listener {
+            override fun fire(): Int = k * 2
+        }
+    }
+    println(factory.make(5).fire())
+}

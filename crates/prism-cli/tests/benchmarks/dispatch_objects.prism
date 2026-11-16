@@ -1,0 +1,25 @@
+import /prism/core
+
+// An object expression that captures one object, evaluated and called once per iteration, 10
+// million times: the construction of its class with the capture shared, an interface call,
+// and the drop (D18 of `interfaces-and-inheritance`). Its baseline is
+// dispatch_objects_baseline.prism, a lambda that owns the same capture, called once.
+class Model(var count: Int)
+
+interface Action {
+    fun run(): Int
+}
+
+fun make(m: Model): Action = object : Action {
+    override fun run(): Int = m.count + 1
+}
+
+fun main() {
+    val m = Model(0)
+    var total = 0
+    for (i in 0..<10000000) {
+        val a = make(m)
+        total += a.run() - m.count
+    }
+    println(total)
+}

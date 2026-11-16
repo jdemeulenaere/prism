@@ -1,0 +1,30 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+interface Named {
+    val name: Int
+    val twice: Int get() = name * 2
+}
+
+abstract class Base {
+    abstract val size: Int
+
+    fun report(): Int = size + 100
+}
+
+fun main() {
+    val k = 4
+    val n = object : Named {
+        override val name: Int = k
+    }
+    println(n.twice)
+    var count = 0
+    val b = object : Base() {
+        override val size: Int
+            get() = k * 3
+    }
+    println(b.report())
+    println(n.name + b.size)
+    println(count)
+}

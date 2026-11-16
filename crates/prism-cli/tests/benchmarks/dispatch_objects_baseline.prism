@@ -1,0 +1,17 @@
+import /prism/core
+
+// A lambda that owns one captured object, made and called once per iteration, 10 million
+// times: the baseline of dispatch_objects.prism (D18 of `interfaces-and-inheritance`).
+class Model(var count: Int)
+
+fun make(m: Model): () -> Int = { m.count + 1 }
+
+fun main() {
+    val m = Model(0)
+    var total = 0
+    for (i in 0..<10000000) {
+        val a = make(m)
+        total += a() - m.count
+    }
+    println(total)
+}
