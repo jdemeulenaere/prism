@@ -2,15 +2,8 @@
 package prism.compose.layout
 
 import /prism/collections/list
-import /prism/compose/ui/{
-    alignment,
-    constraints,
-    measurable,
-    measure_scope,
-    modifier,
-    node,
-    placeable,
-}
+import /prism/compose/ui/{alignment, constraints, measurable, measure_scope, modifier, node,
+    placeable}
 
 // The receiver of a box's content, which gives it `Modifier.align`.
 public struct BoxScope : Copy {}

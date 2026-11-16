@@ -8,43 +8,15 @@
 package demo.ui
 
 import /prism/collections/map
-import /prism/compose/foundation/{
-    background,
-    basic_text,
-    basic_text_field,
-    border,
-    clickable,
-    shapes,
-    toggleable,
-}
+import /prism/compose/foundation/{background, basic_text, basic_text_field, border, clickable,
+    shapes, toggleable}
 import /prism/compose/layout/{arrangement, box, column, offset, padding, row, size, spacer}
-import /prism/compose/material3/{
-    button,
-    checkbox,
-    color_scheme,
-    material_theme,
-    surface,
-    text,
-    text_field,
-}
+import /prism/compose/material3/{button, checkbox, color_scheme, material_theme, surface, text,
+    text_field}
 import /prism/compose/runtime/remember
 import /prism/compose/runtime/state
-import /prism/compose/ui/{
-    alignment,
-    color,
-    constraints,
-    dp,
-    layout,
-    layout_modifier,
-    measurable,
-    measure_scope,
-    modifier,
-    placeable,
-    run_app,
-    shape,
-    text_style,
-    text_unit,
-}
+import /prism/compose/ui/{alignment, color, constraints, dp, layout, layout_modifier, measurable,
+    measure_scope, modifier, placeable, run_app, shape, text_style, text_unit}
 
 // A counter: a button counting its clicks and a reset button disabled at zero.
 public compose fun CounterView(initialCount: Int = 0) {
