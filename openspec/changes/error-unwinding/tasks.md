@@ -51,9 +51,9 @@ Two implementers are expected: the first takes groups 1 to 4 and stops there (`d
 
 ## 7. Measurements and the two costs (D17, D18, D19)
 
-- [ ] 7.1 `crates/prism-cli/tests/error_timing.rs`: the rows of "Errors Are Measured Against Targets", the raise rows through the protected call, and an instruction count for the protected call against a direct call (`/usr/bin/time -l` of two programs that differ only by it, or the per-thread counters).
-- [ ] 7.2 D18's three reductions (the register forms if group 3 left any array call in glue or accessors, the unlinking epilogue if group 2 did not build it, no zeroing of records set in the entry run before its first raise site), each kept only if it shrinks the todo app's code (`PRISM_CODE_STATS`), with the before and after in `design.md`.
-- [ ] 7.3 Measure every row of D17 with the switch off and on in one release binary, interleaved, on an idle machine for the times; write both columns in `design.md` under "Measurements", with the frame split (protected calls, field-guard access records, value records, the boundaries' compose state). A missed bound stops the work here: report it with the figures instead of starting group 8.
+- [x] 7.1 `crates/prism-cli/tests/error_timing.rs`: the rows of "Errors Are Measured Against Targets", the raise rows through the protected call, and an instruction count for the protected call against a direct call (`/usr/bin/time -l` of two programs that differ only by it, or the per-thread counters).
+- [x] 7.2 D18's three reductions (the register forms if group 3 left any array call in glue or accessors, the unlinking epilogue if group 2 did not build it, no zeroing of records set in the entry run before its first raise site), each kept only if it shrinks the todo app's code (`PRISM_CODE_STATS`), with the before and after in `design.md`.
+- [x] 7.3 Measure every row of D17 with the switch off and on in one release binary, interleaved, on an idle machine for the times; write both columns in `design.md` under "Measurements", with the frame split (protected calls, field-guard access records, value records, the boundaries' compose state). A missed bound stops the work here: report it with the figures instead of starting group 8.
 
 ## 8. The flip (D16)
 

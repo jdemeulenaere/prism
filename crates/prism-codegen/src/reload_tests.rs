@@ -33,7 +33,13 @@ fn the_cold_path_of_a_stack_check() {
             .unwrap_or_else(|| panic!("{} is not imported:\n{}", symbol, main))
     };
     let limit = named("prism_rt_stack_limit");
-    let failed = named("prism_rt_stack_check_failed");
+    // With errors raised, one entry answers and raises (D24 of `error-unwinding`).
+    let raised = crate::errors::enabled();
+    let failed = named(if raised {
+        "prism_rt_stack_check_raise"
+    } else {
+        "prism_rt_stack_check_failed"
+    });
     let blocks: Vec<&str> = main.split("\n\n").collect();
     let entry = blocks
         .iter()
@@ -54,13 +60,13 @@ fn the_cold_path_of_a_stack_check() {
         .find(|block| block.contains(&format!("call {}(", failed)))
         .unwrap_or_else(|| panic!("no block calls the runtime:\n{}", main));
     assert!(cold.lines().next().unwrap().ends_with("cold:"), "{}", cold);
+    if raised {
+        // The entry raises the overflow itself; the cold block goes back to the body.
+        assert!(cold.contains("jump"), "{}", cold);
+        return;
+    }
     assert!(cold.contains("brif"), "{}", cold);
-    // With the error word on, the overflow is raised (D17 of `error-returns`).
-    let panic = named(if crate::errors::enabled() {
-        "prism_rt_raise"
-    } else {
-        "prism_rt_panic"
-    });
+    let panic = named("prism_rt_panic");
     assert!(
         blocks
             .iter()

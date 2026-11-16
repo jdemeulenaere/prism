@@ -1351,6 +1351,7 @@ fn a_template_calls_the_runtime_once() {
         "prism_rt_panic",
         "prism_rt_raise",
         "prism_rt_stack_check_failed",
+        "prism_rt_stack_check_raise",
     ]
     .into_iter()
     .filter_map(callee)
@@ -3587,13 +3588,13 @@ fn counting_a_word_in_the_ir_dump() {
     assert!(test.contains("brif"), "{}", test);
     // The count word, 16 bytes before the address, plus one reference, in the block the
     // branch leads to.
-    let retain = block_holding(f, "0x0001_0000");
+    let retain = block_holding(f, "0x0001_0000\n");
     assert!(retain.contains("load.i64 notrap aligned"), "{}", retain);
     assert!(retain.contains("-16"), "{}", retain);
     assert!(retain.contains("iadd"), "{}", retain);
     assert!(retain.contains("store notrap aligned"), "{}", retain);
     assert!(!retain.contains("rotr"), "{}", retain);
-    assert!(f.find("rotr").unwrap() < f.find("0x0001_0000").unwrap());
+    assert!(f.find("rotr").unwrap() < f.find("0x0001_0000\n").unwrap());
     assert!(!function_ir(&dump, "main::f").contains("prism_rt_word_clone_at"));
     // `g`: the same test, then one call of the object release entry with the parameter, in
     // the block the branch leads to. `null` and an immediate take the other branch.
@@ -3608,9 +3609,15 @@ fn counting_a_word_in_the_ir_dump() {
         test
     );
     assert!(!test.contains("call"), "{}", test);
-    let release = block_holding(g_blocks, "call fn2(v");
+    let import = " = %\"prism_rt_object_release\" ";
+    let release_entry = g
+        .lines()
+        .find_map(|line| Some(line.trim().split_once(import)?.0.to_string()))
+        .expect("the release entry is imported");
+    let release_call = format!("call {}(v", release_entry);
+    let release = block_holding(g_blocks, &release_call);
     assert!(!release.contains("rotr"), "{}", release);
-    assert_eq!(g_blocks.matches("call fn2(v").count(), 1, "{}", g);
+    assert_eq!(g_blocks.matches(&release_call).count(), 1, "{}", g);
     let headers = function_headers(&dump);
     assert!(
         !headers

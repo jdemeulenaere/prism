@@ -1,14 +1,17 @@
-//! The error benchmark (D20 of `error-returns`): what the error word costs a program that never
+//! The error benchmark (D17 of `error-unwinding`): what raised errors cost a program that never
 //! raises, and what a raised error costs.
 //!
-//! - **The test after each call**: the wall time of `prism run` on naive `fib(40)`, a loop of
+//! - **Programs that never raise**: the wall time of `prism run` on naive `fib(40)`, a loop of
 //!   500 million small calls, a loop of 20 million iterations that allocate and call, and a loop
-//!   of 300 million calls of a function value, each the fastest of 16 runs interleaved with the
-//!   switch off and on (`PRISM_ERROR_RETURNS`), against targets of 2%, 2%, 6% and 12%.
-//! - **A raised error**: a Rust function calling generated code, the boundary, a million times,
-//!   with an index out of range 2 and 22 frames below it, each frame holding a string, and
-//!   releasing the error it gets; against the same calls returning normally. Targets: 60 ns to
-//!   raise and release, 5 ns per frame left.
+//!   of 300 million calls of a function value, each the fastest of 16 runs interleaved with
+//!   errors fatal and raised (`PRISM_ERROR_RETURNS`), against targets of 2%, 2%, 6% and 2%.
+//! - **The protected call**: the instructions of a call of a compiled function of one word
+//!   through the protected call's register form, over a direct call of it, from the thread's
+//!   counters over ten million calls. Target: 50.
+//! - **A raised error**: a Rust function calling generated code through the protected call, a
+//!   million times, with an index out of range 2 and 22 frames below it, each frame holding a
+//!   string, and releasing the error it gets; against the same calls returning normally.
+//!   Targets: 20 ns to raise and release, 2.5 ns per frame left.
 //!
 //! Ignored by default; run it on a release build of an idle machine with
 //!
@@ -51,7 +54,7 @@ const PROGRAMS: [(&str, &str, &str, f64); 4] = [
         "function-values",
         "import /prism/core\nfun apply(f: &(Int) -> Int, n: Int): Int {\n    var x = 0\n    for (i in 0..<n) x = f(x)\n    return x\n}\nfun main() {\n    val base = 3\n    println(apply({ x -> if (x > 1000000) x - 999983 else x + base }, 300000000))\n}\n",
         "",
-        0.12,
+        0.02,
     ),
 ];
 
@@ -90,7 +93,7 @@ const CHILD: &str = "PRISM_ERROR_TIMING_CHILD";
 
 /// The program whose `once` the boundary calls: `down` recurses `depth` frames, each holding a
 /// string, to an element read of index `i % 3 + fail`.
-const RAISING: &str = "import /prism/collections/list_of\nimport /prism/core\nfun pick(xs: &List<Int>, i: Int): Int = xs[i]\nfun down(xs: &List<Int>, i: Int, depth: Int): Int {\n    val label = \"frame\".clone()\n    val below = if (depth == 0) pick(xs, i) else down(xs, i, depth - 1)\n    return below + label.length\n}\nfun once(xs: &List<Int>, i: Int, depth: Int, fail: Int): Int = down(xs, i % 3 + fail, depth)\nfun main() {\n    val xs = listOf(1, 2, 3)\n    println(once(xs, 1, 0, 0))\n}\n";
+const RAISING: &str = "import /prism/collections/list_of\nimport /prism/core\nfun pick(xs: &List<Int>, i: Int): Int = xs[i]\nfun down(xs: &List<Int>, i: Int, depth: Int): Int {\n    val label = \"frame\".clone()\n    val below = if (depth == 0) pick(xs, i) else down(xs, i, depth - 1)\n    return below + label.length\n}\nfun once(xs: &List<Int>, i: Int, depth: Int, fail: Int): Int = down(xs, i % 3 + fail, depth)\nfun ident(x: Int): Int = x\nfun main() {\n    val xs = listOf(1, 2, 3)\n    println(once(xs, 1, 0, 0) + ident(0))\n}\n";
 
 /// In the child: the nanoseconds per call of `once` through `depth` frames, raising when
 /// `fail`, the fastest of `RUNS` rounds of a million calls.
@@ -111,6 +114,42 @@ fn raise_rounds(root: &Path) {
     // A list of three elements, laid out as generated code lays it out.
     let elements: Box<[i64; 3]> = Box::new([1, 2, 3]);
     let list: [usize; 3] = [Box::into_raw(elements) as usize, 3, 3];
+    // The protected call against a direct call of `ident`, in the instructions this thread
+    // ran: the fewest of `RUNS` rounds of ten million calls each.
+    let ident = compiled
+        .program
+        .function_address("raising::ident")
+        .expect("ident is linked") as usize;
+    // SAFETY: `ident` takes an `Int` and returns it.
+    let direct: extern "C" fn(i32) -> i32 = unsafe { std::mem::transmute(ident) };
+    let clock = prism_ui::thread_clock::ThreadClock::new();
+    if clock.capabilities().instructions {
+        const CALLS: u64 = 10_000_000;
+        let counted = |protected: bool| -> u64 {
+            let mut fewest = u64::MAX;
+            for _ in 0..RUNS {
+                let before = clock.now().expect("the thread's counters").instructions;
+                for i in 0..CALLS {
+                    if protected {
+                        // SAFETY: `ident` takes one word.
+                        let (error, result) =
+                            unsafe { prism_runtime::unwind::protected_call1(ident, i) };
+                        std::hint::black_box((error.is_error(), result));
+                    } else {
+                        std::hint::black_box(direct(std::hint::black_box(i as i32)));
+                    }
+                }
+                let after = clock.now().expect("the thread's counters").instructions;
+                fewest = fewest.min(after - before);
+            }
+            fewest
+        };
+        let (direct, protected) = (counted(false), counted(true));
+        println!(
+            "PROTECTED {:.1}",
+            (protected as f64 - direct as f64) / CALLS as f64
+        );
+    }
     for (depth, label) in [(0, "2 frames"), (20, "22 frames")] {
         for fail in [0, 3] {
             let mut best = f64::MAX;
@@ -195,14 +234,28 @@ fn error_timing() {
     let far = figure("22 frames", 3) - figure("22 frames", 0);
     let per_frame = (far - near) / 20.0;
     println!(
-        "raise and release   {:>6.1} ns through 2 frames (target 60), {:>5.2} ns per frame left (target 5)",
+        "raise and release   {:>6.1} ns through 2 frames (target 20), {:>5.2} ns per frame left (target 2.5)",
         near, per_frame
     );
-    if near > 60.0 {
+    if near > 20.0 {
         failures.push(format!("raise and release: {:.1} ns", near));
     }
-    if per_frame > 5.0 {
+    if per_frame > 2.5 {
         failures.push(format!("per frame: {:.2} ns", per_frame));
+    }
+    // The protected call over a direct call, in instructions (none where the platform does not
+    // count them).
+    if let Some(protected) = text.lines().find_map(|line| {
+        line.strip_prefix("PROTECTED ")
+            .and_then(|value| value.parse::<f64>().ok())
+    }) {
+        println!(
+            "protected call      {:>6.1} instructions over a direct call (target 50)",
+            protected
+        );
+        if protected > 50.0 {
+            failures.push(format!("protected call: {:.1} instructions", protected));
+        }
     }
     let _ = std::fs::remove_dir_all(&root);
     if assert {

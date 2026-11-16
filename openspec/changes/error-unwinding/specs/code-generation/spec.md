@@ -123,6 +123,17 @@ Keeping records MUST add at most one pass over each body's statements and work p
 
 ## MODIFIED Requirements
 
+### Requirement: Stack Checks Are Reload Points
+The stack check on entry to every compiled body and to glue MUST, on its cold path, call the runtime with the stack pointer it compared: a body calls `prism_rt_stack_check_raise` with its unit's location record of its file and its declaration's line and column, glue calls `prism_rt_stack_check_failed`. When the limit held the reload interrupt, that call MUST restore the limit, apply the pending reload and return, and the function MUST continue; otherwise a body's call raises "stack overflow" (or the injected error) at the declaration and never returns, and glue's returns 1 and the program ends. The fast path MUST stay one load, one comparison and one branch.
+
+#### Scenario: The cold path of a stack check
+- **WHEN** `prism dump-clif main.prism` runs on `fun helper(): Int = 1` and `fun main() { println(helper()) }`
+- **THEN** the entry block of `main::main` loads `prism_rt_stack_limit`, compares the stack pointer with it, and branches to a cold block that calls `prism_rt_stack_check_raise` and jumps back to the body
+
+#### Scenario: An interrupt does not end the program
+- **WHEN** a Rust test runs `fun value(): Int = 1` and `fun main() { var n = 0; while (value() == 1) { n += 1 } }`, and stores the reload interrupt into the stack limit with a pending reload that makes `value` return `2`
+- **THEN** `main` returns, and the program exits with status 0 and no runtime error
+
 ### Requirement: Failed Casts Are Raised From Cold Blocks
 A cast whose check fails MUST call `prism_rt_raise_class_cast`, which never returns, from a cold block of its own, with the word, the descriptor tested for or null, the name of the cast's type and the cast's location. A failed safe cast MUST NOT call it: it gives `null`, after releasing its operand, as a dropped word is released, when the cast consumed it.
 

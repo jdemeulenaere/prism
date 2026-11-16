@@ -31,7 +31,7 @@ use crate::panic::{
     prism_rt_panic_without_location, prism_rt_unlinked_function,
 };
 use crate::process::prism_rt_exit;
-use crate::stack::prism_rt_stack_check_failed;
+use crate::stack::{prism_rt_stack_check_failed, prism_rt_stack_check_raise};
 use crate::string::{
     prism_rt_bool_to_string, prism_rt_char_to_string, prism_rt_double_to_string,
     prism_rt_float_to_string, prism_rt_int_to_string, prism_rt_long_to_string,
@@ -656,6 +656,14 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(I8),
         never_returns: false,
         raises: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_stack_check_raise",
+        address: RuntimeAddress(prism_rt_stack_check_raise as *const u8),
+        parameters: &[Pointer, Pointer, I64],
+        result: None,
+        never_returns: false,
+        raises: true,
     },
     RuntimeFunction {
         name: "prism_rt_unlinked_function",

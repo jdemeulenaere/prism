@@ -2683,6 +2683,7 @@ fn compile(program: &Generated, compiled: bool) -> [Option<Cost>; 10] {
         units
     });
     costs[8] = Some(cost);
+    let code_before = prism_codegen::compiled_code_bytes();
     let ((), cost) = timed(|| {
         let mut context = module.make_context();
         for unit in units {
@@ -2700,6 +2701,17 @@ fn compile(program: &Generated, compiled: bool) -> [Option<Cost>; 10] {
         }
     });
     costs[9] = Some(cost);
+    // `PRISM_TIMING_CODE=1` prints the bytes of machine code each program compiled to, for
+    // the code-size bounds of a change (D17 of `error-unwinding`).
+    if std::env::var_os("PRISM_TIMING_CODE").is_some() {
+        // Two spaces first: the parent relays the line (`measure_in_child`).
+        println!(
+            "  code of {}-{}: {} bytes",
+            std::env::var(CHILD_SHAPE).unwrap_or_default(),
+            program.size,
+            prism_codegen::compiled_code_bytes() - code_before
+        );
+    }
     costs
 }
 

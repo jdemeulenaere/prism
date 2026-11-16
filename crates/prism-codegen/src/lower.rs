@@ -223,6 +223,10 @@ pub(crate) struct BodyLowering<'a, 'm, M: Module> {
     linking: bool,
 }
 
+/// The most records a frame clears with a store each when it links; more are cleared by a loop
+/// (D18 of `error-unwinding`).
+const ZEROED_BY_STORES: usize = 16;
+
 /// A body's shadow frame (D2 and D6 of `error-unwinding`): its stack slot, holding the previous
 /// frame, the table's address and the records, its static table, its number of records, and
 /// whether it is linked only on the failing path of the entry check, for a body whose records
@@ -708,7 +712,8 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             .icmp_imm_s(IntCC::SignedLessThan, position, 0);
         self.check(failed, PanicKind::FieldAccessedWhileBorrowed, "", span)?;
         self.write_place(&Place::local(record), Lowered::Scalar(position), false)?;
-        self.set_record(&Place::local(record))
+        self.set_record(&Place::local(record))?;
+        Ok(())
     }
 
     /// Lowers the drop of `place`, of type `ty`, that the write of a new value at the start of
@@ -881,20 +886,70 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         self.builder
             .ins()
             .stack_store(pointer, table, shadow.slot, word);
-        let zero = self.builder.ins().iconst(pointer, 0);
-        for index in 0..shadow.count {
-            self.builder
-                .ins()
-                .stack_store(pointer, zero, shadow.slot, word * (2 + index as i32));
-        }
         let arguments: Vec<LocalId> = self.body.arguments().collect();
-        self.linking = true;
-        for local in arguments {
-            self.set_record(&Place::local(local))?;
+        if shadow.count > ZEROED_BY_STORES && !shadow.cold_only {
+            // Many records are cleared by a loop, of a few instructions whatever their
+            // number, then the owned arguments' set (D18).
+            self.zero_records(shadow)?;
+            self.linking = true;
+            for local in arguments {
+                self.set_record(&Place::local(local))?;
+            }
+            self.linking = false;
+        } else {
+            // The owned arguments' records are set, and only the others cleared (D18).
+            self.linking = true;
+            let mut set = Vec::new();
+            for local in arguments {
+                if let Some(offset) = self.set_record(&Place::local(local))? {
+                    set.push(offset);
+                }
+            }
+            self.linking = false;
+            let zero = self.builder.ins().iconst(pointer, 0);
+            for index in 0..shadow.count {
+                let offset = word * (2 + index as i32);
+                if !set.contains(&offset) {
+                    self.builder
+                        .ins()
+                        .stack_store(pointer, zero, shadow.slot, offset);
+                }
+            }
         }
-        self.linking = false;
         let frame = self.builder.ins().stack_addr(pointer, shadow.slot, 0);
         self.builder.ins().store(aligned(), frame, head, 0);
+        Ok(())
+    }
+
+    /// Clears every record of the frame `shadow` with a loop of word stores, which goes on in
+    /// a block of its own.
+    fn zero_records(&mut self, shadow: ShadowSlot) -> Result<(), BackendError> {
+        let pointer = self.pointer();
+        let word = i64::from(pointer.bytes());
+        let first = self
+            .builder
+            .ins()
+            .stack_addr(pointer, shadow.slot, (2 * word) as i32);
+        let end = self
+            .builder
+            .ins()
+            .iadd_imm_s(first, word * shadow.count as i64);
+        let clearing = self.builder.create_block();
+        let cleared = self.builder.create_block();
+        self.builder.append_block_param(clearing, pointer);
+        self.builder
+            .ins()
+            .jump(clearing, &[ir::BlockArg::Value(first)]);
+        self.builder.switch_to_block(clearing);
+        let at = self.builder.block_params(clearing)[0];
+        let zero = self.builder.ins().iconst(pointer, 0);
+        self.builder.ins().store(aligned(), zero, at, 0);
+        let next = self.builder.ins().iadd_imm_s(at, word);
+        let more = self.builder.ins().icmp(IntCC::UnsignedLessThan, next, end);
+        self.builder
+            .ins()
+            .brif(more, clearing, &[ir::BlockArg::Value(next)], cleared, &[]);
+        self.builder.switch_to_block(cleared);
         Ok(())
     }
 
@@ -944,23 +999,23 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
 
     /// Sets the record of the local `place` wrote whole: its address, or its value for a
     /// scalar. A write of a part, or through a reference, sets nothing (D4).
-    fn set_record(&mut self, place: &Place) -> Result<(), BackendError> {
+    fn set_record(&mut self, place: &Place) -> Result<Option<i32>, BackendError> {
         if !place.projections.is_empty() {
-            return Ok(());
+            return Ok(None);
         }
         let Some((slot, offset)) = self.record_offset(place.local) else {
-            return Ok(());
+            return Ok(None);
         };
         let pointer = self.pointer();
         let value = match self.locals[place.local.0 as usize] {
             Storage::Variable(variable) => self.builder.use_var(variable),
             Storage::Value(local) => match self.values[local.0 as usize] {
                 Some(value) => value,
-                None => return Ok(()),
+                None => return Ok(None),
             },
             Storage::Slot(local_slot) => self.builder.ins().stack_addr(pointer, local_slot, 0),
             Storage::Address(address) => address,
-            Storage::Empty | Storage::Capture(_) => return Ok(()),
+            Storage::Empty | Storage::Capture(_) => return Ok(None),
         };
         let value = match self.builder.func.dfg.value_type(value) {
             ty if ty.is_int() && ty.bits() < pointer.bits() => {
@@ -969,7 +1024,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             _ => value,
         };
         self.builder.ins().stack_store(pointer, value, slot, offset);
-        Ok(())
+        Ok(Some(offset))
     }
 
     /// Clears the record of `local`, moved out of, taken apart or dropped.
@@ -2442,55 +2497,47 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         self.builder.set_cold_block(cold);
         self.builder.ins().brif(below, cold, &[], resume, &[]);
         self.builder.switch_to_block(cold);
+        if self.error_returns {
+            // One cold block and one call: the runtime answers and, on a stack overflow or
+            // the injected error, raises it at the declaration from the unit's one record of
+            // its file and the declaration's position (D17 and D19 of `error-returns`, D24 of
+            // `error-unwinding`), with the owned arguments recorded. A frame of argument
+            // records only is linked on this path alone, and unlinked when the body goes on
+            // (D6).
+            let cold_only = matches!(
+                self.shadow,
+                Some(ShadowSlot {
+                    cold_only: true,
+                    ..
+                })
+            );
+            if cold_only {
+                self.link_shadow()?;
+            }
+            let file = self.context.error_location(0, 0)?;
+            let file = self.data(file);
+            let span = self.body.span;
+            let position = self.builder.ins().iconst(
+                types::I64,
+                ((u64::from(span.line) << 32) | u64::from(span.column)) as i64,
+            );
+            self.call_runtime(
+                "prism_rt_stack_check_raise",
+                &[stack_pointer, file, position],
+            )?;
+            if cold_only {
+                self.unlink_shadow()?;
+            }
+            self.builder.ins().jump(resume, &[]);
+            self.builder.switch_to_block(resume);
+            return Ok(());
+        }
         let failed = self.runtime_function("prism_rt_stack_check_failed")?;
         let glue = self.builder.ins().iconst(types::I8, 0);
         let call = self.builder.ins().call(failed, &[stack_pointer, glue]);
         let overflow = self.builder.inst_results(call)[0];
         let overflowed = self.builder.create_block();
         self.builder.set_cold_block(overflowed);
-        if self.error_returns {
-            // A stack overflow, or the injected error, raised at the declaration to the error
-            // block the body's entry names, which releases its owned arguments (D17 and D19 of
-            // `error-returns`).
-            let overflowed = self.defer_raise(None, "", self.body.span, true);
-            // A frame of argument records only is linked on this path alone (D6 of
-            // `error-unwinding`).
-            if matches!(
-                self.shadow,
-                Some(ShadowSlot {
-                    cold_only: true,
-                    ..
-                })
-            ) {
-                let linking = self.builder.create_block();
-                self.builder.set_cold_block(linking);
-                self.builder.append_block_param(linking, types::I8);
-                self.builder.ins().brif(
-                    overflow,
-                    linking,
-                    &[ir::BlockArg::Value(overflow)],
-                    resume,
-                    &[],
-                );
-                self.builder.switch_to_block(linking);
-                let answer = self.builder.block_params(linking)[0];
-                self.link_shadow()?;
-                self.builder
-                    .ins()
-                    .jump(overflowed, &[ir::BlockArg::Value(answer)]);
-                self.builder.switch_to_block(resume);
-                return Ok(());
-            }
-            self.builder.ins().brif(
-                overflow,
-                overflowed,
-                &[ir::BlockArg::Value(overflow)],
-                resume,
-                &[],
-            );
-            self.builder.switch_to_block(resume);
-            return Ok(());
-        }
         self.builder
             .ins()
             .brif(overflow, overflowed, &[], resume, &[]);

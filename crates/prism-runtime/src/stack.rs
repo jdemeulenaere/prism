@@ -206,6 +206,62 @@ pub extern "C" fn prism_rt_stack_check_failed(stack_pointer: usize, glue: u8) ->
     OVERFLOW
 }
 
+/// The failing path of a body's stack check with errors raised (D24 of `error-unwinding`): what
+/// [`prism_rt_stack_check_failed`] answers, and on an overflow or the injected error, the error
+/// raised at the body's declaration, at `position` (the line above 32 bits of column) of the
+/// file of `file`, the unit's one location record of its file. Returns only when the body may
+/// go on.
+///
+/// # Safety
+///
+/// `file` must be a location record that outlives the program, as a unit's static data does.
+/// The caller's frames must be generated code (D9).
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_stack_check_raise(
+    stack_pointer: usize,
+    file: *const prism_object::Location,
+    position: u64,
+) {
+    let kind = match prism_rt_stack_check_failed(stack_pointer, 0) {
+        CONTINUE => return,
+        INJECT => crate::PanicKind::Injected,
+        _ => crate::PanicKind::StackOverflow,
+    };
+    let error = declaration_error(kind, file, position);
+    crate::unwind::raise(error)
+}
+
+/// The error `kind` located at `position` of `file`'s file, its location record interned once
+/// per place and kept for the rest of the process: an error's creation site is a location
+/// record that outlives it (D9 of `error-unwinding`).
+#[inline(never)]
+unsafe fn declaration_error(
+    kind: crate::PanicKind,
+    file: *const prism_object::Location,
+    position: u64,
+) -> crate::errors::ErrorWord {
+    type Places = std::collections::HashMap<(usize, u64), usize>;
+    static PLACES: std::sync::Mutex<Option<Places>> = std::sync::Mutex::new(None);
+    let location = {
+        let mut places = PLACES
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *places
+            .get_or_insert_with(Places::new)
+            .entry((file as usize, position))
+            .or_insert_with(|| {
+                let record = Box::new(prism_object::Location {
+                    file: (*file).file,
+                    file_length: (*file).file_length,
+                    line: (position >> 32) as u32,
+                    column: position as u32,
+                });
+                Box::leak(record) as *const prism_object::Location as usize
+            })
+    };
+    crate::errors::error(kind, "", location as *const prism_object::Location)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
