@@ -173,6 +173,8 @@ pub(crate) struct BodyLowering<'a, 'm, M: Module> {
     globals: HashMap<DataId, ir::GlobalValue>,
     /// The functions comparisons call: the runtime's string equality and equality glue.
     compared_functions: HashMap<FuncId, ir::FuncRef>,
+    /// The releases and word identities lowered in line so far ([`IN_LINE_JOINS`]).
+    in_line_joins: usize,
     /// A closure body's environment address, which its code receives (D4 of `closures`), or
     /// the address of the slot its inline environment is spilled to on entry (D9 of
     /// `escaping-closures`).
@@ -269,6 +271,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             glue: HashMap::new(),
             globals: HashMap::new(),
             compared_functions: HashMap::new(),
+            in_line_joins: 0,
             environment: None,
             environment_layout: None,
             environments: HashMap::new(),
@@ -779,11 +782,12 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         };
         let old = self.read_location(Location::Memory(address), ty)?;
         let skipped = 1;
-        // A replaced share is one reference, kept in a variable and given up after the write.
-        if let (Type::Rc(_), Lowered::Scalar(shared)) = (ty, old) {
+        // A replaced share, string or array is one reference (or `null`), kept in a variable
+        // and given up after the write.
+        if let (Some(nullable), Lowered::Scalar(shared)) = (counted_pointer(ty), old) {
             self.span = statement.span;
             self.assign_recorded(written, rvalue, statement.span)?;
-            self.call_runtime(crate::glue::RELEASE, &[shared])?;
+            self.release_counted(shared, nullable)?;
             self.replaced.insert(target, skipped);
             return Ok(true);
         }
@@ -802,6 +806,36 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         self.call_glue(GlueKind::Drop, ty, &[temporary])?;
         self.replaced.insert(target, skipped);
         Ok(true)
+    }
+
+    /// Whether one more branch may be lowered in line in this body ([`IN_LINE_JOINS`]), counting
+    /// it.
+    pub(super) fn take_in_line_join(&mut self) -> bool {
+        self.in_line_joins += 1;
+        self.in_line_joins <= IN_LINE_JOINS
+    }
+
+    /// Gives up the counted reference `reference` ([`counted_pointer`]), in line while another
+    /// reference keeps its object; when `nullable`, `null` owns nothing and is skipped.
+    fn release_counted(&mut self, reference: Value, nullable: bool) -> Result<(), BackendError> {
+        if !nullable {
+            return self.release_object_in_line(reference);
+        }
+        // Past the body's joins, one call that tests for `null` as a word's release does.
+        if !self.take_in_line_join() {
+            self.call_runtime("prism_rt_word_release", &[reference])?;
+            return Ok(());
+        }
+        let release = self.builder.create_block();
+        let done = self.builder.create_block();
+        self.builder.ins().brif(reference, release, &[], done, &[]);
+        self.builder.seal_block(release);
+        self.builder.switch_to_block(release);
+        self.release_object_in_line(reference)?;
+        self.builder.ins().jump(done, &[]);
+        self.builder.seal_block(done);
+        self.builder.switch_to_block(done);
+        Ok(())
     }
 
     // Shadow frames (D2 to D6 of `error-unwinding`).
@@ -2354,10 +2388,31 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             ty = inner;
         }
         let word = ty.is_word() || matches!(ty, Type::Nullable(inner) if inner.is_word());
-        if word {
+        if word && !self.take_in_line_join() {
             let function = self.runtime_function("prism_rt_word_identical")?;
             let call = self.builder.ins().call(function, &[left, right]);
             return Ok(self.builder.inst_results(call)[0]);
+        }
+        if word {
+            // Two equal words are one value, which the runtime's answer would say too: only
+            // different words (two boxes of one number) need its call.
+            let different = self.builder.create_block();
+            let done = self.builder.create_block();
+            self.builder.append_block_param(done, types::I8);
+            let equal = self.builder.ins().icmp(IntCC::Equal, left, right);
+            let yes = self.builder.ins().iconst(types::I8, 1);
+            self.builder
+                .ins()
+                .brif(equal, done, &[yes.into()], different, &[]);
+            self.builder.seal_block(different);
+            self.builder.switch_to_block(different);
+            let function = self.runtime_function("prism_rt_word_identical")?;
+            let call = self.builder.ins().call(function, &[left, right]);
+            let answer = self.builder.inst_results(call)[0];
+            self.builder.ins().jump(done, &[answer.into()]);
+            self.builder.seal_block(done);
+            self.builder.switch_to_block(done);
+            return Ok(self.builder.block_params(done)[0]);
         }
         Ok(self.builder.ins().icmp(IntCC::Equal, left, right))
     }
@@ -4241,6 +4296,17 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     self.go_to(*target);
                     return Ok(());
                 }
+                // A share, a string or an array is one counted reference, or `null` for its
+                // nullable: released in line, through the runtime only when it was the last
+                // reference, which destroys the object as its descriptor says (D6 of
+                // `object-headers`).
+                if let Some(nullable) = counted_pointer(&ty) {
+                    let location = self.location(place)?;
+                    let reference = self.read_location(location, &ty)?.scalar()?;
+                    self.release_counted(reference, nullable)?;
+                    self.go_to(*target);
+                    return Ok(());
+                }
                 if self.context.glue(GlueKind::Drop, &ty)?.is_some() {
                     // Glue takes the value's address: a box in a variable is spilled first. A
                     // share in a variable is released by its reference, without a spill (D6 of
@@ -4266,6 +4332,29 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             }
         }
         Ok(())
+    }
+}
+
+/// The number of releases and word identities a body lowers in line, each a branch whose paths
+/// join again; the others call the runtime. Cranelift's SSA construction looks a variable up
+/// through every join between its definition and its use, so a body of thousands of drops (a
+/// call of thousands of owned arguments) would compile in quadratic time with a join each.
+pub(crate) const IN_LINE_JOINS: usize = 64;
+
+/// Whether a value of `ty` is one counted reference to an object whose release is its whole
+/// drop: `Some(false)` for a share, a string or an array, `Some(true)` for the nullable of one,
+/// whose `null` is 0 and owns nothing; `None` for any other type.
+fn counted_pointer(ty: &Type) -> Option<bool> {
+    let single = |ty: &Type| {
+        matches!(
+            ty,
+            Type::Rc(_) | Type::String | Type::WordArray | Type::IntArray
+        )
+    };
+    match ty {
+        Type::Nullable(inner) if single(inner) => Some(true),
+        other if single(other) => Some(false),
+        _ => None,
     }
 }
 

@@ -900,10 +900,11 @@ fn box_clone_glue_in_the_ir_dump() {
     fs::remove_dir_all(&directory).ok();
 }
 
-/// code-generation: "Share glue in the IR dump" (D6 of `object-headers`): a clone adds one
-/// reference to the count word in place, a drop is the runtime's release, and no share type
-/// has glue of its own, nor does a unit that only clones and drops shares of a type have the
-/// drop glue of their contents.
+/// code-generation: "Share glue in the IR dump" (D6 of `object-headers`, and
+/// `kotlin-collections`): a clone adds one reference to the count word in place, a drop
+/// subtracts one in place and calls the runtime's release only on the cold path where the count
+/// was one, and no share type has glue of its own, nor does a unit that only clones and drops
+/// shares of a type have the drop glue of their contents.
 #[test]
 fn share_glue_in_the_ir_dump() {
     let directory = single_file(
@@ -932,18 +933,27 @@ fn share_glue_in_the_ir_dump() {
     let count = count.trim().split(' ').next().unwrap();
     assert!(f.contains("iconst.i64 0x0001_0000"), "{}", f);
     assert!(f.contains(&format!("iadd {}, ", count)), "{}", f);
+    // The clone's store and the drop's, which subtracts 65536 in place.
     let stored = f
         .lines()
         .filter(|line| line.contains("store") && line.trim_end().ends_with("-16"))
         .count();
-    assert_eq!(stored, 1, "{}", f);
+    assert_eq!(stored, 2, "{}", f);
+    assert!(f.contains("iconst.i64 -65536"), "{}", f);
     assert!(!f.contains("prism_rt_allocate"), "{}", f);
     assert!(!f.contains("prism_rt_object_allocate"), "{}", f);
-    // The parameter is dropped by the runtime's release, by its reference or its place, on
-    // the path that does not fail.
-    let releases = calls_of(hot(f), "prism_rt_object_release").len()
-        + calls_of(hot(f), "prism_rt_object_release_at").len();
-    assert_eq!(releases, 1, "{}", f);
+    // The runtime's release is called only where the count was one, on a cold path.
+    assert!(
+        calls_of(hot(f), "prism_rt_object_release").is_empty(),
+        "{}",
+        f
+    );
+    assert_eq!(calls_of(f, "prism_rt_object_release").len(), 1, "{}", f);
+    assert!(
+        calls_of(f, "prism_rt_object_release_at").is_empty(),
+        "{}",
+        f
+    );
     fs::remove_dir_all(&directory).ok();
 }
 
@@ -3689,8 +3699,22 @@ fn unboxing_in_the_ir_dump() {
     assert!(test.contains("brif"), "{}", test);
     let read = block_holding(c, "ushr");
     assert!(read.contains("iconst.i64 32"), "{}", read);
-    // Nothing is loaded through the word: it has no header.
-    assert!(!c.contains("-8\n") && !c.contains("-16\n"), "{}", c);
+    // Nothing is loaded through the word to unbox it: it has no header. The count word is
+    // read only by the release of the parameter, in line after the word's test for a
+    // reference (`kotlin-collections`).
+    assert!(!c.contains("-8\n"), "{}", c);
+    for block in c.split("\n\n").filter(|block| block.contains("-16\n")) {
+        assert!(
+            block.contains("icmp uge") || block.contains("iconst.i64 -65536"),
+            "{}",
+            block
+        );
+        assert!(
+            !block.contains("ireduce.i32") && !block.contains("ushr"),
+            "{}",
+            block
+        );
+    }
     assert!(c.find("ireduce.i32").unwrap() < c.find("ushr").unwrap());
 
     // `d`: the word is loaded from the borrow, tested for a reference (not 0 and bit 0
@@ -3809,8 +3833,11 @@ fn a_safe_cast_in_the_ir_dump() {
             Some(name.to_string())
         })
         .expect("the release entry");
+    // Released in line, the runtime called on the cold path where the count was one
+    // (`kotlin-collections`), then 0 to the join.
     let call = format!("call {}(", release);
-    assert_eq!(hot(f).matches(&call).count(), 1, "{}", f);
+    assert_eq!(f.matches(&call).count(), 1, "{}", f);
+    assert_eq!(hot(f).matches(&call).count(), 0, "{}", f);
     let after = &f[f.find(&call).unwrap()..];
     assert!(after.contains("iconst.i64 0"), "{}", after);
     // The word is tested twice: for the share, and for a reference before its release.

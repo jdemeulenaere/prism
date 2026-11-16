@@ -122,7 +122,11 @@ impl<M: Module> BodyLowering<'_, '_, M> {
     /// another reference keeps the object (its count stays above one), and through the
     /// runtime's release otherwise, which may destroy it: the same count word as
     /// `prism_rt_object_release` leaves, without a call on the common path.
-    fn release_object_in_line(&mut self, reference: Value) -> Result<(), BackendError> {
+    pub(super) fn release_object_in_line(&mut self, reference: Value) -> Result<(), BackendError> {
+        if !self.take_in_line_join() {
+            self.call_runtime(crate::glue::RELEASE, &[reference])?;
+            return Ok(());
+        }
         let header = -(prism_object::HEADER_SIZE as i32);
         let count = self
             .builder
@@ -139,6 +143,10 @@ impl<M: Module> BodyLowering<'_, '_, M> {
         self.builder
             .ins()
             .brif(kept, in_line, &[], through_runtime, &[]);
+        // Each block is sealed once its predecessors are known (as `check_stack` says): a body
+        // of many drops would otherwise leave as many unsealed blocks to the end.
+        self.builder.seal_block(in_line);
+        self.builder.seal_block(through_runtime);
         self.builder.switch_to_block(in_line);
         let lowered = self
             .builder
@@ -152,6 +160,7 @@ impl<M: Module> BodyLowering<'_, '_, M> {
         self.builder.set_cold_block(through_runtime);
         self.call_runtime(crate::glue::RELEASE, &[reference])?;
         self.builder.ins().jump(done, &[]);
+        self.builder.seal_block(done);
         self.builder.switch_to_block(done);
         Ok(())
     }

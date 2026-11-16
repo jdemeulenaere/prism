@@ -1,0 +1,33 @@
+// expect: ok
+// run: 0
+// Drops release in line while another reference keeps the object, and through the runtime when
+// it was the last: a nullable share replaced by `null`, a `var` string property replaced, a word
+// property cleared, a list's words cleared, then the locals at the end of `main`.
+import /prism/collections/array_list
+import /prism/core
+
+struct Node {
+    val name: String
+    val next: Rc<Node>?
+}
+
+operator mut fun Node.drop() { println("drop $name") }
+
+class Holder(var label: String, var item: Any?)
+
+fun main() {
+    val a = Rc(Node("a", null))
+    val b = Rc(Node("b", a.clone()))
+    val none: Rc<Node>? = null
+    var some: Rc<Node>? = b.clone()
+    some = none
+    val holder = Holder("x" + "y", a.clone())
+    holder.label = "z" + "w"
+    holder.item = null
+    val list = ArrayList<Any?>()
+    list.add(b.clone())
+    list.add(Rc(Node("c", null)))
+    list.clear()
+    println(holder.label + (some == null).toString())
+    println("end")
+}
