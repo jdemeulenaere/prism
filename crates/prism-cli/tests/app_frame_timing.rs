@@ -1073,11 +1073,11 @@ fn exact_targets_hold_in_every_run_whatever_their_number() {
         );
         assert_eq!(verdict_of(&judged, ALLOCATIONS), Verdict::Met);
         // One run whose median frame allocated once more.
-        sessions[1].reports[2].allocations_median = 5;
+        sessions[1].reports[2].allocations_median = TODO_TOGGLE.allocations + 1;
         let judged = targets(&sessions, first, first, REFERENCE);
         assert_eq!(verdict_of(&judged, ALLOCATIONS), Verdict::Missed);
         assert!(judged.iter().any(|(target, _)| target.starts_with(
-            "todo toggle, back to back: allocations of the median frame 4 to 5, recorded 4"
+            "todo toggle, back to back: allocations of the median frame 3 to 4, recorded 3"
         )));
     }
 }
