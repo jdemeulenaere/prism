@@ -117,6 +117,7 @@ impl TypeChecker {
     /// "Consuming Positions"), as for a borrowed argument that is not a place.
     pub(super) fn infer_read(&mut self, expr: &Expr) -> ExpressionId {
         let read_in_place = self.is_place(expr)
+            || self.names_object_instance(expr)
             || self.implicit_this_field(expr).is_some()
             || matches!(&expr.kind, ExprKind::MemberAccess { target, .. }
                 if self.type_name_symbol(target).is_none());

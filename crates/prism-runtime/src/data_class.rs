@@ -207,6 +207,12 @@ pub unsafe extern "C" fn prism_rt_data_hash_owned(table: *const DataClassTable, 
     // `h = hash(p1)` is `31 * 0 + hash(p1)`: every property is folded in the same way.
     for property in (*table).properties() {
         let value = object.add(property.offset as usize);
+        // An `Int`, the most common property, is its own hash: tested first, it is folded
+        // without the dispatch over kinds (D20 of `data-enum-sealed`).
+        if property.kind == DATA_INT {
+            hash = hash.wrapping_mul(31).wrapping_add(*(value as *const i32));
+            continue;
+        }
         let property_hash = if property.kind & DATA_NULLABLE != 0 {
             if *value == 0 {
                 0

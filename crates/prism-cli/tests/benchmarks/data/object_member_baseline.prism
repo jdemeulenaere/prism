@@ -1,0 +1,17 @@
+import /prism/core
+
+// The baseline of the object figure: the same property read from an object held in a local.
+object Config {
+    val step: Int = 1
+}
+
+class Settings(val step: Int)
+
+fun main() {
+    val settings = Settings(1)
+    var total = 0
+    for (i in 0..<10000000) {
+        total += settings.step
+    }
+    println(total + Config.step - 1)
+}

@@ -1,0 +1,24 @@
+import /prism/core
+
+// The baseline of the sealed figure: the object chosen, and nothing done with it.
+sealed interface Shape {
+    class Circle(val r: Int) : Shape
+
+    class Square(val s: Int) : Shape
+
+    class Line(val l: Int) : Shape
+}
+
+fun pick(i: Int, a: Shape, b: Shape, c: Shape): Shape = if (i % 3 == 0) a else if (i % 3 == 1) b else c
+
+fun main() {
+    val a: Shape = Shape.Circle(1)
+    val b: Shape = Shape.Square(1)
+    val c: Shape = Shape.Line(1)
+    var total = 0
+    for (i in 0..<10000000) {
+        val shape = pick(i, a, b, c)
+        total += 1
+    }
+    println(total)
+}

@@ -69,8 +69,25 @@ impl TypeChecker {
         })
     }
 
+    /// Whether `expr` names the instance of an object, or of a class's companion: its storage
+    /// is never written while `main` runs, so a read that goes on to a member stays in place
+    /// and takes no share (D10 of `data-enum-sealed`).
+    pub(super) fn names_object_instance(&self, expr: &Expr) -> bool {
+        let id = match &expr.kind {
+            ExprKind::Ident(name) => self.class_named_by(name),
+            ExprKind::MemberAccess {
+                target,
+                member,
+                is_safe_nav: false,
+            } => self
+                .class_named(target)
+                .and_then(|outer| self.classes.get(&outer)?.nested.get(member).cloned()),
+            _ => None,
+        };
+        id.is_some_and(|id| self.is_object(&id) || self.companion_of(&id).is_some())
+    }
+
     /// Whether the class `id` is an object or a companion object.
-    #[allow(dead_code)]
     pub(super) fn is_object(&self, id: &NominalId) -> bool {
         self.classes
             .get(id)

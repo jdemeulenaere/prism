@@ -158,6 +158,22 @@ const FIGURES: &[Figure] = &[
         iterations: 10_000_000,
         target: Some(0.1),
     },
+    // D20's object figure (`execution`, "Data Classes Are Measured Against Targets").
+    Figure {
+        name: "an object's member access, over a local's",
+        program: "object_member.prism",
+        baseline: "object_member_baseline.prism",
+        iterations: 10_000_000,
+        target: Some(0.5),
+    },
+    // D20's sealed figure.
+    Figure {
+        name: "a when of three is branches over a sealed interface of final classes",
+        program: "sealed_when.prism",
+        baseline: "sealed_baseline.prism",
+        iterations: 10_000_000,
+        target: Some(1.5),
+    },
     // The stand-ins of D2's table: a class whose members are written out as Kotlin's.
     Figure {
         name: "stand-in: an object (Int, String, Boolean) made and dropped, over a plain class",

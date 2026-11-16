@@ -1,0 +1,18 @@
+import /prism/core
+
+// An object's property read in the loop: its storage's state tested, the instance loaded and
+// the field read, with no share taken.
+object Config {
+    val step: Int = 1
+}
+
+class Settings(val step: Int)
+
+fun main() {
+    val settings = Settings(1)
+    var total = 0
+    for (i in 0..<10000000) {
+        total += Config.step
+    }
+    println(total + settings.step - 1)
+}
