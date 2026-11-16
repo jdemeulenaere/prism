@@ -1652,6 +1652,18 @@ impl FileAbi {
         })
     }
 
+    /// The hash of the ABI's package, module, symbols and definitions, computed again: what
+    /// `abi_hash` holds for an ABI that Phase 1 extracted, so that one read from elsewhere (the
+    /// precompiled library's) can be checked against it.
+    pub fn computed_hash(&self) -> ContentHash {
+        Self::calculate_hash(
+            &self.package,
+            &self.module,
+            &self.symbols,
+            &self.type_definitions,
+        )
+    }
+
     /// The ABI hash of `symbols` and `definitions`: every symbol in order, then every reachable
     /// type definition.
     fn calculate_hash(

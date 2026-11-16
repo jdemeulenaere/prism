@@ -9,7 +9,9 @@ use prism_abi::{ContentHash, FileAbi};
 use prism_codegen::{InstanceError, PlannedInstance};
 use prism_library::Library;
 use prism_mir::{FileSummary, MirFile};
-use prism_resolver::{scan_directory, DependencyGraph, ResolveError, SourceNode};
+use prism_resolver::{
+    scan_directory, DependencyGraph, PrecompiledModules, ResolveError, SourceNode,
+};
 use prism_typechecker::TypedFile;
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -28,6 +30,28 @@ pub fn shipped_library_image() -> Option<&'static LibraryImage> {
     IMAGE
         .get_or_init(|| LibraryImage::parse(prism_library_image::IMAGE))
         .as_ref()
+}
+
+/// `image` when it was built for this process's target identity, compared once per call.
+pub(crate) fn image_for_target(
+    image: Option<&'static LibraryImage>,
+) -> Result<Option<&'static LibraryImage>, WorkspaceError> {
+    match image {
+        Some(image) => {
+            let target = prism_codegen::isa::target_identity().map_err(WorkspaceError::Backend)?;
+            Ok(image.is_for(&target).then_some(image))
+        }
+        None => Ok(None),
+    }
+}
+
+/// What a dependency graph takes of the library modules `image` holds, unparsed (D8 of
+/// `precompiled-library`): nothing when the image is for another target, whose files are all
+/// compiled from their sources.
+pub(crate) fn precompiled_modules(
+    image: Option<&'static LibraryImage>,
+) -> Result<Option<&'static dyn PrecompiledModules>, WorkspaceError> {
+    Ok(image_for_target(image)?.map(|image| image as &'static dyn PrecompiledModules))
 }
 pub(crate) use prism_pipeline::{
     elaborate_and_summarize, elaborate_file, extract_abis, module_path, source_of, typecheck_file,
@@ -129,7 +153,11 @@ pub fn check_file_with(
     options: &CheckOptions,
 ) -> Result<CheckReport, WorkspaceError> {
     validate_entry_file(entry_file)?;
-    let graph = DependencyGraph::from_entries_with_library(&[entry_file], &options.library)?;
+    let graph = DependencyGraph::from_entries_with_precompiled(
+        &[entry_file],
+        &options.library,
+        precompiled_modules(options.library_image)?,
+    )?;
 
     // Assert that all reachable files reside inside the discovered workspace root
     assert_workspace_boundary(&graph)?;
@@ -212,7 +240,11 @@ pub fn check_directory_with(
     all_files.sort();
     all_files.dedup();
 
-    let graph = DependencyGraph::from_entries_with_library(&all_files, &options.library)?;
+    let graph = DependencyGraph::from_entries_with_precompiled(
+        &all_files,
+        &options.library,
+        precompiled_modules(options.library_image)?,
+    )?;
 
     // Assert that all files reside inside the discovered workspace root
     assert_workspace_boundary(&graph)?;
@@ -335,17 +367,11 @@ fn validate_and_extract_abi(
     graph: &DependencyGraph,
     options: &CheckOptions,
 ) -> Result<CheckReport, WorkspaceError> {
-    let (abis, definitions) = extract_abis(graph)?;
+    // The library files the precompiled library serves, whose Phase 1 and summaries come from
+    // it (D6 and D8 of `precompiled-library`); the image is compared with the target once.
+    let image = image_for_target(options.library_image)?;
+    let (abis, definitions) = prism_pipeline::extract_abis_with(graph, image)?;
     let cache = options.cache.as_ref();
-    // The library files the precompiled library serves, whose summaries come from it (D6 of
-    // `precompiled-library`); the image is compared with the target once.
-    let image = match options.library_image {
-        Some(image) => {
-            let target = prism_codegen::isa::target_identity().map_err(WorkspaceError::Backend)?;
-            image.is_for(&target).then_some(image)
-        }
-        None => None,
-    };
     let mut served = crate::run::served_library_files(graph, &abis, image);
 
     // Phase 2: Typecheck function bodies and expressions in topological SCC order

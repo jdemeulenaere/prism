@@ -1236,15 +1236,20 @@ fn misused_fact_annotations_in_the_library() {
 /// Its Sources").
 fn differences_from_sources(image: &prism_pipeline::image::LibraryImage) -> Vec<String> {
     let graph = prism_resolver::DependencyGraph::from_library(Library::bundled()).unwrap();
-    let (abis, _) =
+    let (abis, definitions) =
         prism_pipeline::extract_abis(&graph).unwrap_or_else(|error| panic!("{}", error.render()));
     let mut linker = prism_codegen::Linker::new().unwrap();
     let mut differences = Vec::new();
     for cluster in graph.topological_order() {
         for path in &cluster.files {
-            let fresh =
-                prism_pipeline::image::compile_library_file(&graph, &abis, &mut linker, path)
-                    .unwrap_or_else(|error| panic!("{}", error.render()));
+            let fresh = prism_pipeline::image::compile_library_file(
+                &graph,
+                &abis,
+                &definitions,
+                &mut linker,
+                path,
+            )
+            .unwrap_or_else(|error| panic!("{}", error.render()));
             let Some(entry) = image
                 .entry(&fresh.module)
                 .and_then(|entry| entry.to_module())
@@ -1254,8 +1259,16 @@ fn differences_from_sources(image: &prism_pipeline::image::LibraryImage) -> Vec<
             };
             for (output, same) in [
                 ("source", entry.source == fresh.source),
+                ("package", entry.package == fresh.package),
                 ("imports", entry.imports == fresh.imports),
                 ("ABI hash", entry.abi_hash == fresh.abi_hash),
+                ("ABI", entry.abi == fresh.abi),
+                ("headers", entry.headers == fresh.headers),
+                ("definitions", entry.definitions == fresh.definitions),
+                (
+                    "initializer hashes",
+                    entry.initializers == fresh.initializers,
+                ),
                 ("summary", entry.summary == fresh.summary),
                 ("records", entry.records == fresh.records),
                 ("unit", entry.unit == fresh.unit),
@@ -1267,6 +1280,48 @@ fn differences_from_sources(image: &prism_pipeline::image::LibraryImage) -> Vec<
         }
     }
     differences
+}
+
+/// The codec of a file's ABI (D8 of `precompiled-library`) round-trips every bundled library
+/// file exactly: the decoded ABI equals the one Phase 1 extracts, its hash computed again is the
+/// extracted hash, and a truncated encoding decodes to nothing. With the exhaustive matches of
+/// `prism_mir::abi_codec`, a field added to the ABI's types cannot be left out of the image.
+#[test]
+fn every_library_abi_round_trips_its_encoding() {
+    let graph = prism_resolver::DependencyGraph::from_library(Library::bundled()).unwrap();
+    let (abis, _) =
+        prism_pipeline::extract_abis(&graph).unwrap_or_else(|error| panic!("{}", error.render()));
+    assert_eq!(abis.len(), MODULES.len());
+    for (path, abi) in abis.iter() {
+        let bytes = prism_mir::codec::encode(abi);
+        let decoded: prism_abi::FileAbi = prism_mir::codec::decode(&bytes)
+            .unwrap_or_else(|| panic!("{} does not decode", path.display()));
+        assert_eq!(&decoded, abi, "{}", path.display());
+        assert_eq!(decoded.computed_hash(), abi.abi_hash, "{}", path.display());
+        assert_eq!(prism_mir::codec::encode(&decoded), bytes);
+        for length in [0, bytes.len() / 2, bytes.len() - 1] {
+            assert!(
+                prism_mir::codec::decode::<prism_abi::FileAbi>(&bytes[..length]).is_none(),
+                "{} at {}",
+                path.display(),
+                length
+            );
+        }
+    }
+}
+
+/// What the shipped image gives Phase 1 is what Phase 1 extracts from the sources: a program
+/// whose library files are all taken from the image has the ABIs and type definitions of one
+/// that parses them all (D8 of `precompiled-library`).
+#[test]
+fn the_image_s_phase_one_is_the_sources() {
+    let image = prism_cli::shipped_library_image().expect("the build script built an image");
+    let graph = prism_resolver::DependencyGraph::from_library(Library::bundled()).unwrap();
+    let (abis, definitions) = prism_pipeline::extract_abis(&graph).unwrap();
+    let (served_abis, served_definitions) =
+        prism_pipeline::extract_abis_with(&graph, Some(image)).unwrap();
+    assert_eq!(served_abis.files, abis.files);
+    assert_eq!(served_definitions, definitions);
 }
 
 /// standard-library: "The shipped library is the library": every bundled file has an entry in

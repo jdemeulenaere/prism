@@ -87,6 +87,11 @@ OPTIONS:
 ENVIRONMENT:
     PRISM_CACHE            The build cache directory, or 'off' to disable the cache
                            (default: the platform's per-user cache directory, then 'prism')
+    PRISM_INSTRUCTION_STATS
+                           With 'run --timings' (and only with it), also print the
+                           instructions the compiling thread ran to main ('timing:
+                           instructions to main'), and those main ran, where the platform
+                           counts them
 "#,
         VERSION
     );

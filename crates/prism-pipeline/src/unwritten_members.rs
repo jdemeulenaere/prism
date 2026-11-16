@@ -67,7 +67,7 @@ fn declaration_with_type(
     member: &str,
 ) -> Option<String> {
     let declared =
-        node.source_file
+        node.source_file()
             .declarations
             .iter()
             .find_map(|declaration| match declaration {

@@ -401,3 +401,159 @@ fn a_cold_start_compiles_no_library_file() {
     }
     fs::remove_dir_all(&hello).ok();
 }
+
+/// standard-library: "A cold start compiles no library file", with group 4 of
+/// `precompiled-library` (D8): the todo app's library files are taken from the precompiled
+/// library without a parse, on a cold start, on a warm one and on a check. Counted in a child
+/// process of its own, since the count is the process's.
+#[test]
+fn a_start_parses_no_library_file() {
+    let todo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/apps/todo/main.prism");
+    if std::env::var_os(CHILD).is_some() {
+        let root = temporary_directory("parses");
+        let options = RunOptions {
+            cache: Some(prism_cli::BuildCache::open(
+                root.join("cache"),
+                prism_abi::ContentHash::of(b"a compiler"),
+            )),
+            ..RunOptions::default()
+        };
+        for start in ["cold", "warm"] {
+            let program = prism_cli::compile_program_with(&todo, &options)
+                .unwrap_or_else(|error| panic!("{}", error.render()));
+            // The todo app instantiates generic library functions, from the image's records.
+            assert!(!program.instances.is_empty());
+            println!("{} {}", start, prism_resolver::library_parses());
+        }
+        prism_cli::check_file(&todo).unwrap_or_else(|error| panic!("{}", error.render()));
+        println!("check {}", prism_resolver::library_parses());
+        // Without the image, every library file the app reaches is parsed.
+        let options = RunOptions {
+            library_image: None,
+            ..RunOptions::default()
+        };
+        prism_cli::compile_program_with(&todo, &options).unwrap();
+        println!("without {}", prism_resolver::library_parses());
+        fs::remove_dir_all(&root).ok();
+        std::process::exit(0);
+    }
+    let output = child_output("a_start_parses_no_library_file", "parses");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("cold 0\nwarm 0\ncheck 0\n"), "{}", stdout);
+    let without: usize = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("without "))
+        .and_then(|count| count.parse().ok())
+        .expect("the count without the image");
+    assert!(without > 40, "{}", stdout);
+}
+
+/// A replaced module is parsed, and so is each library file that imports it, since what its
+/// Phase 1 reads is no longer what the image's was built from; every other file is not (D8 of
+/// `precompiled-library`). Their ABIs are those of a graph that parses every file.
+#[test]
+fn a_replaced_module_and_its_importers_are_parsed() {
+    let root = workspace("parsed_importers", &[("app/main.prism", MAP_MAIN)]);
+    let entry = root.join("app/main.prism");
+    let library = replaced_pair("public fun another(): Int = 1\n");
+    let image = prism_cli::shipped_library_image().unwrap();
+    let graph = prism_resolver::DependencyGraph::from_entries_with_precompiled(
+        &[&entry],
+        &library,
+        Some(image),
+    )
+    .unwrap();
+    let pair = graph
+        .get_node(&prism_resolver::library_key("prism/core/pair"))
+        .unwrap();
+    assert!(pair.is_parsed());
+    let map_of = graph
+        .get_node(&prism_resolver::library_key("prism/collections/map_of"))
+        .unwrap();
+    assert!(!map_of.is_parsed());
+    let (abis, _) = prism_pipeline::extract_abis_with(&graph, Some(image)).unwrap();
+    let importers = direct_importers(&entry, &library, "prism/core/pair");
+    for node in graph.nodes.values().filter(|node| node.is_library()) {
+        let module = prism_pipeline::module_path(node);
+        let expected = module == "prism/core/pair" || importers.contains(&module);
+        assert_eq!(node.is_parsed(), expected, "{}", module);
+    }
+    let parsed =
+        prism_resolver::DependencyGraph::from_entries_with_library(&[&entry], &library).unwrap();
+    let (parsed_abis, _) = prism_pipeline::extract_abis(&parsed).unwrap();
+    assert_eq!(abis.files, parsed_abis.files);
+    fs::remove_dir_all(&root).ok();
+}
+
+/// A library module with a class whose member has no written type.
+const INFERRED: &str = "package prism.core\n\npublic class Holder() {\n    val items = 3 + 4\n}\n";
+
+/// classes: "An inferred property read in its file and from another", for a library file the
+/// precompiled library serves: the help of `E4043` quotes its declaration with the inferred
+/// type, which takes its syntax tree, parsed then and only then (D8 of `precompiled-library`).
+#[test]
+fn an_error_quoting_a_served_library_file_parses_it() {
+    let library = Arc::new(Library::with_modules(vec![(
+        "prism/core/holder".to_string(),
+        INFERRED.to_string(),
+    )]));
+    let (bytes, left_out) = prism_pipeline::image::build_library_image(&library).unwrap();
+    assert!(left_out.is_empty(), "{:?}", left_out);
+    let image: &'static LibraryImage = Box::leak(Box::new(
+        LibraryImage::parse(Box::leak(bytes.into_boxed_slice())).unwrap(),
+    ));
+    let root = workspace(
+        "quoted_library",
+        &[(
+            "app/main.prism",
+            "package app\nimport /prism/core\nimport /prism/core/holder\nfun main() { println(Holder().items) }\n",
+        )],
+    );
+    let entry = root.join("app/main.prism");
+    let graph = prism_resolver::DependencyGraph::from_entries_with_precompiled(
+        &[&entry],
+        &library,
+        Some(image),
+    )
+    .unwrap();
+    let holder = graph
+        .get_node(&prism_resolver::library_key("prism/core/holder"))
+        .unwrap();
+    assert!(!holder.is_parsed());
+    let error_with = |image: Option<&'static LibraryImage>| {
+        let options = RunOptions {
+            library: Arc::clone(&library),
+            library_image: image,
+            ..RunOptions::default()
+        };
+        match prism_cli::compile_program_with(&entry, &options) {
+            Ok(_) => panic!("the program compiled"),
+            Err(error) => error.render(),
+        }
+    };
+    let with_image = error_with(Some(image));
+    assert!(with_image.contains("error[E4043]"), "{}", with_image);
+    assert!(
+        with_image.contains("'val items: Int = 3 + 4'"),
+        "{}",
+        with_image
+    );
+    assert_eq!(with_image, error_with(None));
+    fs::remove_dir_all(&root).ok();
+}
+
+/// `prism abi` of a library file reads and parses the file it is given, as before the
+/// precompiled library.
+#[test]
+fn the_abi_of_a_library_file() {
+    let pair = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../library/prism/core/pair.prism");
+    let output = Command::new(env!("CARGO_BIN_EXE_prism"))
+        .arg("abi")
+        .arg(&pair)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(0), "{}", stdout);
+    assert!(stdout.contains("Package: prism.core"), "{}", stdout);
+    assert!(stdout.contains("Pair"), "{}", stdout);
+}

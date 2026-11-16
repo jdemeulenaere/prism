@@ -13,7 +13,10 @@ pub mod root;
 pub mod scanner;
 
 pub use error::ResolveError;
-pub use graph::{library_key, DependencyGraph, SccCluster, SourceNode, SourceOrigin, SourceStore};
+pub use graph::{
+    library_key, library_parses, DependencyGraph, PrecompiledHeader, PrecompiledModules,
+    SccCluster, SourceNode, SourceOrigin, SourceStore,
+};
 pub use import::{candidate_target_path, resolve_import, resolve_import_with};
 pub use root::{
     absolute_path, discover_root, discover_root_from_segments, discover_root_from_segments_with,

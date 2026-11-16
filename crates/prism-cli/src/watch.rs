@@ -658,7 +658,14 @@ impl WatchSession {
     /// with the target of an import that does not resolve.
     fn graph(&mut self) -> Result<DependencyGraph, WorkspaceError> {
         validate_entry_file(&self.entry)?;
-        let graph = match DependencyGraph::from_entry_with(&self.entry, &mut self.store) {
+        // The library modules the precompiled library holds are never parsed (D8 of
+        // `precompiled-library`).
+        let precompiled = crate::workspace::precompiled_modules(self.options.library_image)?;
+        let graph = match DependencyGraph::from_entry_with_precompiled(
+            &self.entry,
+            &mut self.store,
+            precompiled,
+        ) {
             Ok(graph) => graph,
             Err(error) => {
                 // The files this attempt reached are watched too, so that fixing the file in

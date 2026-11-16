@@ -3,13 +3,17 @@
 //! `precompiled-library`).
 
 use crate::definitions::ProgramDefinitions;
+use crate::image::{LibraryImage, PrecompiledPhaseOne};
 use crate::WorkspaceError;
-use prism_abi::{declared_types, type_definitions, ContentHash, FileAbi, NominalHeader};
+use prism_abi::{
+    declared_types, type_definitions, AbiTypeDefinition, ContentHash, FileAbi, NominalHeader,
+};
+use prism_ast::{Declaration, SourceFile};
 use prism_library::Library;
 use prism_mir::{FileSummary, GenericRecord, MirFile};
 use prism_resolver::{DependencyGraph, SourceNode};
 use prism_typechecker::{MemberScope, TypedFile};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -130,16 +134,141 @@ pub fn elaborate_file(
     Ok(prism_compose_transform::compose_file(elaborated))
 }
 
+/// The headers of the types a file exports: read from its AST, or from the precompiled library.
+enum ExportedTypes<'a> {
+    Parsed(HashMap<&'a str, NominalHeader>),
+    /// Sorted by name.
+    Precompiled(Vec<(String, NominalHeader)>),
+}
+
+impl ExportedTypes<'_> {
+    fn get(&self, name: &str) -> Option<&NominalHeader> {
+        match self {
+            ExportedTypes::Parsed(types) => types.get(name),
+            ExportedTypes::Precompiled(types) => types
+                .binary_search_by(|(declared, _)| declared.as_str().cmp(name))
+                .ok()
+                .map(|index| &types[index].1),
+        }
+    }
+}
+
+/// What Phase 1 takes from `image` for each library file of `graph` (D8 of
+/// `precompiled-library`): a file whose entry holds its source, and each of whose imports is
+/// itself taken from the image with the ABI hash the entry recorded, so that everything its
+/// Phase 1 reads is what it read when the image was built. Files are visited in check order; a
+/// file of an import cycle is taken only with the whole cycle. A file not taken is parsed and
+/// extracted as without an image.
+fn precompiled_phase_one<'g>(
+    graph: &'g DependencyGraph,
+    image: &LibraryImage,
+) -> HashMap<&'g Path, PrecompiledPhaseOne> {
+    let mut taken: HashMap<&Path, PrecompiledPhaseOne> = HashMap::new();
+    for cluster in graph.topological_order() {
+        let members: HashSet<&Path> = cluster.files.iter().map(PathBuf::as_path).collect();
+        let mut phase_ones = Vec::with_capacity(cluster.files.len());
+        for path in &cluster.files {
+            let Some(phase_one) = graph
+                .get_node(path)
+                .filter(|node| node.is_library())
+                .and_then(|node| {
+                    let entry = image.entry(&module_path(node))?;
+                    if entry.source != node.source.as_bytes()
+                        || entry.imports.len() != node.direct_imports.len()
+                    {
+                        return None;
+                    }
+                    // Each import outside the cycle was taken with the recorded hash; one
+                    // inside it is checked once the whole cycle is decoded.
+                    let outside_taken = node.direct_imports.iter().zip(&entry.imports).all(
+                        |(import, (_, hash))| {
+                            members.contains(import.as_path())
+                                || taken
+                                    .get(import.as_path())
+                                    .is_some_and(|import| import.abi.abi_hash == *hash)
+                        },
+                    );
+                    if !outside_taken {
+                        return None;
+                    }
+                    Some((entry.imports.clone(), entry.phase_one()?))
+                })
+            else {
+                break;
+            };
+            phase_ones.push((path.as_path(), phase_one));
+        }
+        if phase_ones.len() != cluster.files.len() {
+            continue;
+        }
+        let hash_of = |import: &Path| {
+            phase_ones
+                .iter()
+                .find(|(path, _)| *path == import)
+                .map(|(_, (_, phase_one))| phase_one.abi.abi_hash)
+        };
+        let cycle_agrees = phase_ones.iter().all(|(path, (imports, _))| {
+            let node = graph.get_node(path).expect("node must exist in graph");
+            node.direct_imports
+                .iter()
+                .zip(imports)
+                .filter(|(import, _)| members.contains(import.as_path()))
+                .all(|(import, (_, hash))| hash_of(import) == Some(*hash))
+        });
+        if cycle_agrees {
+            taken.extend(
+                phase_ones
+                    .into_iter()
+                    .map(|(path, (_, phase_one))| (path, phase_one)),
+            );
+        }
+    }
+    taken
+}
+
 /// Phase 1: extracts the ABI of every file of `graph` from its AST alone. No body is read.
 pub fn extract_abis(
     graph: &DependencyGraph,
 ) -> Result<(ProgramAbis, ProgramDefinitions), WorkspaceError> {
+    extract_abis_with(graph, None)
+}
+
+/// [`extract_abis`], taking the Phase 1 of each library file that `image` holds with the same
+/// source, and whose imports it takes too, from the image: such a file's syntax tree is never
+/// built (D8 of `precompiled-library`). The caller passes the image only when it was built for
+/// the process's target.
+pub fn extract_abis_with(
+    graph: &DependencyGraph,
+    image: Option<&LibraryImage>,
+) -> Result<(ProgramAbis, ProgramDefinitions), WorkspaceError> {
+    // The parts of each file's Phase 1 that the image gives, moved apart.
+    let mut precompiled_headers: HashMap<&Path, Vec<(String, NominalHeader)>> = HashMap::new();
+    let mut precompiled_definitions: HashMap<&Path, Vec<AbiTypeDefinition>> = HashMap::new();
+    let mut precompiled_abis: HashMap<&Path, FileAbi> = HashMap::new();
+    if let Some(image) = image {
+        for (path, phase_one) in precompiled_phase_one(graph, image) {
+            let PrecompiledPhaseOne {
+                abi,
+                headers,
+                definitions,
+            } = phase_one;
+            precompiled_headers.insert(path, headers);
+            precompiled_definitions.insert(path, definitions);
+            precompiled_abis.insert(path, abi);
+        }
+    }
     // Phase 1a: the structs and enums each file exports, with their kinds and markers, read from
     // its AST alone.
-    let exported_types: HashMap<&Path, HashMap<&str, NominalHeader>> = graph
+    let exported_types: HashMap<&Path, ExportedTypes> = graph
         .nodes
         .iter()
-        .map(|(path, node)| (path.as_path(), declared_types(&node.source_file, true)))
+        .map(|(path, node)| {
+            let types = match precompiled_headers.remove(path.as_path()) {
+                Some(headers) => ExportedTypes::Precompiled(headers),
+                None => ExportedTypes::Parsed(declared_types(node.source_file(), true)),
+            };
+            (path.as_path(), types)
+        })
         .collect();
 
     // The binder of each file: its type names bound to the one direct import that exports them
@@ -162,9 +291,15 @@ pub fn extract_abis(
     // Phase 1a, continued: the definition of every struct and enum of every file, private ones
     // included, bound as Phase 1b binds signature types (D3 of `codegen-aggregates`).
     let mut definitions: ProgramDefinitions = HashMap::new();
-    for node in graph.nodes.values() {
-        let bind = |name: &str| bind_import(node, name);
-        for definition in type_definitions(&node.source_file, &module_path(node), &bind) {
+    for (path, node) in &graph.nodes {
+        let declared = match precompiled_definitions.remove(path.as_path()) {
+            Some(declared) => declared,
+            None => {
+                let bind = |name: &str| bind_import(node, name);
+                type_definitions(node.source_file(), &module_path(node), &bind)
+            }
+        };
+        for definition in declared {
             definitions
                 .entry((definition.module.clone(), definition.name.clone()))
                 .or_insert(definition);
@@ -181,9 +316,13 @@ pub fn extract_abis(
     // definitions of the types its exports reach.
     let mut abis: HashMap<PathBuf, FileAbi> = HashMap::new();
     for (file_path, node) in &graph.nodes {
+        if let Some(abi) = precompiled_abis.remove(file_path.as_path()) {
+            abis.insert(file_path.clone(), abi);
+            continue;
+        }
         let bind = |name: &str| bind_import(node, name);
         let abi = FileAbi::extract_with_origin(
-            &node.source_file,
+            node.source_file(),
             &module_path(node),
             &bind,
             &definition,
@@ -255,7 +394,7 @@ pub fn typecheck_file(
     }
 
     // Pass 1 (file-level forward declarations) and Pass 2 (function body checks)
-    let tree = checker.check_module(&node.source_file);
+    let tree = checker.check_module(node.source_file());
     let mut errors = checker.errors;
     // A library type named without its import is an error, not an opaque type, in every file
     // (D15 of `explicit-library`).
@@ -275,6 +414,20 @@ pub fn typecheck_file(
         typecheck_file(graph, abis, path).0
     });
     (tree, errors)
+}
+
+/// The name and initializer hash of each top-level value of `file`, in declaration order (D8 of
+/// `hot-reload`): what a value's storage is kept by across reloads.
+pub fn initializer_hashes(file: &SourceFile) -> Vec<(String, ContentHash)> {
+    file.declarations
+        .iter()
+        .filter_map(|declaration| match declaration {
+            Declaration::Var(value) => {
+                Some((value.name.clone(), prism_abi::initializer_hash(value)))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 /// Checks every module of `library` as the compiler checks a program (D13 of

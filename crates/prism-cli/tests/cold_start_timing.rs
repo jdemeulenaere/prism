@@ -8,7 +8,13 @@
 //! `PRISM_INSTRUCTION_STATS=1`; the benchmark prints each program's fewest instructions to
 //! `main` and its time to `main` in that run. Instructions are the compiling thread's, which a
 //! loaded machine does not move, so with `PRISM_ASSERT_TIMING=1` it fails above the bounds
-//! whatever the load.
+//! whatever the load. The todo app's warm start (`todo-warm`: its own build cache, filled by one
+//! run first) is reported beside them, not bounded.
+//!
+//! The figure is read from the line `timing: instructions to main <n>`, which `prism run` prints
+//! only with both `--timings` and `PRISM_INSTRUCTION_STATS=1` (`prism help`, ENVIRONMENT): by hand,
+//! `PRISM_CACHE=off PRISM_INSTRUCTION_STATS=1 prism run --timings --headless
+//! examples/apps/todo/main.prism`.
 //!
 //! `PRISM_ASSERT_TIMING=1 cargo test --release -p prism-cli --test cold_start_timing -- --ignored --nocapture`
 
@@ -27,15 +33,17 @@ struct Program {
     bound: Option<u64>,
     files: Vec<(String, String)>,
     entry: &'static str,
+    /// Whether it starts warm, from a build cache of its own that one run filled first.
+    warm: bool,
 }
 
-/// The bounds in instructions to `main`: what stopping point 1 of `precompiled-library`
-/// measured (211.6 M, 266.7 M and 44.5 M, the library precompiled) plus 5%, the owner's rule
-/// (its `design.md`, "Measured at stopping point 1"). The design's interim bounds were 255 M,
-/// 325 M and 55 M.
-const TODO_BOUND: u64 = 223_000_000;
-const MAP_SET_BOUND: u64 = 281_000_000;
-const PRINTLN_BOUND: u64 = 47_000_000;
+/// The bounds in instructions to `main`: what the end of group 4 of `precompiled-library`
+/// measured (194.9 M, 235.9 M and 41.8 M, no library file parsed) plus 5%, the owner's rule
+/// (its `design.md`, "Measured at the end of group 4"). Stopping point 1's were 223 M, 281 M
+/// and 47 M; the design's projections for group 4 were 230 M, 280 M and 50 M.
+const TODO_BOUND: u64 = 205_000_000;
+const MAP_SET_BOUND: u64 = 248_000_000;
+const PRINTLN_BOUND: u64 = 44_000_000;
 
 fn todo_files(main: &str) -> Vec<(String, String)> {
     let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/apps/todo");
@@ -74,6 +82,14 @@ fn programs() -> Vec<Program> {
             bound: Some(TODO_BOUND),
             files: todo_files(&todo_main("", "")),
             entry: "apps/todo/main.prism",
+            warm: false,
+        },
+        Program {
+            name: "todo-warm",
+            bound: None,
+            files: todo_files(&todo_main("", "")),
+            entry: "apps/todo/main.prism",
+            warm: true,
         },
         Program {
             name: "list",
@@ -83,6 +99,7 @@ fn programs() -> Vec<Program> {
                 "    val list = mutableListOf(1, 2, 3)\n",
             )),
             entry: "apps/todo/main.prism",
+            warm: false,
         },
         Program {
             name: "map-set",
@@ -96,6 +113,7 @@ fn programs() -> Vec<Program> {
                  \x20   val set = mutableSetOf(\"x\")\n    set.add(\"y\")\n",
             )),
             entry: "apps/todo/main.prism",
+            warm: false,
         },
         Program {
             name: "println",
@@ -106,6 +124,7 @@ fn programs() -> Vec<Program> {
                     .to_string(),
             )],
             entry: "hello/main.prism",
+            warm: false,
         },
     ]
 }
@@ -132,10 +151,16 @@ fn number(text: &str, label: &str) -> Option<f64> {
     line[label.len()..].split_whitespace().next()?.parse().ok()
 }
 
-/// One cold run of `entry` in `root`: its instructions and its milliseconds to `main`.
-fn run(root: &Path, entry: &str) -> (u64, f64) {
+/// One run of `entry` in `root`, cold or from the build cache `root/cache` when `warm`: its
+/// instructions and its milliseconds to `main`.
+fn run(root: &Path, entry: &str, warm: bool) -> (u64, f64) {
+    let cache = if warm {
+        root.join("cache").into_os_string()
+    } else {
+        "off".into()
+    };
     let output = Command::new(env!("CARGO_BIN_EXE_prism"))
-        .env("PRISM_CACHE", "off")
+        .env("PRISM_CACHE", cache)
         .env("PRISM_INSTRUCTION_STATS", "1")
         .args(["run", "--timings", "--headless", entry])
         .current_dir(root)
@@ -158,11 +183,17 @@ fn cold_starts_are_bounded_in_instructions() {
         .iter()
         .map(|program| workspace(program.name, &program.files))
         .collect();
+    // A warm program's cache is filled by one run first.
+    for (program, root) in programs.iter().zip(&roots) {
+        if program.warm {
+            run(root, program.entry, true);
+        }
+    }
     let mut runs: Vec<Vec<(u64, f64)>> = vec![Vec::new(); programs.len()];
     // The programs take turns, so that a busy minute of the machine reaches all of them.
     for _ in 0..RUNS {
         for (index, program) in programs.iter().enumerate() {
-            runs[index].push(run(&roots[index], program.entry));
+            runs[index].push(run(&roots[index], program.entry, program.warm));
         }
     }
     let mut over = Vec::new();

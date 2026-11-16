@@ -11,7 +11,36 @@ use prism_ast::SourceFile;
 use prism_library::{Library, ROOT_PACKAGE};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
+
+/// What a precompiled library knows of the library modules it holds, so that a graph reaching
+/// one needs not parse it (D8 of `precompiled-library`): its package and its direct imports,
+/// which its source determines.
+pub trait PrecompiledModules {
+    /// The package and direct imports of the library module `module` when the precompiled
+    /// library holds it built from exactly `source`, else `None`.
+    fn module_header(&self, module: &str, source: &str) -> Option<PrecompiledHeader>;
+}
+
+/// The package segments and direct imports (module paths, in import order) of a precompiled
+/// library module: what its parse would give a graph.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrecompiledHeader {
+    pub package: Vec<String>,
+    pub imports: Vec<String>,
+}
+
+/// The number of library syntax trees the process's graphs have obtained ([`library_parses`]).
+static LIBRARY_PARSES: AtomicUsize = AtomicUsize::new(0);
+
+/// The number of times a library module's syntax tree was needed in this process, whether it
+/// was parsed or taken from the trees parsed before: a program whose library files the
+/// precompiled library serves needs none on a start or a check (D8 of `precompiled-library`).
+/// For tests, which read it in a process of their own.
+pub fn library_parses() -> usize {
+    LIBRARY_PARSES.load(Ordering::Relaxed)
+}
 
 /// Where a source file comes from (D2 of `standard-library`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -30,7 +59,7 @@ pub fn library_key(module: &str) -> PathBuf {
 }
 
 /// A compiled compilation unit in the dependency graph.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct SourceNode {
     /// Canonical path to this source file; for a library module its virtual key
     /// ([`library_key`]).
@@ -44,9 +73,10 @@ pub struct SourceNode {
     /// The source text that was parsed, so that later stages (the build cache's content key)
     /// see exactly what was checked even if the file changes on disk meanwhile.
     pub source: String,
-    /// Parsed AST of the source file, shared with the store or the process's parsed library
-    /// that keeps it: a graph is built without copying a syntax tree.
-    pub source_file: Arc<SourceFile>,
+    /// Parsed AST of the source file ([`SourceNode::source_file`]), shared with the store or
+    /// the process's parsed library that keeps it: a graph is built without copying a syntax
+    /// tree. Empty until first used for a library module the precompiled library holds.
+    syntax: OnceLock<Arc<SourceFile>>,
     /// Resolved target paths of direct imports.
     pub direct_imports: Vec<PathBuf>,
     /// The member modules, by key, whose members of the built-in types a workspace file sees
@@ -55,10 +85,47 @@ pub struct SourceNode {
     pub member_imports: Vec<PathBuf>,
 }
 
+/// Two nodes are equal when their fields are: the syntax tree follows from the source, parsed
+/// or not yet.
+impl PartialEq for SourceNode {
+    fn eq(&self, other: &Self) -> bool {
+        self.path == other.path
+            && self.origin == other.origin
+            && self.workspace_root == other.workspace_root
+            && self.package == other.package
+            && self.source == other.source
+            && self.direct_imports == other.direct_imports
+            && self.member_imports == other.member_imports
+    }
+}
+
+impl Eq for SourceNode {}
+
 impl SourceNode {
     /// Whether the node is a module of the bundled library.
     pub fn is_library(&self) -> bool {
         self.origin == SourceOrigin::Library
+    }
+
+    /// The node's syntax tree. A library module that the precompiled library holds is parsed
+    /// here, on first use, from its embedded source (D8 of `precompiled-library`): a start or
+    /// a check of a program it serves never asks, and a dump, a quote of its source in a
+    /// diagnostic or a check of a file it does not serve gets the tree it always had.
+    pub fn source_file(&self) -> &Arc<SourceFile> {
+        self.syntax.get_or_init(|| {
+            let module = library_module_of(&self.path);
+            parse_library_module(module, &self.source).unwrap_or_else(|error| {
+                panic!(
+                    "the precompiled library module {} was built from a source that parses: {}",
+                    module, error
+                )
+            })
+        })
+    }
+
+    /// Whether the node's syntax tree has been built.
+    pub fn is_parsed(&self) -> bool {
+        self.syntax.get().is_some()
     }
 
     /// The node's direct imports, then its member modules: every file whose ABI its Phase 2
@@ -113,7 +180,17 @@ impl DependencyGraph {
         entry_files: &[impl AsRef<Path>],
         library: &Library,
     ) -> Result<Self, ResolveError> {
-        Self::build(entry_files, &mut SourceStore::new(), library)
+        Self::build(entry_files, &mut SourceStore::new(), library, None)
+    }
+
+    /// [`DependencyGraph::from_entries_with_library`], taking each library module that
+    /// `precompiled` holds with its source from it, unparsed (D8 of `precompiled-library`).
+    pub fn from_entries_with_precompiled(
+        entry_files: &[impl AsRef<Path>],
+        library: &Library,
+        precompiled: Option<&dyn PrecompiledModules>,
+    ) -> Result<Self, ResolveError> {
+        Self::build(entry_files, &mut SourceStore::new(), library, precompiled)
     }
 
     /// The graph of every module of `library`, with no workspace file: what the library's own
@@ -129,7 +206,7 @@ impl DependencyGraph {
             if nodes.contains_key(&path) {
                 continue;
             }
-            let node = library_node(&path, library, &PathBuf::new())?;
+            let node = library_node(&path, library, &PathBuf::new(), None)?;
             worklist.extend(node.direct_imports.iter().cloned());
             nodes.insert(path, node);
         }
@@ -154,13 +231,24 @@ impl DependencyGraph {
         entry_file: &Path,
         store: &mut SourceStore,
     ) -> Result<Self, ResolveError> {
-        Self::build(&[entry_file], store, Library::bundled())
+        Self::build(&[entry_file], store, Library::bundled(), None)
+    }
+
+    /// [`DependencyGraph::from_entry_with`], taking each library module that `precompiled`
+    /// holds with its source from it, unparsed (D8 of `precompiled-library`).
+    pub fn from_entry_with_precompiled(
+        entry_file: &Path,
+        store: &mut SourceStore,
+        precompiled: Option<&dyn PrecompiledModules>,
+    ) -> Result<Self, ResolveError> {
+        Self::build(&[entry_file], store, Library::bundled(), precompiled)
     }
 
     fn build(
         entry_files: &[impl AsRef<Path>],
         store: &mut SourceStore,
         library: &Library,
+        precompiled: Option<&dyn PrecompiledModules>,
     ) -> Result<Self, ResolveError> {
         if entry_files.is_empty() {
             return Err(ResolveError::Io {
@@ -205,7 +293,7 @@ impl DependencyGraph {
             // A library module is loaded from the library, under its virtual key (D2 of
             // `standard-library`).
             if library_keys.contains(&current_path) {
-                let node = library_node(&current_path, library, &authoritative_root)?;
+                let node = library_node(&current_path, library, &authoritative_root, precompiled)?;
                 for import in &node.direct_imports {
                     library_keys.insert(import.clone());
                     if !visited.contains(import) {
@@ -297,7 +385,7 @@ impl DependencyGraph {
                 workspace_root: authoritative_root.clone(),
                 package,
                 source: content,
-                source_file,
+                syntax: OnceLock::from(source_file),
                 direct_imports,
                 member_imports: member_modules.clone(),
             };
@@ -492,19 +580,27 @@ impl SourceStore {
     }
 }
 
+/// The module path of the library module whose key is `key` (`prism/core` for
+/// `prism/core.prism`).
+fn library_module_of(key: &Path) -> &str {
+    key.to_str()
+        .and_then(|key| key.strip_suffix(".prism"))
+        .unwrap_or_default()
+}
+
 /// The node of the library module whose key is `key`: its embedded source, parsed once per
 /// process for the bundled library, with its imports resolved within the library only (D2 of
 /// `standard-library`). A library file sees no member module implicitly (D7 of
-/// `explicit-library`).
+/// `explicit-library`). A module that `precompiled` holds with this source is not parsed: its
+/// package and imports are the precompiled library's, and its tree is parsed on first use
+/// (D8 of `precompiled-library`).
 fn library_node(
     key: &Path,
     library: &Library,
     workspace_root: &Path,
+    precompiled: Option<&dyn PrecompiledModules>,
 ) -> Result<SourceNode, ResolveError> {
-    let module = key
-        .to_str()
-        .and_then(|key| key.strip_suffix(".prism"))
-        .unwrap_or_default();
+    let module = library_module_of(key);
     let source = library
         .module(module)
         .ok_or_else(|| ResolveError::LibraryImportNotFound {
@@ -514,8 +610,26 @@ fn library_node(
         })?
         .source
         .clone();
+    // Its imports name modules of the bundled library, which a test library keeps: it only adds
+    // or replaces modules.
+    if let Some(header) = precompiled.and_then(|image| image.module_header(module, &source)) {
+        return Ok(SourceNode {
+            path: key.to_path_buf(),
+            origin: SourceOrigin::Library,
+            workspace_root: workspace_root.to_path_buf(),
+            package: header.package,
+            source,
+            syntax: OnceLock::new(),
+            direct_imports: header
+                .imports
+                .iter()
+                .map(|import| library_key(import))
+                .collect(),
+            member_imports: Vec::new(),
+        });
+    }
     let source_file =
-        parse_library_module(module, &source, library).map_err(|error| ResolveError::Parse {
+        parse_library_module(module, &source).map_err(|error| ResolveError::Parse {
             path: key.to_path_buf(),
             source: source.clone(),
             error,
@@ -567,23 +681,26 @@ fn library_node(
         workspace_root: workspace_root.to_path_buf(),
         package,
         source,
-        source_file,
+        syntax: OnceLock::from(source_file),
         direct_imports,
         member_imports: Vec::new(),
     })
 }
 
-/// The syntax tree of the library module `module` with `source`: for the bundled library, the
+/// The syntax tree of the library module `module` with `source`: for a bundled module, the
 /// tree parsed by the first graph of the process that reached it, so that a watch session that
-/// rebuilds its graph after every edit never parses the library again.
+/// rebuilds its graph after every edit never parses the library again. Counted by
+/// [`library_parses`].
 fn parse_library_module(
     module: &str,
     source: &str,
-    library: &Library,
 ) -> Result<Arc<SourceFile>, prism_parser::ParseError> {
     type Parsed = HashMap<String, Arc<SourceFile>>;
     static PARSED: OnceLock<std::sync::Mutex<Parsed>> = OnceLock::new();
-    let bundled = library.module(module) == Library::bundled().module(module);
+    LIBRARY_PARSES.fetch_add(1, Ordering::Relaxed);
+    let bundled = Library::bundled()
+        .module(module)
+        .is_some_and(|bundled| bundled.source == source);
     if !bundled {
         return prism_parser::parse_source(source).map(Arc::new);
     }

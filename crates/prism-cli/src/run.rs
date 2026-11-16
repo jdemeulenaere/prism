@@ -391,11 +391,14 @@ pub(crate) fn build_program(
         image,
     } = request;
     let (graph, cache, running) = (*graph, *cache, *running);
-    let (abis, definitions) = extract_abis(graph)?;
     let target = prism_codegen::isa::target_identity().map_err(WorkspaceError::Backend)?;
+    let image = image.filter(|image| image.is_for(&target));
+    // A library file the precompiled library holds gives its Phase 1 from it, unparsed (D8 of
+    // `precompiled-library`).
+    let (abis, definitions) = prism_pipeline::extract_abis_with(graph, image)?;
     // The library files the precompiled library serves: no check key, no cache entry, no
     // Phase 2 (D6 and D9 of `precompiled-library`).
-    let mut served = served_library_files(graph, &abis, image.filter(|i| i.is_for(&target)));
+    let mut served = served_library_files(graph, &abis, image);
 
     let mut files: Vec<FileState> = Vec::new();
     // The code of the files whose unit entry gave their summary, by position in `files`.
@@ -624,7 +627,16 @@ pub(crate) fn build_program(
                 artifact
             }
         };
-        value_keys.extend(initializer_hashes(&file.module, node));
+        match &file.precompiled {
+            Some(entry) => value_keys.extend(
+                entry
+                    .initializer_hashes()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|(name, hash)| (format!("{}::{}", file.module, name), hash)),
+            ),
+            None => value_keys.extend(initializer_hashes(&file.module, node)),
+        }
         units.push(BuiltUnit { id, artifact });
     }
     // The library entry of this program, for its next start.
@@ -754,16 +766,9 @@ fn initializer_hashes<'a>(
     module: &'a str,
     node: &'a SourceNode,
 ) -> impl Iterator<Item = (String, ContentHash)> + 'a {
-    node.source_file
-        .declarations
-        .iter()
-        .filter_map(move |declaration| match declaration {
-            prism_ast::Declaration::Var(value) => Some((
-                format!("{}::{}", module, value.name),
-                prism_abi::initializer_hash(value),
-            )),
-            _ => None,
-        })
+    prism_pipeline::initializer_hashes(node.source_file())
+        .into_iter()
+        .map(move |(name, hash)| (format!("{}::{}", module, name), hash))
 }
 
 /// Compiles the program whose entry file is `entry`: every file it transitively imports,
@@ -784,7 +789,11 @@ pub fn compile_program_with(
 ) -> Result<CompiledProgram, WorkspaceError> {
     let start = Instant::now();
     validate_entry_file(entry)?;
-    let graph = DependencyGraph::from_entries_with_library(&[entry], &options.library)?;
+    let graph = DependencyGraph::from_entries_with_precompiled(
+        &[entry],
+        &options.library,
+        crate::workspace::precompiled_modules(options.library_image)?,
+    )?;
     assert_workspace_boundary(&graph)?;
     let entry_path = entry_in_graph(&graph, entry)?;
     let graph_time = start.elapsed();

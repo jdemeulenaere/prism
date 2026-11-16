@@ -7,6 +7,7 @@
 //! `mir` spec, [`mir`] for the data model and its invariants, and [`dump`] for the text form
 //! `prism dump-mir` prints.
 
+pub mod abi_codec;
 mod build;
 pub mod codec;
 pub mod dump;

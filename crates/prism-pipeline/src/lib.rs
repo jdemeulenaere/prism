@@ -21,6 +21,6 @@ mod unwritten_members;
 pub use definitions::{program_types, ProgramDefinitions};
 pub use error::WorkspaceError;
 pub use phases::{
-    check_library, elaborate_and_summarize, elaborate_file, extract_abis, module_path, source_of,
-    typecheck_file, ElaboratedFile, ProgramAbis,
+    check_library, elaborate_and_summarize, elaborate_file, extract_abis, extract_abis_with,
+    initializer_hashes, module_path, source_of, typecheck_file, ElaboratedFile, ProgramAbis,
 };

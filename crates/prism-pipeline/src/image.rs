@@ -1,12 +1,15 @@
 //! The precompiled library (D3 of `precompiled-library`): every bundled library file's outputs,
 //! built when the compiler is built, for the build machine's target.
 //!
-//! The image holds, for each library file, the exact source it was built from, its direct
-//! imports with the ABI hash of each as its check saw them, its own ABI hash, its summary, its
-//! generic records and its unit, the relocatable artifact the build cache stores. A program
-//! takes a file from it only when the file's inputs are the entry's ([`LibraryImage::serves`]):
-//! its source byte for byte, its imports' ABI hashes, and the target identity, the compiler
-//! being the one that built the image by construction (D6).
+//! The image holds, for each library file, the exact source it was built from, its package, its
+//! direct imports with the ABI hash of each as its check saw them, its own ABI hash, its summary,
+//! its generic records and its unit, the relocatable artifact the build cache stores; and what
+//! Phase 1 gives the file (D8): its `FileAbi`, the headers of the types it exports, the
+//! definitions of every type it declares and its top-level values' initializer hashes, so that a
+//! program it serves never parses the file. A program takes a file from it only when the file's
+//! inputs are the entry's ([`LibraryImage::serves`]): its source byte for byte, its imports' ABI
+//! hashes, and the target identity, the compiler being the one that built the image by
+//! construction (D6).
 //!
 //! The format, written with `prism_mir::codec`: the magic `PRISMLIB`, the format version, the
 //! target identity, the module count, then an index sorted by module path, each entry its module
@@ -15,31 +18,45 @@
 //! image, so a program decodes only the files it reaches.
 
 use crate::{
-    elaborate_and_summarize, extract_abis, module_path, source_of, ProgramAbis, WorkspaceError,
+    elaborate_and_summarize, extract_abis, initializer_hashes, module_path, source_of, ProgramAbis,
+    ProgramDefinitions, WorkspaceError,
 };
-use prism_abi::ContentHash;
+use prism_abi::{AbiTypeDefinition, ContentHash, FileAbi, NominalHeader};
 use prism_codegen::UnitArtifact;
 use prism_library::Library;
 use prism_mir::codec::{Decoder, Encoder};
 use prism_mir::{FileSummary, GenericRecord};
-use prism_resolver::{DependencyGraph, SourceNode};
+use prism_resolver::{DependencyGraph, PrecompiledHeader, PrecompiledModules, SourceNode};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// The image's first bytes.
 const MAGIC: &[u8; 8] = b"PRISMLIB";
 
-/// The version of the image's format: an image of another version is read as no image.
-pub const IMAGE_FORMAT_VERSION: u32 = 1;
+/// The version of the image's format: an image of another version is read as no image. Version
+/// 2 added each module's package and Phase 1 (D8).
+pub const IMAGE_FORMAT_VERSION: u32 = 2;
 
 /// One library file's outputs, as the builder writes them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImageModule {
     pub module: String,
     pub source: String,
+    /// Its package's segments, as its declaration writes them.
+    pub package: Vec<String>,
     /// Each direct import's module path and ABI hash, in import order.
     pub imports: Vec<(String, ContentHash)>,
     pub abi_hash: ContentHash,
+    /// The encoding of its `FileAbi` (`prism_mir::abi_codec`).
+    pub abi: Vec<u8>,
+    /// The encoding of the headers of the types it exports, sorted by name.
+    pub headers: Vec<u8>,
+    /// The encoding of the definitions of every type it declares, private ones included,
+    /// sorted by name.
+    pub definitions: Vec<u8>,
+    /// The encoding of its top-level values' names and initializer hashes, in declaration
+    /// order.
+    pub initializers: Vec<u8>,
     /// The encoding of its `FileSummary`.
     pub summary: Vec<u8>,
     /// Each generic record's Monomorphization Hash and encoding, in the summary's order.
@@ -53,8 +70,13 @@ pub struct ImageModule {
 pub struct ImageEntry {
     pub module: &'static str,
     pub source: &'static [u8],
+    pub package: &'static [u8],
     pub imports: Vec<(&'static [u8], ContentHash)>,
     pub abi_hash: ContentHash,
+    pub abi: &'static [u8],
+    pub headers: &'static [u8],
+    pub definitions: &'static [u8],
+    pub initializers: &'static [u8],
     pub summary: &'static [u8],
     pub records: Vec<(ContentHash, &'static [u8])>,
     pub unit: &'static [u8],
@@ -74,6 +96,26 @@ impl ImageEntry {
         UnitArtifact::decode(self.unit)
     }
 
+    /// The file's package segments.
+    pub fn package(&self) -> Option<Vec<String>> {
+        prism_mir::codec::decode(self.package)
+    }
+
+    /// What Phase 1 gives the file: its ABI, its exported types' headers and its types'
+    /// definitions.
+    pub fn phase_one(&self) -> Option<PrecompiledPhaseOne> {
+        Some(PrecompiledPhaseOne {
+            abi: prism_mir::codec::decode(self.abi)?,
+            headers: prism_mir::codec::decode(self.headers)?,
+            definitions: prism_mir::codec::decode(self.definitions)?,
+        })
+    }
+
+    /// Each top-level value's name and initializer hash, in declaration order.
+    pub fn initializer_hashes(&self) -> Option<Vec<(String, ContentHash)>> {
+        prism_mir::codec::decode(self.initializers)
+    }
+
     /// The entry as the builder writes it, for tests that compare an entry with a fresh
     /// compilation or write an image of another target identity. `None` when its source or
     /// an import's module path is not UTF-8.
@@ -81,6 +123,11 @@ impl ImageEntry {
         Some(ImageModule {
             module: self.module.to_string(),
             source: std::str::from_utf8(self.source).ok()?.to_string(),
+            package: self.package()?,
+            abi: self.abi.to_vec(),
+            headers: self.headers.to_vec(),
+            definitions: self.definitions.to_vec(),
+            initializers: self.initializers.to_vec(),
             imports: self
                 .imports
                 .iter()
@@ -102,6 +149,15 @@ impl ImageEntry {
         let (_, bytes) = self.records.iter().find(|(record, _)| record == hash)?;
         GenericRecord::decode(bytes)
     }
+}
+
+/// What Phase 1 gives a library file, read from the image (D8): its ABI, the headers of the
+/// types it exports, sorted by name, and the definitions of every type it declares.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrecompiledPhaseOne {
+    pub abi: FileAbi,
+    pub headers: Vec<(String, NominalHeader)>,
+    pub definitions: Vec<AbiTypeDefinition>,
 }
 
 /// An image's index entry: a module path and its body's range.
@@ -220,10 +276,30 @@ impl LibraryImage {
     }
 }
 
+/// A graph takes a library module's package and imports from the image when the image holds
+/// it with the same source, and parses it only when something needs its tree (D8).
+impl PrecompiledModules for LibraryImage {
+    fn module_header(&self, module: &str, source: &str) -> Option<PrecompiledHeader> {
+        let entry = self.entry(module)?;
+        if entry.source != source.as_bytes() {
+            return None;
+        }
+        Some(PrecompiledHeader {
+            package: entry.package()?,
+            imports: entry
+                .imports
+                .iter()
+                .map(|(import, _)| Some(std::str::from_utf8(import).ok()?.to_string()))
+                .collect::<Option<_>>()?,
+        })
+    }
+}
+
 /// The entry of `module` whose body is `bytes`.
 fn decode_entry(module: &'static str, bytes: &'static [u8]) -> Option<ImageEntry> {
     let mut decoder = Decoder::new(bytes);
     let source = decoder.bytes()?;
+    let package = decoder.bytes()?;
     let count = decoder.sequence_length()?;
     let mut imports = Vec::with_capacity(count);
     for _ in 0..count {
@@ -231,6 +307,10 @@ fn decode_entry(module: &'static str, bytes: &'static [u8]) -> Option<ImageEntry
         imports.push((import, ContentHash(decoder.decode()?)));
     }
     let abi_hash = ContentHash(decoder.decode()?);
+    let abi = decoder.bytes()?;
+    let headers = decoder.bytes()?;
+    let definitions = decoder.bytes()?;
+    let initializers = decoder.bytes()?;
     let summary = decoder.bytes()?;
     let count = decoder.sequence_length()?;
     let mut records = Vec::with_capacity(count);
@@ -249,8 +329,13 @@ fn decode_entry(module: &'static str, bytes: &'static [u8]) -> Option<ImageEntry
     Some(ImageEntry {
         module,
         source,
+        package,
         imports,
         abi_hash,
+        abi,
+        headers,
+        definitions,
+        initializers,
         summary,
         records,
         unit,
@@ -286,12 +371,17 @@ pub fn encode_image(target: &str, modules: &[ImageModule]) -> Vec<u8> {
 fn encode_entry(module: &ImageModule) -> Vec<u8> {
     let mut encoder = Encoder::new();
     encoder.bytes(module.source.as_bytes());
+    encoder.bytes(&prism_mir::codec::encode(&module.package));
     encoder.length(module.imports.len());
     for (import, hash) in &module.imports {
         encoder.bytes(import.as_bytes());
         encoder.encode(&hash.0);
     }
     encoder.encode(&module.abi_hash.0);
+    encoder.bytes(&module.abi);
+    encoder.bytes(&module.headers);
+    encoder.bytes(&module.definitions);
+    encoder.bytes(&module.initializers);
     encoder.bytes(&module.summary);
     encoder.length(module.records.len());
     for (hash, record) in &module.records {
@@ -313,14 +403,29 @@ pub struct LeftOut {
 }
 
 /// The outputs of the library file at `path` of `graph`, compiled from its source as a program
-/// compiles it: Phase 2, the backend's support check, its unit; or its errors.
+/// compiles it: its Phase 1 (from `abis` and `definitions`, which [`extract_abis`] gave), Phase
+/// 2, the backend's support check, its unit; or its errors.
 pub fn compile_library_file(
     graph: &DependencyGraph,
     abis: &ProgramAbis,
+    definitions: &ProgramDefinitions,
     linker: &mut prism_codegen::Linker,
     path: &Path,
 ) -> Result<ImageModule, WorkspaceError> {
     let node = graph.get_node(path).expect("node must exist in graph");
+    let module = module_path(node);
+    let mut headers: Vec<(String, NominalHeader)> =
+        prism_abi::declared_types(node.source_file(), true)
+            .into_iter()
+            .map(|(name, header)| (name.to_string(), header))
+            .collect();
+    headers.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut declared: Vec<AbiTypeDefinition> = definitions
+        .iter()
+        .filter(|((defining, _), _)| *defining == module)
+        .map(|(_, definition)| definition.clone())
+        .collect();
+    declared.sort_by(|a, b| a.name.cmp(&b.name));
     let file = elaborate_and_summarize(graph, abis, path)?;
     prism_codegen::check_file(&file.mir).map_err(|errors| WorkspaceError::Codegen {
         path: path.to_path_buf(),
@@ -339,6 +444,11 @@ pub fn compile_library_file(
     Ok(ImageModule {
         module: module_path(node),
         source: node.source.clone(),
+        package: node.package.clone(),
+        abi: prism_mir::codec::encode(&abis[path]),
+        headers: prism_mir::codec::encode(&headers),
+        definitions: prism_mir::codec::encode(&declared),
+        initializers: prism_mir::codec::encode(&initializer_hashes(node.source_file())),
         imports: node
             .imports_with_member_modules()
             .map(|import| {
@@ -367,7 +477,7 @@ pub fn compile_library_file(
 /// start.
 pub fn build_library_image(library: &Library) -> Result<(Vec<u8>, Vec<LeftOut>), WorkspaceError> {
     let graph = DependencyGraph::from_library(library)?;
-    let (abis, _) = extract_abis(&graph)?;
+    let (abis, definitions) = extract_abis(&graph)?;
     let target = prism_codegen::isa::target_identity().map_err(WorkspaceError::Backend)?;
     let mut linker = prism_codegen::Linker::new().map_err(WorkspaceError::Backend)?;
     let mut modules = Vec::new();
@@ -391,7 +501,7 @@ pub fn build_library_image(library: &Library) -> Result<(Vec<u8>, Vec<LeftOut>),
                 });
                 continue;
             }
-            match compile_library_file(&graph, &abis, &mut linker, path) {
+            match compile_library_file(&graph, &abis, &definitions, &mut linker, path) {
                 Ok(compiled) => modules.push(compiled),
                 Err(error) => {
                     failed.insert(path);
@@ -444,8 +554,13 @@ mod tests {
         ImageModule {
             module: name.to_string(),
             source: source.to_string(),
+            package: vec!["prism".to_string()],
             imports: vec![("prism/a".to_string(), ContentHash::of(b"a"))],
             abi_hash: ContentHash::of(source.as_bytes()),
+            abi: vec![10],
+            headers: vec![11, 12],
+            definitions: vec![13],
+            initializers: vec![14, 15, 16],
             summary: vec![1, 2, 3],
             records: vec![(ContentHash::of(b"r"), vec![4, 5])],
             unit: vec![6, 7, 8, 9],
@@ -469,7 +584,13 @@ mod tests {
             assert_eq!(entry.source, written.source.as_bytes());
             assert_eq!(entry.imports, [(&b"prism/a"[..], ContentHash::of(b"a"))]);
             assert_eq!(entry.abi_hash, written.abi_hash);
+            assert_eq!(entry.package(), Some(written.package.clone()));
+            assert_eq!(entry.abi, &written.abi[..]);
+            assert_eq!(entry.headers, &written.headers[..]);
+            assert_eq!(entry.definitions, &written.definitions[..]);
+            assert_eq!(entry.initializers, &written.initializers[..]);
             assert_eq!(entry.summary, &written.summary[..]);
+            assert_eq!(entry.to_module().as_ref(), Some(written));
             assert_eq!(entry.records, [(ContentHash::of(b"r"), &[4u8, 5][..])]);
             assert_eq!(entry.unit, &written.unit[..]);
         }
