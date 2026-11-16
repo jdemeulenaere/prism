@@ -63,6 +63,9 @@ pub enum Item {
 pub struct ClassItem {
     pub id: NominalId,
     pub visibility: Visibility,
+    /// The type parameters of a generic class or interface, with their variance and bounds
+    /// (D2 of `generic-classes`).
+    pub type_parameters: Vec<crate::types::TypeParameter>,
     pub properties: Vec<ClassProperty>,
     /// Whether it is an interface, which has no contents (D2 of `interfaces-and-inheritance`).
     pub is_interface: bool,
@@ -294,6 +297,14 @@ impl DeclarationPath {
 
     /// The path of the extension `name` on `receiver`, declared in `module`.
     pub fn extension(module: impl Into<String>, receiver: Type, name: impl Into<String>) -> Self {
+        // A class's or an interface's arguments are erased (D2 of `generic-classes`): a member
+        // of `Box<T>` is named by `Box`, whatever the arguments of the receiver it is reached
+        // on.
+        let receiver = match receiver {
+            Type::Class { id, .. } => Type::plain_class(id),
+            Type::Interface { id, .. } => Type::plain_interface(id),
+            other => other,
+        };
         Self {
             module: module.into(),
             receiver: Some(receiver),

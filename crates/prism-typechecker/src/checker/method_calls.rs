@@ -182,6 +182,42 @@ impl TypeChecker {
             return self.method_call_on(call, upcast, false, false, span);
         }
 
+        // A member of `Any` on a value of a word type parameter is called on the word it
+        // holds; one of its bound's after them (D6 of `generic-classes`).
+        if !is_safe_nav {
+            if let Type::Parameter(parameter) = peel_indirection(&receiver_ty) {
+                if parameter.is_word
+                    && self.member(&Type::Any, member).is_none()
+                    && parameter.upper_bound.is_some()
+                {
+                    if let Some(bound) = self.bound_receiver(receiver) {
+                        let call = MethodCall {
+                            callee,
+                            target,
+                            member,
+                            is_safe_nav,
+                            type_arguments,
+                            args,
+                            expected,
+                        };
+                        return self.method_call_on(call, bound, false, false, span);
+                    }
+                }
+                if parameter.is_word && self.member(&Type::Any, member).is_some() {
+                    let word = self.any_value(receiver);
+                    let call = MethodCall {
+                        callee,
+                        target,
+                        member,
+                        is_safe_nav,
+                        type_arguments,
+                        args,
+                        expected,
+                    };
+                    return self.method_call_on(call, word, false, false, span);
+                }
+            }
+        }
         // A member of `Any` is found on a class value after the class's own members and
         // before any extension (D9 and D16 of `classes`): the object is the word it is called
         // on.
@@ -976,6 +1012,26 @@ impl TypeChecker {
     /// receiver: equals it, for a concrete receiver, or instantiates it, for a generic one.
     pub(super) fn receiver_matches(&self, extension: &Extension, reached: &Type) -> bool {
         let type_parameters = extension.symbol.type_parameters();
+        // A member of a generic class or interface is called on a value of the class with any
+        // arguments, which the call substitutes (D3 of `generic-classes`).
+        if type_parameters.is_empty() {
+            if let (
+                Type::Class {
+                    id: declared,
+                    arguments,
+                }
+                | Type::Interface {
+                    id: declared,
+                    arguments,
+                },
+                Type::Class { id, .. } | Type::Interface { id, .. },
+            ) = (&extension.receiver, reached)
+            {
+                if !arguments.is_empty() && declared == id {
+                    return true;
+                }
+            }
+        }
         let declared = if type_parameters.is_empty() {
             extension.receiver.clone()
         } else {
@@ -1056,8 +1112,33 @@ impl TypeChecker {
             (**ret).clone(),
             *vararg,
         );
+        // A member of a generic class or interface: the arguments are checked against its
+        // declared types with the receiver's arguments substituted, and the call records the
+        // declared form, a word at each word position (D3 of `generic-classes`).
+        let class_arguments = match &extension.receiver {
+            Type::Class { id, .. } | Type::Interface { id, .. } if type_parameters.is_empty() => {
+                self.member_arguments(reached, id)
+            }
+            _ => None,
+        };
+        let declared_signature = class_arguments
+            .as_ref()
+            .map(|_| (params.clone(), ret.clone()));
+        let (params, ret) = match &class_arguments {
+            Some(arguments) => (
+                params
+                    .iter()
+                    .map(|param| param.substitute(arguments))
+                    .collect::<Vec<_>>(),
+                ret.substitute(arguments),
+            ),
+            None => (params, ret),
+        };
         // The declared type of `this`, which the call records like every declared parameter type.
-        let declared_receiver = extension.receiver.clone();
+        let declared_receiver = match &class_arguments {
+            Some(arguments) => extension.receiver.substitute(arguments),
+            None => extension.receiver.clone(),
+        };
         let this_ty = match extension.mode {
             ReceiverMode::Shared => Type::Reference {
                 mutable: false,
@@ -1111,13 +1192,33 @@ impl TypeChecker {
                 ret,
                 type_arguments,
             )) => {
+                // Values given for word positions become words (D3 of `generic-classes`).
+                let mut arguments = arguments;
+                let recorded_params = match (&declared_signature, &class_arguments) {
+                    (Some((declared, _)), Some(class_arguments)) => {
+                        for (argument, declared) in arguments.iter_mut().zip(declared) {
+                            if let (Argument::Written(node), true) =
+                                (argument, super::generic_members::is_word_position(declared))
+                            {
+                                *node = self.into_word(*node);
+                            }
+                        }
+                        declared
+                            .iter()
+                            .map(|declared| {
+                                super::generic_members::recorded_type(declared, class_arguments)
+                            })
+                            .collect()
+                    }
+                    _ => params.clone(),
+                };
                 // The receiver is the first argument, evaluated first (D8 of `typed-tree`).
                 let mut all_arguments = vec![Argument::Written(receiver_argument)];
                 all_arguments.extend(arguments);
                 let mut order = vec![0];
                 order.extend(evaluation_order.iter().map(|index| index + 1));
                 let mut parameters = vec![(Some(THIS.to_string()), this_ty)];
-                parameters.extend(parameter_list(&param_names, &params));
+                parameters.extend(parameter_list(&param_names, &recorded_params));
                 // Searching compares elements with `==`, which a type parameter lacks (D12 of
                 // `collections`).
                 if let (
@@ -1177,11 +1278,24 @@ impl TypeChecker {
                     operator: None,
                     keeps: Vec::new(),
                 };
-                let call = self.add(ExpressionKind::Call(call), ret, span);
+                // A result read out of a word position is unboxed to the substituted type (D3
+                // of `generic-classes`).
+                let word_result = declared_signature.as_ref().is_some_and(|(_, declared)| {
+                    super::generic_members::is_word_position(declared)
+                });
+                let call_type = if word_result {
+                    super::generic_members::nullable_any()
+                } else {
+                    ret.clone()
+                };
+                let call = self.add(ExpressionKind::Call(call), call_type, span);
                 // An annotated extension gives facts about its receiver (D11 of
                 // `smart-casts`).
                 if let Some(path) = fact_path {
                     self.learn_from_fact_call(&path, call);
+                }
+                if word_result {
+                    return self.read_word(call, &ret, false, span);
                 }
                 call
             }

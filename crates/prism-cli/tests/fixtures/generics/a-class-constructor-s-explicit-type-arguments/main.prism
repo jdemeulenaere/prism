@@ -1,0 +1,5 @@
+// expect: E4020
+class Cell<T>(var value: T)
+
+fun f(): Cell<Any> = Cell<Any>(1)
+fun g(): Cell<Int> = Cell<Int, Int>(1)

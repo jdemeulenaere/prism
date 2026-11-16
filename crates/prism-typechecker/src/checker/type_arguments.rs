@@ -143,3 +143,75 @@ impl TypeChecker {
         None
     }
 }
+
+/// Where a class's type parameter sits in a member's declared type that a word cannot fill
+/// (D5): inside a list, a struct, an enum, a box, a share, a reference or a function type.
+fn word_cannot_fill(ty: &Type, inside: bool) -> bool {
+    match ty {
+        Type::Parameter(parameter) => inside && parameter.is_class_parameter(),
+        Type::Nullable(inner) => word_cannot_fill(inner, inside),
+        // A class's or an interface's arguments are words.
+        Type::Class { arguments, .. } | Type::Interface { arguments, .. } => arguments
+            .iter()
+            .any(|argument| word_cannot_fill(argument, inside)),
+        Type::List(inner) | Type::Heap(inner) | Type::Rc(inner) | Type::Reference { inner, .. } => {
+            word_cannot_fill(inner, true)
+        }
+        Type::Struct { arguments, .. } | Type::Enum { arguments, .. } => arguments
+            .iter()
+            .any(|argument| word_cannot_fill(argument, true)),
+        Type::Fn { params, ret, .. } => {
+            params.iter().any(|param| word_cannot_fill(param, true)) || word_cannot_fill(ret, true)
+        }
+        _ => false,
+    }
+}
+
+impl TypeChecker {
+    /// Reports `E4044` for each declared type of a member of the generic class or interface
+    /// `class` (its constructor's parameters, its properties, its member functions' parameters
+    /// and results, private ones included) where one of its type parameters sits inside a
+    /// list, a struct, an enum, a box, a share or a function type (D5): such a type is laid
+    /// out or called per argument, which a class compiled once over words cannot do. One walk
+    /// of each declared type.
+    pub(super) fn check_member_declared_types(&mut self, class: &prism_ast::ClassDecl) {
+        if class.type_parameters.is_empty() {
+            return;
+        }
+        let mut written: Vec<&prism_ast::types::Type> = Vec::new();
+        if let Some(constructor) = &class.constructor {
+            written.extend(
+                constructor
+                    .params
+                    .iter()
+                    .map(|parameter| &parameter.param.ty),
+            );
+        }
+        for member in &class.members {
+            match member {
+                prism_ast::ClassMember::Property(property) => written.extend(property.ty.iter()),
+                prism_ast::ClassMember::Function(member) => {
+                    written.extend(member.function.params.iter().map(|param| &param.ty));
+                    written.extend(member.function.return_type.iter());
+                }
+                _ => {}
+            }
+        }
+        for ty in written {
+            let lowered = self.lower_type(ty);
+            if word_cannot_fill(&lowered, false) {
+                self.errors.push(TypeError::InvalidClassDeclaration {
+                    message: format!(
+                        "'{}': a type parameter of a class inside a list, a struct, a box or a function type in a member's declared type is not supported yet",
+                        lowered
+                    ),
+                    help: Some(
+                        "declare an extension function, which is instantiated per type argument, or take a 'fun interface' over the parameter instead of a function type"
+                            .to_string(),
+                    ),
+                    span: ty.span,
+                });
+            }
+        }
+    }
+}

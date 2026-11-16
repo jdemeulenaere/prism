@@ -1,0 +1,9 @@
+// expect: ok
+class Box<T>(var value: T)
+
+fun f(b: Box<Int>): Int {
+    b.value = 2
+    return b.value + 1
+}
+
+fun <U> g(b: Box<U>): U = b.value

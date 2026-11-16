@@ -529,7 +529,9 @@ impl TypeChecker {
         }
         if consuming {
             let ty = self.ty(id);
-            self.check_move_source(expr, &ty);
+            if !self.is_word_read(id) {
+                self.check_move_source(expr, &ty);
+            }
             return self.consume(id);
         }
         id
@@ -922,6 +924,22 @@ impl TypeChecker {
                         (left_id, right_id)
                     }
                 };
+                // A value of a word type parameter is compared as the word it holds (D6 of
+                // `generic-classes`).
+                let (left_id, right_id) = {
+                    let word = |checker: &mut Self, id: ExpressionId| {
+                        let ty = checker.ty(id);
+                        if super::generic_members::is_word_parameter(
+                            super::ownership::peel_indirection(&ty),
+                        ) {
+                            checker.word_value(id)
+                        } else {
+                            id
+                        }
+                    };
+                    let left_id = word(self, left_id);
+                    (left_id, word(self, right_id))
+                };
                 let (left_ty, right_ty) = (self.ty(left_id), self.ty(right_id));
                 // What the test gives (D2 of `smart-casts`), once its node is built.
                 let binary = |checker: &mut Self, l: ExpressionId, r: ExpressionId, ty: Type| {
@@ -1103,6 +1121,15 @@ impl TypeChecker {
                 };
                 // The right side is checked even when the left side cannot be null. A borrowed
                 // nullable `&(T?)` is read as `(&T)?` (D8 of `reference-access`).
+                // A word type parameter that may be `null` is read as its word (D6 of
+                // `generic-classes`).
+                let left_id = if super::generic_members::is_word_parameter(&self.ty(left_id))
+                    && super::generic_members::may_be_null(&self.ty(left_id))
+                {
+                    self.word_value(left_id)
+                } else {
+                    left_id
+                };
                 let left_ty = self.ty(left_id);
                 let (left_id, left_ty) = match nullable_view(&left_ty) {
                     Some(view) => (self.nullable_view_chain(left_id), view),

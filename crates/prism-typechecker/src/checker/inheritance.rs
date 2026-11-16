@@ -694,7 +694,12 @@ impl TypeChecker {
         let owner = self.inherited_owner(&id, name)?;
         let object = self.peel_indirection_nodes(receiver);
         let object = self.consume(object);
-        let target = self.object_type(&owner);
+        // With the arguments the receiver gives the supertype (D6 of `generic-classes`).
+        let target = match (self.object_type(&owner), self.arguments_toward(&ty, &owner)) {
+            (Type::Class { id, .. }, Some(arguments)) => Type::Class { id, arguments },
+            (Type::Interface { id, .. }, Some(arguments)) => Type::Interface { id, arguments },
+            (target, _) => target,
+        };
         let target = if nullable { target.nullable() } else { target };
         Some(self.coerce_to(object, &target))
     }

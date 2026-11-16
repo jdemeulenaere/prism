@@ -1,0 +1,55 @@
+module main
+class main::Entity @2:1
+  property 0 val id: Int
+public fun main::Entity#init(id: Int, this: Entity): Unit @2:1
+  local %0 id: Int (parameter)
+  local %1 this: Entity (parameter)
+  block: Unit @2:1
+    initialize @2:19
+      target: field 0 id: Int @2:19
+        deref: Entity @2:19
+          local %1 this: Entity @2:19
+      value: copy: Int @2:19
+        local %0 id: Int @2:19
+public fun main::Entity(id: Int): Entity @2:1
+  local %0 id: Int (parameter)
+  local %1 this: Entity (val)
+  block: Entity @2:1
+    let %1 this @2:12
+      call builtin object: Entity @2:12
+    expression @2:12
+      call main::Entity#init: Unit @2:12
+        argument id: copy: Int @2:12
+          local %0 id: Int @2:12
+        argument this: share: Entity @2:12
+          local %1 this: Entity @2:12
+    tail: move: Entity @2:12
+      local %1 this: Entity @2:12
+class <out T : main::Entity> main::Repository @3:1
+  property 0 val first: T
+public fun main::Repository(first: T): Repository @3:1
+  local %0 first: T (parameter)
+  local %1 this: Repository (val)
+  block: Repository @3:1
+    let %1 this @3:7
+      call builtin object: Repository @3:7
+    initialize @3:34
+      target: field 0 first: T @3:34
+        deref: Repository @3:34
+          local %1 this: Repository @3:34
+      value: share: T @3:34
+        local %0 first: T @3:34
+    tail: move: Repository @3:7
+      local %1 this: Repository @3:7
+public fun main::Repository.id(this: Repository<T>): Int @4:5
+  local %0 this: Repository<T> (receiver)
+  copy: Int @4:21
+    field 0 id: Int @4:21
+      deref: Entity @4:21
+        temporary: Entity @4:21
+          coerce unbox: Entity @4:21
+            coerce upcast: Any? @4:21
+              share: T @4:21
+                field 0 first: T @4:21
+                  deref: Repository<T> @4:21
+                    local %0 this: Repository<T> @4:21

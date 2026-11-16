@@ -1,0 +1,12 @@
+// expect: E4005
+interface Source<T> {
+    fun next(): T
+}
+open class Cell<T>(val value: T) : Source<T> {
+    override fun next(): T = value
+}
+class Ints : Cell<Int>(1)
+
+fun a(i: Ints): Source<Int> = i
+fun b(c: Cell<Long>): Source<Long> = c
+fun c(i: Ints): Source<Any> = i

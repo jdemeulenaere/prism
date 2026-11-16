@@ -1,0 +1,18 @@
+// expect: ok
+import /prism/core
+
+open class Entity(val id: Int)
+class Post(id: Int) : Entity(id)
+class Repository<T : Entity> {
+    var last: T? = null
+    fun save(item: T): Int {
+        last = item
+        return item.id
+    }
+}
+
+fun main() {
+    val r = Repository<Post>()
+    println(r.save(Post(7)))
+    println(r.last?.id ?: 0)
+}

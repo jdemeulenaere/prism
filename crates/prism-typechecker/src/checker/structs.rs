@@ -923,6 +923,11 @@ impl TypeChecker {
         is_safe_nav: bool,
         span: Span,
     ) -> (ExpressionId, Option<bool>) {
+        // A member of a type parameter's bound is read on the value as its bound (D6 of
+        // `generic-classes`).
+        if let Some(bound) = self.bound_receiver(target) {
+            return self.build_member_access(bound, member, is_safe_nav, span);
+        }
         // A property the type inherits is read through the supertype that declares it (D6 of
         // `interfaces-and-inheritance`).
         if let Some(upcast) = self.receiver_for_inherited(target, member) {
@@ -961,8 +966,23 @@ impl TypeChecker {
         };
         let base = self.peel_indirection_nodes(base);
         let body = match &reached {
-            // A stored property of an object (D11 and D13 of `classes`).
-            Type::Class { id, .. } => self.property_place(base, id, member, span, false),
+            // A stored property of an object (D11 and D13 of `classes`); one of a type
+            // parameter is read out of its word (D3 of `generic-classes`).
+            Type::Class { id, .. } => {
+                let arguments = self.member_arguments(&reached, id);
+                let place = self.property_place(base, id, member, span, false);
+                let declared = self
+                    .class_property(id, member)
+                    .and_then(|property| property.ty.clone());
+                match (arguments, declared) {
+                    (Some(arguments), Some(declared))
+                        if super::generic_members::is_word_position(&declared) =>
+                    {
+                        self.read_word(place, &declared.substitute(&arguments), true, span)
+                    }
+                    _ => place,
+                }
+            }
             Type::Struct { id, arguments } => {
                 let index = self
                     .types

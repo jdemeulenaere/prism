@@ -371,7 +371,12 @@ impl TypeChecker {
         }
         // A checked property is stored as the nullable of its type (D13 of `classes`).
         let storage = self.ty(target_id);
-        let value_id = self.coerce_to(value_id, &storage);
+        // A property of a type parameter stores the word (D3 of `generic-classes`).
+        let value_id = if storage.is_word() && !target_ty.is_word() && target_ty != storage {
+            self.into_word(value_id)
+        } else {
+            self.coerce_to(value_id, &storage)
+        };
         let kind = TreeStatementKind::Assign {
             target: target_id,
             value: value_id,

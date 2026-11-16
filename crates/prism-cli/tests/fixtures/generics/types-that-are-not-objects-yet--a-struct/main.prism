@@ -1,0 +1,5 @@
+// expect: E4048
+class Box<T>(val value: T)
+struct Point(val x: Int)
+
+fun f(p: Point): Box<Point> = Box(p)

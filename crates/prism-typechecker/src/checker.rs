@@ -57,6 +57,7 @@ mod diagnostics;
 mod embedded;
 mod expressions;
 mod extensions;
+mod generic_members;
 mod imports;
 mod inheritance;
 mod method_calls;

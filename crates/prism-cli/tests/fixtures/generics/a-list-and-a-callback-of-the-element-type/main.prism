@@ -1,0 +1,5 @@
+// expect: E4044
+class Box<T>(val value: T)
+class Holder<T>(val items: List<T>)
+class Button<T>(val onClick: (T) -> Unit)
+class Pair2<A, B>(val first: Box<A>, val second: B?)

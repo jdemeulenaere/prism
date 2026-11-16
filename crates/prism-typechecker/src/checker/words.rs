@@ -40,6 +40,13 @@ impl TypeChecker {
         let target = self.lower_type(ty);
         let value = self.with_origin(Origin::Value, |c| c.infer_declared_read(operand));
         let value = self.peel_reference_nodes(value);
+        // A value of a word type parameter is tested as the word it holds (D6 of
+        // `generic-classes`).
+        let value = if super::generic_members::is_word_parameter(&self.ty(value)) {
+            self.word_value(value)
+        } else {
+            value
+        };
         let found = self.ty(value);
         if found == Type::Error || target == Type::Error {
             return self.error_node(vec![value], span);

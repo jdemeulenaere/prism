@@ -82,7 +82,14 @@ impl TypeChecker {
         }
         // A class's name is its constructor (D12 of `classes`).
         if let Some(id) = self.class_named(callee) {
-            return self.infer_construction(&id, callee, type_arguments, args, span);
+            return self.infer_construction(
+                &id,
+                callee,
+                type_arguments,
+                args,
+                expected.as_ref(),
+                span,
+            );
         }
         // In an extension body, `name(...)` may call a field or another extension of `this`.
         if let Some(member) = self.implicit_this_callee(callee) {

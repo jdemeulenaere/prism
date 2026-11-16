@@ -1,0 +1,16 @@
+// expect: ok
+import /prism/core
+
+interface Named {
+    fun name(): Int
+}
+class Pet(val id: Int) : Named {
+    override fun name(): Int = id
+}
+
+fun show(n: Named): Int = n.name()
+fun <T : Named> twice(x: T): Int = show(x) + show(x)
+
+fun main() {
+    println(twice(Pet(4)))
+}

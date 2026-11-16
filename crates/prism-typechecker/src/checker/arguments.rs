@@ -447,6 +447,7 @@ impl TypeChecker {
             // A word parameter takes only values with a word form (D4 of `generic-classes`),
             // checked against the signature alone.
             if parameter.is_word
+                && !parameter.is_class_parameter()
                 && *argument != Type::Error
                 && *argument != Type::Nothing
                 && !self.types.has_word_form(argument)

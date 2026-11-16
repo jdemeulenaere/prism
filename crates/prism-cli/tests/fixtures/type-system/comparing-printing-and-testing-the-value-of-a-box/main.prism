@@ -1,0 +1,20 @@
+// expect: ok
+import /prism/core
+
+class Box<T>(val value: T) {
+    fun same(other: T): Boolean = value == other
+    fun text(): String = "<$value>"
+    fun isNumber(): Boolean = value is Int
+    fun orZero(): Any = value ?: 0
+}
+
+fun main() {
+    val b = Box(3)
+    println(b.same(3))
+    println(b.text())
+    println(b.isNumber())
+    val n: Box<Int?> = Box(null)
+    println(n.text())
+    println(n.orZero())
+    println(Box("s").same("s"))
+}

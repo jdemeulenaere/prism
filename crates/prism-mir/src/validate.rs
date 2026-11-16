@@ -1161,7 +1161,12 @@ impl Validator<'_> {
                 }
                 if let Some(found) = self.operand_type(operand, at) {
                     let nullable = matches!(found, Type::Nullable(_));
-                    if found.is_word() || !found.has_word_form() || (nullable && *ty == Type::Any) {
+                    // A box of a word into the same word is the word: an instance of a generic
+                    // function at `Any?` (D11 of `generic-classes`).
+                    if (found.is_word() && found != *ty)
+                        || (!found.is_word() && !found.has_word_form())
+                        || (nullable && *ty == Type::Any)
+                    {
                         self.report(format!("{} boxes a {} into a {}", at, found, ty));
                     }
                 }

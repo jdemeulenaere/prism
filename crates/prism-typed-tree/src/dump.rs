@@ -72,11 +72,17 @@ impl TypedFile {
                 }
                 Item::Class(c) => {
                     let supertypes: Vec<String> = c.supertypes.iter().map(nominal).collect();
+                    let parameters = if c.type_parameters.is_empty() {
+                        String::new()
+                    } else {
+                        format!("{} ", TypeParameter::render_list(&c.type_parameters))
+                    };
                     writeln!(
                         out,
-                        "{}{} {}{} {}",
+                        "{}{} {}{}{} {}",
                         visibility_prefix(c.visibility),
                         if c.is_interface { "interface" } else { "class" },
+                        parameters,
                         nominal(&c.id),
                         if supertypes.is_empty() {
                             String::new()

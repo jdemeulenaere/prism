@@ -66,6 +66,12 @@ impl TypeChecker {
         context: TextFormUse,
     ) -> ExpressionId {
         let ty = self.ty(id);
+        // A value of a word type parameter has the text of the word it holds, `null` for null
+        // (D6 of `generic-classes`).
+        if super::generic_members::is_word_parameter(peel_indirection(&ty)) {
+            let word = self.any_value(id);
+            return self.check_text_form(part, word, false, context);
+        }
         let reason = match peel_indirection(&ty) {
             Type::Error => return id,
             Type::String => {

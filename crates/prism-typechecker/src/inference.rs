@@ -81,7 +81,10 @@ impl Unknowns {
             | Type::Heap(inner)
             | Type::Rc(inner)
             | Type::List(inner) => self.mentions(inner, unsolved),
-            Type::Struct { arguments, .. } | Type::Enum { arguments, .. } => {
+            Type::Struct { arguments, .. }
+            | Type::Enum { arguments, .. }
+            | Type::Class { arguments, .. }
+            | Type::Interface { arguments, .. } => {
                 arguments.iter().any(|ty| self.mentions(ty, unsolved))
             }
             Type::Fn { params, ret, .. } => {
@@ -144,6 +147,18 @@ impl Unknowns {
                     arguments: patterns,
                 },
                 Type::Enum { id, arguments },
+            )
+            // A class's or an interface's arguments, by position (D7 of `generic-classes`).
+            | (
+                Type::Class {
+                    id: pattern_id,
+                    arguments: patterns,
+                }
+                | Type::Interface {
+                    id: pattern_id,
+                    arguments: patterns,
+                },
+                Type::Class { id, arguments } | Type::Interface { id, arguments },
             ) if pattern_id == id && patterns.len() == arguments.len() => {
                 for (pattern, actual) in patterns.iter().zip(arguments) {
                     self.match_exact(pattern, actual);
@@ -228,6 +243,23 @@ impl Unknowns {
             ) if pattern_id == id && patterns.len() == arguments.len() => {
                 for (pattern, found) in patterns.iter().zip(arguments) {
                     self.match_lower_inside(pattern, found, span);
+                }
+            }
+            // A class's or an interface's arguments are exact: a `Box<Int>` given for a
+            // `Box<T>` makes `T` an `Int` (D7 of `generic-classes`).
+            (
+                Type::Class {
+                    id: pattern_id,
+                    arguments: patterns,
+                }
+                | Type::Interface {
+                    id: pattern_id,
+                    arguments: patterns,
+                },
+                Type::Class { id, arguments } | Type::Interface { id, arguments },
+            ) if pattern_id == id && patterns.len() == arguments.len() => {
+                for (pattern, found) in patterns.iter().zip(arguments) {
+                    self.match_exact(pattern, found);
                 }
             }
             (
@@ -356,6 +388,7 @@ mod tests {
             index,
             name: format!("T{}", index),
             bound: None,
+            ..Default::default()
         })
     }
 

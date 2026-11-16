@@ -266,7 +266,11 @@ impl TypeChecker {
         match coercion {
             Coercion::Fits(Adjustment::None) => {
                 let id = if deferred_move {
-                    self.check_move_source(expr, &found);
+                    // A value read out of a word is a temporary, not a place moved from (D3 of
+                    // `generic-classes`).
+                    if !self.is_word_read(found_id) {
+                        self.check_move_source(expr, &found);
+                    }
                     self.consume(found_id)
                 } else if matches!(site, Site::Argument { is_place: true }) && self.is_copy(&found)
                 {

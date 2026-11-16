@@ -1,0 +1,5 @@
+// expect: ok
+open class Entity(val id: Int)
+class Repository<out T : Entity>(val first: T) {
+    fun id(): Int = first.id
+}

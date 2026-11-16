@@ -1,0 +1,12 @@
+// expect: E4048
+class Box<T>(val value: T)
+
+fun <T> count(x: T): Int {
+    val b = Box(x)
+    return 1
+}
+
+fun <T : Any?> counted(x: T): Int {
+    val b = Box(x)
+    return 1
+}

@@ -913,7 +913,7 @@ impl TypeChecker {
             })
             .collect();
         let callee = Expr::new(ExprKind::Ident(class.declaration.name.clone()), at);
-        self.infer_construction(&class.id, &callee, &[], &arguments, span)
+        self.infer_construction(&class.id, &callee, &[], &arguments, None, span)
     }
 
     /// Reports what an object expression may not capture (D18): a `var` (`E4028`), a

@@ -1,0 +1,19 @@
+// expect: ok
+import /prism/core
+
+class Pet(val id: Int)
+class Holder<T>(var item: T) {
+    fun twice(): Holder<T> = Holder(item)
+    fun swap(x: T): T {
+        val old = item
+        item = x
+        return old
+    }
+}
+
+fun main() {
+    val h = Holder(Pet(1))
+    val k = h.twice()
+    val old = h.swap(Pet(2))
+    println(old.id + h.item.id + k.item.id)
+}

@@ -282,7 +282,7 @@ impl Validator<'_> {
             return;
         }
         if let Some(found) = self.type_of(id) {
-            if found != expected {
+            if !same_erased(found, expected) {
                 let message = format!(
                     "{} (node {}) has type {}, but its slot expects {}",
                     slot, id.0, found, expected
@@ -663,7 +663,13 @@ impl Validator<'_> {
                 self.expression(*place);
                 self.expect_place(*place, "shared operand");
                 self.expect_type(*place, &ty, "shared place");
-                if !ty.is_shared_value() && ty != Type::Error {
+                // And of a word read out of a type-parameter position (D3 of
+                // `generic-classes`).
+                if !ty.is_shared_value()
+                    && ty != Type::Error
+                    && !ty.is_word()
+                    && !is_class_word(&ty)
+                {
                     self.report(format!(
                         "share {} of a {}, which is no class value",
                         id.0, ty
@@ -756,6 +762,13 @@ impl Validator<'_> {
                                         (Type::Interface { .. }, Type::Any) => true,
                                         _ => false,
                                     }
+                            }) || value_ty.as_ref().is_some_and(|found| {
+                                // A class's type parameter is the word it holds (D11 of
+                                // `generic-classes`).
+                                (is_class_word(found) && ty.is_word())
+                                    || (found.is_word() && is_class_word(&ty))
+                                    || (*found == Type::Nullable(Box::new(Type::Any))
+                                        && ty == Type::Any)
                             });
                             if !up {
                                 let message = format!(
@@ -929,8 +942,14 @@ impl Validator<'_> {
                 if let Callee::Function(path) = &call.callee {
                     if let Some(function) = self.functions.get(path) {
                         let declared = declared_parameters(function);
+                        let erased_equal = declared.len() == call.parameters.len()
+                            && declared.iter().zip(&call.parameters).all(
+                                |((declared_name, declared), (name, recorded))| {
+                                    declared_name == name && same_erased(declared, recorded)
+                                },
+                            );
                         if self.error_free
-                            && (declared != call.parameters
+                            && (!erased_equal
                                 || function.is_compose != call.is_compose
                                 || function.receiver.is_some() != call.has_receiver
                                 || function.context.is_some() != call.has_context)
@@ -1722,7 +1741,7 @@ impl Validator<'_> {
             return;
         }
         if let Some(found) = self.type_of(id) {
-            if found != expected {
+            if !same_erased(found, expected) {
                 let message = format!(
                     "{} {} has type {}, but its operand implies {}",
                     what, id.0, found, expected
@@ -1820,6 +1839,63 @@ impl Validator<'_> {
 }
 
 /// The type parameters `ty` mentions that are not among `declared`, as they are declared.
+/// Whether `ty` is a class's or an interface's type parameter or its nullable: the word `Any?`
+/// in the bodies compiled once (D11 of `generic-classes`).
+fn is_class_word(ty: &Type) -> bool {
+    match ty {
+        Type::Parameter(parameter) => parameter.is_class_parameter(),
+        Type::Nullable(inner) => is_class_word(inner),
+        _ => false,
+    }
+}
+
+/// Whether `a` and `b` are the same type once a class's arguments and a class's type
+/// parameters are erased (D2 and D11 of `generic-classes`): what the stages after the type
+/// checker see of both.
+fn same_erased(a: &Type, b: &Type) -> bool {
+    a == b || erased(a) == erased(b)
+}
+
+/// `ty` with every class's or interface's arguments dropped and every class's type parameter
+/// the word `Any?`.
+fn erased(ty: &Type) -> Type {
+    match ty {
+        Type::Class { id, .. } => Type::plain_class(id.clone()),
+        Type::Interface { id, .. } => Type::plain_interface(id.clone()),
+        Type::Struct { id, arguments } if arguments.iter().any(Type::mentions_class) => {
+            Type::Struct {
+                id: id.clone(),
+                arguments: Vec::new(),
+            }
+        }
+        Type::Parameter(parameter) if parameter.is_class_parameter() => {
+            Type::Nullable(Box::new(Type::Any))
+        }
+        Type::Nullable(inner) => erased(inner).nullable(),
+        Type::Reference { mutable, inner } => Type::Reference {
+            mutable: *mutable,
+            inner: Box::new(erased(inner)),
+        },
+        Type::Heap(inner) => Type::Heap(Box::new(erased(inner))),
+        Type::Rc(inner) => Type::Rc(Box::new(erased(inner))),
+        Type::List(inner) => Type::List(Box::new(erased(inner))),
+        Type::Fn {
+            is_compose,
+            receiver,
+            params,
+            kinds,
+            ret,
+        } => Type::Fn {
+            is_compose: *is_compose,
+            receiver: *receiver,
+            params: params.iter().map(erased).collect(),
+            kinds: kinds.clone(),
+            ret: Box::new(erased(ret)),
+        },
+        other => other.clone(),
+    }
+}
+
 pub fn foreign_parameters(ty: &Type, declared: &[TypeParameter]) -> Vec<TypeParameter> {
     let mut foreign = Vec::new();
     collect_foreign_parameters(ty, declared, &mut foreign);

@@ -1,0 +1,41 @@
+module main
+class <T> main::Box @2:1
+  property 0 var value: T
+public fun main::Box(value: T): Box @2:1
+  local %0 value: T (parameter)
+  local %1 this: Box (val)
+  block: Box @2:1
+    let %1 this @2:7
+      call builtin object: Box @2:7
+    initialize @2:14
+      target: field 0 value: T @2:14
+        deref: Box @2:14
+          local %1 this: Box @2:14
+      value: share: T @2:14
+        local %0 value: T @2:14
+    tail: move: Box @2:7
+      local %1 this: Box @2:7
+fun main::f(b: Box<Int>): Int @4:1
+  local %0 b: Box<Int> (parameter)
+  block: Int @4:25
+    assign @5:5
+      target: field 0 value: Any? @5:5
+        deref: Box<Int> @5:5
+          local %0 b: Box<Int> @5:5
+      value: coerce box: Any? @5:15
+        literal 2: Int @5:15
+    tail: coerce diverge: Int @6:5
+      return: Nothing @6:5
+        binary +: Int @6:12
+          coerce unbox: Int @6:12
+            field 0 value: Any? @6:12
+              deref: Box<Int> @6:12
+                local %0 b: Box<Int> @6:12
+          literal 1: Int @6:22
+fun <U> main::g(b: Box<U>): U @9:1
+  local %0 b: Box<U> (parameter)
+  coerce unbox: U @9:27
+    share: Any? @9:27
+      field 0 value: Any? @9:27
+        deref: Box<U> @9:27
+          local %0 b: Box<U> @9:27

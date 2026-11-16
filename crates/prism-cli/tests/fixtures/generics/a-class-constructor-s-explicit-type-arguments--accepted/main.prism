@@ -1,0 +1,4 @@
+// expect: ok
+class Cell<T>(var value: T)
+
+fun f(): Cell<Any> = Cell<Any>(1)

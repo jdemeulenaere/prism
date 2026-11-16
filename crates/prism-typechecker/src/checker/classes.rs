@@ -518,6 +518,8 @@ impl TypeChecker {
 
     fn register_members_of(&mut self, class: &ClassDecl, id: &NominalId) {
         let class_ty = self.own_object_type(id);
+        // A type parameter in a member's declared type is a word (D5 of `generic-classes`).
+        self.check_member_declared_types(class);
         let interface = class.kind.is_interface();
         let mut members: HashMap<String, Member> = HashMap::new();
         let mut fields: Vec<(String, bool, Type)> = Vec::new();
@@ -2298,13 +2300,24 @@ impl TypeChecker {
         else {
             return None;
         };
-        let (params, kinds, param_names, defaults, vararg) = (
+        let (declared_params, kinds, param_names, defaults, vararg) = (
             params.clone(),
             kinds.clone(),
             param_names.clone(),
             defaults.clone(),
             *vararg,
         );
+        // The superclass's constructor with the arguments the class gives it (D6 of
+        // `generic-classes`).
+        let superclass_arguments = self
+            .classes
+            .get(id)
+            .map(|info| info.superclass_arguments.clone())
+            .unwrap_or_default();
+        let params: Vec<Type> = declared_params
+            .iter()
+            .map(|param| param.substitute(&superclass_arguments))
+            .collect();
         let checked =
             self.check_call_arguments(&params, &param_names, &defaults, vararg, &args, span);
         let NormalizedArguments {
@@ -2320,13 +2333,23 @@ impl TypeChecker {
                 );
             }
         };
-        let base_ty = Type::plain_class(superclass.clone());
+        let base_ty = Type::Class {
+            id: superclass.clone(),
+            arguments: superclass_arguments.clone(),
+        };
+        for (argument, declared) in arguments.iter_mut().zip(&declared_params) {
+            if let (prism_typed_tree::Argument::Written(node), true) =
+                (argument, super::generic_members::is_word_position(declared))
+            {
+                *node = self.into_word(*node);
+            }
+        }
+        let params: Vec<Type> = declared_params
+            .iter()
+            .map(|declared| super::generic_members::recorded_type(declared, &superclass_arguments))
+            .collect();
         self.builder.use_local(this, span);
-        let object = self.add(
-            ExpressionKind::Local(this),
-            Type::plain_class(id.clone()),
-            span,
-        );
+        let object = self.add(ExpressionKind::Local(this), self.own_object_type(id), span);
         let object = self.consume(object);
         let object = self.coerce_to(object, &base_ty);
         evaluation_order.push(arguments.len());
@@ -2507,6 +2530,7 @@ impl TypeChecker {
             items.push(Item::Class(ClassItem {
                 id: id.clone(),
                 visibility: class.visibility,
+                type_parameters: self.types.nominal_parameters(&id).to_vec(),
                 properties: Vec::new(),
                 is_interface: true,
                 supertypes: supertypes.clone(),
@@ -2537,6 +2561,7 @@ impl TypeChecker {
                 })
                 .collect();
             items.push(Item::Class(ClassItem {
+                type_parameters: self.types.nominal_parameters(&id).to_vec(),
                 id,
                 visibility: class.visibility,
                 properties,
@@ -2623,6 +2648,9 @@ impl TypeChecker {
         else {
             return self.error_node(vec![object], span);
         };
+        // The receiver's arguments, outside the class's own body (D3 of `generic-classes`).
+        let object_ty = self.ty(object);
+        let arguments = self.member_arguments(&object_ty, id);
         let object = if self.builder.kind(object).is_place() && !self.is_stable_place(object) {
             let (ty, at) = (self.ty(object), self.builder.span_of(object));
             let share = self.add(ExpressionKind::Share { place: object }, ty.clone(), at);
@@ -2630,15 +2658,35 @@ impl TypeChecker {
         } else {
             self.as_place(object)
         };
-        let contents = Type::Struct {
-            id: id.clone(),
-            arguments: Vec::new(),
+        // The contents of the object as its reference reads them, with its arguments.
+        let contents = match object_ty {
+            Type::Class { arguments, .. } => Type::Struct {
+                id: id.clone(),
+                arguments,
+            },
+            _ => Type::Struct {
+                id: id.clone(),
+                arguments: Vec::new(),
+            },
         };
         let contents = self.add(ExpressionKind::Deref { pointer: object }, contents, span);
         let storage = self
             .types
             .instantiated_field(id, &[], index)
             .unwrap_or(Type::Error);
+        let declared = self
+            .types
+            .property_type(id, &[], index)
+            .unwrap_or(Type::Error);
+        // A property of a type parameter is the word in the object; any other is read as its
+        // type with the receiver's arguments (D3 of `generic-classes`).
+        let storage = match &arguments {
+            Some(_) if super::generic_members::is_word_position(&declared) => {
+                super::generic_members::nullable_any()
+            }
+            Some(arguments) => storage.substitute(arguments),
+            None => storage,
+        };
         let field = self.add(
             ExpressionKind::Field {
                 base: contents,
@@ -2651,10 +2699,10 @@ impl TypeChecker {
         if for_write || !self.types.is_checked_property(id, index) {
             return field;
         }
-        let declared = self
-            .types
-            .property_type(id, &[], index)
-            .unwrap_or(Type::Error);
+        let declared = match &arguments {
+            Some(arguments) => declared.substitute(arguments),
+            None => declared,
+        };
         self.add(
             ExpressionKind::PropertyPayload {
                 storage: field,
@@ -2799,6 +2847,27 @@ impl TypeChecker {
             true
         };
         let object = self.peel_indirection_nodes(base_id);
+        // The value is checked against the property's type with the receiver's arguments,
+        // and stored as the word at a word position (D3 of `generic-classes`).
+        let ty = match self.member_arguments(&self.ty(object), &id) {
+            Some(arguments) => {
+                if compound && super::generic_members::is_word_position(&ty) {
+                    self.errors.push(TypeError::InvalidClassDeclaration {
+                        message: format!(
+                            "a compound assignment to the property '{}' of a type parameter is not supported yet",
+                            member
+                        ),
+                        help: Some(format!(
+                            "write the assignment out, as in 'x.{0} = x.{0} + 1'",
+                            member
+                        )),
+                        span,
+                    });
+                }
+                ty.substitute(&arguments)
+            }
+            None => ty,
+        };
         let place = self.property_place(object, &id, member, target_span, !compound);
         Some((place, ty, writable))
     }
@@ -2811,9 +2880,13 @@ impl TypeChecker {
         callee: &Expr,
         type_arguments: &[prism_ast::types::Type],
         args: &[CallArg],
+        expected: Option<&Type>,
         span: Span,
     ) -> ExpressionId {
-        self.reject_type_arguments(&format!("'{}'", callee), type_arguments);
+        let generic = !self.types.nominal_parameters(id).is_empty();
+        if !generic {
+            self.reject_type_arguments(&format!("'{}'", callee), type_arguments);
+        }
         // `Name { lambda }` and `Name(f)` of a `fun interface` (D18 of
         // `interfaces-and-inheritance`).
         if self.is_fun_interface(id) {
@@ -2923,6 +2996,24 @@ impl TypeChecker {
             fn_type.clone(),
             callee.span,
         );
+        if generic {
+            let (params, kinds, param_names, defaults, vararg) = (
+                params.clone(),
+                kinds.clone(),
+                param_names.clone(),
+                defaults.clone(),
+                *vararg,
+            );
+            return self.infer_generic_construction(
+                id,
+                callee_node,
+                (&params, &kinds, &param_names, &defaults, vararg),
+                type_arguments,
+                args,
+                expected,
+                span,
+            );
+        }
         match self.check_call_arguments(params, param_names, defaults, *vararg, args, span) {
             Err(CheckedArguments(children)) => {
                 let mut all = vec![callee_node];
@@ -2948,6 +3039,127 @@ impl TypeChecker {
                 )
             }
         }
+    }
+}
+
+impl TypeChecker {
+    /// Checks the construction of an object of the generic class `id` (D7 of
+    /// `generic-classes`): its type arguments written, or inferred in one pass as a generic
+    /// function's are (the expected type, through the supertype map when it names an
+    /// ancestor, then the arguments left to right, lambdas last), each with a word form and
+    /// within its bound. The call records no type argument for planning: the class has one
+    /// constructor whatever its arguments (D3).
+    #[allow(clippy::type_complexity)]
+    fn infer_generic_construction(
+        &mut self,
+        id: &NominalId,
+        callee_node: ExpressionId,
+        constructor: (
+            &[Type],
+            &[prism_ast::ParameterKind],
+            &[String],
+            &[Option<prism_ast::DefaultInputs>],
+            Option<usize>,
+        ),
+        type_arguments: &[prism_ast::types::Type],
+        args: &[CallArg],
+        expected: Option<&Type>,
+        span: Span,
+    ) -> ExpressionId {
+        let (params, kinds, param_names, defaults, vararg) = constructor;
+        let parameters = self.types.nominal_parameters(id).to_vec();
+        let own: Vec<Type> = parameters.iter().map(TypeParameter::as_type).collect();
+        // The expected type, read as the class: through the supertype map when it names an
+        // ancestor (`val s: Source<Int> = Cell(1)`).
+        let expected_payload = expected.map(|expected| match expected {
+            Type::Nullable(inner) => inner.as_ref(),
+            other => other,
+        });
+        let ret = match expected_payload {
+            Some(Type::Class { id: wanted, .. } | Type::Interface { id: wanted, .. })
+                if wanted != id =>
+            {
+                match self.types.supertype_arguments(id, wanted) {
+                    Some(map) => match self.object_type(wanted) {
+                        Type::Interface { id, .. } => Type::Interface {
+                            id,
+                            arguments: map.as_ref().clone(),
+                        },
+                        Type::Class { id, .. } => Type::Class {
+                            id,
+                            arguments: map.as_ref().clone(),
+                        },
+                        other => other,
+                    },
+                    None => Type::Class {
+                        id: id.clone(),
+                        arguments: own.clone(),
+                    },
+                }
+            }
+            _ => Type::Class {
+                id: id.clone(),
+                arguments: own.clone(),
+            },
+        };
+        let signature = super::arguments::GenericSignature {
+            owner: format!("'{}'", id.name),
+            type_parameters: parameters,
+            params: params.to_vec(),
+            ret,
+            receiver: None,
+        };
+        let checked = self.check_generic_call_arguments(
+            &signature,
+            type_arguments,
+            expected,
+            param_names,
+            defaults,
+            vararg,
+            args,
+            span,
+        );
+        let (normalized, solution) = match checked {
+            Err(CheckedArguments(children)) => {
+                let mut all = vec![callee_node];
+                all.extend(children);
+                return self.error_node(all, span);
+            }
+            Ok(checked) => checked,
+        };
+        self.check_inferred_object_arguments(id, &solution, &[span]);
+        let NormalizedArguments {
+            mut arguments,
+            evaluation_order,
+        } = normalized;
+        for (argument, declared) in arguments.iter_mut().zip(params) {
+            if let (prism_typed_tree::Argument::Written(node), true) =
+                (argument, super::generic_members::is_word_position(declared))
+            {
+                *node = self.into_word(*node);
+            }
+        }
+        let recorded: Vec<Type> = params
+            .iter()
+            .map(|declared| super::generic_members::recorded_type(declared, &solution))
+            .collect();
+        let parameters = parameter_list(param_names, &recorded);
+        let ty = Type::Class {
+            id: id.clone(),
+            arguments: solution,
+        };
+        self.build_call_with_context(
+            callee_node,
+            arguments,
+            parameters,
+            kinds.to_vec(),
+            Vec::new(),
+            evaluation_order,
+            false,
+            false,
+            ty,
+            span,
+        )
     }
 }
 

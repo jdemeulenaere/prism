@@ -1,0 +1,12 @@
+// expect: ok
+interface Source<T> {
+    fun next(): T
+}
+class Cell<T>(var value: T) : Source<T> {
+    override fun next(): T = value
+}
+
+fun f(c: Cell<Int>): Int {
+    c.value = 2
+    return c.next()
+}

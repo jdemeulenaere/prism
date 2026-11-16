@@ -1,0 +1,7 @@
+// expect: E4048
+class Box<T>(val value: T)
+struct Point(val x: Int)
+
+fun <T> wrap(x: T): Box<T> = Box(x)
+fun <T> unwrap(b: Box<T>): T = b.value
+fun f(p: Point): Int = unwrap(wrap(p)).x

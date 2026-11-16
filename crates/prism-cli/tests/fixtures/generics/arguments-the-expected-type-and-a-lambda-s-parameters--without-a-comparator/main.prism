@@ -1,0 +1,10 @@
+// expect: ok
+import /prism/core
+
+class Box<T>(val value: T)
+
+fun main() {
+    val a = Box(1)
+    val b: Box<Any> = Box(2)
+    println(a.value + (b.value as Int))
+}

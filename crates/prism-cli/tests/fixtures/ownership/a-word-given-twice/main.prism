@@ -1,0 +1,14 @@
+// expect: E5001
+class Box<T>(val value: T)
+
+fun f(a: Any) {
+    val b = Box(a)
+    val c = Box(a)
+}
+
+fun g(n: Int, o: Box<Int>) {
+    val b = Box(n)
+    val c = Box(n)
+    val m = o.value
+    val k = o.value
+}
