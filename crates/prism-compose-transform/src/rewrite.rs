@@ -1341,7 +1341,7 @@ impl<'a> Rewriter<'a> {
         // A string is kept as another reference to it, which the slot owns: the body keeps
         // its own (D13 of `strings-as-objects`).
         let parameter = Place::local(LocalId((index + 1) as u32));
-        let kept = if ty.is_string_value() {
+        let kept = if crate::stability::is_kept_by_share(&ty) {
             let share = self.temporary(ty.clone());
             self.assign(share, Rvalue::Share(parameter), span);
             Operand::Move(Place::local(share), span)

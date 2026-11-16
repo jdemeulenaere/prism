@@ -1,0 +1,12 @@
+// expect: E4002
+data class P(val x: Int)
+
+data class Q(var x: Int)
+
+fun a(p: P, r: P): Boolean = p === r
+
+fun b(q: Q, s: Q): Boolean = q === s
+
+fun c(p: Any, r: Any): Boolean = p === r
+
+fun d(p: P?, r: Any): Boolean = r !== p

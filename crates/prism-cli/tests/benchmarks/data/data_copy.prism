@@ -1,0 +1,16 @@
+import /prism/core
+
+// A data class of three properties (D2 of `data-enum-sealed`).
+data class Todo(val id: Int, val title: String, val done: Boolean)
+
+fun main() {
+    val todo = Todo(1, "a title", false)
+    var total = 0
+    for (i in 0..<10000000) {
+        val changed = todo.copy(done = true)
+        if (changed.done) {
+            total += 1
+        }
+    }
+    println(total)
+}

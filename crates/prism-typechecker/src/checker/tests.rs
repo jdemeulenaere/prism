@@ -286,6 +286,7 @@ fn test_closure_checking_against_fn_type() {
             name: "n".to_string(),
             ty: None,
             span: Span::dummy(),
+            destructured: None,
         }],
         arrow: Some(Span::dummy()),
         body: Block {

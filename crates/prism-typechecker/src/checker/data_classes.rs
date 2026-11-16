@@ -198,4 +198,21 @@ impl TypeChecker {
             self.types.insert_class(id.clone(), class);
         }
     }
+
+    /// Whether values of `ty` are objects of a data class whose properties are all `val`s,
+    /// whose identity no typed code may test (D5).
+    pub(super) fn is_data_class_of_values(&self, ty: &Type) -> bool {
+        let payload = match ty {
+            Type::Nullable(inner) => inner.as_ref(),
+            other => other,
+        };
+        match payload {
+            Type::Class { id, .. } => self
+                .types
+                .class(id)
+                .and_then(|class| class.data.as_ref())
+                .is_some_and(|data| data.only_val_properties),
+            _ => false,
+        }
+    }
 }

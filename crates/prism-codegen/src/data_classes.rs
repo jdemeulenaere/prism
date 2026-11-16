@@ -130,9 +130,21 @@ impl<M: Module> UnitContext<'_, M> {
                         &id,
                         &data,
                         member,
+                        false,
                         builder_context,
                     )?);
                 }
+            }
+            // `==` calls `equals` with lent operands, without the share each takes as a
+            // member's argument (D20 of `data-enum-sealed`).
+            if data.glue & DataClassDef::EQUALS != 0 {
+                functions.push(self.data_member_function(
+                    &id,
+                    &data,
+                    DataMember::Equals,
+                    true,
+                    builder_context,
+                )?);
             }
         }
         Ok(functions)
@@ -143,9 +155,15 @@ impl<M: Module> UnitContext<'_, M> {
         id: &NominalId,
         data: &DataClassDef,
         member: DataMember,
+        lent: bool,
         builder_context: &mut FunctionBuilderContext,
     ) -> Result<LoweredFunction, BackendError> {
-        let symbol = crate::tables::implementation_symbol(&self.file.types, id, member.key());
+        let owned_symbol = crate::tables::implementation_symbol(&self.file.types, id, member.key());
+        let symbol = if lent {
+            lent_equals_symbol(&owned_symbol)
+        } else {
+            owned_symbol.clone()
+        };
         let (parameters, result) = member.types();
         let signature = signature(&parameters, &result, self.call_conv, self.pointer);
         let function_id = self.declare_function(&symbol, &signature)?;
@@ -172,7 +190,10 @@ impl<M: Module> UnitContext<'_, M> {
         };
         // A member a superclass declares final is the superclass's: the glue calls it through
         // its slot, with what it was given (D3 of `data-enum-sealed`).
-        let inherited = if data.inherited & member.bit() != 0 {
+        let inherited = if lent && data.inherited & member.bit() != 0 {
+            // The lent form of an inherited `equals` takes the shares the owned one releases.
+            Some(self.slot(&owned_symbol)?)
+        } else if data.inherited & member.bit() != 0 {
             let owner = self
                 .file
                 .types
@@ -205,6 +226,29 @@ impl<M: Module> UnitContext<'_, M> {
             let code = builder
                 .ins()
                 .load(pointer, MemFlagsData::trusted(), slot, 0);
+            if lent {
+                let retain = self.runtime_function("prism_rt_word_retain")?;
+                let retain = self.module.declare_func_in_func(retain, builder.func);
+                for argument in &arguments {
+                    builder.ins().call(retain, &[*argument]);
+                }
+                let signature = builder.func.signature.clone();
+                let signature = builder.import_signature(signature);
+                let call = builder.ins().call_indirect(signature, code, &arguments);
+                let results = builder.inst_results(call).to_vec();
+                builder.ins().return_(&results);
+                builder.seal_all_blocks();
+                builder.finalize(config);
+                let mut hasher = prism_abi::DeterministicHasher::new();
+                hasher.write_str("data class glue, lent and inherited");
+                hasher.write_str(&symbol);
+                return Ok(LoweredFunction {
+                    symbol,
+                    id: function_id,
+                    function,
+                    contract: Some(hasher.finish()),
+                });
+            }
             // Through the protected call, an error ending the program, so that the glue raises
             // nothing and `==` may call it directly (D10 of `error-unwinding`).
             let (word, result) =
@@ -283,8 +327,10 @@ impl<M: Module> UnitContext<'_, M> {
                     properties(lowering, object)
                         .map(|reads| reads.into_iter().map(|(_, read)| read).collect::<Vec<_>>())
                 })?;
-                lowering.release(this)?;
-                lowering.release(other)?;
+                if !lent {
+                    lowering.release(this)?;
+                    lowering.release(other)?;
+                }
                 lowering.builder.ins().return_(&[result]);
             }
             DataMember::HashCode => {
@@ -844,4 +890,10 @@ impl<M: Module> DataGlue<'_, '_, '_, M> {
         }
         Ok(string)
     }
+}
+
+/// The symbol of the lent form of the generated `equals` whose member symbol is `owned`: what
+/// `==` calls, with operands it does not give away (D20 of `data-enum-sealed`).
+pub(crate) fn lent_equals_symbol(owned: &str) -> String {
+    format!("{}#lent", owned)
 }

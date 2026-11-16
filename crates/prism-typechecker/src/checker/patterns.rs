@@ -799,8 +799,46 @@ impl TypeChecker {
         initializer: &Expr,
         span: Span,
     ) -> StatementId {
+        // Anything but a struct is taken apart by position, through `componentN` (D7 of
+        // `data-enum-sealed`): a variable is known by its type without reading it.
+        if self.destructures_by_position(initializer) == Some(true) {
+            return self.check_component_destructure(is_var, entries, initializer, None, span);
+        }
+        let reported = self.errors.len();
+        let inferred = self.infer_expr(initializer);
+        let mut value = match self.destructured_value(inferred) {
+            super::destructuring::DestructuredValue::Fields(value) => value,
+            super::destructuring::DestructuredValue::Components => {
+                if self.errors.len() > reported {
+                    // The value's own errors are reported; its entries bind errors.
+                    let mut bindings = PatternBindings::default();
+                    for entry in entries.iter().filter(|entry| !entry.is_skipped()) {
+                        self.bind_pattern_name(
+                            &entry.name,
+                            is_var,
+                            &Type::Error,
+                            SubjectMode::Owned,
+                            entry.name_span,
+                            &mut bindings,
+                        );
+                    }
+                    for binding in &bindings.bound {
+                        self.define_local(binding.symbol(false));
+                    }
+                    return self
+                        .builder
+                        .add_statement(TreeStatementKind::Expression { value: inferred }, span);
+                }
+                return self.check_component_destructure(
+                    is_var,
+                    entries,
+                    initializer,
+                    Some(inferred),
+                    span,
+                );
+            }
+        };
         let mut layers = Vec::new();
-        let mut value = self.infer_expr(initializer);
         while let Type::Reference { mutable, .. } = self.builder.type_of(value) {
             layers.push(*mutable);
             value = self.deref(value);
@@ -851,6 +889,10 @@ impl TypeChecker {
             (Some(fields), Type::Struct { id, arguments }) => {
                 let mut slots: Vec<Option<&DestructureEntry>> = vec![None; fields.len()];
                 for (position, entry) in entries.iter().enumerate() {
+                    // `_` binds nothing, by name as by position.
+                    if entry.is_skipped() {
+                        continue;
+                    }
                     let found = fields.iter().position(|(name, _, _)| name == &entry.field);
                     // An entry reads the field it names (D4 of `field-visibility`).
                     let hidden =

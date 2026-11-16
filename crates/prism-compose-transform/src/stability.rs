@@ -18,10 +18,23 @@ use prism_typed_tree::{Type, TypeTable};
 /// kept as a reference to it and compared by `==` (D13 of `strings-as-objects`), or a shared
 /// reference, kept as its address (D8 of `composable-arguments-outlive`).
 pub fn is_keepable(ty: &Type, types: &TypeTable) -> bool {
-    if is_shared_reference(ty) || ty.is_string_value() {
+    // An object of a class, a data class included, is kept by a share and compared by
+    // identity, or by `==` for a data class of values (D8 of `data-enum-sealed`).
+    if is_shared_reference(ty) || ty.is_string_value() || types.is_object_reference(ty) {
         return true;
     }
     types.is_copy(ty) && ty.reference_outside_functions().is_none() && !is_reference(ty)
+}
+
+/// Whether a kept parameter of type `ty` is kept as another reference to it, which the slot
+/// owns: a string (D13 of `strings-as-objects`), or a share of an object (D8 of
+/// `data-enum-sealed`), the only shares a parameter can be kept as.
+pub fn is_kept_by_share(ty: &Type) -> bool {
+    let payload = match ty {
+        Type::Nullable(inner) => inner.as_ref(),
+        other => other,
+    };
+    ty.is_string_value() || matches!(payload, Type::Rc(_))
 }
 
 /// Whether `ty` is a shared borrow `&T` or a nullable `(&T)?` of one.

@@ -155,13 +155,33 @@ impl<'a> Printer<'a> {
                 variable,
                 iterable,
                 body,
+                destructured,
                 ..
-            } => concat(vec![
-                text(format!("for ({} in ", variable)),
-                self.expression(iterable),
-                text(")"),
-                self.loop_body(body),
-            ]),
+            } => {
+                // `for ((a, b) in xs)`: the declaration that starts the body is the parser's
+                // (D7 of `data-enum-sealed`).
+                let (variable, body) = match destructured {
+                    Some(entries) => {
+                        let entries: Vec<String> =
+                            entries.iter().map(ToString::to_string).collect();
+                        let mut written = body.clone();
+                        if !written.statements.is_empty() {
+                            written.statements.remove(0);
+                        }
+                        (
+                            format!("({})", entries.join(", ")),
+                            std::borrow::Cow::Owned(written),
+                        )
+                    }
+                    None => (variable.clone(), std::borrow::Cow::Borrowed(body)),
+                };
+                concat(vec![
+                    text(format!("for ({} in ", variable)),
+                    self.expression(iterable),
+                    text(")"),
+                    self.loop_body(&body),
+                ])
+            }
         }
     }
 

@@ -378,3 +378,59 @@ fn parsing_the_modifiers() {
     let plain = class_of("class P(val x: Int)");
     assert!(plain.members.is_empty());
 }
+
+/// syntax: "Parsing a destructuring lambda" (`data-enum-sealed` D7): a destructuring parameter
+/// beside a plain one, its entries kept for the formatter and taken apart first in the body.
+#[test]
+fn parsing_a_destructuring_lambda() {
+    let file = parse(
+        "fun f() {\n    xs.forEach { (author, count) -> println(author) }\n    ys.forEachIndexed { i, (k, _) -> println(k) }\n}",
+    );
+    let Declaration::Function(function) = &file.declarations[0] else {
+        panic!("expected a function");
+    };
+    let Some(FunctionBody::Block(body)) = &function.body else {
+        panic!("expected a block body");
+    };
+    let expressions: Vec<&Expr> = body
+        .statements
+        .iter()
+        .filter_map(|statement| match &statement.kind {
+            prism_ast::statement::StatementKind::Expression(expression) => Some(expression),
+            _ => None,
+        })
+        .chain(body.tail.as_deref())
+        .collect();
+    let closures: Vec<(&Vec<ClosureParameter>, &Block)> = expressions
+        .into_iter()
+        .filter_map(|expression| match &expression.kind {
+            ExprKind::Call { args, .. } => match &args.last()?.value.kind {
+                ExprKind::Closure { params, body, .. } => Some((params, body)),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    let (first, first_body) = closures[0];
+    assert_eq!(first.len(), 1);
+    let entries = first[0]
+        .destructured
+        .as_ref()
+        .expect("a destructuring parameter");
+    let names: Vec<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
+    assert_eq!(names, ["author", "count"]);
+    assert!(matches!(
+        &first_body.statements[0].kind,
+        prism_ast::statement::StatementKind::Destructure { .. }
+    ));
+    let (second, _) = closures[1];
+    assert_eq!(second.len(), 2);
+    assert_eq!(second[0].name, "i");
+    let entries = second[1]
+        .destructured
+        .as_ref()
+        .expect("a destructuring parameter");
+    assert!(entries[1].is_skipped());
+    // The source prints back from the entries.
+    assert_eq!(second[1].to_string(), "(k, _)");
+}

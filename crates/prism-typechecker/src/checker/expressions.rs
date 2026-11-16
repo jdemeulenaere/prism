@@ -980,6 +980,43 @@ impl TypeChecker {
                             || matches!(ty, Type::Nullable(inner) if inner.is_word())
                             || *ty == null
                     };
+                    // A string and a data class of values have no identity typed code may
+                    // test (D5 of `data-enum-sealed`): Kotlin's would tell two equal values made
+                    // apart, and Prism may store such values inline. A test against `null` asks
+                    // nothing of it.
+                    let value_without_identity = |checker: &Self, ty: &Type| {
+                        let mut peeled = ty;
+                        while let Type::Reference { inner, .. } = peeled {
+                            peeled = inner;
+                        }
+                        let peeled = match peeled {
+                            Type::Nullable(inner) => inner.as_ref(),
+                            other => other,
+                        };
+                        peeled.is_string_value() || checker.is_data_class_of_values(peeled)
+                    };
+                    let against_null = left_ty == null || right_ty == null;
+                    let hidden = [&left_ty, &right_ty]
+                        .into_iter()
+                        .find(|ty| value_without_identity(self, ty))
+                        .filter(|_| !against_null)
+                        .cloned();
+                    if let Some(hidden) = hidden {
+                        self.errors.push(TypeError::TypeMismatch {
+                            expected: left_ty,
+                            found: right_ty,
+                            span,
+                            help: Some(format!(
+                                "'{}' is not allowed on a '{}': it is a value, whose identity no code can test; compare values with '{} {} {}'",
+                                op.as_str(),
+                                hidden,
+                                left,
+                                if positive { "==" } else { "!=" },
+                                right
+                            )),
+                        });
+                        return self.error_node(vec![left_id, right_id], span);
+                    }
                     if !has_identity(&left_ty) || !has_identity(&right_ty) {
                         self.errors.push(TypeError::TypeMismatch {
                             expected: left_ty,

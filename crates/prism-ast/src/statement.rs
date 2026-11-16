@@ -72,26 +72,44 @@ pub enum StatementKind {
         variable_span: Span,
         iterable: Expr,
         body: Block,
+        /// The entries of `for ((a, b) in xs)` (D7 of `data-enum-sealed`): the variable then
+        /// has a name no source spells, and the body starts with the destructuring declaration
+        /// of these entries from it, which the parser wrote and the formatter leaves out.
+        destructured: Option<Vec<DestructureEntry>>,
     },
 }
 
-/// An entry `field` or `field as name` of a destructuring declaration.
+/// An entry `field` or `field as name` of a destructuring declaration, or, by position
+/// (D7 of `data-enum-sealed`), `name`, `name: Type` or `_`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DestructureEntry {
     pub field: String,
     pub field_span: Span,
-    /// The local's name: the field's, or the one after `as`.
+    /// The local's name: the field's, or the one after `as`; `_` binds nothing.
     pub name: String,
     pub name_span: Span,
+    /// The type written after `:`, checked against the component's.
+    pub ty: Option<crate::types::Type>,
+}
+
+impl DestructureEntry {
+    /// Whether the entry is `_`, which binds nothing and calls nothing.
+    pub fn is_skipped(&self) -> bool {
+        self.name == "_"
+    }
 }
 
 impl fmt::Display for DestructureEntry {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.field == self.name && self.field_span == self.name_span {
-            write!(f, "{}", self.field)
+            write!(f, "{}", self.field)?;
         } else {
-            write!(f, "{} as {}", self.field, self.name)
+            write!(f, "{} as {}", self.field, self.name)?;
         }
+        if let Some(ty) = &self.ty {
+            write!(f, ": {}", ty)?;
+        }
+        Ok(())
     }
 }
 

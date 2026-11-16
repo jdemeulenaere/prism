@@ -3345,7 +3345,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 let value = self.read_location(Location::Memory(address), ty)?;
                 // A kept string is read as another reference to it, which the restarted body
                 // owns as its argument (D13 of `strings-as-objects`).
-                if ty.is_string_value() {
+                if ty.is_string_value() || matches!(peeled_nullable(ty), Type::Rc(_)) {
                     let shared = value.scalar()?;
                     if matches!(ty, Type::Nullable(_)) {
                         let retain = self.builder.create_block();
@@ -4399,4 +4399,12 @@ fn float_condition(operator: BinaryOperator) -> Result<FloatCC, BackendError> {
             )))
         }
     })
+}
+
+/// `ty` without its nullable layer.
+fn peeled_nullable(ty: &Type) -> &Type {
+    match ty {
+        Type::Nullable(inner) => inner,
+        other => other,
+    }
 }

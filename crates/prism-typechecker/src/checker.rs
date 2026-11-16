@@ -41,7 +41,9 @@ use crate::error::{MissingImplicitParameter, TypeError};
 use crate::scope::ScopeStack;
 use crate::types::{NominalId, Type, TypeParameter};
 use prism_ast::Span;
-use prism_typed_tree::{BuiltinFunction, DeclarationPath, ExpressionId, ExpressionKind, TypeTable};
+use prism_typed_tree::{
+    BuiltinFunction, DeclarationPath, ExpressionId, ExpressionKind, StatementId, TypeTable,
+};
 use std::collections::{HashMap, HashSet};
 
 mod arguments;
@@ -54,6 +56,7 @@ mod coercions;
 mod compose;
 mod data_classes;
 mod declarations;
+mod destructuring;
 mod diagnostics;
 mod embedded;
 mod expressions;
@@ -172,6 +175,9 @@ pub struct TypeChecker {
     preinferred_places: HashMap<usize, (ExpressionId, bool, bool)>,
     /// How many names the checker made up for locals it synthesized (`index#1`).
     synthesized_names: usize,
+    /// Statements a statement's check made that its block puts before it: the locals of a
+    /// destructuring through `componentN` but the last (D7 of `data-enum-sealed`).
+    statements_before: Vec<StatementId>,
     /// The names of the writable extension properties the file declares or imports, so that
     /// an assignment target looks a setter up only when one of its name exists (D4 of
     /// `writable-extension-properties`).
@@ -443,6 +449,7 @@ impl TypeChecker {
             overload_argument_checks: (0, 0),
             preinferred_places: HashMap::new(),
             synthesized_names: 0,
+            statements_before: Vec::new(),
             setter_names: HashSet::new(),
             inference: HashMap::new(),
             recursive_inference: HashSet::new(),

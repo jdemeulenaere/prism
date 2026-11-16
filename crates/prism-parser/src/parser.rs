@@ -65,6 +65,29 @@ const FILE_TARGET: &str = "file";
 /// may stand (D14 of `packages-and-imports`).
 const INTERNAL: &str = "internal";
 
+/// The name of the variable of `for ((a, b) in xs)`, which no source spells (D7 of
+/// `data-enum-sealed`).
+pub const DESTRUCTURED_LOOP_VARIABLE: &str = "destructured#loop";
+
+/// The name of the `index`th parameter of a lambda when it is destructured, `{ (a, b) -> }`,
+/// which no source spells (D7 of `data-enum-sealed`).
+pub fn destructured_parameter(index: usize) -> String {
+    format!("destructured#{}", index)
+}
+
+/// The destructuring declaration `val (entries) = variable` that the parser puts first in the
+/// body of a loop or a lambda that destructures its variable or parameter.
+fn destructuring_of(entries: &[DestructureEntry], variable: &str, span: Span) -> Statement {
+    Statement::new(
+        StatementKind::Destructure {
+            is_var: false,
+            entries: entries.to_vec(),
+            initializer: Expr::new(ExprKind::Ident(variable.to_string()), span),
+        },
+        span,
+    )
+}
+
 /// Where an annotation stands (D5 of `kotlin-spellings`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AnnotationPlace {
@@ -3216,6 +3239,39 @@ impl Parser {
                     has_arrow = true;
                     break;
                 }
+                // A destructuring parameter, `(a, b)` or `(k, _: Int)` (D7 of
+                // `data-enum-sealed`): names, `_`, commas, `:` and types up to its `)`.
+                TokenKind::LParen => {
+                    let mut depth = 0usize;
+                    loop {
+                        match self.tokens.get(idx).map(|token| &token.kind) {
+                            Some(TokenKind::LParen) => depth += 1,
+                            Some(TokenKind::RParen) => {
+                                depth -= 1;
+                                if depth == 0 {
+                                    break;
+                                }
+                            }
+                            Some(
+                                TokenKind::Ident(_)
+                                | TokenKind::Comma
+                                | TokenKind::Colon
+                                | TokenKind::Question
+                                | TokenKind::Lt
+                                | TokenKind::Gt
+                                | TokenKind::Dot,
+                            ) => {}
+                            _ => return false,
+                        }
+                        idx += 1;
+                    }
+                    idx += 1;
+                    match self.tokens.get(idx).map(|token| &token.kind) {
+                        Some(TokenKind::Comma) => idx += 1,
+                        Some(TokenKind::Arrow) => {}
+                        _ => return false,
+                    }
+                }
                 TokenKind::Ident(_) | TokenKind::Compose => {
                     idx += 1;
                     match self.tokens.get(idx).map(|token| &token.kind) {
@@ -3247,6 +3303,23 @@ impl Parser {
                         self.peek().span,
                     ));
                 }
+                // A destructuring parameter, `{ (a, b) -> }` (D7 of `data-enum-sealed`).
+                if self.peek_kind() == &TokenKind::LParen {
+                    let open = self.peek().span;
+                    let entries = self.parse_destructure_entries()?;
+                    let close = self.tokens[self.cursor - 1].span;
+                    params.push(ClosureParameter {
+                        name: destructured_parameter(params.len()),
+                        ty: None,
+                        span: open.merge(close),
+                        destructured: Some(entries),
+                    });
+                    if self.peek_kind() == &TokenKind::Comma {
+                        self.bump();
+                        continue;
+                    }
+                    break;
+                }
                 let (name, span) = self.expect_ident()?;
                 // A function type's own `->` belongs to the type; the next one at the
                 // list's level ends the header.
@@ -3256,7 +3329,12 @@ impl Parser {
                 } else {
                     None
                 };
-                params.push(ClosureParameter { name, ty, span });
+                params.push(ClosureParameter {
+                    name,
+                    ty,
+                    span,
+                    destructured: None,
+                });
                 if self.peek_kind() == &TokenKind::Comma {
                     self.bump();
                 } else {
@@ -3273,7 +3351,7 @@ impl Parser {
             arrow = Some(self.expect(TokenKind::Arrow)?.span);
         }
 
-        let (statements, tail) = self.with_newlines(true, Self::parse_block_contents)?;
+        let (mut statements, tail) = self.with_newlines(true, Self::parse_block_contents)?;
         let end = self.expect(TokenKind::RBrace)?.span;
 
         // The body block runs from `->` (or its first item) to `}`, so it never
@@ -3283,6 +3361,17 @@ impl Parser {
             .map(|s| s.span)
             .or(tail.as_ref().map(|t| t.span));
         let body_start = arrow.or(first_item).unwrap_or(end);
+        // The destructuring parameters are taken apart first, in order.
+        let destructurings: Vec<Statement> = params
+            .iter()
+            .filter_map(|parameter| {
+                let entries = parameter.destructured.as_ref()?;
+                Some(destructuring_of(entries, &parameter.name, parameter.span))
+            })
+            .collect();
+        if !destructurings.is_empty() {
+            statements.splice(0..0, destructurings);
+        }
         Ok(Expr::new(
             ExprKind::Closure {
                 params,
@@ -3887,11 +3976,29 @@ impl Parser {
     fn parse_for(&mut self) -> Result<Statement, ParseError> {
         let start = self.expect(TokenKind::For)?.span;
         self.expect(TokenKind::LParen)?;
-        let (variable, variable_span) = self.expect_ident()?;
+        // `for ((a, b) in xs)` (D7 of `data-enum-sealed`): a variable no source names, which
+        // the body destructures first.
+        let (variable, variable_span, destructured) = if self.peek_kind() == &TokenKind::LParen {
+            let open = self.peek().span;
+            let entries = self.parse_destructure_entries()?;
+            let close = self.tokens[self.cursor - 1].span;
+            (
+                DESTRUCTURED_LOOP_VARIABLE.to_string(),
+                open.merge(close),
+                Some(entries),
+            )
+        } else {
+            let (variable, variable_span) = self.expect_ident()?;
+            (variable, variable_span, None)
+        };
         self.expect(TokenKind::In)?;
         let iterable = self.with_newlines(false, |p| p.parse_expr(Precedence::Lowest))?;
         self.expect(TokenKind::RParen)?;
-        let body = self.parse_loop_body()?;
+        let mut body = self.parse_loop_body()?;
+        if let Some(entries) = &destructured {
+            body.statements
+                .insert(0, destructuring_of(entries, &variable, variable_span));
+        }
         let span = start.merge(body.span);
         Ok(Statement::new(
             StatementKind::For {
@@ -3899,6 +4006,7 @@ impl Parser {
                 variable_span,
                 iterable,
                 body,
+                destructured,
             },
             span,
         ))
@@ -4338,49 +4446,7 @@ impl Parser {
     /// The rest of a destructuring declaration `val (field, field as name, ...) = value`, from
     /// its `(` (D13 of `payload-patterns`). `as` is a keyword only inside the list.
     fn parse_destructure(&mut self, is_var: bool, start: Span) -> Result<Statement, ParseError> {
-        let open = self.expect(TokenKind::LParen)?.span;
-        let entries = self.with_newlines(false, |p| {
-            let mut entries = Vec::new();
-            while p.peek_kind() != &TokenKind::RParen && !p.is_eof() {
-                let (field, field_span) = p.destructure_name()?;
-                let (name, name_span) = if p.peek_kind() == &TokenKind::Ident("as".to_string())
-                {
-                    p.bump();
-                    p.destructure_name()?
-                } else {
-                    (field.clone(), field_span)
-                };
-                entries.push(DestructureEntry {
-                    field,
-                    field_span,
-                    name,
-                    name_span,
-                });
-                match p.peek_kind() {
-                    TokenKind::Comma => {
-                        p.bump();
-                    }
-                    TokenKind::RParen => break,
-                    _ => {
-                        return Err(ParseError::new(
-                            format!(
-                                "Expected ',' or ')' after a destructuring entry, found '{}'; an entry is a field name, optionally followed by 'as' and a name",
-                                p.peek_kind()
-                            ),
-                            p.peek().span,
-                        ))
-                    }
-                }
-            }
-            Ok(entries)
-        })?;
-        let close = self.expect(TokenKind::RParen)?.span;
-        if entries.is_empty() {
-            return Err(ParseError::new(
-                "A destructuring declaration needs at least one field name",
-                open.merge(close),
-            ));
-        }
+        let entries = self.parse_destructure_entries()?;
         if self.peek_kind() == &TokenKind::Colon {
             return Err(ParseError::new(
                 "A destructuring declaration takes no type annotation; its locals have the types of the fields they bind",
@@ -4401,13 +4467,69 @@ impl Parser {
     }
 
     /// A field or local name of a destructuring entry: an identifier other than `_` and `as`.
+    /// The parenthesized entries of a destructuring declaration, loop variable or lambda
+    /// parameter, from `(` to `)`: each `name`, `field as name`, `name: Type` or `_` (D7 of
+    /// `data-enum-sealed`), with an optional trailing comma.
+    pub(crate) fn parse_destructure_entries(
+        &mut self,
+    ) -> Result<Vec<DestructureEntry>, ParseError> {
+        let open = self.expect(TokenKind::LParen)?.span;
+        let entries = self.with_newlines(false, |p| {
+            let mut entries = Vec::new();
+            while p.peek_kind() != &TokenKind::RParen && !p.is_eof() {
+                let (field, field_span) = p.destructure_name()?;
+                let (name, name_span) = if p.peek_kind() == &TokenKind::Ident("as".to_string())
+                    && field != "_"
+                {
+                    p.bump();
+                    p.destructure_name()?
+                } else {
+                    (field.clone(), field_span)
+                };
+                let ty = if p.peek_kind() == &TokenKind::Colon {
+                    p.bump();
+                    Some(p.parse_type()?)
+                } else {
+                    None
+                };
+                entries.push(DestructureEntry {
+                    field,
+                    field_span,
+                    name,
+                    name_span,
+                    ty,
+                });
+                match p.peek_kind() {
+                    TokenKind::Comma => {
+                        p.bump();
+                    }
+                    TokenKind::RParen => break,
+                    _ => {
+                        return Err(ParseError::new(
+                            format!(
+                                "Expected ',' or ')' after a destructuring entry, found '{}'; an entry is a name, optionally followed by 'as' and a name or by ': Type', or '_'",
+                                p.peek_kind()
+                            ),
+                            p.peek().span,
+                        ))
+                    }
+                }
+            }
+            Ok(entries)
+        })?;
+        let close = self.expect(TokenKind::RParen)?.span;
+        if entries.is_empty() {
+            return Err(ParseError::new(
+                "A destructuring declaration needs at least one entry",
+                open.merge(close),
+            ));
+        }
+        Ok(entries)
+    }
+
     fn destructure_name(&mut self) -> Result<(String, Span), ParseError> {
         let token = self.peek().clone();
         match &token.kind {
-            TokenKind::Ident(name) if name == "_" => Err(ParseError::new(
-                "A destructuring entry names a field; '_' is not needed, since unnamed fields are not bound",
-                token.span,
-            )),
             TokenKind::Ident(name) if name == "as" => Err(ParseError::new(
                 "Expected a field name before 'as' in a destructuring entry",
                 token.span,

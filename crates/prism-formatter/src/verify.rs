@@ -356,10 +356,7 @@ fn erase_statement(statement: &mut Statement) {
             initializer,
             ..
         } => {
-            for entry in entries {
-                erase(&mut entry.field_span);
-                erase(&mut entry.name_span);
-            }
+            erase_entries(entries);
             erase_expression(initializer);
         }
         StatementKind::Assign { target, value }
@@ -376,11 +373,26 @@ fn erase_statement(statement: &mut Statement) {
             variable_span,
             iterable,
             body,
+            destructured,
             ..
         } => {
             erase(variable_span);
             erase_expression(iterable);
             erase_block(body);
+            if let Some(entries) = destructured {
+                erase_entries(entries);
+            }
+        }
+    }
+}
+
+/// Erases the spans of destructuring entries, and of their written types.
+fn erase_entries(entries: &mut [prism_ast::statement::DestructureEntry]) {
+    for entry in entries {
+        erase(&mut entry.field_span);
+        erase(&mut entry.name_span);
+        if let Some(ty) = &mut entry.ty {
+            erase_type(ty);
         }
     }
 }
@@ -509,6 +521,9 @@ fn erase_expression(expression: &mut Expr) {
                 erase(&mut parameter.span);
                 if let Some(ty) = &mut parameter.ty {
                     erase_type(ty);
+                }
+                if let Some(entries) = &mut parameter.destructured {
+                    erase_entries(entries);
                 }
             }
             if let Some(arrow) = arrow {

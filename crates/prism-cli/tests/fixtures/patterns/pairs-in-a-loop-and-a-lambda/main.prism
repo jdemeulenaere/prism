@@ -1,0 +1,24 @@
+// expect: ok
+// run: 0
+import /prism/collections/for_each
+import /prism/collections/list_of
+import /prism/core
+
+data class Count(val author: String, val n: Int)
+
+fun eachCounted(counts: List<Count>, action: (Int, Count) -> Unit) {
+    var index = 0
+    for (count in counts) {
+        action(index, count)
+        index += 1
+    }
+}
+
+fun main() {
+    for ((author, n) in listOf(Count("ada", 2), Count("bob", 1))) {
+        println("$author $n")
+    }
+    listOf(Count("cy", 3)).forEach { (author, n) -> println("$author=$n") }
+    // Beside a plain parameter, with an entry skipped and one typed.
+    eachCounted(listOf(Count("dee", 4), Count("eve", 5))) { i, (_, n: Int) -> println(i + n) }
+}

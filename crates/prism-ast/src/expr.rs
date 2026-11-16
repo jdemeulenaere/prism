@@ -459,10 +459,19 @@ pub struct ClosureParameter {
     /// `None` when it takes its type from the function type the lambda is checked against.
     pub ty: Option<crate::types::Type>,
     pub span: Span,
+    /// The entries of a destructuring parameter `(a, b)` (D7 of `data-enum-sealed`): the
+    /// parameter then has a name no source spells, and the body starts with the destructuring
+    /// declaration of these entries from it, which the parser wrote and the formatter leaves
+    /// out.
+    pub destructured: Option<Vec<crate::statement::DestructureEntry>>,
 }
 
 impl fmt::Display for ClosureParameter {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(entries) = &self.destructured {
+            let entries: Vec<String> = entries.iter().map(ToString::to_string).collect();
+            return write!(f, "({})", entries.join(", "));
+        }
         match &self.ty {
             Some(ty) => write!(f, "{}: {}", self.name, ty),
             None => write!(f, "{}", self.name),

@@ -116,7 +116,7 @@ pub(crate) fn restart_body(
         .iter()
         .zip(&parameter_types)
         .map(|(local, ty)| {
-            if ty.is_string_value() {
+            if crate::stability::is_kept_by_share(ty) {
                 Operand::Move(Place::local(*local), span)
             } else {
                 copy(*local)

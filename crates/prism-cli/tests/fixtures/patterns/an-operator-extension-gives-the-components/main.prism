@@ -1,0 +1,14 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Point(val x: Int, val y: Int)
+
+operator fun Point.component1(): Int = x
+
+operator fun Point.component2(): Int = y
+
+fun main() {
+    val (a, b) = Point(3, 4)
+    println(a + b)
+}

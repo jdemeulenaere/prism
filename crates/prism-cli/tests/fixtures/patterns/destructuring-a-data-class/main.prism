@@ -1,0 +1,29 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+data class Todo(val id: Int, val title: String, val done: Boolean)
+
+data class Duo<out A, out B>(val first: A, val second: B)
+
+fun made(): Todo = Todo(5, "made", false)
+
+class Holder(val todo: Todo)
+
+fun main() {
+    val (id, title) = Todo(1, "a", false)
+    val (_, _, done: Boolean) = Todo(2, "b", true)
+    println("$id $title $done")
+    // From a variable, which stays usable, from a call, held once, and from a property.
+    val todo = Todo(3, "c", false)
+    val (i, t) = todo
+    println("$i $t ${todo.title}")
+    var (m, n) = made()
+    m += 1
+    println("$m $n")
+    val (k) = Holder(Todo(4, "d", true)).todo
+    println(k)
+    // A generic data class's components are words.
+    val (first, second) = Duo("x", 2)
+    println("$first $second")
+}

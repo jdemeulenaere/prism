@@ -31,7 +31,7 @@ pub(super) enum WhenUse<'a> {
 impl TypeChecker {
     // Also ownership: an initializer is consumed, and a `Copy` property read is copied out.
     /// Typechecks a local declaration and binds it in the current scope.
-    fn check_local(
+    pub(super) fn check_local(
         &mut self,
         is_var: bool,
         name: &str,
@@ -81,6 +81,19 @@ impl TypeChecker {
         self.learn_from_initializer(local, initializer);
         self.builder
             .add_statement(TreeStatementKind::Let { local, initializer }, span)
+    }
+
+    /// Typechecks a statement of a block into `statements`, after the statements its check put
+    /// before it (a destructuring through `componentN` declares several locals, D7 of
+    /// `data-enum-sealed`).
+    pub(super) fn check_statement_into(
+        &mut self,
+        statement: &Statement,
+        statements: &mut Vec<StatementId>,
+    ) {
+        let id = self.check_statement(statement);
+        statements.append(&mut self.statements_before);
+        statements.push(id);
     }
 
     /// Typechecks a statement of a block.
@@ -160,7 +173,7 @@ impl TypeChecker {
                 self.builder.loop_jumps.push(Default::default());
                 let mut statements = Vec::new();
                 for statement in &body.statements {
-                    statements.push(self.check_statement(statement));
+                    self.check_statement_into(statement, &mut statements);
                 }
                 if let Some(tail) = &body.tail {
                     statements.push(self.check_discarded_tail(tail));
@@ -206,6 +219,7 @@ impl TypeChecker {
                 variable_span,
                 iterable,
                 body,
+                ..
             } => {
                 let (iterable_id, iteration, variable_ty) = self.check_iterable(iterable);
                 let shared = match &iteration {
@@ -407,11 +421,11 @@ impl TypeChecker {
         let saved_parent = std::mem::replace(&mut self.parent_consuming, false);
         self.env.enter_scope();
         let mut statements = self.with_origin(Origin::Value, |checker| {
-            block
-                .statements
-                .iter()
-                .map(|statement| checker.check_statement(statement))
-                .collect::<Vec<_>>()
+            let mut statements = Vec::with_capacity(block.statements.len());
+            for statement in &block.statements {
+                checker.check_statement_into(statement, &mut statements);
+            }
+            statements
         });
 
         // The tail of a block whose expected type is `Unit` is a statement too. A checked tail

@@ -8,7 +8,7 @@
 //! pair cut apart), substrings, `take` and `drop` cutting through pairs, case mappings,
 //! `replace`, `repeat`, padding, trimming, the parts around a delimiter, strings passed through
 //! `Any` and lists, `if` expressions, characters read by index and their codes, lengths,
-//! searches, comparisons (`compareTo`'s difference, `<`, `==`, `===`, `ignoreCase`), hash codes,
+//! searches, comparisons (`compareTo`'s difference, `<`, `==`, `!=`, `ignoreCase`), hash codes,
 //! `for` loops over a string's units, and `+=`. Each statement's value is computed when it is
 //! generated, so every index the program uses is in range for the value it has then.
 //!
@@ -744,7 +744,8 @@ impl Generator {
                 };
                 let (code, value) = match self.rng.below(10) {
                     0 => (format!("({} == {})", a.code, b.code), a.value == b.value),
-                    1 => (format!("({} === {})", a.code, b.code), a.value == b.value),
+                    // `===` on strings is rejected (D5 of `data-enum-sealed`): `!=` instead.
+                    1 => (format!("({} != {})", a.code, b.code), a.value != b.value),
                     2 => (
                         format!("({} < {})", a.code, b.code),
                         compare(&a.value, &b.value) < 0,

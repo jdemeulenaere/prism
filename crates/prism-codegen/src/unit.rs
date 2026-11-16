@@ -1041,9 +1041,27 @@ impl<'m, M: Module> UnitContext<'m, M> {
         } else {
             None
         };
+        // A share of an object compares by identity, a data class of values by its `equals`:
+        // what a kept argument is compared by (D8 of `data-enum-sealed`).
+        let shared = match ty {
+            Type::Nullable(inner) => inner.as_ref(),
+            other => other,
+        };
+        let kept_by_identity = match shared {
+            Type::Rc(contents) => match contents.as_ref() {
+                Type::Struct { id, .. } if self.file.types.is_class(id) => !self
+                    .file
+                    .types
+                    .class(id)
+                    .and_then(|class| class.data.as_ref())
+                    .is_some_and(|data| data.only_val_properties),
+                _ => false,
+            },
+            _ => false,
+        };
         let equals = if !entries.equals {
             None
-        } else if identity {
+        } else if identity || kept_by_identity {
             Some(self.identity_glue(ty)?)
         } else {
             // The runtime's own equality where the type has one (a `String`'s, a word's: no

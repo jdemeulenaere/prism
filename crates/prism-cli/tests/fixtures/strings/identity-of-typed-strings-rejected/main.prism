@@ -1,0 +1,4 @@
+// expect: E4002
+fun f(a: String, b: String?): Boolean = a === b
+
+fun g(a: String): Boolean = a !== "x"

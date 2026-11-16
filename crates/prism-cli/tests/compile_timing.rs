@@ -184,7 +184,9 @@ const BACKEND_GROWTH: f64 = 4.6;
 /// conversions to `Any`, type tests, casts and comparisons of words cost a constant in every
 /// stage. Their `type`, `mir`, `borrow`, `lower` and `clif` times may each grow at most
 /// `BACKEND_GROWTH` per x4 on average from the smallest size to the largest.
-const LINEAR_STAGES: [&str; 14] = [
+const LINEAR_STAGES: [&str; 16] = [
+    "data-classes",
+    "data-class-properties",
     "word-coercions",
     "generic-classes",
     "generic-uses",
@@ -483,6 +485,36 @@ fn class_members(n: usize) -> String {
         writeln!(source, "    w.p{i} += 1\n    sum += w.f{i}({i}) + w.p{i}").unwrap();
     }
     source.push_str("    return sum\n}\nfun main() {\n    println(total(Wide(1)))\n}\n");
+    source
+}
+
+/// `n / 8` data classes of eight properties, each constructed, copied with one argument,
+/// compared, hashed, printed and destructured (D19 of `data-enum-sealed`).
+fn data_classes(n: usize) -> String {
+    let mut source = String::from("import /prism/core\n");
+    for i in 0..(n / 8).max(1) {
+        writeln!(
+            source,
+            "data class D{i}(val a: Int, val b: String, val c: Boolean, val d: Long, val e: Double, val f: Int?, val g: String, val h: Int)\nfun use{i}(seed: Int): Int {{\n    val x = D{i}(seed, \"b\", true, 2L, 1.5, null, \"g\", {i})\n    val y = x.copy(a = seed + 1)\n    val (a, b) = y\n    return a + b.length + (if (x == y) 1 else 0) + x.hashCode() + x.toString().length\n}}"
+        )
+        .unwrap();
+    }
+    source.push_str("fun main() {\n    println(use0(1))\n}\n");
+    source
+}
+
+/// One data class of `n` properties, one `copy` naming one argument and one `==` (D19 of
+/// `data-enum-sealed`): its generated members are linear in its properties.
+fn data_class_properties(n: usize) -> String {
+    let mut source = String::from("import /prism/core\ndata class Wide(");
+    for i in 0..n {
+        write!(source, "{}val p{i}: Int", if i == 0 { "" } else { ", " }).unwrap();
+    }
+    source.push_str(")\nfun main() {\n    val w = Wide(");
+    for i in 0..n {
+        write!(source, "{}{i}", if i == 0 { "" } else { ", " }).unwrap();
+    }
+    source.push_str(")\n    println(w == w.copy(p0 = 1))\n}\n");
     source
 }
 
@@ -2571,6 +2603,8 @@ fn shapes() -> Vec<Shape> {
         shape("shared-captures", true, SIZES, shared_captures),
         shape("class-objects", true, SIZES, class_objects),
         shape("class-members", true, SIZES, class_members),
+        shape("data-classes", true, SIZES, data_classes),
+        shape("data-class-properties", true, SIZES, data_class_properties),
         shape("overloaded-members", true, SIZES, overloaded_members),
         shape("deep-hierarchies", true, SIZES, deep_hierarchies),
         shape("wide-interfaces", true, SIZES, wide_interfaces),

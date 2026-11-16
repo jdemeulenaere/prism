@@ -656,10 +656,14 @@ Follow-ups of `numeric-tower`:
 - [ ] The toolkit's `Float` parameters (`fillMaxWidth(fraction)`, `weight`, `Dp` over a `Float`), with `toolkit-as-compose`.
 - [ ] The `infix` modifier and its check (any `infix fun` called infix; the six bit functions are the only infix words today), with packet 13.
 - [ ] `c += 1`, `c -= 1`, `c++` and `c--` of a `Char` (`E4002` today; Kotlin accepts them through `Char.plus(Int)` and `Char.inc()`).
-- [ ] `hashCode()` as a member of every number, `Boolean` and `Char` (only `Any.hashCode()` exists; Kotlin has `7.hashCode()`), from the review of `numeric-tower`.
+- [x] `hashCode()` as a member of every number, `Boolean` and `Char` (`data-enum-sealed`) (only `Any.hashCode()` exists; Kotlin has `7.hashCode()`), from the review of `numeric-tower`.
 - [ ] Literals Kotlin accepts and Prism rejects (`E2001`): `.5` and `.5f`, and a floating-point literal past its type's range (`1e39f`, which Kotlin reads as `Infinity`).
 - [ ] Where Prism accepts what Kotlin 2 rejects, decide whether to follow it: an integer literal compared with a `Long` (`x == 0`, a `when` branch), the literal `-9223372036854775808`, and `f(3)` between `f(Short)` and `f(Long)` (Kotlin: ambiguous); and the reverse, a bit function of literals given to a `Long` (`val m: Long = 1 shl 40`, which Kotlin computes in `Int`, 256).
-- [ ] `==` of structs and `List<Double>.contains`/`indexOf` compare floating-point parts with IEEE `==` (`execution`, "Fields compare as their types do"), where Kotlin's `equals` makes NaN equal itself and `0.0` differ from `-0.0`; decide with data classes and `equals`.
+- [ ] `==` of structs and `List<Double>.contains`/`indexOf` compare floating-point parts with IEEE `==` (`execution`, "Fields compare as their types do"), where Kotlin's `equals` makes NaN equal itself and `0.0` differ from `-0.0`; data classes take Kotlin's rule (`data-enum-sealed` D4), structs keep IEEE until stage 7 removes them, and lists wait for `kotlin-collections`.
+- [ ] `==` as a raise site: an error raised by a user's `equals` reached from `==` (a class, or a property of a data class) ends the program today (D10 of `error-unwinding`); Kotlin's `equals` would throw to the handler (`data-enum-sealed`, What the apply changed 3).
+- [ ] A data class's members cost +0.9 ms of compile time each class of eight properties (D19's target: 0.15 ms): generate `copy` without a generator per default and `componentK` as glue read in place, or compile a member only when used (`data-enum-sealed`, task 3.4).
+- [ ] `DefaultInputs` is a 64-bit set: a function of 64 parameters or more gives every default every input, which makes `copy` of a data class of many properties quadratic to compile (`compile_timing`'s `data-class-properties`).
+- [ ] Composables keep an interface value (a word) as they keep a class's share (`data-enum-sealed` D8).
 - [ ] A `Byte` or `Short` crossing an `external` is extended as the C convention of the host requires (`i8 uext` today, as a `Boolean`): no runtime entry takes one yet; interop's binding generator (`#[prism::export]`) must sign-extend them.
 
 Follow-ups of `strings-as-objects`:

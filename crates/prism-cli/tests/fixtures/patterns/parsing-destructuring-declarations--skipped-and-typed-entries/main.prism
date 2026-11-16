@@ -1,3 +1,16 @@
-// expect: E2001
+// expect: ok
+// run: 0
+import /prism/core
+
 struct Pair(val a: Int, val b: Int)
-fun f(p: Pair) { val (_) = p }
+
+// `_` binds nothing and an entry may write its type, by field name as by position.
+fun f(p: Pair): Int {
+    val (_) = p
+    val (_, b: Int) = p
+    return b
+}
+
+fun main() {
+    println(f(Pair(1, 2)))
+}

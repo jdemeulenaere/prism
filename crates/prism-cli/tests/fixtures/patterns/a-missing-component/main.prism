@@ -1,0 +1,6 @@
+// expect: E4024
+data class Todo(val id: Int, val title: String, val done: Boolean)
+
+fun f(t: Todo) {
+    val (a, b, c, d) = t
+}

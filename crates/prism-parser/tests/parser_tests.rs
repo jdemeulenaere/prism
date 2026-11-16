@@ -1632,18 +1632,22 @@ mod tests {
     #[test]
     fn destructuring_declarations() {
         let stmts = block_stmts(
-            "fun f(u: User) { val (name as n, email,) = u; var (age) = u; val as = 1 }",
+            "fun f(u: User) { val (name as n, email,) = u; var (age) = u; val (_, b: Int) = u; val as = 1 }",
         );
         let shown: Vec<String> = stmts.iter().map(|s| s.to_string()).collect();
         assert_eq!(
             shown,
-            ["val (name as n, email) = u", "var (age) = u", "val as = 1"]
+            [
+                "val (name as n, email) = u",
+                "var (age) = u",
+                "val (_, b: Int) = u",
+                "val as = 1"
+            ]
         );
         for (src, message) in [
             ("fun f() { val (a, b): Pair = p }", "no type annotation"),
-            ("fun f() { val () = p }", "at least one field name"),
+            ("fun f() { val () = p }", "at least one entry"),
             ("fun f() { val (a.b) = p }", "Expected ',' or ')'"),
-            ("fun f() { val (_) = p }", "'_' is not needed"),
         ] {
             assert_parse_error(src, message);
         }

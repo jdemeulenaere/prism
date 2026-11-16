@@ -1,0 +1,43 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/state
+import /prism/core
+
+data class Row(val id: Int, val title: String)
+
+class Item(var n: Int)
+
+compose fun ShowRow(row: Row) {
+    println("row ${row.title}")
+}
+
+compose fun ShowItem(item: Item) {
+    println("item ${item.n}")
+}
+
+class Models(var row: Row, var item: Item)
+
+compose fun Screen(pass: &MutableState<Int>, models: &Models) {
+    println("pass ${pass.value}")
+    ShowRow(models.row)
+    ShowItem(models.item)
+}
+
+fun main() {
+    val pass = mutableStateOf(1)
+    val models = Models(Row(1, "a"), Item(1))
+    val c = composition { Screen(pass, models) }
+    // The same objects: both skip.
+    pass.value = 2
+    c.recompose()
+    // An equal copy of the row, and another item of the same `n`: the row skips.
+    models.row = models.row.copy()
+    models.item = Item(1)
+    pass.value = 3
+    c.recompose()
+    // A changed row.
+    models.row = models.row.copy(title = "b")
+    pass.value = 4
+    c.recompose()
+}

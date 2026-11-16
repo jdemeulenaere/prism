@@ -1173,6 +1173,22 @@ impl<'a> Printer<'a> {
             let names: Vec<String> = parameters.iter().map(|p| p.to_string()).collect();
             format!(" {} ->", names.join(", "))
         };
+        // The declarations of the destructuring parameters are the parser's, not the
+        // source's (D7 of `data-enum-sealed`).
+        let destructured = parameters
+            .iter()
+            .filter(|parameter| parameter.destructured.is_some())
+            .count();
+        let written;
+        let body = if destructured > 0 {
+            let mut copy = body.clone();
+            copy.statements
+                .drain(..destructured.min(copy.statements.len()));
+            written = copy;
+            &written
+        } else {
+            body
+        };
         let single_item = body.statements.len() + usize::from(body.tail.is_some()) == 1;
         let written_on_one_line = self.same_line(span.start, span.end);
         let items = self.block_items(body, body.close_brace.start);

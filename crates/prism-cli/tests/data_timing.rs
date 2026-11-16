@@ -93,6 +93,49 @@ struct Figure {
 const DIRECTORY: &str = "tests/benchmarks/data";
 
 const FIGURES: &[Figure] = &[
+    // D20's data class figures (`execution`, "Data Classes Are Measured Against Targets").
+    Figure {
+        name: "a data class (Int, String, Boolean) made and dropped, over a plain class",
+        program: "data_objects.prism",
+        baseline: "plain_objects.prism",
+        iterations: 10_000_000,
+        target: Some(0.2),
+    },
+    Figure {
+        name: "copy changing one of three, over constructing it",
+        program: "data_copy.prism",
+        baseline: "data_objects.prism",
+        iterations: 10_000_000,
+        target: Some(1.5),
+    },
+    Figure {
+        name: "== of two equal distinct data objects of three properties",
+        program: "data_equals.prism",
+        baseline: "data_equals_baseline.prism",
+        iterations: 10_000_000,
+        target: Some(2.0),
+    },
+    Figure {
+        name: "== of two equal distinct data objects of ten Ints",
+        program: "data_ten_equals.prism",
+        baseline: "data_ten_baseline.prism",
+        iterations: 10_000_000,
+        target: Some(2.5),
+    },
+    Figure {
+        name: "== of a data object with itself",
+        program: "data_equals_same.prism",
+        baseline: "data_equals_baseline.prism",
+        iterations: 10_000_000,
+        target: Some(0.5),
+    },
+    Figure {
+        name: "hashCode() of ten Ints",
+        program: "data_ten_hash.prism",
+        baseline: "data_ten_baseline.prism",
+        iterations: 10_000_000,
+        target: Some(2.5),
+    },
     // The stand-ins of D2's table: a class whose members are written out as Kotlin's.
     Figure {
         name: "stand-in: an object (Int, String, Boolean) made and dropped, over a plain class",

@@ -11,7 +11,7 @@ How to read it: measured on the reference machine (M4 Pro, 14 cores) on 2026-11-
 
 **(U), with seven precisions to the hypothesis.** Kotlin's semantics come back whole: `List<Int>` is a `List<Any>` and rule 7 of [`surface.md`](surface.md) goes. The run-time cost is small where UI code lives: tagging costs 0 to 0.2 ns per value, the six small kinds (`Int`, `Float`, `Char`, `Boolean`, `Byte`, `Short`) never allocate, a 64-bit box costs 1.0 to 1.6 ns, and a port of Compose boxes only where Compose on the JVM boxes. The compiler loses about 2,100 lines where stage 6 would add 1,300. §3 judges it in the owner's order.
 
-The precisions: every unboxing is checked, so an unchecked cast fails as on the JVM instead of corrupting memory (§3.2); `Int?` is the word (§3.2); an override takes the convention of the member it overrides, so there are no bridge methods (§3.3); function values are uniform always, with a typed second entry kept for later (§3.3); `inline` bodies keep today's record mechanism, so the ABI hash still covers no body (§3.4); `===` on values means `==` (§3.5); and bit 1 of the word is reserved for 64-bit immediates (§3.1).
+The precisions: every unboxing is checked, so an unchecked cast fails as on the JVM instead of corrupting memory (§3.2); `Int?` is the word (§3.2); an override takes the convention of the member it overrides, so there are no bridge methods (§3.3); function values are uniform always, with a typed second entry kept for later (§3.3); `inline` bodies keep today's record mechanism, so the ABI hash still covers no body (§3.4); `===` on boxes means `==`, and on a typed data class of `val`s or `String` is rejected (§3.5); and bit 1 of the word is reserved for 64-bit immediates (§3.1).
 
 ## 1. Prior practice
 
@@ -172,7 +172,7 @@ The descriptor of a word is the object header's, or for an immediate the registr
 - **`==` in generic code.** Identical words are equal. Otherwise two immediates differ, except two `Float` NaNs, which Kotlin's boxed `equals` calls equal; two objects go through the equality entry. Typed `Float` code keeps IEEE comparison, which is Kotlin's own split.
 - **`hashCode`, `toString`, interface calls.** Inline for the six kinds, through the descriptor otherwise. A value class may override `toString` and implement interfaces, so its descriptor carries entries and method tables whose code takes the word, and a call on an interface receiver tests bit 0 first. A receiver of class type needs no test.
 - **`is` and `as`.** `x is Dp` compares the low half with a tag, `x is Long` tests for the `Long` descriptor, `x is Comparable<*>` asks the descriptor.
-- **`===`** compares words. On boxed values it is defined as equality of the values, as `surface.md` does for data classes of `val`s, so that later unboxing is invisible. Kotlin leaves the identity of boxes unspecified.
+- **`===`** compares words. On boxed values it is defined as equality of the values, so that later unboxing is invisible; Kotlin leaves the identity of boxes unspecified. In typed code, `===` with an operand typed as a data class of `val`s or a `String` is rejected (help: `==`; owner's answer to D5 of `data-enum-sealed`), so storing such values inline later changes nothing typed code sees; through `Any` or a type parameter it compares words, which for a data class is identity while data classes are objects.
 - **Counts.** Retain and release of a word that may be an immediate test bit 0 and null first; measured free.
 
 ### 3.6 What the library provides

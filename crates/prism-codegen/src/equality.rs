@@ -563,15 +563,17 @@ impl<'r, 'b, 'm, M: Module> Comparison<'r, 'b, 'm, M> {
         if data.glue & prism_typed_tree::DataClassDef::EQUALS == 0 {
             return None;
         }
-        Some(crate::tables::implementation_symbol(
-            types,
-            id,
-            prism_typed_tree::hierarchy::ANY_MEMBERS[0],
+        Some(crate::data_classes::lent_equals_symbol(
+            &crate::tables::implementation_symbol(
+                types,
+                id,
+                prism_typed_tree::hierarchy::ANY_MEMBERS[0],
+            ),
         ))
     }
 
     /// Joins the result of the generated `equals` `symbol` of the object `left` for `right`,
-    /// called through its slot, with one more reference to each, which it takes.
+    /// called through its slot in its lent form, which takes no share of either.
     fn call_data_class_equals(
         &mut self,
         symbol: &str,
@@ -580,14 +582,6 @@ impl<'r, 'b, 'm, M: Module> Comparison<'r, 'b, 'm, M> {
     ) -> Result<(), BackendError> {
         self.flush();
         let pointer = self.context.pointer;
-        crate::glue::retain_share(self.builder, left);
-        let retain = self.builder.create_block();
-        let retained = self.builder.create_block();
-        self.builder.ins().brif(right, retain, &[], retained, &[]);
-        self.builder.switch_to_block(retain);
-        crate::glue::retain_share(self.builder, right);
-        self.builder.ins().jump(retained, &[]);
-        self.builder.switch_to_block(retained);
         let slot = self.context.slot(symbol)?;
         let slot = crate::unit::data_address(self.builder, slot, pointer);
         let code = self
