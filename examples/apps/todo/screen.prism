@@ -1,7 +1,8 @@
 // The todo app's screen: a field and a button that add items, a row of filters, one row per
 // shown item, keyed by its identifier, and the number of items left. The screen takes the
-// model's list and calls its methods; each row takes its item through the item's share and
-// toggles it in place, and callbacks are function references, as Compose passes lambdas.
+// model's list and calls its methods; each row takes its item, an object shared with the
+// list, and toggles it in place, and callbacks are function references, as Compose passes
+// lambdas.
 package apps.todo
 
 import /prism/compose/layout/{arrangement, column, padding, row, size, spacer}
@@ -73,10 +74,10 @@ package compose fun FilterRow(selected: Filter, onSelect: &(Filter) -> Unit) {
 
 // One item: a checkbox showing whether it is done, which toggles the item in place, its title
 // and a button calling `onRemove`, forwarded from inside the row's content. A restart scope of
-// its own, kept by its item's address, which the screen's share keeps, and its callback, which
-// the screen rebuilds equal on every pass: a toggle recomposes this row alone, and typing into
-// the field skips it.
-package compose fun TodoRow(todo: &Todo, onRemove: &() -> Unit) {
+// its own, kept by its item, compared by identity as Compose compares an object, and its
+// callback, which the screen rebuilds equal on every pass: a toggle recomposes this row alone,
+// and typing into the field skips it.
+package compose fun TodoRow(todo: Todo, onRemove: &() -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Checkbox(checked = todo.done.value, onCheckedChange = { todo.toggle() })
         Spacer(Modifier.width(8.dp))

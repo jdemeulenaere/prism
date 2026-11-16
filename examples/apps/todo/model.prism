@@ -1,5 +1,6 @@
-// The todo app's model objects: its items, each holding its own done state and shared in an
-// `Rc`, and the list that keeps them, with the methods that change them, and the filters.
+// The todo app's model objects: its items, objects each holding its own done state as todo.kt's
+// `TodoItem` does, and the list that keeps them, with the methods that change them, and the
+// filters.
 // Composables take the list and the items they show, and their callbacks call these methods.
 package apps.todo
 
@@ -8,11 +9,11 @@ import /prism/compose/runtime/snapshot_state_list
 import /prism/compose/runtime/state
 
 // One item: its identifier, which keys its row, its title and whether it is done, a state of
-// its own, so that checking it off writes only this item's state.
-package struct Todo {
-    val id: Int
-    val title: String
-    val done: MutableState<Bool> = mutableStateOf(false)
+// its own, so that checking it off writes only this item's state and never the list. todo.kt's
+// `TodoItem`, whose `var done by mutableStateOf(initialDone)` is the state itself until Prism
+// has delegated properties.
+package class Todo(val id: Int, val title: String, initialDone: Boolean = false) {
+    val done: MutableState<Boolean> = mutableStateOf(initialDone)
 }
 
 // Checks this item off, or back: writes only its own state.
@@ -21,15 +22,15 @@ package fun Todo.toggle() {
 }
 
 // The app's list, as Compose's state holder classes: the items, a state list whose elements
-// are shared so that a row keeps its item while the list changes, and the next item's
+// are objects, so that a row keeps its item while the list changes, and the next item's
 // identifier, a plain field since nothing shows it. Only the methods below write them.
 package struct TodoList {
-    val items: SnapshotStateList<Rc<Todo>> = mutableStateListOf()
+    val items: SnapshotStateList<Todo> = mutableStateListOf()
     var nextId: Int = 1
 }
 
 // A list of `todos`, numbering new items after them.
-package fun todoListOf(todos: List<Rc<Todo>>): TodoList {
+package fun todoListOf(todos: List<Todo>): TodoList {
     val nextId = todos.size + 1
     return TodoList(mutableStateListOf(*todos), nextId)
 }
@@ -40,7 +41,7 @@ package fun TodoList.add(title: String) {
     if (title.length == 0) {
         return
     }
-    items.add(Rc(Todo(nextId, title)))
+    items.add(Todo(nextId, title))
     nextId += 1
 }
 
@@ -59,7 +60,7 @@ package enum class Filter(val label: String) {
     Done("Done");
 
     // Whether this filter shows `todo`.
-    fun shows(todo: &Todo): Bool = when (this) {
+    fun shows(todo: Todo): Boolean = when (this) {
         All -> true
         Active -> !todo.done.value
         Done -> todo.done.value
@@ -67,13 +68,13 @@ package enum class Filter(val label: String) {
 }
 
 // How many of `todos` are not done.
-package fun activeCount(todos: &SnapshotStateList<Rc<Todo>>): Int = todos.count { !it.done.value }
+package fun activeCount(todos: &SnapshotStateList<Todo>): Int = todos.count { !it.done.value }
 
 // `count` items titled `Item 1` to `Item <count>`, every third one done.
-package fun sampleTodos(count: Int): List<Rc<Todo>> {
-    var todos: List<Rc<Todo>> = listOf()
+package fun sampleTodos(count: Int): List<Todo> {
+    var todos: List<Todo> = listOf()
     for (n in 1..count) {
-        todos.add(Rc(Todo(n, "Item $n", mutableStateOf(n % 3 == 0))))
+        todos.add(Todo(n, "Item $n", n % 3 == 0))
     }
     return todos
 }

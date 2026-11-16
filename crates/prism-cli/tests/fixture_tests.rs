@@ -1935,7 +1935,9 @@ fn the_examples_composables_take_no_state() {
 
 /// example-apps: "The examples' models" (`examples-with-model-objects`): the examples keep
 /// their state in model objects with methods, constructed with field defaults, as Kotlin code
-/// would write them: the counter's `CounterModel` and the todo app's `Todo` and `TodoList`.
+/// would write them: the counter's `CounterModel` and the todo app's `Todo` and `TodoList`. The
+/// todo item is a class, todo.kt's `TodoItem`, whose `done` is a property's initializer
+/// (`kotlin-collections` task 5.2); the others are structs until stage 4.
 fn the_examples_models() {
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
     // Each model: its file, its struct, the field whose default makes the model and that
@@ -1952,7 +1954,7 @@ fn the_examples_models() {
             "apps/todo/model.prism",
             "Todo",
             "done",
-            "mutableStateOf(false)",
+            "mutableStateOf(initialDone)",
             &["toggle"],
         ),
         (
@@ -1968,22 +1970,31 @@ fn the_examples_models() {
         let source = fs::read_to_string(&path).unwrap();
         let parsed = prism_parser::parse_source(&source)
             .unwrap_or_else(|error| panic!("{} does not parse: {:?}", path.display(), error));
-        let structure = parsed
+        // A struct's field default, or a class's property initializer.
+        let written = parsed
             .declarations
             .iter()
             .find_map(|declaration| match declaration {
-                prism_ast::Declaration::Struct(structure) if structure.name == model => {
-                    Some(structure)
+                prism_ast::Declaration::Struct(structure) if structure.name == model => Some(
+                    structure
+                        .fields
+                        .iter()
+                        .find(|candidate| candidate.name == field)
+                        .and_then(|found| found.default.as_ref())
+                        .map(|value| value.span),
+                ),
+                prism_ast::Declaration::Class(class) if class.name == model => {
+                    Some(class.members.iter().find_map(|member| match member {
+                        prism_ast::ClassMember::Property(property) if property.name == field => {
+                            property.initializer.as_ref().map(|value| value.span)
+                        }
+                        _ => None,
+                    }))
                 }
                 _ => None,
             })
-            .unwrap_or_else(|| panic!("{} declares no struct {}", path.display(), model));
-        let written = structure
-            .fields
-            .iter()
-            .find(|candidate| candidate.name == field)
-            .and_then(|found| found.default.as_ref())
-            .map(|value| source[value.span.start..value.span.end].to_string());
+            .unwrap_or_else(|| panic!("{} declares no model {}", path.display(), model))
+            .map(|span| source[span.start..span.end].to_string());
         assert_eq!(
             written.as_deref(),
             Some(default),

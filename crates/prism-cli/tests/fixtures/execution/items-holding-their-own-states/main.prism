@@ -4,7 +4,7 @@ import /prism/compose/runtime/snapshot_state_list
 import /prism/compose/runtime/state
 import /prism/core
 
-struct Todo { val id: Int, val done: MutableState<Bool> }
+class Todo(val id: Int, val done: MutableState<Bool>)
 fun main() {
     val todos = mutableStateListOf(Todo(1, mutableStateOf(false)), Todo(2, mutableStateOf(true)))
     todos[0].done.value = true

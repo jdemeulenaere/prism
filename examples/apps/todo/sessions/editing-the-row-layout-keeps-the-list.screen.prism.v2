@@ -87,7 +87,7 @@ package compose fun FilterRow(selected: Filter, onSelect: &(Filter) -> Unit) {
 
 // One item: its title, grey once it is done, a checkbox showing whether it is done, which
 // toggles the item in place, and a button calling `onRemove`.
-package compose fun TodoRow(todo: &Todo, onRemove: &() -> Unit) {
+package compose fun TodoRow(todo: Todo, onRemove: &() -> Unit) {
     Row(
         modifier = Modifier.padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,

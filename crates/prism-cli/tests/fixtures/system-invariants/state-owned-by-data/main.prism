@@ -13,14 +13,14 @@ import /prism/compose/runtime/snapshot_state_list
 import /prism/compose/runtime/state
 import /prism/compose/ui/run_app
 
-struct Task { val id: Int, val done: MutableState<Bool> }
+class Task(val id: Int, val done: MutableState<Bool>)
 fun remove(tasks: &SnapshotStateList<Task>, id: Int) {
     var index = 0
     while (tasks[index].id != id) { index += 1 }
     tasks.removeAt(index)
 }
-// A row reads its task from the list by index, so that the task's state is owned by the list
-// alone and freed with the element (no task is shared).
+// A row reads its task from the list by index; the task, an object, holds its state and is
+// freed with its last reference, the list's once the row is gone.
 compose fun TaskRow(tasks: &SnapshotStateList<Task>, index: Int) {
     val task = &tasks[index]
     val id = task.id

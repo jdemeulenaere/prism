@@ -13,15 +13,15 @@ import /prism/compose/runtime/snapshot_state_list
 import /prism/compose/runtime/state
 import /prism/compose/ui/run_app
 
-struct Item { val id: Int, val title: String, val done: MutableState<Bool> }
-compose fun ItemRow(item: &Item) {
+class Item(val id: Int, val title: String, val done: MutableState<Bool>)
+compose fun ItemRow(item: Item) {
     Row {
         Checkbox(checked = item.done.value, onCheckedChange = { item.done.value = it })
         Text(item.title)
     }
 }
 compose fun Screen() {
-    val items = remember { mutableStateListOf(Rc(Item(1, "a", mutableStateOf(false))), Rc(Item(2, "b", mutableStateOf(false)))) }
+    val items = remember { mutableStateListOf(Item(1, "a", mutableStateOf(false)), Item(2, "b", mutableStateOf(false))) }
     Column {
         for (item in items) {
             key(item.id) { ItemRow(item) }
