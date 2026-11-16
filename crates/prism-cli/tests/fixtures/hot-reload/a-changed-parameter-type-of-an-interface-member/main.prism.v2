@@ -1,0 +1,15 @@
+import /prism/core
+
+interface Sink {
+    fun put(n: Double): Double
+}
+
+class Sum : Sink {
+    override fun put(n: Double): Double = n
+}
+
+fun main() {
+    val s: Sink = Sum()
+    println(s.put(1.5))
+    println(s.put(1.5))
+}

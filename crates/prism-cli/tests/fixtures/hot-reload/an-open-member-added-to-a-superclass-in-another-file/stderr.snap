@@ -1,0 +1,3 @@
+reload: the supertypes or overridable members of app/main::Sub changed; running main again
+reload: the supertypes or overridable members of lib/base::Base changed; running main again
+watch: main returned with status 0; waiting for changes

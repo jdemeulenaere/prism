@@ -1,0 +1,9 @@
+package lib
+
+public interface Named
+
+public interface Tagged : Named
+
+public open class Shape : Tagged
+
+public fun make(): Any = Shape()

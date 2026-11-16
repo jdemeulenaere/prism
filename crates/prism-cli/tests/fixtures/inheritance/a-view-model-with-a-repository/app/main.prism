@@ -1,0 +1,33 @@
+// expect: ok
+// run: 0
+// entry: app/main.prism
+package app
+
+import /lib/lifecycle
+import /prism/core
+
+interface ChatRepository {
+    fun unread(): Int
+}
+
+class FakeChatRepository : ChatRepository {
+    override fun unread(): Int = 3
+}
+
+class ChatViewModel(private val repository: ChatRepository) : ViewModel() {
+    var cleared: Boolean = false
+
+    fun badge(): Int = repository.unread()
+
+    override fun onCleared() {
+        cleared = true
+    }
+}
+
+fun main() {
+    val vm = ChatViewModel(FakeChatRepository())
+    val base: ViewModel = vm
+    println(vm.badge())
+    base.clear()
+    println(vm.cleared)
+}

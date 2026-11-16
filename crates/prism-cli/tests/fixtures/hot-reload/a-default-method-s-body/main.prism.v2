@@ -1,0 +1,13 @@
+import /prism/core
+
+interface Named {
+    fun id(): Int = 2
+}
+
+class A : Named
+
+fun main() {
+    val n: Named = A()
+    println(n.id())
+    println(n.id())
+}

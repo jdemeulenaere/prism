@@ -232,6 +232,35 @@ impl TypeTable {
         chain
     }
 
+    /// Whether the class `id` is declared by another file than the one the table is of.
+    pub fn is_imported_class(&self, id: &NominalId) -> bool {
+        self.class(id).is_some_and(|class| class.imported)
+    }
+
+    /// The nearest superclass of the class `id` that another file declares, when every class
+    /// between them is this file's (D13): the class whose contents' size this file's code
+    /// cannot know, so that the own parts below it are reached from a base cell the linker
+    /// fills. `None` for a class whose ancestors are all this file's, and for another file's
+    /// class.
+    pub fn foreign_base(&self, id: &NominalId) -> Option<NominalId> {
+        if self.is_imported_class(id) {
+            return None;
+        }
+        let mut current = id.clone();
+        let mut steps = 0;
+        while let Some(superclass) = self.superclass(&current) {
+            if self.is_imported_class(superclass) {
+                return Some(superclass.clone());
+            }
+            steps += 1;
+            if steps > 1024 {
+                return None;
+            }
+            current = superclass.clone();
+        }
+        None
+    }
+
     /// The depth of the class `id`: 0 for a class without a superclass.
     pub fn class_depth(&self, id: &NominalId) -> usize {
         self.superclass_chain(id).len() - 1

@@ -1,0 +1,3 @@
+package lib
+
+public open class Exception(val message: String)

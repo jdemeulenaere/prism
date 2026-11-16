@@ -159,9 +159,14 @@ pub struct PreparedReload {
     /// applied, since the program holds objects of the old layout that the new code would
     /// read at the new offsets; the session runs `main` again in a fresh program.
     pub changed_layouts: Vec<String>,
+    /// The classes, in name order, whose tables the reload changes (D20 of
+    /// `interfaces-and-inheritance`): such a reload is not applied either, since the program
+    /// holds objects whose tables hold other positions or conventions than the new code calls.
+    pub changed_tables: Vec<String>,
 }
 
 impl PreparedReload {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         writes: ReloadWrites,
         splits: Vec<(String, SlotKind)>,
@@ -170,6 +175,7 @@ impl PreparedReload {
         module: JITModule,
         units: Vec<(String, BTreeSet<String>)>,
         changed_layouts: Vec<String>,
+        changed_tables: Vec<String>,
     ) -> Self {
         Self {
             writes,
@@ -177,6 +183,7 @@ impl PreparedReload {
             renames,
             retired,
             changed_layouts,
+            changed_tables,
             module,
             units,
         }

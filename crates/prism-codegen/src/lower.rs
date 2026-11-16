@@ -905,6 +905,20 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                         _ => None,
                     }
                     .ok_or_else(|| BackendError::new(format!("no field {} in {}", index, ty)))?;
+                    // The own part of a class below another unit's starts at the base cell's
+                    // value (D13 of `interfaces-and-inheritance`).
+                    if let Some(base) = self.foreign_base(&ty) {
+                        let cell = self.context.base_cell(&base)?;
+                        let cell = self.data(cell);
+                        let start = self.builder.ins().load(types::I32, aligned(), cell, 0);
+                        let start = self.builder.ins().uextend(pointer, start);
+                        let Location::Memory(address) = location else {
+                            return Err(BackendError::new(
+                                "a property of an object that is not in memory",
+                            ));
+                        };
+                        location = Location::Memory(self.builder.ins().iadd(address, start));
+                    }
                     location = self.offset(location, field.offset)?;
                     ty = field.ty;
                 }
@@ -965,6 +979,15 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
 
     /// Whether `ty` is the contents of a class that another unit declares, whose layout
     /// this unit does not know (D18 of `classes`).
+    /// The superclass of another unit whose base cell the own part of the contents `ty`
+    /// follows, if any (D13 of `interfaces-and-inheritance`).
+    fn foreign_base(&self, ty: &Type) -> Option<prism_typed_tree::NominalId> {
+        match ty {
+            Type::Struct { id, .. } => self.context.file.types.foreign_base(id),
+            _ => None,
+        }
+    }
+
     fn is_imported_contents(&self, ty: &Type) -> bool {
         match ty {
             Type::Struct { id, .. } => self
@@ -2953,7 +2976,10 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     }
                 };
                 let size = self.layout(contents)?.size;
-                let in_place = size <= crate::glue::ZEROED_IN_PLACE_LIMIT;
+                // Below another unit's class the size is the linker's, and the object is
+                // always zeroed (D13 of `interfaces-and-inheritance`): by the runtime.
+                let in_place = size <= crate::glue::ZEROED_IN_PLACE_LIMIT
+                    && self.foreign_base(contents).is_none();
                 let allocate = if *zeroed && !in_place {
                     crate::glue::ALLOCATE_OBJECT_ZEROED
                 } else {

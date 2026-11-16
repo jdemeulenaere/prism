@@ -121,9 +121,22 @@ impl AbiProperty {
     }
 
     /// Whether another file reaches the property's backing field in place: it has a default
-    /// accessor and a written type (D18 of `classes`).
+    /// accessor and a written type (D18 of `classes`), and no subclass can replace its
+    /// accessors (D9 of `interfaces-and-inheritance`).
     pub fn is_stored_for_importers(&self) -> bool {
-        self.ty.is_some() && (self.default_getter || self.default_setter)
+        self.ty.is_some() && (self.default_getter || self.default_setter) && !self.is_overridable()
+    }
+
+    /// Whether a subclass may replace the property's accessors: it is `open`, `abstract` or an
+    /// `override`, or has no value or getter. Its file gives such a property accessors that a
+    /// table holds (D9 of `interfaces-and-inheritance`), and another file reads and writes it
+    /// through them. An interface's properties are all such; [`AbiClass::properties`] of an
+    /// interface are marked by the class's kind.
+    pub fn is_overridable(&self) -> bool {
+        self.modifiers.is_open
+            || self.modifiers.is_abstract
+            || self.modifiers.is_override
+            || !self.modifiers.has_body
     }
 }
 

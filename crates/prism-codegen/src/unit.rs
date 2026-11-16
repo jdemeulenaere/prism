@@ -15,7 +15,7 @@
 //! size, alignment and type fingerprint ([`ValueRecord`]). Each function with a slot records the
 //! contract of its code ([`crate::contract`]), which decides whether a reload repoints its slot.
 
-use crate::artifact::{ClassLayout, OffsetCell, ValueRecord};
+use crate::artifact::{BaseCell, ClassLayout, OffsetCell, SizedDescriptor, ValueRecord};
 use crate::contract::{accessor_contract, slot_contract, TypeFingerprints};
 use crate::error::BackendError;
 use crate::glue::{GlueKind, GlueTable};
@@ -70,6 +70,11 @@ pub struct CodeUnit {
     pub layouts: Vec<ClassLayout>,
     /// The offset cells the unit declared, in order of their names.
     pub offset_cells: Vec<(DataId, OffsetCell)>,
+    /// The base cells the unit declared, in order of their names (D13 of
+    /// `interfaces-and-inheritance`).
+    pub base_cells: Vec<(DataId, BaseCell)>,
+    /// The descriptors whose size the linker writes, in order of their names.
+    pub sized_descriptors: Vec<SizedDescriptor>,
     /// The ids of the classes and interfaces the unit's code and tables hold, with their
     /// types' names, in id order (D7 of `interfaces-and-inheritance`).
     pub type_claims: Vec<(u64, String)>,
@@ -157,6 +162,26 @@ impl CodeUnit {
                 functions.push(accessor);
             }
         }
+        // The drop and trace glue of each open or abstract class, with slots, which the glue
+        // of a subclass in another unit calls (D13 of `interfaces-and-inheritance`).
+        if name == file.module {
+            let extensible: Vec<NominalId> = file
+                .types
+                .class_ids()
+                .filter(|id| !file.types.is_imported_class(id))
+                .filter(|id| {
+                    file.types
+                        .class_hierarchy(id)
+                        .is_some_and(|hierarchy| hierarchy.is_open || hierarchy.is_abstract)
+                })
+                .cloned()
+                .collect();
+            for id in extensible {
+                for kind in [GlueKind::Drop, GlueKind::Trace] {
+                    functions.push(context.class_glue_function(&id, kind, &mut builder_context)?);
+                }
+            }
+        }
         // The records name glue, which they queue: they are defined after the bodies, which ask
         // for them, and before the glue is lowered (D4 of `object-headers`).
         context.define_type_descriptors()?;
@@ -172,6 +197,12 @@ impl CodeUnit {
             .into_values()
             .collect();
         offset_cells.sort_by(|a, b| a.1.name.cmp(&b.1.name));
+        let mut base_cells: Vec<(DataId, BaseCell)> = std::mem::take(&mut context.base_cells)
+            .into_values()
+            .collect();
+        base_cells.sort_by(|a, b| a.1.name.cmp(&b.1.name));
+        let mut sized_descriptors = std::mem::take(&mut context.sized_descriptors);
+        sized_descriptors.sort_by(|a, b| a.name.cmp(&b.name));
         let type_claims = std::mem::take(&mut context.type_claims)
             .into_iter()
             .collect();
@@ -184,6 +215,8 @@ impl CodeUnit {
             values: std::mem::take(&mut context.values),
             layouts,
             offset_cells,
+            base_cells,
+            sized_descriptors,
         })
     }
 }
@@ -347,6 +380,10 @@ pub(crate) struct UnitContext<'m, M: Module> {
     values: Vec<ValueRecord>,
     /// The offset cells the unit declared, by class and property (D18 of `classes`).
     offset_cells: HashMap<(NominalId, String), (DataId, OffsetCell)>,
+    /// The base cells the unit declared, by superclass (D13 of `interfaces-and-inheritance`).
+    base_cells: HashMap<NominalId, (DataId, BaseCell)>,
+    /// The descriptors of the unit's classes whose size the linker writes.
+    sized_descriptors: Vec<SizedDescriptor>,
     /// For the descriptor data objects that start with a class's directory, where in the
     /// object the descriptor starts (D8 of `interfaces-and-inheritance`).
     descriptor_offsets: HashMap<DataId, i64>,
@@ -383,6 +420,8 @@ impl<'m, M: Module> UnitContext<'m, M> {
             fingerprints: TypeFingerprints::new(&file.types),
             values: Vec::new(),
             offset_cells: HashMap::new(),
+            base_cells: HashMap::new(),
+            sized_descriptors: Vec::new(),
             descriptor_offsets: HashMap::new(),
             type_claims: std::collections::BTreeMap::new(),
         };
@@ -396,7 +435,7 @@ impl<'m, M: Module> UnitContext<'m, M> {
         &self.symbols[body.index()]
     }
 
-    fn declare_function(
+    pub(crate) fn declare_function(
         &mut self,
         symbol: &str,
         signature: &ir::Signature,
@@ -673,6 +712,25 @@ impl<'m, M: Module> UnitContext<'m, M> {
         Ok(id)
     }
 
+    /// The base cell of the superclass `base`, which another unit declares: `<unit>#base(<base>)`,
+    /// declared on first use (D13 of `interfaces-and-inheritance`). It holds the size of
+    /// `base`'s contents rounded up to 8, where the own parts of this unit's subclasses of it
+    /// start; the load that links the unit defines it from the layouts of `base`'s hierarchy,
+    /// so no code of this unit depends on `base`'s private properties.
+    pub fn base_cell(&mut self, base: &NominalId) -> Result<DataId, BackendError> {
+        if let Some((id, _)) = self.base_cells.get(base) {
+            return Ok(*id);
+        }
+        let class = format!("{}::{}", base.module, base.name);
+        let name = format!("{}#base({})", self.name, class);
+        let id = self
+            .module
+            .declare_data(&name, Linkage::Local, false, false)?;
+        self.base_cells
+            .insert(base.clone(), (id, BaseCell { name, class }));
+        Ok(id)
+    }
+
     /// The layout of each class the unit's file declares, in class order (D18 and D19 of
     /// `classes`): the offset of each stored property by name, and the layout fingerprint,
     /// over the size and alignment of the contents and the name, the mutability, the offset
@@ -739,10 +797,25 @@ impl<'m, M: Module> UnitContext<'m, M> {
                 hasher.write_bytes(&self.fingerprints.fingerprint(&field.ty).0);
                 offsets.push((field.name.clone(), field.offset));
             }
+            // The offsets of a class below another unit's count from its base cell (D13).
+            let base = self
+                .file
+                .types
+                .foreign_base(&id)
+                .map(|base| format!("{}::{}", base.module, base.name));
+            if let Some(base) = &base {
+                hasher.write_str("base");
+                hasher.write_str(base);
+            }
+            let (tables, fillers) = crate::tables::tables_fingerprint(&self.file.types, &id);
             layouts.push(ClassLayout {
                 class: format!("{}::{}", id.module, id.name),
                 fingerprint: hasher.finish(),
                 offsets,
+                base,
+                size: layout.size,
+                tables,
+                fillers,
             });
         }
         Ok(layouts)
@@ -985,6 +1058,21 @@ impl<'m, M: Module> UnitContext<'m, M> {
                 + 8 * tables.table.len()
                 + 8 * deep
         });
+        // A class below another unit's: the linker writes the size, the base of that class
+        // plus the own part's (D13 of `interfaces-and-inheritance`).
+        if let (Some(_), false, Type::Struct { id, .. }) = (&class, imported_class, ty) {
+            if let Some(base) = self.file.types.foreign_base(id) {
+                let layout = self.layouts.layout(ty).map_err(|construct| {
+                    BackendError::new(format!("no layout for {}: {}", ty, construct.description()))
+                })?;
+                self.sized_descriptors.push(SizedDescriptor {
+                    name: pending.symbol.clone(),
+                    offset: (prefix + DESCRIPTOR_SIZE_OFFSET) as u32,
+                    base: format!("{}::{}", base.module, base.name),
+                    size: layout.size,
+                });
+            }
+        }
         let mut bytes = vec![0u8; prefix + DESCRIPTOR_SIZE + tables_size];
         {
             let descriptor = &mut bytes[prefix..prefix + DESCRIPTOR_SIZE];

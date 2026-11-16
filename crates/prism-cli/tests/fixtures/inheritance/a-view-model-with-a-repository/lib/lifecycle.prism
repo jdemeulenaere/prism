@@ -1,0 +1,9 @@
+package lib
+
+public open class ViewModel {
+    protected open fun onCleared() { }
+
+    public fun clear() {
+        onCleared()
+    }
+}

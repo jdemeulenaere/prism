@@ -1,0 +1,16 @@
+// expect: ok
+// run: 0
+// watch: edits
+import /prism/core
+
+interface Named {
+    fun id(): Int = 1
+}
+
+class A : Named
+
+fun main() {
+    val n: Named = A()
+    println(n.id())
+    println(n.id())
+}

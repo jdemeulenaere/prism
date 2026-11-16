@@ -46,6 +46,13 @@ pub struct UnitArtifact {
     /// defines: each holds the offset of a stored property of another unit's class, a 32-bit
     /// number, from the layout of the unit that declares the class.
     pub offset_cells: Vec<OffsetCell>,
+    /// The data objects that are base cells (D13 of `interfaces-and-inheritance`), which the
+    /// unit declares and the linker defines: each holds where the own part of a subclass of
+    /// another unit's class starts in its objects' contents, a 32-bit number.
+    pub base_cells: Vec<BaseCell>,
+    /// The descriptors of the unit's classes whose superclass is another unit's: their size,
+    /// zero in the artifact, is written by the linker as the base and the own part's size.
+    pub sized_descriptors: Vec<SizedDescriptor>,
 }
 
 /// The layout of the objects of a class, in the artifact of the unit that declares it (D18
@@ -57,7 +64,41 @@ pub struct ClassLayout {
     /// The class, `<module>::<Class>`.
     pub class: String,
     pub fingerprint: ContentHash,
+    /// The offset of each stored property, from the base when there is one.
     pub offsets: Vec<(String, u32)>,
+    /// The nearest superclass another unit declares (D13 of `interfaces-and-inheritance`),
+    /// `<module>::<Class>`: the contents start with its contents, whose size this unit cannot
+    /// know, and the offsets count from their end rounded up to 8.
+    pub base: Option<String>,
+    /// The size of the contents, from the base when there is one.
+    pub size: u32,
+    /// The tables fingerprint (D20 of `interfaces-and-inheritance`): over the superclass, every
+    /// position of the class table and of each interface table with its member's key and the
+    /// symbol that fills it, and the entries the descriptor names. A reload that changes it is
+    /// not applied to a program that holds objects of the class.
+    pub tables: ContentHash,
+    /// The symbols that fill the class's tables, in name order: a reload that gives one of
+    /// them another contract (a changed convention) is not applied either.
+    pub fillers: Vec<String>,
+}
+
+/// A base cell of a unit: the data object `name`, four bytes that hold the size of the
+/// contents of an object of `class`, `<module>::<Class>`, rounded up to 8: where the own part
+/// of the unit's subclasses of `class` starts (D13 of `interfaces-and-inheritance`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BaseCell {
+    pub name: String,
+    pub class: String,
+}
+
+/// A descriptor of the data object `name` whose size, at byte `offset` of the object, is the
+/// base of `base` plus `size` (D13 of `interfaces-and-inheritance`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SizedDescriptor {
+    pub name: String,
+    pub offset: u32,
+    pub base: String,
+    pub size: u32,
 }
 
 /// An offset cell of a unit: the data object `name`, four bytes that hold the offset of the
@@ -195,6 +236,8 @@ fn encode_artifact(artifact: &UnitArtifact, encoder: &mut Encoder) -> Option<()>
         type_claims,
         layouts,
         offset_cells,
+        base_cells,
+        sized_descriptors,
     } = artifact;
     encoder.length(declarations.len());
     for declaration in declarations {
@@ -293,12 +336,34 @@ fn encode_artifact(artifact: &UnitArtifact, encoder: &mut Encoder) -> Option<()>
             encoder.string(property);
             encoder.u32(*offset);
         }
+        encoder.bool(layout.base.is_some());
+        if let Some(base) = &layout.base {
+            encoder.string(base);
+        }
+        encoder.u32(layout.size);
+        encoder.bytes(&layout.tables.0);
+        encoder.length(layout.fillers.len());
+        for filler in &layout.fillers {
+            encoder.string(filler);
+        }
     }
     encoder.length(offset_cells.len());
     for cell in offset_cells {
         encoder.string(&cell.name);
         encoder.string(&cell.class);
         encoder.string(&cell.property);
+    }
+    encoder.length(base_cells.len());
+    for cell in base_cells {
+        encoder.string(&cell.name);
+        encoder.string(&cell.class);
+    }
+    encoder.length(sized_descriptors.len());
+    for descriptor in sized_descriptors {
+        encoder.string(&descriptor.name);
+        encoder.u32(descriptor.offset);
+        encoder.string(&descriptor.base);
+        encoder.u32(descriptor.size);
     }
     Some(())
 }
@@ -402,10 +467,26 @@ fn decode_artifact(decoder: &mut Decoder) -> Option<UnitArtifact> {
         for _ in 0..properties {
             offsets.push((decoder.string()?, decoder.u32()?));
         }
+        let base = if decoder.bool()? {
+            Some(decoder.string()?)
+        } else {
+            None
+        };
+        let size = decoder.u32()?;
+        let tables = decode_hash(decoder)?;
+        let count = decoder.sequence_length()?;
+        let mut fillers = Vec::new();
+        for _ in 0..count {
+            fillers.push(decoder.string()?);
+        }
         layouts.push(ClassLayout {
             class,
             fingerprint,
             offsets,
+            base,
+            size,
+            tables,
+            fillers,
         });
     }
     let count = decoder.sequence_length()?;
@@ -417,6 +498,24 @@ fn decode_artifact(decoder: &mut Decoder) -> Option<UnitArtifact> {
             property: decoder.string()?,
         });
     }
+    let count = decoder.sequence_length()?;
+    let mut base_cells = Vec::new();
+    for _ in 0..count {
+        base_cells.push(BaseCell {
+            name: decoder.string()?,
+            class: decoder.string()?,
+        });
+    }
+    let count = decoder.sequence_length()?;
+    let mut sized_descriptors = Vec::new();
+    for _ in 0..count {
+        sized_descriptors.push(SizedDescriptor {
+            name: decoder.string()?,
+            offset: decoder.u32()?,
+            base: decoder.string()?,
+            size: decoder.u32()?,
+        });
+    }
     Some(UnitArtifact {
         declarations,
         functions,
@@ -426,6 +525,8 @@ fn decode_artifact(decoder: &mut Decoder) -> Option<UnitArtifact> {
         type_claims,
         layouts,
         offset_cells,
+        base_cells,
+        sized_descriptors,
     })
 }
 
@@ -766,11 +867,25 @@ mod tests {
                 class: "main::Todo".to_string(),
                 fingerprint: ContentHash([7; 32]),
                 offsets: vec![("id".to_string(), 0), ("title".to_string(), 8)],
+                base: Some("lib::Entity".to_string()),
+                size: 32,
+                tables: ContentHash([5; 32]),
+                fillers: vec!["main::main.Todo.label".to_string()],
             }],
             offset_cells: vec![OffsetCell {
                 name: "main#offset(lib::Tag.name)".to_string(),
                 class: "lib::Tag".to_string(),
                 property: "name".to_string(),
+            }],
+            base_cells: vec![BaseCell {
+                name: "main#base(lib::Entity)".to_string(),
+                class: "lib::Entity".to_string(),
+            }],
+            sized_descriptors: vec![SizedDescriptor {
+                name: "main#type(main::Todo)".to_string(),
+                offset: 16,
+                base: "lib::Entity".to_string(),
+                size: 32,
             }],
         }
     }

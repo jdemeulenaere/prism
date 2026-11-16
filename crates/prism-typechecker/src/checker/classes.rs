@@ -1023,6 +1023,11 @@ impl TypeChecker {
             }
             for property in &class.properties {
                 let ty = property.ty.as_ref().map(|ty| type_from_abi(ty, &[]));
+                // A property a subclass may replace is read and written through its accessors,
+                // which its file gives it (D9 of `interfaces-and-inheritance`).
+                let through_accessors = interface || property.is_overridable();
+                let default_getter = property.default_getter && !through_accessors;
+                let default_setter = property.default_setter && !through_accessors;
                 let accessor = |name: String,
                                 params: Vec<Type>,
                                 names: Vec<String>,
@@ -1039,7 +1044,7 @@ impl TypeChecker {
                     )
                     .with_module(id.module.clone())
                 };
-                let getter = match (&ty, property.default_getter) {
+                let getter = match (&ty, default_getter) {
                     (Some(ty), false) => Some(extension(
                         accessor(
                             property.name.clone(),
@@ -1053,7 +1058,7 @@ impl TypeChecker {
                     )),
                     _ => None,
                 };
-                let setter = match (&ty, property.is_var && !property.default_setter) {
+                let setter = match (&ty, property.is_var && !default_setter) {
                     (Some(ty), true) => {
                         self.setter_names.insert(property.name.clone());
                         Some(extension(
@@ -1082,8 +1087,8 @@ impl TypeChecker {
                         field: fields
                             .iter()
                             .position(|(name, _, _)| name == &property.name),
-                        default_getter: property.default_getter,
-                        default_setter: property.default_setter,
+                        default_getter,
+                        default_setter,
                         getter,
                         setter,
                         span: Span::dummy(),

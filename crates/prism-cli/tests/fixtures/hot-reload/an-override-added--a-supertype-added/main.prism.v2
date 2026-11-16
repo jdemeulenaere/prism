@@ -1,0 +1,17 @@
+import /prism/core
+
+interface Named {
+    fun id(): Int = 7
+}
+
+open class Shape {
+    open fun area(): Int = 1
+}
+
+class Square : Shape(), Named
+
+fun main() {
+    val s: Shape = Square()
+    println(s.area())
+    println(s.area())
+}

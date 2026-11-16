@@ -43,9 +43,6 @@ pub enum Construct {
     /// A value of an opaque type, which names no declaration, or of a struct or enum whose
     /// definition the file does not know.
     UnknownType(String),
-    /// A class with a superclass, whose construction and layout group 5 of
-    /// `interfaces-and-inheritance` builds.
-    Subclass(String),
 }
 
 impl Construct {
@@ -59,7 +56,6 @@ impl Construct {
                 format!("conversions from '{}' to '{}'", from, to)
             }
             Construct::UnknownType(name) => format!("values of unknown type '{}'", name),
-            Construct::Subclass(name) => format!("the subclass '{}'", name),
         }
     }
 
@@ -69,7 +65,6 @@ impl Construct {
             Construct::Conversion { .. }
             | Construct::UnknownType(_)
             | Construct::TypeParameter(_) => None,
-            Construct::Subclass(_) => Some("interfaces-and-inheritance"),
         }
     }
 
@@ -114,21 +109,6 @@ pub fn check_file(file: &MirFile) -> Result<(), Vec<CodegenError>> {
     // Every external the file declares meets the runtime's entry point (`E6005`, D5 of
     // `standard-library`).
     errors.extend(crate::externals::check_externals(file));
-    // Until a subclass's own part can follow a superclass of another file (its base cell,
-    // D13 of `interfaces-and-inheritance`), a file with such a class is not compiled.
-    let subclass = file
-        .types
-        .class_ids()
-        .find(|id| {
-            file.types
-                .superclass_chain(id)
-                .iter()
-                .any(|base| base.module != id.module)
-        })
-        .cloned();
-    if let Some(id) = subclass {
-        errors.push(Construct::Subclass(id.name).error(Span::dummy()));
-    }
     if errors.is_empty() {
         Ok(())
     } else {

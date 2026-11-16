@@ -430,7 +430,7 @@ pub fn class_contents_from_abi(
     let mut fields = Vec::new();
     let mut checked = Vec::new();
     for property in &class.properties {
-        if !property.is_stored_for_importers() {
+        if !property.is_stored_for_importers() || class.kind.is_interface() {
             continue;
         }
         let Some(ty) = &property.ty else {

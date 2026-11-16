@@ -439,8 +439,10 @@ impl WatchSession {
         // program holds objects of the old layout, which the new code would read at the new
         // offsets. The program ends at its next reload point or call, and `main` runs again
         // in a fresh program (D20 of `classes`).
-        if !prepared.changed_layouts.is_empty() {
-            let message: String = prepared
+        // So is one that gives a class other tables: the program holds objects whose tables
+        // hold other positions or conventions (D20 of `interfaces-and-inheritance`).
+        if !prepared.changed_layouts.is_empty() || !prepared.changed_tables.is_empty() {
+            let mut message: String = prepared
                 .changed_layouts
                 .iter()
                 .map(|class| {
@@ -450,6 +452,12 @@ impl WatchSession {
                     )
                 })
                 .collect();
+            for class in &prepared.changed_tables {
+                message.push_str(&format!(
+                    "reload: the supertypes or overridable members of {} changed; running main again\n",
+                    class
+                ));
+            }
             let program = self.program.as_mut().expect("a program runs");
             // Its module is freed: none of its code ever runs.
             drop(program.live_mut().hold(prepared));

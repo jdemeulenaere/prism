@@ -1,0 +1,20 @@
+import /prism/core
+
+struct Point {
+    val y: Int
+    val x: Int
+}
+
+interface Sink {
+    fun put(p: Point): Int
+}
+
+class Sum : Sink {
+    override fun put(p: Point): Int = p.x
+}
+
+fun main() {
+    val s: Sink = Sum()
+    println(s.put(Point(5, 1)))
+    println(s.put(Point(5, 1)))
+}

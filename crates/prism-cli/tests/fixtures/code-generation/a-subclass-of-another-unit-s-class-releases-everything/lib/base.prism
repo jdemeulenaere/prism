@@ -1,0 +1,5 @@
+package lib
+
+public open class Base(name: String) {
+    private val label: String = name + "!"
+}

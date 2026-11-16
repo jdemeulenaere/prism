@@ -306,6 +306,15 @@ impl<'t> LayoutTable<'t> {
                 // A subclass's own part follows its superclass's contents, at their size
                 // rounded up to 8 (D13 of `interfaces-and-inheritance`).
                 Some(fields) => match self.types.superclass(id) {
+                    // Another file's superclass has a size this unit cannot know (its private
+                    // properties): the own part is laid out from 0 and reached from the base
+                    // cell the linker fills, which is a multiple of 8.
+                    Some(superclass) if self.types.is_imported_class(superclass) => {
+                        let mut own = self.struct_layout(&fields)?;
+                        own.align = own.align.max(8);
+                        own.size = round_up(own.size, own.align);
+                        Ok(own)
+                    }
                     Some(superclass) => {
                         let base = self.layout(&Type::plain_struct(superclass.clone()))?;
                         let start = round_up(base.size, 8);
@@ -741,7 +750,19 @@ fn write_entry(text: &mut String, layouts: &LayoutTable, ty: &Type) {
             return;
         }
     };
-    let size = format!("size {}, align {}", layout.size, layout.align);
+    // The own part of a subclass of another file's class starts at its base cell (D13 of
+    // `interfaces-and-inheritance`): its size and offsets are counted from there.
+    let base = match ty {
+        Type::Struct { id, .. } => layouts.types().foreign_base(id),
+        _ => None,
+    };
+    let size = match &base {
+        Some(base) => format!(
+            "size {} after the base of {}::{}, align {}",
+            layout.size, base.module, base.name, layout.align
+        ),
+        None => format!("size {}, align {}", layout.size, layout.align),
+    };
     match &layout.shape {
         Shape::Struct { fields } => {
             writeln!(text, "{} ({})", name, size).unwrap();

@@ -1,0 +1,15 @@
+import /prism/core
+
+interface Named
+
+open class Shape
+
+class Circle : Shape(), Named
+
+fun check(x: Any): Boolean = x is Circle && x is Named && x !is Int
+
+fun main() {
+    val c: Any = Circle()
+    println(check(c.clone()))
+    println(check(c))
+}

@@ -1,0 +1,22 @@
+// expect: ok
+// run: 0
+// watch: edits
+import /prism/core
+
+struct Point {
+    val x: Int
+}
+
+interface Sink {
+    fun put(p: Point): Int
+}
+
+class Sum : Sink {
+    override fun put(p: Point): Int = p.x
+}
+
+fun main() {
+    val s: Sink = Sum()
+    println(s.put(Point(1)))
+    println(s.put(Point(1)))
+}

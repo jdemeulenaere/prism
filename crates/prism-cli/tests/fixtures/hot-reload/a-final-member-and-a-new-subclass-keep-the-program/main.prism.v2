@@ -1,0 +1,17 @@
+import /prism/core
+
+open class Shape {
+    open fun area(): Int = 1
+
+    fun twice(): Int = area() * 2
+}
+
+class Square : Shape() {
+    override fun area(): Int = 4
+}
+
+fun main() {
+    val s = Shape()
+    println(s.area())
+    println(s.area())
+}

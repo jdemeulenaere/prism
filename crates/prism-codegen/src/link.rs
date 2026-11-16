@@ -24,8 +24,8 @@
 //! can link several programs.
 
 use crate::artifact::{
-    ClassLayout, CompiledFunction, DataContents, DataObject, Declaration, OffsetCell, Relocation,
-    RelocationTarget, UnitArtifact, ValueRecord,
+    BaseCell, ClassLayout, CompiledFunction, DataContents, DataObject, Declaration, OffsetCell,
+    Relocation, RelocationTarget, SizedDescriptor, UnitArtifact, ValueRecord,
 };
 use crate::error::BackendError;
 use crate::instances::InstanceUnit;
@@ -156,6 +156,11 @@ impl FunctionTable {
     /// The layout of the class `class`, `<module>::<Class>`, in the running program.
     pub fn layout(&self, class: &str) -> Option<ClassLayout> {
         self.lock().layouts.get(class).cloned()
+    }
+
+    /// The layout of every class of the running program, in no order.
+    pub fn layouts(&self) -> Vec<ClassLayout> {
+        self.lock().layouts.values().cloned().collect()
     }
 
     /// Makes `layout` the layout of its class for later loads.
@@ -413,6 +418,12 @@ pub struct Linker {
     /// The offset cells the load's units declared, each with its unit, defined when the load
     /// is finalized: every layout of the load is known then, whatever the order of its units.
     cells: Vec<(DataId, OffsetCell, String)>,
+    /// The base cells the load's units declared, each with its unit, defined when the load is
+    /// finalized (D13 of `interfaces-and-inheritance`).
+    base_cells: Vec<(DataId, BaseCell, String)>,
+    /// The descriptors whose size the linker writes, each with its object's description and
+    /// its unit, defined when the load is finalized.
+    sized_descriptors: Vec<(DataId, DataDescription, SizedDescriptor, String)>,
     /// The number of functions compiled by Cranelift in this load, cached ones excluded.
     compiled_functions: usize,
 }
@@ -478,6 +489,8 @@ impl Linker {
             units: Vec::new(),
             layouts: HashMap::new(),
             cells: Vec::new(),
+            base_cells: Vec::new(),
+            sized_descriptors: Vec::new(),
             compiled_functions: 0,
         })
     }
@@ -577,6 +590,8 @@ impl Linker {
             unit.values,
             unit.layouts,
             unit.offset_cells,
+            unit.base_cells,
+            unit.sized_descriptors,
             unit.type_claims,
         )
     }
@@ -698,6 +713,11 @@ impl Linker {
                 });
             }
         }
+        let sized: HashMap<&str, &SizedDescriptor> = artifact
+            .sized_descriptors
+            .iter()
+            .map(|descriptor| (descriptor.name.as_str(), descriptor))
+            .collect();
         for object in &artifact.data {
             let id = data_id(&object.name)?;
             let mut description = DataDescription::new();
@@ -740,7 +760,29 @@ impl Linker {
                     }
                 }
             }
+            // A descriptor below another unit's class is defined with its size when every
+            // layout of the load is known (D13 of `interfaces-and-inheritance`).
+            if let Some(descriptor) = sized.get(object.name.as_str()) {
+                self.sized_descriptors.push((
+                    id,
+                    description,
+                    (*descriptor).clone(),
+                    unit.to_string(),
+                ));
+                continue;
+            }
             self.module.define_data(id, &description)?;
+        }
+        if let Some(name) = artifact.sized_descriptors.iter().find(|descriptor| {
+            !artifact
+                .data
+                .iter()
+                .any(|object| object.name == descriptor.name)
+        }) {
+            return Err(BackendError::new(format!(
+                "the unit {} sizes the descriptor {}, which it does not define",
+                unit, name.name
+            )));
         }
         if let Some(name) = asking.first() {
             return Err(BackendError::new(format!(
@@ -755,6 +797,10 @@ impl Linker {
         }
         for cell in &artifact.offset_cells {
             self.cells
+                .push((data_id(&cell.name)?, cell.clone(), unit.to_string()));
+        }
+        for cell in &artifact.base_cells {
+            self.base_cells
                 .push((data_id(&cell.name)?, cell.clone(), unit.to_string()));
         }
         for value in &artifact.values {
@@ -772,6 +818,53 @@ impl Linker {
         Ok(())
     }
 
+    /// The layout of `class`, `<module>::<Class>`: of this load, or the running program's.
+    fn class_layout(&self, class: &str) -> Option<ClassLayout> {
+        match self.layouts.get(class) {
+            Some(layout) => Some(layout.clone()),
+            None => self.table.layout(class),
+        }
+    }
+
+    /// Where the own part of a subclass of `class` starts in its objects' contents: the size
+    /// of `class`'s contents rounded up to 8, which is its own part's size after its own base,
+    /// down its hierarchy (D13 of `interfaces-and-inheritance`). `unit` asks for it, for the
+    /// error when no unit of the program gives a layout of the hierarchy.
+    fn base_of(&self, class: &str, unit: &str) -> Result<u32, BackendError> {
+        let mut current = class.to_string();
+        let mut chain: Vec<String> = Vec::new();
+        let mut sizes: Vec<u32> = Vec::new();
+        loop {
+            let layout = self.class_layout(&current).ok_or_else(|| {
+                BackendError::new(format!(
+                    "the unit {} extends the class {}, whose layout no unit of the program gives",
+                    unit, current
+                ))
+            })?;
+            sizes.push(layout.size);
+            chain.push(current.clone());
+            match layout.base {
+                Some(base) if chain.contains(&base) => {
+                    return Err(BackendError::new(format!(
+                        "the layouts of {} form a cycle of superclasses",
+                        class
+                    )))
+                }
+                // The own part of `current` starts at its base's size rounded up to 8.
+                Some(base) => {
+                    current = base;
+                }
+                None => break,
+            }
+        }
+        // From the root down, each own part starts at the size above it rounded up to 8.
+        let total = sizes
+            .iter()
+            .rev()
+            .fold(0, |above, size| round_up_to_eight(above) + size);
+        Ok(round_up_to_eight(total))
+    }
+
     /// Resolves `name` to `address` in this load, ahead of the table.
     fn resolve(&self, name: String, address: usize) {
         self.resolved
@@ -783,12 +876,52 @@ impl Linker {
     /// Finalizes the load, resolving every slot, value and runtime symbol, and gives the writes
     /// that make it current.
     fn finalize(&mut self) -> Result<ReloadWrites, BackendError> {
+        // Each base cell holds where the own part of a subclass of its class starts: the size
+        // of the class's contents, rounded up to 8, from the layouts of its hierarchy (D13 of
+        // `interfaces-and-inheritance`).
+        for (id, cell, unit) in std::mem::take(&mut self.base_cells) {
+            let base = self.base_of(&cell.class, &unit)?;
+            let mut description = DataDescription::new();
+            description.define(base.to_le_bytes().to_vec().into_boxed_slice());
+            description.set_align(4);
+            self.module.define_data(id, &description)?;
+        }
+        // A descriptor below another unit's class is sized as its base plus its own part.
+        for (id, mut description, descriptor, unit) in std::mem::take(&mut self.sized_descriptors) {
+            let size = u64::from(self.base_of(&descriptor.base, &unit)? + descriptor.size).max(1);
+            match &mut description.init {
+                cranelift_module::Init::Bytes { contents } => {
+                    let at = descriptor.offset as usize;
+                    contents
+                        .get_mut(at..at + 8)
+                        .ok_or_else(|| {
+                            BackendError::new(format!(
+                                "the size of the descriptor {} is outside it",
+                                descriptor.name
+                            ))
+                        })?
+                        .copy_from_slice(&size.to_le_bytes());
+                }
+                _ => {
+                    return Err(BackendError::new(format!(
+                        "the descriptor {} has no bytes",
+                        descriptor.name
+                    )))
+                }
+            }
+            self.module.define_data(id, &description)?;
+        }
         // Each offset cell holds the offset its property has in the layout of the unit that
-        // declares the class: one of this load, or the running program's (D18 of `classes`).
+        // declares the class: one of this load, or the running program's (D18 of `classes`),
+        // after the base of the class when it has one.
         for (id, cell, unit) in std::mem::take(&mut self.cells) {
             let layout = match self.layouts.get(&cell.class) {
                 Some(layout) => Some(layout.clone()),
                 None => self.table.layout(&cell.class),
+            };
+            let base = match layout.as_ref().and_then(|layout| layout.base.clone()) {
+                Some(base) => self.base_of(&base, &unit)?,
+                None => 0,
             };
             let offset = layout
                 .as_ref()
@@ -798,7 +931,7 @@ impl Linker {
                         .iter()
                         .find(|(property, _)| *property == cell.property)
                 })
-                .map(|(_, offset)| *offset)
+                .map(|(_, offset)| *offset + base)
                 .ok_or_else(|| {
                     BackendError::new(format!(
                         "the unit {} reads the property '{}' of the class {}, whose layout no unit of the program gives",
@@ -861,6 +994,28 @@ impl Linker {
             .map(|layout| layout.class.clone())
             .collect();
         changed_layouts.sort();
+        // The classes whose tables the reload changes (D20 of `interfaces-and-inheritance`):
+        // another superclass, position, filler or entry, or a filler whose contract changes,
+        // which splits its slot; a class whose layout changes is named once, for its layout.
+        let split: BTreeSet<&str> = self
+            .defined
+            .iter()
+            .filter(|function| function.change == SlotChange::Split)
+            .map(|function| function.symbol.as_str())
+            .collect();
+        let mut changed_tables: BTreeSet<String> = BTreeSet::new();
+        for live in self.table.layouts() {
+            let current = self.layouts.get(&live.class).unwrap_or(&live);
+            let retabled = self.layouts.contains_key(&live.class) && current.tables != live.tables;
+            let reconvened = current
+                .fillers
+                .iter()
+                .any(|filler| split.contains(filler.as_str()));
+            if (retabled || reconvened) && !changed_layouts.contains(&live.class) {
+                changed_tables.insert(live.class.clone());
+            }
+        }
+        let changed_tables: Vec<String> = changed_tables.into_iter().collect();
         let writes = self.finalize()?;
         // A restart function splits only with its composable, whose
         // own note says so (D8 of `compose-hot-reload`).
@@ -896,6 +1051,7 @@ impl Linker {
             self.module,
             self.units,
             changed_layouts,
+            changed_tables,
         ))
     }
 
@@ -1199,6 +1355,8 @@ impl<'m> ArtifactBuilder<'m> {
         values: Vec<ValueRecord>,
         layouts: Vec<ClassLayout>,
         cells: Vec<(DataId, OffsetCell)>,
+        base_cells: Vec<(DataId, BaseCell)>,
+        sized_descriptors: Vec<SizedDescriptor>,
         type_claims: Vec<(u64, String)>,
     ) -> Result<UnitArtifact, BackendError> {
         // A cell is declared by its unit and defined by the load.
@@ -1206,6 +1364,11 @@ impl<'m> ArtifactBuilder<'m> {
         for (id, cell) in cells {
             self.data_name(id)?;
             offset_cells.push(cell);
+        }
+        let mut cells_of_bases = Vec::with_capacity(base_cells.len());
+        for (id, cell) in base_cells {
+            self.data_name(id)?;
+            cells_of_bases.push(cell);
         }
         Ok(UnitArtifact {
             declarations: self.declarations,
@@ -1218,6 +1381,8 @@ impl<'m> ArtifactBuilder<'m> {
             type_claims,
             layouts,
             offset_cells,
+            base_cells: cells_of_bases,
+            sized_descriptors,
         })
     }
 }
@@ -1284,4 +1449,9 @@ pub fn define_function<M: Module>(
         .map(|relocation| ModuleReloc::from_mach_reloc(relocation, &context.func, id))
         .collect();
     module.define_function_bytes(id, compiled.alignment, &compiled.code, &relocations)
+}
+
+/// `value` rounded up to a multiple of 8.
+fn round_up_to_eight(value: u32) -> u32 {
+    value.div_ceil(8) * 8
 }

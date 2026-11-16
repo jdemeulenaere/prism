@@ -1,0 +1,5 @@
+package lib
+
+public open class Base {
+    open fun a(): Int = 1
+}

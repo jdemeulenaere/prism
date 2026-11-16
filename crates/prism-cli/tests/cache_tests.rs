@@ -2999,3 +2999,61 @@ fn the_printed_entry_of_a_subclass() {
         );
     }
 }
+
+/// compilation-and-abi: "A private member and a reordering under a dependent" (D10 of
+/// `interfaces-and-inheritance`). Positions follow the keys of the overridable members, so a
+/// reordered base with a new private member leaves the subclass's unit as it was.
+#[test]
+fn a_private_member_and_a_reordering_under_a_dependent() {
+    const BASE: &str = "package lib\npublic open class Base {\n    open fun a(): Int = 1\n    open fun b(): Int = 2\n}\n";
+    const MAIN: &str = "package app\nimport /lib/base\nimport /prism/core\nclass Sub : Base() {\n    override fun b(): Int = 20\n}\nfun main() {\n    val x: Base = Sub()\n    println(x.a() + x.b())\n}\n";
+    let workspace = Workspace::new(
+        "reordered-base",
+        &[("lib/base.prism", BASE), ("app/main.prism", MAIN)],
+    );
+    let (stdout, _) = workspace.run_explain("app/main.prism");
+    assert_eq!(stdout, "21\n");
+    workspace.write(
+        "lib/base.prism",
+        "package lib\npublic open class Base {\n    open fun b(): Int = 2\n    private fun c(): Int = 3\n    open fun a(): Int = 1\n}\n",
+    );
+    let (stdout, explained) = workspace.run_explain("app/main.prism");
+    assert_eq!(stdout, "21\n");
+    assert!(
+        explained.contains(&"reused app/main.prism".to_string()),
+        "{:?}",
+        explained
+    );
+}
+
+/// code-generation: "A private property added to another unit's superclass" (D13 of
+/// `interfaces-and-inheritance`). The subclass's unit is reused, and its own property is read
+/// past the new private ones: its base cell is filled when the program is linked.
+#[test]
+fn a_private_property_added_to_another_unit_s_superclass() {
+    const BASE: &str = "package lib\npublic open class Base(val id: Int)\n";
+    const MAIN: &str = "package app\nimport /lib/base\nimport /prism/core\nclass Sub(val extra: Int) : Base(1)\nfun main() {\n    val s = Sub(7)\n    println(s.id + s.extra)\n}\n";
+    let workspace = Workspace::new(
+        "padded-base",
+        &[("lib/base.prism", BASE), ("app/main.prism", MAIN)],
+    );
+    let (stdout, _) = workspace.run_explain("app/main.prism");
+    assert_eq!(stdout, "8\n");
+    workspace.write(
+        "lib/base.prism",
+        "package lib\npublic open class Base(val id: Int) {\n    private val pad: String = \"x\"\n    private var more: Long = 3L\n}\n",
+    );
+    let output = workspace.run(&[
+        "run",
+        "--explain-cache",
+        "--check-allocations",
+        "app/main.prism",
+    ]);
+    assert_success(&output);
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "8\n");
+    assert!(
+        run_explanation(&output).contains(&"reused app/main.prism".to_string()),
+        "{:?}",
+        run_explanation(&output)
+    );
+}

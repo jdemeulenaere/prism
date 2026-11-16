@@ -32,7 +32,7 @@ A reload that gives a class of the running program other tables MUST NOT be appl
 A test or cast to a class or an interface MUST give the same answer for an object whether the object and the testing code were compiled before or after a reload that the program survived.
 
 #### Scenario: An old object tested by new code
-- **WHEN** `interface Named`, `open class Shape`, `class Circle : Shape(), Named`, `fun check(x: Any): Boolean = x is Shape` and `fun main() { val c: Any = Circle(); println(check(c)); println(check(c)) }` run under `after line 1: edit main.prism main.prism.v2`, where the body of `check` becomes `x is Circle && x is Named && x !is String`
+- **WHEN** `interface Named`, `open class Shape`, `class Circle : Shape(), Named`, `fun check(x: Any): Boolean = x is Shape` and `fun main() { val c: Any = Circle(); println(check(c)); println(check(c)) }` run under `after line 1: edit main.prism main.prism.v2`, where the body of `check` becomes `x is Circle && x is Named && x !is Int`
 - **THEN** stdout holds `true` and `true`, and stderr is exactly `reload: applied main.prism` and `watch: main returned with status 0; waiting for changes`
 
 ## MODIFIED Requirements

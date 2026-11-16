@@ -123,9 +123,11 @@ fn owns_storage_at(ty: &Type, types: &TypeTable, depth: usize) -> bool {
                 .unwrap_or_default()
                 .iter()
                 .any(|(_, _, field)| owns_storage_at(field, types, depth + 1))
-                // A subclass's contents hold its superclass's.
+                // A subclass's contents hold its superclass's, which may own anything when
+                // another unit declares it (D13 of `interfaces-and-inheritance`).
                 || types.superclass(id).is_some_and(|base| {
-                    owns_storage_at(&Type::plain_struct(base.clone()), types, depth + 1)
+                    types.is_imported_class(base)
+                        || owns_storage_at(&Type::plain_struct(base.clone()), types, depth + 1)
                 })
         }
         Type::Enum { id, arguments } => types
@@ -197,7 +199,13 @@ fn reaches_reference(
                     .iter()
                     .any(|(_, _, field)| reaches_reference(field, types, functions, visited))
                     || base.is_some_and(|base| {
-                        reaches_reference(&Type::plain_struct(base), types, functions, visited)
+                        types.is_imported_class(&base)
+                            || reaches_reference(
+                                &Type::plain_struct(base),
+                                types,
+                                functions,
+                                visited,
+                            )
                     }))
         }
         Type::Enum { id, arguments } => {
@@ -539,6 +547,49 @@ impl<M: Module> UnitContext<'_, M> {
             GlueKind::Drop | GlueKind::Clone | GlueKind::Trace => {}
         }
         signature
+    }
+
+    /// The function `<class>#drop` or `#trace` of the open or abstract class `id` of the unit,
+    /// with a slot: it runs the glue of the class's contents, which the glue of a subclass in
+    /// another unit calls through the slot (D13 of `interfaces-and-inheritance`). Its contract
+    /// is its kind's: what it does to an object is the class's layout's, whose change restarts.
+    pub(crate) fn class_glue_function(
+        &mut self,
+        id: &prism_typed_tree::NominalId,
+        kind: GlueKind,
+        builder_context: &mut FunctionBuilderContext,
+    ) -> Result<LoweredFunction, BackendError> {
+        let symbol = class_glue_symbol(id, kind);
+        let signature = self.glue_signature(kind);
+        let function_id = self.declare_function(&symbol, &signature)?;
+        let mut function =
+            Function::with_name_signature(UserFuncName::user(0, function_id.as_u32()), signature);
+        let contents = Type::plain_struct(id.clone());
+        let reference = match self.glue(kind, &contents)? {
+            Some(glue) => Some(self.glue_reference(glue, &mut function)?),
+            None => None,
+        };
+        let config = self.module.target_config();
+        let mut builder = FunctionBuilder::new(&mut function, builder_context);
+        let entry = builder.create_block();
+        builder.append_block_params_for_function_params(entry);
+        builder.switch_to_block(entry);
+        let arguments = builder.block_params(entry).to_vec();
+        if let Some(reference) = reference {
+            builder.ins().call(reference, &arguments);
+        }
+        builder.ins().return_(&[]);
+        builder.seal_all_blocks();
+        builder.finalize(config);
+        let mut hasher = prism_abi::DeterministicHasher::new();
+        hasher.write_str("class glue");
+        hasher.write_str(&symbol);
+        Ok(LoweredFunction {
+            symbol,
+            id: function_id,
+            function,
+            contract: Some(hasher.finish()),
+        })
     }
 
     /// A reference to `glue` in `function`, called directly. A generated function is not
@@ -1427,19 +1478,27 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
         Ok(match &layout.shape {
             // A subclass's glue runs its superclass's on the same contents first (D13 of
             // `interfaces-and-inheritance`).
-            Shape::Struct { fields } => match ty {
-                Type::Struct { id, .. } if self.context.file.types.superclass(id).is_some() => {
-                    let base = self.context.file.types.superclass(id).cloned();
-                    let mut parts = vec![Member {
-                        name: "#super".to_string(),
-                        ty: Type::plain_struct(base.expect("a superclass")),
-                        offset: 0,
-                    }];
-                    parts.extend(fields.iter().cloned());
-                    Parts::Always(parts)
+            Shape::Struct { fields } => {
+                match ty {
+                    // Another unit's superclass is dropped and traced through its slot, before
+                    // the own part ([`Self::superclass_glue`]).
+                    Type::Struct { id, .. }
+                        if self.context.file.types.superclass(id).is_some_and(|base| {
+                            !self.context.file.types.is_imported_class(base)
+                        }) =>
+                    {
+                        let base = self.context.file.types.superclass(id).cloned();
+                        let mut parts = vec![Member {
+                            name: "#super".to_string(),
+                            ty: Type::plain_struct(base.expect("a superclass")),
+                            offset: 0,
+                        }];
+                        parts.extend(fields.iter().cloned());
+                        Parts::Always(parts)
+                    }
+                    _ => Parts::Always(fields.clone()),
                 }
-                _ => Parts::Always(fields.clone()),
-            },
+            }
             Shape::Enum { tag, variants } => Parts::ByTag(
                 *tag,
                 variants
@@ -1548,11 +1607,18 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
         visitor: Visitor,
     ) -> Result<(), BackendError> {
         match (&layout.shape, ty) {
-            (Shape::Struct { .. } | Shape::Enum { .. } | Shape::Nullable { .. }, _) => self
-                .for_owning_parts(GlueKind::Trace, ty, layout, address, |lowering, member| {
-                    let part = lowering.add(address, member.offset);
+            (Shape::Struct { .. } | Shape::Enum { .. } | Shape::Nullable { .. }, _) => {
+                self.superclass_glue(
+                    GlueKind::Trace,
+                    ty,
+                    &[address, visitor.visit, visitor.context],
+                )?;
+                let own = self.own_part(ty, address)?;
+                self.for_owning_parts(GlueKind::Trace, ty, layout, address, |lowering, member| {
+                    let part = lowering.add(member_base(member, address, own), member.offset);
                     lowering.trace_value(&member.ty, part, visitor)
-                }),
+                })
+            }
             // A box's trace glue traces its contents in place: the glue of a `Heap<T>` that is
             // itself the contents of a share.
             (_, Type::Heap(contents)) => {
@@ -1676,10 +1742,73 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
         layout: &Layout,
         address: Value,
     ) -> Result<(), BackendError> {
+        self.superclass_glue(GlueKind::Drop, ty, &[address])?;
+        let own = self.own_part(ty, address)?;
         self.for_owning_parts(GlueKind::Drop, ty, layout, address, |lowering, member| {
-            let part = lowering.add(address, member.offset);
+            let part = lowering.add(member_base(member, address, own), member.offset);
             lowering.call_glue(GlueKind::Drop, &member.ty, &[part])
         })
+    }
+
+    /// Where the own part of the contents `ty` at `address` starts: `address` itself, or, below
+    /// a superclass of another unit, `address` plus the base cell's value (D13 of
+    /// `interfaces-and-inheritance`).
+    fn own_part(&mut self, ty: &Type, address: Value) -> Result<Value, BackendError> {
+        let Type::Struct { id, .. } = ty else {
+            return Ok(address);
+        };
+        let Some(base) = self.context.file.types.foreign_base(id) else {
+            return Ok(address);
+        };
+        let pointer = self.context.pointer;
+        let cell = self.context.base_cell(&base)?;
+        let global = crate::unit::data_global(self.builder.func, cell);
+        let cell = self.builder.ins().symbol_value(pointer, global);
+        let offset = self
+            .builder
+            .ins()
+            .load(types::I32, MemFlagsData::trusted(), cell, 0);
+        let offset = self.builder.ins().uextend(pointer, offset);
+        Ok(self.builder.ins().iadd(address, offset))
+    }
+
+    /// Runs the drop or trace glue of the superclass of the contents `ty` when another unit
+    /// declares it: the function `<superclass>#drop` or `#trace`, through its slot, with the
+    /// glue's own arguments (D13 of `interfaces-and-inheritance`).
+    fn superclass_glue(
+        &mut self,
+        kind: GlueKind,
+        ty: &Type,
+        arguments: &[Value],
+    ) -> Result<(), BackendError> {
+        let Type::Struct { id, .. } = ty else {
+            return Ok(());
+        };
+        let types = &self.context.file.types;
+        let Some(base) = types
+            .superclass(id)
+            .filter(|base| types.is_imported_class(base))
+        else {
+            return Ok(());
+        };
+        let symbol = class_glue_symbol(base, kind);
+        let pointer = self.context.pointer;
+        let slot = self.context.slot(&symbol)?;
+        let global = data_global(self.builder.func, slot);
+        let slot_address = self.builder.ins().symbol_value(pointer, global);
+        let target = self
+            .builder
+            .ins()
+            .load(pointer, MemFlagsData::trusted(), slot_address, 0);
+        let mut signature = ir::Signature::new(self.context.call_conv);
+        for _ in arguments {
+            signature.params.push(AbiParam::new(pointer));
+        }
+        let signature = self.builder.import_signature(signature);
+        self.builder
+            .ins()
+            .call_indirect(signature, target, arguments);
+        Ok(())
     }
 
     fn clone_parts(
@@ -1732,6 +1861,27 @@ pub fn hook_symbol(id: &prism_typed_tree::NominalId, arguments: &[Type], name: &
 /// beyond are traced by a call of their own trace glue. A struct of 4,096 lists of shares
 /// traced by 4,096 loops in one function took Cranelift 313 ms, 13 times the time of 1,024.
 const TRACE_INLINE_LOOPS: usize = 8;
+
+/// The symbol of the drop or trace glue of the contents of the open or abstract class `id`,
+/// with a slot, which the glue of a subclass in another unit calls (D13 of
+/// `interfaces-and-inheritance`): `<module>::<Class>#drop` and `#trace`.
+pub(crate) fn class_glue_symbol(id: &prism_typed_tree::NominalId, kind: GlueKind) -> String {
+    let suffix = match kind {
+        GlueKind::Trace => "trace",
+        _ => "drop",
+    };
+    format!("{}::{}#{}", id.module, id.name, suffix)
+}
+
+/// The address a part of contents is at an offset from: the superclass's contents start at the
+/// object's, the own properties at their own part's.
+fn member_base(member: &Member, address: Value, own: Value) -> Value {
+    if member.name == "#super" {
+        address
+    } else {
+        own
+    }
+}
 
 /// What trace glue was given to call: the visitor, a function taking the context word and a
 /// share, and that context word.

@@ -367,3 +367,45 @@ fn a_release_by_code_that_does_not_know_the_type() {
     assert_eq!(prism_runtime::finish(), 0);
     prism_runtime::clear_stack_limit();
 }
+
+/// hot-reload: a body edit of an override repoints its slot, and an override added is a change
+/// of the class's tables that `prepare` reports, so that the session runs `main` again (D20 of
+/// `interfaces-and-inheritance`).
+#[test]
+fn an_override_edited_and_an_override_added() {
+    let _lock = prism_runtime::test_lock();
+    const SHAPES: &str = "open class Shape {\n    open fun area(): Int = 1\n}\nclass Square : Shape() {\n    override fun area(): Int = 4\n}\nclass Circle : Shape()\nfun main() {\n    val s: Shape = Square()\n    println(s.area())\n}\n";
+    let mut program = compile(SHAPES);
+    let slot = slot_address(&program, "main::main.Square.area");
+    let edited = lowered(&SHAPES.replace("= 4", "= 9"));
+    let mut linker = program.live().linker().expect("a linker");
+    linker.add_file(&edited).expect("the reload compiles");
+    let prepared = linker.prepare().expect("the reload is prepared");
+    assert!(
+        prepared.changed_tables.is_empty(),
+        "{:?}",
+        prepared.changed_tables
+    );
+    assert!(prepared.changed_layouts.is_empty());
+    assert!(prepared.splits.is_empty(), "{:?}", prepared.splits);
+    let writes = program.live_mut().hold(prepared);
+    reload::request(PendingReload::new(move || {
+        writes.apply();
+        AppliedReload {
+            units: vec!["main".to_string()],
+            ..AppliedReload::default()
+        }
+    }));
+    assert!(reload::apply_now().is_some());
+    program.live_mut().settle(true);
+    assert_eq!(slot_address(&program, "main::main.Square.area"), slot);
+    let added = lowered(&SHAPES.replace(
+        "class Circle : Shape()\n",
+        "class Circle : Shape() {\n    override fun area(): Int = 3\n}\n",
+    ));
+    let mut linker = program.live().linker().expect("a linker");
+    linker.add_file(&added).expect("the reload compiles");
+    let prepared = linker.prepare().expect("the reload is prepared");
+    assert_eq!(prepared.changed_tables, ["main::Circle"]);
+    prism_runtime::clear_stack_limit();
+}

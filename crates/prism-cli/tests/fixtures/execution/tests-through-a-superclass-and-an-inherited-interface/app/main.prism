@@ -1,0 +1,22 @@
+// expect: ok
+// run: 0
+// entry: app/main.prism
+package app
+
+import /lib/shape
+import /prism/core
+
+class Circle : Shape()
+
+class Other
+
+fun main() {
+    val a: Any = Circle()
+    val b = make()
+    println(a is Shape)
+    println(a is Named)
+    println(b is Circle)
+    println(b is Tagged)
+    println((b as? Circle) == null)
+    println(a is Other)
+}

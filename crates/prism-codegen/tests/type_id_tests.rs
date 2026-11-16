@@ -88,6 +88,8 @@ fn artifact(unit: &str, fingerprint: [u8; 32]) -> UnitArtifact {
         type_claims: Vec::new(),
         layouts: Vec::new(),
         offset_cells: Vec::new(),
+        base_cells: Vec::new(),
+        sized_descriptors: Vec::new(),
     }
 }
 

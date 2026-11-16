@@ -89,6 +89,14 @@ jobs:
         if: always()
         run: PRISM_FUZZ_SECONDS=300 cargo test --release -p prism-cli --test class_programs construction_programs -- --nocapture
 
+      # The differential generator of `interfaces-and-inheritance`: each program with
+      # classes, interfaces and overrides against its translation without dispatch, on new
+      # seeds every night. A failure prints its seed, which `PRISM_FUZZ_ONE_HIERARCHY=<seed>`
+      # reproduces.
+      - name: Hierarchy programs against their translations
+        if: always()
+        run: PRISM_FUZZ_SECONDS=300 cargo test --release -p prism-cli --test hierarchy_programs hierarchy_programs_behave -- --nocapture
+
       # Every executable fixture and app session with an error injected at each function
       # entry, up to 2,000 per case, under the allocation check (D19 of `error-returns`).
       - name: Errors injected at every entry

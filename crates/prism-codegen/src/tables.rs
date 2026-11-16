@@ -174,6 +174,54 @@ pub fn class_tables(types: &TypeTable, id: &NominalId) -> ClassTables {
     }
 }
 
+/// The tables fingerprint of the class `id` (D20 of `interfaces-and-inheritance`), and the
+/// symbols that fill its tables, in name order: a function of the type table's records, which
+/// covers the superclass, the ancestors, every position of the class table and of each
+/// interface table with its key and its filler, and which members of `Any` the class
+/// overrides (the descriptor's entries). An abstract class has one too, for its subclasses'
+/// sake: its tables are the prefix of theirs.
+pub fn tables_fingerprint(
+    types: &TypeTable,
+    id: &NominalId,
+) -> (prism_abi::ContentHash, Vec<String>) {
+    let tables = class_tables(types, id);
+    let mut hasher = DeterministicHasher::new();
+    hasher.write_str("class tables");
+    hasher.write_u64(tables.ancestors.len() as u64);
+    for ancestor in &tables.ancestors {
+        hasher.write_u64(type_id(ancestor));
+    }
+    let mut fillers = std::collections::BTreeSet::new();
+    let mut position = |hasher: &mut DeterministicHasher, key: &str, filler: &Filler| {
+        hasher.write_str(key);
+        match filler {
+            Filler::Slot(symbol) => {
+                hasher.write_u8(1);
+                hasher.write_str(symbol);
+                fillers.insert(symbol.clone());
+            }
+            Filler::Empty => hasher.write_u8(0),
+        }
+    };
+    hasher.write_u64(tables.table.len() as u64);
+    for (key, filler) in &tables.table {
+        position(&mut hasher, key, filler);
+    }
+    hasher.write_u64(tables.interface_tables.len() as u64);
+    for (interface, members) in &tables.interface_tables {
+        hasher.write_u64(type_id(interface));
+        hasher.write_u64(members.len() as u64);
+        for (key, filler) in members {
+            position(&mut hasher, key, filler);
+        }
+    }
+    for key in prism_typed_tree::hierarchy::ANY_MEMBERS {
+        let overridden = matches!(types.implementation(id, key), Implementation::Declared(_));
+        hasher.write_u8(u8::from(overridden));
+    }
+    (hasher.finish(), fillers.into_iter().collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,0 +1,17 @@
+// expect: ok
+// run: 0
+// watch: edits
+// entry: app/main.prism
+package app
+
+import /lib/base
+import /prism/core
+
+class Sub : Base()
+
+val kept: Sub = Sub()
+
+fun main() {
+    println(kept.a())
+    println(kept.a())
+}
