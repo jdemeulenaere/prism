@@ -1131,9 +1131,15 @@ impl TypeChecker {
                 // nullable `&(T?)` is read as `(&T)?` (D8 of `reference-access`).
                 // A word type parameter that may be `null` is read as its word (D6 of
                 // `generic-classes`).
-                let left_id = if super::generic_members::is_word_parameter(&self.ty(left_id))
-                    && super::generic_members::may_be_null(&self.ty(left_id))
-                {
+                let read_as_word = super::generic_members::is_word_parameter(&self.ty(left_id))
+                    && super::generic_members::may_be_null(&self.ty(left_id));
+                // The parameter the result is read back as when the fallback is one too (`b ?:
+                // x` with `b: T?` and `x: T` is a `T`, as in Kotlin).
+                let word_parameter = read_as_word.then(|| match self.ty(left_id) {
+                    Type::Nullable(inner) => *inner,
+                    other => other,
+                });
+                let left_id = if read_as_word {
                     self.word_value(left_id)
                 } else {
                     left_id
@@ -1170,8 +1176,17 @@ impl TypeChecker {
                     self.builder.flow.assume(&proved);
                 }
                 let right_ty = self.ty(right_id);
+                let parameter_result = word_parameter.filter(|parameter| {
+                    right_ty != Type::Nothing
+                        && right_ty != Type::Error
+                        && right_ty.is_assignable_in(parameter, &self.types)
+                });
                 let mut fits = true;
-                let ty = if inner == Type::Error || right_ty == Type::Error {
+                // A fallback of the parameter's type: the elvis is of words, `Any?`, since the
+                // parameter's argument may be nullable, and is read back as the parameter.
+                let ty = if parameter_result.is_some() {
+                    super::generic_members::nullable_any()
+                } else if inner == Type::Error || right_ty == Type::Error {
                     Type::Error
                 } else if right_ty == Type::Nothing {
                     inner
@@ -1198,10 +1213,13 @@ impl TypeChecker {
                     } else {
                         ty.clone()
                     };
-                    (
-                        self.coerce_to(left_id, &left_slot),
-                        self.coerce_to(right_id, &ty),
-                    )
+                    // A fallback of the parameter's type is the word it holds (D3).
+                    let right_id = if parameter_result.is_some() {
+                        self.word_of(right_id)
+                    } else {
+                        self.coerce_to(right_id, &ty)
+                    };
+                    (self.coerce_to(left_id, &left_slot), right_id)
                 } else {
                     (left_id, right_id)
                 };
@@ -1209,7 +1227,11 @@ impl TypeChecker {
                     nullable: left_id,
                     fallback: right_id,
                 };
-                self.add(kind, ty, span)
+                let elvis = self.add(kind, ty, span);
+                match parameter_result {
+                    Some(parameter) => self.read_word(elvis, &parameter, false, span),
+                    None => elvis,
+                }
             }
 
             BinaryOp::In | BinaryOp::NotIn => self.infer_membership(op, left, right, span),

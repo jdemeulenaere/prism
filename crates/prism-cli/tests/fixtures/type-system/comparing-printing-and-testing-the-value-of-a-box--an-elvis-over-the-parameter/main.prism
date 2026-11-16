@@ -1,0 +1,20 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Pet(val id: Int)
+
+class G<T>(var a: T, val b: T?) {
+    fun orElse(x: T): T = b ?: x
+    fun first(): T = b ?: a
+}
+
+fun <U> fallback(x: U?, y: U): U = x ?: y
+
+fun main() {
+    println(G(1, null).orElse(5) + G(1, 2).orElse(5))
+    println(G<String>("a", null).first() + G("a", "b").first())
+    println(G(Pet(1), null).orElse(Pet(3)).id)
+    println(G<Int?>(null, null).orElse(null) ?: -1)
+    println(fallback(null, 4) + fallback(3, 9))
+}

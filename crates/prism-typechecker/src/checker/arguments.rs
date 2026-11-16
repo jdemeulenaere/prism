@@ -356,6 +356,8 @@ impl TypeChecker {
         // An argument converting to its embedded field solves through the field's type (D7 of
         // `library-state`).
         let matched_ty = self.embedded_found_for_pattern(&declared, &found_ty);
+        // A subclass given for a generic class solves through its supertype's arguments.
+        let matched_ty = self.supertype_found_for_pattern(&declared, &matched_ty);
         state
             .unknowns
             .match_lower(&declared, &matched_ty, expr.span);

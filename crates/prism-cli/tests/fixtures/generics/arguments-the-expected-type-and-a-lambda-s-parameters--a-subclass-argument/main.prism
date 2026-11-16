@@ -1,0 +1,23 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+open class Box<T>(var value: T)
+
+open class Labeled<U>(start: U) : Box<U>(start)
+
+class Count(n: Int) : Labeled<Int>(n)
+
+fun <T> unwrap(b: Box<T>): T = b.value
+
+fun <T> swap(b: Box<T>, next: T): T {
+    val old = b.value
+    b.value = next
+    return old
+}
+
+fun main() {
+    println(unwrap(Labeled("a")) + unwrap(Labeled("b")))
+    val c = Count(4)
+    println(unwrap(c) + swap(c, 6) + c.value)
+}

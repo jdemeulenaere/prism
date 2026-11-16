@@ -83,6 +83,41 @@ impl TypeChecker {
         (!own).then_some(given)
     }
 
+    /// The type an argument of type `found` is matched as against the declared `pattern`, for
+    /// inference: when `pattern` names a generic class or interface and `found` is a subtype of
+    /// it, under the same references and nullables, the supertype with the arguments `found`
+    /// gives it (D6 and D7 of `generic-classes`), so that a `Labeled<Int>` given for a `Box<T>`
+    /// makes `T` an `Int`, as in Kotlin. One memoized lookup of the supertype map.
+    pub(super) fn supertype_found_for_pattern(&self, pattern: &Type, found: &Type) -> Type {
+        match (pattern, found) {
+            (Type::Reference { inner: pattern, .. }, Type::Reference { mutable, inner }) => {
+                Type::Reference {
+                    mutable: *mutable,
+                    inner: Box::new(self.supertype_found_for_pattern(pattern, inner)),
+                }
+            }
+            (Type::Nullable(pattern), Type::Nullable(inner)) => {
+                self.supertype_found_for_pattern(pattern, inner).nullable()
+            }
+            (Type::Reference { inner: pattern, .. } | Type::Nullable(pattern), _) => {
+                self.supertype_found_for_pattern(pattern, found)
+            }
+            (
+                Type::Class { id: wanted, .. } | Type::Interface { id: wanted, .. },
+                Type::Class { id, .. } | Type::Interface { id, .. },
+            ) if wanted != id && !self.types.nominal_parameters(wanted).is_empty() => {
+                match (self.object_type(wanted), self.arguments_toward(found, wanted)) {
+                    (Type::Class { id, .. }, Some(arguments)) => Type::Class { id, arguments },
+                    (Type::Interface { id, .. }, Some(arguments)) => {
+                        Type::Interface { id, arguments }
+                    }
+                    _ => found.clone(),
+                }
+            }
+            _ => found.clone(),
+        }
+    }
+
     /// The type arguments a value of type `reached` gives the class or interface `owner`, its
     /// supertype or itself: `None` when `owner` has no type parameters or `reached` is written
     /// without arguments.

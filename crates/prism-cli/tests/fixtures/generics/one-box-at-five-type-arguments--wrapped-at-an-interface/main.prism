@@ -1,0 +1,22 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+interface Named {
+    fun name(): String
+}
+
+class Pet(val id: Int) : Named {
+    override fun name(): String = "pet$id"
+}
+
+class Box<T>(val value: T)
+
+fun <T> wrap(x: T): Box<T> = Box(x)
+
+fun main() {
+    val named: Named = Pet(2)
+    println(wrap<Named>(named).value.name())
+    val any: Any = Pet(3)
+    println((wrap(any).value as Pet).id)
+}
