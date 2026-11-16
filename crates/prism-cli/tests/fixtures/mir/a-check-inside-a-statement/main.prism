@@ -1,3 +1,0 @@
-// expect: ok
-// error-returns: only
-fun ratio(s: String, a: Int, b: Int): Int { val t = "t" + s; return a / b }

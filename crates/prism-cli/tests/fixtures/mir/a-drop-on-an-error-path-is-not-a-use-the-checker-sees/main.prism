@@ -1,7 +1,0 @@
-// expect: ok
-// error-returns: only
-import /prism/core
-
-fun g() {}
-fun take(s: String) {}
-fun f() { var s = "a"; val r = &s; println(r); g(); s = "b"; g(); take(s) }

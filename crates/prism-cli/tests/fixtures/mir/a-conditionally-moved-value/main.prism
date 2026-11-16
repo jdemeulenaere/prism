@@ -1,5 +1,0 @@
-// expect: ok
-// error-returns: only
-fun take(s: String) {}
-fun g() {}
-fun f(c: Bool) { val s = "s"; if (c) take(s); g() }

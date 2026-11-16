@@ -1,6 +1,6 @@
 # Unwinding over Shadow Frames
 
-A measurement spike beside [`errors.md`](errors.md) and the `error-returns` change (`openspec/changes/error-returns/`, behind `PRISM_ERROR_RETURNS=1`), 2026-11-16. It measures the one family `errors.md` did not: no edge per call at all. The prototype is on the branch `worktree-agent-a2aa52e2d37f82cf5`, behind `PRISM_ERRORS=unwind`, on `main` at `f1983cf7` (error-returns' switch-off frame fix included). It is a throwaway and must not be merged. aarch64 macOS only.
+A measurement spike beside [`errors.md`](errors.md) and the `error-returns` change (`openspec/changes/error-returns/` at `30e29b78`, behind `PRISM_ERROR_RETURNS=1`; withdrawn by `error-unwinding`, which carries its decisions that stand), 2026-11-16. It measures the one family `errors.md` did not: no edge per call at all. The prototype is on the branch `worktree-agent-a2aa52e2d37f82cf5`, behind `PRISM_ERRORS=unwind`, on `main` at `f1983cf7` (error-returns' switch-off frame fix included). It is a throwaway and must not be merged. aarch64 macOS only.
 
 ## Verdict
 

@@ -1,4 +1,0 @@
-// expect: ok
-// error-returns: only
-fun g() {}
-fun f() { val a = "a"; g(); val b = "b"; g(); g() }

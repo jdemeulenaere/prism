@@ -32,6 +32,18 @@ Each function a raised error leaves MUST drop every value it holds there, exactl
 - **WHEN** with that `Noisy`, `fun zero(): Int = 0`, `fun take(n: Noisy) {}` and `fun work(c: Bool): Int { val a = Noisy("a"); val b = Noisy("b"); if (c) take(a); return 1 / zero() }` are declared, and a `main` prints `work(true)`, or `work(false)`, with `--check-allocations`
 - **THEN** the first prints `drop a` and `drop b`, the second `drop b` and `drop a`, and both exit with status 101 and no leak
 
+#### Scenario: Hooks run in a return's order
+- **WHEN** with that `Noisy` and `fun zero(): Int = 0`, `fun work(fail: Bool): Int { var a = Noisy("a1"); val b = Noisy("b"); a = Noisy("a2"); val c = Noisy("c"); return if (fail) 1 / zero() else 0 }` is declared and a `main` calls `work(false)` and then `work(true)` with `--check-allocations`
+- **THEN** stdout is `drop a1` and the three hooks `work(false)`'s return runs, then `drop a1` and the same three hooks in the same order, and the exit status is 101: the error drops what a `return` there drops, in its order
+
+#### Scenario: An argument that raises beside a moved one
+- **WHEN** with that `Noisy`, `fun take(n: Noisy, k: Int): Int = k` and `fun main() { val xs = listOf(1); val a = Noisy("a"); println(take(a, xs[3])) }` run with `--check-allocations`
+- **THEN** stdout is `drop a`, stderr holds only `panic: list index 3 out of range for size 1` with its location, and the exit status is 101: `a` was still `main`'s when the element read failed
+
+#### Scenario: A closure that owns a capture built before a raising argument
+- **WHEN** `fun run(f: () -> Int, x: Int): Int = f() + x`, `fun boom(x: Int): Int = 10 / x` and `fun main() { val s = "abc" + "d"; println(run({ s.length }, boom(1))); val t = "abcd" + "e"; println(run({ t.length }, boom(0))) }` run with `--check-allocations`
+- **THEN** stdout is `14`, stderr holds only `panic: division by zero` with its location, and the exit status is 101: the closure holding `t` was freed once
+
 ### Requirement: Fatal Errors End the Program Without Cleanup
 The fatal errors MUST end the program where they happen, printed as "Runtime Errors End the Program" states, with status 101, no further code and no drop: out of memory; an error raised in a drop hook, a clone hook, or an `equals` operator that glue or a comparison runs; a stack overflow or a conflicting field access inside glue; composition and UI misuse; event script and display failures. The allocation check MUST NOT run.
 
@@ -69,15 +81,26 @@ When `main` returns after an uncaught error was reported at a boundary where the
 - **THEN** stderr is `inject: 2 function entries`, and the exit status is 0
 
 #### Scenario: Every executable fixture balances under injection
-- **WHEN** the fixture suite runs an executable case with `--check-allocations` and an error injected at its first entry, at its last, and at two entries chosen from the case's name
-- **THEN** no run reports a leak or an invalid free or ends on a signal, whatever its status and output
+- **WHEN** the fixture suite runs an executable case or an app session with `--check-allocations` and an error injected at its first entry, at its last, and at two entries chosen from the case's name
+- **THEN** no run reports a leak, an invalid free or an internal error, or ends on a signal, whatever its status and output
 
-### Requirement: Error Returns Are Measured Against Targets
-On a release build, a timing benchmark (`error_timing`) MUST report, against figures recorded in it before the mechanism: naive `fib(40)`, a loop of 500 million small calls and a loop that allocates and calls (target: within 2% each); a loop of 300 million calls of a function value (12%); and an error raised in a handler-like boundary and released, through 2 and through 22 frames (60 ns, and 5 ns per frame).
+### Requirement: A Raise Never Leaves a Frame of the Runtime
+Under `--check-allocations`, before an error unwinds, the runtime MUST check the frames it is about to leave: those of the runtime entry that raised, if any, then only frames of generated code, down to the protected call. A frame of the runtime below a frame of generated code MUST end the program with `panic: internal error: a raise would leave a frame of the runtime` and the name of that frame's function, with status 101.
+
+#### Scenario: A runtime frame between two Prism frames
+- **WHEN** a Rust test, with the check armed, calls through the protected call a Rust function that calls a generated function directly, and that function divides by zero
+- **THEN** the run ends with `panic: internal error: a raise would leave a frame of the runtime`, naming the Rust function, and no record is released
+
+#### Scenario: The checked suite
+- **WHEN** the fixture suite and the example sessions run, each under `--check-allocations`
+- **THEN** no run reports that internal error
+
+### Requirement: Errors Are Measured Against Targets
+On a release build, a timing benchmark (`error_timing`) MUST report, against figures recorded in it before errors were raised: naive `fib(40)`, a loop of 500 million small calls and a loop of 300 million calls of a function value (within 2% each); a loop that allocates and calls (6%); a protected call that does not raise (50 instructions over a direct call); and an error raised and released through 2 and through 22 frames (20 ns, and 2.5 ns per frame).
 
 #### Scenario: Running the error benchmark
 - **WHEN** `cargo test --release -p prism-cli --test error_timing -- --ignored --nocapture` runs on a developer machine
-- **THEN** it prints each figure as the fastest of 16 interleaved runs beside its record and its target, and fails on a time only when `PRISM_ASSERT_TIMING=1` is set
+- **THEN** it prints each figure as the fastest of 16 interleaved runs beside its target, the protected call's in instructions, and fails on a figure only when `PRISM_ASSERT_TIMING=1` is set
 
 ## RENAMED Requirements
 
@@ -199,3 +222,10 @@ The runtime errors of state, `state written during composition` and `state creat
 #### Scenario: Location of a creation during composition
 - **WHEN** `app/main.prism` creates a state during a pass outside `remember` with `val s = mutableStateOf(0)` in a composable on line 10, `mutableStateOf(0)` starting at column 13
 - **THEN** stderr is exactly `panic: state created during composition outside remember` and `  at app/main.prism:10:13`, each followed by a newline, and the exit status is 101
+
+### Requirement: Reading an Uninitialized Property Is a Runtime Error
+A checked read of a property that construction has not initialized MUST raise the runtime error `uninitialized property: '<name>' of <module>::<Class> was read before it was initialized`, located at the read, which uncaught ends the program with status 101 ("Runtime Errors End the Program"). In a body annotated `@TrackCaller` the location MUST be the one the body received.
+
+#### Scenario: The error and its location
+- **WHEN** `main.prism` declares `class Greeting { val length: Int = size(); val text: String = "hello"; fun size(): Int = text.length }` on line 1 and `fun main() { println(Greeting().length) }` on line 2, and runs
+- **THEN** stdout is empty, stderr is `panic: uninitialized property: 'text' of main::Greeting was read before it was initialized` and `  at main.prism:1:` followed by the column of `text` in `size`, and the exit status is 101

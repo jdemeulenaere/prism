@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: A Reload Applied While an Error Propagates
-A reload applied at a safe point that a propagating error reaches (the entry of glue or of a hook called on an error path, or a runtime call at which an edit script stops the program) MUST leave the frames the error is returning through in the code they entered: each MUST clean up and return the error as it was compiled to, and the error MUST reach its boundary unchanged.
+A reload applied while an error unwinds (at the entry of a hook that releasing a frame's values runs) MUST leave the frames being left in the code they entered: each MUST release what it holds as the code that made it recorded, and the error MUST reach its boundary unchanged. A reload MUST register, retire or look up nothing for errors.
 
 #### Scenario: An edit applied inside a hook on an error path
 - **WHEN** with the `Noisy` of `execution`'s "Locals run their hooks in reverse order", `fun zero(): Int = 0`, `fun fail(): Int = 1 / zero()`, `fun work(): Int { val a = Noisy("a"); return fail() }` and `fun main() { println(work()) }` run with `--check-allocations` under `after line 1: edit main.prism main.prism.v2`, where `work` returns `7` without calling `fail`
