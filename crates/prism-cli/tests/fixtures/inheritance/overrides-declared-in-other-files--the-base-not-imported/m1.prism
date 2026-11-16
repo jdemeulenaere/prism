@@ -1,0 +1,14 @@
+import /prism/core
+import m0
+
+public class C(start: Double) : G<Double>(start) {
+    override fun pick(x: Double, flag: Boolean): Double = if (flag) x + a else a
+}
+
+public class IntSrc(val n: Int) : Src<Int> {
+    override fun produce(): Int = n
+}
+
+public class LongSrc(val n: Long) : Src<Long> {
+    override fun produce(): Long = n
+}

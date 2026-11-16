@@ -383,11 +383,41 @@ impl TypeChecker {
         // An override takes the form of the member it overrides (D9 of `generic-classes`),
         // bases first so that a chain of overrides carries it down.
         // Only a generic class or interface declares a member in another form: a file that
-        // knows none skips the walk (one probe per class).
-        let any_generic = self
-            .classes
-            .keys()
-            .any(|id| !self.types.nominal_parameters(id).is_empty());
+        // knows none skips the walk. Whether it knows one is decided once, not per object
+        // expression, whose class is registered here too (one probe per class, once).
+        let any_generic = match self.knows_generic_classes {
+            Some(known) => known,
+            None => {
+                let known = self
+                    .classes
+                    .keys()
+                    .any(|id| !self.types.nominal_parameters(id).is_empty());
+                self.knows_generic_classes = Some(known);
+                known
+            }
+        } || ordered.iter().any(|(class, _, _)| !class.type_parameters.is_empty());
+        if any_generic && !self.imported_conventions_applied {
+            self.imported_conventions_applied = true;
+            // Another file's classes first, bases first: an override there takes the form of
+            // the member it overrides as the class's own file gave it, which a call from this
+            // file must pass (task 10.1).
+            let mut imported: Vec<(NominalId, usize)> = self
+                .classes
+                .iter()
+                .filter(|(_, info)| {
+                    !info.own
+                        && info
+                            .members
+                            .values()
+                            .any(|member| member.modifiers().is_override)
+                })
+                .map(|(id, _)| (id.clone(), self.types.superclass_chain(id).len()))
+                .collect();
+            imported.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+            for (id, _) in &imported {
+                self.apply_override_conventions(id);
+            }
+        }
         for (_, id, _) in &ordered {
             if any_generic && self.classes.get(id).is_some_and(|info| info.own) {
                 self.apply_override_conventions(id);
@@ -1262,6 +1292,27 @@ impl TypeChecker {
                 info.nested
                     .insert(own, NominalId::new(id.module.clone(), nested.clone()));
             }
+        } else if !class_parameters.is_empty() {
+            // A generic class or interface known for its contents alone: the declared types
+            // of its member functions, from which an override in another file takes its form
+            // (D9 and task 10.1 of `generic-classes`).
+            let signatures = class
+                .functions
+                .iter()
+                .map(|member| {
+                    let params = member
+                        .params
+                        .iter()
+                        .map(|parameter| type_from_abi(&parameter.ty, &class_parameters))
+                        .collect();
+                    let ret = member
+                        .return_type
+                        .as_ref()
+                        .map_or(Type::Error, |ty| type_from_abi(ty, &class_parameters));
+                    (function_key(&member.name), Type::function(false, params, ret))
+                })
+                .collect();
+            self.hidden_member_signatures.insert(id.clone(), signatures);
         }
         self.classes.insert(id.clone(), info);
     }

@@ -28,6 +28,10 @@ An override of a member whose declared types mention a type parameter MUST write
 - **WHEN** `interface Source<T> { fun next(): T; fun orElse(fallback: T): T = fallback }` and `class Longs : Source<Long> { var n: Long = 0L; override fun next(): Long { n += 3000000000L; return n }; override fun orElse(fallback: Long): Long = fallback + 1L }` are declared and `fun main() { val l = Longs(); val s: Source<Long> = l; println(l.next()); println(s.next()); println(s.orElse(1L) + l.orElse(1L)) }` runs with `--check-allocations`
 - **THEN** stdout is `3000000000`, `6000000000` and `4`, one per line, and the exit status is 0
 
+#### Scenario: Overrides declared in other files
+- **WHEN** `m0.prism` declares `public open class G<T>(var a: T) { public open fun pick(x: T, flag: Boolean): T = if (flag) x else a }` and `public interface Src<T> { public fun produce(): T }`, `m1.prism` imports `m0` and declares `public class C(start: Double) : G<Double>(start) { override fun pick(x: Double, flag: Boolean): Double = if (flag) x + a else a }`, `public class IntSrc(val n: Int) : Src<Int> { override fun produce(): Int = n }` and `public class LongSrc(val n: Long) : Src<Long> { override fun produce(): Long = n }`, and `main.prism` imports `m1` alone (or `m0` and `m1`) and runs `val c = C(17.5); println(c.pick(11.5, true)); println(IntSrc(3).produce() + 1); println(LongSrc(5L).produce() + 1L)` with `--check-allocations`
+- **THEN** stdout is `29.0`, `4` and `6`, one per line, and the exit status is 0: a call from another file passes and reads the words the override's function takes and gives, its overridden member read from its own file's entry even when that file is not imported
+
 ### Requirement: Object Expressions and Lambdas Implement Generic Interfaces
 `object : I<A> { ... }`, `I<A> { lambda }` and a lambda where an `I<A>` is expected MUST implement the interface with `A` substituted. In a generic class or function, an object expression or a converted lambda MAY use the declaration's type parameters and capture values of their types, which MUST be words.
 

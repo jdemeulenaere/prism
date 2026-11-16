@@ -1,0 +1,9 @@
+import /prism/core
+
+public open class G<T>(var a: T) {
+    public open fun pick(x: T, flag: Boolean): T = if (flag) x else a
+}
+
+public interface Src<T> {
+    public fun produce(): T
+}

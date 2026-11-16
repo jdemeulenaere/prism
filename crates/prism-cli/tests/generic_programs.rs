@@ -221,9 +221,9 @@ enum Subclass {
     Forwarding { base: usize },
 }
 
-/// Whether programs are split over files: not until the conventions of another file's members
-/// are read from their introducer's entry (task 10.1).
-const MULTI_FILE: bool = false;
+/// Whether programs are split over files, so that calls reach overrides declared in another
+/// file, whose form is read from their supertypes' entries (task 10.1).
+const MULTI_FILE: bool = true;
 
 struct Program {
     classes: Vec<GenericClass>,

@@ -358,6 +358,14 @@ pub struct TypeChecker {
     /// overrides (D9 of `generic-classes`), by its path: its callers and its body check the
     /// written types, and its parameters and result are words where that member's are.
     pub(crate) written_views: HashMap<DeclarationPath, Type>,
+    /// The declared types of the member functions of the generic classes and interfaces this
+    /// file knows for their contents alone, by function key (task 10.1 of `generic-classes`).
+    pub(crate) hidden_member_signatures: HashMap<NominalId, HashMap<String, Type>>,
+    /// Whether the file knows a generic class or interface, its own or an import's, decided
+    /// the first time the members of a file's classes are registered.
+    pub(crate) knows_generic_classes: Option<bool>,
+    /// Whether the overrides of other files' classes were given their forms (task 10.1).
+    pub(crate) imported_conventions_applied: bool,
     /// Whether the body being checked returns a word in place of the written result type: an
     /// override whose overridden member returns a type parameter (D9 of `generic-classes`).
     pub(crate) word_return: bool,
@@ -468,6 +476,9 @@ impl TypeChecker {
             narrowed_alternatives: HashMap::new(),
             rejected_generic_interfaces: HashSet::new(),
             written_views: HashMap::new(),
+            hidden_member_signatures: HashMap::new(),
+            knows_generic_classes: None,
+            imported_conventions_applied: false,
             word_return: false,
             pending_thunks: HashMap::new(),
             object_names: HashMap::new(),

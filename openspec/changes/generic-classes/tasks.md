@@ -70,7 +70,7 @@ Each group is one commit ("Implement generic-classes: <group>") with `cargo test
 
 ## 10. Other files, the cache and reloads
 
-- [ ] 10.1 A generic class or interface of another file used, extended and implemented with concrete and forwarded arguments, its members' conventions read from the introducer's entry, a subclass of another file's generic class (its base cell unchanged, D-016). Verify: fixtures in two and three files, and the generator's multi-file programs.
+- [x] 10.1 A generic class or interface of another file used, extended and implemented with concrete and forwarded arguments, its members' conventions read from the introducer's entry, a subclass of another file's generic class (its base cell unchanged, D-016). Verify: fixtures in two and three files, and the generator's multi-file programs.
 - [ ] 10.2 `crates/prism-cli/tests/cache_tests.rs`: `compilation-and-abi`'s "A Body Edit Under Two Users" (no instance entry listed, users reused) and the hash scenario's edits. Verify: the tests pass.
 - [ ] 10.3 Hot reload (`hot-reload`'s "A Bound Loosened, Then a Property Retyped") in `watch_session_tests.rs`, and an edit that changes a member's parameter from `T` to `T?` under a dispatched call (the tables fingerprint, D18). Verify: the tests pass, headless.
 

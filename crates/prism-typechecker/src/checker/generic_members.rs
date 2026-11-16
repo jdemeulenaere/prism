@@ -329,6 +329,42 @@ impl TypeChecker {
     /// takes and gives words there, whatever its declaration writes, so that a call through any
     /// supertype and through its own class pass the same values. Its written signature is kept
     /// in [`TypeChecker::written_views`] for its callers and its body.
+    /// The declared type of the member `key` of a supertype of `id` that this file knows for
+    /// its contents alone (its file is not imported), the nearest first: the member an
+    /// override in another file overrides, whose form the override takes (task 10.1).
+    fn hidden_overridden(&self, id: &NominalId, key: &str) -> Option<Type> {
+        if self.hidden_member_signatures.is_empty() {
+            return None;
+        }
+        let info = self.classes.get(id)?;
+        let mut candidates: Vec<NominalId> = Vec::new();
+        if let Some(superclass) = &info.superclass {
+            candidates.extend(self.types.superclass_chain(superclass));
+        }
+        let mut interfaces = info.interfaces.clone();
+        for class in &candidates {
+            if let Some(class_info) = self.classes.get(class) {
+                interfaces.extend(class_info.interfaces.iter().cloned());
+            }
+        }
+        for interface in interfaces {
+            if !candidates.contains(&interface) {
+                candidates.push(interface.clone());
+            }
+            for inherited in self.types.implemented_interfaces(&interface) {
+                if !candidates.contains(&inherited) {
+                    candidates.push(inherited);
+                }
+            }
+        }
+        candidates.into_iter().find_map(|owner| {
+            self.hidden_member_signatures
+                .get(&owner)?
+                .get(key)
+                .cloned()
+        })
+    }
+
     pub(super) fn apply_override_conventions(&mut self, id: &NominalId) {
         let Some(info) = self.classes.get(id) else {
             return;
@@ -344,9 +380,13 @@ impl TypeChecker {
             .map(|(name, _)| name.clone())
             .collect();
         for name in overrides {
-            let Some((_, super::classes::Member::Function(base))) = self.overridden(id, &name)
-            else {
-                continue;
+            let base_ty = match self.overridden(id, &name) {
+                Some((_, super::classes::Member::Function(base))) => base.extension.symbol.ty(),
+                Some(_) => continue,
+                None => match self.hidden_overridden(id, &name) {
+                    Some(ty) => ty,
+                    None => continue,
+                },
             };
             let Some(super::classes::Member::Function(function)) = self
                 .classes
@@ -369,7 +409,7 @@ impl TypeChecker {
                     kinds,
                     ret,
                 },
-            ) = (base.extension.symbol.ty(), written.clone())
+            ) = (base_ty, written.clone())
             else {
                 continue;
             };
