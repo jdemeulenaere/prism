@@ -1,0 +1,13 @@
+// expect: ok
+// run: 101
+import /prism/core
+import /prism/text/to_number
+fun main() {
+    println("42".toIntOrNull() ?: -1)
+    println("-7".toInt())
+    println("4x".toIntOrNull() == null)
+    println("".toIntOrNull() == null)
+    println("1.5e2".toDoubleOrNull() ?: 0.0)
+    println(" 1".toIntOrNull() == null)
+    println("x".toInt())
+}

@@ -72,10 +72,10 @@ Each group ends with `cargo fmt --all -- --check`, `cargo clippy --workspace --a
 
 ## 9. The string library
 
-- [ ] 9.1 The twelve files of D20 under `library/prism/text/`, registered in `crates/prism-library/src/lib.rs`, each under 200 lines, their externals declared with `&String`; verify `library_tests.rs` (every module compiles, the line limit, `E6005` for every external) passes
-- [ ] 9.2 A case per scenario of the library requirements of `strings`, each importing only the files it uses; a Rust test that runs every external against Rust's own operations on generated texts (`region_matches`, `index_of`, `replace`, `repeat`, the case mappings)
-- [ ] 9.3 The import help (`diagnostics`, "Unresolved Library Names Suggest Their Import") names the text files; the scenario "A function used without its import"
-- [ ] 9.4 `compile_timing`: the shape `string-members`; verify near-linear growth
+- [x] 9.1 The twelve files of D20 under `library/prism/text/`, registered in `crates/prism-library/src/lib.rs`, each under 200 lines, their externals declared with `&String`; verify `library_tests.rs` (every module compiles, the line limit, `E6005` for every external) passes
+- [x] 9.2 A case per scenario of the library requirements of `strings`, each importing only the files it uses; a Rust test that runs every external against Rust's own operations on generated texts (`region_matches`, `index_of`, `replace`, `repeat`, the case mappings)
+- [x] 9.3 The import help (`diagnostics`, "Unresolved Library Names Suggest Their Import") names the text files; the scenario "A function used without its import"
+- [x] 9.4 `compile_timing`: the shape `string-members`; verify near-linear growth
 
 ## 10. Measurements and documents
 

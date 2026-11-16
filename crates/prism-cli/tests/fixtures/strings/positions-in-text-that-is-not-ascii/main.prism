@@ -1,0 +1,11 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/text/index_of
+fun main() {
+    val s = "naïve 🚀 café"
+    println(s.indexOf("🚀"))
+    println(s.indexOf("café"))
+    println(s.lastIndexOf('é'))
+    println(s.indexOf('a', 2))
+}

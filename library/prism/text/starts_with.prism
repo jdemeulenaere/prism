@@ -1,0 +1,74 @@
+// `regionMatches`, `startsWith`, `endsWith` and `equals` with `ignoreCase`: comparisons of the
+// UTF-16 units of parts of strings.
+package prism.text
+
+import /prism/core/primitives
+
+// Whether the `length` units of the string at `thisOffset` match those of `other` at
+// `otherOffset`; `false` for a region outside either string. With `ignoreCase`, two units match
+// when they are equal or their one-unit uppercase or lowercase mappings are.
+public fun String.regionMatches(
+    thisOffset: Int,
+    other: &String,
+    otherOffset: Int,
+    length: Int,
+    ignoreCase: Bool = false,
+): Bool = prism_rt_string_region_matches(this, thisOffset, other, otherOffset, length, ignoreCase)
+
+// Whether the string starts with `prefix`.
+public fun String.startsWith(prefix: &String, ignoreCase: Bool = false): Bool =
+    prism_rt_string_region_matches(this, 0, prefix, 0, prefix.length, ignoreCase)
+
+// Whether the part of the string from `startIndex` starts with `prefix`.
+public fun String.startsWith(prefix: &String, startIndex: Int, ignoreCase: Bool = false): Bool =
+    prism_rt_string_region_matches(this, startIndex, prefix, 0, prefix.length, ignoreCase)
+
+// Whether the string ends with `suffix`.
+public fun String.endsWith(suffix: &String, ignoreCase: Bool = false): Bool =
+    prism_rt_string_region_matches(
+        this,
+        length - suffix.length,
+        suffix,
+        0,
+        suffix.length,
+        ignoreCase,
+    )
+
+// Whether the first unit of the string is `char`.
+public fun String.startsWith(char: Char, ignoreCase: Bool = false): Bool =
+    length > 0 && prism_rt_string_last_index_of_char(this, char, 0, ignoreCase) == 0
+
+// Whether the last unit of the string is `char`.
+public fun String.endsWith(char: Char, ignoreCase: Bool = false): Bool =
+    length > 0 && prism_rt_string_index_of_char(this, char, length - 1, ignoreCase) == length - 1
+
+// Whether the string and `other` have the same units, compared as `regionMatches` compares
+// them.
+public fun String.equals(other: &String, ignoreCase: Bool = false): Bool =
+    length == other.length && prism_rt_string_region_matches(this, 0, other, 0, length, ignoreCase)
+
+// The JVM's `regionMatches`, its `ignoreCase` Kotlin's.
+private external fun prism_rt_string_region_matches(
+    text: &String,
+    thisOffset: Int,
+    other: &String,
+    otherOffset: Int,
+    length: Int,
+    ignoreCase: Bool,
+): Bool
+
+// The JVM's `indexOf` of a unit, Kotlin's with `ignoreCase`.
+private external fun prism_rt_string_index_of_char(
+    text: &String,
+    char: Char,
+    startIndex: Int,
+    ignoreCase: Bool,
+): Int
+
+// The JVM's `lastIndexOf` of a unit, Kotlin's with `ignoreCase`.
+private external fun prism_rt_string_last_index_of_char(
+    text: &String,
+    char: Char,
+    startIndex: Int,
+    ignoreCase: Bool,
+): Int

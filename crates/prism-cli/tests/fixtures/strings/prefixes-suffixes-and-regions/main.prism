@@ -1,0 +1,14 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/text/starts_with
+fun main() {
+    val s = "Hello.kt"
+    println(s.startsWith("Hell"))
+    println(s.endsWith(".KT"))
+    println(s.endsWith(".KT", ignoreCase = true))
+    println(s.startsWith('H'))
+    println(s.regionMatches(5, "x.kt", 1, 3))
+    println(s.regionMatches(6, "kt!", 0, 3))
+    println(s.equals("HELLO.KT", ignoreCase = true))
+}

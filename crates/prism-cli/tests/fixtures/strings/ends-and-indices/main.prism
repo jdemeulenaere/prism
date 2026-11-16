@@ -1,0 +1,17 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/text/get_or_null
+fun main() {
+    val s = "abc"
+    println(s.first())
+    println(s.last())
+    println(s.lastIndex)
+    println(s.getOrNull(3) == null)
+    println("".firstOrNull() == null)
+    var n = 0
+    for (i in s.indices) {
+        n += i
+    }
+    println(n)
+}

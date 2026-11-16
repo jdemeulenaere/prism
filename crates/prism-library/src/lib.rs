@@ -102,6 +102,54 @@ pub const MODULES: &[(&str, &str)] = &[
         include_str!("../../../library/prism/collections/sum_of.prism"),
     ),
     (
+        "prism/text/case",
+        include_str!("../../../library/prism/text/case.prism"),
+    ),
+    (
+        "prism/text/char",
+        include_str!("../../../library/prism/text/char.prism"),
+    ),
+    (
+        "prism/text/get_or_null",
+        include_str!("../../../library/prism/text/get_or_null.prism"),
+    ),
+    (
+        "prism/text/index_of",
+        include_str!("../../../library/prism/text/index_of.prism"),
+    ),
+    (
+        "prism/text/is_blank",
+        include_str!("../../../library/prism/text/is_blank.prism"),
+    ),
+    (
+        "prism/text/pad",
+        include_str!("../../../library/prism/text/pad.prism"),
+    ),
+    (
+        "prism/text/replace",
+        include_str!("../../../library/prism/text/replace.prism"),
+    ),
+    (
+        "prism/text/starts_with",
+        include_str!("../../../library/prism/text/starts_with.prism"),
+    ),
+    (
+        "prism/text/substring",
+        include_str!("../../../library/prism/text/substring.prism"),
+    ),
+    (
+        "prism/text/substring_before",
+        include_str!("../../../library/prism/text/substring_before.prism"),
+    ),
+    (
+        "prism/text/to_number",
+        include_str!("../../../library/prism/text/to_number.prism"),
+    ),
+    (
+        "prism/text/trim",
+        include_str!("../../../library/prism/text/trim.prism"),
+    ),
+    (
         "prism/system",
         include_str!("../../../library/prism/system.prism"),
     ),

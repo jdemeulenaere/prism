@@ -1,0 +1,24 @@
+// `Char.isWhitespace()`: Kotlin's whitespace, as comparisons of the unit's code.
+package prism.text
+
+import /prism/core/conversions
+
+// Whether the unit is whitespace: U+0009 to U+000D, U+001C to U+0020, U+00A0, U+1680, U+2000 to
+// U+200A, U+2028, U+2029, U+202F, U+205F and U+3000, Kotlin's list.
+public fun Char.isWhitespace(): Bool {
+    val c = this.code
+    if (c <= 32) {
+        return c >= 28 || (c >= 9 && c <= 13)
+    }
+    if (c < 160) {
+        return false
+    }
+    return c == 160 ||
+            c == 5760 ||
+            (c >= 8192 && c <= 8202) ||
+            c == 8232 ||
+            c == 8233 ||
+            c == 8239 ||
+            c == 8287 ||
+            c == 12288
+}

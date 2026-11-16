@@ -1,0 +1,73 @@
+// `substringBefore`, `substringAfter` and their `Last` forms: the parts of a string around the
+// first or the last occurrence of a delimiter, a string or a character.
+package prism.text
+
+import /prism/core/primitives
+import /prism/text/index_of
+import /prism/text/substring
+
+// The part before the first occurrence of `delimiter`, or `missingDelimiterValue`.
+public fun String.substringBefore(
+    delimiter: &String,
+    missingDelimiterValue: &String = this,
+): String {
+    val index = indexOf(delimiter)
+    return if (index == -1) missingDelimiterValue else substring(0, index)
+}
+
+// The part before the first occurrence of `delimiter`, or `missingDelimiterValue`.
+public fun String.substringBefore(delimiter: Char, missingDelimiterValue: &String = this): String {
+    val index = indexOf(delimiter)
+    return if (index == -1) missingDelimiterValue else substring(0, index)
+}
+
+// The part after the first occurrence of `delimiter`, or `missingDelimiterValue`.
+public fun String.substringAfter(
+    delimiter: &String,
+    missingDelimiterValue: &String = this,
+): String {
+    val index = indexOf(delimiter)
+    return if (index == -1) missingDelimiterValue else substring(index + delimiter.length, length)
+}
+
+// The part after the first occurrence of `delimiter`, or `missingDelimiterValue`.
+public fun String.substringAfter(delimiter: Char, missingDelimiterValue: &String = this): String {
+    val index = indexOf(delimiter)
+    return if (index == -1) missingDelimiterValue else substring(index + 1, length)
+}
+
+// The part before the last occurrence of `delimiter`, or `missingDelimiterValue`.
+public fun String.substringBeforeLast(
+    delimiter: &String,
+    missingDelimiterValue: &String = this,
+): String {
+    val index = lastIndexOf(delimiter)
+    return if (index == -1) missingDelimiterValue else substring(0, index)
+}
+
+// The part before the last occurrence of `delimiter`, or `missingDelimiterValue`.
+public fun String.substringBeforeLast(
+    delimiter: Char,
+    missingDelimiterValue: &String = this,
+): String {
+    val index = lastIndexOf(delimiter)
+    return if (index == -1) missingDelimiterValue else substring(0, index)
+}
+
+// The part after the last occurrence of `delimiter`, or `missingDelimiterValue`.
+public fun String.substringAfterLast(
+    delimiter: &String,
+    missingDelimiterValue: &String = this,
+): String {
+    val index = lastIndexOf(delimiter)
+    return if (index == -1) missingDelimiterValue else substring(index + delimiter.length, length)
+}
+
+// The part after the last occurrence of `delimiter`, or `missingDelimiterValue`.
+public fun String.substringAfterLast(
+    delimiter: Char,
+    missingDelimiterValue: &String = this,
+): String {
+    val index = lastIndexOf(delimiter)
+    return if (index == -1) missingDelimiterValue else substring(index + 1, length)
+}

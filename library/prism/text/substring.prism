@@ -1,0 +1,65 @@
+// `substring`, `take`, `drop`, `takeLast` and `dropLast`: parts of a string by the offsets of
+// its UTF-16 units, as Kotlin's `kotlin.text` gives them.
+package prism.text
+
+import /prism/core/primitives
+
+// The units from `startIndex` to `endIndex`, exclusive, or to the end. A range outside
+// `0..length`, or whose start is after its end, is the error `string range <start>..<end> out
+// of range for length <n>`. A cut through a surrogate pair leaves a lone surrogate on each
+// side. Kotlin's two overloads are one function with a default here: the library's
+// `@TrackCaller` functions are not overloaded.
+@TrackCaller
+public fun String.substring(startIndex: Int, endIndex: Int = length): String =
+    prism_rt_string_substring(this, startIndex, endIndex)
+
+// The first `n` units, or the whole string when it is shorter. A negative `n` is an error.
+@TrackCaller
+public fun String.take(n: Int): String {
+    if (n < 0) {
+        prism_rt_string_negative_count(n, 1)
+    }
+    return prism_rt_string_substring(this, 0, if (n < length) n else length)
+}
+
+// The string without its first `n` units, or the empty string when it is shorter. A negative
+// `n` is an error.
+@TrackCaller
+public fun String.drop(n: Int): String {
+    if (n < 0) {
+        prism_rt_string_negative_count(n, 1)
+    }
+    return prism_rt_string_substring(this, if (n < length) n else length, length)
+}
+
+// The last `n` units, or the whole string when it is shorter. A negative `n` is an error.
+@TrackCaller
+public fun String.takeLast(n: Int): String {
+    if (n < 0) {
+        prism_rt_string_negative_count(n, 1)
+    }
+    return prism_rt_string_substring(this, if (n < length) length - n else 0, length)
+}
+
+// The string without its last `n` units, or the empty string when it is shorter. A negative
+// `n` is an error.
+@TrackCaller
+public fun String.dropLast(n: Int): String {
+    if (n < 0) {
+        prism_rt_string_negative_count(n, 1)
+    }
+    return prism_rt_string_substring(this, 0, if (n < length) length - n else 0)
+}
+
+// The units of `text` from `startIndex` to `endIndex`, or the error of a range out of range.
+@TrackCaller
+private external fun prism_rt_string_substring(
+    text: &String,
+    startIndex: Int,
+    endIndex: Int,
+): String
+
+// The error of the count `n` less than zero: for `what` 1, a count of `take` or `drop`,
+// Kotlin's "Requested character count <n> is less than zero.".
+@TrackCaller
+private external fun prism_rt_string_negative_count(n: Int, what: Int): Nothing

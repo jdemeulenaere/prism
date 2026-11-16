@@ -117,10 +117,30 @@ struct RuntimeError {
 const FOUND_REFERENCE: u32 = 1;
 /// The object was of another definition of the type cast to (a reloaded one).
 const FOUND_OTHER_DEFINITION: u32 = 2;
+/// `words[0]` is a reference to a string the error holds, released with it: the text of a
+/// `number format` error (D20 of `strings-as-objects`).
+const HOLDS_STRING: u32 = 4;
+/// `words[0]` is a count that is less than zero, and `words[1]` says what it counted
+/// ([`crate::string::library::NegativeCount`]).
+const NEGATIVE_COUNT: u32 = 8;
 
-/// The descriptor of error objects: `prism::RuntimeError`, holding no reference, never traced.
+/// The descriptor's drop entry: releases the string an error holds.
+///
+/// # Safety
+///
+/// `reference` must refer to an error object being destroyed.
+unsafe extern "C" fn drop_error(reference: *mut u8) {
+    let error = &*(reference as *const RuntimeError);
+    if error.flags & HOLDS_STRING != 0 {
+        crate::object::prism_rt_object_release(error.words[0] as *mut u8);
+    }
+}
+
+/// The descriptor of error objects: `prism::RuntimeError`, never traced; one may hold a string,
+/// which its drop entry releases.
 pub static ERROR_DESCRIPTOR: TypeDescriptor = TypeDescriptor {
     flags: NO_CYCLE_FLAG,
+    drop: Some(drop_error),
     ..TypeDescriptor::new(
         "prism::RuntimeError",
         std::mem::size_of::<RuntimeError>(),
@@ -246,6 +266,70 @@ pub(crate) unsafe fn raise_string_index(
     )
 }
 
+/// The error "string range <start>..<end> out of range for length <length>" of a substring at
+/// `location` (D20 of `strings-as-objects`).
+///
+/// # Safety
+///
+/// As for [`prism_rt_raise`].
+pub(crate) unsafe fn raise_string_range(
+    start: i32,
+    end: i32,
+    length: i32,
+    location: *const Location,
+) -> ErrorWord {
+    make(
+        PanicKind::StringRangeOutOfRange,
+        0,
+        std::ptr::null(),
+        0,
+        [
+            (u64::from(start as u32) << 32) | u64::from(end as u32),
+            u64::from(length as u32),
+        ],
+        location,
+    )
+}
+
+/// The error of the count `n` less than zero at `location`, `what` saying what it counted
+/// ([`crate::string::library::NegativeCount`]).
+///
+/// # Safety
+///
+/// As for [`prism_rt_raise`].
+pub(crate) unsafe fn raise_negative_count(
+    n: i32,
+    what: u64,
+    location: *const Location,
+) -> ErrorWord {
+    make(
+        PanicKind::IllegalArgument,
+        NEGATIVE_COUNT,
+        std::ptr::null(),
+        0,
+        [n as i64 as u64, what],
+        location,
+    )
+}
+
+/// The error `number format: "<text>"` at `location`, holding another reference to the string
+/// `text` refers to.
+///
+/// # Safety
+///
+/// As for [`prism_rt_raise`]; `text` must refer to a live string.
+pub(crate) unsafe fn raise_number_format(text: *mut u8, location: *const Location) -> ErrorWord {
+    crate::object::prism_rt_object_retain(text);
+    make(
+        PanicKind::NumberFormat,
+        HOLDS_STRING,
+        std::ptr::null(),
+        0,
+        [text as u64, 0],
+        location,
+    )
+}
+
 /// Raises "removeLast() on an empty list" at `location`.
 ///
 /// # Safety
@@ -352,6 +436,26 @@ pub unsafe fn report_text(word: ErrorWord) -> String {
             "{} out of range for length {}",
             error.words[0] as i64, error.words[1] as i64
         ),
+        PanicKind::StringRangeOutOfRange => format!(
+            "{}..{} out of range for length {}",
+            (error.words[0] >> 32) as u32 as i32,
+            error.words[0] as u32 as i32,
+            error.words[1] as u32 as i32
+        ),
+        PanicKind::IllegalArgument if error.flags & NEGATIVE_COUNT != 0 => {
+            use crate::string::library::{negative_count_text, NegativeCount};
+            let what = match error.words[1] {
+                1 => NegativeCount::Requested,
+                2 => NegativeCount::Desired,
+                _ => NegativeCount::Repeat,
+            };
+            negative_count_text(error.words[0] as i64, what)
+        }
+        PanicKind::NumberFormat if error.flags & HOLDS_STRING != 0 => {
+            crate::string::StringView::of(error.words[0] as *const u8)
+                .to_text()
+                .into_owned()
+        }
         PanicKind::ClassCast => {
             let mut found = if error.flags & FOUND_REFERENCE != 0 {
                 (*(error.words[0] as *const TypeDescriptor))

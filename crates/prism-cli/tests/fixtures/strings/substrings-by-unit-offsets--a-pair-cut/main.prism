@@ -1,0 +1,13 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/text/substring
+fun main() {
+    val s = "a🚀b"
+    val left = s.substring(0, 2)
+    val right = s.substring(2)
+    println(left.length)
+    println(right.length)
+    println(left + right == s)
+    println(s.substring(1, 3) == "🚀")
+}

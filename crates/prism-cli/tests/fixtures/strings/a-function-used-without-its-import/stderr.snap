@@ -1,0 +1,6 @@
+error[E4006]: unknown field 'trim' on type 'String'
+  --> main.prism:4:22
+    4 | fun main() { println(" a ".trim()) }
+      |                      ^
+   = help: no field or extension function 'trim' is declared on 'String' in this file or exported by its imports
+   = help: 'trim' is declared by the library module '/prism/text/trim': add 'import /prism/text/trim'

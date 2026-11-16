@@ -1356,6 +1356,30 @@ fn string_fields(n: usize) -> String {
     )
 }
 
+/// `n` calls of the string library's functions (D20 of `strings-as-objects`), rotating over
+/// six of its files: each call resolves among the imported extensions and their overloads.
+fn string_members(n: usize) -> String {
+    let calls = [
+        "s.substring(1, 3).length",
+        "s.indexOf(\"b\", 0)",
+        "s.trim().length",
+        "if (s.startsWith('a')) 1 else 0",
+        "s.replace(\"a\", \"bb\").length",
+        "s.padStart(9, '0').length",
+    ];
+    let mut body = String::from("    val s = \" abcd \" + n.toString()\n    var total = 0\n");
+    for i in 0..n {
+        writeln!(body, "    total += {}", calls[i % calls.len()]).unwrap();
+    }
+    format!(
+        "import /prism/core\nimport /prism/text/index_of\nimport /prism/text/pad\n\
+         import /prism/text/replace\nimport /prism/text/starts_with\n\
+         import /prism/text/substring\nimport /prism/text/trim\n\
+         fun f(n: Int): Int {{\n{body}    return total\n}}\n\
+         fun main() {{ println(f(1)) }}\n"
+    )
+}
+
 /// `n` strings, each borrowed, with every borrow live until the end.
 fn live_borrows(n: usize) -> String {
     let mut body = String::new();
@@ -2284,6 +2308,7 @@ fn shapes() -> Vec<Shape> {
         shape("string-literals", true, SIZES, string_literals),
         shape("string-shares", true, SIZES, string_shares),
         shape("string-fields", true, SIZES, string_fields),
+        shape("string-members", true, SIZES, string_members),
         shape("moves-and-drops", true, SIZES, moves_and_drops),
         shape("error-edges", true, SIZES, error_edges),
         shape("raise-sites", true, SIZES, raise_sites),
@@ -2394,6 +2419,20 @@ fn toolkit_abis() -> &'static [prism_abi::FileAbi] {
     static ABIS: std::sync::OnceLock<Vec<prism_abi::FileAbi>> = std::sync::OnceLock::new();
     ABIS.get_or_init(|| {
         prism_cli::library_abis(&toolkit()).unwrap_or_else(|error| panic!("{}", error.render()))
+    })
+}
+
+/// The ABIs of the string library's files, `/prism/text/` (D20 of `strings-as-objects`),
+/// extracted once per process.
+fn text_abis() -> &'static [prism_abi::FileAbi] {
+    static ABIS: std::sync::OnceLock<Vec<prism_abi::FileAbi>> = std::sync::OnceLock::new();
+    ABIS.get_or_init(|| {
+        let files: Vec<&'static str> = prism_library::MODULES
+            .iter()
+            .map(|(path, _)| *path)
+            .filter(|path| path.starts_with("prism/text/"))
+            .collect();
+        prism_cli::library_abis(&files).unwrap_or_else(|error| panic!("{}", error.render()))
     })
 }
 
@@ -2595,6 +2634,12 @@ fn compile(program: &Generated, compiled: bool) -> [Option<Cost>; 10] {
         // A UI program sees the toolkit modules' ABIs, which a cached build loads.
         if source.contains("import /prism/compose/") {
             for abi in toolkit_abis() {
+                checker.ingest_file_abi(abi);
+            }
+        }
+        // A program using the string library sees its files' ABIs, as for the toolkit.
+        if source.contains("import /prism/text/") {
+            for abi in text_abis() {
                 checker.ingest_file_abi(abi);
             }
         }

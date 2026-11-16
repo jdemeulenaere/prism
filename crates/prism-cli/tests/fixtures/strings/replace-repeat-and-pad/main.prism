@@ -1,0 +1,15 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/text/pad
+import /prism/text/replace
+fun main() {
+    println("a-b-c".replace("-", "+"))
+    println("aaa".replace("aa", "b"))
+    println("ab".replace("", "-"))
+    println("Tea".replace('T', 's', ignoreCase = true))
+    println("ab".repeat(3))
+    println("ab".repeat(0).length)
+    println("7".padStart(3, '0'))
+    println("ab".padEnd(4) + "|")
+}

@@ -1,0 +1,10 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/text/case
+fun main() {
+    println("Hello, World".uppercase())
+    println("ÉCOLE Été".lowercase())
+    println("straße".uppercase())
+    println("abc".lowercase() == "abc")
+}

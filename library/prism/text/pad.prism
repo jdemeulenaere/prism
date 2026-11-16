@@ -1,0 +1,44 @@
+// `repeat`, `padStart` and `padEnd`: a string repeated, or padded to a length.
+package prism.text
+
+import /prism/core/primitives
+
+// `n` copies of the string, in one allocation; the empty string for 0. A negative `n` is the
+// error `repeat count <n> is less than zero`.
+@TrackCaller
+public fun String.repeat(n: Int): String = prism_rt_string_repeat(this, n)
+
+// The string after as many `padChar` as make it `length` units long, or the string itself when
+// it is that long. A negative `length` is an error.
+@TrackCaller
+public fun String.padStart(length: Int, padChar: Char = ' '): String {
+    if (length < 0) {
+        prism_rt_string_negative_count(length, 2)
+    }
+    if (length <= this.length) {
+        return this
+    }
+    return padChar.toString().repeat(length - this.length) + this
+}
+
+// The string before as many `padChar` as make it `length` units long, or the string itself
+// when it is that long. A negative `length` is an error.
+@TrackCaller
+public fun String.padEnd(length: Int, padChar: Char = ' '): String {
+    if (length < 0) {
+        prism_rt_string_negative_count(length, 2)
+    }
+    if (length <= this.length) {
+        return this
+    }
+    return this + padChar.toString().repeat(length - this.length)
+}
+
+// `n` copies of `text`, or the error of a negative `n`.
+@TrackCaller
+private external fun prism_rt_string_repeat(text: &String, n: Int): String
+
+// The error of the count `n` less than zero: for `what` 2, a padding's length, Kotlin's
+// "Desired length <n> is less than zero.".
+@TrackCaller
+private external fun prism_rt_string_negative_count(n: Int, what: Int): Nothing

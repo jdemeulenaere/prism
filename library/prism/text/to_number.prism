@@ -1,0 +1,53 @@
+// `toIntOrNull`, `toDoubleOrNull`, `toInt` and `toDouble`: the number a string writes.
+package prism.text
+
+import /prism/core/conversions
+
+// The `Int` that a decimal text of ASCII digits with an optional leading `+` or `-` writes, or
+// `null` for any other text or a value outside `Int`.
+public fun String.toIntOrNull(): Int? {
+    val value = prism_rt_string_to_int(this)
+    return if (value == NOT_AN_INT) null else value.toInt()
+}
+
+// The `Double` the text writes, in Kotlin's decimal or exponent notation, `NaN` or `Infinity`,
+// or `null`.
+public fun String.toDoubleOrNull(): Double? =
+    if (prism_rt_string_is_double(this)) prism_rt_string_to_double(this) else null
+
+// The `Int` the text writes, as `toIntOrNull()` reads it, or the error `number format:
+// "<text>"`.
+@TrackCaller
+public fun String.toInt(): Int {
+    val value = prism_rt_string_to_int(this)
+    if (value == NOT_AN_INT) {
+        prism_rt_number_format(this)
+    }
+    return value.toInt()
+}
+
+// The `Double` the text writes, as `toDoubleOrNull()` reads it, or the error `number format:
+// "<text>"`.
+@TrackCaller
+public fun String.toDouble(): Double {
+    if (!prism_rt_string_is_double(this)) {
+        prism_rt_number_format(this)
+    }
+    return prism_rt_string_to_double(this)
+}
+
+// What `prism_rt_string_to_int` gives for a text that is no `Int`: 2^32, which no `Int` is.
+private val NOT_AN_INT: Long = 4294967296L
+
+// The `Int` `text` writes, or `NOT_AN_INT`.
+private external fun prism_rt_string_to_int(text: &String): Long
+
+// Whether `text` writes a `Double`.
+private external fun prism_rt_string_is_double(text: &String): Bool
+
+// The `Double` `text` writes, NaN when it writes none.
+private external fun prism_rt_string_to_double(text: &String): Double
+
+// The error `number format: "<text>"`.
+@TrackCaller
+private external fun prism_rt_number_format(text: &String): Nothing

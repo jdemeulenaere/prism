@@ -1,0 +1,38 @@
+// `trim`, `trimStart` and `trimEnd`: a string without the whitespace units at its ends, as
+// `Char.isWhitespace()` tells them.
+package prism.text
+
+import /prism/core/primitives
+import /prism/text/char
+import /prism/text/substring
+
+// The string without whitespace at either end.
+public fun String.trim(): String {
+    var start = 0
+    var end = length
+    while (start < end && this[start].isWhitespace()) {
+        start += 1
+    }
+    while (end > start && this[end - 1].isWhitespace()) {
+        end -= 1
+    }
+    return substring(start, end)
+}
+
+// The string without whitespace at its start.
+public fun String.trimStart(): String {
+    var start = 0
+    while (start < length && this[start].isWhitespace()) {
+        start += 1
+    }
+    return substring(start, length)
+}
+
+// The string without whitespace at its end.
+public fun String.trimEnd(): String {
+    var end = length
+    while (end > 0 && this[end - 1].isWhitespace()) {
+        end -= 1
+    }
+    return substring(0, end)
+}

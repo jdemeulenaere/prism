@@ -58,16 +58,6 @@ pub(crate) fn encode(code: u32, out: &mut [u8; 4]) -> usize {
     }
 }
 
-/// The byte length of the generalized UTF-8 of the unit `unit` on its own.
-#[inline(always)]
-pub(crate) fn unit_width(unit: u16) -> usize {
-    match unit {
-        0..=0x7F => 1,
-        0x80..=0x7FF => 2,
-        _ => 3,
-    }
-}
-
 /// Whether a surrogate's three bytes start at `at`: `ED A0..BF`.
 #[inline(always)]
 fn surrogate_at(bytes: &[u8], at: usize) -> bool {

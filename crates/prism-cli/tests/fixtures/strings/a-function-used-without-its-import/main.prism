@@ -1,0 +1,4 @@
+// expect: E4006
+import /prism/core
+
+fun main() { println(" a ".trim()) }

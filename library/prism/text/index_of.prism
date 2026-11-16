@@ -1,0 +1,69 @@
+// `indexOf`, `lastIndexOf` and `contains`: where a string or a character occurs in a string,
+// by the offsets of its UTF-16 units.
+package prism.text
+
+import /prism/core/primitives
+
+// The offset of the first occurrence of `string` at or after `startIndex`, or -1. An empty
+// `string` is found at `startIndex`, coerced into `0..length`.
+public fun String.indexOf(string: &String, startIndex: Int = 0, ignoreCase: Bool = false): Int =
+    prism_rt_string_index_of(this, string, startIndex, ignoreCase)
+
+// The offset of the first unit equal to `char` at or after `startIndex`, or -1.
+public fun String.indexOf(char: Char, startIndex: Int = 0, ignoreCase: Bool = false): Int =
+    prism_rt_string_index_of_char(this, char, startIndex, ignoreCase)
+
+// The offset of the last occurrence of `string` at or before `startIndex`, or -1.
+public fun String.lastIndexOf(
+    string: &String,
+    startIndex: Int = length - 1,
+    ignoreCase: Bool = false,
+): Int = prism_rt_string_last_index_of(this, string, startIndex, ignoreCase)
+
+// The offset of the last unit equal to `char` at or before `startIndex`, or -1.
+public fun String.lastIndexOf(
+    char: Char,
+    startIndex: Int = length - 1,
+    ignoreCase: Bool = false,
+): Int =
+    prism_rt_string_last_index_of_char(this, char, startIndex, ignoreCase)
+
+// Whether `other` occurs in the string.
+public fun String.contains(other: &String, ignoreCase: Bool = false): Bool =
+    prism_rt_string_index_of(this, other, 0, ignoreCase) >= 0
+
+// Whether a unit of the string is `char`.
+public fun String.contains(char: Char, ignoreCase: Bool = false): Bool =
+    prism_rt_string_index_of_char(this, char, 0, ignoreCase) >= 0
+
+// The JVM's `indexOf` of a string, Kotlin's with `ignoreCase`.
+private external fun prism_rt_string_index_of(
+    text: &String,
+    other: &String,
+    startIndex: Int,
+    ignoreCase: Bool,
+): Int
+
+// The JVM's `lastIndexOf` of a string, Kotlin's with `ignoreCase`.
+private external fun prism_rt_string_last_index_of(
+    text: &String,
+    other: &String,
+    startIndex: Int,
+    ignoreCase: Bool,
+): Int
+
+// The JVM's `indexOf` of a unit, Kotlin's with `ignoreCase`.
+private external fun prism_rt_string_index_of_char(
+    text: &String,
+    char: Char,
+    startIndex: Int,
+    ignoreCase: Bool,
+): Int
+
+// The JVM's `lastIndexOf` of a unit, Kotlin's with `ignoreCase`.
+private external fun prism_rt_string_last_index_of_char(
+    text: &String,
+    char: Char,
+    startIndex: Int,
+    ignoreCase: Bool,
+): Int

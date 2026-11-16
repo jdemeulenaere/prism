@@ -1,0 +1,35 @@
+// `isEmpty`, `isNotEmpty`, `isBlank`, `isNotBlank`, `ifEmpty` and `ifBlank`: tests of a
+// string's length and of its whitespace.
+package prism.text
+
+import /prism/core/primitives
+import /prism/text/char
+
+// Whether the string has no unit.
+public fun String.isEmpty(): Bool = length == 0
+
+// Whether the string has a unit.
+public fun String.isNotEmpty(): Bool = length > 0
+
+// Whether every unit of the string is whitespace; an empty string is blank.
+public fun String.isBlank(): Bool {
+    var index = 0
+    while (index < length) {
+        if (!this[index].isWhitespace()) {
+            return false
+        }
+        index += 1
+    }
+    return true
+}
+
+// Whether a unit of the string is not whitespace.
+public fun String.isNotBlank(): Bool = !isBlank()
+
+// The string, or what `defaultValue` gives when the string is empty.
+public fun String.ifEmpty(defaultValue: () -> String): String =
+    if (length == 0) defaultValue() else this
+
+// The string, or what `defaultValue` gives when the string is blank.
+public fun String.ifBlank(defaultValue: () -> String): String =
+    if (isBlank()) defaultValue() else this

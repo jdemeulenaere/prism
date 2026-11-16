@@ -1,0 +1,43 @@
+// `getOrNull`, `first`, `last`, `firstOrNull`, `lastOrNull`, `lastIndex` and `indices`: the
+// UTF-16 units of a string by position.
+package prism.text
+
+import /prism/core/primitives
+
+// The unit at `index`, or `null` outside `0..<length`.
+public fun String.getOrNull(index: Int): Char? =
+    if (index >= 0 && index < length) this[index] else null
+
+// The first unit. An empty string is the error `Char sequence is empty.`.
+@TrackCaller
+public fun String.first(): Char {
+    if (length == 0) {
+        prism_rt_string_empty()
+    }
+    return this[0]
+}
+
+// The last unit. An empty string is the error `Char sequence is empty.`.
+@TrackCaller
+public fun String.last(): Char {
+    if (length == 0) {
+        prism_rt_string_empty()
+    }
+    return this[length - 1]
+}
+
+// The first unit, or `null` for an empty string.
+public fun String.firstOrNull(): Char? = if (length == 0) null else this[0]
+
+// The last unit, or `null` for an empty string.
+public fun String.lastOrNull(): Char? = if (length == 0) null else this[length - 1]
+
+// The offset of the last unit, `length - 1`.
+public val String.lastIndex: Int get() = length - 1
+
+// The offsets of the units, `0..<length`.
+public val String.indices: Range get() = 0..<length
+
+// The error of `first()` or `last()` on an empty string.
+@TrackCaller
+private external fun prism_rt_string_empty(): Nothing

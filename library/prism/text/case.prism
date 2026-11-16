@@ -1,0 +1,16 @@
+// `lowercase` and `uppercase`: Unicode's full case mappings of a string, without a locale.
+package prism.text
+
+// The string in lowercase. A unit may become several, a lone surrogate stays, and a string the
+// mapping does not change is given back as it is.
+public fun String.lowercase(): String = prism_rt_string_lowercase(this)
+
+// The string in uppercase (`"straße"` becomes `"STRASSE"`). A string the mapping does not
+// change is given back as it is.
+public fun String.uppercase(): String = prism_rt_string_uppercase(this)
+
+// The full lowercase mapping of `text`.
+private external fun prism_rt_string_lowercase(text: &String): String
+
+// The full uppercase mapping of `text`.
+private external fun prism_rt_string_uppercase(text: &String): String

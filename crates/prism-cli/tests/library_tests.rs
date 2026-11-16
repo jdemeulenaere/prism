@@ -154,6 +154,24 @@ fn the_files_of_each_directory() {
             "text_field",
         ])
     );
+    // The string library, one family of `kotlin.text` per file (D20 of `strings-as-objects`).
+    assert_eq!(
+        held("prism/text"),
+        sorted(&[
+            "substring",
+            "index_of",
+            "starts_with",
+            "substring_before",
+            "trim",
+            "is_blank",
+            "case",
+            "replace",
+            "pad",
+            "get_or_null",
+            "to_number",
+            "char",
+        ])
+    );
     // No other directory, and no file outside these.
     let listed: usize = [
         "prism",
@@ -164,6 +182,7 @@ fn the_files_of_each_directory() {
         "prism/compose/foundation",
         "prism/compose/layout",
         "prism/compose/material3",
+        "prism/text",
     ]
     .iter()
     .map(|directory| files_of(directory).len())

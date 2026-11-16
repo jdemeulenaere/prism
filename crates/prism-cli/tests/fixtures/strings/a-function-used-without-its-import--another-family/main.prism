@@ -1,0 +1,6 @@
+// expect: E4006
+import /prism/core
+import /prism/text/trim
+
+// `trim` uses `substring` in its own file, which gives this one nothing.
+fun main() { println(" ab ".trim().substring(1)) }

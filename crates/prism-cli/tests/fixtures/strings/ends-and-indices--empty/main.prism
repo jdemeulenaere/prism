@@ -1,0 +1,9 @@
+// expect: ok
+// run: 101
+import /prism/core
+import /prism/text/get_or_null
+fun main() {
+    val s = 1.toString()
+    println(s.last())
+    println("".first())
+}

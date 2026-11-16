@@ -1,0 +1,9 @@
+// expect: ok
+// run: 101
+import /prism/core
+import /prism/text/substring
+fun main() {
+    val s = "abc"
+    println(s.dropLast(1))
+    println(s.take(-1))
+}

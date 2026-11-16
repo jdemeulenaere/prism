@@ -1,0 +1,28 @@
+// `replace`: a string with every occurrence of a string or a character replaced.
+package prism.text
+
+// The string with every occurrence of `oldValue`, from the start and without overlap,
+// replaced by `newValue`; an empty `oldValue` matches before each unit and at the end. The
+// string itself when nothing occurs.
+public fun String.replace(oldValue: &String, newValue: &String, ignoreCase: Bool = false): String =
+    prism_rt_string_replace(this, oldValue, newValue, ignoreCase)
+
+// The string with every unit equal to `oldChar` replaced by `newChar`.
+public fun String.replace(oldChar: Char, newChar: Char, ignoreCase: Bool = false): String =
+    prism_rt_string_replace_char(this, oldChar, newChar, ignoreCase)
+
+// Kotlin's `replace` of a string.
+private external fun prism_rt_string_replace(
+    text: &String,
+    oldValue: &String,
+    newValue: &String,
+    ignoreCase: Bool,
+): String
+
+// Kotlin's `replace` of a unit.
+private external fun prism_rt_string_replace_char(
+    text: &String,
+    oldChar: Char,
+    newChar: Char,
+    ignoreCase: Bool,
+): String

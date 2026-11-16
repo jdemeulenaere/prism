@@ -1,0 +1,13 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/text/is_blank
+fun main() {
+    println("".isEmpty())
+    println(" ".isEmpty())
+    println(" \t".isBlank())
+    println(" a ".isNotBlank())
+    println("".ifEmpty { "none" })
+    println("x".ifEmpty { "none" })
+    println("  ".ifBlank { "blank" })
+}

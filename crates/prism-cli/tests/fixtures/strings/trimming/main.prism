@@ -1,0 +1,13 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/text/char
+import /prism/text/trim
+fun main() {
+    val s = "\t hello \u00A0\n"
+    println(s.trim())
+    println(s.trimStart().length)
+    println(s.trimEnd().length)
+    println('\u3000'.isWhitespace())
+    println('_'.isWhitespace())
+}
