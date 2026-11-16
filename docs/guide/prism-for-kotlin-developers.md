@@ -92,11 +92,16 @@ All your code runs on the UI thread. `Dispatchers.Default`, `IO` and `Main` are 
 
 - When the compiler asks for a type argument, write it: `buildList<String> { … }`, `emptyList<Post>()`. It asks more often than Kotlin for an argument of an overloaded function, when the overloads give that argument different types.
 - `out` and `in` are for declarations (`interface Source<out T>`). At a use (`MutableList<out T>`), add a type parameter or write `*`.
-- Generic classes and interfaces are Kotlin's (`class Box<T>(var value: T)`, `interface Source<out T>`, `Box<*>`), compiled once, so a type argument is something an `Any` holds: a number, a `Boolean`, a `Char`, a `String`, a class, an interface or the nullable of one. A struct, a list or a function type is not one yet: write a class or a `fun interface`.
+- Generic classes and interfaces are Kotlin's (`class Box<T>(var value: T)`, `interface Source<out T>`, `Box<*>`, bounds such as `<T : Comparable<T>>`, object expressions and lambdas implementing `Comparator<Money>`), compiled once, so a type argument is something an `Any` holds: a number, a `Boolean`, a `Char`, a `String`, a class, an interface or the nullable of one. A struct, a list, a function type or `Unit` is not one yet: write a class or a `fun interface`.
 - In a member's declared types, a class's type parameter stands as itself, nullable, or inside another class or interface type: `class Button<T>(val onClick: (T) -> Unit)` and a `List<T>` property are not supported yet; declare an extension function, or take a `fun interface` over `T`.
 - A generic function whose body alone gives an unbounded `T` to a class asks for `<T : Any?>`, which is valid Kotlin.
 - A test checks a class's arguments only when they are `*` or implied by the operand (`x is Box<*>`; `s is Cell<Int>` for `s: Source<Int>`); a cast checks the class only, and a wrong argument fails at the read.
-- Numbers are not `Comparable` yet, and `Comparator<in T>` accepts an assignment Kotlin's invariant one rejects.
+- Type parameters on member functions (`fun <R> map(...)` inside a class) and `where` clauses are not supported yet: declare an extension function.
+- A property declared with a class's type parameter cannot be overridden at a concrete type yet (`override val value: Int` over `open val value: T`): give the value through the superclass's constructor, or override an open function that returns it.
+- A lambda converted to a generic `fun interface` takes its type arguments from what is written (`Comparator<Int> { a, b -> a - b }`), the expected type, or its own parameter types (`Comparator { a: Int, b: Int -> a - b }`); Kotlin also infers them from the lambda's body.
+- Read before it is set, a property of type `T` is null in the class's own code, as in Kotlin; where it meets a non-null type outside, the program stops with a class cast error where Kotlin throws a `NullPointerException`, there or later.
+- Numbers and strings are not `Comparable` yet (`<` compares them directly; a function bounded by `Comparable<T>` takes classes), and `Comparator<in T>` accepts an assignment Kotlin's invariant one rejects (a `Comparator<Any>` as a `Comparator<String>`). `compareTo` and `contains` may be members, and an override of an operator member is an operator, as in Kotlin.
+- A `Long` or `Double` given to a member declared with a type parameter is boxed, also on a direct call of an override written at `Long`: a cost, not a difference in what runs.
 
 ## 7. Using a Rust crate
 
