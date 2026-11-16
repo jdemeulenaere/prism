@@ -173,7 +173,9 @@ struct Record {
 /// text node holds a share of the string it is given, where it allocated a copy of it. The
 /// counter's click is 5.4 % lighter since `error-unwinding`'s review (R1): a layout node is
 /// started in the body of `LayoutNode`, which sets its policy and modifier itself, instead of
-/// through `Node` and an update closure of its own.
+/// through `Node` and an update closure of its own. The typing frame is 3.8 % lighter since
+/// `kotlin-collections` (tasks 5.2 and 5.3): the screen's loop reads each item, an object, out
+/// of the state list's `ArrayList` by index, where it read an `Rc` through the old list.
 const COUNTER_CLICK: Record = Record {
     instructions: 66_913,
     allocations: 3,
@@ -183,7 +185,7 @@ const TODO_TOGGLE: Record = Record {
     allocations: 3,
 };
 const TODO_TYPING: Record = Record {
-    instructions: 6_785_165,
+    instructions: 6_530_589,
     allocations: 3,
 };
 const COUNTER_EMPTY_CLICK: Record = Record {

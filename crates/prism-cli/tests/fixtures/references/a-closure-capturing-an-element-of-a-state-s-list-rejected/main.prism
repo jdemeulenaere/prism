@@ -1,6 +1,9 @@
-// expect: E4037
+// expect: ok
+// kotlin-collections (D13): a state list holds objects now, so its element is a class, shared
+// where it is read; what the old list rejected, keeping a borrow of an element, is a share,
+// accepted (`classes`: a class value is never named by E4037).
 import /prism/compose/runtime/snapshot_state_list
-struct Todo { val id: Int, var done: Bool }
+class Todo(val id: Int, var done: Bool)
 compose fun Button(onClick: &() -> Unit) { }
 compose fun Screen(items: &SnapshotStateList<Todo>) {
     for (todo in items) {

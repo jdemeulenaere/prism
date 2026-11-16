@@ -791,7 +791,7 @@ fn signatures_of_the_compose_module() {
             "@Keeper Composition [\"handle: Long\"] [Private]",
             "MutableState @Embedded(0) [\"state: State<T>\"] [Private]",
             "RecomposeScope [\"word: Long\"] [Private]",
-            "SnapshotStateList [\"items: List<T>\", \"length: Int\", \"observer: Observer\"] [Private, Private, Private]",
+            "SnapshotStateList [\"items: ArrayList<T>\", \"length: Int\", \"observer: Observer\"] [Private, Private, Private]",
             "State [\"stored: Rc<T>\", \"observer: Observer\"] [Private, Private]",
         ]
     );
