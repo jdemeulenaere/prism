@@ -1,2 +1,0 @@
-panic: integer overflow in '+'
-  at prism/collections/sum_of.prism:9:9

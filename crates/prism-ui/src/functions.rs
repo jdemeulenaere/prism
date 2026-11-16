@@ -4,7 +4,7 @@
 
 use crate::entry::*;
 use prism_runtime::{RuntimeAddress, RuntimeFunction, RuntimeType};
-use RuntimeType::{Pointer, I64, I8};
+use RuntimeType::{Pointer, I32, I64, I8};
 
 const fn address(function: *const ()) -> RuntimeAddress {
     RuntimeAddress::new(function.cast())
@@ -24,7 +24,7 @@ pub static UI_FUNCTIONS: &[RuntimeFunction] = &[
     RuntimeFunction {
         name: "prism_ui_set_text_style",
         address: address(prism_ui_set_text_style as *const ()),
-        parameters: &[I64, I64, I64],
+        parameters: &[I64, I64, I32],
         result: None,
         never_returns: false,
     },
@@ -38,14 +38,14 @@ pub static UI_FUNCTIONS: &[RuntimeFunction] = &[
     RuntimeFunction {
         name: "prism_ui_set_arrangement",
         address: address(prism_ui_set_arrangement as *const ()),
-        parameters: &[I64, I64, I64],
+        parameters: &[I64, I32, I32],
         result: None,
         never_returns: false,
     },
     RuntimeFunction {
         name: "prism_ui_set_alignment",
         address: address(prism_ui_set_alignment as *const ()),
-        parameters: &[I64, I64],
+        parameters: &[I64, I32],
         result: None,
         never_returns: false,
     },
@@ -122,7 +122,7 @@ pub static UI_FUNCTIONS: &[RuntimeFunction] = &[
     RuntimeFunction {
         name: "prism_ui_measure",
         address: address(prism_ui_measure as *const ()),
-        parameters: &[Pointer, I64, I64, Pointer],
+        parameters: &[Pointer, I64, I32, Pointer],
         result: None,
         never_returns: false,
     },
@@ -136,28 +136,28 @@ pub static UI_FUNCTIONS: &[RuntimeFunction] = &[
     RuntimeFunction {
         name: "prism_ui_begin_placement",
         address: address(prism_ui_begin_placement as *const ()),
-        parameters: &[I64, I64, I64, I64],
+        parameters: &[I64, I32, I32, I32],
         result: None,
         never_returns: false,
     },
     RuntimeFunction {
         name: "prism_ui_end_placement",
         address: address(prism_ui_end_placement as *const ()),
-        parameters: &[I64, I64],
+        parameters: &[I64, I32],
         result: None,
         never_returns: false,
     },
     RuntimeFunction {
         name: "prism_ui_layout_rest",
         address: address(prism_ui_layout_rest as *const ()),
-        parameters: &[I64, I64, I64, I64, I64, I64],
+        parameters: &[I64, I32, I32, I32, I32, I32],
         result: None,
         never_returns: false,
     },
     RuntimeFunction {
         name: "prism_ui_place",
         address: address(prism_ui_place as *const ()),
-        parameters: &[I64, I64, I64, I64, I64, I64],
+        parameters: &[I64, I32, I64, I32, I32, I32],
         result: None,
         never_returns: false,
     },
@@ -185,7 +185,7 @@ pub static UI_FUNCTIONS: &[RuntimeFunction] = &[
     RuntimeFunction {
         name: "prism_ui_run_app",
         address: address(prism_ui_run_app as *const ()),
-        parameters: &[Pointer, I64, I64, Pointer, Pointer],
+        parameters: &[Pointer, I32, I32, Pointer, Pointer],
         result: None,
         never_returns: false,
     },

@@ -57,9 +57,9 @@ pub fn is_pointer(ty: &Type) -> bool {
     )
 }
 
-/// The machine type of an `Int` (D2 of `numeric-tower`): 64 bits until the flag day makes it
-/// 32. Code that reads or writes an `Int` it did not get from [`machine_type`] uses it.
-pub const INT: MachineType = types::I64;
+/// The machine type of an `Int` (D2 of `numeric-tower`): 32 bits. Code that reads or writes an
+/// `Int` it did not get from [`machine_type`] uses it.
+pub const INT: MachineType = types::I32;
 
 /// The machine type of a value of `ty` held in one machine value: a scalar, a reference, a
 /// `Heap<T>` or a nullable of a reference or a `Heap<T>`.
@@ -184,7 +184,11 @@ mod tests {
             mutable: false,
             inner: Box::new(inner),
         };
-        assert_eq!(machine_type(&Type::Int, pointer), Some(types::I64));
+        assert_eq!(machine_type(&Type::Int, pointer), Some(types::I32));
+        assert_eq!(machine_type(&Type::Long, pointer), Some(types::I64));
+        assert_eq!(machine_type(&Type::Short, pointer), Some(types::I16));
+        assert_eq!(machine_type(&Type::Byte, pointer), Some(types::I8));
+        assert_eq!(machine_type(&Type::Float, pointer), Some(types::F32));
         assert_eq!(machine_type(&Type::Double, pointer), Some(types::F64));
         assert_eq!(machine_type(&Type::Bool, pointer), Some(types::I8));
         assert_eq!(machine_type(&Type::Char, pointer), Some(types::I32));
@@ -257,10 +261,10 @@ mod tests {
         // address passed before the environment.
         assert_eq!(
             closures,
-            ["(i64) -> i64 system_v", "(i64, i64, i64, i8 uext) system_v"]
+            ["(i64) -> i32 system_v", "(i64, i64, i32, i8 uext) system_v"]
         );
         let value = function_value_signature(&[Type::Int], &Type::Int, CALL_CONV, pointer);
-        assert_eq!(value.to_string(), "(i64, i64) -> i64 system_v");
+        assert_eq!(value.to_string(), "(i64, i32) -> i32 system_v");
         let value = function_value_signature(&[], &Type::String, CALL_CONV, pointer);
         assert_eq!(value.to_string(), "(i64, i64) system_v");
     }
@@ -281,8 +285,8 @@ mod tests {
         assert_eq!(
             signatures,
             [
-                "(i64, i8 uext, i32, f64, i64) -> f64 system_v",
-                "(i64) system_v"
+                "(i32, i8 uext, i32, f64, i64) -> f64 system_v",
+                "(i32) system_v"
             ]
         );
     }
@@ -348,7 +352,7 @@ mod tests {
         assert_eq!(calls, 4);
         let text = |symbol: &str| bodies[symbol].to_string();
         // The result's address, then the address of `p` and `n`.
-        assert_eq!(text("lib/geo::mirror"), "(i64, i64, i64) system_v");
+        assert_eq!(text("lib/geo::mirror"), "(i64, i64, i32) system_v");
         assert_eq!(text("lib/geo::wrap"), "(i64, i64) system_v");
         // `Int?` is in memory, `(&Point)?` a pointer.
         assert_eq!(text("lib/geo::maybe"), "(i64, i64, i64) system_v");

@@ -15,7 +15,7 @@ public struct Constraints : Copy {
 public struct ConstraintsCompanion : Copy { val Infinity: Int }
 
 // `Constraints.Infinity`, `Int`'s largest value, and `Constraints.fixed(width, height)`.
-public val Constraints: ConstraintsCompanion = ConstraintsCompanion(Infinity = 9223372036854775807)
+public val Constraints: ConstraintsCompanion = ConstraintsCompanion(Infinity = 2147483647)
 
 // Exactly `width` × `height`.
 public fun ConstraintsCompanion.fixed(width: Int, height: Int): Constraints = Constraints(

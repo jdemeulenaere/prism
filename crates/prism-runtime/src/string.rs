@@ -159,6 +159,10 @@ pub unsafe extern "C" fn prism_rt_string_concatenate(
     } else if right.byte_length == 0 {
         left.duplicate()
     } else {
+        // At most the largest `Int` of bytes (D9 of `numeric-tower`), before any byte is copied.
+        if !concatenation_fits(left.byte_length, right.byte_length) {
+            panic_without_location(PanicKind::OutOfMemory, "");
+        }
         let count = left
             .character_count
             .checked_add(right.character_count)
@@ -166,6 +170,12 @@ pub unsafe extern "C" fn prism_rt_string_concatenate(
         PrismString::from_parts(&[left.bytes(), right.bytes()], count)
     };
     write(destination, result);
+}
+
+/// Whether two strings of `left` and `right` bytes concatenate into one of at most the largest
+/// `Int` of bytes (D9 of `numeric-tower`).
+fn concatenation_fits(left: usize, right: usize) -> bool {
+    left.saturating_add(right) <= crate::list::MAXIMUM_LENGTH
 }
 
 /// `left == right`: 1 when the two strings hold the same text, 0 otherwise. UTF-8 is canonical
@@ -266,8 +276,11 @@ pub unsafe extern "C" fn prism_rt_print_string(string: *const PrismString) {
 ///
 /// `destination` must be valid for a write of a string.
 #[no_mangle]
-pub unsafe extern "C" fn prism_rt_int_to_string(destination: *mut PrismString, value: i64) {
-    write(destination, PrismString::owned(&format_int(value)));
+pub unsafe extern "C" fn prism_rt_int_to_string(destination: *mut PrismString, value: i32) {
+    write(
+        destination,
+        PrismString::owned(&format_int(i64::from(value))),
+    );
 }
 
 /// `toString()` of a `Long`: its decimal digits, with a leading `-` when it is negative.
@@ -441,7 +454,7 @@ pub unsafe extern "C" fn prism_rt_string_template(
         byte_length = byte_length.checked_add(bytes).unwrap_or_else(out_of_memory);
         character_count += characters;
     }
-    if byte_length > isize::MAX as usize {
+    if byte_length > crate::list::MAXIMUM_LENGTH {
         out_of_memory();
     }
     if byte_length == 0 {
@@ -500,6 +513,14 @@ fn template_char(word: u64) -> char {
 
 #[cfg(test)]
 mod tests {
+    /// execution: "A string at the limit": two strings whose lengths total 2,147,483,648 bytes
+    /// do not concatenate, which is decided before any byte is copied.
+    #[test]
+    fn a_string_at_the_limit() {
+        assert!(!super::concatenation_fits(1 << 30, 1 << 30));
+        assert!(super::concatenation_fits((1 << 30) - 1, 1 << 30));
+    }
+
     /// execution: "Codes of characters": a surrogate `Char` (`0xD800` to `0xDFFF`, which
     /// `toChar()` can make) becomes U+FFFD wherever it becomes text, through `toString()` and
     /// a template's character part alike (D8 of `numeric-tower`).

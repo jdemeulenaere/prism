@@ -1,0 +1,15 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun main() {
+    println(1 shl 33)
+    println(1L shl 33)
+    println(-8 shr 1)
+    println(-8 ushr 28)
+    println(-1L ushr 60)
+    println(0xFF and 0x0F)
+    println(1 or 6 xor 2)
+    println(0.inv())
+    println(5.shl(1))
+}

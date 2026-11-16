@@ -14,9 +14,9 @@ import /prism/core
 fun main() {
     runApp(width = 400, height = 300) {
         Column(
-            modifier = Modifier.padding(start = 9223372036854775807.dp)
-                .padding(start = 9223372036854775807.dp)
-                .size(9223372036854775807.dp),
+            modifier = Modifier.padding(start = 2147483647.dp)
+                .padding(start = 2147483647.dp)
+                .size(2147483647.dp),
         ) {
             Text("a")
         }

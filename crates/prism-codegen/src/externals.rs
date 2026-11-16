@@ -64,7 +64,6 @@ fn runtime_type(ty: &Type) -> Option<RuntimeType> {
     Some(match ty {
         Type::Byte => RuntimeType::I8,
         Type::Short => RuntimeType::I16,
-        Type::Int if crate::representation::INT == types::I64 => RuntimeType::I64,
         Type::Int => RuntimeType::I32,
         Type::Long => RuntimeType::I64,
         Type::Float => RuntimeType::F32,
@@ -167,10 +166,10 @@ mod tests {
         let string_result = machine_signature(&[Type::Int], &Type::String).unwrap();
         assert_eq!(
             string_result,
-            (vec![RuntimeType::Pointer, RuntimeType::I64], None, false)
+            (vec![RuntimeType::Pointer, RuntimeType::I32], None, false)
         );
         let exit = machine_signature(&[Type::Int], &Type::Nothing).unwrap();
-        assert_eq!(exit, (vec![RuntimeType::I64], None, true));
+        assert_eq!(exit, (vec![RuntimeType::I32], None, true));
         let borrowed = Type::Reference {
             mutable: false,
             inner: Box::new(Type::String),
@@ -181,7 +180,7 @@ mod tests {
             machine_signature(&[Type::Bool, Type::Char, Type::Double], &Type::Int).unwrap(),
             (
                 vec![RuntimeType::I8, RuntimeType::I32, RuntimeType::F64],
-                Some(RuntimeType::I64),
+                Some(RuntimeType::I32),
                 false
             )
         );
@@ -233,7 +232,7 @@ mod tests {
             clif
         );
         let entry = entry_point("prism_rt_int_to_string").unwrap();
-        assert_eq!(entry.parameters, [RuntimeType::Pointer, RuntimeType::I64]);
+        assert_eq!(entry.parameters, [RuntimeType::Pointer, RuntimeType::I32]);
         assert_eq!(entry.result, None);
     }
 

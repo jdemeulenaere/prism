@@ -1,4 +1,4 @@
 struct main::Pair<A, B> (generic: laid out per instance)
-struct main::Pair<Int, Boolean> (size 16, align 8)
+struct main::Pair<Int, Boolean> (size 8, align 4)
   a: Int at 0
-  b: Boolean at 8
+  b: Boolean at 4

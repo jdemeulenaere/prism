@@ -236,3 +236,21 @@ An unbox or a type test MUST decide from the word alone, and MUST load nothing t
 #### Scenario: Every kind of word against every kind of type
 - **WHEN** a Rust test compiles `fun isBoolean(x: &Any?): Boolean = x is Boolean` and its likes for `Char`, `Double`, `Int`, `Long`, `Rc<Int>`, `Any` and `Double?`, and calls each with 0, the words of `true` and of `'a'`, a boxed 1.5, the immediate 7, a boxed `7L` and a share of 7, under the allocation check
 - **THEN** each test of a type passes for the one word of that type and no other, the test for `Any` passes for every word but 0, the test for `Double?` passes for 0 and the boxed 1.5, no count word changes, and no free is invalid
+
+### Requirement: Calls Go Through the Function Table
+Every call of a top-level function, extension, default value generator or top-level `val` accessor, in the same file or another, other than a call of an external function ("External Functions Are Called by Symbol"), MUST load its target from the callee's slot in the program's function table and call it indirectly. A slot MUST keep its address for the life of the program, and a slot whose function is not linked MUST hold a stub that ends the program with a runtime error. No call MUST be inlined.
+
+#### Scenario: Calls within and across files are indirect
+- **WHEN** `app/main.prism` imports `/lib/math`, which declares `public fun twice(n: Int): Int = n * 2`, and declares `fun helper(): Int = 1` and `fun main() { println(twice(helper())) }`
+- **THEN** `prism dump-clif app/main.prism` shows each of the two calls in `main` as a load from the callee's slot followed by an indirect call, and `prism run app/main.prism` prints `2`
+
+#### Scenario: Recursive calls
+- **WHEN** `fun fact(n: Long): Long = if (n <= 1) 1 else n * fact(n - 1)` and `fun main() { println(fact(20)) }` run
+- **THEN** the program prints `2432902008176640000`
+
+### Requirement: Keepable Closures Compare and Duplicate Their Environments
+A closure that captures nothing or owns only `Copy` captures MUST have an environment equality entry, comparing two environments' captures with `==` in capture order. When such a closure's environment is allocated, it MUST also have an environment duplicate entry returning a new allocation holding a copy of the captures. Every other closure MUST have neither.
+
+#### Scenario: Entries of closures
+- **WHEN** `fun keep(f: escaping () -> Unit) {}` and `fun main() { val a = 1L; val b = 2L; keep { println(a + b) }; val s = "x" + "y"; keep { println(s) } }` are declared and `prism dump-clif main.prism` runs
+- **THEN** it prints `main::main#closure0#equals-environment` and `main::main#closure0#duplicate-environment`, and neither for `main::main#closure1`

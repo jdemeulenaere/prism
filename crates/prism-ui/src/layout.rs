@@ -103,10 +103,10 @@ impl Position {
 
     /// The position of the words `node` and `element` an entry point was given; an element
     /// outside a chain names no position any frame measures.
-    pub fn of_words(node: u64, element: u64) -> Position {
+    pub fn of_words(node: u64, element: impl TryInto<usize>) -> Position {
         Position {
             node: NodeId(node),
-            element: usize::try_from(element).unwrap_or(usize::MAX),
+            element: element.try_into().unwrap_or(usize::MAX),
         }
     }
 
@@ -122,7 +122,7 @@ impl Position {
     fn mirror(self) -> MeasurableMirror {
         MeasurableMirror {
             node: self.node.word(),
-            element: self.element as u64,
+            element: self.element as i32,
         }
     }
 }
@@ -797,7 +797,7 @@ fn prepare_policy(state: &mut State, id: NodeId, c: Constraints) -> UiResult<Pol
 fn call_policy(id: NodeId, call: &PolicyCall) {
     let scope = MeasureScopeMirror {
         node: id.word(),
-        element: call.element as u64,
+        element: call.element as i32,
     };
     let constraints = ConstraintsMirror::from(call.constraints);
     let run = || {

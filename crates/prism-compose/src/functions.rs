@@ -5,7 +5,7 @@
 
 use crate::entry::*;
 use prism_runtime::{RuntimeAddress, RuntimeFunction, RuntimeType};
-use RuntimeType::{Pointer, I64, I8};
+use RuntimeType::{Pointer, I32, I64, I8};
 
 const fn address(function: *const ()) -> RuntimeAddress {
     RuntimeAddress::new(function.cast())
@@ -94,7 +94,7 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
     RuntimeFunction {
         name: "prism_compose_start_node_group",
         address: address(prism_compose_start_node_group as *const ()),
-        parameters: &[I64, I64, I64],
+        parameters: &[I64, I64, I32],
         result: Some(I64),
         never_returns: false,
     },
@@ -143,7 +143,7 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
     RuntimeFunction {
         name: "prism_compose_has_word",
         address: address(prism_compose_has_word as *const ()),
-        parameters: &[I64, I64],
+        parameters: &[I64, I32],
         result: Some(I8),
         never_returns: false,
     },
@@ -157,14 +157,14 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
     RuntimeFunction {
         name: "prism_compose_set_word",
         address: address(prism_compose_set_word as *const ()),
-        parameters: &[I64, I64, I64],
+        parameters: &[I64, I32, I64],
         result: None,
         never_returns: false,
     },
     RuntimeFunction {
         name: "prism_compose_changed_word",
         address: address(prism_compose_changed_word as *const ()),
-        parameters: &[I64, I64, I64],
+        parameters: &[I64, I32, I64],
         result: Some(I8),
         never_returns: false,
     },

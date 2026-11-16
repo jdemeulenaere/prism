@@ -1590,14 +1590,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     (UnaryOperator::Negate, Type::Float | Type::Double) => {
                         self.builder.ins().fneg(value)
                     }
-                    // An `Int` keeps its overflow check until the flag day (D2 of
-                    // `numeric-tower`); the other integers wrap.
-                    (UnaryOperator::Negate, Type::Int) if INT == types::I64 => {
-                        let zero = self.builder.ins().iconst(types::I64, 0);
-                        let (result, overflow) = self.builder.ins().ssub_overflow(zero, value);
-                        self.check(overflow, PanicKind::IntegerOverflow, "-", span)?;
-                        result
-                    }
+                    // Every integer negation wraps (D2 of `numeric-tower`).
                     (UnaryOperator::Negate, _) => self.builder.ins().ineg(value),
                 }))
             }
@@ -1638,7 +1631,12 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             }
             other => return Err(BackendError::new(format!("discriminant of {}", other))),
         };
-        Ok(self.builder.ins().uextend(types::I64, tag))
+        // A discriminant is an `Int`; a tag has at most 32 bits.
+        Ok(if self.builder.func.dfg.value_type(tag) == INT {
+            tag
+        } else {
+            self.builder.ins().uextend(INT, tag)
+        })
     }
 
     // Equality.
@@ -1715,36 +1713,40 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         Ok(Lowered::Scalar(value))
     }
 
+    /// The `Int` `value` as a machine word, sign-extended (D9 of `numeric-tower`): what an index
+    /// is compared and offset as, and what the runtime's word-sized entry points take.
+    fn int_to_word(&mut self, value: Value) -> Value {
+        let pointer = self.pointer();
+        if self.builder.func.dfg.value_type(value) == pointer {
+            value
+        } else {
+            self.builder.ins().sextend(pointer, value)
+        }
+    }
+
+    /// The machine word `value`, a size or a length, as an `Int`: its low 32 bits, exact since
+    /// no list or string holds more than the largest `Int` (D9 of `numeric-tower`).
+    fn word_to_int(&mut self, value: Value) -> Value {
+        if self.builder.func.dfg.value_type(value) == INT {
+            value
+        } else {
+            self.builder.ins().ireduce(INT, value)
+        }
+    }
+
     /// `left operator right` of the integer type `ty` (D2 of `numeric-tower`): `+`, `-` and
-    /// `*` wrap, except an `Int`'s, which keep their overflow check until the flag day makes
-    /// `Int` 32 bits; `/` and `%` by zero raise the located error, and the smallest value
-    /// divided by -1 is itself, its remainder 0, where the machine's division would trap.
+    /// `*` wrap; `/` and `%` by zero raise the located error, and the smallest value divided by
+    /// -1 is itself, its remainder 0, where the machine's division would trap.
     fn integer_binary(
         &mut self,
         operator: BinaryOperator,
-        ty: &Type,
+        _ty: &Type,
         left: Value,
         right: Value,
         span: Span,
     ) -> Result<Lowered, BackendError> {
         let machine = self.builder.func.dfg.value_type(left);
-        let checked = *ty == Type::Int && INT == types::I64;
         let value = match operator {
-            BinaryOperator::Add if checked => {
-                let (result, overflow) = self.builder.ins().sadd_overflow(left, right);
-                self.check(overflow, PanicKind::IntegerOverflow, "+", span)?;
-                result
-            }
-            BinaryOperator::Subtract if checked => {
-                let (result, overflow) = self.builder.ins().ssub_overflow(left, right);
-                self.check(overflow, PanicKind::IntegerOverflow, "-", span)?;
-                result
-            }
-            BinaryOperator::Multiply if checked => {
-                let (result, overflow) = self.builder.ins().smul_overflow(left, right);
-                self.check(overflow, PanicKind::IntegerOverflow, "*", span)?;
-                result
-            }
             BinaryOperator::Add => self.builder.ins().iadd(left, right),
             BinaryOperator::Subtract => self.builder.ins().isub(left, right),
             BinaryOperator::Multiply => self.builder.ins().imul(left, right),
@@ -1752,20 +1754,13 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 let zero = self.builder.ins().icmp_imm_s(IntCC::Equal, right, 0);
                 self.check(zero, PanicKind::DivisionByZero, "", span)?;
                 let minus_one = self.builder.ins().icmp_imm_s(IntCC::Equal, right, -1);
-                if checked {
-                    let smallest = self.builder.ins().icmp_imm_s(IntCC::Equal, left, i64::MIN);
-                    let overflow = self.builder.ins().band(smallest, minus_one);
-                    self.check(overflow, PanicKind::IntegerOverflow, "/", span)?;
-                    self.builder.ins().sdiv(left, right)
-                } else {
-                    // Dividing by 1 instead of -1 and negating gives the wrapped quotient
-                    // without the machine's trap on the smallest value.
-                    let one = self.builder.ins().iconst(machine, 1);
-                    let divisor = self.builder.ins().select(minus_one, one, right);
-                    let quotient = self.builder.ins().sdiv(left, divisor);
-                    let negated = self.builder.ins().ineg(left);
-                    self.builder.ins().select(minus_one, negated, quotient)
-                }
+                // Dividing by 1 instead of -1 and negating gives the wrapped quotient without
+                // the machine's trap on the smallest value.
+                let one = self.builder.ins().iconst(machine, 1);
+                let divisor = self.builder.ins().select(minus_one, one, right);
+                let quotient = self.builder.ins().sdiv(left, divisor);
+                let negated = self.builder.ins().ineg(left);
+                self.builder.ins().select(minus_one, negated, quotient)
             }
             BinaryOperator::Remainder => {
                 let zero = self.builder.ins().icmp_imm_s(IntCC::Equal, right, 0);
@@ -2211,6 +2206,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     .builder
                     .ins()
                     .load(types::I64, aligned(), string, offset);
+                let length = self.word_to_int(length);
                 self.write_place(destination, Lowered::Scalar(length), false)?;
             }
             Callee::Builtin(BuiltinFunction::StringCharacter) => {
@@ -2219,6 +2215,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     .get(1)
                     .ok_or_else(|| BackendError::new("a string index without an index"))?;
                 let index = self.operand(index, span)?.scalar()?;
+                let index = self.int_to_word(index);
                 let [file, file_length, line, column] = self.location_values(span)?;
                 let function = self.runtime_function("prism_rt_string_character")?;
                 let call = self
@@ -2651,6 +2648,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         span: Span,
     ) -> Result<Value, BackendError> {
         let pointer = self.pointer();
+        let index = self.int_to_word(index);
         let size = self.builder.ins().load(
             pointer,
             aligned(),
@@ -2878,6 +2876,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         match builtin {
             BuiltinFunction::ListSize => {
                 let size = self.list_word(list, ListField::Size);
+                let size = self.word_to_int(size);
                 self.write_place(destination, Lowered::Scalar(size), false)?;
             }
             // Written in place; the runtime is called only to grow a full buffer.
@@ -2904,6 +2903,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             }
             BuiltinFunction::ListInsert => {
                 let index = self.argument_value(arguments, 1, span)?.scalar()?;
+                let index = self.int_to_word(index);
                 let value = self.argument_value(arguments, 2, span)?;
                 let (stride, align) = self.element_words(&layout);
                 let location = self.location_values(span)?;
@@ -2915,6 +2915,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             // The element moves to the destination before the gap closes over it.
             BuiltinFunction::ListRemoveAt => {
                 let index = self.argument_value(arguments, 1, span)?.scalar()?;
+                let index = self.int_to_word(index);
                 let address = self.element_address(list, index, &element, span)?;
                 let value = self.read_location(Location::Memory(address), &element)?;
                 self.write_place(destination, value, false)?;
@@ -2972,7 +2973,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                         .ins()
                         .icmp_imm_s(IntCC::SignedGreaterThanOrEqual, index, 0)
                 } else {
-                    index
+                    self.word_to_int(index)
                 };
                 self.write_place(destination, Lowered::Scalar(result), false)?;
             }

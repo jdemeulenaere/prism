@@ -696,18 +696,22 @@ fn the_modifier_mirrors_match_the_layout_of_the_ui_module() {
     let layout = prism_cli::dump_layout(&entry)
         .unwrap_or_else(|error| panic!("no layout:\n{}", error.render()));
     std::fs::remove_dir_all(&directory).unwrap();
+    // The mirrors' sizes are their Rust sizes (D10 of `numeric-tower`).
+    use prism_ui::modifier::{ElementMirror, ElementsMirror, ModifierMirror, ELEMENT_SIZE};
+    use std::mem::size_of;
+    assert_eq!(size_of::<ElementMirror>(), ELEMENT_SIZE);
     for (line, expected) in [
         (
             "struct prism/compose/ui/modifier::Modifier",
-            "(size 648, align 8)",
+            format!("(size {}, align 8)", size_of::<ModifierMirror>()),
         ),
         (
             "struct prism/compose/ui/modifier::ModifierElements",
-            "(size 320, align 8)",
+            format!("(size {}, align 8)", size_of::<ElementsMirror>()),
         ),
         (
             "enum prism/compose/ui/modifier::ModifierElement",
-            "(size 40, align 8, tag u8 at 0)",
+            format!("(size {}, align 8, tag u8 at 0)", ELEMENT_SIZE),
         ),
     ] {
         assert!(
@@ -718,7 +722,11 @@ fn the_modifier_mirrors_match_the_layout_of_the_ui_module() {
             layout
         );
     }
-    assert!(layout.contains("  first: ModifierElements at 8\n  second: ModifierElements at 328\n"));
+    assert!(layout.contains(&format!(
+        "  first: ModifierElements at {}\n  second: ModifierElements at {}\n",
+        std::mem::offset_of!(ModifierMirror, first),
+        std::mem::offset_of!(ModifierMirror, second)
+    )));
     let element = layout
         .split("enum prism/compose/ui/modifier::ModifierElement ")
         .nth(1)
@@ -794,8 +802,17 @@ fn the_measurement_mirrors_match_the_layout_of_the_library() {
     let layout = prism_cli::dump_layout(&entry)
         .unwrap_or_else(|error| panic!("no layout:\n{}", error.render()));
     std::fs::remove_dir_all(&directory).unwrap();
+    // The alignment is the largest field's, as for the Rust mirror (D10 of `numeric-tower`).
     let expect = |name: &str, size: usize, fields: &[(&str, &str, usize)]| {
-        let mut text = format!("{} : Copy (size {}, align 8)\n", name, size);
+        let align = if fields
+            .iter()
+            .any(|(_, ty, _)| matches!(*ty, "Long" | "Double"))
+        {
+            8
+        } else {
+            4
+        };
+        let mut text = format!("{} : Copy (size {}, align {})\n", name, size, align);
         for (field, ty, offset) in fields {
             text.push_str(&format!("  {}: {} at {}\n", field, ty, offset));
         }

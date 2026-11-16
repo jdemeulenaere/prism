@@ -801,7 +801,7 @@ mod tests {
         let frame = kind_of("frame");
         assert_eq!((frame.kind, frame.size), (EnvironmentKind::Frame, 8));
         let inline = kind_of("inline");
-        assert_eq!((inline.kind, inline.size), (EnvironmentKind::Inline, 8));
+        assert_eq!((inline.kind, inline.size), (EnvironmentKind::Inline, 4));
         let allocated = kind_of("allocated");
         assert_eq!(allocated.kind, EnvironmentKind::Allocated);
         // The string (32 bytes) and the `Int`, by decreasing alignment, in capture order.
@@ -845,15 +845,15 @@ mod tests {
             "struct S { val a: Bool, val n: Int, val b: Bool }\n",
             &main_struct("S"),
         );
-        assert_eq!((s.size, s.align, offsets(&s)), (16, 8, vec![8, 0, 9]));
+        assert_eq!((s.size, s.align, offsets(&s)), (8, 4, vec![4, 0, 5]));
         let empty = layout_in("struct E {}\n", &main_struct("E"));
         assert_eq!((empty.size, empty.align, empty.storage_size()), (0, 1, 1));
         let nested = layout_in(
             "struct C { val c: Char, val b: Bool }\nstruct N { val b: Bool, val c: C, val n: Int }\n",
             &main_struct("N"),
         );
-        // `n` (align 8) at 0, `c` (size 5 rounded to 8, align 4) at 8, `b` at 16.
-        assert_eq!((nested.size, offsets(&nested)), (24, vec![16, 8, 0]));
+        // `c` (size 5 rounded to 8, align 4) at 0, `n` (align 4) at 8, `b` at 12.
+        assert_eq!((nested.size, offsets(&nested)), (16, vec![12, 0, 8]));
     }
 
     #[test]
@@ -866,7 +866,7 @@ mod tests {
             &main_enum("Expr"),
         );
         assert_eq!((expr.size, expr.align), (24, 8));
-        assert_eq!(variant_offsets(&expr), [vec![8], vec![8, 16]]);
+        assert_eq!(variant_offsets(&expr), [vec![4], vec![8, 16]]);
         let flag = layout_in("enum Flag { On(Bool), Off }\n", &main_enum("Flag"));
         assert_eq!((flag.size, flag.align), (2, 1));
         assert_eq!(variant_offsets(&flag), [vec![1], vec![]]);
@@ -889,7 +889,7 @@ mod tests {
         let source = "struct Point { val x: Double, val y: Double }\n";
         let nullable = |ty: Type| layout_in(source, &ty.nullable());
         let int = nullable(Type::Int);
-        assert_eq!((int.size, int.align, offsets(&int)), (16, 8, vec![8]));
+        assert_eq!((int.size, int.align, offsets(&int)), (8, 4, vec![4]));
         let boolean = nullable(Type::Bool);
         assert_eq!(
             (boolean.size, boolean.align, offsets(&boolean)),
@@ -928,7 +928,7 @@ mod tests {
             arguments: vec![Type::Int, Type::Bool],
         };
         let layout = layout_in(source, &pair);
-        assert_eq!((layout.size, offsets(&layout)), (16, vec![0, 8]));
+        assert_eq!((layout.size, offsets(&layout)), (8, vec![0, 4]));
         let option = Type::Enum {
             id: NominalId::new("main", "Option"),
             arguments: vec![Type::Char],
@@ -1029,7 +1029,7 @@ mod tests {
              \x20 x: Double at 0\n\
              \x20 y: Double at 8\n\
              enum main::Expr (size 24, align 8, tag u8 at 0)\n\
-             \x20 Literal(Int at 8)\n\
+             \x20 Literal(Int at 4)\n\
              \x20 Add(Heap<Expr> at 8, Heap<Expr> at 16)\n\
              struct main::User (size 32, align 8)\n\
              \x20 name: String at 0\n\
@@ -1037,8 +1037,8 @@ mod tests {
              \x20 run: () -> Unit at 0\n\
              struct main::Box<T> (generic: laid out per instance)\n\
              nullable (&Point)? (size 8, align 8, null pointer)\n\
-             nullable Int? (size 16, align 8, tag u8 at 0)\n\
-             \x20 payload Int at 8\n\
+             nullable Int? (size 8, align 4, tag u8 at 0)\n\
+             \x20 payload Int at 4\n\
              nullable String? (size 40, align 8, tag u8 at 0)\n\
              \x20 payload String at 8\n\
              struct main::Box<Boolean> (size 1, align 1)\n\

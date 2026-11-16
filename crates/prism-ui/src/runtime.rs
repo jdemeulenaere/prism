@@ -38,42 +38,59 @@ pub unsafe fn call_with_string(function: &FunctionValue, value: PrismString) {
 }
 
 /// `MeasureScope` of `/prism/compose/ui` as generated code lays it out: its node's word and the
-/// chain position it measures from (D5 of `layout-in-prism`).
+/// chain position it measures from (D5 of `layout-in-prism`). An `Int` field is an `i32` (D10
+/// of `numeric-tower`), and the fields are in the order generated code places them: by
+/// decreasing alignment, then as declared.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MeasureScopeMirror {
     pub node: u64,
-    pub element: u64,
+    pub element: i32,
 }
 
 /// `Constraints` of `/prism/compose/ui`: `minWidth`, `maxWidth`, `minHeight`, `maxHeight`.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConstraintsMirror {
-    pub min_width: i64,
-    pub max_width: i64,
-    pub min_height: i64,
-    pub max_height: i64,
+    pub min_width: i32,
+    pub max_width: i32,
+    pub min_height: i32,
+    pub max_height: i32,
+}
+
+/// An `Int` of the layout pass's `i64` arithmetic, at the boundary: clamped to `Int`'s range,
+/// which positions and sizes already are (the `ui` spec, "Layout Sizes and Positions Are
+/// Bounded").
+pub fn narrow(value: i64) -> i32 {
+    value.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
 
 impl From<Constraints> for ConstraintsMirror {
     fn from(c: Constraints) -> ConstraintsMirror {
         ConstraintsMirror {
-            min_width: c.min_width,
-            max_width: c.max_width,
-            min_height: c.min_height,
-            max_height: c.max_height,
+            min_width: narrow(c.min_width),
+            max_width: narrow(c.max_width),
+            min_height: narrow(c.min_height),
+            max_height: narrow(c.max_height),
         }
     }
 }
 
 impl From<ConstraintsMirror> for Constraints {
+    /// `Constraints.Infinity`, the largest `Int`, is the layout pass's unbounded maximum.
     fn from(c: ConstraintsMirror) -> Constraints {
+        let widen = |value: i32| {
+            if value == i32::MAX {
+                crate::geometry::UNBOUNDED
+            } else {
+                i64::from(value)
+            }
+        };
         Constraints {
-            min_width: c.min_width,
-            max_width: c.max_width,
-            min_height: c.min_height,
-            max_height: c.max_height,
+            min_width: widen(c.min_width),
+            max_width: widen(c.max_width),
+            min_height: widen(c.min_height),
+            max_height: widen(c.max_height),
         }
     }
 }
@@ -83,7 +100,7 @@ impl From<ConstraintsMirror> for Constraints {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MeasurableMirror {
     pub node: u64,
-    pub element: u64,
+    pub element: i32,
 }
 
 /// `Placeable`: `node`, `element`, `width` and `height`.
@@ -91,19 +108,19 @@ pub struct MeasurableMirror {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PlaceableMirror {
     pub node: u64,
-    pub element: u64,
-    pub width: i64,
-    pub height: i64,
+    pub element: i32,
+    pub width: i32,
+    pub height: i32,
 }
 
-/// `MeasureResult`: `width`, `height`, `node` and `element`.
+/// `MeasureResult`: `width`, `height`, `node` and `element`, laid out node first.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct MeasureResultMirror {
-    pub width: i64,
-    pub height: i64,
     pub node: u64,
-    pub element: u64,
+    pub width: i32,
+    pub height: i32,
+    pub element: i32,
 }
 
 /// `LineProperties` of `/prism/compose/layout`: a row's or column's arrangement (`code` and
@@ -111,9 +128,9 @@ pub struct MeasureResultMirror {
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LinePropertiesMirror {
-    pub code: i64,
-    pub space: i64,
-    pub alignment: i64,
+    pub code: i32,
+    pub space: i32,
+    pub alignment: i32,
 }
 
 /// `MeasuredChild` of `/prism/compose/ui`: a child's measured `width` and `height` and its own
@@ -121,16 +138,16 @@ pub struct LinePropertiesMirror {
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MeasuredChildMirror {
-    pub width: i64,
-    pub height: i64,
-    pub alignment: i64,
+    pub width: i32,
+    pub height: i32,
+    pub alignment: i32,
 }
 
 /// `Alignment` of `/prism/compose/ui`: `code`.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AlignmentMirror {
-    pub code: i64,
+    pub code: i32,
 }
 
 /// `ParentData` of `/prism/compose/ui`: `weight` (0.0 for none), `alignment` (-1 for none)
@@ -139,7 +156,7 @@ pub struct AlignmentMirror {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ParentDataMirror {
     pub weight: f64,
-    pub alignment: i64,
+    pub alignment: i32,
     pub fill: u8,
 }
 

@@ -1,0 +1,10 @@
+// expect: ok
+fun f() {
+    val a = 2147483647
+    val b = 2147483648
+    val c = 0xFFFFFFFF
+    val d = -2147483648
+    val e = 1L
+    val ints: Int = a + d
+    val longs: Long = b + c + e
+}

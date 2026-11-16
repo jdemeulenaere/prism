@@ -1,0 +1,3 @@
+// expect: ok
+struct T { val a: Int, val l: Long, val b: Byte, val s: Short, val x: Float }
+fun f(t: T) {}

@@ -123,8 +123,8 @@ pub extern "C" fn prism_compose_start_restart_group(composer: u64, key: i64) {
 
 /// Starts a node group of `key` whose node has `kind`, giving its node.
 #[no_mangle]
-pub extern "C" fn prism_compose_start_node_group(composer: u64, key: i64, kind: i64) -> u64 {
-    let NodeHandle(node) = or_misuse(Composer(composer).start_node_group(key, kind));
+pub extern "C" fn prism_compose_start_node_group(composer: u64, key: i64, kind: i32) -> u64 {
+    let NodeHandle(node) = or_misuse(Composer(composer).start_node_group(key, i64::from(kind)));
     node
 }
 
@@ -171,8 +171,8 @@ pub extern "C" fn prism_compose_invalidate(scope: u64) {
 
 /// 1 when the slot at the cursor is a word slot of `tag`.
 #[no_mangle]
-pub extern "C" fn prism_compose_has_word(composer: u64, tag: i64) -> u8 {
-    or_misuse(Composer(composer).has_word(tag)) as u8
+pub extern "C" fn prism_compose_has_word(composer: u64, tag: i32) -> u8 {
+    or_misuse(Composer(composer).has_word(i64::from(tag))) as u8
 }
 
 /// The word slot at the cursor, moving past it.
@@ -183,14 +183,14 @@ pub extern "C" fn prism_compose_word(composer: u64) -> i64 {
 
 /// Writes a word slot of `tag` at the cursor.
 #[no_mangle]
-pub extern "C" fn prism_compose_set_word(composer: u64, tag: i64, value: i64) {
-    or_misuse(Composer(composer).set_word(tag, value))
+pub extern "C" fn prism_compose_set_word(composer: u64, tag: i32, value: i64) {
+    or_misuse(Composer(composer).set_word(i64::from(tag), value))
 }
 
 /// Compares `value` with the word slot of `tag` at the cursor, storing it when it differs.
 #[no_mangle]
-pub extern "C" fn prism_compose_changed_word(composer: u64, tag: i64, value: i64) -> u8 {
-    or_misuse(Composer(composer).changed_word(tag, value)) as u8
+pub extern "C" fn prism_compose_changed_word(composer: u64, tag: i32, value: i64) -> u8 {
+    or_misuse(Composer(composer).changed_word(i64::from(tag), value)) as u8
 }
 
 /// The address of the value of the slot at the cursor when it has `slot_type`, else null.

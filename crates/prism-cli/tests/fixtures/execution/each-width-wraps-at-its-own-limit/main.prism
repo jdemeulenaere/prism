@@ -1,0 +1,13 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun main() {
+    val big = 9223372036854775807
+    println(big + 1)
+    println(3000000000 * 3)
+    val b: Byte = 127
+    println((b + 1).toByte())
+    val s: Short = -32768
+    println((s - 1).toShort())
+}

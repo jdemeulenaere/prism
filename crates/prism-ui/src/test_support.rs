@@ -747,10 +747,10 @@ pub unsafe fn policy_arguments<'a>(
 /// `result` must be the policy's result address.
 pub unsafe fn write_result(result: *mut MeasureResultMirror, scope: Position, size: Size) {
     result.write(MeasureResultMirror {
-        width: size.width,
-        height: size.height,
+        width: crate::runtime::narrow(size.width),
+        height: crate::runtime::narrow(size.height),
         node: scope.node.word(),
-        element: scope.element as u64,
+        element: scope.element as i32,
     });
 }
 

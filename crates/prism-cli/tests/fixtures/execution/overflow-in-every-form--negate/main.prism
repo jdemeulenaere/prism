@@ -1,5 +1,5 @@
 // expect: ok
-// run: 101
+// run: 0
 import /prism/core
 
-fun main() { val m = -9223372036854775807 - 1; println(-m) }
+fun main() { val m = -2147483647 - 1; println(-m) }

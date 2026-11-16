@@ -1,5 +1,5 @@
-struct geo/core::Vec : Copy (size 8, align 8)
+struct geo/core::Vec : Copy (size 4, align 4)
   x: Int at 0
-struct geo/shapes::Circle : Copy (size 16, align 8)
+struct geo/shapes::Circle : Copy (size 8, align 4)
   center: Vec at 0
-  r: Int at 8
+  r: Int at 4

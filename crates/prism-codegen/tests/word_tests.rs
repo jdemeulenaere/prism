@@ -67,8 +67,8 @@ fn words_of_a_boolean_and_a_char() {
 fn a_64_bit_integer_is_a_box() {
     let _lock = prism_runtime::test_lock();
     start(true);
-    let program = compile("fun box(n: Int): Any = n\n");
-    // SAFETY: `main::box` takes an `Int` and returns a word.
+    let program = compile("fun box(n: Long): Any = n\n");
+    // SAFETY: `main::box` takes a `Long` and returns a word.
     let boxed: extern "C" fn(i64) -> u64 = unsafe { std::mem::transmute(address(&program, "box")) };
     let word = boxed(7);
     assert!(is_reference(word));
@@ -80,7 +80,7 @@ fn a_64_bit_integer_is_a_box() {
         assert_eq!(header.count, 65536);
         assert_eq!(header.count, NEW_COUNT_WORD);
         assert!(std::ptr::eq(header.descriptor, &LONG_DESCRIPTOR));
-        assert_eq!((*header.descriptor).name(), "Int");
+        assert_eq!((*header.descriptor).name(), "Long");
         assert_eq!(*(word as *const i64), 7);
         // The box is the one allocation, of 24 bytes.
         let statistics = allocation_statistics();
@@ -91,6 +91,21 @@ fn a_64_bit_integer_is_a_box() {
         prism_rt_word_release(word);
     }
     assert_eq!(allocation_statistics().live_allocations, 0);
+    assert_eq!(prism_runtime::finish(), 0);
+}
+
+/// code-generation: "An Int is an immediate" (item 5 of `uniform-words`' landing orders with
+/// `numeric-tower`): a 32-bit `Int` is the narrow immediate of id 5, built in place.
+#[test]
+fn an_int_is_an_immediate() {
+    let _lock = prism_runtime::test_lock();
+    start(true);
+    let program = compile("fun word(n: Int): Any = n\n");
+    // SAFETY: `main::word` takes an `Int` and returns a word.
+    let word: extern "C" fn(i32) -> u64 = unsafe { std::mem::transmute(address(&program, "word")) };
+    assert_eq!(word(7), 0x0000_0007_0000_0015);
+    assert_eq!(word(-1), 0xFFFF_FFFF_0000_0015);
+    assert_eq!(allocation_statistics().allocations_made, 0);
     assert_eq!(prism_runtime::finish(), 0);
 }
 
@@ -161,6 +176,7 @@ fn every_kind_of_word_against_every_kind_of_type() {
          fun isChar(x: &Any?): Boolean = x is Char\n\
          fun isDouble(x: &Any?): Boolean = x is Double\n\
          fun isInt(x: &Any?): Boolean = x is Int\n\
+         fun isLong(x: &Any?): Boolean = x is Long\n\
          fun isShare(x: &Any?): Boolean = x is Rc<Int>\n\
          fun isTodo(x: &Any?): Boolean = x is Rc<Todo>\n\
          fun isAny(x: &Any?): Boolean = x is Any\n\
@@ -179,14 +195,16 @@ fn every_kind_of_word_against_every_kind_of_type() {
          fun share(n: Int): Any = Rc(n)\n\
          fun todo(n: Int): Any = Rc(Todo(n))\n\
          fun boxInt(n: Int): Any = n\n\
+         fun boxLong(n: Long): Any = n\n\
          fun boxDouble(d: Double): Any = d\n",
     );
     // SAFETY: the signatures are those of the functions above; every word that is a
     // reference refers to a live object until its release at the end.
     unsafe {
-        let make_int: extern "C" fn(i64) -> u64 = std::mem::transmute(address(&program, "share"));
-        let make_todo: extern "C" fn(i64) -> u64 = std::mem::transmute(address(&program, "todo"));
-        let box_int: extern "C" fn(i64) -> u64 = std::mem::transmute(address(&program, "boxInt"));
+        let make_int: extern "C" fn(i32) -> u64 = std::mem::transmute(address(&program, "share"));
+        let make_todo: extern "C" fn(i32) -> u64 = std::mem::transmute(address(&program, "todo"));
+        let box_int: extern "C" fn(i32) -> u64 = std::mem::transmute(address(&program, "boxInt"));
+        let box_long: extern "C" fn(i64) -> u64 = std::mem::transmute(address(&program, "boxLong"));
         let box_double: extern "C" fn(f64) -> u64 =
             std::mem::transmute(address(&program, "boxDouble"));
         let test = |name: &str, word: u64| -> bool {
@@ -198,6 +216,7 @@ fn every_kind_of_word_against_every_kind_of_type() {
         let (yes, letter) = (narrow(BOOLEAN, 1), narrow(CHAR, 'a' as u32));
         let half = box_double(1.5);
         let seven = box_int(7);
+        let long_seven = box_long(7);
         let shared_seven = make_int(7);
         let a_todo = make_todo(7);
         let words = [
@@ -206,16 +225,18 @@ fn every_kind_of_word_against_every_kind_of_type() {
             ("false", narrow(BOOLEAN, 0)),
             ("'a'", letter),
             ("a boxed 1.5", half),
-            ("a boxed 7", seven),
+            ("the immediate 7", seven),
+            ("a boxed 7L", long_seven),
             ("a share of 7", shared_seven),
             ("a share of a Todo", a_todo),
         ];
         // For each test, the words it passes for.
-        let passes: [(&str, &[&str]); 12] = [
+        let passes: [(&str, &[&str]); 13] = [
             ("isBoolean", &["true", "false"]),
             ("isChar", &["'a'"]),
             ("isDouble", &["a boxed 1.5"]),
-            ("isInt", &["a boxed 7"]),
+            ("isInt", &["the immediate 7"]),
+            ("isLong", &["a boxed 7L"]),
             ("isShare", &["a share of 7"]),
             ("isTodo", &["a share of a Todo"]),
             (
@@ -225,7 +246,8 @@ fn every_kind_of_word_against_every_kind_of_type() {
                     "false",
                     "'a'",
                     "a boxed 1.5",
-                    "a boxed 7",
+                    "the immediate 7",
+                    "a boxed 7L",
                     "a share of 7",
                     "a share of a Todo",
                 ],
@@ -240,7 +262,8 @@ fn every_kind_of_word_against_every_kind_of_type() {
                     "false",
                     "'a'",
                     "a boxed 1.5",
-                    "a boxed 7",
+                    "the immediate 7",
+                    "a boxed 7L",
                     "a share of 7",
                     "a share of a Todo",
                 ],
@@ -252,7 +275,8 @@ fn every_kind_of_word_against_every_kind_of_type() {
                     "true",
                     "false",
                     "a boxed 1.5",
-                    "a boxed 7",
+                    "the immediate 7",
+                    "a boxed 7L",
                     "a share of 7",
                     "a share of a Todo",
                 ],
@@ -265,7 +289,8 @@ fn every_kind_of_word_against_every_kind_of_type() {
                     "false",
                     "'a'",
                     "a boxed 1.5",
-                    "a boxed 7",
+                    "the immediate 7",
+                    "a boxed 7L",
                     "a share of a Todo",
                 ],
             ),
@@ -306,24 +331,24 @@ fn every_kind_of_word_against_every_kind_of_type() {
         // the fallback for every other word.
         let as_double: extern "C" fn(*const u64) -> f64 =
             std::mem::transmute(address(&program, "asDouble"));
-        let as_int: extern "C" fn(*const u64) -> i64 =
+        let as_int: extern "C" fn(*const u64) -> i32 =
             std::mem::transmute(address(&program, "asInt"));
         let as_char: extern "C" fn(*const u64) -> u32 =
             std::mem::transmute(address(&program, "asChar"));
-        let as_boolean: extern "C" fn(*const u64) -> i64 =
+        let as_boolean: extern "C" fn(*const u64) -> i32 =
             std::mem::transmute(address(&program, "asBoolean"));
         for (name, word) in words {
             let double = if name == "a boxed 1.5" { 1.5 } else { -1.0 };
             assert_eq!(as_double(&word), double, "asDouble of {}", name);
-            let int = if name == "a boxed 7" { 7 } else { -1 };
+            let int = if name == "the immediate 7" { 7 } else { -1 };
             assert_eq!(as_int(&word), int, "asInt of {}", name);
             let character = if name == "'a'" { 'a' } else { '?' };
             assert_eq!(as_char(&word), character as u32, "asChar of {}", name);
-            assert_eq!(as_boolean(&word), i64::from(name == "true"), "{}", name);
+            assert_eq!(as_boolean(&word), i32::from(name == "true"), "{}", name);
         }
 
         // No test and no cast that reads in place changed a count.
-        for word in [half, seven, shared_seven, a_todo] {
+        for word in [half, long_seven, shared_seven, a_todo] {
             assert_eq!(count_word(word), ONE_REFERENCE);
         }
 
@@ -357,7 +382,7 @@ fn every_kind_of_word_against_every_kind_of_type() {
             assert_eq!(as_any(word), word, "asAny of {}", name);
             prism_rt_word_release(word);
         }
-        for word in [half, seven, shared_seven, a_todo] {
+        for word in [half, long_seven, shared_seven, a_todo] {
             assert_eq!(count_word(word), ONE_REFERENCE);
             prism_rt_word_release(word);
         }
@@ -383,7 +408,7 @@ fn a_share_of_another_units_record_passes_the_test() {
     // SAFETY: the signatures are those of the functions above; the objects are live until
     // their releases.
     unsafe {
-        let make_todo: extern "C" fn(i64) -> u64 = std::mem::transmute(address(&program, "todo"));
+        let make_todo: extern "C" fn(i32) -> u64 = std::mem::transmute(address(&program, "todo"));
         let is_todo: extern "C" fn(*const u64) -> u8 =
             std::mem::transmute(address(&program, "isTodo"));
         let own = make_todo(1);
@@ -393,10 +418,15 @@ fn a_share_of_another_units_record_passes_the_test() {
         let elsewhere: &'static prism_runtime::TypeDescriptor =
             Box::leak(Box::new(prism_runtime::TypeDescriptor {
                 fingerprint: own_record.fingerprint,
-                ..prism_runtime::TypeDescriptor::new("main::Todo", own_record.size, 8, [0; 32])
+                ..prism_runtime::TypeDescriptor::new(
+                    "main::Todo",
+                    own_record.size,
+                    own_record.alignment,
+                    [0; 32],
+                )
             }));
         let foreign = prism_runtime::prism_rt_object_allocate(elsewhere, std::ptr::null()) as u64;
-        (foreign as *mut i64).write(2);
+        (foreign as *mut i32).write(2);
         assert_eq!(is_todo(&own), 1);
         assert_eq!(is_todo(&foreign), 1);
         // The type a reload changed: the same name, another fingerprint.

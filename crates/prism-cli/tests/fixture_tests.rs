@@ -672,6 +672,7 @@ const LAYOUT_SCENARIOS: &[&str] = &[
     "layout-of-a-state-handle",
     "value-struct-definition",
     "fields-ordered-by-alignment",
+    "fields-of-every-width",
     "payload-free-enum",
     "recursive-enum-with-heap-indirection",
     "a-small-payload-follows-the-tag",

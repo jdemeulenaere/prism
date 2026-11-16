@@ -1,10 +1,10 @@
 // expect: ok
-// run: 101
+// run: 0
 import /prism/collections/list_of
 import /prism/collections/sum_of
 import /prism/core
 
 fun main() {
-    val xs = listOf(9223372036854775807, 1)
+    val xs = listOf(2147483647, 1)
     println(xs.sumOf { x -> x })
 }

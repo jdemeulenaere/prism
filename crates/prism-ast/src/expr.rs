@@ -30,21 +30,17 @@ impl Eq for Literal {}
 /// The smallest and largest `Int` (D3 of `numeric-tower`): an integer literal without a suffix
 /// whose value is outside them is a `Long`, unless an integer type is expected. Every rule that
 /// asks whether a literal fits an `Int` reads them.
-pub const INT_MIN: i64 = i64::MIN;
-pub const INT_MAX: i64 = i64::MAX;
+pub const INT_MIN: i64 = i32::MIN as i64;
+pub const INT_MAX: i64 = i32::MAX as i64;
 
 /// Whether `value` is an `Int`.
 pub fn fits_int(value: i64) -> bool {
     (INT_MIN..=INT_MAX).contains(&value)
 }
 
-/// `value` wrapped to an `Int`: its low bits, sign-extended (D2 of `numeric-tower`).
+/// `value` wrapped to an `Int`: its low 32 bits, sign-extended (D2 of `numeric-tower`).
 pub fn wrap_int(value: i64) -> i64 {
-    if INT_MAX == i64::MAX {
-        value
-    } else {
-        value as i32 as i64
-    }
+    value as i32 as i64
 }
 
 impl std::hash::Hash for Literal {

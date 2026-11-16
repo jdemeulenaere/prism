@@ -1,0 +1,16 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun main() {
+    println(300.toByte())
+    println((-1).toLong())
+    println(3000000000.toInt())
+    println(1e10.toLong())
+    println(1e19.toLong())
+    println(16777217.toFloat())
+    println(0.1f.toDouble())
+    println(0.1.toFloat())
+    println((0f / 0f).toLong())
+    println(70000.toShort())
+}

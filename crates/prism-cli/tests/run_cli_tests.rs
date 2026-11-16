@@ -257,12 +257,12 @@ fn signatures_of_scalar_functions() {
     let dump = stdout(&dump);
     assert!(
         function_ir(&dump, "main::f")
-            .starts_with("function %\"main::f\"(i64, i8 uext, i32, f64, i64) -> f64 "),
+            .starts_with("function %\"main::f\"(i32, i8 uext, i32, f64, i64) -> f64 "),
         "{}",
         dump
     );
     let g = function_ir(&dump, "main::g");
-    assert!(g.starts_with("function %\"main::g\"(i64) "), "{}", g);
+    assert!(g.starts_with("function %\"main::g\"(i32) "), "{}", g);
     assert!(!g.lines().next().unwrap().contains("->"), "{}", g);
 }
 
@@ -430,9 +430,9 @@ fn signatures_of_functions_over_structs() {
             .to_string()
     };
     let before = signature_line(&directory);
-    // The result's address, the address of `p` and the 64-bit `n`; nothing is returned.
+    // The result's address, the address of `p` and the 32-bit `n`; nothing is returned.
     assert!(
-        before.starts_with("function %\"main::f\"(i64, i64, i64) "),
+        before.starts_with("function %\"main::f\"(i64, i64, i32) "),
         "{}",
         before
     );
@@ -462,7 +462,7 @@ fn dumping_a_file_s_layouts() {
         stdout(&first),
         "struct main::Point : Copy (size 16, align 8)\n  x: Double at 0\n  y: Double at 8\n\
          enum main::Color (size 1, align 1, tag u8 at 0)\n  Red\n  Green\n\
-         nullable Int? (size 16, align 8, tag u8 at 0)\n  payload Int at 8\n"
+         nullable Int? (size 8, align 4, tag u8 at 0)\n  payload Int at 4\n"
     );
     fs::remove_dir_all(&directory).ok();
 }
@@ -595,9 +595,9 @@ fn signature_of_a_function_over_strings() {
     assert_eq!(dump.status.code(), Some(0), "{}", stderr(&dump));
     let dump = stdout(&dump);
     let signature = function_ir(&dump, "main::greet").lines().next().unwrap();
-    // The result's address, the address of `name` and the 64-bit `n`; nothing is returned.
+    // The result's address, the address of `name` and the 32-bit `n`; nothing is returned.
     assert!(
-        signature.starts_with("function %\"main::greet\"(i64, i64, i64) "),
+        signature.starts_with("function %\"main::greet\"(i64, i64, i32) "),
         "{}",
         signature
     );
@@ -701,10 +701,10 @@ fn constructing_a_box_allocates_its_contents_size() {
         .split(',')
         .map(|constant| constant.trim().rsplit(' ').next().unwrap_or(""))
         .collect();
-    assert_eq!(values, ["16", "8"], "{}", calls[0]);
+    assert_eq!(values, ["8", "4"], "{}", calls[0]);
     // The point is written into the allocation after the call.
     let after = &ir[ir.find(calls[0]).unwrap()..];
-    assert!(after.contains("store notrap aligned"), "{}", ir);
+    assert!(after.contains("store notrap"), "{}", ir);
     fs::remove_dir_all(&directory).ok();
 }
 
@@ -1035,10 +1035,14 @@ fn the_bounds_check_in_the_ir_dump() {
     assert_eq!(dump.status.code(), Some(0), "{}", stderr(&dump));
     let dump = stdout(&dump);
     let get = function_ir(&dump, "main::get");
-    // The size is the word at offset 8, compared unsigned with the index.
+    // The size is the word at offset 8, compared unsigned with the index sign-extended to a word.
     assert!(get.contains("load.i64 notrap aligned "), "{}", get);
     assert!(get.contains("+8\n"), "{}", get);
-    assert!(get.contains("icmp.i64 uge"), "{}", get);
+    assert!(
+        get.contains("sextend.i64") && get.contains("icmp uge"),
+        "{}",
+        get
+    );
     assert!(
         calls_directly(get, "prism_rt_list_index_out_of_range"),
         "{}",
@@ -1118,7 +1122,7 @@ fn a_large_struct_is_compared_by_equality_glue() {
         large
     );
     assert_eq!(
-        large.matches("load.i64 notrap aligned v0").count(),
+        large.matches("load.i32 notrap aligned v0").count(),
         32,
         "{}",
         large
@@ -1126,7 +1130,7 @@ fn a_large_struct_is_compared_by_equality_glue() {
     let part = function_ir(&dump, "main#equals(main::Q)");
     assert!(!part.contains("= %\"main#equals("), "{}", part);
     assert_eq!(
-        part.matches("load.i64 notrap aligned v0").count(),
+        part.matches("load.i32 notrap aligned v0").count(),
         16,
         "{}",
         part
@@ -1519,7 +1523,7 @@ fn signature_of_a_function_taking_a_function_value() {
         "fun call(f: () -> Int): Int = f()\n",
     );
     let line = signature_line(&dump, "main::call");
-    assert!(line.contains("\"main::call\"(i64) -> i64"), "{}", line);
+    assert!(line.contains("\"main::call\"(i64) -> i32"), "{}", line);
 }
 
 /// code-generation: "Calling a callback parameter" (D1 of `composable-arguments-outlive`): a
@@ -1593,7 +1597,7 @@ fn closure_functions_and_descriptors_in_the_ir_dump() {
     // The closure takes its environment and returns an `Int`.
     let line = signature_line(&dump, "main::main#closure0");
     assert!(
-        line.contains("\"main::main#closure0\"(i64) -> i64"),
+        line.contains("\"main::main#closure0\"(i64) -> i32"),
         "{}",
         line
     );
@@ -1769,7 +1773,7 @@ fn an_escaping_parameter_is_represented_alike() {
         "fun call(f: escaping () -> Int): Int = f()\n",
     );
     let line = signature_line(&dump, "main::call");
-    assert!(line.contains("\"main::call\"(i64) -> i64"), "{}", line);
+    assert!(line.contains("\"main::call\"(i64) -> i32"), "{}", line);
 }
 
 /// code-generation: "Symbols of nested and default closures" (D4 of `closures`).
@@ -2254,7 +2258,7 @@ fn composable_signatures_and_calls() {
     );
     let label = clif_function(&directory, "main::Label");
     assert!(
-        label.contains("function %\"main::Label\"(i64, i64, i64)"),
+        label.contains("function %\"main::Label\"(i32, i64, i64)"),
         "{}",
         label
     );
@@ -2278,7 +2282,7 @@ fn signature_of_a_composable_taking_a_borrow() {
     );
     let show = clif_function(&directory, "main::Show");
     assert!(
-        show.contains("function %\"main::Show\"(i64, i64, i64, i64)"),
+        show.contains("function %\"main::Show\"(i64, i32, i64, i64)"),
         "{}",
         show
     );
@@ -2346,7 +2350,7 @@ fn entries_of_closures() {
     let directory = single_file(
         "closure_entries",
         "import /prism/core\nfun keep(f: escaping () -> Unit) {}\n\
-         fun main() { val a = 1; val b = 2; keep { println(a + b) }; val s = \"x\" + \"y\"; keep { println(s) } }\n",
+         fun main() { val a = 1L; val b = 2L; keep { println(a + b) }; val s = \"x\" + \"y\"; keep { println(s) } }\n",
     );
     let output = prism(&["dump-clif", "main.prism"], &directory);
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));

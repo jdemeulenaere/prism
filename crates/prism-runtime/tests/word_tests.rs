@@ -54,7 +54,7 @@ unsafe fn equals(left: u64, right: u64) -> bool {
     by_value != 0
 }
 
-unsafe fn hash(word: u64) -> i64 {
+unsafe fn hash(word: u64) -> i32 {
     prism_rt_word_hash(&word)
 }
 
@@ -104,7 +104,7 @@ fn a_box_made_by_the_runtime() {
         let word = prism_rt_box_long(-7, std::ptr::null());
         let descriptor = descriptor_of(word);
         assert!(std::ptr::eq(descriptor, &LONG_DESCRIPTOR));
-        assert_eq!(descriptor.name(), "Int");
+        assert_eq!(descriptor.name(), "Long");
         assert_eq!((descriptor.size, descriptor.flags), (8, 3));
         assert_eq!(*(word as *const i64), -7);
         assert_eq!(allocation_statistics().live_bytes, 24);
@@ -615,7 +615,7 @@ fn boxes_are_counted_while_allocations_are_instrumented() {
         prism_rt_word_release(prism_rt_box_long(1, std::ptr::null()));
         assert_eq!(
             box_counts(),
-            vec![("Double".to_string(), 3), ("Int".to_string(), 1)]
+            vec![("Double".to_string(), 3), ("Long".to_string(), 1)]
         );
         // An immediate is no box.
         prism_rt_word_release(TRUE);

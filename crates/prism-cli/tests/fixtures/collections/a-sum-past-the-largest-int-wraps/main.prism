@@ -1,0 +1,7 @@
+// expect: ok
+// run: 0
+import /prism/collections/list_of
+import /prism/collections/sum_of
+import /prism/core
+
+fun main() { println(listOf(2147483647, 1).sumOf { x -> x }) }

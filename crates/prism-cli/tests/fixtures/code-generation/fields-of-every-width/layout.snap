@@ -1,0 +1,6 @@
+struct main::T (size 24, align 8)
+  a: Int at 8
+  l: Long at 0
+  b: Byte at 18
+  s: Short at 16
+  x: Float at 12

@@ -1,0 +1,4 @@
+// expect: E4002
+fun g(l: Long) {
+    for (i in 0L..<l) {}
+}

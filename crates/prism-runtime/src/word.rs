@@ -58,8 +58,8 @@ const fn runtime_fingerprint(name: &str) -> [u8; 32] {
 }
 
 /// The name of the box of 64-bit integers in reports and cast errors: the name of the 64-bit
-/// integer type, `Int` until `numeric-tower` makes it `Long`.
-const LONG_NAME: &str = "Int";
+/// integer type (item 3 of `uniform-words`' landing orders with `numeric-tower`).
+const LONG_NAME: &str = "Long";
 
 /// The descriptor of every box of a 64-bit integer: 8 bytes, no drop and no trace entry, a
 /// leaf and a box. One per process; its address is what tells such a box from any other
@@ -460,8 +460,7 @@ pub unsafe extern "C" fn prism_rt_word_equals_at(left: *const u64, right: *const
     prism_rt_word_equals(*left, *right)
 }
 
-/// `hashCode()` of the word at `value` (D11), sign-extended to 64 bits, the width of an `Int`
-/// until `numeric-tower`:
+/// `hashCode()` of the word at `value` (D11), an `Int`:
 ///
 /// - 1231 or 1237 for a `Boolean` and the code for a `Char`, as Kotlin; the payload for the
 ///   other kinds of the runtime; through the hash entry of the registry's descriptor for an
@@ -477,8 +476,8 @@ pub unsafe extern "C" fn prism_rt_word_equals_at(left: *const u64, right: *const
 ///
 /// `value` must hold a word whose reference, if it is one, is to a live object.
 #[no_mangle]
-pub unsafe extern "C" fn prism_rt_word_hash(value: *const u64) -> i64 {
-    i64::from(hash_of(*value))
+pub unsafe extern "C" fn prism_rt_word_hash(value: *const u64) -> i32 {
+    hash_of(*value)
 }
 
 unsafe fn hash_of(word: u64) -> i32 {
@@ -830,7 +829,7 @@ mod tests {
             let integer = prism_rt_box_long(7, no_site);
             assert_eq!(
                 class_cast_detail(integer, &INT_CONTENTS, "Rc<Int>"),
-                "Int cannot be cast to Rc<Int>"
+                "Long cannot be cast to Rc<Int>"
             );
             // An immediate of an id nothing is published for, and a wide immediate.
             assert_eq!(

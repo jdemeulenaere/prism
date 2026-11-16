@@ -75,8 +75,8 @@ fn function<F: Copy>(program: &Program, symbol: &str) -> F {
     unsafe { std::mem::transmute_copy(&address) }
 }
 
-type IntToInt = extern "C" fn(i64) -> i64;
-type IntsToInt = extern "C" fn(i64, i64) -> i64;
+type IntToInt = extern "C" fn(i32) -> i32;
+type IntsToInt = extern "C" fn(i32, i32) -> i32;
 
 #[test]
 fn identity_and_if() {
@@ -86,7 +86,7 @@ fn identity_and_if() {
     );
     let id: IntToInt = function(&program, "main::id");
     assert_eq!(id(42), 42);
-    assert_eq!(id(i64::MIN), i64::MIN);
+    assert_eq!(id(i32::MIN), i32::MIN);
     let sign: IntToInt = function(&program, "main::sign");
     assert_eq!([sign(-5), sign(0), sign(7)], [-1, 0, 1]);
 }
@@ -133,8 +133,8 @@ fn for_over_both_range_kinds_with_break_and_continue() {
              for (i in 0..<n) { var j = 0; while (true) { if (j == i) break; j += 1; count += 1 } }\n\
              return count\n\
          }\n\
-         fun last_two(): Int { var times = 0; for (i in 9223372036854775806..9223372036854775807) times += 1; return times }\n\
-         fun last_one(): Int { var last = 0; for (i in 9223372036854775806..<9223372036854775807) last = i; return last }\n",
+         fun last_two(): Int { var times = 0; for (i in 2147483646..2147483647) times += 1; return times }\n\
+         fun last_one(): Int { var last = 0; for (i in 2147483646..<2147483647) last = i; return last }\n",
     );
     let half_open: IntToInt = function(&program, "main::half_open");
     assert_eq!([half_open(5), half_open(0), half_open(-3)], [8, 0, 0]);
@@ -144,10 +144,10 @@ fn for_over_both_range_kinds_with_break_and_continue() {
     assert_eq!(stored(10), 6);
     let nested: IntToInt = function(&program, "main::nested");
     assert_eq!(nested(4), 6);
-    let last_two: extern "C" fn() -> i64 = function(&program, "main::last_two");
+    let last_two: extern "C" fn() -> i32 = function(&program, "main::last_two");
     assert_eq!(last_two(), 2);
-    let last_one: extern "C" fn() -> i64 = function(&program, "main::last_one");
-    assert_eq!(last_one(), i64::MAX - 1);
+    let last_one: extern "C" fn() -> i32 = function(&program, "main::last_one");
+    assert_eq!(last_one(), i32::MAX - 1);
 }
 
 #[test]
@@ -162,25 +162,31 @@ fn integer_operators_on_boundary_values() {
          fun compound(a: Int): Int { var n = a; n *= 3; n -= 1; n /= 2; n %= 5; n += 10; return n }\n",
     );
     let add: IntsToInt = function(&program, "main::add");
-    assert_eq!(add(i64::MAX - 1, 1), i64::MAX);
+    assert_eq!(add(i32::MAX - 1, 1), i32::MAX);
     assert_eq!(add(-3, 5), 2);
     let sub: IntsToInt = function(&program, "main::sub");
-    assert_eq!(sub(i64::MIN + 1, 1), i64::MIN);
+    assert_eq!(sub(i32::MIN + 1, 1), i32::MIN);
     let mul: IntsToInt = function(&program, "main::mul");
     assert_eq!(mul(-4, 5), -20);
-    assert_eq!(mul(i64::MIN, 1), i64::MIN);
+    assert_eq!(mul(i32::MIN, 1), i32::MIN);
     let div: IntsToInt = function(&program, "main::div");
     assert_eq!(
-        [div(-7, 2), div(7, -2), div(i64::MIN, 1)],
-        [-3, -3, i64::MIN]
+        [div(-7, 2), div(7, -2), div(i32::MIN, 1)],
+        [-3, -3, i32::MIN]
     );
     let rem: IntsToInt = function(&program, "main::rem");
     assert_eq!(
-        [rem(-7, 2), rem(7, -2), rem(i64::MIN, -1), rem(5, -1)],
+        [rem(-7, 2), rem(7, -2), rem(i32::MIN, -1), rem(5, -1)],
         [-1, 1, 0, 0]
     );
     let neg: IntToInt = function(&program, "main::neg");
-    assert_eq!([neg(5), neg(i64::MAX)], [-5, -i64::MAX]);
+    assert_eq!([neg(5), neg(i32::MAX)], [-5, -i32::MAX]);
+    // `+`, `-`, `*`, unary `-` and the smallest value divided by -1 wrap (D2 of `numeric-tower`).
+    assert_eq!(add(i32::MAX, 1), i32::MIN);
+    assert_eq!(sub(i32::MIN, 1), i32::MAX);
+    assert_eq!(mul(i32::MAX, 2), -2);
+    assert_eq!(div(i32::MIN, -1), i32::MIN);
+    assert_eq!(neg(i32::MIN), i32::MIN);
     let compound: IntToInt = function(&program, "main::compound");
     // ((5 * 3 - 1) / 2) % 5 + 10
     assert_eq!(compound(5), 12);
@@ -232,7 +238,7 @@ fn double_operators_and_comparisons() {
 #[test]
 fn calls_through_slots() {
     let program = compile(
-        "fun fact(n: Int): Int = if (n <= 1) 1 else n * fact(n - 1)\n\
+        "fun fact(n: Long): Long = if (n <= 1) 1 else n * fact(n - 1)\n\
          fun twice(n: Int): Int = n * 2\n\
          fun quad(n: Int): Int = twice(twice(n))\n\
          fun scale(a: Int, b: Int = a + 1): Int = a * b\n\
@@ -241,7 +247,7 @@ fn calls_through_slots() {
          fun bumped(n: Int): Int { var m = n; bump(&mut m); bump(&mut m); return m }\n\
          fun cloned(n: Int): Int { val c = n.clone(); return c + 1 }\n",
     );
-    let fact: IntToInt = function(&program, "main::fact");
+    let fact: extern "C" fn(i64) -> i64 = function(&program, "main::fact");
     assert_eq!(fact(20), 2432902008176640000);
     let quad: IntToInt = function(&program, "main::quad");
     assert_eq!(quad(3), 12);
@@ -331,7 +337,7 @@ fn a_slot_nothing_defines_holds_the_unlinked_stub() {
 
 // Aggregates (D9 to D17 of `codegen-aggregates`).
 
-type ToInt = extern "C" fn() -> i64;
+type ToInt = extern "C" fn() -> i32;
 type ToBool = extern "C" fn() -> u8;
 
 #[test]
@@ -352,8 +358,8 @@ fn fields_are_read_and_written_in_place() {
     let fields: IntToInt = function(&program, "main::fields");
     assert_eq!(fields(4), 7000 + 800 + 40 + 5);
     // A result in memory is written through the address passed first.
-    let make: extern "C" fn(*mut [i64; 2], i64) = function(&program, "main::make");
-    let mut point = [0i64; 2];
+    let make: extern "C" fn(*mut [i32; 2], i32) = function(&program, "main::make");
+    let mut point = [0i32; 2];
     make(&mut point, 41);
     assert_eq!(point, [41, 42]);
 }
@@ -375,7 +381,7 @@ fn enums_and_nullables_of_both_kinds() {
     );
     let color: IntToInt = function(&program, "main::color");
     assert_eq!([color(0), color(1), color(2)], [0, 1, 2]);
-    let same_shape: extern "C" fn(i64, i64) -> u8 = function(&program, "main::same_shape");
+    let same_shape: extern "C" fn(i32, i32) -> u8 = function(&program, "main::same_shape");
     assert_eq!(
         [
             same_shape(0, 0),
@@ -390,9 +396,9 @@ fn enums_and_nullables_of_both_kinds() {
     assert_eq!([or_minus(8), or_minus(3)], [4, -1]);
     let viewed: IntToInt = function(&program, "main::viewed");
     assert_eq!([viewed(2), viewed(3)], [4, -2]);
-    // `Int?` is a tag byte and the payload at offset 8.
-    let half: extern "C" fn(*mut [i64; 2], i64) = function(&program, "main::half");
-    let mut value = [-1i64; 2];
+    // `Int?` is a tag byte and the payload at offset 4.
+    let half: extern "C" fn(*mut [i32; 2], i32) = function(&program, "main::half");
+    let mut value = [-1i32; 2];
     half(&mut value, 10);
     assert_eq!((value[0] & 0xff, value[1]), (1, 5));
     half(&mut value, 3);
@@ -465,9 +471,9 @@ fn equality_of_structs_enums_and_nullables() {
 
 static AGGREGATE_INITIALIZATIONS: AtomicUsize = AtomicUsize::new(0);
 
-extern "C" fn counting_point_initializer(result: *mut [i64; 2]) {
+extern "C" fn counting_point_initializer(result: *mut [i32; 2]) {
     AGGREGATE_INITIALIZATIONS.fetch_add(1, Ordering::SeqCst);
-    // SAFETY: the accessor passes the value's storage, 16 bytes aligned to 8.
+    // SAFETY: the accessor passes the value's storage, 8 bytes aligned to 4.
     unsafe { *result = [3, 4] };
 }
 
@@ -480,7 +486,7 @@ fn a_top_level_struct_initializes_once() {
     );
     program.table().set(
         "main::ORIGIN#init",
-        counting_point_initializer as extern "C" fn(*mut [i64; 2]) as *const u8,
+        counting_point_initializer as extern "C" fn(*mut [i32; 2]) as *const u8,
     );
     let read: ToInt = function(&program, "main::read");
     assert_eq!(read(), 344);
@@ -999,7 +1005,7 @@ fn closures_read_and_write_every_kind_of_captured_place() {
     assert_eq!(default_input(5), 15);
     let nested: IntToInt = function(&program, "main::nested");
     assert_eq!(nested(7), 8);
-    let aggregate: extern "C" fn(*const [i64; 2]) -> i64 = function(&program, "main::aggregate");
+    let aggregate: extern "C" fn(*const [i32; 2]) -> i32 = function(&program, "main::aggregate");
     assert_eq!(aggregate(&[3, 4]), 7);
 }
 
@@ -1094,7 +1100,7 @@ fn lists_hold_move_clone_and_free_their_elements() {
     });
     assert!(made > 10, "{}", made);
     // Growth by doubling from 4: 0, then 4, 8, 16 for twenty adds.
-    let grown = checked(|| assert_eq!(ints(20), (0..19).sum::<i64>() + 100 + 19 + 19));
+    let grown = checked(|| assert_eq!(ints(20), (0..19).sum::<i32>() + 100 + 19 + 19));
     assert_eq!(grown, 4, "{}", grown);
 }
 
@@ -1139,10 +1145,10 @@ fn compose_entry_points_resolve() {
         assert_eq!(found.address, function.address);
     }
     let source = "package prism\n\
-        public fun stale(): Int = prism_compose_root_scope(0)\n\
+        public fun stale(): Long = prism_compose_root_scope(0)\n\
         public fun touch(): Unit = prism_compose_invalidate(12345)\n\
-        external fun prism_compose_root_scope(composition: Int): Int\n\
-        external fun prism_compose_invalidate(scope: Int): Unit\n";
+        external fun prism_compose_root_scope(composition: Long): Long\n\
+        external fun prism_compose_invalidate(scope: Long): Unit\n";
     let program = compile_files(lower_files(&[("prism/test", source)]));
     let touch: extern "C" fn() = function(&program, "prism/test::touch");
     // Invalidating a word that names no scope does nothing.
@@ -1184,7 +1190,7 @@ fn a_ui_entry_point_declared_with_the_wrong_signature() {
     assert_eq!(errors[0].code(), "E6005");
     let notes = errors[0].notes.join("\n");
     assert!(
-        notes.contains("'prism_ui_set_enabled' is (i64, i8)") && notes.contains("(i64, f64)"),
+        notes.contains("'prism_ui_set_enabled' is (i64, i8)") && notes.contains("(i32, f64)"),
         "{}",
         notes
     );
@@ -1239,8 +1245,8 @@ fn ui_entry_points_resolve() {
 #[test]
 fn content_given_to_an_external() {
     let source = "package prism\n\
-        private external fun prism_compose_start_composable(content: compose () -> Unit): Int\n\
-        public fun start(content: compose () -> Unit): Int = prism_compose_start_composable(content)\n";
+        private external fun prism_compose_start_composable(content: compose () -> Unit): Long\n\
+        public fun start(content: compose () -> Unit): Long = prism_compose_start_composable(content)\n";
     let file = lower_files(&[("prism/test", source)]).remove(0);
     check_file(&file).expect("the signature matches the entry point's");
     let dump = crate::dump::dump_file(&file).expect("it lowers");
@@ -1446,7 +1452,7 @@ fn the_record_of_a_remembered_value() {
     );
     let artifact = unit_artifact(&file);
     let point = emitted_descriptor(&artifact, "main#type(main::Point)").expect("a descriptor");
-    assert_eq!((point.record.size, point.record.alignment), (8, 8));
+    assert_eq!((point.record.size, point.record.alignment), (4, 4));
     assert_eq!(point.record.flags, prism_runtime::NO_CYCLE_FLAG);
     assert_eq!(point.name, b"main::Point");
     // No drop for a `Copy` value, no trace, the type's equality glue.
@@ -1459,7 +1465,7 @@ fn the_record_of_a_remembered_value() {
     assert_eq!(point.relocations.len(), 2, "{:?}", point.relocations);
     // The record of the `Int` the composable keeps, beside it.
     let int = emitted_descriptor(&artifact, "main#type(Int)").expect("a descriptor");
-    assert_eq!((int.record.size, int.record.alignment), (8, 8));
+    assert_eq!((int.record.size, int.record.alignment), (4, 4));
     assert_eq!(int.name, b"Int");
     assert_eq!(
         int.entry(offset_of!(TypeDescriptor, equals)),

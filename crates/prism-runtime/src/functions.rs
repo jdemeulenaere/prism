@@ -323,7 +323,7 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
     RuntimeFunction {
         name: "prism_rt_int_to_string",
         address: RuntimeAddress(prism_rt_int_to_string as *const u8),
-        parameters: &[Pointer, I64],
+        parameters: &[Pointer, I32],
         result: None,
         never_returns: false,
     },
@@ -473,7 +473,7 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         name: "prism_rt_word_hash",
         address: RuntimeAddress(prism_rt_word_hash as *const u8),
         parameters: &[Pointer],
-        result: Some(I64),
+        result: Some(I32),
         never_returns: false,
     },
     RuntimeFunction {
@@ -517,7 +517,7 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
     RuntimeFunction {
         name: "prism_rt_exit",
         address: RuntimeAddress(prism_rt_exit as *const u8),
-        parameters: &[I64],
+        parameters: &[I32],
         result: None,
         never_returns: true,
     },

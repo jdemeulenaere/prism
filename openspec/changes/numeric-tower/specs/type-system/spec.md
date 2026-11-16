@@ -254,3 +254,14 @@ Each argument expression MUST be checked once, whatever the number of candidates
 #### Scenario: Arguments are checked the same number of times
 - **WHEN** a test of the type checker checks one call with four arguments against one function, and against that function among sixteen overloads
 - **THEN** the checker builds the same expression nodes for the arguments in both, each argument expression having been checked once
+
+### Requirement: A Struct May Have a Companion Value
+A top-level `val` MAY have the name of a struct declared in the same file, as that struct's companion value. The name MUST then mean the struct in a type position and the struct's constructor as the callee of a call. Anywhere else in a value position, as a receiver or before `.field` included, it MUST mean the value.
+
+#### Scenario: A companion value and its struct
+- **WHEN** a file declares `struct Color : Copy { val argb: Long }`, `struct Colors : Copy { val Red: Color }`, `val Color: Colors = Colors(Red = Color(0xFFFF0000))` and `fun pick(c: Color): Long = c.argb`, and `fun main() { println(pick(Color.Red)); println(pick(Color(7))) }` runs
+- **THEN** it prints `4294901760` and `7`: `Color` is the struct in `c: Color`, the constructor in `Color(7)`, and the value in `Color.Red`
+
+#### Scenario: An extension called on a companion value
+- **WHEN** a file declares `struct Gap : Copy { val size: Int }`, `struct Gaps : Copy { val None: Gap }`, `val Gap: Gaps = Gaps(Gap(0))` and `fun Gaps.of(size: Int): Gap = Gap(size)`, and `fun main() { println(Gap.of(8).size) }` runs
+- **THEN** it prints `8`

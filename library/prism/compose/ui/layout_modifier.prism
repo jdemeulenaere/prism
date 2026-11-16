@@ -72,14 +72,14 @@ internal fun MeasureScope.measureElement(
             measurable.element,
             Constraints(minWidth, maxWidth, minHeight, maxHeight),
         )
-        var width = rest.width + horizontal
+        var width = sizeSum(rest.width, horizontal)
         if (width > constraints.maxWidth) {
             width = constraints.maxWidth
         }
         if (width < constraints.minWidth) {
             width = constraints.minWidth
         }
-        var height = rest.height + vertical
+        var height = sizeSum(rest.height, vertical)
         if (height > constraints.maxHeight) {
             height = constraints.maxHeight
         }
@@ -170,6 +170,13 @@ internal fun MeasureScope.measureElement(
         prism_ui_layout_rest(node, element, rest.width, rest.height, 0, 0)
         MeasureResult(rest.width, rest.height, node, element)
     }
+}
+
+// The sum of a size and a padding, at most `Int`'s largest value: a size never wraps (D9 of
+// `numeric-tower`), however large `Constraints.Infinity` and the padding are.
+private fun sizeSum(size: Int, padding: Int): Int {
+    val sum = size.toLong() + padding
+    return if (sum > Constraints.Infinity) Constraints.Infinity else sum.toInt()
 }
 
 // A step's `layout(width, height) { rest.place(x, y) }` in one call: gives the chain from the

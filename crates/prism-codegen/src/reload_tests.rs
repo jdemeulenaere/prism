@@ -92,7 +92,7 @@ fn storage_is_imported_by_the_unit() {
     }
     assert_eq!(unit.values.len(), 1);
     assert_eq!(unit.values[0].symbol, "lib/config::LIMIT");
-    assert_eq!((unit.values[0].size, unit.values[0].align), (8, 8));
+    assert_eq!((unit.values[0].size, unit.values[0].align), (4, 4));
     let text = dump_file(&files[0]).expect("the file dumps");
     let accessor = &text[text
         .find("function lib/config::LIMIT#get\n")

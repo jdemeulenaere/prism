@@ -57,13 +57,13 @@ fn the_header_of_a_new_object() {
     assert!(!object.is_null());
     // SAFETY: `make` returned a reference to a live object, whose contents are an `Int`.
     unsafe {
-        assert_eq!(*(object as *const i64), 7);
+        assert_eq!(*(object as *const i32), 7);
         let header = header(object);
         assert_eq!(header.count, 65536);
         let descriptor: &TypeDescriptor = &*header.descriptor;
         assert_eq!(descriptor.name(), "Int");
-        assert_eq!(descriptor.size, 8);
-        assert_eq!(descriptor.alignment, 8);
+        assert_eq!(descriptor.size, 4);
+        assert_eq!(descriptor.alignment, 4);
         // An `Int` needs no drop and holds nothing to trace.
         assert!(descriptor.drop.is_none());
         assert!(descriptor.trace.is_none());
@@ -72,7 +72,7 @@ fn the_header_of_a_new_object() {
         let statistics = allocation_statistics();
         assert_eq!(
             (statistics.live_allocations, statistics.live_bytes),
-            (1, 24)
+            (1, 20)
         );
         prism_rt_object_release(object);
     }
@@ -228,11 +228,11 @@ fn tracing_a_value_with_many_lists() {
         let trace = (*header(object).descriptor).trace.expect("a trace entry");
         trace(object, record_visit, std::ptr::null_mut());
         let visits = VISITS.lock().unwrap().clone();
-        let ids: Vec<i64> = visits
+        let ids: Vec<i32> = visits
             .iter()
-            .map(|(_, leaf)| *(*leaf as *const i64))
+            .map(|(_, leaf)| *(*leaf as *const i32))
             .collect();
-        let expected: Vec<i64> = (0..11).flat_map(|i| [i, 100 + i]).collect();
+        let expected: Vec<i32> = (0..11).flat_map(|i| [i, 100 + i]).collect();
         assert_eq!(ids, expected);
         prism_rt_object_release(object);
     }

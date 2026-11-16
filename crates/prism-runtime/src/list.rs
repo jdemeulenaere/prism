@@ -28,8 +28,28 @@ pub struct PrismList {
     pub capacity: usize,
 }
 
-/// The capacity of a list of zero-sized elements, which never allocates: the largest `Int`.
-pub const ZERO_SIZED_CAPACITY: usize = i64::MAX as usize;
+/// The most elements a list holds, and the most bytes of text a string holds: the largest
+/// `Int`, so that `size` and `length` are exact `Int`s (D9 of `numeric-tower`). Passing it is
+/// "out of memory", where Kotlin on the JVM throws `OutOfMemoryError`.
+pub const MAXIMUM_LENGTH: usize = i32::MAX as usize;
+
+/// The capacity of a list of zero-sized elements, which never allocates: the largest `Int`, so
+/// that the add past it reaches the growth path, which refuses it.
+pub const ZERO_SIZED_CAPACITY: usize = MAXIMUM_LENGTH;
+
+/// The capacity a full list of `capacity` elements of `element_size` bytes grows to: twice it,
+/// or [`FIRST_CAPACITY`] from 0, at most [`MAXIMUM_LENGTH`]; `None`, "out of memory", for a
+/// list already at the limit, zero-sized elements included (D9 of `numeric-tower`).
+pub(crate) fn grown_capacity(capacity: usize, element_size: usize) -> Option<usize> {
+    if element_size == 0 || capacity >= MAXIMUM_LENGTH {
+        return None;
+    }
+    Some(if capacity == 0 {
+        FIRST_CAPACITY
+    } else {
+        capacity.saturating_mul(2).min(MAXIMUM_LENGTH)
+    })
+}
 
 /// The capacity of a list's first buffer (D14 of `collections`, Rust's minimum for small
 /// elements).
@@ -59,6 +79,9 @@ pub unsafe extern "C" fn prism_rt_list_with_capacity(
     element_size: usize,
     element_alignment: usize,
 ) {
+    if capacity > MAXIMUM_LENGTH {
+        panic_without_location(PanicKind::OutOfMemory, "");
+    }
     let empty = std::ptr::without_provenance_mut(element_alignment);
     let list = if element_size == 0 {
         PrismList {
@@ -83,9 +106,9 @@ pub unsafe extern "C" fn prism_rt_list_with_capacity(
     destination.write(list);
 }
 
-/// Grows the buffer of the full list `list` to twice its capacity, or to [`FIRST_CAPACITY`]
-/// from 0, keeping its elements (D14 of `collections`). Never called for zero-sized elements,
-/// whose capacity is never reached.
+/// Grows the buffer of the full list `list` to its [`grown_capacity`], keeping its elements (D14
+/// of `collections`): a full list at the largest `Int`, of zero-sized elements too, is "out of
+/// memory" (D9 of `numeric-tower`).
 ///
 /// # Safety
 ///
@@ -98,16 +121,8 @@ pub unsafe extern "C" fn prism_rt_list_grow(
     element_alignment: usize,
 ) {
     let list = &mut *list;
-    if element_size == 0 {
-        return;
-    }
-    let capacity = if list.capacity == 0 {
-        FIRST_CAPACITY
-    } else {
-        list.capacity
-            .checked_mul(2)
-            .unwrap_or_else(|| panic_without_location(PanicKind::OutOfMemory, ""))
-    };
+    let capacity = grown_capacity(list.capacity, element_size)
+        .unwrap_or_else(|| panic_without_location(PanicKind::OutOfMemory, ""));
     let bytes = buffer_bytes(capacity, element_size);
     list.pointer = if list.capacity == 0 {
         prism_rt_allocate(bytes, element_alignment)
@@ -265,6 +280,18 @@ pub unsafe extern "C" fn prism_rt_list_empty(
 
 #[cfg(test)]
 mod tests {
+    /// execution: "A list at the limit": a full list of zero-sized elements at the largest
+    /// `Int` does not grow, nor does any list at that capacity, and a doubling stops at it.
+    #[test]
+    fn a_list_at_the_limit() {
+        use super::*;
+        assert_eq!(grown_capacity(ZERO_SIZED_CAPACITY, 0), None);
+        assert_eq!(grown_capacity(MAXIMUM_LENGTH, 8), None);
+        assert_eq!(grown_capacity(1 << 30, 8), Some(MAXIMUM_LENGTH));
+        assert_eq!(grown_capacity(0, 8), Some(FIRST_CAPACITY));
+        assert_eq!(MAXIMUM_LENGTH, 2_147_483_647);
+    }
+
     use super::*;
     use crate::allocation::{allocation_statistics, start_tracking, test_lock};
 

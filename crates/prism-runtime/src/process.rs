@@ -15,9 +15,9 @@ pub fn exit_status(status: i64) -> i32 {
 /// error. Under a watch session it ends the program's run instead, as `main` returning with
 /// that status does.
 #[no_mangle]
-pub extern "C" fn prism_rt_exit(status: i64) -> ! {
+pub extern "C" fn prism_rt_exit(status: i32) -> ! {
     flush();
-    stop_program(exit_status(status), true)
+    stop_program(exit_status(i64::from(status)), true)
 }
 
 #[cfg(test)]

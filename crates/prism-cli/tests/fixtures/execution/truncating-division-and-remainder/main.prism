@@ -3,7 +3,7 @@
 import /prism/core
 
 fun main() {
-    val m = -9223372036854775807 - 1
+    val m = -2147483647 - 1
     println(-7 / 2)
     println(-7 % 2)
     println(7 % -2)

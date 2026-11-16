@@ -1,4 +1,4 @@
-allocation check: allocations still live at exit: 4 (112 bytes)
+allocation check: allocations still live at exit: 4 (104 bytes)
 allocation check: objects still live at exit: 4
   main::Leaf, created at main.prism:7:21: 1
   main::Leaf, created at main.prism:8:21: 1

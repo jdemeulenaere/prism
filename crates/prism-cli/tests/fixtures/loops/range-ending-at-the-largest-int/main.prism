@@ -4,7 +4,7 @@ import /prism/core
 
 fun main() {
     var times = 0
-    for (i in 9223372036854775806..9223372036854775807) {
+    for (i in 2147483646..2147483647) {
         println(i)
         times += 1
     }

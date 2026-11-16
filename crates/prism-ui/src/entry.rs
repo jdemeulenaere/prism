@@ -14,7 +14,7 @@ use crate::handlers::HandlerKind;
 use crate::layout::{self, Position};
 use crate::modifier::ModifierMirror;
 use crate::runtime::{
-    AlignmentMirror, ConstraintsMirror, LinePropertiesMirror, MeasuredChildMirror,
+    narrow, AlignmentMirror, ConstraintsMirror, LinePropertiesMirror, MeasuredChildMirror,
     ParentDataMirror, PlaceableMirror,
 };
 use crate::setters;
@@ -40,7 +40,8 @@ pub unsafe extern "C" fn prism_ui_set_text(node: u64, text: *const PrismString) 
 
 /// Sets a node's text style: a colour's `argb` word and a font size, either unspecified.
 #[no_mangle]
-pub extern "C" fn prism_ui_set_text_style(node: u64, color: i64, font_size: i64) {
+pub extern "C" fn prism_ui_set_text_style(node: u64, color: i64, font_size: i32) {
+    let font_size = i64::from(font_size);
     or_raise(setters::set_text_style(NodeId(node), color, font_size))
 }
 
@@ -57,13 +58,16 @@ pub unsafe extern "C" fn prism_ui_set_modifier(node: u64, modifier: *const u8) {
 
 /// Sets a row's or column's arrangement: its code and spacing.
 #[no_mangle]
-pub extern "C" fn prism_ui_set_arrangement(node: u64, code: i64, space: i64) {
+pub extern "C" fn prism_ui_set_arrangement(node: u64, code: i32, space: i32) {
+    let code = i64::from(code);
+    let space = i64::from(space);
     or_raise(setters::set_arrangement(NodeId(node), code, space))
 }
 
 /// Sets a box's, row's or column's alignment code.
 #[no_mangle]
-pub extern "C" fn prism_ui_set_alignment(node: u64, code: i64) {
+pub extern "C" fn prism_ui_set_alignment(node: u64, code: i32) {
+    let code = i64::from(code);
     or_raise(setters::set_alignment(NodeId(node), code))
 }
 
@@ -162,16 +166,17 @@ pub extern "C" fn prism_ui_set_measure_policy(node: u64, policy: u64) {
 pub unsafe extern "C" fn prism_ui_measure(
     result: *mut PlaceableMirror,
     node: u64,
-    element: u64,
+    element: i32,
     constraints: *const ConstraintsMirror,
 ) {
+    let element = element as u64;
     let position = Position::of_words(node, element);
     let size = or_raise(layout::measure_position(position, (*constraints).into()));
     result.write(PlaceableMirror {
         node,
-        element,
-        width: size.width,
-        height: size.height,
+        element: element as i32,
+        width: narrow(size.width),
+        height: narrow(size.height),
     });
 }
 
@@ -185,15 +190,18 @@ pub unsafe extern "C" fn prism_ui_measure(
 pub unsafe extern "C" fn prism_ui_measured(result: *mut MeasuredChildMirror, node: u64) {
     let (size, alignment) = or_raise(layout::measured_child(NodeId(node)));
     result.write(MeasuredChildMirror {
-        width: size.width,
-        height: size.height,
-        alignment: alignment.map_or(-1, |alignment| alignment.code()),
+        width: narrow(size.width),
+        height: narrow(size.height),
+        alignment: alignment.map_or(-1, |alignment| narrow(alignment.code())),
     });
 }
 
 /// The start of `layout(width, height) { ... }` in the measurement of `node` from `element`.
 #[no_mangle]
-pub extern "C" fn prism_ui_begin_placement(node: u64, element: u64, width: i64, height: i64) {
+pub extern "C" fn prism_ui_begin_placement(node: u64, element: i32, width: i32, height: i32) {
+    let element = element as u64;
+    let width = i64::from(width);
+    let height = i64::from(height);
     or_raise(layout::begin_placement(
         Position::of_words(node, element),
         width,
@@ -203,7 +211,8 @@ pub extern "C" fn prism_ui_begin_placement(node: u64, element: u64, width: i64, 
 
 /// The end of `layout`'s placement block.
 #[no_mangle]
-pub extern "C" fn prism_ui_end_placement(node: u64, element: u64) {
+pub extern "C" fn prism_ui_end_placement(node: u64, element: i32) {
+    let element = element as u64;
     or_raise(layout::end_placement(Position::of_words(node, element)))
 }
 
@@ -212,12 +221,16 @@ pub extern "C" fn prism_ui_end_placement(node: u64, element: u64) {
 #[no_mangle]
 pub extern "C" fn prism_ui_place(
     parent: u64,
-    parent_element: u64,
+    parent_element: i32,
     child: u64,
-    child_element: u64,
-    x: i64,
-    y: i64,
+    child_element: i32,
+    x: i32,
+    y: i32,
 ) {
+    let parent_element = parent_element as u64;
+    let child_element = child_element as u64;
+    let x = i64::from(x);
+    let y = i64::from(y);
     or_raise(layout::place(
         Position::of_words(parent, parent_element),
         Position::of_words(child, child_element),
@@ -230,12 +243,17 @@ pub extern "C" fn prism_ui_place(
 #[no_mangle]
 pub extern "C" fn prism_ui_layout_rest(
     node: u64,
-    element: u64,
-    width: i64,
-    height: i64,
-    x: i64,
-    y: i64,
+    element: i32,
+    width: i32,
+    height: i32,
+    x: i32,
+    y: i32,
 ) {
+    let element = element as u64;
+    let width = i64::from(width);
+    let height = i64::from(height);
+    let x = i64::from(x);
+    let y = i64::from(y);
     or_raise(layout::layout_rest(
         Position::of_words(node, element),
         width,
@@ -255,9 +273,9 @@ pub unsafe extern "C" fn prism_ui_line_properties(result: *mut LinePropertiesMir
     let (arrangement, alignment) = or_raise(layout::line_properties(NodeId(node)));
     let (code, space) = arrangement.words();
     result.write(LinePropertiesMirror {
-        code,
-        space,
-        alignment: alignment.code(),
+        code: narrow(code),
+        space: narrow(space),
+        alignment: narrow(alignment.code()),
     });
 }
 
@@ -270,7 +288,7 @@ pub unsafe extern "C" fn prism_ui_line_properties(result: *mut LinePropertiesMir
 pub unsafe extern "C" fn prism_ui_alignment(result: *mut AlignmentMirror, node: u64) {
     let alignment = or_raise(layout::alignment(NodeId(node)));
     result.write(AlignmentMirror {
-        code: alignment.code(),
+        code: narrow(alignment.code()),
     });
 }
 
@@ -284,7 +302,7 @@ pub unsafe extern "C" fn prism_ui_parent_data(result: *mut ParentDataMirror, nod
     let (weight, fill, alignment) = or_raise(layout::parent_data(NodeId(node)));
     result.write(ParentDataMirror {
         weight,
-        alignment: alignment.map_or(-1, |alignment| alignment.code()),
+        alignment: alignment.map_or(-1, |alignment| narrow(alignment.code())),
         fill: fill as u8,
     });
 }
@@ -302,11 +320,13 @@ pub unsafe extern "C" fn prism_ui_parent_data(result: *mut ParentDataMirror, nod
 #[no_mangle]
 pub unsafe extern "C" fn prism_ui_run_app(
     title: *const PrismString,
-    width: i64,
-    height: i64,
+    width: i32,
+    height: i32,
     content: *mut u8,
     element_measurer: *const u8,
 ) {
+    let width = i64::from(width);
+    let height = i64::from(height);
     let content =
         prism_compose::RootContent::Composable(prism_runtime::FunctionValue::read_from(content));
     // Held for the call, which borrows it: the app releases the registration when it ends.

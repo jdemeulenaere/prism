@@ -68,9 +68,8 @@ pub const PANIC_EXIT_STATUS: i32 = 101;
 #[repr(u32)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PanicKind {
-    /// An `Int` operation whose exact result does not fit; the detail is the operator.
-    IntegerOverflow = 0,
-    /// `/` or `%` of an `Int` by zero.
+    // 0 was `IntegerOverflow`, removed by `numeric-tower`: integer arithmetic wraps.
+    /// `/` or `%` of an integer by zero.
     DivisionByZero = 1,
     /// A top-level value read while its own initializer runs; the detail is its name.
     ValueReadDuringInitialization = 2,
@@ -137,8 +136,7 @@ pub enum PanicKind {
 
 impl PanicKind {
     /// Every kind, in code order.
-    pub const ALL: [PanicKind; 20] = [
-        PanicKind::IntegerOverflow,
+    pub const ALL: [PanicKind; 19] = [
         PanicKind::DivisionByZero,
         PanicKind::ValueReadDuringInitialization,
         PanicKind::Unreachable,
@@ -169,7 +167,6 @@ impl PanicKind {
 /// The message of a runtime error of `kind` with `detail`, as written after `panic: `.
 pub fn panic_message(kind: PanicKind, detail: &str) -> String {
     match kind {
-        PanicKind::IntegerOverflow => format!("integer overflow in '{}'", detail),
         PanicKind::DivisionByZero => "division by zero".to_string(),
         PanicKind::ValueReadDuringInitialization => {
             format!(
@@ -345,7 +342,6 @@ mod tests {
     #[test]
     fn messages_of_every_kind() {
         let cases = [
-            (PanicKind::IntegerOverflow, "+", "integer overflow in '+'"),
             (PanicKind::DivisionByZero, "", "division by zero"),
             (
                 PanicKind::ValueReadDuringInitialization,

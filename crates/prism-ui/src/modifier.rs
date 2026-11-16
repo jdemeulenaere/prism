@@ -45,7 +45,7 @@ use crate::properties::{Alignment, Color, Role, Shape};
 /// How many elements a chain holds at most.
 pub const CAPACITY: usize = 16;
 /// The size of one element in memory.
-pub const ELEMENT_SIZE: usize = 40;
+pub const ELEMENT_SIZE: usize = 32;
 
 /// One element of a chain, as a node holds it: whole-pixel payloads, decoded codes, and the
 /// handler entries the node holds (D23).
@@ -212,40 +212,55 @@ pub struct ElementsMirror {
     pub elements: [ElementMirror; 8],
 }
 
-/// A `Modifier`: the number of elements, then the two blocks.
+/// A `Modifier`: the two blocks, then the number of elements, as generated code places its
+/// fields: by decreasing alignment.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ModifierMirror {
-    pub count: i64,
     pub first: ElementsMirror,
     pub second: ElementsMirror,
+    pub count: i32,
 }
 
 /// The offset of each payload of each variant of `ModifierElement`, by tag, in declaration
-/// order, as `prism dump-layout` prints them.
+/// order, as `prism dump-layout` prints them. An `Int` is 4 bytes and a `Color` or a
+/// `HandlerId`, a `Long`'s word, 8, placed by decreasing alignment after the tag (D10 of
+/// `numeric-tower`).
 pub const PAYLOAD_OFFSETS: [(&str, &[usize]); 14] = [
     ("None", &[]),
-    ("Padding", &[8, 16, 24, 32]),
-    ("Size", &[8, 16]),
-    ("DefaultMinSize", &[8, 16]),
+    ("Padding", &PADDING),
+    ("Size", &SIZE),
+    ("DefaultMinSize", &SIZE),
     ("FillMax", &FILL_MAX),
-    ("Weight", &[8, 16]),
-    ("Align", &[8]),
-    ("Background", &[8, 16]),
-    ("Border", &[8, 16, 24]),
+    ("Weight", &WEIGHT),
+    ("Align", &[4]),
+    ("Background", &BACKGROUND),
+    ("Border", &BORDER),
     ("Clickable", &CLICKABLE),
     ("Toggleable", &TOGGLEABLE),
-    ("TextFieldFrame", &[8, 16]),
-    ("Offset", &[8, 16]),
+    ("TextFieldFrame", &TEXT_FIELD_FRAME),
+    ("Offset", &SIZE),
     ("LayoutModifier", &[8]),
 ];
 
+/// `Padding(start: Int, top: Int, end: Int, bottom: Int)`.
+const PADDING: [usize; 4] = [4, 8, 12, 16];
+/// `Size(width: Int, height: Int)`, and the payloads of `DefaultMinSize` and `Offset`.
+const SIZE: [usize; 2] = [4, 8];
 /// `FillMax(width: Bool, height: Bool, fraction: Double)`.
 const FILL_MAX: [usize; 3] = [16, 17, 8];
+/// `Weight(weight: Double, fill: Bool)`.
+const WEIGHT: [usize; 2] = [8, 16];
+/// `Background(color: Color, shape: Shape)`; a `Shape` is its corner radius and percent.
+const BACKGROUND: [usize; 2] = [8, 16];
+/// `Border(width: Int, color: Color, shape: Shape)`.
+const BORDER: [usize; 3] = [16, 8, 20];
 /// `Clickable(handler: HandlerId, enabled: Bool, role: Int)`.
-const CLICKABLE: [usize; 3] = [8, 24, 16];
+const CLICKABLE: [usize; 3] = [8, 20, 16];
 /// `Toggleable(handler: HandlerId, value: Bool, enabled: Bool, role: Int)`.
-const TOGGLEABLE: [usize; 4] = [8, 24, 25, 16];
+const TOGGLEABLE: [usize; 4] = [8, 20, 21, 16];
+/// `TextFieldFrame(unfocused: Color, focused: Color)`.
+const TEXT_FIELD_FRAME: [usize; 2] = [8, 16];
 
 const TAG_NONE: u8 = 0;
 const TAG_PADDING: u8 = 1;
@@ -267,7 +282,15 @@ impl ElementMirror {
         bytes: [0; ELEMENT_SIZE],
     };
 
+    /// The `Int` at `offset`, widened for the layout pass's arithmetic.
     fn int(&self, offset: usize) -> i64 {
+        i64::from(i32::from_ne_bytes(
+            self.bytes[offset..offset + 4].try_into().unwrap(),
+        ))
+    }
+
+    /// The `Long` word at `offset`: a colour or a handler id.
+    fn long(&self, offset: usize) -> i64 {
         i64::from_ne_bytes(self.bytes[offset..offset + 8].try_into().unwrap())
     }
 
@@ -280,6 +303,11 @@ impl ElementMirror {
     }
 
     fn set_int(&mut self, offset: usize, value: i64) {
+        self.bytes[offset..offset + 4]
+            .copy_from_slice(&crate::runtime::narrow(value).to_ne_bytes());
+    }
+
+    fn set_long(&mut self, offset: usize, value: i64) {
         self.bytes[offset..offset + 8].copy_from_slice(&value.to_ne_bytes());
     }
 
@@ -301,18 +329,18 @@ impl ElementMirror {
         let minimum = |value: i64| (value >= 0).then_some(extent(value));
         Some(match self.bytes[0] {
             TAG_PADDING => Element::Padding {
-                start: extent(self.int(8)),
-                top: extent(self.int(16)),
-                end: extent(self.int(24)),
-                bottom: extent(self.int(32)),
+                start: extent(self.int(PADDING[0])),
+                top: extent(self.int(PADDING[1])),
+                end: extent(self.int(PADDING[2])),
+                bottom: extent(self.int(PADDING[3])),
             },
             TAG_SIZE => Element::Size {
-                width: size(self.int(8)),
-                height: size(self.int(16)),
+                width: size(self.int(SIZE[0])),
+                height: size(self.int(SIZE[1])),
             },
             TAG_DEFAULT_MIN_SIZE => Element::DefaultMinSize {
-                width: minimum(self.int(8)),
-                height: minimum(self.int(16)),
+                width: minimum(self.int(SIZE[0])),
+                height: minimum(self.int(SIZE[1])),
             },
             TAG_FILL_MAX => Element::FillMax {
                 width: self.bool(FILL_MAX[0]),
@@ -320,40 +348,40 @@ impl ElementMirror {
                 fraction: self.double(FILL_MAX[2]),
             },
             TAG_WEIGHT => Element::Weight {
-                weight: self.double(8),
-                fill: self.bool(16),
+                weight: self.double(WEIGHT[0]),
+                fill: self.bool(WEIGHT[1]),
             },
-            TAG_ALIGN => Element::Align(Alignment::from_code(self.int(8))?),
+            TAG_ALIGN => Element::Align(Alignment::from_code(self.int(4))?),
             TAG_BACKGROUND => Element::Background {
-                color: Color(self.int(8)),
-                shape: Shape::new(self.int(16), self.int(24)),
+                color: Color(self.long(BACKGROUND[0])),
+                shape: Shape::new(self.int(BACKGROUND[1]), self.int(BACKGROUND[1] + 4)),
             },
             TAG_BORDER => Element::Border {
-                width: self.int(8).max(0),
-                color: Color(self.int(16)),
-                shape: Shape::new(self.int(24), self.int(32)),
+                width: self.int(BORDER[0]).max(0),
+                color: Color(self.long(BORDER[1])),
+                shape: Shape::new(self.int(BORDER[2]), self.int(BORDER[2] + 4)),
             },
             TAG_CLICKABLE => Element::Clickable {
-                handler: HandlerId(self.int(CLICKABLE[0]) as u64),
+                handler: HandlerId(self.long(CLICKABLE[0]) as u64),
                 enabled: self.bool(CLICKABLE[1]),
                 role: Role::from_code(self.int(CLICKABLE[2])),
             },
             TAG_TOGGLEABLE => Element::Toggleable {
-                handler: HandlerId(self.int(TOGGLEABLE[0]) as u64),
+                handler: HandlerId(self.long(TOGGLEABLE[0]) as u64),
                 value: self.bool(TOGGLEABLE[1]),
                 enabled: self.bool(TOGGLEABLE[2]),
                 role: Role::from_code(self.int(TOGGLEABLE[3])),
             },
             TAG_TEXT_FIELD_FRAME => Element::TextFieldFrame {
-                unfocused: Color(self.int(8)),
-                focused: Color(self.int(16)),
+                unfocused: Color(self.long(TEXT_FIELD_FRAME[0])),
+                focused: Color(self.long(TEXT_FIELD_FRAME[1])),
             },
             TAG_OFFSET => Element::Offset {
-                x: clamp_extent(self.int(8)),
-                y: clamp_extent(self.int(16)),
+                x: clamp_extent(self.int(SIZE[0])),
+                y: clamp_extent(self.int(SIZE[1])),
             },
             TAG_LAYOUT => Element::Layout {
-                handler: HandlerId(self.int(8) as u64),
+                handler: HandlerId(self.long(8) as u64),
             },
             TAG_NONE => return None,
             _ => return None,
@@ -372,20 +400,20 @@ impl ElementMirror {
                 bottom,
             } => {
                 mirror.bytes[0] = TAG_PADDING;
-                mirror.set_int(8, start);
-                mirror.set_int(16, top);
-                mirror.set_int(24, end);
-                mirror.set_int(32, bottom);
+                mirror.set_int(PADDING[0], start);
+                mirror.set_int(PADDING[1], top);
+                mirror.set_int(PADDING[2], end);
+                mirror.set_int(PADDING[3], bottom);
             }
             Element::Size { width, height } => {
                 mirror.bytes[0] = TAG_SIZE;
-                mirror.set_int(8, axis(width));
-                mirror.set_int(16, axis(height));
+                mirror.set_int(SIZE[0], axis(width));
+                mirror.set_int(SIZE[1], axis(height));
             }
             Element::DefaultMinSize { width, height } => {
                 mirror.bytes[0] = TAG_DEFAULT_MIN_SIZE;
-                mirror.set_int(8, axis(width));
-                mirror.set_int(16, axis(height));
+                mirror.set_int(SIZE[0], axis(width));
+                mirror.set_int(SIZE[1], axis(height));
             }
             Element::FillMax {
                 width,
@@ -399,18 +427,18 @@ impl ElementMirror {
             }
             Element::Weight { weight, fill } => {
                 mirror.bytes[0] = TAG_WEIGHT;
-                mirror.set_double(8, weight);
-                mirror.set_bool(16, fill);
+                mirror.set_double(WEIGHT[0], weight);
+                mirror.set_bool(WEIGHT[1], fill);
             }
             Element::Align(alignment) => {
                 mirror.bytes[0] = TAG_ALIGN;
-                mirror.set_int(8, alignment.code());
+                mirror.set_int(4, alignment.code());
             }
             Element::Background { color, shape } => {
                 mirror.bytes[0] = TAG_BACKGROUND;
-                mirror.set_int(8, color.0);
-                mirror.set_int(16, shape.corner_radius);
-                mirror.set_int(24, shape.corner_percent);
+                mirror.set_long(BACKGROUND[0], color.0);
+                mirror.set_int(BACKGROUND[1], shape.corner_radius);
+                mirror.set_int(BACKGROUND[1] + 4, shape.corner_percent);
             }
             Element::Border {
                 width,
@@ -418,10 +446,10 @@ impl ElementMirror {
                 shape,
             } => {
                 mirror.bytes[0] = TAG_BORDER;
-                mirror.set_int(8, width);
-                mirror.set_int(16, color.0);
-                mirror.set_int(24, shape.corner_radius);
-                mirror.set_int(32, shape.corner_percent);
+                mirror.set_int(BORDER[0], width);
+                mirror.set_long(BORDER[1], color.0);
+                mirror.set_int(BORDER[2], shape.corner_radius);
+                mirror.set_int(BORDER[2] + 4, shape.corner_percent);
             }
             Element::Clickable {
                 handler,
@@ -429,7 +457,7 @@ impl ElementMirror {
                 role,
             } => {
                 mirror.bytes[0] = TAG_CLICKABLE;
-                mirror.set_int(CLICKABLE[0], handler.0 as i64);
+                mirror.set_long(CLICKABLE[0], handler.0 as i64);
                 mirror.set_bool(CLICKABLE[1], enabled);
                 mirror.set_int(CLICKABLE[2], role.map_or(0, |role| role as i64));
             }
@@ -440,24 +468,24 @@ impl ElementMirror {
                 role,
             } => {
                 mirror.bytes[0] = TAG_TOGGLEABLE;
-                mirror.set_int(TOGGLEABLE[0], handler.0 as i64);
+                mirror.set_long(TOGGLEABLE[0], handler.0 as i64);
                 mirror.set_bool(TOGGLEABLE[1], value);
                 mirror.set_bool(TOGGLEABLE[2], enabled);
                 mirror.set_int(TOGGLEABLE[3], role.map_or(0, |role| role as i64));
             }
             Element::TextFieldFrame { unfocused, focused } => {
                 mirror.bytes[0] = TAG_TEXT_FIELD_FRAME;
-                mirror.set_int(8, unfocused.0);
-                mirror.set_int(16, focused.0);
+                mirror.set_long(TEXT_FIELD_FRAME[0], unfocused.0);
+                mirror.set_long(TEXT_FIELD_FRAME[1], focused.0);
             }
             Element::Offset { x, y } => {
                 mirror.bytes[0] = TAG_OFFSET;
-                mirror.set_int(8, x);
-                mirror.set_int(16, y);
+                mirror.set_int(SIZE[0], x);
+                mirror.set_int(SIZE[1], y);
             }
             Element::Layout { handler } => {
                 mirror.bytes[0] = TAG_LAYOUT;
-                mirror.set_int(8, handler.0 as i64);
+                mirror.set_long(8, handler.0 as i64);
             }
         }
         mirror
@@ -536,7 +564,7 @@ impl ModifierMirror {
     /// writes them), skipping `None` elements and elements with unknown codes, which a chain
     /// built by hand can hold.
     pub fn decode(&self) -> ChainBuffer {
-        let count = self.count.clamp(0, CAPACITY as i64) as usize;
+        let count = self.count.clamp(0, CAPACITY as i32) as usize;
         let mut buffer = ChainBuffer::new();
         for index in 0..count {
             if let Some(element) = self.slot(index).decode() {
@@ -561,7 +589,7 @@ impl ModifierMirror {
                 mirror.second.elements[index - 8] = encoded;
             }
         }
-        mirror.count = elements.len() as i64;
+        mirror.count = elements.len() as i32;
         mirror
     }
 }
@@ -668,12 +696,13 @@ mod tests {
 
     #[test]
     fn the_mirrors_have_the_layout_of_the_prism_structs() {
-        assert_eq!(std::mem::size_of::<ElementMirror>(), 40);
+        assert_eq!(std::mem::size_of::<ElementMirror>(), 32);
         assert_eq!(std::mem::align_of::<ElementMirror>(), 8);
-        assert_eq!(std::mem::size_of::<ElementsMirror>(), 320);
-        assert_eq!(std::mem::size_of::<ModifierMirror>(), 648);
-        assert_eq!(std::mem::offset_of!(ModifierMirror, first), 8);
-        assert_eq!(std::mem::offset_of!(ModifierMirror, second), 328);
+        assert_eq!(std::mem::size_of::<ElementsMirror>(), 256);
+        assert_eq!(std::mem::size_of::<ModifierMirror>(), 520);
+        assert_eq!(std::mem::offset_of!(ModifierMirror, first), 0);
+        assert_eq!(std::mem::offset_of!(ModifierMirror, second), 256);
+        assert_eq!(std::mem::offset_of!(ModifierMirror, count), 512);
     }
 
     #[test]
@@ -702,8 +731,8 @@ mod tests {
         });
         assert_eq!(mirror.bytes[0], 10);
         assert_eq!(mirror.bytes[8..16], 5i64.to_ne_bytes());
-        assert_eq!((mirror.bytes[24], mirror.bytes[25]), (0, 1));
-        assert_eq!(mirror.bytes[16..24], 0i64.to_ne_bytes());
+        assert_eq!((mirror.bytes[20], mirror.bytes[21]), (0, 1));
+        assert_eq!(mirror.bytes[16..20], 0i32.to_ne_bytes());
     }
 
     #[test]
@@ -723,8 +752,8 @@ mod tests {
     fn negative_and_unset_sizes() {
         let mut mirror = ElementMirror::NONE;
         mirror.bytes[0] = TAG_SIZE;
-        mirror.set_int(8, -1);
-        mirror.set_int(16, -5);
+        mirror.set_int(SIZE[0], -1);
+        mirror.set_int(SIZE[1], -5);
         assert_eq!(
             mirror.decode(),
             Some(Element::Size {
@@ -733,7 +762,7 @@ mod tests {
             })
         );
         mirror.bytes[0] = TAG_PADDING;
-        mirror.set_int(8, -4);
+        mirror.set_int(PADDING[0], -4);
         assert!(matches!(
             mirror.decode(),
             Some(Element::Padding {
@@ -743,8 +772,8 @@ mod tests {
             })
         ));
         mirror.bytes[0] = TAG_DEFAULT_MIN_SIZE;
-        mirror.set_int(8, -2);
-        mirror.set_int(16, 3);
+        mirror.set_int(SIZE[0], -2);
+        mirror.set_int(SIZE[1], 3);
         assert_eq!(
             mirror.decode(),
             Some(Element::DefaultMinSize {
@@ -771,7 +800,7 @@ mod tests {
         assert_eq!(mirror.decode().as_slice(), &[element]);
         let mut align = ElementMirror::NONE;
         align.bytes[0] = TAG_ALIGN;
-        align.set_int(8, 99);
+        align.set_int(4, 99);
         assert_eq!(align.decode(), None, "an unknown alignment code");
         assert_eq!(ElementMirror::NONE.decode(), None);
     }
