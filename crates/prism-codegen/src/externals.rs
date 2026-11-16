@@ -206,8 +206,8 @@ mod tests {
         assert!(body.contains("prism_rt_exit"), "{}", body);
         assert!(!body.contains("call_indirect"), "a direct call: {}", body);
         assert!(
-            body.contains("(i64)"),
-            "status is passed as an i64: {}",
+            body.contains("(i32)"),
+            "status is passed as an i32: {}",
             body
         );
         // The external has no code, so no symbol and no slot.

@@ -3717,8 +3717,17 @@ fn signatures_over_every_number_type() {
     assert_eq!(dump.status.code(), Some(0), "{}", stderr(&dump));
     let dump = stdout(&dump);
     let h = function_ir(&dump, "main::h");
+    // The error word follows the result while the convention is behind its switch (D19 of
+    // `error-returns`).
+    let results = match error_returns() {
+        true => "i64, i64",
+        false => "i64",
+    };
     assert!(
-        h.starts_with("function %\"main::h\"(i8 uext, i16, i64, f32) -> i64 "),
+        h.starts_with(&format!(
+            "function %\"main::h\"(i8 uext, i16, i64, f32) -> {} ",
+            results
+        )),
         "{}",
         h
     );

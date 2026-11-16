@@ -2411,7 +2411,9 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         let mut values = Vec::new();
         if let Some(Representation::Scalar(machine)) = self.representation(self.body.return_type())
         {
-            values.push(if machine.is_float() {
+            values.push(if machine == types::F32 {
+                self.builder.ins().f32const(0.0)
+            } else if machine.is_float() {
                 self.builder.ins().f64const(0.0)
             } else {
                 self.builder.ins().iconst(machine, 0)

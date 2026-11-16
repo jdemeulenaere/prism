@@ -518,10 +518,7 @@ fn equality_hash_and_text_of_every_kind_of_word() {
         assert_eq!(text(minus_zero), "-0.0");
         assert_eq!(text(seven), "7");
         assert_eq!(text(seven_as_double), "7.0");
-        assert_eq!(
-            text(point),
-            format!("demo::Point@{:x}", hash(point) as u32)
-        );
+        assert_eq!(text(point), format!("demo::Point@{:x}", hash(point) as u32));
 
         // The out-of-line type test: a reference whose descriptor matches.
         assert_eq!(prism_rt_word_is(point, &POINT), 1);

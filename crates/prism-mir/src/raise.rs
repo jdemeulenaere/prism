@@ -46,13 +46,10 @@ pub fn operand_raises(operand: &Operand) -> bool {
     }
 }
 
-/// Whether `operator` on operands of type `ty` checks its result: `Int` arithmetic.
+/// Whether `operator` on operands of type `ty` checks its operands: integer division.
 fn arithmetic_raises(operator: BinaryOperator, ty: &Type) -> bool {
     matches!(ty, Type::Byte | Type::Short | Type::Int | Type::Long)
-        && matches!(
-            operator,
-            BinaryOperator::Divide | BinaryOperator::Remainder
-        )
+        && matches!(operator, BinaryOperator::Divide | BinaryOperator::Remainder)
 }
 
 /// Whether computing `rvalue` in `body` can raise.

@@ -36,7 +36,6 @@ fun main::h(_1: String, _2: String): Int @5:1
     _6 = &_2 (receiver) @5:47
     _5 = call builtin length(move _6) -> bb2 @5:47
   bb2:
-    on_error bb7 @5:36
     _0 = move _3 + move _5 @5:36
     storage_dead _6 @5:36
     storage_dead _5 @5:36

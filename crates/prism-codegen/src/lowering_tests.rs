@@ -1661,7 +1661,7 @@ fn the_error_word_in_the_ir_dump() {
     let dump = crate::dump::dump_file(&file).expect("it lowers");
     let half = function_ir(&dump, "main::half");
     assert!(
-        half.contains("function %\"main::half\"(i64) -> i64, i64 "),
+        half.contains("function %\"main::half\"(i32) -> i32, i64 "),
         "{}",
         half
     );

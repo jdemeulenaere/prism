@@ -20,7 +20,7 @@ Re-read on `main` at `5c7681de` (2026-11-15), before the first change of the imp
 
 - **The main specs this change touches are as the packet was written against.** Since `70a73d78` (the proposal) only `diagnostics` changed on `main`, in its catalog table, not in "Stable Diagnostic Codes", which this packet modifies. Every MODIFIED block keeps every scenario of its main requirement (checked by script); the RENAMED requirements exist under their old names.
 - **`classes` is merged (4c92952e) and not archived.** Its delta specs are not in the main specs, so nothing here modifies them. What it adds to this packet's code: `PanicKind::UninitializedProperty` and `StatementKind::CheckInitialized`, a raise site (the D5 row "uninitialized property" applies, and `raise.rs` lists the statement); class objects are shares of their contents (`Rc`), so their counts on error paths are the share drops the chains already release; offset cells and naive counts add no raise site.
-- **`numeric-tower` has not landed.** Integer overflow stays a raised error, and "Aggregates Are Passed by Address" and "External Functions Are Called by Symbol" are re-based on today's main text. Whichever packet applies second re-bases those two blocks (its task 1.1 says so).
+- **`numeric-tower` landed during group 8** (merged on `main` at 1313ea7b, not yet archived), and this branch was rebased over it: integers wrap, so integer overflow is no longer raised, and only division and remainder of `Byte`, `Short`, `Int` and `Long` raise among the operators (`raise.rs`); `Rvalue::Convert` raises only through its operand; `PanicKind::IntegerOverflow` is gone from the error object's kinds. "Aggregates Are Passed by Address" and "External Functions Are Called by Symbol" are still re-based on the main spec's text, which `numeric-tower`'s own deltas also modify: whichever packet is archived second merges the two blocks.
 - **`overloads` and `frame-measurement` are archived.** `app_frame_timing` now compares each scenario's median frame with an instruction record (D-014); D20's row on instructions is judged against those records, and the flipping commit re-records them with the before and after figures in its message.
 - **`explicit-file-imports` is being implemented in a worktree.** Fixtures use the imports `main` accepts today; they follow the library's split when it lands.
 - **Functions the tasks name.** All exist under the names given, except: `check_run` and `run_session` live in the harness (`crates/prism-cli/tests/fixture_tests.rs`) as named; `accessor` is the method `UnitContext::accessor` (`unit.rs`); the fatal entry for runtime crates is `errors::fatal` (task 3.3) beside `prism_rt_fatal` for generated code. `open_scope`, `skip_rest` and `finish_frame` are in `prism-compose` (`composition.rs`, `composer.rs`) as the tasks say.
@@ -102,7 +102,7 @@ Each run-time check keeps its cold block. The block calls a runtime entry that m
 
 | Error | Raised where | Entry |
 |---|---|---|
-| integer overflow (until `numeric-tower` removes it), division by zero | inline check | `prism_rt_raise` |
+| division by zero (integer overflow until `numeric-tower`, which made integers wrap) | inline check | `prism_rt_raise` |
 | list index out of range, `removeLast()` on an empty list | inline check | `prism_rt_raise_list_index`, `prism_rt_raise_list_empty` |
 | failed cast, failed checked unbox | inline check | `prism_rt_raise_class_cast` |
 | conflicting field access | inline check after `prism_rt_access_begin` | `prism_rt_raise` |
