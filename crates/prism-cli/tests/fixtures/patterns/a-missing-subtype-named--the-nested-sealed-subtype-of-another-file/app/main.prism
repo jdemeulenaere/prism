@@ -1,0 +1,14 @@
+// expect: E4009
+// entry: app/main.prism
+package app
+
+import /model/state
+import /prism/core
+
+// The nested sealed class is named as Kotlin names a missing subtype.
+fun f(s: S?) {
+    when (s) {
+        is S.A -> println(1)
+        null -> println(0)
+    }
+}

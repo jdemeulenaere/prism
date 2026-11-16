@@ -278,6 +278,50 @@ pub(crate) fn class_scope_binder<'a>(
     }
 }
 
+/// Writes each name of `ty` that `class_scope_binder` bound in a scope around the class
+/// `qualified` as the qualified name it bound to, in the class's module: the scopes are tried
+/// innermost first, as the binder tries them.
+fn qualify_nested_names(ty: &mut AbiType, qualified: &str, bind: &NameBinder) {
+    match ty {
+        AbiType::Nominal {
+            name, module, args, ..
+        } => {
+            if !name.contains('.') {
+                let mut scope = Some(qualified);
+                while let Some(outer) = scope {
+                    let candidate = format!("{}.{}", outer, name);
+                    if bind(&candidate).is_some_and(|(_, found)| found == *module) {
+                        *name = candidate;
+                        break;
+                    }
+                    scope = outer.rsplit_once('.').map(|(rest, _)| rest);
+                }
+            }
+            args.iter_mut()
+                .for_each(|arg| qualify_nested_names(arg, qualified, bind));
+        }
+        AbiType::Unbound { args, .. } => args
+            .iter_mut()
+            .for_each(|arg| qualify_nested_names(arg, qualified, bind)),
+        AbiType::Nullable(inner)
+        | AbiType::Ref { inner, .. }
+        | AbiType::Heap(inner)
+        | AbiType::Rc(inner)
+        | AbiType::List(inner) => qualify_nested_names(inner, qualified, bind),
+        AbiType::Fn { params, ret, .. } => {
+            params
+                .iter_mut()
+                .for_each(|param| qualify_nested_names(param, qualified, bind));
+            qualify_nested_names(ret, qualified, bind);
+        }
+        AbiType::Prim(_)
+        | AbiType::Unit
+        | AbiType::Range
+        | AbiType::Parameter { .. }
+        | AbiType::Star => {}
+    }
+}
+
 fn parameters(
     params: &[&Param],
     type_parameters: &[&str],
@@ -537,7 +581,7 @@ impl AbiClass {
         functions.sort_by(|a, b| a.name.cmp(&b.name));
         properties.sort_by(|a, b| a.name.cmp(&b.name));
         nested.sort();
-        AbiClass {
+        let mut entry = AbiClass {
             kind: class.kind,
             is_open: class.modifiers.is_open,
             is_abstract: class.modifiers.is_abstract,
@@ -556,7 +600,26 @@ impl AbiClass {
             // Filled from the whole file ([`sealed_subtypes`]).
             sealed_subtypes: Vec::new(),
             hidden_sealed_subtypes: 0,
+        };
+        // A name the class wrote for a class nested around it (`Mid` in `object M1 : Mid()`
+        // inside `sealed interface S`) bound through the class's scopes; an importer binds
+        // names from the top of the file, so the entry writes the name it bound to (`S.Mid`).
+        let mut qualify = |ty: &mut AbiType| qualify_nested_names(ty, &class.qualified_name, bind);
+        if let Some(superclass) = &mut entry.superclass {
+            qualify(superclass);
         }
+        entry.interfaces.iter_mut().for_each(&mut qualify);
+        for member in entry.constructors.iter_mut().chain(&mut entry.functions) {
+            member.params.iter_mut().for_each(|p| qualify(&mut p.ty));
+            member.return_type.iter_mut().for_each(&mut qualify);
+        }
+        for property in &mut entry.properties {
+            property.ty.iter_mut().for_each(&mut qualify);
+        }
+        for parameter in &mut entry.type_parameters {
+            parameter.upper_bound.iter_mut().for_each(&mut qualify);
+        }
+        entry
     }
 
     /// Every type the entry shows: parameter, result and property types.

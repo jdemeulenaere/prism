@@ -1,0 +1,20 @@
+package model
+
+// A sealed class nested in a sealed interface, whose subtypes name it as `Mid` in the
+// interface's scope: the entries write `S.Mid`, the name another file binds.
+public sealed interface S {
+    public data class A(val v: Int) : S
+
+    public sealed class Mid : S
+
+    public object M1 : Mid()
+
+    public data object M2 : Mid()
+}
+
+// A member's type naming a class nested beside it, written by its short name.
+public class Outer {
+    public class Inner(public val v: Int)
+
+    public fun make(): Inner = Inner(7)
+}

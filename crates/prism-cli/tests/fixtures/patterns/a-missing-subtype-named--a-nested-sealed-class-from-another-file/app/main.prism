@@ -1,0 +1,29 @@
+// expect: ok
+// entry: app/main.prism
+// run: 0
+package app
+
+import /model/state
+import /prism/core
+
+fun kind(s: S): Int = when (s) {
+    is S.A -> s.v
+    is S.Mid -> 2
+}
+
+fun each(s: S?): String = when (s) {
+    is S.A -> "a"
+    S.M1 -> "m1"
+    S.M2 -> "m2"
+    null -> "null"
+}
+
+fun widen(m: S.M1): S = m
+
+fun main() {
+    println(kind(S.A(1)) + kind(S.M1) + kind(S.M2))
+    println(each(S.A(3)) + each(widen(S.M1)) + each(S.M2) + each(null))
+    val mid: S.Mid = S.M2
+    println(mid)
+    println(Outer().make().v)
+}
