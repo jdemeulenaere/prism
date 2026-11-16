@@ -131,7 +131,11 @@ fn escaped_literal(units: &[u16]) -> Text {
     let mut code = String::from("\"");
     for unit in units {
         match *unit {
-            0x20..=0x7E if *unit != u16::from(b'"') && *unit != u16::from(b'\\') && *unit != u16::from(b'$') => {
+            0x20..=0x7E
+                if *unit != u16::from(b'"')
+                    && *unit != u16::from(b'\\')
+                    && *unit != u16::from(b'$') =>
+            {
                 code.push(char::from(*unit as u8))
             }
             _ => {
@@ -621,11 +625,7 @@ impl Generator {
                 } else {
                     self.literal()
                 };
-                let matched = if same {
-                    true
-                } else {
-                    a.value == pattern.value
-                };
+                let matched = same || a.value == pattern.value;
                 Text {
                     code: format!(
                         "(when ({}) {{ {} -> {}\n        else -> {} }})",

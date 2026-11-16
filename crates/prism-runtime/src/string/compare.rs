@@ -142,10 +142,7 @@ pub(crate) fn region_matches(
 /// again as the scalars they belong to, a surrogate joined with the unit before it or after it
 /// inside its region, so that `"𐐨"` matches `"𐐀"` although their high halves are equal and
 /// their low halves are no letters.
-fn regions_match_ignoring_case(
-    a: impl Iterator<Item = u16>,
-    b: impl Iterator<Item = u16>,
-) -> bool {
+fn regions_match_ignoring_case(a: impl Iterator<Item = u16>, b: impl Iterator<Item = u16>) -> bool {
     let (mut a, mut b) = (a.peekable(), b.peekable());
     let (mut before_a, mut before_b) = (None, None);
     while let (Some(x), Some(y)) = (a.next(), b.next()) {
@@ -169,7 +166,9 @@ fn regions_match_ignoring_case(
 /// is a low surrogate after a high one, or with `after` when it is a high surrogate before a
 /// low one (then also `true`, the unit after it taken); else the unit itself.
 fn scalar_including(unit: u16, before: Option<u16>, after: Option<u16>) -> (u32, bool) {
-    let join = |high: u16, low: u16| 0x10000 + ((u32::from(high) - 0xD800) << 10) + (u32::from(low) - 0xDC00);
+    let join = |high: u16, low: u16| {
+        0x10000 + ((u32::from(high) - 0xD800) << 10) + (u32::from(low) - 0xDC00)
+    };
     match unit {
         0xDC00..=0xDFFF => match before {
             Some(high @ 0xD800..=0xDBFF) => (join(high, unit), false),
@@ -559,7 +558,12 @@ mod tests {
             1
         );
         assert_eq!(
-            last_index_of(small.view(), SharedString::new("\u{10400}y").view(), 9, true),
+            last_index_of(
+                small.view(),
+                SharedString::new("\u{10400}y").view(),
+                9,
+                true
+            ),
             1
         );
         // A pair against a lone high half followed by another unit does not match.
