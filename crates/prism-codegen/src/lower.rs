@@ -1575,6 +1575,186 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         Ok(value)
     }
 
+    /// The reference to the array `operand` holds or, through shared borrows, reaches, and
+    /// whether it is a word array.
+    fn array_reference(
+        &mut self,
+        operand: &Operand,
+        span: Span,
+    ) -> Result<(Value, bool), BackendError> {
+        let ty = self
+            .operand_type(operand)
+            .ok_or_else(|| BackendError::new("operand of unknown type"))?;
+        let pointer = self.pointer();
+        let mut value = self.operand(operand, span)?.scalar()?;
+        let mut referent = &ty;
+        while let Type::Reference { inner, .. } = referent {
+            value = self.builder.ins().load(pointer, aligned(), value, 0);
+            referent = inner;
+        }
+        match referent {
+            Type::WordArray => Ok((value, true)),
+            Type::IntArray => Ok((value, false)),
+            other => Err(BackendError::new(format!("{} is not an array", other))),
+        }
+    }
+
+    /// The address of the element `index` of `array` after checking `index` against the
+    /// array's length: an index outside `0..<length` (a negative one included, compared
+    /// unsigned) branches to a cold block that raises `IndexOutOfBoundsException` at `span`
+    /// (D3 of `kotlin-collections`, checked in every build).
+    fn array_element(
+        &mut self,
+        array: Value,
+        index: Value,
+        words: bool,
+        span: Span,
+    ) -> Result<Value, BackendError> {
+        let pointer = self.pointer();
+        let length = self.builder.ins().load(
+            INT,
+            aligned(),
+            array,
+            prism_runtime::ARRAY_LENGTH_OFFSET as i32,
+        );
+        let outside = self
+            .builder
+            .ins()
+            .icmp(IntCC::UnsignedGreaterThanOrEqual, index, length);
+        let failure = self.builder.create_block();
+        let inside = self.builder.create_block();
+        self.builder.set_cold_block(failure);
+        self.builder.ins().brif(outside, failure, &[], inside, &[]);
+        self.builder.switch_to_block(failure);
+        let record = self.location_record(span)?;
+        self.call_runtime(
+            "prism_rt_raise_index_out_of_bounds",
+            &[index, length, record],
+        )?;
+        self.builder.ins().trap(UNREACHABLE);
+        self.builder.switch_to_block(inside);
+        let offset = self.builder.ins().uextend(pointer, index);
+        let shift = if words { 3 } else { 2 };
+        let offset = self.builder.ins().ishl_imm_u(offset, shift);
+        let start = self
+            .builder
+            .ins()
+            .iconst(pointer, prism_runtime::ARRAY_ELEMENTS_OFFSET as i64);
+        let offset = self.builder.ins().iadd(offset, start);
+        Ok(self.builder.ins().iadd(array, offset))
+    }
+
+    /// A built-in member of the runtime's arrays (D3 of `kotlin-collections`): `size`, `get`
+    /// and `set` inline, the others calls of the runtime's entries, which raise before they
+    /// change anything. Gives the result, if the built-in has one. A consumed argument that is
+    /// not stored (the destination of `copyInto`, the element of `fill`) is released after the
+    /// call.
+    fn array_builtin(
+        &mut self,
+        builtin: BuiltinFunction,
+        arguments: &[Operand],
+        result_type: &Type,
+        span: Span,
+    ) -> Result<Option<Value>, BackendError> {
+        let argument = |index: usize| {
+            arguments
+                .get(index)
+                .ok_or_else(|| BackendError::new("an array built-in without its arguments"))
+        };
+        if builtin == BuiltinFunction::ArrayNew {
+            let kind = match result_type {
+                Type::WordArray => prism_runtime::ARRAY_WORD_KIND,
+                Type::IntArray => prism_runtime::ARRAY_INT_KIND,
+                other => return Err(BackendError::new(format!("an array of type {}", other))),
+            };
+            let size = self.operand(argument(0)?, span)?.scalar()?;
+            let kind = self.builder.ins().iconst(types::I32, i64::from(kind));
+            let record = self.location_record(span)?;
+            let array = self.call_runtime("prism_rt_array_new", &[kind, size, record])?[0];
+            return Ok(Some(array));
+        }
+        let (array, words) = self.array_reference(argument(0)?, span)?;
+        match builtin {
+            BuiltinFunction::ArraySize => Ok(Some(self.builder.ins().load(
+                INT,
+                aligned(),
+                array,
+                prism_runtime::ARRAY_LENGTH_OFFSET as i32,
+            ))),
+            BuiltinFunction::ArrayGet => {
+                let index = self.operand(argument(1)?, span)?.scalar()?;
+                let address = self.array_element(array, index, words, span)?;
+                if words {
+                    let word = self.builder.ins().load(types::I64, aligned(), address, 0);
+                    self.retain_word(word);
+                    Ok(Some(word))
+                } else {
+                    Ok(Some(self.builder.ins().load(INT, aligned(), address, 0)))
+                }
+            }
+            BuiltinFunction::ArraySet => {
+                let index = self.operand(argument(1)?, span)?.scalar()?;
+                let element = self.operand(argument(2)?, span)?.scalar()?;
+                let address = self.array_element(array, index, words, span)?;
+                if words {
+                    // The new word is stored before the old one is released, so a release that
+                    // destroys an object finds the array whole.
+                    let old = self.builder.ins().load(types::I64, aligned(), address, 0);
+                    self.builder.ins().store(aligned(), element, address, 0);
+                    self.release_word(old)?;
+                } else {
+                    self.builder.ins().store(aligned(), element, address, 0);
+                }
+                Ok(None)
+            }
+            BuiltinFunction::ArrayCopyOf => {
+                let size = self.operand(argument(1)?, span)?.scalar()?;
+                let record = self.location_record(span)?;
+                let copy = self.call_runtime("prism_rt_array_copy_of", &[array, size, record])?;
+                Ok(Some(copy[0]))
+            }
+            BuiltinFunction::ArrayCopyInto => {
+                let (destination, _) = self.array_reference(argument(1)?, span)?;
+                let offset = self.operand(argument(2)?, span)?.scalar()?;
+                let start = self.operand(argument(3)?, span)?.scalar()?;
+                let end = self.operand(argument(4)?, span)?.scalar()?;
+                let record = self.location_record(span)?;
+                self.call_runtime(
+                    "prism_rt_array_copy_into",
+                    &[array, destination, offset, start, end, record],
+                )?;
+                // The destination was given by value: a share, consumed by the call.
+                if !matches!(
+                    self.operand_type(argument(1)?),
+                    Some(Type::Reference { .. })
+                ) {
+                    self.call_runtime(crate::glue::RELEASE, &[destination])?;
+                }
+                Ok(None)
+            }
+            BuiltinFunction::ArrayFill => {
+                let element = self.operand(argument(1)?, span)?.scalar()?;
+                let from = self.operand(argument(2)?, span)?.scalar()?;
+                let to = self.operand(argument(3)?, span)?.scalar()?;
+                let value = if words {
+                    element
+                } else {
+                    self.builder.ins().sextend(types::I64, element)
+                };
+                let record = self.location_record(span)?;
+                self.call_runtime("prism_rt_array_fill", &[array, value, from, to, record])?;
+                if words {
+                    self.release_word(element)?;
+                }
+                Ok(None)
+            }
+            other => Err(BackendError::new(format!(
+                "{:?} is not an array built-in",
+                other
+            ))),
+        }
+    }
+
     fn assign(&mut self, place: &Place, rvalue: &Rvalue, span: Span) -> Result<(), BackendError> {
         let ty = place.ty(self.body, self.types());
         match rvalue {
@@ -2342,8 +2522,11 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
     ) -> Result<(), BackendError> {
         // A share's clone, and a string's, is written in place, without glue
         // (`clone_share_inline`).
-        if let (GlueKind::Clone, Type::Rc(_) | Type::String, [destination, source]) =
-            (kind, ty, arguments)
+        if let (
+            GlueKind::Clone,
+            Type::Rc(_) | Type::String | Type::WordArray | Type::IntArray,
+            [destination, source],
+        ) = (kind, ty, arguments)
         {
             crate::glue::clone_share_inline(
                 &mut self.builder,
@@ -2774,7 +2957,10 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             // A string's clone is the same: a string object is immutable and shared (D10 of
             // `strings-as-objects`).
             Callee::Builtin(BuiltinFunction::Clone)
-                if matches!(result_type, Type::Rc(_) | Type::String) =>
+                if matches!(
+                    result_type,
+                    Type::Rc(_) | Type::String | Type::WordArray | Type::IntArray
+                ) =>
             {
                 let receiver = self.receiver(arguments, span)?;
                 let pointer = self.pointer();
@@ -2848,6 +3034,20 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 let call = self.builder.ins().call(function, &[string, index, record]);
                 let character = self.builder.inst_results(call)[0];
                 self.write_place(destination, Lowered::Scalar(character), false)?;
+            }
+            Callee::Builtin(
+                builtin @ (BuiltinFunction::ArraySize
+                | BuiltinFunction::ArrayGet
+                | BuiltinFunction::ArraySet
+                | BuiltinFunction::ArrayNew
+                | BuiltinFunction::ArrayCopyOf
+                | BuiltinFunction::ArrayCopyInto
+                | BuiltinFunction::ArrayFill),
+            ) => {
+                let value = self.array_builtin(*builtin, arguments, &result_type, span)?;
+                if let Some(value) = value {
+                    self.write_place(destination, Lowered::Scalar(value), false)?;
+                }
             }
             Callee::Builtin(builtin @ (BuiltinFunction::Print | BuiltinFunction::PrintLine)) => {
                 let mut values = Vec::new();

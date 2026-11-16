@@ -208,6 +208,8 @@ impl<'t> LayoutTable<'t> {
             | Type::Class { .. }
             | Type::Interface { .. }
             | Type::Any => Layout::scalar(pointer),
+            // A reference to the runtime's array object (D3 of `kotlin-collections`).
+            Type::WordArray | Type::IntArray => Layout::scalar(pointer),
             Type::Unit => Layout {
                 size: 0,
                 align: 1,

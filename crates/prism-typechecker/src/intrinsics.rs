@@ -45,6 +45,8 @@ const REMEMBER: &str = "prism/compose/runtime/remember";
 const KEY: &str = "prism/compose/runtime/key";
 const OBSERVER: &str = "prism/compose/runtime/observer";
 const CURRENT_COMPOSER: &str = "prism/compose/runtime/current_composer";
+/// The file of the runtime's arrays, internal to the library (D3 of `kotlin-collections`).
+const ARRAY: &str = "prism/collections/array";
 
 /// The member modules (D3 of `core-library-in-prism`, D5 of `explicit-file-imports`): every
 /// extension one declares on a built-in type, intrinsic or written in Prism, is a member of
@@ -630,6 +632,119 @@ pub const CATALOG: &[Intrinsic] = &[
         "currentComposer",
         BuiltinFunction::CurrentComposer,
         "public intrinsic compose fun currentComposer(): Long",
+        false,
+    ),
+    // The runtime's arrays (D3 of `kotlin-collections`), internal to the library.
+    entry(
+        ARRAY,
+        Some("WordArray"),
+        "size",
+        BuiltinFunction::ArraySize,
+        "internal intrinsic val WordArray.size: Int",
+        false,
+    ),
+    entry(
+        ARRAY,
+        Some("WordArray"),
+        "get",
+        BuiltinFunction::ArrayGet,
+        "internal intrinsic fun WordArray.get(index: Int): Any?",
+        false,
+    ),
+    entry(
+        ARRAY,
+        Some("WordArray"),
+        "set",
+        BuiltinFunction::ArraySet,
+        "internal intrinsic fun WordArray.set(index: Int, element: Any?): Unit",
+        false,
+    ),
+    entry(
+        ARRAY,
+        None,
+        "WordArray",
+        BuiltinFunction::ArrayNew,
+        "internal intrinsic fun WordArray(size: Int): WordArray",
+        false,
+    ),
+    entry(
+        ARRAY,
+        Some("WordArray"),
+        "copyOf",
+        BuiltinFunction::ArrayCopyOf,
+        "internal intrinsic fun WordArray.copyOf(newSize: Int): WordArray",
+        false,
+    ),
+    entry(
+        ARRAY,
+        Some("WordArray"),
+        "copyInto",
+        BuiltinFunction::ArrayCopyInto,
+        "internal intrinsic fun WordArray.copyInto(destination: WordArray, destinationOffset: Int, startIndex: Int, endIndex: Int): Unit",
+        false,
+    ),
+    entry(
+        ARRAY,
+        Some("WordArray"),
+        "fill",
+        BuiltinFunction::ArrayFill,
+        "internal intrinsic fun WordArray.fill(element: Any?, fromIndex: Int, toIndex: Int): Unit",
+        false,
+    ),
+    entry(
+        ARRAY,
+        Some("IntArray"),
+        "size",
+        BuiltinFunction::ArraySize,
+        "internal intrinsic val IntArray.size: Int",
+        false,
+    ),
+    entry(
+        ARRAY,
+        Some("IntArray"),
+        "get",
+        BuiltinFunction::ArrayGet,
+        "internal intrinsic fun IntArray.get(index: Int): Int",
+        false,
+    ),
+    entry(
+        ARRAY,
+        Some("IntArray"),
+        "set",
+        BuiltinFunction::ArraySet,
+        "internal intrinsic fun IntArray.set(index: Int, element: Int): Unit",
+        false,
+    ),
+    entry(
+        ARRAY,
+        None,
+        "IntArray",
+        BuiltinFunction::ArrayNew,
+        "internal intrinsic fun IntArray(size: Int): IntArray",
+        false,
+    ),
+    entry(
+        ARRAY,
+        Some("IntArray"),
+        "copyOf",
+        BuiltinFunction::ArrayCopyOf,
+        "internal intrinsic fun IntArray.copyOf(newSize: Int): IntArray",
+        false,
+    ),
+    entry(
+        ARRAY,
+        Some("IntArray"),
+        "copyInto",
+        BuiltinFunction::ArrayCopyInto,
+        "internal intrinsic fun IntArray.copyInto(destination: IntArray, destinationOffset: Int, startIndex: Int, endIndex: Int): Unit",
+        false,
+    ),
+    entry(
+        ARRAY,
+        Some("IntArray"),
+        "fill",
+        BuiltinFunction::ArrayFill,
+        "internal intrinsic fun IntArray.fill(element: Int, fromIndex: Int, toIndex: Int): Unit",
         false,
     ),
 ];

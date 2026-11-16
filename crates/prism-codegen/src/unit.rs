@@ -232,6 +232,7 @@ pub(crate) fn is_comparable_environment(
             !field.owned
                 || matches!(field.ty, Type::Rc(_))
                 || field.ty.is_string_value()
+                || field.ty.is_array()
                 || types.is_copy(&field.ty)
         })
 }

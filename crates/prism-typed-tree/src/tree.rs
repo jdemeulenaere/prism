@@ -1056,6 +1056,25 @@ pub enum BuiltinFunction {
     ObjectAllocate {
         zeroed: bool,
     },
+    /// The members of the runtime's arrays, `WordArray` and `IntArray` (D3 of
+    /// `kotlin-collections`), declared in the library file `/prism/collections/array`, each
+    /// called with a shared borrow of the array as its receiver; which kind of array is the
+    /// receiver's type. `size` gives the length; `get(index)` the element, a word shared or an
+    /// `Int`; `set(index, element)` stores the element it consumes, then releases the old word.
+    /// Both check the index against the length and raise `IndexOutOfBoundsException`. The code
+    /// generator lowers the three inline.
+    ArraySize,
+    ArrayGet,
+    ArraySet,
+    /// `WordArray(size)` and `IntArray(size)`: a new array of `size` zero elements; which kind
+    /// is the call's type. The runtime's `prism_rt_array_new`.
+    ArrayNew,
+    /// `copyOf(newSize)`, `copyInto(destination, destinationOffset, startIndex, endIndex)` and
+    /// `fill(element, fromIndex, toIndex)`, as Kotlin's arrays have them: calls of the runtime's
+    /// entries, which check their ranges and raise before changing anything.
+    ArrayCopyOf,
+    ArrayCopyInto,
+    ArrayFill,
 }
 
 /// The declared signature of a built-in list member (D5 of `collections`), written with the
@@ -1106,6 +1125,13 @@ impl BuiltinFunction {
             BuiltinFunction::KeepForReaders => "keepForReaders",
             BuiltinFunction::CurrentComposer => "currentComposer",
             BuiltinFunction::ObjectAllocate { .. } => "object",
+            BuiltinFunction::ArraySize => "size",
+            BuiltinFunction::ArrayGet => "get",
+            BuiltinFunction::ArraySet => "set",
+            BuiltinFunction::ArrayNew => "array",
+            BuiltinFunction::ArrayCopyOf => "copyOf",
+            BuiltinFunction::ArrayCopyInto => "copyInto",
+            BuiltinFunction::ArrayFill => "fill",
         }
     }
 

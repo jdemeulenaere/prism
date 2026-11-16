@@ -977,6 +977,8 @@ impl TypeTable {
             // of `classes`).
             Type::Fn { .. }
             | Type::String
+            | Type::WordArray
+            | Type::IntArray
             | Type::Heap(_)
             | Type::Rc(_)
             | Type::List(_)
@@ -995,6 +997,8 @@ impl TypeTable {
             // `shared-references`), and a word by taking one when it holds an object (D4 of
             // `uniform-words`).
             Type::String
+            | Type::WordArray
+            | Type::IntArray
             | Type::Rc(_)
             | Type::Class { .. }
             | Type::Interface { .. }
@@ -1060,6 +1064,14 @@ pub enum Type {
     Char,
     /// UTF-8 string.
     String,
+    /// The runtime's array of words (D3 of `kotlin-collections`): a counted reference to an
+    /// object of a fixed number of words, each a reference the array holds. Internal to the
+    /// bundled library, which builds the collection classes over it; its `size`, `get` and
+    /// `set` are lowered inline.
+    WordArray,
+    /// The runtime's array of 32-bit integers (D3 of `kotlin-collections`), as
+    /// [`Type::WordArray`] but holding numbers only: the hash indices of maps and sets.
+    IntArray,
     /// Unit type `()`, equivalent to `void`.
     Unit,
     /// Bottom type `Nothing`, representing expressions that diverge or return.
@@ -1313,7 +1325,14 @@ impl Type {
     /// string, or the nullable of either (D10 of `strings-as-objects`). A consuming use of such
     /// a place takes another reference and leaves the place usable.
     pub fn is_shared_value(&self) -> bool {
-        self.is_class_value() || self.is_string_value() || self.is_word_value()
+        self.is_class_value() || self.is_string_value() || self.is_word_value() || self.is_array()
+    }
+
+    /// Whether the type is one of the runtime's arrays, `WordArray` or `IntArray` (D3 of
+    /// `kotlin-collections`): a counted reference, shared where it is read, whose operations run
+    /// no Prism code.
+    pub fn is_array(&self) -> bool {
+        matches!(self, Type::WordArray | Type::IntArray)
     }
 
     /// Whether a value of the type is a word: `Any`, `Any?`, or a value of a word type
@@ -1329,7 +1348,7 @@ impl Type {
     /// nothing a borrow reaches, so a `var` field of the type is not guarded, and a shared
     /// borrow of one lends a share taken where it is made.
     pub fn is_counted_reference(&self) -> bool {
-        self.is_string_value() || self.is_word_value()
+        self.is_string_value() || self.is_word_value() || self.is_array()
     }
 
     /// Whether a value of the type is a word shared as an interface value is (D10 of
@@ -1854,7 +1873,11 @@ impl Type {
             | Type::String
             | Type::Error => true,
             Type::Nullable(inner) => inner.has_word_form(),
-            Type::Unit
+            // The runtime's arrays are the library's own representation, never a program's
+            // value: no `Any` and no type argument holds one.
+            Type::WordArray
+            | Type::IntArray
+            | Type::Unit
             | Type::Nothing
             | Type::Reference { .. }
             | Type::Heap(_)
@@ -1972,6 +1995,8 @@ impl fmt::Display for Type {
             Type::Bool => write!(f, "Boolean"),
             Type::Char => write!(f, "Char"),
             Type::String => write!(f, "String"),
+            Type::WordArray => write!(f, "WordArray"),
+            Type::IntArray => write!(f, "IntArray"),
             Type::Unit => write!(f, "Unit"),
             Type::Nothing => write!(f, "Nothing"),
             Type::Reference { mutable, inner } => {

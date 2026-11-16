@@ -58,6 +58,8 @@ pub fn is_pointer(ty: &Type) -> bool {
             | Type::Any
             | Type::Interface { .. }
             | Type::String
+            | Type::WordArray
+            | Type::IntArray
     )
 }
 
@@ -82,7 +84,9 @@ pub fn machine_type(ty: &Type, pointer: MachineType) -> Option<MachineType> {
         | Type::Rc(_)
         | Type::Any
         | Type::Interface { .. }
-        | Type::String => Some(pointer),
+        | Type::String
+        | Type::WordArray
+        | Type::IntArray => Some(pointer),
         Type::Nullable(inner) if is_pointer(inner) => Some(pointer),
         _ => None,
     }

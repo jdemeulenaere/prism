@@ -115,6 +115,8 @@ fn owns_storage_at(ty: &Type, types: &TypeTable, depth: usize) -> bool {
         // A share owns one count of its allocation (D5 of `shared-references`), and so does a
         // word when it holds an object (D10 of `uniform-words`).
         Type::String | Type::Heap(_) | Type::Rc(_) | Type::List(_) | Type::Any => true,
+        // An array owns one count of its object (D3 of `kotlin-collections`).
+        Type::WordArray | Type::IntArray => true,
         // A class value owns one count of its object (D3 of `classes`).
         Type::Class { .. } | Type::Interface { .. } => true,
         Type::Fn { .. } => true,
@@ -186,6 +188,9 @@ fn reaches_reference(
     match ty {
         // A word may be a reference to an object.
         Type::Rc(_) | Type::Class { .. } | Type::Interface { .. } | Type::Any => true,
+        // A word array holds words; an integer array holds numbers only.
+        Type::WordArray => true,
+        Type::IntArray => false,
         Type::Fn { .. } => functions,
         Type::Nullable(inner) | Type::Heap(inner) | Type::List(inner) => {
             reaches_reference(inner, types, functions, visited)
@@ -409,7 +414,8 @@ impl<M: Module> UnitContext<'_, M> {
         }
         // Dropping a share gives up one reference to its object, whatever its contents are:
         // the object's own descriptor says how to destroy it (D6 of `object-headers`).
-        if let (GlueKind::Drop, Type::Rc(_)) = (kind, ty) {
+        // An array's too: its descriptor releases its words (D3 of `kotlin-collections`).
+        if let (GlueKind::Drop, Type::Rc(_) | Type::WordArray | Type::IntArray) = (kind, ty) {
             return Ok(Some(Glue::Runtime(RELEASE_AT)));
         }
         // The glue of a word is the runtime's, which tests what the word holds: no unit
@@ -763,7 +769,10 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
             (GlueKind::Drop, Type::Heap(contents)) => lowering.drop_box(contents, parameters[0])?,
             // No share type has glue of its own (D6 of `object-headers`): a clone is written in
             // place and a drop is the runtime's release entry.
-            (GlueKind::Drop | GlueKind::Clone, Type::Rc(_) | Type::String) => {
+            (
+                GlueKind::Drop | GlueKind::Clone,
+                Type::Rc(_) | Type::String | Type::WordArray | Type::IntArray,
+            ) => {
                 return Err(BackendError::new(format!(
                     "{} glue for the share type {}",
                     kind.name(),
@@ -1423,8 +1432,11 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
         ty: &Type,
         arguments: &[Value],
     ) -> Result<(), BackendError> {
-        if let (GlueKind::Clone, Type::Rc(_) | Type::String, [destination, source]) =
-            (kind, ty, arguments)
+        if let (
+            GlueKind::Clone,
+            Type::Rc(_) | Type::String | Type::WordArray | Type::IntArray,
+            [destination, source],
+        ) = (kind, ty, arguments)
         {
             clone_share_inline(
                 &mut self.builder,

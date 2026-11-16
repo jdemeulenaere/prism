@@ -101,6 +101,12 @@ pub fn builtin_raises(builtin: BuiltinFunction) -> bool {
     matches!(
         builtin,
         BuiltinFunction::StringCharacter
+            | BuiltinFunction::ArrayGet
+            | BuiltinFunction::ArraySet
+            | BuiltinFunction::ArrayNew
+            | BuiltinFunction::ArrayCopyOf
+            | BuiltinFunction::ArrayCopyInto
+            | BuiltinFunction::ArrayFill
             | BuiltinFunction::ListInsert
             | BuiltinFunction::ListRemoveAt
             | BuiltinFunction::ListRemoveLast

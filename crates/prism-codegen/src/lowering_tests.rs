@@ -2104,3 +2104,179 @@ fn the_accessor_of_a_value_whose_initializer_raises() {
     let raised = failed.find(&format!("call {}(", unwind)).unwrap();
     assert!(ended < raised && stored < raised, "{}", failed);
 }
+
+// The runtime's arrays (D3 of `kotlin-collections`), through a test module of the library, the
+// only files that may name them.
+
+/// A library test module over every member of `WordArray` and `IntArray`.
+const ARRAYS: &str = "package prism.test\n\
+    import /prism/collections/array\n\
+    internal class Holder(val n: Int)\n\
+    internal fun words(): Int {\n\
+        val a = WordArray(4)\n\
+        a.set(0, Holder(5))\n\
+        a.set(1, \"text\")\n\
+        a.set(2, 7)\n\
+        a.set(0, Holder(6))\n\
+        val b = a.copyOf(6)\n\
+        b.copyInto(b, 1, 0, 4)\n\
+        b.fill(Holder(1), 5, 6)\n\
+        val held = b.get(1) as Holder\n\
+        val number = b.get(3) as Int\n\
+        val last = b.get(5) as Holder\n\
+        return held.n * 100 + number * 10 + last.n + b.size * 1000 + a.size * 10000\n\
+    }\n\
+    internal fun integers(): Int {\n\
+        val a = IntArray(3)\n\
+        a.fill(4, 0, 3)\n\
+        a.set(2, 1)\n\
+        val b = a.copyOf(5)\n\
+        a.copyInto(b, 2, 0, 3)\n\
+        return b.get(0) * 1000 + b.get(2) * 100 + b.get(4) * 10 + b.size\n\
+    }\n\
+    internal fun empty(): Int = WordArray(0).size + IntArray(0).size\n\
+    internal fun read(index: Int): Int {\n\
+        val a = WordArray(2)\n\
+        a.set(0, Holder(3))\n\
+        val held = a.get(index) as Holder\n\
+        return held.n\n\
+    }\n\
+    internal fun write(index: Int): Int {\n\
+        val a = IntArray(2)\n\
+        a.set(index, 3)\n\
+        return a.get(0)\n\
+    }\n";
+
+fn compile_arrays() -> Program {
+    compile_files(lower_files(&with_library(
+        &["prism/collections/array"],
+        &[("prism/test", ARRAYS)],
+    )))
+}
+
+/// code-generation, "The Runtime's Arrays": a library module makes, reads, writes, copies and
+/// fills arrays of words and of integers, every word released once (the allocation check), and
+/// arrays of no element allocate nothing.
+#[test]
+fn arrays_of_words_and_integers() {
+    let program = compile_arrays();
+    let words: ToInt = function(&program, "prism/test::words");
+    // a = [H6, "text", 7, null]; b = [H6, H6, "text", 7, null, H1].
+    let made = checked(|| assert_eq!(words(), 4 * 10000 + 6 * 1000 + 600 + 70 + 1));
+    assert!(made > 0);
+    let integers: ToInt = function(&program, "prism/test::integers");
+    // a = [4, 4, 1]; b = [4, 4, 4, 4, 1].
+    checked(|| assert_eq!(integers(), 4000 + 400 + 10 + 5));
+    let empty: ToInt = function(&program, "prism/test::empty");
+    assert_eq!(checked(|| assert_eq!(empty(), 0)), 0);
+}
+
+/// code-generation, "The Runtime's Arrays": an index outside the array, a negative one
+/// included, raises `IndexOutOfBoundsException` at the access, before anything changes.
+#[test]
+fn an_index_outside_an_array_raises() {
+    // The raises go through protected calls, which take the program role: in a child process,
+    // so that no other test thread holds it (as `unwind_tests` do).
+    const CHILD: &str = "PRISM_ARRAY_RAISE_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "lowering_tests::an_index_outside_an_array_raises",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(0), "{}", stderr);
+        assert_eq!(
+            stderr.matches("raised as expected").count(),
+            4,
+            "{}",
+            stderr
+        );
+        return;
+    }
+    let program = compile_arrays();
+    let _role = prism_runtime::unwind::take_role();
+    for (symbol, index, report) in [
+        (
+            "prism/test::read",
+            2,
+            "panic: IndexOutOfBoundsException: Index 2 out of bounds for length 2\n",
+        ),
+        (
+            "prism/test::read",
+            -1,
+            "panic: IndexOutOfBoundsException: Index -1 out of bounds for length 2\n",
+        ),
+        (
+            "prism/test::write",
+            2,
+            "panic: IndexOutOfBoundsException: Index 2 out of bounds for length 2\n",
+        ),
+    ] {
+        let address = program.function_address(symbol).expect("a slot");
+        checked(|| {
+            // SAFETY: a compiled function of one `Int`, called through a protected call.
+            let (error, _) = unsafe {
+                prism_runtime::unwind::protected_call1(address as usize, index as i64 as u64)
+            };
+            assert!(error.is_error(), "{} {}", symbol, index);
+            // SAFETY: the error is live until released below.
+            let text = unsafe { prism_runtime::errors::report_text(error) };
+            assert!(text.starts_with(report), "{}", text);
+            // SAFETY: the protected call gave the error to the test.
+            unsafe { prism_runtime::prism_rt_object_release(error.0 as *mut u8) };
+            eprintln!("raised as expected");
+        });
+    }
+    let address = program
+        .function_address("prism/test::read")
+        .expect("a slot");
+    checked(|| {
+        // SAFETY: as above.
+        let (error, result) =
+            unsafe { prism_runtime::unwind::protected_call1(address as usize, 0) };
+        assert!(error.is_none() && result as u32 == 3);
+        eprintln!("raised as expected");
+    });
+}
+
+/// code-generation, "A word array in the IR dump": a read is a load at the element's offset
+/// after a check of the length and a share of the word, a write a store followed by a release
+/// of the old word, and neither calls the runtime but to raise or to release.
+#[test]
+fn a_word_array_in_the_ir_dump() {
+    let files = lower_files(&with_library(
+        &["prism/collections/array"],
+        &[(
+            "prism/test",
+            "package prism.test\n\
+             import /prism/collections/array\n\
+             internal fun swap(a: WordArray, i: Int): Unit {\n\
+                 val word = a.get(i)\n\
+                 a.set(0, word)\n\
+             }\n",
+        )],
+    ));
+    let file = file_named(files, "prism/test");
+    let dump = crate::dump::dump_file(&file).expect("it lowers");
+    let swap = function_ir(&dump, "prism/test::swap");
+    for entry in [
+        "prism_rt_array_",
+        "prism_rt_word_retain",
+        "prism_rt_object_retain",
+    ] {
+        assert!(!swap.contains(entry), "{} in:\n{}", entry, swap);
+    }
+    assert!(
+        swap.contains("prism_rt_raise_index_out_of_bounds"),
+        "{}",
+        swap
+    );
+    assert!(swap.contains("load.i64"), "{}", swap);
+    assert!(swap.contains("store"), "{}", swap);
+}

@@ -72,6 +72,8 @@ pub(super) fn holds_no_borrow(ty: &Type) -> bool {
         | Type::Bool
         | Type::Char
         | Type::String
+        | Type::WordArray
+        | Type::IntArray
         | Type::Unit
         | Type::Nothing
         // No type with a word form holds a borrow (D4 of `uniform-words`).

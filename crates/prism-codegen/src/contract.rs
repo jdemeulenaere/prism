@@ -101,6 +101,8 @@ impl<'t> TypeFingerprints<'t> {
             Type::Bool => tag(hasher, 3),
             Type::Char => tag(hasher, 4),
             Type::String => tag(hasher, 5),
+            Type::WordArray => tag(hasher, 28),
+            Type::IntArray => tag(hasher, 29),
             Type::Unit => tag(hasher, 6),
             Type::Nothing => tag(hasher, 7),
             Type::Reference { mutable, inner } => {

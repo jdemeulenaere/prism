@@ -316,6 +316,8 @@ pub fn type_from_abi(ty: &AbiType, parameters: &[TypeParameter]) -> Type {
             PrimKind::Bool => Type::Bool,
             PrimKind::Char => Type::Char,
             PrimKind::String => Type::String,
+            PrimKind::WordArray => Type::WordArray,
+            PrimKind::IntArray => Type::IntArray,
             PrimKind::Nothing => Type::Nothing,
             PrimKind::Any => Type::Any,
         },

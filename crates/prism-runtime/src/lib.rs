@@ -101,6 +101,10 @@ pub use prism_object::{
     NEW_COUNT_WORD, NO_CYCLE_FLAG, OBJECT_ALIGNMENT, OBJECT_LAYOUT_VERSION, ONE_REFERENCE,
     RUNTIME_TABLE_VERSION, SHARED_BIT, STATIC_BIT, STATIC_COUNT_WORD, WEAK_BIT,
 };
+pub use prism_object::{
+    ArrayContents, ArrayListContents, ARRAY_ELEMENTS_OFFSET, ARRAY_INT_KIND, ARRAY_LENGTH_OFFSET,
+    ARRAY_WORD_KIND,
+};
 pub use process::{exit_status, prism_rt_exit};
 pub use stack::{
     clear_stack_limit, end_interrupts, interrupt, prism_rt_stack_check_failed, set_stack_limit,

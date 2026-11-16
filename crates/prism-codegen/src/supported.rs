@@ -174,6 +174,8 @@ fn classify_at(
         | Type::Bool
         | Type::Char
         | Type::String
+        | Type::WordArray
+        | Type::IntArray
         | Type::Unit
         | Type::Nothing
         | Type::Any => None,

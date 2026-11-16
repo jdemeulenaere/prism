@@ -71,6 +71,7 @@ fn the_files_of_each_directory() {
     assert_eq!(
         held("prism/collections"),
         sorted(&[
+            "array",
             "list",
             "list_of",
             "for_each",

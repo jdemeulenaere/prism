@@ -143,6 +143,12 @@ impl TypeChecker {
                     "Unit" => return Type::Unit,
                     "Nothing" => return Type::Nothing,
                     "Any" => return Type::Any,
+                    // The runtime's arrays exist in the bundled library only (D3 of
+                    // `kotlin-collections`): elsewhere the names are unknown.
+                    "WordArray" if self.in_library && type_args.is_empty() => {
+                        return Type::WordArray
+                    }
+                    "IntArray" if self.in_library && type_args.is_empty() => return Type::IntArray,
                     "Heap" => {
                         return match type_args.as_slice() {
                             [inner] => Type::Heap(Box::new(self.lower_type(inner))),

@@ -20,6 +20,9 @@ pub enum PrimKind {
     /// `Any`: a value of any type that has a word form (D4 of `uniform-words`). The ABI holds
     /// its name alone, and nothing of how a word is encoded.
     Any,
+    /// The runtime's arrays, which only the bundled library names (D3 of `kotlin-collections`).
+    WordArray,
+    IntArray,
 }
 
 impl PrimKind {
@@ -36,6 +39,8 @@ impl PrimKind {
             "String" => PrimKind::String,
             "Nothing" => PrimKind::Nothing,
             "Any" => PrimKind::Any,
+            "WordArray" => PrimKind::WordArray,
+            "IntArray" => PrimKind::IntArray,
             _ => return None,
         })
     }
@@ -53,6 +58,8 @@ impl PrimKind {
             PrimKind::String => "String",
             PrimKind::Nothing => "Nothing",
             PrimKind::Any => "Any",
+            PrimKind::WordArray => "WordArray",
+            PrimKind::IntArray => "IntArray",
         }
     }
 }

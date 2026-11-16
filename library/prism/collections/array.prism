@@ -1,0 +1,59 @@
+// The runtime's arrays (D3 of `kotlin-collections`): a fixed number of words, or of 32-bit
+// integers, in one object. Internal to the library, which builds Kotlin's collection classes
+// over them; no workspace file can name them. `size`, `get` and `set` are lowered inline, and
+// `get` and `set` check their index against the length; the others are calls of the runtime,
+// which check their ranges and raise `IndexOutOfBoundsException` before changing anything.
+package prism.collections
+
+// The number of words.
+internal intrinsic val WordArray.size: Int
+
+// The word at `index`, shared.
+internal intrinsic fun WordArray.get(index: Int): Any?
+
+// Stores `element` at `index`, then releases the word it replaces.
+internal intrinsic fun WordArray.set(index: Int, element: Any?): Unit
+
+// A new array of `size` words, each `null`; of no word, the runtime's static empty array.
+internal intrinsic fun WordArray(size: Int): WordArray
+
+// A new array of `newSize` words: this array's first ones, then `null`.
+internal intrinsic fun WordArray.copyOf(newSize: Int): WordArray
+
+// Copies the words `startIndex..<endIndex` to `destination` from `destinationOffset`; the two
+// may be one array and the ranges overlap.
+internal intrinsic fun WordArray.copyInto(
+    destination: WordArray,
+    destinationOffset: Int,
+    startIndex: Int,
+    endIndex: Int,
+): Unit
+
+// Stores `element` in the words `fromIndex..<toIndex`.
+internal intrinsic fun WordArray.fill(element: Any?, fromIndex: Int, toIndex: Int): Unit
+
+// The number of integers.
+internal intrinsic val IntArray.size: Int
+
+// The integer at `index`.
+internal intrinsic fun IntArray.get(index: Int): Int
+
+// Stores `element` at `index`.
+internal intrinsic fun IntArray.set(index: Int, element: Int): Unit
+
+// A new array of `size` integers, each 0.
+internal intrinsic fun IntArray(size: Int): IntArray
+
+// A new array of `newSize` integers: this array's first ones, then 0.
+internal intrinsic fun IntArray.copyOf(newSize: Int): IntArray
+
+// Copies the integers `startIndex..<endIndex` to `destination` from `destinationOffset`.
+internal intrinsic fun IntArray.copyInto(
+    destination: IntArray,
+    destinationOffset: Int,
+    startIndex: Int,
+    endIndex: Int,
+): Unit
+
+// Stores `element` in the integers `fromIndex..<toIndex`.
+internal intrinsic fun IntArray.fill(element: Int, fromIndex: Int, toIndex: Int): Unit

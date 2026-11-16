@@ -547,6 +547,8 @@ impl Codec for Type {
             Type::Short => encoder.u8(24),
             Type::Long => encoder.u8(25),
             Type::Float => encoder.u8(26),
+            Type::WordArray => encoder.u8(28),
+            Type::IntArray => encoder.u8(29),
             Type::Class { id, arguments } => {
                 encoder.u8(22);
                 id.encode(encoder);
@@ -608,6 +610,8 @@ impl Codec for Type {
             24 => Type::Short,
             25 => Type::Long,
             26 => Type::Float,
+            28 => Type::WordArray,
+            29 => Type::IntArray,
             22 => Type::Class {
                 id: decoder.decode()?,
                 arguments: decoder.decode()?,
@@ -993,6 +997,13 @@ impl Codec for BuiltinFunction {
             BuiltinFunction::KeepForReaders => 47,
             BuiltinFunction::ObjectAllocate { zeroed: false } => 48,
             BuiltinFunction::ObjectAllocate { zeroed: true } => 49,
+            BuiltinFunction::ArraySize => 70,
+            BuiltinFunction::ArrayGet => 71,
+            BuiltinFunction::ArraySet => 72,
+            BuiltinFunction::ArrayNew => 73,
+            BuiltinFunction::ArrayCopyOf => 74,
+            BuiltinFunction::ArrayCopyInto => 75,
+            BuiltinFunction::ArrayFill => 76,
         });
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -1031,6 +1042,13 @@ impl Codec for BuiltinFunction {
             47 => BuiltinFunction::KeepForReaders,
             48 => BuiltinFunction::ObjectAllocate { zeroed: false },
             49 => BuiltinFunction::ObjectAllocate { zeroed: true },
+            70 => BuiltinFunction::ArraySize,
+            71 => BuiltinFunction::ArrayGet,
+            72 => BuiltinFunction::ArraySet,
+            73 => BuiltinFunction::ArrayNew,
+            74 => BuiltinFunction::ArrayCopyOf,
+            75 => BuiltinFunction::ArrayCopyInto,
+            76 => BuiltinFunction::ArrayFill,
             _ => return None,
         })
     }
