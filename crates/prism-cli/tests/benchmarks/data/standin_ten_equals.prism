@@ -1,0 +1,41 @@
+import /prism/core
+
+// The stand-in of a data class of ten `Int`s, its members written out.
+class Ten(val a: Int, val b: Int, val c: Int, val d: Int, val e: Int, val f: Int, val g: Int, val h: Int, val i: Int, val j: Int) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) {
+            return true
+        }
+        val that = other as? Ten
+        if (that == null) {
+            return false
+        }
+        return a == that.a && b == that.b && c == that.c && d == that.d && e == that.e && f == that.f && g == that.g && h == that.h && i == that.i && j == that.j
+    }
+
+    override fun hashCode(): Int {
+        var hash = a
+        hash = 31 * hash + b
+        hash = 31 * hash + c
+        hash = 31 * hash + d
+        hash = 31 * hash + e
+        hash = 31 * hash + f
+        hash = 31 * hash + g
+        hash = 31 * hash + h
+        hash = 31 * hash + i
+        hash = 31 * hash + j
+        return hash
+    }
+}
+
+fun main() {
+    val a = Ten(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
+    val b = Ten(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
+    var total = 0
+    for (i in 0..<10000000) {
+        if (a == b) {
+            total += 1
+        }
+    }
+    println(total)
+}

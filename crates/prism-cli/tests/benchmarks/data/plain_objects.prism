@@ -1,0 +1,15 @@
+import /prism/core
+
+// A plain class of three properties.
+class Todo(val id: Int, val title: String, val done: Boolean)
+
+fun main() {
+    var total = 0
+    for (i in 0..<10000000) {
+        val todo = Todo(i, "a title", false)
+        if (!todo.done) {
+            total += 1
+        }
+    }
+    println(total)
+}

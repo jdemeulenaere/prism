@@ -1,0 +1,38 @@
+import /prism/core
+
+// The stand-in of a data class (D2 of `data-enum-sealed`): a class whose members are written
+// out as Kotlin generates them.
+class Todo(val id: Int, val title: String, val done: Boolean) {
+    fun copy(id: Int = this.id, title: String = this.title, done: Boolean = this.done): Todo =
+        Todo(id, title, done)
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) {
+            return true
+        }
+        val that = other as? Todo
+        if (that == null) {
+            return false
+        }
+        return id == that.id && title == that.title && done == that.done
+    }
+
+    override fun hashCode(): Int {
+        var hash = id
+        hash = 31 * hash + title.hashCode()
+        hash = 31 * hash + (if (done) 1231 else 1237)
+        return hash
+    }
+}
+
+fun main() {
+    val a = Todo(1, "a title", false)
+    val b = Todo(1, "a title", false)
+    var total = 0
+    for (i in 0..<10000000) {
+        if (a == b) {
+            total += 1
+        }
+    }
+    println(total)
+}
