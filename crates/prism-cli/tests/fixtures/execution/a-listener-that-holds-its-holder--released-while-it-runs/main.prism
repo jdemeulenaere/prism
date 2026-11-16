@@ -1,5 +1,6 @@
 // expect: ok
 // run: 0
+// injection: leaves a cycle
 import /prism/core
 
 interface Listener {

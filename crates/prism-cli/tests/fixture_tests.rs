@@ -124,6 +124,8 @@
 //! ```text
 //! // run-returns: <status>     the exit status with the error word on, when it differs
 //! // error-returns: only       the case runs, and its dumps are checked, only with it on
+//! // injection: leaves a cycle  an injected error may skip the code that breaks a reference
+//! //                            cycle: an injected run may leak that cycle and nothing else
 //! ```
 //!
 //! and a case whose output differs by design holds `stdout.returns.snap` or
@@ -240,6 +242,10 @@ struct Case {
     returns_only: bool,
     /// `--inject-error=<value>` for its runs (`// inject: <n>` or `// inject: count`).
     inject: Option<String>,
+    /// Whether an injected error may leave a reference cycle that the code it skips breaks
+    /// (`// injection: leaves a cycle`): the cycle is the program's, and no cleanup can free
+    /// it until the collector does.
+    injection_leaves_cycle: bool,
 }
 
 /// Whether this process compiles with the error word (`PRISM_ERROR_RETURNS=1`, D19 of
@@ -358,7 +364,11 @@ fn load_case(name: &str, dir: PathBuf) -> Result<Case, String> {
     let mut run_returns = None;
     let mut returns_only = false;
     let mut inject = None;
+    let mut injection_leaves_cycle = false;
     for line in text.lines() {
+        if line.trim() == "// injection: leaves a cycle" {
+            injection_leaves_cycle = true;
+        }
         if let Some(rest) = line.strip_prefix("// inject:") {
             inject = Some(rest.trim().to_string());
         }
@@ -448,6 +458,7 @@ fn load_case(name: &str, dir: PathBuf) -> Result<Case, String> {
         run_returns,
         returns_only,
         inject,
+        injection_leaves_cycle,
     })
 }
 
@@ -674,7 +685,13 @@ fn check_injection(case: &Case, entry: &Path) -> Result<(), String> {
             .map_err(|error| format!("{}: cannot run prism: {}", case.name, error))?;
         let stderr = String::from_utf8_lossy(&output.stderr);
         let signal = output.status.code().is_none();
-        if signal || stderr.contains("allocation check:") {
+        // A leak of a reference cycle alone, in a case whose injected errors may skip the code
+        // that breaks it, is the program's.
+        let only_a_cycle = case.injection_leaves_cycle
+            && stderr.contains("allocation check: reference cycles:")
+            && !stderr.contains(prism_runtime::INVALID_FREE_MESSAGE)
+            && !stderr.contains(prism_runtime::FREED_MEMORY_WRITTEN_MESSAGE);
+        if signal || (stderr.contains("allocation check:") && !only_a_cycle) {
             problems.push(format!(
                 "an error injected at entry {} of {}: status {:?}\n--- stderr\n{}",
                 at,
