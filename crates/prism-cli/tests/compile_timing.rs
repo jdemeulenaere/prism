@@ -2786,6 +2786,18 @@ fn toolkit_abis() -> &'static [prism_abi::FileAbi] {
 
 /// The ABIs of the string library's files, `/prism/text/` (D20 of `strings-as-objects`),
 /// extracted once per process.
+fn collection_abis() -> &'static [prism_abi::FileAbi] {
+    static ABIS: std::sync::OnceLock<Vec<prism_abi::FileAbi>> = std::sync::OnceLock::new();
+    ABIS.get_or_init(|| {
+        let files: Vec<&'static str> = prism_library::MODULES
+            .iter()
+            .map(|(path, _)| *path)
+            .filter(|path| path.starts_with("prism/collections/") || *path == "prism/core/pair")
+            .collect();
+        prism_cli::library_abis(&files).unwrap_or_else(|error| panic!("{}", error.render()))
+    })
+}
+
 fn text_abis() -> &'static [prism_abi::FileAbi] {
     static ABIS: std::sync::OnceLock<Vec<prism_abi::FileAbi>> = std::sync::OnceLock::new();
     ABIS.get_or_init(|| {
@@ -2996,6 +3008,12 @@ fn compile(program: &Generated, compiled: bool) -> [Option<Cost>; 10] {
         // A UI program sees the toolkit modules' ABIs, which a cached build loads.
         if source.contains("import /prism/compose/") {
             for abi in toolkit_abis() {
+                checker.ingest_file_abi(abi);
+            }
+        }
+        // A program using Kotlin's collections sees their files' ABIs (`kotlin-collections`).
+        if source.contains("import /prism/collections/") {
+            for abi in collection_abis() {
                 checker.ingest_file_abi(abi);
             }
         }
