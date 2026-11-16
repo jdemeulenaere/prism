@@ -68,12 +68,16 @@ jobs:
   # `prism` without its default `window` feature: no window, rasterization or font crate, so
   # nothing here needs a display. This job has not run yet (the repository had no CI when it
   # was written, and only macOS was at hand), so it does not fail the workflow until it has
-  # been seen green; then drop `continue-on-error`.
+  # been seen green; then drop `continue-on-error`. It runs on arm64, the one Linux target the
+  # runtime's protected-call trampoline is written for (D15 of `error-unwinding`), with frame
+  # pointers in Rust code, which checked runs walk (D11).
   linux:
     name: Linux (headless build and tests)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     continue-on-error: true
+    env:
+      RUSTFLAGS: -C force-frame-pointers=yes
     steps:
       - uses: actions/checkout@v4
 

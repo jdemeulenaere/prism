@@ -247,6 +247,7 @@ Follow-ups of `codegen-core`:
 - [x] An exit-status API (`exitProcess`, or `main(): Int`), with a process library (D13). Done in `standard-library`: `exitProcess(status)` of `/prism/system` (its D10).
 - [ ] Panics that unwind, if `prism test` needs recoverable failures in process; a panic aborts the process today (D12), running no drop, so `--check-allocations` does not check a program that panics; unwinding would add cleanup edges to the MIR's calls, which drop elaboration and glue support in shape (`runtime-strings-and-drops`, D14).
 - [ ] Backtraces and debug information in Tier 1; a runtime error reports only its own location (non-goal of `codegen-core`).
+- [ ] `error-unwinding-targets`: the protected-call trampoline of `prism-runtime` (`src/unwind.rs`) for x86-64 System V, Windows x64 and arm64 (with unwind information for the trampoline and generated code, and the frame check over the JIT's code ranges), the hardware shadow stacks (Intel CET, Arm GCS) and arm64e's pointer authentication; until then the runtime builds for aarch64 with Mach-O or ELF objects only (`error-unwinding`, D15).
 - [ ] Thread-safe top-level `val` initialization once threads exist; the accessor's state byte assumes one thread (D18).
 - [ ] Printing nullables (`null`) and other types with `print`; it accepts `Int`, `Double`, `Bool`, `Char` and `String` today, and strings print since `runtime-strings-and-drops` (D15).
 - [ ] Wrapping arithmetic operations (`wrappingAdd`, or Swift's `&+`), since `Int` overflow traps (D10).

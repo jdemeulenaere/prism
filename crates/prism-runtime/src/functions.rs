@@ -39,6 +39,9 @@ use crate::string::{
     prism_rt_string_concatenate, prism_rt_string_drop, prism_rt_string_equals,
     prism_rt_string_template,
 };
+use crate::unwind::{
+    prism_rt_protected_call, prism_rt_protected_call1, prism_rt_protected_call2, prism_rt_unwind,
+};
 use crate::word::{
     prism_rt_box_double, prism_rt_box_long, prism_rt_class_cast_failed, prism_rt_class_is,
     prism_rt_word_clone_at, prism_rt_word_default_text, prism_rt_word_descriptor,
@@ -129,6 +132,45 @@ use RuntimeType::{Pointer, F32, F64, I32, I64, I8};
 
 /// Every `extern "C"` function of the runtime, once each.
 pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
+    // The protected call and the raise (D7 and D8 of `error-unwinding`). The register forms
+    // return two words, the error and the result, which `unwind::PAIR_RESULT_ENTRIES` names:
+    // `result` is the first.
+    RuntimeFunction {
+        name: "prism_rt_protected_call",
+        address: RuntimeAddress(prism_rt_protected_call as *const u8),
+        parameters: &[Pointer, Pointer],
+        result: Some(I64),
+        never_returns: false,
+        raises: false,
+        raising: None,
+    },
+    RuntimeFunction {
+        name: "prism_rt_protected_call1",
+        address: RuntimeAddress(prism_rt_protected_call1 as *const u8),
+        parameters: &[Pointer, I64],
+        result: Some(I64),
+        never_returns: false,
+        raises: false,
+        raising: None,
+    },
+    RuntimeFunction {
+        name: "prism_rt_protected_call2",
+        address: RuntimeAddress(prism_rt_protected_call2 as *const u8),
+        parameters: &[Pointer, I64, I64],
+        result: Some(I64),
+        never_returns: false,
+        raises: false,
+        raising: None,
+    },
+    RuntimeFunction {
+        name: "prism_rt_unwind",
+        address: RuntimeAddress(prism_rt_unwind as *const u8),
+        parameters: &[I64],
+        result: None,
+        never_returns: true,
+        raises: false,
+        raising: None,
+    },
     RuntimeFunction {
         name: "prism_rt_raise",
         address: RuntimeAddress(prism_rt_raise as *const u8),
@@ -813,8 +855,17 @@ mod tests {
             include_str!("object.rs"),
             include_str!("word.rs"),
             include_str!("errors.rs"),
+            include_str!("unwind.rs"),
         ];
-        let mut names = HashSet::new();
+        // The trampoline's entries, defined in assembly and declared in an `extern` block.
+        let mut names: HashSet<String> = [
+            "prism_rt_protected_call",
+            "prism_rt_protected_call1",
+            "prism_rt_protected_call2",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
         for source in sources {
             for line in source.lines() {
                 let line = line.trim_start();

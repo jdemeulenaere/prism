@@ -45,6 +45,7 @@ pub mod reload;
 pub mod stack;
 mod string;
 pub mod type_registry;
+pub mod unwind;
 mod word;
 
 pub use access::{

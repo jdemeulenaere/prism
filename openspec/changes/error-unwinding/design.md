@@ -19,6 +19,7 @@ Against `main` at `0f886bd5`.
 - **`strings-as-objects` is being implemented in a worktree.** It adds raising runtime entries (a substring's range, a negative `repeat` count, a number's format) and makes `String` a counted object. D21 says what it must do; whichever lands second converts the other's code (D21 of this packet replaces `strings-as-objects` D22's mention of `error-returns`).
 - **`numeric-tower` is archived.** Integers wrap; only integer `/` and `%` of `Byte`, `Short`, `Int` and `Long` raise among the operators; `PanicKind::IntegerOverflow` is gone.
 - **Codes.** No compiler error is added, so no code is taken (`openspec/specs/diagnostics/spec.md`).
+- **At apply (group 1, `main` at `7314eabd`).** `interfaces-and-inheritance` groups 7 and 10 had landed: `#drop` and `#trace` functions with slots for open and abstract classes, called by the glue of subclasses in other units, which return nothing in either mode (glue: D7's glue entries; the hooks they reach go through `call_hook`, D10), the `hierarchy_programs.rs` generator and `dispatch_timing.rs`. No main spec this packet modifies had moved (`interfaces-and-inheritance` and `strings-as-objects` are not archived), so no MODIFIED block was copied again. `strings-as-objects` had not landed.
 - **Deltas.** Every MODIFIED block was copied from today's main spec and differs from it only by this packet's edits (checked by script). The behavioural deltas of `error-returns` (`execution`, `compose`, `ui`, `hot-reload`, `references`, `diagnostics`) are carried with their scenarios, since the behaviour is the same; its `code-generation` and `mir` deltas are replaced, since they described the error word and error edges. `classes`' "Mutable Properties of Single-Owner Types Keep the Field Guard" and `execution`'s "Reading an Uninitialized Property Is a Runtime Error", written after `error-returns`' deltas, said "end the program" and are modified.
 
 ## Goals / Non-Goals
@@ -295,6 +296,13 @@ The text of the decisions that stand, edited for unwinding. Their rejected alter
 ## Migration Plan
 
 Ten task groups, each one commit with `cargo test --workspace` green with the switch off and on (until group 8, which removes it); groups 1 to 7 change nothing with the switch off. The stopping point is after group 4. Group 8 flips; group 9 re-writes the frame records in a commit of its own; group 10 writes the documents and runs the final checks. Rollback: revert group 8 alone.
+
+## What the apply changed
+
+Decisions the implementation took within the design, with their costs.
+
+- **Group 1, the trampoline.** One `global_asm!` macro writes both object formats: on Mach-O the ELF-only lines (`.type`, `.size`, the `bti c` landing pad, written `hint #34` so that it assembles without the BTI feature) become comments. The register forms of the protected call return the error in x0 and the callee's result in x1; the runtime's table cannot express two results, so its entries record the first and `unwind::PAIR_RESULT_ENTRIES` names the two entries whose import gets the second. The thread check of D12 is in the Rust wrappers (`protected_call`, `protected_call1`, `protected_call2`), which every runtime call of generated code goes through; generated code's own protected calls (glue, accessors) run on the thread that called it. `dladdr` is declared in the crate rather than through a `libc` dependency, keeping `prism-runtime`'s one dependency. The frame check fails open where the frame-pointer chain does not reach the protected record (a frame without a record), rather than reporting a frame it cannot name.
+- **Group 1, targets.** `cargo build -p prism-runtime --target aarch64-linux-android` and `--target aarch64-apple-ios` finish; `--target wasm32-unknown-unknown` fails with the one error `the protected-call trampoline of prism-runtime (src/unwind.rs) is not written for this target; see ROADMAP.md, error-unwinding-targets` (the rest of the module is gated so that no other error follows it).
 
 ## Open Questions
 
