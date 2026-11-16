@@ -159,30 +159,32 @@ struct Record {
     allocations: u64,
 }
 
-/// The records, as of `frame-measurement`'s archive (2026-11-15): measured at `39727e5c`, and
-/// within 0.03 % of what the archived branch runs.
+/// The records, as of `numeric-tower`'s flag day (2026-11-16): measured at `e7872dd2`, where
+/// `Int` became 32 bits and its arithmetic stopped checking for overflow. They were recorded
+/// first at `frame-measurement`'s archive (`39727e5c`); the commit that wrote these says by how
+/// much each moved.
 const COUNTER_CLICK: Record = Record {
-    instructions: 74_843,
+    instructions: 69_543,
     allocations: 4,
 };
 const TODO_TOGGLE: Record = Record {
-    instructions: 3_852_152,
+    instructions: 3_808_894,
     allocations: 4,
 };
 const TODO_TYPING: Record = Record {
-    instructions: 6_681_282,
+    instructions: 6_604_623,
     allocations: 4,
 };
 const COUNTER_EMPTY_CLICK: Record = Record {
-    instructions: 9_815,
+    instructions: 9_832,
     allocations: 0,
 };
 const TODO_EMPTY_CLICK: Record = Record {
-    instructions: 1_491_701,
+    instructions: 1_491_955,
     allocations: 0,
 };
 const TODO_RESIZE: Record = Record {
-    instructions: 17_558_308,
+    instructions: 17_528_395,
     allocations: 0,
 };
 
@@ -1064,7 +1066,7 @@ fn the_frames_work_is_judged_against_its_record() {
         );
         assert!(judged[0]
             .0
-            .starts_with("counter click: frame instructions 74843, +0.00 %"));
+            .starts_with("counter click: frame instructions 69543, +0.00 %"));
         for (factor, verdict, advice) in [
             (1.019, Verdict::Met, None),
             (1.021, Verdict::Missed, Some("HEAVIER")),
