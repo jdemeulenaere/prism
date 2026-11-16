@@ -10,7 +10,7 @@
 import /prism/collections/list_of
 import /prism/core
 
-struct Post { val id: Int, val title: String, val author: String, val body: String }
+data class Post(val id: Int, val title: String, val author: String, val body: String)
 
 fun findPost(posts: &List<Post>, id: Int): (&Post)? {
     for (post in posts) {

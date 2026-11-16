@@ -1,6 +1,6 @@
 // expect: ok
 struct Vector2 : Copy { val x: Int, val y: Int }
-struct Item { var count: Int }
+class Item(var count: Int)
 struct Bag { var items: List<Item> }
 struct Text { val s: String }
 

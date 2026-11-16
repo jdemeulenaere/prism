@@ -3,7 +3,7 @@
 import /prism/collections/list
 import /prism/collections/list_of
 import /prism/core
-struct Tag { val text: String }
+data class Tag(val text: String)
 fun make(): List<Tag> {
     val s = 77.toString()
     val xs = listOf(Tag(s), Tag(s))

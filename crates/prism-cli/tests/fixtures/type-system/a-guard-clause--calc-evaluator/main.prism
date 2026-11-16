@@ -7,7 +7,7 @@
 import /prism/collections/list_of
 import /prism/core
 
-struct Variable { val name: String, val value: Int }
+data class Variable(val name: String, val value: Int)
 
 struct Parser { val source: List<Int>, var pos: Int }
 

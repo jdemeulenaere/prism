@@ -1,5 +1,5 @@
 // expect: ok
-struct Todo { var done: Bool }
+class Todo(var done: Bool)
 fun f(xs: &List<Todo>) { xs[0].done = true }
 struct Bag { var items: List<Int> }
 fun g(b: &Bag) { b.items[0] = 1 }

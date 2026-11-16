@@ -3,7 +3,7 @@
 import /prism/collections/list_of
 import /prism/core
 
-struct Node { val name: String, var children: List<Node> }
+class Node(val name: String, var children: List<Node>)
 fun Node.count(): Int {
     var n = 1
     for (c in children) n += c.count()

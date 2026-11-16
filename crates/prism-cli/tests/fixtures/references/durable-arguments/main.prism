@@ -1,6 +1,6 @@
 // expect: ok
 import /prism/compose/runtime/remember
-struct Item { val id: Int, val title: String }
+data class Item(val id: Int, val title: String)
 struct Catalog { val items: List<Item> }
 val Default: Item = Item(0, "none")
 compose fun Show(i: &Item) { }

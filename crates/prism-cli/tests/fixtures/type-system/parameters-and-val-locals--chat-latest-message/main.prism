@@ -6,7 +6,7 @@
 import /prism/collections/list_of
 import /prism/core
 
-struct Message { val author: String, val text: String, val sentAt: Int }
+data class Message(val author: String, val text: String, val sentAt: Int)
 
 fun lastOrNull(messages: &List<Message>): (&Message)? {
     if (messages.size == 0) return null

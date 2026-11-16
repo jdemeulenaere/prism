@@ -1,5 +1,5 @@
 // expect: E4035
-struct Cell { var n: Int }
+class Cell(var n: Int)
 struct Table { var cells: List<Cell>, val width: Int }
 operator mut fun Table.get(row: Int, column: Int): &mut Cell = &mut cells[row * width + column]
 operator fun Table.get(i: Int): &Cell = &cells[i]

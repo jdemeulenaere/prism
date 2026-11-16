@@ -2,7 +2,7 @@
 import /prism/collections/count
 import /prism/collections/join_to_string
 
-struct Todo { val title: String, var done: Bool }
+class Todo(val title: String, var done: Bool)
 
 fun f(todos: &List<Todo>): String = todos.joinToString { t -> t.title.clone() }
 

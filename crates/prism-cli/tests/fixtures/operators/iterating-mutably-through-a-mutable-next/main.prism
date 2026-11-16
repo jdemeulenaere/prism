@@ -1,7 +1,7 @@
 // expect: E4003
 import /prism/collections/list_of
 
-struct Item { var name: String }
+class Item(var name: String)
 struct Bag { var items: List<Item> }
 
 operator fun Bag.iterator(): Int = 0

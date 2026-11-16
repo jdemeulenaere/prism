@@ -1,7 +1,7 @@
 // expect: ok
 import /prism/compose/runtime/state
 
-struct Todo { val id: Int, var done: Bool }
+class Todo(val id: Int, var done: Bool)
 compose fun Row(t: &Todo) { }
 compose fun Button(onClick: &() -> Unit) { }
 compose fun Rows(items: &MutableState<List<Todo>>) {
