@@ -1,0 +1,1099 @@
+//! The differential generator of `generic-classes` (tasks 7.1 and 7.2, "What a reviewer should
+//! attack" in its design): each generated program is written twice, with generic classes,
+//! generic interfaces and generic functions, and as its erasure written by hand, and the two
+//! must behave alike.
+//!
+//! **The programs.** One to three generic classes `G<k><T>`, open or final, each holding a
+//! `var a: T` and a `val b: T?`, with members that return, take and replace a `T`
+//! (`get`, `put`, `orElse`, an open `pick`, `same`, a template over `T` in `toString` and
+//! `text`, and `again`, which calls a generic function from the class's own body); a class
+//! `H<k><T>` holding a `G<k><T>`; a class `P<A, B>` of two parameters whose `flip` swaps them;
+//! subclasses of the open ones, with concrete arguments (`C<m> : G<k><Long>`) overriding `pick`
+//! at the concrete type, or forwarding their own parameter (`F<m><U> : G<k><U>`); one or two
+//! generic interfaces, a source `Src<j><T>` with a default body that prints a `T` and a sink
+//! `Sink<j><T>` with a default body that calls the abstract member twice, implemented at a
+//! concrete type (a typed override, reached through a thunk) and by a generic class; and
+//! generic functions `wrap<k>`, `unwrap<k>` and `swap<k>` over each class. The type arguments
+//! are `Int`, `Long`, `Double`, `Int?`, `String`, a class `Pet` and an interface `Named`.
+//!
+//! `main` constructs each of them at several arguments and reads, writes, replaces and
+//! compound-assigns their properties; calls their members through the class, through a
+//! superclass with arguments, and through the interfaces; reads values in templates whose
+//! later parts write what earlier parts read; compares them with `==`; captures them in
+//! closures; reads them into `Any?` and tests them with `is`; loops over reads and writes;
+//! and calls the generic functions at each argument.
+//!
+//! **The oracle.** The erasure written by hand, in the language without generic classes: each
+//! `G<k><T>` is a class `G<k>` whose type-parameter positions are `Any?`, each read at a
+//! concrete type a cast (`(v.get() as Int)`), each argument given as it is, each typed override
+//! a member taking `Any?` and casting on entry, each generic function an ordinary function over
+//! `Any?` with the casts written at its calls, and each template over a `T` a template over
+//! `(x ?: "null")`. Both forms must be accepted, and `prism run --check-allocations` must give
+//! them the same exit status and output: no use after a release, no leak, every word read at
+//! the type it holds.
+//!
+//! A fixed set of seeds runs in the suite; `PRISM_FUZZ_SECONDS=<n>` runs new seeds for `n`
+//! seconds from `PRISM_FUZZ_SEED`, `PRISM_FUZZ_PROGRAMS=<n>` changes the fixed set's size, and
+//! `PRISM_FUZZ_ONE_GENERIC=<seed>` prints and runs one seed. A failure names its seed and
+//! leaves both programs under the test's temporary directory.
+
+use std::fmt::Write as _;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// A deterministic generator (xorshift), so that a failure names the seed that reproduces it.
+struct Rng(u64);
+
+impl Rng {
+    fn new(seed: u64) -> Self {
+        Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
+    }
+
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    fn below(&mut self, bound: usize) -> usize {
+        (self.next() % bound as u64) as usize
+    }
+
+    fn chance(&mut self, percent: u64) -> bool {
+        self.next() % 100 < percent
+    }
+
+    fn pick<T: Clone>(&mut self, items: &[T]) -> T {
+        items[self.below(items.len())].clone()
+    }
+}
+
+/// A type argument.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Kind {
+    Int,
+    Long,
+    Double,
+    NullableInt,
+    Text,
+    Pet,
+    Named,
+}
+
+const KINDS: [Kind; 7] = [
+    Kind::Int,
+    Kind::Long,
+    Kind::Double,
+    Kind::NullableInt,
+    Kind::Text,
+    Kind::Pet,
+    Kind::Named,
+];
+
+impl Kind {
+    fn name(self) -> &'static str {
+        match self {
+            Kind::Int => "Int",
+            Kind::Long => "Long",
+            Kind::Double => "Double",
+            Kind::NullableInt => "Int?",
+            Kind::Text => "String",
+            Kind::Pet => "Pet",
+            Kind::Named => "Named",
+        }
+    }
+
+    /// A value of the kind, as an expression of exactly that type.
+    fn literal(self, rng: &mut Rng) -> String {
+        let n = rng.below(20);
+        match self {
+            Kind::Int => format!("{}", n),
+            Kind::Long => format!("{}L", n * 1000),
+            Kind::Double => format!("{}.5", n),
+            Kind::NullableInt => {
+                if rng.chance(40) {
+                    "nothing()".to_string()
+                } else {
+                    format!("some({})", n)
+                }
+            }
+            Kind::Text => format!("\"t{}\"", n),
+            Kind::Pet => format!("Pet({})", n),
+            Kind::Named => format!("named({})", n),
+        }
+    }
+
+    /// `e`, of this kind, as something `println` prints alike in both forms.
+    fn show(self, e: &str) -> String {
+        match self {
+            Kind::Int | Kind::Long | Kind::Double | Kind::Text => e.to_string(),
+            Kind::NullableInt => format!("({} ?: -1)", e),
+            Kind::Pet => format!("{}.id", e),
+            Kind::Named => format!("{}.name()", e),
+        }
+    }
+
+    /// An `Int` measured from `e`, of this kind.
+    fn measure(self, e: &str) -> String {
+        match self {
+            Kind::Int => e.to_string(),
+            Kind::Long => format!("({}).toInt()", e),
+            Kind::Double => format!("({}).toInt()", e),
+            Kind::NullableInt => format!("({} ?: -1)", e),
+            Kind::Text => format!("{}.length", e),
+            Kind::Pet => format!("{}.id", e),
+            Kind::Named => format!("{}.name().length", e),
+        }
+    }
+
+    /// A value of this kind made from `a` and `b`, both of it.
+    fn combine(self, a: &str, b: &str) -> String {
+        match self {
+            Kind::Int | Kind::Long | Kind::Double | Kind::Text => format!("{} + {}", a, b),
+            Kind::NullableInt => format!("plus({}, {})", a, b),
+            Kind::Pet => format!("if ({a}.id > {b}.id) {a} else {b}"),
+            Kind::Named => b.to_string(),
+        }
+    }
+
+    /// A compound assignment's operator and operand, for the kinds that have one.
+    fn compound(self) -> Option<(&'static str, &'static str)> {
+        match self {
+            Kind::Int => Some(("+", "2")),
+            Kind::Long => Some(("-", "3L")),
+            Kind::Double => Some(("*", "2.0")),
+            Kind::Text => Some(("+", "\"!\"")),
+            _ => None,
+        }
+    }
+
+    /// Whether a value of the kind is an object, compared by `==` as its identity.
+    fn is_object(self) -> bool {
+        matches!(self, Kind::Pet | Kind::Named)
+    }
+}
+
+/// Text written in the two forms at once.
+#[derive(Default)]
+struct Two {
+    generic: String,
+    erased: String,
+}
+
+impl Two {
+    fn line(&mut self, generic: impl AsRef<str>, erased: impl AsRef<str>) {
+        let _ = writeln!(self.generic, "{}", generic.as_ref());
+        let _ = writeln!(self.erased, "{}", erased.as_ref());
+    }
+
+    fn both(&mut self, text: impl AsRef<str>) {
+        self.line(text.as_ref(), text.as_ref());
+    }
+}
+
+/// `(e as K)`, the erased form of a read at the kind.
+fn cast(e: &str, kind: Kind) -> String {
+    format!("({} as {})", e, kind.name())
+}
+
+/// The erased form of `"...${x}..."` over a `T`: a word printed as its text, `null` as `null`.
+fn word_text(e: &str) -> String {
+    format!("({} ?: \"null\")", e)
+}
+
+/// A generic class `G<k><T>`.
+struct GenericClass {
+    open: bool,
+    /// Whether `toString` is overridden with a template over `T`.
+    text: bool,
+}
+
+/// A subclass of an open `G<k>`.
+enum Subclass {
+    /// `C<m> : G<k><K>`, overriding `pick` at `K`.
+    Concrete { base: usize, kind: Kind },
+    /// `F<m><U> : G<k><U>`, overriding `pick` over `U`.
+    Forwarding { base: usize },
+}
+
+/// Whether programs are split over files: not until the conventions of another file's members
+/// are read from their introducer's entry (task 10.1).
+const MULTI_FILE: bool = false;
+
+struct Program {
+    classes: Vec<GenericClass>,
+    /// Whether `H<k>` and `P` are declared.
+    holder: bool,
+    pair: bool,
+    subclasses: Vec<Subclass>,
+    /// Per interface index: the concrete kinds implemented, besides the generic implementation.
+    sources: Vec<Vec<Kind>>,
+    sinks: Vec<Vec<Kind>>,
+    /// The number of files the generic form is split into (1 to 3).
+    files: usize,
+}
+
+fn generate(rng: &mut Rng) -> Program {
+    let count = 1 + rng.below(3);
+    let classes = (0..count)
+        .map(|_| GenericClass {
+            open: rng.chance(60),
+            text: rng.chance(60),
+        })
+        .collect::<Vec<_>>();
+    let open: Vec<usize> = (0..count).filter(|&k| classes[k].open).collect();
+    let mut subclasses = Vec::new();
+    if !open.is_empty() {
+        for _ in 0..rng.below(4) {
+            let base = rng.pick(&open);
+            if rng.chance(60) {
+                subclasses.push(Subclass::Concrete {
+                    base,
+                    kind: rng.pick(&KINDS),
+                });
+            } else {
+                subclasses.push(Subclass::Forwarding { base });
+            }
+        }
+    }
+    let kinds = |rng: &mut Rng| -> Vec<Kind> {
+        let mut chosen: Vec<Kind> = Vec::new();
+        for _ in 0..1 + rng.below(3) {
+            let kind = rng.pick(&KINDS);
+            if !chosen.contains(&kind) {
+                chosen.push(kind);
+            }
+        }
+        chosen
+    };
+    let sources = (0..rng.below(3)).map(|_| kinds(rng)).collect();
+    let sinks = (0..rng.below(3)).map(|_| kinds(rng)).collect();
+    Program {
+        classes,
+        holder: rng.chance(60),
+        pair: rng.chance(60),
+        subclasses,
+        sources,
+        sinks,
+        files: if MULTI_FILE { 1 + rng.below(3) } else { 1 },
+    }
+}
+
+/// The declarations every program shares: `Pet`, `Named`, and helpers that make values of
+/// each kind.
+fn prelude(public: &str) -> String {
+    format!(
+        "{p}interface Named {{\n    fun name(): String\n}}\n\n\
+         {p}class Pet(val id: Int) : Named {{\n    override fun name(): String = \"pet$id\"\n    override fun toString(): String = \"Pet($id)\"\n}}\n\n\
+         {p}fun named(n: Int): Named = Pet(n)\n\
+         {p}fun some(n: Int): Int? = n\n\
+         {p}fun nothing(): Int? = null\n\
+         {p}fun plus(a: Int?, b: Int?): Int? = (a ?: 0) + (b ?: 0)\n",
+        p = public
+    )
+}
+
+/// The generic class `G<k>` in both forms.
+fn class_declaration(program: &Program, k: usize, public: &str, out: &mut Two) {
+    let class = &program.classes[k];
+    let open = if class.open { "open " } else { "" };
+    out.line(
+        format!("{public}{open}class G{k}<T>(var a: T, val b: T?) {{"),
+        format!("{open}class G{k}(var a: Any?, val b: Any?) {{"),
+    );
+    out.line(
+        "    fun get(): T = a",
+        "    fun get(): Any? = a",
+    );
+    out.line(
+        "    fun put(x: T): T {\n        val old = a\n        a = x\n        return old\n    }",
+        "    fun put(x: Any?): Any? {\n        val old = a\n        a = x\n        return old\n    }",
+    );
+    out.line(
+        "    fun orElse(x: T): T = b ?: x",
+        "    fun orElse(x: Any?): Any? = b ?: x",
+    );
+    let pick = if class.open { "open fun" } else { "fun" };
+    out.line(
+        format!("    {pick} pick(x: T, flag: Boolean): T = if (flag) x else a"),
+        format!("    {pick} pick(x: Any?, flag: Boolean): Any? = if (flag) x else a"),
+    );
+    out.line(
+        "    fun same(x: T): Boolean = a == x",
+        "    fun same(x: Any?): Boolean = a == x",
+    );
+    out.line(
+        "    fun text(): String = \"[${a}|${b}]\"",
+        format!(
+            "    fun text(): String = \"[${{{}}}|${{{}}}]\"",
+            word_text("a"),
+            word_text("b")
+        ),
+    );
+    out.line(
+        format!("    fun again(): T = unwrap{k}(this)"),
+        format!("    fun again(): Any? = unwrap{k}(this)"),
+    );
+    if class.text {
+        out.line(
+            format!("    override fun toString(): String = \"G{k}(${{a}})\""),
+            format!(
+                "    override fun toString(): String = \"G{k}(${{{}}})\"",
+                word_text("a")
+            ),
+        );
+    }
+    out.both("}");
+    out.both("");
+    out.line(
+        format!("{public}fun <T> wrap{k}(x: T): G{k}<T> = G{k}(x, null)"),
+        format!("fun wrap{k}(x: Any?): G{k} = G{k}(x, null)"),
+    );
+    out.line(
+        format!("{public}fun <T> unwrap{k}(g: G{k}<T>): T = g.get()"),
+        format!("fun unwrap{k}(g: G{k}): Any? = g.get()"),
+    );
+    out.line(
+        format!("{public}fun <T> swap{k}(g: G{k}<T>, x: T): T = g.put(x)"),
+        format!("fun swap{k}(g: G{k}, x: Any?): Any? = g.put(x)"),
+    );
+    out.both("");
+}
+
+fn holder_declarations(program: &Program, public: &str, out: &mut Two) {
+    if program.holder {
+        out.line(
+            format!("{public}class H<T>(var inner: G0<T>) {{\n    fun deep(): T = inner.get()\n    fun swapIn(x: T): T = inner.put(x)\n    fun replace(next: G0<T>): G0<T> {{\n        val old = inner\n        inner = next\n        return old\n    }}\n}}\n"),
+            "class H(var inner: G0) {\n    fun deep(): Any? = inner.get()\n    fun swapIn(x: Any?): Any? = inner.put(x)\n    fun replace(next: G0): G0 {\n        val old = inner\n        inner = next\n        return old\n    }\n}\n",
+        );
+    }
+    if program.pair {
+        out.line(
+            format!("{public}class P<A, B>(var first: A, var second: B) {{\n    fun flip(): P<B, A> = P(second, first)\n    fun takeFirst(x: A): A {{\n        val old = first\n        first = x\n        return old\n    }}\n}}\n"),
+            "class P(var first: Any?, var second: Any?) {\n    fun flip(): P = P(second, first)\n    fun takeFirst(x: Any?): Any? {\n        val old = first\n        first = x\n        return old\n    }\n}\n",
+        );
+    }
+}
+
+fn subclass_declaration(program: &Program, m: usize, public: &str, out: &mut Two) {
+    match program.subclasses[m] {
+        Subclass::Concrete { base, kind } => {
+            let k = kind.name();
+            let combined = kind.combine("x", "a");
+            out.line(
+                format!("{public}class C{m}(start: {k}) : G{base}<{k}>(start, null) {{\n    override fun pick(x: {k}, flag: Boolean): {k} = if (flag) {combined} else a\n    fun bump(x: {k}): {k} {{\n        a = {combined}\n        return a\n    }}\n}}\n"),
+                format!(
+                    "class C{m}(start: {k}) : G{base}(start, null) {{\n    override fun pick(x: Any?, flag: Boolean): Any? {{\n        val x = x as {k}\n        val a = a as {k}\n        return if (flag) {combined} else a\n    }}\n    fun bump(x: {k}): {k} {{\n        a = {erased_combined}\n        return a as {k}\n    }}\n}}\n",
+                    erased_combined = kind.combine("x", &cast("a", kind)),
+                ),
+            );
+        }
+        Subclass::Forwarding { base } => {
+            out.line(
+                format!("{public}open class F{m}<U>(start: U) : G{base}<U>(start, start) {{\n    override fun pick(x: U, flag: Boolean): U = if (flag) a else x\n    fun first(): U = b ?: a\n}}\n"),
+                format!("open class F{m}(start: Any?) : G{base}(start, start) {{\n    override fun pick(x: Any?, flag: Boolean): Any? = if (flag) a else x\n    fun first(): Any? = b ?: a\n}}\n"),
+            );
+        }
+    }
+}
+
+fn interface_declarations(program: &Program, public: &str, out: &mut Two) {
+    for (j, kinds) in program.sources.iter().enumerate() {
+        out.line(
+            format!("{public}interface Src{j}<T> {{\n    fun produce(): T\n    fun describe(): String = \"<${{produce()}}>\"\n}}\n"),
+            format!(
+                "interface Src{j} {{\n    fun produce(): Any?\n    fun describe(): String = \"<${{{}}}>\"\n}}\n",
+                word_text("produce()")
+            ),
+        );
+        out.line(
+            format!("{public}class SrcG{j}<T>(var v: T) : Src{j}<T> {{\n    override fun produce(): T = v\n}}\n"),
+            format!("class SrcG{j}(var v: Any?) : Src{j} {{\n    override fun produce(): Any? = v\n}}\n"),
+        );
+        for kind in kinds {
+            let k = kind.name();
+            let n = class_suffix(*kind);
+            out.line(
+                format!("{public}class Src{j}{n}(val v: {k}) : Src{j}<{k}> {{\n    override fun produce(): {k} = v\n}}\n"),
+                format!("class Src{j}{n}(val v: {k}) : Src{j} {{\n    override fun produce(): Any? = v\n}}\n"),
+            );
+        }
+    }
+    for (j, kinds) in program.sinks.iter().enumerate() {
+        out.line(
+            format!("{public}interface Sink{j}<T> {{\n    fun accept(x: T): Int\n    fun twice(x: T): Int = accept(x) + accept(x)\n}}\n"),
+            format!("interface Sink{j} {{\n    fun accept(x: Any?): Int\n    fun twice(x: Any?): Int = accept(x) + accept(x)\n}}\n"),
+        );
+        out.line(
+            format!("{public}class SinkG{j}<T>(var last: T) : Sink{j}<T> {{\n    override fun accept(x: T): Int {{\n        last = x\n        return 1\n    }}\n}}\n"),
+            format!("class SinkG{j}(var last: Any?) : Sink{j} {{\n    override fun accept(x: Any?): Int {{\n        last = x\n        return 1\n    }}\n}}\n"),
+        );
+        for kind in kinds {
+            let k = kind.name();
+            let n = class_suffix(*kind);
+            let measured = kind.measure("x");
+            out.line(
+                format!("{public}class Sink{j}{n} : Sink{j}<{k}> {{\n    override fun accept(x: {k}): Int = {measured}\n}}\n"),
+                format!("class Sink{j}{n} : Sink{j} {{\n    override fun accept(x: Any?): Int {{\n        val x = x as {k}\n        return {measured}\n    }}\n}}\n"),
+            );
+        }
+    }
+}
+
+fn class_suffix(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Int => "OfInt",
+        Kind::Long => "OfLong",
+        Kind::Double => "OfDouble",
+        Kind::NullableInt => "OfNullable",
+        Kind::Text => "OfText",
+        Kind::Pet => "OfPet",
+        Kind::Named => "OfNamed",
+    }
+}
+
+/// A value `main` holds and uses again: a `G<k><K>`, or a subclass seen as one.
+#[derive(Clone)]
+enum Value {
+    Generic { class: usize, kind: Kind },
+}
+
+struct Main {
+    out: Two,
+    values: Vec<(String, Value)>,
+    next: usize,
+}
+
+impl Main {
+    fn fresh(&mut self, prefix: &str) -> String {
+        self.next += 1;
+        format!("{}{}", prefix, self.next)
+    }
+
+    fn print(&mut self, generic: String, erased: String) {
+        self.out
+            .line(format!("    println({})", generic), format!("    println({})", erased));
+    }
+
+    fn statement(&mut self, generic: String, erased: String) {
+        self.out
+            .line(format!("    {}", generic), format!("    {}", erased));
+    }
+
+}
+
+/// Makes a value of `G<k><kind>`: by its constructor, a generic function or a subclass.
+fn make_generic(rng: &mut Rng, program: &Program, main: &mut Main) {
+    let class = rng.below(program.classes.len());
+    let kind = rng.pick(&KINDS);
+    let name = main.fresh("g");
+    let (a, b) = (kind.literal(rng), kind.literal(rng));
+    let k = kind.name();
+    match rng.below(5) {
+        0 => {
+            main.statement(
+                format!("val {name} = wrap{class}<{k}>({a})"),
+                format!("val {name} = wrap{class}({a})"),
+            );
+        }
+        1 => {
+            main.statement(
+                format!("val {name}: G{class}<{k}> = G{class}({a}, {b})"),
+                format!("val {name}: G{class} = G{class}({a}, {b})"),
+            );
+        }
+        2 => {
+            let subclasses: Vec<usize> = (0..program.subclasses.len())
+                .filter(|&m| match program.subclasses[m] {
+                    Subclass::Concrete { base, kind: own } => base == class && own == kind,
+                    Subclass::Forwarding { base } => base == class,
+                })
+                .collect();
+            if subclasses.is_empty() {
+                main.statement(
+                    format!("val {name} = G{class}<{k}>({a}, null)"),
+                    format!("val {name} = G{class}({a}, null)"),
+                );
+            } else {
+                let m = rng.pick(&subclasses);
+                let made = match program.subclasses[m] {
+                    Subclass::Concrete { .. } => (format!("C{m}({a})"), format!("C{m}({a})")),
+                    Subclass::Forwarding { .. } => {
+                        (format!("F{m}<{k}>({a})"), format!("F{m}({a})"))
+                    }
+                };
+                main.statement(
+                    format!("val {name}: G{class}<{k}> = {}", made.0),
+                    format!("val {name}: G{class} = {}", made.1),
+                );
+            }
+        }
+        _ => {
+            main.statement(
+                format!("val {name} = G{class}<{k}>({a}, {b})"),
+                format!("val {name} = G{class}({a}, {b})"),
+            );
+        }
+    }
+    main.values.push((name, Value::Generic { class, kind }));
+}
+
+/// One statement of `main` over the values made so far.
+fn use_value(rng: &mut Rng, program: &Program, main: &mut Main) {
+    let generics = main.values.clone();
+    if generics.is_empty() || rng.chance(15) {
+        make_other(rng, program, main);
+        return;
+    }
+    let (name, value) = rng.pick(&generics);
+    let Value::Generic { class, kind } = value;
+    let k = kind;
+    let lit = k.literal(rng);
+    match rng.below(19) {
+        0 => main.print(k.show(&format!("{name}.get()")), k.show(&cast(&format!("{name}.get()"), k))),
+        1 => main.print(k.show(&format!("{name}.a")), k.show(&cast(&format!("{name}.a"), k))),
+        2 => main.statement(format!("{name}.a = {lit}"), format!("{name}.a = {lit}")),
+        3 => main.print(
+            k.show(&format!("{name}.put({lit})")),
+            k.show(&cast(&format!("{name}.put({lit})"), k)),
+        ),
+        4 => {
+            // A template whose middle part replaces what the first part read.
+            let generic = format!(
+                "\"${{{}}} ${{{}}} ${{{}}}\"",
+                k.show(&format!("{name}.a")),
+                k.show(&format!("{name}.put({lit})")),
+                k.show(&format!("{name}.get()"))
+            );
+            let erased = format!(
+                "\"${{{}}} ${{{}}} ${{{}}}\"",
+                k.show(&cast(&format!("{name}.a"), k)),
+                k.show(&cast(&format!("{name}.put({lit})"), k)),
+                k.show(&cast(&format!("{name}.get()"), k))
+            );
+            main.print(generic, erased);
+        }
+        5 => match k.compound() {
+            Some((operator, operand)) => {
+                main.statement(
+                    format!("{name}.a {operator}= {operand}"),
+                    format!("{name}.a = {} {operator} {operand}", cast(&format!("{name}.a"), k)),
+                );
+                main.print(k.show(&format!("{name}.a")), k.show(&cast(&format!("{name}.a"), k)));
+            }
+            None => main.print(
+                k.show(&format!("{name}.orElse({lit})")),
+                k.show(&cast(&format!("{name}.orElse({lit})"), k)),
+            ),
+        },
+        6 => {
+            let flag = rng.chance(50);
+            main.print(
+                k.show(&format!("{name}.pick({lit}, {flag})")),
+                k.show(&cast(&format!("{name}.pick({lit}, {flag})"), k)),
+            );
+        }
+        7 => {
+            // `==` of a read and the value it is replaced by.
+            if k.is_object() {
+                main.print(format!("{name}.get() === {name}.a"), format!("{name}.get() === {name}.a"));
+            } else {
+                main.print(
+                    format!("{name}.a == {name}.put({lit})"),
+                    format!("{} == {}", cast(&format!("{name}.a"), k), cast(&format!("{name}.put({lit})"), k)),
+                );
+            }
+        }
+        8 => main.print(format!("{name}.same({lit})"), format!("{name}.same({lit})")),
+        9 => main.print(format!("{name}.text()"), format!("{name}.text()")),
+        10 => {
+            if program.classes[class].text {
+                main.print(name.clone(), name.clone());
+            } else {
+                main.print(
+                    k.show(&format!("{name}.again()")),
+                    k.show(&cast(&format!("{name}.again()"), k)),
+                );
+            }
+        }
+        11 => main.print(
+            k.show(&format!("unwrap{class}({name})")),
+            k.show(&cast(&format!("unwrap{class}({name})"), k)),
+        ),
+        12 => main.print(
+            k.show(&format!("swap{class}({name}, {lit})")),
+            k.show(&cast(&format!("swap{class}({name}, {lit})"), k)),
+        ),
+        13 => {
+            // A closure that reads the value, called after a write.
+            let f = main.fresh("f");
+            main.statement(format!("val {f} = {{ {name}.get() }}"), format!("val {f} = {{ {name}.get() }}"));
+            main.statement(format!("{name}.a = {lit}"), format!("{name}.a = {lit}"));
+            main.print(k.show(&format!("{f}()")), k.show(&cast(&format!("{f}()"), k)));
+        }
+        14 => {
+            // Into `Any?`, tested.
+            let o = main.fresh("o");
+            main.statement(format!("val {o}: Any? = {name}.get()"), format!("val {o}: Any? = {name}.get()"));
+            main.print(
+                format!("\"${{{o} is Pet}} ${{{o} is Int}} ${{{o} == null}}\""),
+                format!("\"${{{o} is Pet}} ${{{o} is Int}} ${{{o} == null}}\""),
+            );
+        }
+        15 => {
+            // A loop that reads and writes.
+            let flag = rng.chance(50);
+            main.statement(
+                format!("for (i in 0..2) {{\n        {name}.a = {name}.pick({lit}, {flag})\n        println({})\n    }}", k.show(&format!("{name}.a"))),
+                format!("for (i in 0..2) {{\n        {name}.a = {name}.pick({lit}, {flag})\n        println({})\n    }}", k.show(&cast(&format!("{name}.a"), k))),
+            );
+        }
+        16 => {
+            // A local read, the property replaced, the local read again.
+            let v = main.fresh("v");
+            main.statement(format!("val {v} = {name}.a"), format!("val {v} = {}", cast(&format!("{name}.a"), k)));
+            main.statement(format!("{name}.a = {lit}"), format!("{name}.a = {lit}"));
+            main.print(k.show(&v), k.show(&v));
+        }
+        17 => {
+            let e = main.fresh("e");
+            main.statement(
+                format!("val {e} = E<{}>({lit})", k.name()),
+                format!("val {e} = E({lit})"),
+            );
+            main.print(
+                format!("\"${{{e}.wasNull}} ${{{}}}\"", k.show(&format!("{e}.value"))),
+                format!("\"${{{e}.wasNull}} ${{{}}}\"", k.show(&cast(&format!("{e}.value"), k))),
+            );
+        }
+        _ => {
+            let w = main.fresh("w");
+            main.statement(
+                format!("val {w} = wrap{class}({name}.get())"),
+                format!("val {w} = wrap{class}({name}.get())"),
+            );
+            main.values.push((w, Value::Generic { class, kind }));
+        }
+    }
+}
+
+/// Makes or uses a value of the other declarations: holders, pairs, subclasses, sources and
+/// sinks.
+fn make_other(rng: &mut Rng, program: &Program, main: &mut Main) {
+    match rng.below(5) {
+        0 if program.holder && program.classes.len() > 0 => {
+            let kind = rng.pick(&KINDS);
+            let k = kind.name();
+            let h = main.fresh("h");
+            let (a, b) = (kind.literal(rng), kind.literal(rng));
+            main.statement(
+                format!("val {h} = H<{k}>(G0({a}, null))"),
+                format!("val {h} = H(G0({a}, null))"),
+            );
+            main.print(kind.show(&format!("{h}.deep()")), kind.show(&cast(&format!("{h}.deep()"), kind)));
+            main.print(
+                kind.show(&format!("{h}.swapIn({b})")),
+                kind.show(&cast(&format!("{h}.swapIn({b})"), kind)),
+            );
+            let old = main.fresh("old");
+            main.statement(
+                format!("val {old} = {h}.replace(G0({b}, {a}))"),
+                format!("val {old} = {h}.replace(G0({b}, {a}))"),
+            );
+            main.print(
+                format!("\"${{{}}} ${{{}}}\"", kind.show(&format!("{old}.get()")), kind.show(&format!("{h}.inner.orElse({a})"))),
+                format!(
+                    "\"${{{}}} ${{{}}}\"",
+                    kind.show(&cast(&format!("{old}.get()"), kind)),
+                    kind.show(&cast(&format!("{h}.inner.orElse({a})"), kind))
+                ),
+            );
+        }
+        1 if program.pair => {
+            let (first, second) = (rng.pick(&KINDS), rng.pick(&KINDS));
+            let p = main.fresh("p");
+            let (a, b) = (first.literal(rng), second.literal(rng));
+            main.statement(
+                format!("val {p} = P<{}, {}>({a}, {b})", first.name(), second.name()),
+                format!("val {p} = P({a}, {b})"),
+            );
+            let q = main.fresh("q");
+            main.statement(format!("val {q} = {p}.flip()"), format!("val {q} = {p}.flip()"));
+            let c = first.literal(rng);
+            main.print(
+                format!("\"${{{}}} ${{{}}} ${{{}}}\"", second.show(&format!("{q}.first")), first.show(&format!("{p}.takeFirst({c})")), first.show(&format!("{p}.first"))),
+                format!(
+                    "\"${{{}}} ${{{}}} ${{{}}}\"",
+                    second.show(&cast(&format!("{q}.first"), second)),
+                    first.show(&cast(&format!("{p}.takeFirst({c})"), first)),
+                    first.show(&cast(&format!("{p}.first"), first))
+                ),
+            );
+        }
+        2 if !program.subclasses.is_empty() => {
+            let m = rng.below(program.subclasses.len());
+            match program.subclasses[m] {
+                Subclass::Concrete { kind, .. } => {
+                    let c = main.fresh("c");
+                    let (a, b) = (kind.literal(rng), kind.literal(rng));
+                    main.statement(format!("val {c} = C{m}({a})"), format!("val {c} = C{m}({a})"));
+                    main.print(kind.show(&format!("{c}.bump({b})")), kind.show(&format!("{c}.bump({b})")));
+                    main.print(
+                        kind.show(&format!("{c}.pick({b}, true)")),
+                        kind.show(&cast(&format!("{c}.pick({b}, true)"), kind)),
+                    );
+                    main.print(kind.show(&format!("{c}.a")), kind.show(&cast(&format!("{c}.a"), kind)));
+                }
+                Subclass::Forwarding { base } => {
+                    let kind = rng.pick(&KINDS);
+                    let f = main.fresh("s");
+                    let a = kind.literal(rng);
+                    main.statement(
+                        format!("val {f} = F{m}<{}>({a})", kind.name()),
+                        format!("val {f} = F{m}({a})"),
+                    );
+                    main.print(kind.show(&format!("{f}.first()")), kind.show(&cast(&format!("{f}.first()"), kind)));
+                    main.values.push((f, Value::Generic { class: base, kind }));
+                }
+            }
+        }
+        3 if !program.sources.is_empty() => {
+            let j = rng.below(program.sources.len());
+            let kinds = &program.sources[j];
+            let generic = rng.chance(40);
+            let kind = if generic { rng.pick(&KINDS) } else { rng.pick(kinds) };
+            let k = kind.name();
+            let s = main.fresh("src");
+            let a = kind.literal(rng);
+            let made = if generic {
+                (format!("SrcG{j}<{k}>({a})"), format!("SrcG{j}({a})"))
+            } else {
+                let n = class_suffix(kind);
+                (format!("Src{j}{n}({a})"), format!("Src{j}{n}({a})"))
+            };
+            main.statement(
+                format!("val {s}: Src{j}<{k}> = {}", made.0),
+                format!("val {s}: Src{j} = {}", made.1),
+            );
+            main.print(kind.show(&format!("{s}.produce()")), kind.show(&cast(&format!("{s}.produce()"), kind)));
+            main.print(format!("{s}.describe()"), format!("{s}.describe()"));
+            if !generic && rng.chance(50) {
+                // The implementing class called directly, at its own type.
+                main.print(
+                    kind.show(&format!("{}.produce()", made.0)),
+                    kind.show(&cast(&format!("{}.produce()", made.1), kind)),
+                );
+            }
+        }
+        4 if !program.sinks.is_empty() => {
+            let j = rng.below(program.sinks.len());
+            let kinds = &program.sinks[j];
+            let generic = rng.chance(40);
+            let kind = if generic { rng.pick(&KINDS) } else { rng.pick(kinds) };
+            let k = kind.name();
+            let s = main.fresh("sink");
+            let (a, b) = (kind.literal(rng), kind.literal(rng));
+            let made = if generic {
+                (format!("SinkG{j}<{k}>({a})"), format!("SinkG{j}({a})"))
+            } else {
+                let n = class_suffix(kind);
+                (format!("Sink{j}{n}()"), format!("Sink{j}{n}()"))
+            };
+            main.statement(
+                format!("val {s}: Sink{j}<{k}> = {}", made.0),
+                format!("val {s}: Sink{j} = {}", made.1),
+            );
+            main.print(format!("{s}.accept({b}) + {s}.twice({a})"), format!("{s}.accept({b}) + {s}.twice({a})"));
+        }
+        _ => make_generic(rng, program, main),
+    }
+}
+
+/// Both forms of the program of `seed`: the generic form's files, and the erased form.
+fn program(seed: u64) -> (Vec<(String, String)>, String) {
+    let mut rng = Rng::new(seed);
+    let program = generate(&mut rng);
+    let split = program.files > 1;
+    let public = if split { "public " } else { "" };
+    let header = "import /prism/core\n";
+    // The declarations, in the order the files import each other: the prelude and the generic
+    // classes, then the holders, subclasses and interfaces.
+    let mut first = Two::default();
+    first.both(prelude(public));
+    // A property of a type parameter read early: the null word, in both forms.
+    first.line(
+        format!("{public}class E<T>(v: T) {{\n    val wasNull: Boolean = peek() == null\n    val value: T = v\n    fun peek(): T = value\n}}\n"),
+        "class E(v: Any?) {\n    val wasNull: Boolean = peek() == null\n    val value: Any? = v\n    fun peek(): Any? = value\n}\n",
+    );
+    for k in 0..program.classes.len() {
+        class_declaration(&program, k, public, &mut first);
+    }
+    let mut second = Two::default();
+    holder_declarations(&program, public, &mut second);
+    for m in 0..program.subclasses.len() {
+        subclass_declaration(&program, m, public, &mut second);
+    }
+    interface_declarations(&program, public, &mut second);
+    let mut main = Main {
+        out: Two::default(),
+        values: Vec::new(),
+        next: 0,
+    };
+    for _ in 0..1 + rng.below(3) {
+        make_generic(&mut rng, &program, &mut main);
+    }
+    for _ in 0..12 + rng.below(30) {
+        use_value(&mut rng, &program, &mut main);
+    }
+    // The generic form, split over its files.
+    let mut sources = Vec::new();
+    let mut main_text = header.to_string();
+    match program.files {
+        1 => {
+            main_text.push('\n');
+            main_text.push_str(&first.generic);
+            main_text.push_str(&second.generic);
+        }
+        2 => {
+            sources.push(("m0.prism".to_string(), format!("{header}\n{}{}", first.generic, second.generic)));
+            main_text.push_str("import m0\n\n");
+        }
+        _ => {
+            sources.push(("m0.prism".to_string(), format!("{header}\n{}", first.generic)));
+            sources.push(("m1.prism".to_string(), format!("{header}import m0\n\n{}", second.generic)));
+            main_text.push_str("import m0\nimport m1\n\n");
+        }
+    }
+    main_text.push_str("fun main() {\n");
+    main_text.push_str(&main.out.generic);
+    main_text.push_str("}\n");
+    sources.push(("main.prism".to_string(), main_text));
+    let erased = format!(
+        "{header}\n{}{}fun main() {{\n{}}}\n",
+        first.erased, second.erased, main.out.erased
+    );
+    (sources, erased)
+}
+
+fn unique_temp_dir(name: &str) -> PathBuf {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let path = std::env::temp_dir().join(format!(
+        "prism_generic_programs_{}_{}_{}",
+        name,
+        nanos,
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    fs::create_dir_all(&path).unwrap();
+    path
+}
+
+/// What a run of a program gave: its exit status and its two streams.
+#[derive(Debug, PartialEq)]
+struct Outcome {
+    status: Option<i32>,
+    stdout: String,
+    stderr: String,
+}
+
+fn run(directory: &Path, cache: &Path, files: &[(String, String)]) -> Outcome {
+    fs::create_dir_all(directory).unwrap();
+    for (name, text) in files {
+        fs::write(directory.join(name), text).unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_prism"))
+        .current_dir(directory)
+        .env("PRISM_CACHE", cache)
+        .args(["run", "--check-allocations", "main.prism"])
+        .output()
+        .expect("failed to execute prism CLI");
+    Outcome {
+        status: output.status.code(),
+        stdout: String::from_utf8_lossy(&output.stdout).to_string(),
+        stderr: String::from_utf8_lossy(&output.stderr).to_string(),
+    }
+}
+
+fn indent(text: &str) -> String {
+    text.lines()
+        .take(16)
+        .map(|line| format!("    {}", line))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Runs both forms of the program of `seed`: `Ok` with the number of files of the generic form
+/// when they behave alike, else what differs.
+fn check_seed(seed: u64, root: &Path, cache: &Path) -> Result<usize, String> {
+    let (generic, erased) = program(seed);
+    let directory = root.join(format!("seed-{}", seed));
+    let with_generics = run(&directory.join("generic"), cache, &generic);
+    let without = run(
+        &directory.join("erased"),
+        cache,
+        &[("main.prism".to_string(), erased)],
+    );
+    let describe = |what: &str| {
+        format!(
+            "seed {}: {}\n  generic: status {:?}\n{}\n  erased: status {:?}\n{}\n  both programs are under {}",
+            seed,
+            what,
+            with_generics.status,
+            indent(&with_generics.stderr),
+            without.status,
+            indent(&without.stderr),
+            directory.display()
+        )
+    };
+    if without.status != Some(0) {
+        return Err(describe("the erasure does not run"));
+    }
+    if with_generics.status != Some(0) {
+        return Err(describe("the generic program does not run as its erasure"));
+    }
+    if with_generics.stdout != without.stdout {
+        let first = with_generics
+            .stdout
+            .lines()
+            .zip(without.stdout.lines())
+            .position(|(a, b)| a != b)
+            .unwrap_or_else(|| {
+                with_generics
+                    .stdout
+                    .lines()
+                    .count()
+                    .min(without.stdout.lines().count())
+            });
+        return Err(describe(&format!(
+            "the two forms print different lines, from line {}",
+            first + 1
+        )));
+    }
+    let _ = fs::remove_dir_all(&directory);
+    Ok(generic.len())
+}
+
+#[derive(Default)]
+struct Tally {
+    checked: usize,
+    /// How many programs had one, two and three files.
+    by_files: [usize; 3],
+    failures: Vec<String>,
+}
+
+fn check_seeds(seeds: Vec<u64>, deadline: Option<Instant>) -> Tally {
+    let root = unique_temp_dir("run");
+    let queue = Arc::new(Mutex::new(seeds.into_iter()));
+    let tally = Arc::new(Mutex::new(Tally::default()));
+    let workers = std::thread::available_parallelism().map_or(4, |n| n.get().min(8));
+    let handles: Vec<_> = (0..workers)
+        .map(|worker| {
+            let (queue, tally) = (Arc::clone(&queue), Arc::clone(&tally));
+            let root = root.clone();
+            std::thread::spawn(move || {
+                let cache = root.join(format!("cache-{}", worker));
+                loop {
+                    if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                        break;
+                    }
+                    let Some(seed) = queue.lock().unwrap().next() else {
+                        break;
+                    };
+                    let result = check_seed(seed, &root, &cache);
+                    let mut tally = tally.lock().unwrap();
+                    tally.checked += 1;
+                    match result {
+                        Ok(files) => tally.by_files[files.clamp(1, 3) - 1] += 1,
+                        Err(failure) => tally.failures.push(failure),
+                    }
+                }
+            })
+        })
+        .collect();
+    for handle in handles {
+        handle.join().unwrap();
+    }
+    let tally = std::mem::take(&mut *tally.lock().unwrap());
+    if tally.failures.is_empty() {
+        let _ = fs::remove_dir_all(&root);
+    }
+    tally
+}
+
+/// The seeds the test runs and when it stops: the fixed set of the suite, or new seeds for
+/// `PRISM_FUZZ_SECONDS`.
+fn seeds_and_deadline() -> (Vec<u64>, Option<Instant>) {
+    match std::env::var("PRISM_FUZZ_SECONDS")
+        .ok()
+        .and_then(|s| s.parse::<u64>().ok())
+    {
+        Some(seconds) => {
+            let first = std::env::var("PRISM_FUZZ_SEED")
+                .ok()
+                .and_then(|seed| seed.parse::<u64>().ok())
+                .unwrap_or_else(|| {
+                    SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .unwrap()
+                        .as_secs()
+                });
+            println!("generic programs: seeds from {} for {} s", first, seconds);
+            (
+                (first..first + 10_000_000).collect(),
+                Some(Instant::now() + Duration::from_secs(seconds)),
+            )
+        }
+        None => {
+            let count = std::env::var("PRISM_FUZZ_PROGRAMS")
+                .ok()
+                .and_then(|count| count.parse::<u64>().ok())
+                .unwrap_or(120);
+            ((1..=count).collect(), None)
+        }
+    }
+}
+
+/// generic-classes: every program with generic classes behaves as its erasure (tasks 7.1 and
+/// 7.2).
+#[test]
+fn generic_programs_behave_as_their_erasures() {
+    let (seeds, deadline) = seeds_and_deadline();
+    let tally = check_seeds(seeds, deadline);
+    println!(
+        "generic programs: {} programs checked: {} in one file, {} in two, {} in three",
+        tally.checked, tally.by_files[0], tally.by_files[1], tally.by_files[2]
+    );
+    assert!(
+        tally.failures.is_empty(),
+        "{} of {} programs differ from their erasure:\n{}",
+        tally.failures.len(),
+        tally.checked,
+        tally.failures.join("\n")
+    );
+}
+
+/// One seed, for reproducing a failure: `PRISM_FUZZ_ONE_GENERIC=<seed>` prints both forms.
+#[test]
+fn one_generic_program() {
+    let Some(seed) = std::env::var("PRISM_FUZZ_ONE_GENERIC")
+        .ok()
+        .and_then(|seed| seed.parse::<u64>().ok())
+    else {
+        return;
+    };
+    let (generic, erased) = program(seed);
+    for (name, text) in &generic {
+        println!("--- {}\n{}", name, text);
+    }
+    println!("--- erased\n{}", erased);
+    let root = unique_temp_dir("one");
+    println!("{:?}", check_seed(seed, &root, &root.join("cache")));
+}
