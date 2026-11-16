@@ -37,6 +37,8 @@ pub struct ReloadWrites {
     descriptors: Vec<PublishedDescriptor>,
     /// The layouts of the classes the load's units declare (D18 of `classes`).
     layouts: Vec<crate::artifact::ClassLayout>,
+    /// The type id of each enum class the load uses (D16 of `data-enum-sealed`).
+    enum_ids: Vec<(String, u32)>,
 }
 
 /// A type id and the address of the descriptor a load publishes for it.
@@ -62,7 +64,12 @@ impl ReloadWrites {
             stored: Vec::new(),
             descriptors: Vec::new(),
             layouts: Vec::new(),
+            enum_ids: Vec::new(),
         }
+    }
+
+    pub(crate) fn enum_id(&mut self, name: String, id: u32) {
+        self.enum_ids.push((name, id));
     }
 
     pub(crate) fn layout(&mut self, layout: crate::artifact::ClassLayout) {
@@ -130,6 +137,9 @@ impl ReloadWrites {
         for layout in &self.layouts {
             self.table.commit_layout(layout.clone());
         }
+        for (name, id) in &self.enum_ids {
+            self.table.commit_enum_id(name, *id);
+        }
         for (type_id, descriptor) in &self.descriptors {
             prism_runtime::type_registry::publish(
                 *type_id,
@@ -163,6 +173,10 @@ pub struct PreparedReload {
     /// `interfaces-and-inheritance`): such a reload is not applied either, since the program
     /// holds objects whose tables hold other positions or conventions than the new code calls.
     pub changed_tables: Vec<String>,
+    /// The enum classes, `<module>::<Enum>` in name order, whose entries the reload changes
+    /// (D16 of `data-enum-sealed`): such a reload is not applied either, since the program
+    /// holds ordinals that the new code would read as other entries.
+    pub changed_enums: Vec<String>,
 }
 
 impl PreparedReload {
@@ -176,6 +190,7 @@ impl PreparedReload {
         units: Vec<(String, BTreeSet<String>)>,
         changed_layouts: Vec<String>,
         changed_tables: Vec<String>,
+        changed_enums: Vec<String>,
     ) -> Self {
         Self {
             writes,
@@ -184,6 +199,7 @@ impl PreparedReload {
             retired,
             changed_layouts,
             changed_tables,
+            changed_enums,
             module,
             units,
         }

@@ -70,6 +70,10 @@ struct TableInner {
     /// The layout of each class of the program, by `<module>::<Class>`, once a load that
     /// gives it is current (D18 of `classes`).
     layouts: HashMap<String, ClassLayout>,
+    /// The type id of each enum class of the program, by `<module>::<Enum>`, once a load that
+    /// uses it is current: the id follows the entries, so another id is another list of
+    /// entries (D16 of `data-enum-sealed`).
+    enum_ids: HashMap<String, u32>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -143,8 +147,19 @@ impl FunctionTable {
                 used: CHUNK_SIZE,
                 slots: HashMap::new(),
                 layouts: HashMap::new(),
+                enum_ids: HashMap::new(),
             }),
         })
+    }
+
+    /// The type id of the enum class `name`, `<module>::<Enum>`, in the running program.
+    pub fn enum_id(&self, name: &str) -> Option<u32> {
+        self.lock().enum_ids.get(name).copied()
+    }
+
+    /// Makes `id` the type id of the enum class `name` for later loads.
+    pub fn commit_enum_id(&self, name: &str, id: u32) {
+        self.lock().enum_ids.insert(name.to_string(), id);
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, TableInner> {
@@ -409,6 +424,9 @@ pub struct Linker {
     /// The descriptors of the load that asked for a type id, each with the id the registry
     /// gave its fingerprint (D14 of `uniform-words`).
     type_ids: Vec<(u32, DataId)>,
+    /// The type id of each enum class the load's units use, by `<module>::<Enum>` (D16 of
+    /// `data-enum-sealed`).
+    enum_ids: HashMap<String, u32>,
     /// The initializer hash of each value, which keys its storage.
     value_keys: ValueKeys,
     /// The units of the load, by name, with the symbols whose slots each refers to.
@@ -497,6 +515,7 @@ impl Linker {
             defined: Vec::new(),
             stored: Vec::new(),
             type_ids: Vec::new(),
+            enum_ids: HashMap::new(),
             value_keys: ValueKeys::new(),
             units: Vec::new(),
             layouts: HashMap::new(),
@@ -738,6 +757,9 @@ impl Linker {
                 DataContents::Bytes(bytes) if asking.remove(object.name.as_str()) => {
                     let (type_id, tagged) = tagged_descriptor(&object.name, bytes)?;
                     self.type_ids.push((type_id, id));
+                    if let Some(name) = enum_class_of_descriptor(&object.name) {
+                        self.enum_ids.insert(name.to_string(), type_id);
+                    }
                     description.define(tagged.into_boxed_slice());
                 }
                 DataContents::Bytes(bytes) => description.define(bytes.clone().into_boxed_slice()),
@@ -961,6 +983,9 @@ impl Linker {
         for layout in self.layouts.values() {
             writes.layout(layout.clone());
         }
+        for (name, id) in &self.enum_ids {
+            writes.enum_id(name.clone(), *id);
+        }
         for function in &self.defined {
             let address = self.module.get_finalized_function(function.id);
             writes.slot(
@@ -1029,6 +1054,16 @@ impl Linker {
             }
         }
         let changed_tables: Vec<String> = changed_tables.into_iter().collect();
+        // The enum classes whose entries the reload changes (D16 of `data-enum-sealed`): their
+        // descriptors' fingerprints cover the entries in order, so another list is another
+        // id. The program holds ordinals that the new code would read as other entries.
+        let mut changed_enums: Vec<String> = self
+            .enum_ids
+            .iter()
+            .filter(|(name, id)| self.table.enum_id(name).is_some_and(|live| live != **id))
+            .map(|(name, _)| name.clone())
+            .collect();
+        changed_enums.sort();
         let writes = self.finalize()?;
         // A restart function splits only with its composable, whose
         // own note says so (D8 of `compose-hot-reload`).
@@ -1065,6 +1100,7 @@ impl Linker {
             self.units,
             changed_layouts,
             changed_tables,
+            changed_enums,
         ))
     }
 
@@ -1110,6 +1146,13 @@ impl Linker {
 /// bytes in its artifact are `bytes`: the same bytes with the tag of the id the runtime's
 /// registry has for the descriptor's fingerprint, and that id (D14 of `uniform-words`). The
 /// artifact's own bytes are not touched, and their tag word must be 0: an id is the process's.
+/// The enum class `<module>::<Enum>` whose descriptor the data object `name`,
+/// `<unit>#enum(<module>::<Enum>)`, is (D9 of `data-enum-sealed`).
+fn enum_class_of_descriptor(name: &str) -> Option<&str> {
+    let (_, rest) = name.split_once("#enum(")?;
+    rest.strip_suffix(')')
+}
+
 fn tagged_descriptor(name: &str, bytes: &[u8]) -> Result<(u32, Vec<u8>), BackendError> {
     use prism_runtime::TypeDescriptor;
     const FINGERPRINT: usize = std::mem::offset_of!(TypeDescriptor, fingerprint);

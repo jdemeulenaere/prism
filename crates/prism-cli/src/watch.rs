@@ -441,17 +441,33 @@ impl WatchSession {
         // in a fresh program (D20 of `classes`).
         // So is one that gives a class other tables: the program holds objects whose tables
         // hold other positions or conventions (D20 of `interfaces-and-inheritance`).
-        if !prepared.changed_layouts.is_empty() || !prepared.changed_tables.is_empty() {
-            let mut message: String = prepared
-                .changed_layouts
-                .iter()
-                .map(|class| {
-                    format!(
+        // So is one that changes an enum class's entries: the program holds ordinals the new
+        // code would read as other entries (D16 of `data-enum-sealed`). An enum class's
+        // entries' state is the hidden class `E$Entry`, whose layout change is said as the
+        // enum's.
+        if !prepared.changed_layouts.is_empty()
+            || !prepared.changed_tables.is_empty()
+            || !prepared.changed_enums.is_empty()
+        {
+            let mut enums: Vec<String> = prepared.changed_enums.clone();
+            let mut message = String::new();
+            for class in &prepared.changed_layouts {
+                match class.strip_suffix("$Entry") {
+                    Some(enum_class) => enums.push(enum_class.to_string()),
+                    None => message.push_str(&format!(
                         "reload: the layout of {} changed; running main again\n",
                         class
-                    )
-                })
-                .collect();
+                    )),
+                }
+            }
+            enums.sort();
+            enums.dedup();
+            for enum_class in &enums {
+                message.push_str(&format!(
+                    "reload: the entries of {} changed; running main again\n",
+                    enum_class
+                ));
+            }
             for class in &prepared.changed_tables {
                 message.push_str(&format!(
                     "reload: the supertypes or overridable members of {} changed; running main again\n",
