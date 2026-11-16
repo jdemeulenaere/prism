@@ -37,13 +37,16 @@ struct Program {
     warm: bool,
 }
 
-/// The bounds in instructions to `main`: what the end of group 4 of `precompiled-library`
-/// measured (194.9 M, 235.9 M and 41.8 M, no library file parsed) plus 5%, the owner's rule
-/// (its `design.md`, "Measured at the end of group 4"). Stopping point 1's were 223 M, 281 M
-/// and 47 M; the design's projections for group 4 were 230 M, 280 M and 50 M.
-const TODO_BOUND: u64 = 205_000_000;
-const MAP_SET_BOUND: u64 = 248_000_000;
-const PRINTLN_BOUND: u64 = 44_000_000;
+/// The bounds in instructions to `main`: what the end of `precompiled-library` measured, the
+/// larger of two runs of this benchmark (197.0 M, 238.2 M and 43.0 M, no library file parsed),
+/// plus 5%, the owner's rule (its `design.md`, "Measured at the end of group 4"). Two runs
+/// differ by 1 to 3%, mostly in the process's start before Rust's `main`, which also moves with
+/// the environment: run by hand from a shell, the one-string program counts about 47.6 M.
+/// Stopping point 1's bounds were 223 M, 281 M and 47 M; the design's projections for group 4
+/// were 230 M, 280 M and 50 M.
+const TODO_BOUND: u64 = 207_000_000;
+const MAP_SET_BOUND: u64 = 250_000_000;
+const PRINTLN_BOUND: u64 = 45_000_000;
 
 fn todo_files(main: &str) -> Vec<(String, String)> {
     let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/apps/todo");
