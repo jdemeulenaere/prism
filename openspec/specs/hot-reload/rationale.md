@@ -57,3 +57,7 @@ Decisions from `classes` (packet 8 of `docs/design/surface.md` and the core of s
 - **A changed class layout runs `main` again** (D20): a slot's contract cannot separate objects of two layouts of one class, since the type fingerprint is nominal and a dependent is not recompiled when a private property changes. Simple and sound, and worse than what structs do: state is lost. Rejected for now: structural fingerprints resolved at link, so that only the state that reaches the class is reset (`class-layout-reloads`, about 500 lines of link and reload machinery); a descriptor check at every property access.
 - **The layout fingerprint covers names and mutability** (review): code that is still running lends a `val` property in place, with no guard, so a reload that makes it a `var` must not reach that code; and a cell is filled by name, so two properties that change places change what every cell holds.
 - **An event script goes on after the restart** (review): the script is the session's user. Run again from its first line, a script whose `edit` changed a layout restarted without end.
+
+## precompiled-library
+
+- **Library files are never reloaded** (D10): a session runs the library of the `prism` it started with, served from the image or compiled from the embedded sources; editing `library/` in a checkout takes effect when `prism` is built again and the session restarted. A reload keeps the library units' keys from the session's start and never rebuilds them.

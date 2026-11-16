@@ -191,7 +191,7 @@ On a release build, headless, a frame that resizes the window of `examples/apps/
 - **THEN** it reports the `layout` median and 99th percentile and the frames' processor time of three hundred resizes of `large.prism` between 800 × 600 and 801 × 600 over its runs, and fails if the processor time's 99th percentile misses 4 ms or a resize frame after the first of any run allocates
 
 ### Requirement: The Apps Start Quickly
-The benchmark MUST report when the todo app's first frame is ready after `prism run` starts, headless on a release build, without the build cache and with a warm one. It SHOULD be under 50 ms and under 20 ms.
+The benchmark MUST report when the todo app's first frame is ready after `prism run` starts, headless on a release build, without the build cache and with a warm one. It SHOULD be under 25 ms and under 20 ms.
 
 #### Scenario: Timing the first frame
 - **WHEN** the same benchmark runs `prism run --frame-stats --headless examples/apps/todo/main.prism` twenty times without the cache and twenty times with it, two of each after every round of the sessions
@@ -211,3 +211,10 @@ Over the 1,000 items of `large.prism`, toggling an item MUST rerun only that ite
 #### Scenario: Adding an item to a thousand runs only its row
 - **WHEN** the session `adding-an-item-to-a-thousand-runs-only-its-row` runs `large.prism` with `click textfield`, `type "x"`, `dump recompositions`, `click "Add"`, `dump recompositions`, `click textfield`, `type "y"` and `dump recompositions`
 - **THEN** the second section lists `ran 1 skipped 1000` for `TodoRow`, and the third `ran 0 skipped 1001`
+
+### Requirement: Cold Starts Are Bounded in Instructions
+An ignored benchmark MUST run, on a release build without the build cache (`PRISM_CACHE=off`), `prism run --timings --headless` with `PRISM_INSTRUCTION_STATS=1` five times on each of: the todo app; the todo app whose `main` first builds a `mutableListOf`, a `mutableMapOf` and a `mutableSetOf`; and a file whose `main` prints one string. It MUST report the fewest instructions to `main` of each, and with `PRISM_ASSERT_TIMING=1` fail above 207 M, 250 M and 45 M.
+
+#### Scenario: Timing the cold starts
+- **WHEN** `PRISM_ASSERT_TIMING=1 cargo test --release -p prism-cli --test cold_start_timing -- --ignored --nocapture` runs
+- **THEN** it prints the three programs' fewest instructions to `main` with their time to `main`, and the todo app's warm start from a build cache of its own that one run filled, not bounded, and fails naming each program over its bound, whatever the machine's load

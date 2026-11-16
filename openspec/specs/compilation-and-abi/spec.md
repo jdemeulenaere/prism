@@ -713,3 +713,18 @@ A member function's table key MUST be its name alone unless the type that introd
 #### Scenario: An interface that gains an overload rechecks its implementers
 - **WHEN** `lib/i.prism` declares `public interface I { fun f(x: Int): Int }`, `lib/mid.prism` a `public open class Mid : I` overriding `f` and declaring `public open fun g(): Int = 7`, `app/leaf.prism` a `public class Leaf : Mid()` overriding both, and `app/main.prism` calls `f` through `I` and `Mid` and `g` through `Mid`, the program runs with `prism run --explain-cache`, `I` gains `fun f(s: String): Int = 5`, the program runs again, and then `main` also calls `f("ab")` through `I` and `f("c")` on a `Leaf`
 - **THEN** the first two runs print the same lines, the second lists every file as `checked`, since the key of `f(Int)` carries its parameter types now, and the third prints a fourth line `10` and lists `app/leaf.prism` as `reused`
+
+### Requirement: A Precompiled Library File Serves Only Its Own Inputs
+A program MUST take a library file from the precompiled library only when the file's source is exactly the source its entry was built from, each of its direct imports has the ABI hash the entry was built against, and the program's target identity (`build-cache`) is the one the entry was built for: the inputs of its check and code keys, the compiler aside. Otherwise the file MUST be compiled from its source like any file.
+
+#### Scenario: A replaced module with a new ABI recompiles its importers
+- **WHEN** a Rust test runs a program importing `/prism/collections/map_of` with the bundled library in which `prism/core/pair` is replaced by its source with one more public function
+- **THEN** `--explain-cache` lists `prism/core/pair.prism` and every library file the program reaches that imports it directly as `checked`, and every other library file as `precompiled`
+
+#### Scenario: A replaced module with the same ABI is compiled alone
+- **WHEN** the same test replaces `prism/core/pair` by its source with one more private function instead
+- **THEN** `--explain-cache` lists `prism/core/pair.prism` as `checked` and every other library file, its importers included, as `precompiled`, and the program prints what it prints with the bundled library
+
+#### Scenario: Another target compiles the library
+- **WHEN** a Rust test runs the todo app headless with a precompiled library whose recorded target identity differs from the process's
+- **THEN** `--explain-cache` lists every library file as `checked`, and the dump of the app's first frame is the one the shipped library gives
