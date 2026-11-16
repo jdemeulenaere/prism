@@ -76,7 +76,11 @@ private external fun prism_ui_register_measure_policy(
 private external fun prism_ui_set_measure_policy(node: Long, policy: Long): Unit
 
 // A node group of `kind` whose content `measurePolicy` measures: `update` receives its node on
-// every pass after its policy and modifier are set, then `content` composes its children.
+// every pass after its policy and modifier are set, then `content` composes its children. The
+// node gets its policy in this body, with no call of Prism code between its start and the
+// policy, so that an error raised there (a stack overflow at an entry) never leaves a layout
+// node without a measure policy (`error-unwinding`, review R1). It starts no group but its
+// node group, as `Node` does.
 @ExplicitGroupsComposable
 internal compose fun LayoutNode(
     kind: Int,
@@ -86,19 +90,17 @@ internal compose fun LayoutNode(
     content: compose () -> Unit,
 ) {
     val policy = prism_ui_register_measure_policy(measurePolicy)
-    Node(
-        kind,
-        { node ->
-            prism_ui_set_measure_policy(node.word, policy)
-            prism_ui_set_modifier(node.word, modifier)
-            update(node)
-        },
-    ) {
-        content()
-    }
+    val composer = currentComposer()
+    val node = prism_compose_start_node_group(composer, 125, kind)
+    prism_ui_set_measure_policy(node, policy)
+    prism_ui_set_modifier(node, modifier)
+    update(NodeId(node))
+    content()
+    prism_compose_end_group(composer)
 }
 
-// A node group of `kind` without children, measured by `measurePolicy`.
+// A node group of `kind` without children, measured by `measurePolicy`, given its policy as
+// `LayoutNode` gives it.
 @ExplicitGroupsComposable
 internal compose fun LeafLayoutNode(
     kind: Int,
@@ -107,11 +109,12 @@ internal compose fun LeafLayoutNode(
     update: (NodeId) -> Unit,
 ) {
     val policy = prism_ui_register_measure_policy(measurePolicy)
-    LeafNode(kind) { node ->
-        prism_ui_set_measure_policy(node.word, policy)
-        prism_ui_set_modifier(node.word, modifier)
-        update(node)
-    }
+    val composer = currentComposer()
+    val node = prism_compose_start_node_group(composer, 125, kind)
+    prism_ui_set_measure_policy(node, policy)
+    prism_ui_set_modifier(node, modifier)
+    update(NodeId(node))
+    prism_compose_end_group(composer)
 }
 
 // Starts a node group.

@@ -659,6 +659,7 @@ fn check_injection(case: &Case, entry: &Path) -> Result<(), String> {
         // of `error-unwinding`).
         if signal
             || stderr.contains("internal error")
+            || reports_misuse(&stderr)
             || (stderr.contains("allocation check:") && !only_a_cycle)
         {
             problems.push(format!(
@@ -680,6 +681,14 @@ fn check_injection(case: &Case, entry: &Path) -> Result<(), String> {
             problems.join("\n")
         ))
     }
+}
+
+/// Whether `stderr` reports a misuse of the composition or of the UI runtime: an injected error
+/// that the program's boundary reports must leave the runtimes usable, and a misuse after it
+/// ends the program without cleanup, which the allocation check never sees (a case that ends
+/// with a misuse by itself never reaches injection; review R1 of `error-unwinding`).
+fn reports_misuse(stderr: &str) -> bool {
+    stderr.contains("panic: ui misuse:") || stderr.contains("panic: composition misuse:")
 }
 
 /// Whether the allocation check's report in `stderr` is a leak of reference cycles and
@@ -1744,6 +1753,7 @@ fn run_session(script: &Path) -> Result<(), String> {
             if output.status.code().is_none()
                 || stderr.contains("allocation check:")
                 || stderr.contains("internal error")
+                || reports_misuse(&stderr)
             {
                 injected.push(format!(
                     "{}: an error injected at entry {} of {}: status {:?}\n--- stderr\n{}",

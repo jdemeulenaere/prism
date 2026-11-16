@@ -431,6 +431,10 @@ A node of kind `column`, `row`, `box`, `spacer` or `layout` that is measured wit
 - **WHEN** a headless app composes `compose fun Raw() { val k = currentComposer(); startNodeGroup(k, 125, 1); endGroup(k) }` and its script is `dump`
 - **THEN** stderr is exactly `panic: ui misuse: a layout node has no measure policy` and a newline, and the exit status is 101
 
+#### Scenario: An error at any entry of a composition leaves every layout node its policy
+- **WHEN** a headless app composes a `Column` holding a `Row` (a `Text` and a `Spacer`), a `Box`, a `Layout` and a `Button` that increments a state the row's text reads, its script is `click "go"`, `click "go"` and `dump`, and it runs once for each function entry of that run with an error injected there (`--inject-error`) under `--check-allocations`
+- **THEN** no run reports a misuse, an internal error or a leak, or ends on a signal: a layout node gets its policy in the body that starts its node group, with no entry between, so an error raised in its update finds the policy set
+
 ### Requirement: Measure Policies Run as Program Code
 A measure policy MUST run during layout, outside any pass, as a handler of the app's composition: states it creates belong to whatever holds them, and a runtime error in it ends the program with its location. A state it writes MUST invalidate its readers, which the frame loop recomposes and lays out again before the next event, for at most eight layouts in a row. A policy's reads of states MUST NOT make its node measure again when those states change.
 
