@@ -759,9 +759,15 @@ impl<'r, 'b, 'm, M: Module> Comparison<'r, 'b, 'm, M> {
                     // `interfaces-and-inheritance`): one object, or both `null`, is equal; else
                     // a present left object answers through its equality entry, which is null
                     // when its class does not override `equals`.
-                    let present = self.builder.ins().icmp_imm_s(IntCC::NotEqual, left, 0);
                     let different = self.builder.ins().bxor_imm_s(identical, 1);
-                    let ask = self.builder.ins().band(present, different);
+                    // A left operand that is not nullable is present: two instructions fewer
+                    // on the path that compares two objects of an open class.
+                    let ask = if matches!(ty, Type::Nullable(_)) {
+                        let present = self.builder.ins().icmp_imm_s(IntCC::NotEqual, left, 0);
+                        self.builder.ins().band(present, different)
+                    } else {
+                        different
+                    };
                     self.if_both_present(ask, identical, |comparison| {
                         comparison.call_equality_entry(left, right)
                     })?;
