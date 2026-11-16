@@ -234,6 +234,9 @@ struct Program {
     /// Per interface index: the concrete kinds implemented, besides the generic implementation.
     sources: Vec<Vec<Kind>>,
     sinks: Vec<Vec<Kind>>,
+    /// Per interface: whether `Src<j>` declares `out T`, and `Sink<j>` `in T`.
+    sources_out: Vec<bool>,
+    sinks_in: Vec<bool>,
     /// The number of files the generic form is split into (1 to 3).
     files: usize,
 }
@@ -271,8 +274,10 @@ fn generate(rng: &mut Rng) -> Program {
         }
         chosen
     };
-    let sources = (0..rng.below(3)).map(|_| kinds(rng)).collect();
-    let sinks = (0..rng.below(3)).map(|_| kinds(rng)).collect();
+    let sources: Vec<Vec<Kind>> = (0..rng.below(3)).map(|_| kinds(rng)).collect();
+    let sinks: Vec<Vec<Kind>> = (0..rng.below(3)).map(|_| kinds(rng)).collect();
+    let sources_out = sources.iter().map(|_| rng.chance(60)).collect();
+    let sinks_in = sinks.iter().map(|_| rng.chance(60)).collect();
     Program {
         classes,
         holder: rng.chance(60),
@@ -280,6 +285,8 @@ fn generate(rng: &mut Rng) -> Program {
         subclasses,
         sources,
         sinks,
+        sources_out,
+        sinks_in,
         files: if MULTI_FILE { 1 + rng.below(3) } else { 1 },
     }
 }
@@ -404,8 +411,9 @@ fn subclass_declaration(program: &Program, m: usize, public: &str, out: &mut Two
 
 fn interface_declarations(program: &Program, public: &str, out: &mut Two) {
     for (j, kinds) in program.sources.iter().enumerate() {
+        let variance = if program.sources_out[j] { "out " } else { "" };
         out.line(
-            format!("{public}interface Src{j}<T> {{\n    fun produce(): T\n    fun describe(): String = \"<${{produce()}}>\"\n}}\n"),
+            format!("{public}interface Src{j}<{variance}T> {{\n    fun produce(): T\n    fun describe(): String = \"<${{produce()}}>\"\n}}\n"),
             format!(
                 "interface Src{j} {{\n    fun produce(): Any?\n    fun describe(): String = \"<${{{}}}>\"\n}}\n",
                 word_text("produce()")
@@ -425,8 +433,9 @@ fn interface_declarations(program: &Program, public: &str, out: &mut Two) {
         }
     }
     for (j, kinds) in program.sinks.iter().enumerate() {
+        let variance = if program.sinks_in[j] { "in " } else { "" };
         out.line(
-            format!("{public}interface Sink{j}<T> {{\n    fun accept(x: T): Int\n    fun twice(x: T): Int = accept(x) + accept(x)\n}}\n"),
+            format!("{public}interface Sink{j}<{variance}T> {{\n    fun accept(x: T): Int\n    fun twice(x: T): Int = accept(x) + accept(x)\n}}\n"),
             format!("interface Sink{j} {{\n    fun accept(x: Any?): Int\n    fun twice(x: Any?): Int = accept(x) + accept(x)\n}}\n"),
         );
         out.line(
@@ -554,7 +563,7 @@ fn use_value(rng: &mut Rng, program: &Program, main: &mut Main) {
     let Value::Generic { class, kind } = value;
     let k = kind;
     let lit = k.literal(rng);
-    match rng.below(19) {
+    match rng.below(22) {
         0 => main.print(k.show(&format!("{name}.get()")), k.show(&cast(&format!("{name}.get()"), k))),
         1 => main.print(k.show(&format!("{name}.a")), k.show(&cast(&format!("{name}.a"), k))),
         2 => main.statement(format!("{name}.a = {lit}"), format!("{name}.a = {lit}")),
@@ -660,6 +669,47 @@ fn use_value(rng: &mut Rng, program: &Program, main: &mut Main) {
             main.statement(format!("{name}.a = {lit}"), format!("{name}.a = {lit}"));
             main.print(k.show(&v), k.show(&v));
         }
+        19 => {
+            // Read through a star projection.
+            let star = main.fresh("star");
+            main.statement(
+                format!("val {star}: G{class}<*> = {name}"),
+                format!("val {star}: G{class} = {name}"),
+            );
+            main.print(
+                format!("\"${{{star}.get() ?: \"null\"}} ${{{star}.text()}} ${{{star}.b == null}}\""),
+                format!("\"${{{star}.get() ?: \"null\"}} ${{{star}.text()}} ${{{star}.b == null}}\""),
+            );
+        }
+        20 => {
+            // Tested through `Any`, with stars.
+            let any = main.fresh("any");
+            let other = (class + 1) % program.classes.len();
+            main.statement(format!("val {any}: Any = {name}"), format!("val {any}: Any = {name}"));
+            main.print(
+                format!("\"${{{any} is G{class}<*>}} ${{{any} is G{other}<*>}} ${{{any} is Pet}}\""),
+                format!("\"${{{any} is G{class}}} ${{{any} is G{other}}} ${{{any} is Pet}}\""),
+            );
+            main.statement(
+                format!("if ({any} is G{class}<*>) println({any}.text())"),
+                format!("if ({any} is G{class}) println({any}.text())"),
+            );
+        }
+        21 => {
+            // A test whose arguments the operand implies, narrowing to them.
+            let forwarding: Vec<usize> = (0..program.subclasses.len())
+                .filter(|&m| matches!(program.subclasses[m], Subclass::Forwarding { base } if base == class))
+                .collect();
+            if forwarding.is_empty() {
+                main.print(format!("{name} is G{class}<{}>", k.name()), format!("{name} is G{class}"));
+            } else {
+                let m = rng.pick(&forwarding);
+                main.statement(
+                    format!("if ({name} is F{m}<{}>) println({}) else println(\"not F{m}\")", k.name(), k.show(&format!("{name}.first()"))),
+                    format!("if ({name} is F{m}) println({}) else println(\"not F{m}\")", k.show(&cast(&format!("{name}.first()"), k))),
+                );
+            }
+        }
         17 => {
             let e = main.fresh("e");
             main.statement(
@@ -758,7 +808,13 @@ fn make_other(rng: &mut Rng, program: &Program, main: &mut Main) {
                         format!("val {f} = F{m}({a})"),
                     );
                     main.print(kind.show(&format!("{f}.first()")), kind.show(&cast(&format!("{f}.first()"), kind)));
-                    main.values.push((f, Value::Generic { class: base, kind }));
+                    // Kept as a value of its superclass, the static type `use_value` assumes.
+                    let g = main.fresh("g");
+                    main.statement(
+                        format!("val {g}: G{base}<{}> = {f}", kind.name()),
+                        format!("val {g}: G{base} = {f}"),
+                    );
+                    main.values.push((g, Value::Generic { class: base, kind }));
                 }
             }
         }
@@ -782,6 +838,18 @@ fn make_other(rng: &mut Rng, program: &Program, main: &mut Main) {
             );
             main.print(kind.show(&format!("{s}.produce()")), kind.show(&cast(&format!("{s}.produce()"), kind)));
             main.print(format!("{s}.describe()"), format!("{s}.describe()"));
+            if program.sources_out[j] && rng.chance(50) {
+                // A source of `K` as a source of words, through `out T`.
+                let w = main.fresh("words");
+                main.statement(
+                    format!("val {w}: Src{j}<Any?> = {s}"),
+                    format!("val {w}: Src{j} = {s}"),
+                );
+                main.print(
+                    format!("\"${{{w}.produce() ?: \"null\"}} ${{{w}.describe()}}\""),
+                    format!("\"${{{w}.produce() ?: \"null\"}} ${{{w}.describe()}}\""),
+                );
+            }
             if !generic && rng.chance(50) {
                 // The implementing class called directly, at its own type.
                 main.print(
@@ -809,6 +877,15 @@ fn make_other(rng: &mut Rng, program: &Program, main: &mut Main) {
                 format!("val {s}: Sink{j} = {}", made.1),
             );
             main.print(format!("{s}.accept({b}) + {s}.twice({a})"), format!("{s}.accept({b}) + {s}.twice({a})"));
+            if program.sinks_in[j] && rng.chance(50) {
+                // A sink of words as a sink of `K`, through `in T`.
+                let w = main.fresh("sink");
+                main.statement(
+                    format!("val {w}: Sink{j}<{k}> = SinkG{j}<Any?>(null)"),
+                    format!("val {w}: Sink{j} = SinkG{j}(null)"),
+                );
+                main.print(format!("{w}.accept({b}) + {w}.twice({a})"), format!("{w}.accept({b}) + {w}.twice({a})"));
+            }
         }
         _ => make_generic(rng, program, main),
     }

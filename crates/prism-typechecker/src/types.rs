@@ -267,9 +267,34 @@ impl TypeRelations for Type {
         match (self, other) {
             (Type::Nullable(inner), _) => inner.join_in(other, hierarchy).map(Type::nullable),
             (_, Type::Nullable(inner)) => self.join_in(inner, hierarchy).map(Type::nullable),
-            (Type::Class { id: a, .. }, Type::Class { id: b, .. }) => {
-                Some(match hierarchy.common_superclass(a, b) {
-                    Some(common) => Type::plain_class(common),
+            (
+                Type::Class {
+                    id: a,
+                    arguments: a_arguments,
+                },
+                Type::Class {
+                    id: b,
+                    arguments: b_arguments,
+                },
+            ) => {
+                let common = if a == b {
+                    Some(a.clone())
+                } else {
+                    hierarchy.common_superclass(a, b)
+                };
+                Some(match common {
+                    Some(common) => {
+                        let arguments = join_arguments(
+                            (a, a_arguments),
+                            (b, b_arguments),
+                            &common,
+                            hierarchy,
+                        );
+                        Type::Class {
+                            id: common,
+                            arguments,
+                        }
+                    }
                     None => Type::Any,
                 })
             }
@@ -316,7 +341,7 @@ pub fn type_from_abi(ty: &AbiType, parameters: &[TypeParameter]) -> Type {
             }
         }
         AbiType::Range => Type::plain_struct(NominalId::builtin_range()),
-        AbiType::Star => Type::Error,
+        AbiType::Star => Type::star(),
         AbiType::Unbound { name, .. } => Type::Opaque(name.clone()),
         AbiType::Parameter { index, name } => parameters
             .get(*index as usize)
@@ -398,11 +423,53 @@ fn arguments_conform(
         .enumerate()
         .all(
             |(index, (given, wanted))| match variances.get(index).copied().unwrap_or_default() {
+                // Every argument conforms to a star.
+                _ if wanted.is_star() => true,
                 prism_ast::Variance::Out => given.is_assignable_in(wanted, hierarchy),
                 prism_ast::Variance::In => wanted.is_assignable_in(given, hierarchy),
                 prism_ast::Variance::Invariant => same_modulo_errors(given, wanted),
             },
         )
+}
+
+/// The arguments of `common`, a common superclass of `a` and `b`, in the join of `a` and `b`
+/// with their arguments (D8 of `generic-classes`): each pair the two give `common` stays when
+/// equal, joins for an `out` parameter, and is otherwise a star. Empty when either is written
+/// without arguments.
+fn join_arguments(
+    (a, a_arguments): (&NominalId, &[Type]),
+    (b, b_arguments): (&NominalId, &[Type]),
+    common: &NominalId,
+    hierarchy: &dyn Hierarchy,
+) -> Vec<Type> {
+    let given = |id: &NominalId, arguments: &[Type]| -> Option<Vec<Type>> {
+        if id == common {
+            return Some(arguments.to_vec());
+        }
+        let map = hierarchy.supertype_arguments_of(id, common)?;
+        Some(map.iter().map(|argument| argument.substitute(arguments)).collect())
+    };
+    let (Some(from_a), Some(from_b)) = (given(a, a_arguments), given(b, b_arguments)) else {
+        return Vec::new();
+    };
+    if from_a.len() != from_b.len() {
+        return Vec::new();
+    }
+    let variances = hierarchy.variances_of(common);
+    from_a
+        .iter()
+        .zip(&from_b)
+        .enumerate()
+        .map(|(index, (x, y))| {
+            if x == y {
+                return x.clone();
+            }
+            match variances.get(index).copied().unwrap_or_default() {
+                prism_ast::Variance::Out => x.join_in(y, hierarchy).unwrap_or_else(Type::star),
+                _ => Type::star(),
+            }
+        })
+        .collect()
 }
 
 /// Whether either type is the error type, which is compatible with everything.

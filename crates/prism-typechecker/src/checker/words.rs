@@ -54,6 +54,12 @@ impl TypeChecker {
         if !self.is_checkable(operator, &found, &target, operand.span, ty.span) {
             return self.error_node(vec![value], span);
         }
+        // A class's arguments are tested only as stars or as the operand implies them (D16 of
+        // `generic-classes`); a star the operand implies narrows to the argument it implies.
+        let target = match self.tested_arguments(operator, &found, &target, ty.span) {
+            Some(target) => target,
+            None => return self.error_node(vec![value], span),
+        };
         let kind = ExpressionKind::TypeTest {
             value,
             target: target.clone(),
@@ -136,6 +142,113 @@ impl TypeChecker {
             })
         };
         self.add(ExpressionKind::Coerce { value, kind }, result, span)
+    }
+
+    /// The type a test of an operand of type `found` checks for `target` (D16 of
+    /// `generic-classes`): `target` itself when it is not a class or an interface with
+    /// arguments; else with each star the operand implies replaced by the argument it implies.
+    /// An argument that is neither a star nor implied is `E4039`, and gives `None`. An argument
+    /// is implied when the operand's type is a class or an interface that the tested class
+    /// reaches through its supertypes, giving it the parameter itself, with that argument.
+    fn tested_arguments(
+        &mut self,
+        operator: &'static str,
+        found: &Type,
+        target: &Type,
+        span: Span,
+    ) -> Option<Type> {
+        let (nullable, inner) = match target {
+            Type::Nullable(inner) => (true, inner.as_ref()),
+            other => (false, other),
+        };
+        let (id, arguments, interface) = match inner {
+            Type::Class { id, arguments } if !arguments.is_empty() => (id, arguments, false),
+            Type::Interface { id, arguments } if !arguments.is_empty() => (id, arguments, true),
+            _ => return Some(target.clone()),
+        };
+        // The arguments the operand implies, by the tested class's parameter.
+        let operand = match found {
+            Type::Nullable(inner) => inner.as_ref(),
+            other => other,
+        };
+        let mut implied: Vec<Option<Type>> = vec![None; arguments.len()];
+        if let Type::Class {
+            id: operand_id,
+            arguments: operand_arguments,
+        }
+        | Type::Interface {
+            id: operand_id,
+            arguments: operand_arguments,
+        } = operand
+        {
+            let map = if operand_id == id {
+                Some(
+                    (0..arguments.len())
+                        .map(|index| {
+                            self.types
+                                .nominal_parameters(id)
+                                .get(index)
+                                .map_or(Type::Error, crate::types::TypeParameter::as_type)
+                        })
+                        .collect::<Vec<_>>(),
+                )
+            } else {
+                self.types
+                    .supertype_arguments(id, operand_id)
+                    .map(|map| map.as_ref().clone())
+            };
+            for (given, operand_argument) in map.iter().flatten().zip(operand_arguments) {
+                if let Type::Parameter(parameter) = given {
+                    if parameter.is_class_parameter() && !operand_argument.is_star() {
+                        if let Some(slot) = implied.get_mut(parameter.index as usize) {
+                            *slot = Some(operand_argument.clone());
+                        }
+                    }
+                }
+            }
+        }
+        let mut tested = Vec::with_capacity(arguments.len());
+        for (argument, implied) in arguments.iter().zip(implied) {
+            match implied {
+                Some(implied) if argument.is_star() || *argument == implied => tested.push(implied),
+                _ if argument.is_star() || *argument == Type::Error => tested.push(argument.clone()),
+                _ => {
+                    let star = Type::Class {
+                        id: id.clone(),
+                        arguments: vec![Type::star(); arguments.len()],
+                    };
+                    let star = if interface {
+                        Type::Interface {
+                            id: id.clone(),
+                            arguments: vec![Type::star(); arguments.len()],
+                        }
+                    } else {
+                        star
+                    };
+                    self.errors.push(TypeError::InvalidTypeTest {
+                        operator,
+                        reason: InvalidTypeTestReason::ErasedArgument {
+                            argument: argument.clone(),
+                            star,
+                        },
+                        span,
+                    });
+                    return None;
+                }
+            }
+        }
+        let tested = if interface {
+            Type::Interface {
+                id: id.clone(),
+                arguments: tested,
+            }
+        } else {
+            Type::Class {
+                id: id.clone(),
+                arguments: tested,
+            }
+        };
+        Some(if nullable { tested.nullable() } else { tested })
     }
 
     /// Whether a test or cast of an operand of type `found`, references peeled, for the type

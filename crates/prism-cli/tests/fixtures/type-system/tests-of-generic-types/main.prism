@@ -1,0 +1,20 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+interface Source<out T> {
+    fun next(): T
+}
+
+open class Cell<T>(val value: T) : Source<T> {
+    override fun next(): T = value
+}
+
+class IntCell(v: Int) : Cell<Int>(v)
+
+fun f(x: Any, s: Source<Int>): Int = if (x is Cell<*> && s is Cell<Int>) s.value else if (s is IntCell) s.value + 1 else 0
+
+fun main() {
+    println(f(Cell(1), Cell(4)))
+    println(f(2, IntCell(5)))
+}

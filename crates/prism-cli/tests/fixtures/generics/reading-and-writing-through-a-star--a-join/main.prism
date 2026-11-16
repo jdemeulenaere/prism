@@ -1,0 +1,17 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Box<T>(var value: T)
+
+fun pick(flag: Boolean): Any? {
+    val b = if (flag) Box(1) else Box("a")
+    return b.value
+}
+
+fun main() {
+    println("${pick(true) ?: "none"} ${pick(false) ?: "none"}")
+    val list: Box<*> = Box(Box(2))
+    val inner = list.value
+    println(inner is Box<*>)
+}

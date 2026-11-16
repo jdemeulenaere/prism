@@ -2719,7 +2719,7 @@ impl TypeChecker {
             return field;
         }
         let declared = match &arguments {
-            Some(arguments) => declared.substitute(arguments),
+            Some(arguments) => declared.substitute_projected(arguments, true),
             None => declared,
         };
         self.add(
@@ -2886,7 +2886,8 @@ impl TypeChecker {
                         span,
                     });
                 }
-                ty.substitute(&arguments)
+                // Written through a star, a parameter's position takes `Nothing` (D8).
+                ty.substitute_projected(&arguments, false)
             }
             None => ty,
         };

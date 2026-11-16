@@ -167,39 +167,141 @@ fn word_cannot_fill(ty: &Type, inside: bool) -> bool {
     }
 }
 
+/// Where a type occurs, for variance (D8): a parameter type is an in-position, a result, a
+/// `val`'s type and the supertype list are out-positions, a `var`'s type is both.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Position {
+    Out,
+    In,
+    Both,
+}
+
+impl Position {
+    fn flip(self) -> Position {
+        match self {
+            Position::Out => Position::In,
+            Position::In => Position::Out,
+            Position::Both => Position::Both,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Position::Out => "out",
+            Position::In => "in",
+            Position::Both => "invariant",
+        }
+    }
+}
+
+/// A declared type the walk visits: whether a word must fill it (D5, members only), and its
+/// position for variance, `None` where variance is not checked (a private member, a plain
+/// constructor parameter).
+struct Declared<'a> {
+    written: &'a prism_ast::types::Type,
+    member: bool,
+    position: Option<Position>,
+}
+
+fn is_private(visibility: Option<prism_ast::Visibility>) -> bool {
+    visibility == Some(prism_ast::Visibility::Private)
+}
+
 impl TypeChecker {
-    /// Reports `E4044` for each declared type of a member of the generic class or interface
-    /// `class` (its constructor's parameters, its properties, its member functions' parameters
-    /// and results, private ones included) where one of its type parameters sits inside a
-    /// list, a struct, an enum, a box, a share or a function type (D5): such a type is laid
-    /// out or called per argument, which a class compiled once over words cannot do. One walk
-    /// of each declared type.
+    /// Checks the declared types of the generic class or interface `class` in one walk of
+    /// each (D5 and D8): its constructor's parameters, its properties, its member functions'
+    /// parameters and results (private ones included) and its supertype list.
+    ///
+    /// D5: `E4044` where one of its type parameters sits inside a list, a struct, an enum, a
+    /// box, a share or a function type in a member's declared type: such a type is laid out or
+    /// called per argument, which a class compiled once over words cannot do.
+    ///
+    /// D8: `E4049` where a parameter declared `out` occurs in an in-position, or one declared
+    /// `in` in an out-position; an argument of an `in` parameter flips the position and of an
+    /// invariant one makes it both. Private members and types annotated `@UnsafeVariance` are
+    /// not checked, as in Kotlin.
     pub(super) fn check_member_declared_types(&mut self, class: &prism_ast::ClassDecl) {
         if class.type_parameters.is_empty() {
             return;
         }
-        let mut written: Vec<&prism_ast::types::Type> = Vec::new();
+        let variance = class
+            .type_parameters
+            .iter()
+            .any(|parameter| parameter.variance != prism_ast::Variance::Invariant);
+        let property = |is_var: bool, private: bool| {
+            (variance && !private).then_some(if is_var {
+                Position::Both
+            } else {
+                Position::Out
+            })
+        };
+        let mut declared: Vec<Declared> = Vec::new();
         if let Some(constructor) = &class.constructor {
-            written.extend(
-                constructor
-                    .params
-                    .iter()
-                    .map(|parameter| &parameter.param.ty),
-            );
+            for parameter in &constructor.params {
+                let position = parameter.property.and_then(|modifier| {
+                    property(modifier.is_var, is_private(modifier.visibility))
+                });
+                declared.push(Declared {
+                    written: &parameter.param.ty,
+                    member: true,
+                    position,
+                });
+            }
         }
         for member in &class.members {
             match member {
-                prism_ast::ClassMember::Property(property) => written.extend(property.ty.iter()),
+                prism_ast::ClassMember::Property(decl) => {
+                    if let Some(written) = &decl.ty {
+                        declared.push(Declared {
+                            written,
+                            member: true,
+                            position: property(decl.is_var, is_private(decl.visibility)),
+                        });
+                    }
+                }
                 prism_ast::ClassMember::Function(member) => {
-                    written.extend(member.function.params.iter().map(|param| &param.ty));
-                    written.extend(member.function.return_type.iter());
+                    let private = member.visibility_written
+                        && member.function.visibility == prism_ast::Visibility::Private;
+                    let checked = variance && !private;
+                    declared.extend(member.function.params.iter().map(|param| Declared {
+                        written: &param.ty,
+                        member: true,
+                        position: checked.then_some(Position::In),
+                    }));
+                    declared.extend(member.function.return_type.iter().map(|written| {
+                        Declared {
+                            written,
+                            member: true,
+                            position: checked.then_some(Position::Out),
+                        }
+                    }));
                 }
                 _ => {}
             }
         }
-        for ty in written {
-            let lowered = self.lower_type(ty);
-            if word_cannot_fill(&lowered, false) {
+        if variance {
+            declared.extend(class.supertypes.iter().map(|supertype| Declared {
+                written: &supertype.ty,
+                member: false,
+                position: Some(Position::Out),
+            }));
+        }
+        for Declared {
+            written,
+            member,
+            position,
+        } in declared
+        {
+            let unsafe_variance = written
+                .annotations
+                .iter()
+                .any(|annotation| annotation.name == prism_ast::UNSAFE_VARIANCE_ANNOTATION);
+            let position = position.filter(|_| !unsafe_variance);
+            if !member && position.is_none() {
+                continue;
+            }
+            let lowered = self.lower_type(written);
+            if member && word_cannot_fill(&lowered, false) {
                 self.errors.push(TypeError::InvalidClassDeclaration {
                     message: format!(
                         "'{}': a type parameter of a class inside a list, a struct, a box or a function type in a member's declared type is not supported yet",
@@ -209,9 +311,72 @@ impl TypeChecker {
                         "declare an extension function, which is instantiated per type argument, or take a 'fun interface' over the parameter instead of a function type"
                             .to_string(),
                     ),
-                    span: ty.span,
+                    span: written.span,
                 });
             }
+            if let Some(position) = position {
+                self.check_variance_in(&lowered, &lowered, position, written.span);
+            }
+        }
+    }
+
+    /// Reports `E4049` for each occurrence in `ty`, part of the declared type `whole`, of a
+    /// class's type parameter whose declared variance its position contradicts.
+    fn check_variance_in(&mut self, ty: &Type, whole: &Type, position: Position, span: Span) {
+        match ty {
+            Type::Parameter(parameter) if parameter.is_class_parameter() => {
+                let declared = match parameter.variance {
+                    prism_ast::Variance::Out if position != Position::Out => "out",
+                    prism_ast::Variance::In if position != Position::In => "in",
+                    _ => return,
+                };
+                self.errors.push(TypeError::VarianceConflict {
+                    parameter: parameter.name.clone(),
+                    declared,
+                    position: position.name(),
+                    ty: whole.clone(),
+                    help: Some(
+                        "make the member private, or annotate the type '@UnsafeVariance' when no value of another argument can reach it"
+                            .to_string(),
+                    ),
+                    span,
+                });
+            }
+            Type::Nullable(inner) => self.check_variance_in(inner, whole, position, span),
+            Type::Class { id, arguments } | Type::Interface { id, arguments } => {
+                let variances: Vec<prism_ast::Variance> = self
+                    .types
+                    .nominal_parameters(id)
+                    .iter()
+                    .map(|parameter| parameter.variance)
+                    .collect();
+                for (index, argument) in arguments.iter().enumerate() {
+                    let inner = match variances.get(index) {
+                        Some(prism_ast::Variance::Out) => position,
+                        Some(prism_ast::Variance::In) => position.flip(),
+                        _ => Position::Both,
+                    };
+                    self.check_variance_in(argument, whole, inner, span);
+                }
+            }
+            Type::Fn { params, ret, .. } => {
+                for param in params {
+                    self.check_variance_in(param, whole, position.flip(), span);
+                }
+                self.check_variance_in(ret, whole, position, span);
+            }
+            Type::List(inner)
+            | Type::Heap(inner)
+            | Type::Rc(inner)
+            | Type::Reference { inner, .. } => {
+                self.check_variance_in(inner, whole, Position::Both, span)
+            }
+            Type::Struct { arguments, .. } | Type::Enum { arguments, .. } => {
+                for argument in arguments {
+                    self.check_variance_in(argument, whole, Position::Both, span);
+                }
+            }
+            _ => {}
         }
     }
 }

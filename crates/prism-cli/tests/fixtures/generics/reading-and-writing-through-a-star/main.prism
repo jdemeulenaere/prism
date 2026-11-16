@@ -1,0 +1,12 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Box<T>(var value: T)
+
+fun show(b: Box<*>): Any = b.value ?: 0
+
+fun main() {
+    println(show(Box(3)))
+    println(show(Box(Box(1))) is Box<*>)
+}

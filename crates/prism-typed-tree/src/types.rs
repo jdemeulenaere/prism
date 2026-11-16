@@ -88,6 +88,10 @@ pub enum ParameterOwner {
     /// A class's or an interface's: erased, a word in the bodies compiled once (D2 of
     /// `generic-classes`).
     Class,
+    /// A star projection, `*`, as a type argument of a class or an interface (D8 of
+    /// `generic-classes`): an unknown argument, read as its parameter's bound and written as
+    /// `Nothing`, a word wherever it stands.
+    Star,
 }
 
 impl TypeParameter {
@@ -99,6 +103,22 @@ impl TypeParameter {
     /// Whether it is a class's or an interface's type parameter.
     pub fn is_class_parameter(&self) -> bool {
         self.owner == ParameterOwner::Class
+    }
+
+    /// The star projection `*` (D8 of `generic-classes`).
+    pub fn star() -> TypeParameter {
+        TypeParameter {
+            index: 0,
+            name: "*".to_string(),
+            owner: ParameterOwner::Star,
+            is_word: true,
+            ..TypeParameter::default()
+        }
+    }
+
+    /// Whether it is the star projection `*`.
+    pub fn is_star(&self) -> bool {
+        self.owner == ParameterOwner::Star
     }
 
     /// The upper bound a value of the parameter may be used as: its bound, or `Any?`.
@@ -1369,7 +1389,7 @@ impl Type {
             Type::Interface { .. } => Type::Any,
             // A value of a class's type parameter is the word, which may be null (D11 of
             // `generic-classes`).
-            Type::Parameter(parameter) if parameter.is_class_parameter() => {
+            Type::Parameter(parameter) if parameter.is_class_parameter() || parameter.is_star() => {
                 Type::Nullable(Box::new(Type::Any))
             }
             Type::Reference { mutable, inner } => Type::Reference {
@@ -1408,6 +1428,58 @@ impl Type {
     /// The type with `arguments[i]` in place of each type parameter of index `i`, normalized
     /// through [`Type::nullable`], so `T?` with `T = String?` is `String?` (D4 of `generics`). A
     /// parameter without an argument stays as it is.
+    /// Whether the type is the star projection `*`.
+    pub fn is_star(&self) -> bool {
+        matches!(self, Type::Parameter(parameter) if parameter.is_star())
+    }
+
+    /// The star projection `*` as a type argument.
+    pub fn star() -> Type {
+        Type::Parameter(TypeParameter::star())
+    }
+
+    /// The type a member declares, `self`, on a receiver whose type arguments are
+    /// `arguments`, some of which may be stars (D8 of `generic-classes`): a parameter given a
+    /// star reads as its bound (`Any?` without one) in an out-position (`out`, a result or a
+    /// property read) and as `Nothing` in an in-position (a parameter or a property write);
+    /// a function type's parameters flip the position, and a class's or an interface's
+    /// arguments keep the star. Without a star it is [`Self::substitute`].
+    pub fn substitute_projected(&self, arguments: &[Type], out: bool) -> Type {
+        if !arguments.iter().any(Type::is_star) {
+            return self.substitute(arguments);
+        }
+        match self {
+            Type::Parameter(parameter) => match arguments.get(parameter.index as usize) {
+                Some(argument) if argument.is_star() => {
+                    if out {
+                        parameter.bound_type().substitute(arguments)
+                    } else {
+                        Type::Nothing
+                    }
+                }
+                _ => self.substitute(arguments),
+            },
+            Type::Nullable(inner) => inner.substitute_projected(arguments, out).nullable(),
+            Type::Fn {
+                params,
+                ret,
+                is_compose,
+                receiver,
+                kinds,
+            } => Type::Fn {
+                params: params
+                    .iter()
+                    .map(|param| param.substitute_projected(arguments, !out))
+                    .collect(),
+                ret: Box::new(ret.substitute_projected(arguments, out)),
+                is_compose: *is_compose,
+                receiver: *receiver,
+                kinds: kinds.clone(),
+            },
+            _ => self.substitute(arguments),
+        }
+    }
+
     pub fn substitute(&self, arguments: &[Type]) -> Type {
         if arguments.is_empty() {
             return self.clone();
@@ -1488,7 +1560,7 @@ impl Type {
     /// Whether the type mentions a type parameter anywhere, function types included.
     pub fn mentions_parameter(&self) -> bool {
         match self {
-            Type::Parameter(_) => true,
+            Type::Parameter(parameter) => !parameter.is_star(),
             Type::Reference { inner, .. }
             | Type::Nullable(inner)
             | Type::Heap(inner)
@@ -1509,7 +1581,7 @@ impl Type {
     /// hold a value of the parameter's type (a generic slot, D7 of `generics`).
     pub fn mentions_parameter_outside_functions(&self) -> bool {
         match self {
-            Type::Parameter(_) => true,
+            Type::Parameter(parameter) => !parameter.is_star(),
             Type::Reference { inner, .. }
             | Type::Nullable(inner)
             | Type::Heap(inner)

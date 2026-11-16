@@ -299,6 +299,10 @@ pub const ASSERTS_ANNOTATION: &str = "Asserts";
 /// (D11 of `smart-casts`).
 pub const TRUE_FOR_NULL_ANNOTATION: &str = "TrueForNull";
 
+/// `@UnsafeVariance`: on a type in a member's declaration, exempts the type from the variance
+/// check of the class's `out` and `in` parameters, as in Kotlin (D8 of `generic-classes`).
+pub const UNSAFE_VARIANCE_ANNOTATION: &str = "UnsafeVariance";
+
 /// Whether `annotations` hold one named `name`.
 pub fn has_annotation(annotations: &[Annotation], name: &str) -> bool {
     annotations.iter().any(|annotation| annotation.name == name)

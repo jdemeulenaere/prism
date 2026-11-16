@@ -99,7 +99,9 @@ impl Unknowns {
     /// without an exact solution takes the corresponding part of `actual`. Parts that do not
     /// line up solve nothing; the call's checks report them.
     pub fn match_exact(&mut self, pattern: &Type, actual: &Type) {
-        if actual == &Type::Error {
+        // A star argument (`Box<*>` expected) says nothing of the unknown (D8 of
+        // `generic-classes`).
+        if actual == &Type::Error || actual.is_star() {
             return;
         }
         match (pattern, actual) {
@@ -201,7 +203,7 @@ impl Unknowns {
     }
 
     fn match_lower_inside(&mut self, pattern: &Type, found: &Type, span: Span) {
-        if found == &Type::Error {
+        if found == &Type::Error || found.is_star() {
             return;
         }
         match (pattern, found) {

@@ -55,10 +55,10 @@ Each group is one commit ("Implement generic-classes: <group>") with `cargo test
 
 ## 8. Variance, star projections, tests and casts
 
-- [ ] 8.1 `crates/prism-typechecker/src/checker/variance.rs`: one walk per member's declared types and supertype list (shared with 4.4's walk), positions by D8, `E4049` at the occurrence in Kotlin's words; private members and `@UnsafeVariance` occurrences exempt. Verify: `generics`' "Out and In Where They Cannot Be".
-- [ ] 8.2 Star projections: members on a `C<*>` substituted by polarity (bound or `Any?` out, `Nothing` in); joins producing `*`. Verify: `generics`' "Reading and Writing Through a Star" and "A Source of Numbers as a Source of Words" run halves.
-- [ ] 8.3 Tests and casts with arguments (`words.rs` `infer_type_test`, `infer_cast`): `*` or arguments implied through `supertype_arguments`, else `E4039` with the help of `type-system`'s scenario; a smart cast narrows to the implied arguments (`smart_casts.rs`); `as C<A>` checks the class only. Verify: `type-system`'s "Tests of Generic Types" and "A Test of an Erased Argument Rejected, a Cast of One Accepted".
-- [ ] 8.4 The generator writes `out` and `in` interfaces assigned through their variance, `Box<*>` reads, and tests with implied arguments; the oracle erases them. Verify: the fixed set and a 120 s run.
+- [x] 8.1 `crates/prism-typechecker/src/checker/variance.rs`: one walk per member's declared types and supertype list (shared with 4.4's walk), positions by D8, `E4049` at the occurrence in Kotlin's words; private members and `@UnsafeVariance` occurrences exempt. Verify: `generics`' "Out and In Where They Cannot Be".
+- [x] 8.2 Star projections: members on a `C<*>` substituted by polarity (bound or `Any?` out, `Nothing` in); joins producing `*`. Verify: `generics`' "Reading and Writing Through a Star" and "A Source of Numbers as a Source of Words" run halves.
+- [x] 8.3 Tests and casts with arguments (`words.rs` `infer_type_test`, `infer_cast`): `*` or arguments implied through `supertype_arguments`, else `E4039` with the help of `type-system`'s scenario; a smart cast narrows to the implied arguments (`smart_casts.rs`); `as C<A>` checks the class only. Verify: `type-system`'s "Tests of Generic Types" and "A Test of an Erased Argument Rejected, a Cast of One Accepted".
+- [x] 8.4 The generator writes `out` and `in` interfaces assigned through their variance, `Box<*>` reads, and tests with implied arguments; the oracle erases them. Verify: the fixed set and a 120 s run.
 
 ## 9. Object expressions, SAM, Comparable and Comparator
 

@@ -32,6 +32,7 @@ impl TypeChecker {
             if !prism_ast::is_ignored_annotation(name)
                 && !prism_ast::is_library_annotation(name)
                 && name != prism_ast::COMPOSABLE_ANNOTATION
+                && name != prism_ast::UNSAFE_VARIANCE_ANNOTATION
             {
                 self.errors.push(TypeError::UnresolvedAnnotation {
                     name: name.to_string(),

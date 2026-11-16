@@ -509,6 +509,18 @@ pub enum TypeError {
         span: Span,
     },
 
+    /// E4049: A type parameter declared `out` that occurs in an in-position of a member's
+    /// declared type or of the supertype list, or one declared `in` in an out-position (D8 of
+    /// `generic-classes`), reported at the occurrence in Kotlin's words.
+    VarianceConflict {
+        parameter: String,
+        declared: &'static str,
+        position: &'static str,
+        ty: Type,
+        help: Option<String>,
+        span: Span,
+    },
+
     /// E4048: A type argument of a class or interface, written or inferred, without a word
     /// form (D4 of `generic-classes`): a struct, an enum, a list, a function type, `Unit`, or a
     /// function's type parameter that is not a word. `help` says why and what to write.
@@ -876,6 +888,9 @@ pub enum InvalidTypeTestReason {
     MayHoldBorrows(Type),
     /// The type named is this type parameter, which does not exist when the program runs.
     TypeParameter(String),
+    /// The test's type gives a class or an interface an argument that is neither `*` nor
+    /// implied by the operand's type (D16 of `generic-classes`): the argument is erased.
+    ErasedArgument { argument: Type, star: Type },
 }
 
 impl TypeError {
@@ -940,6 +955,7 @@ impl TypeError {
             TypeError::WrongTypeArgumentCount { .. } => "E4020",
             TypeError::UnsatisfiedBound { .. } | TypeError::UnsatisfiedTypeBound { .. } => "E4021",
             TypeError::TypeArgumentNotAnObject { .. } => "E4048",
+            TypeError::VarianceConflict { .. } => "E4049",
             TypeError::BorrowInTypeArgument { .. } => "E4022",
             TypeError::InfinitelySizedType { .. } => "E4023",
             TypeError::InvalidPattern { .. } => "E4024",
@@ -1017,7 +1033,8 @@ impl TypeError {
             TypeError::WrongTypeArgumentCount { span, .. } => *span,
             TypeError::UnsatisfiedBound { span, .. }
             | TypeError::UnsatisfiedTypeBound { span, .. }
-            | TypeError::TypeArgumentNotAnObject { span, .. } => *span,
+            | TypeError::TypeArgumentNotAnObject { span, .. }
+            | TypeError::VarianceConflict { span, .. } => *span,
             TypeError::BorrowInTypeArgument { span, .. } => *span,
             TypeError::InfinitelySizedType { span, .. } => *span,
             TypeError::InvalidPattern { span, .. } => *span,
@@ -1114,6 +1131,10 @@ impl TypeError {
                 InvalidTypeTestReason::TypeParameter(name) => format!(
                     "'{}' cannot check for the type parameter '{}'",
                     operator, name
+                ),
+                InvalidTypeTestReason::ErasedArgument { argument, .. } => format!(
+                    "'{}' cannot check the type argument '{}': a class's arguments are not known when the program runs",
+                    operator, argument
                 ),
             },
             TypeError::SmartCastImpossible {
@@ -1571,6 +1592,16 @@ impl TypeError {
                     argument, owner, parameter, bound_text, argument, article, bound_text
                 )
             }
+            TypeError::VarianceConflict {
+                parameter,
+                declared,
+                position,
+                ty,
+                ..
+            } => format!(
+                "type parameter '{}' is declared as '{}' but occurs in '{}' position in type '{}'",
+                parameter, declared, position, ty
+            ),
             TypeError::TypeArgumentNotAnObject {
                 argument, owner, ..
             } => format!(

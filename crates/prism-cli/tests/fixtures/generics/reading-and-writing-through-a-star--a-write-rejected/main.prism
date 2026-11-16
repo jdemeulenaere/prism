@@ -1,0 +1,6 @@
+// expect: E4002
+class Box<T>(var value: T)
+
+fun bad(b: Box<*>) {
+    b.value = 1
+}

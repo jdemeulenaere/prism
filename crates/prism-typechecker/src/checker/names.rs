@@ -202,7 +202,7 @@ impl TypeChecker {
                 inner: Box::new(self.lower_type(inner)),
             },
             TypeKind::Unit => Type::Unit,
-            TypeKind::Star => Type::Error,
+            TypeKind::Star => Type::star(),
             TypeKind::Function {
                 is_compose,
                 receiver,

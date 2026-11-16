@@ -430,6 +430,7 @@ impl Codec for TypeParameter {
         encoder.u8(match owner {
             prism_typed_tree::ParameterOwner::Function => 0,
             prism_typed_tree::ParameterOwner::Class => 1,
+            prism_typed_tree::ParameterOwner::Star => 2,
         });
         encoder.u8(match variance {
             prism_ast::Variance::Invariant => 0,
@@ -447,6 +448,7 @@ impl Codec for TypeParameter {
             owner: match decoder.u8()? {
                 0 => prism_typed_tree::ParameterOwner::Function,
                 1 => prism_typed_tree::ParameterOwner::Class,
+                2 => prism_typed_tree::ParameterOwner::Star,
                 _ => return None,
             },
             variance: match decoder.u8()? {

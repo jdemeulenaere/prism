@@ -444,6 +444,9 @@ pub fn format_type_error(path: &Path, source: Option<&str>, err: &TypeError) -> 
         }
         | TypeError::TypeArgumentNotAnObject {
             help: Some(help), ..
+        }
+        | TypeError::VarianceConflict {
+            help: Some(help), ..
         } => {
             out.push_str(&format!("   = help: {}\n", help));
         }
@@ -481,6 +484,10 @@ pub fn format_type_error(path: &Path, source: Option<&str>, err: &TypeError) -> 
                 InvalidTypeTestReason::TypeParameter(name) => format!(
                     "'{}' is not known when the program runs: generic code runs for every type; test for a type that is written out",
                     name
+                ),
+                InvalidTypeTestReason::ErasedArgument { star, .. } => format!(
+                    "test for '{}', and read what it holds at the type it has",
+                    star
                 ),
             };
             out.push_str(&format!("   = help: {}\n", help));

@@ -1145,9 +1145,9 @@ impl TypeChecker {
             Some(arguments) => (
                 params
                     .iter()
-                    .map(|param| param.substitute(arguments))
+                    .map(|param| param.substitute_projected(arguments, false))
                     .collect::<Vec<_>>(),
-                ret.substitute(arguments),
+                ret.substitute_projected(arguments, true),
             ),
             None => (params, ret),
         };

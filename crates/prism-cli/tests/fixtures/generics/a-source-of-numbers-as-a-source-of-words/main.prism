@@ -1,0 +1,28 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+interface Source<out T> {
+    fun next(): T
+}
+
+class Numbers : Source<Int> {
+    override fun next(): Int = 7
+}
+
+interface Sink<in T> {
+    fun put(x: T): Int
+}
+
+class Counter : Sink<Any> {
+    override fun put(x: Any): Int = 1
+}
+
+fun take(s: Source<Any>): Any = s.next()
+
+fun give(s: Sink<Int>): Int = s.put(3)
+
+fun main() {
+    println(take(Numbers()))
+    println(give(Counter()))
+}

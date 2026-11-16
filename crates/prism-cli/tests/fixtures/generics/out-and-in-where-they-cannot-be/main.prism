@@ -1,0 +1,18 @@
+// expect: E4049
+class Producer<out T>(var held: T)
+
+class Consumer<in T> {
+    fun give(): T? = null
+}
+
+interface In<in T>
+
+interface Mixed<out T> : In<T>
+
+class Held<out T>(private var held: T) {
+    fun get(): T = held
+}
+
+interface Reader<out E> {
+    fun contains(element: @UnsafeVariance E): Boolean
+}
