@@ -1,0 +1,9 @@
+package app
+
+import /prism/collections/{mutable_list_of, set_of}
+
+// Three numbers, in order.
+public fun items(): MutableList<Int> = mutableListOf(1, 2, 3)
+
+// Two labels, in insertion order.
+public fun labels(): Set<String> = setOf("a", "b")
