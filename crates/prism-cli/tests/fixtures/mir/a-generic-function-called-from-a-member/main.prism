@@ -1,0 +1,6 @@
+// expect: ok
+fun <U> keep(x: U): U = x
+
+class Box<T>(val value: T) {
+    fun kept(): T = keep(value)
+}

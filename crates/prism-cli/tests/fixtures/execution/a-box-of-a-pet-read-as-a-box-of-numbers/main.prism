@@ -1,0 +1,13 @@
+// expect: ok
+// run: 101
+import /prism/core
+
+class Box<T>(val value: T)
+class Pet(val id: Int)
+
+fun main() {
+    println("before")
+    val any: Any = Box(Pet(1))
+    val b = any as Box<Int>
+    println(b.value + 1)
+}

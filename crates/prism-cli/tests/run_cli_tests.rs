@@ -4015,3 +4015,37 @@ fn an_interface_call_in_the_ir_dump() {
         }
     }
 }
+
+/// generics: "No instance of a generic class" (D2, D11 and D17 of `generic-classes`): a generic
+/// class used at `Int`, `Long`, `String`, a class and a nullable has one compiled body per
+/// member and one descriptor, and no instance names it.
+#[test]
+fn no_instance_of_a_generic_class() {
+    let directory = single_file(
+        "generic_class_once",
+        "import /prism/core\nclass Box<T>(val value: T) { fun get(): T = value }\nclass Pet(val id: Int)\nfun main() { println(Box(4).get() + 1); println(Box(5L).value * 2L); val n: Box<Int?> = Box(null); println(n.value ?: 7); println(Box(Pet(3)).get().id); println(Box(\"hi\").value.length) }\n",
+    );
+    let instances = prism(&["dump-clif", "--instances", "main.prism"], &directory);
+    assert_eq!(instances.status.code(), Some(0), "{}", stderr(&instances));
+    assert!(
+        !stdout(&instances).contains("Box"),
+        "an instance names Box:\n{}",
+        stdout(&instances)
+    );
+    let dump = prism(&["dump-clif", "main.prism"], &directory);
+    assert_eq!(dump.status.code(), Some(0), "{}", stderr(&dump));
+    let text = stdout(&dump);
+    let bodies = text
+        .lines()
+        .filter(|line| line.starts_with("function main::main.Box.get"))
+        .count();
+    assert_eq!(bodies, 1, "{}", text);
+    let constructors = text
+        .lines()
+        .filter(|line| {
+            *line == "function main::Box" || line.starts_with("function main#drop(main::Box")
+        })
+        .count();
+    // One constructor and one drop glue, whatever the arguments.
+    assert_eq!(constructors, 2, "{}", text);
+}

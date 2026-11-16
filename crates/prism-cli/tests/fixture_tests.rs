@@ -950,6 +950,7 @@ const COMPOSED_SCENARIOS: &[&str] = &[
 /// the requirements on struct, enum, nullable and generic instance layouts, and "A type without
 /// a layout yet".
 const LAYOUT_SCENARIOS: &[&str] = &[
+    "dumping-the-layout-of-a-generic-class",
     "layout-of-a-composition",
     "layout-of-a-state-handle",
     "value-struct-definition",

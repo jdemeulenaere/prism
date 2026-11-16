@@ -43,9 +43,6 @@ pub enum Construct {
     /// A value of an opaque type, which names no declaration, or of a struct or enum whose
     /// definition the file does not know.
     UnknownType(String),
-    /// A class or interface with type parameters, compiled from a later group of
-    /// `generic-classes`.
-    GenericClass(String),
 }
 
 impl Construct {
@@ -59,7 +56,6 @@ impl Construct {
                 format!("conversions from '{}' to '{}'", from, to)
             }
             Construct::UnknownType(name) => format!("values of unknown type '{}'", name),
-            Construct::GenericClass(name) => format!("the generic class '{}'", name),
         }
     }
 
@@ -69,7 +65,6 @@ impl Construct {
             Construct::Conversion { .. }
             | Construct::UnknownType(_)
             | Construct::TypeParameter(_) => None,
-            Construct::GenericClass(_) => Some("generic-classes"),
         }
     }
 
@@ -114,17 +109,7 @@ pub fn check_file(file: &MirFile) -> Result<(), Vec<CodegenError>> {
     // Every external the file declares meets the runtime's entry point (`E6005`, D5 of
     // `standard-library`).
     errors.extend(crate::externals::check_externals(file));
-    // Until generic classes are lowered over words, a file declaring one is not compiled.
-    let span = file
-        .bodies
-        .iter()
-        .next()
-        .map_or(Span::dummy(), |(_, body)| body.span);
-    for id in file.types.class_ids() {
-        if !file.types.parameters(id).is_empty() {
-            errors.push(Construct::GenericClass(id.name.clone()).error(span));
-        }
-    }
+
     if errors.is_empty() {
         Ok(())
     } else {

@@ -1,0 +1,15 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Box<T>(val value: T)
+class Pet(val id: Int)
+
+fun <T> wrap(x: T): Box<T> = Box(x)
+fun <T> unwrap(b: Box<T>): T = b.value
+
+fun main() {
+    println(unwrap(wrap(2)) + 1)
+    println(unwrap(wrap(3L)))
+    println(unwrap(wrap(Pet(4))).id)
+}

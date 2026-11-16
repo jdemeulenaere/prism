@@ -81,7 +81,13 @@ pub fn mentioned_parameters(ty: &Type) -> BTreeSet<u32> {
             | Type::Heap(inner)
             | Type::Rc(inner)
             | Type::List(inner) => walk(inner, out),
-            Type::Struct { arguments, .. } | Type::Enum { arguments, .. } => {
+            // A class's arguments too: a generic function that reaches itself with a class of
+            // its own parameter still grows (D5 of `generic-classes`); a type reaching itself
+            // through a class's argument does not, which the walks of applications decide.
+            Type::Struct { arguments, .. }
+            | Type::Enum { arguments, .. }
+            | Type::Class { arguments, .. }
+            | Type::Interface { arguments, .. } => {
                 arguments.iter().for_each(|argument| walk(argument, out))
             }
             Type::Fn { params, ret, .. } => {

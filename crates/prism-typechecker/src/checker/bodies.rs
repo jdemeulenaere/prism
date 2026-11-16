@@ -5,7 +5,7 @@
 //! unannotated private declaration is inferred on demand, the first time it is used, in a
 //! body context of its own (D5 of `typechecker-soundness`).
 
-use super::declarations::{declared_default_inputs, type_parameters_of};
+use super::declarations::declared_default_inputs;
 use super::extensions::{ContextSource, ReceiverKey};
 use super::{operator_declarations, Origin, TypeChecker, LIST, THIS};
 use crate::builder::BodyBuilder;
@@ -354,7 +354,7 @@ impl TypeChecker {
         if fields.len() != s.fields.len() {
             return;
         }
-        let parameters = type_parameters_of(&s.type_parameters);
+        let parameters = self.struct_type_parameters(s);
         let defaults = self.with_type_parameters(parameters, |c| {
             c.check_struct_defaults_in_scope(s, &id, &fields)
         });

@@ -124,7 +124,9 @@ impl TypeChecker {
             return word;
         }
         let copied = self.is_copy(target);
-        let value = if is_place && !copied {
+        // A function's type parameter is resolved by each instance, which reads the word in
+        // place and takes a reference only when the type argument is shared.
+        let value = if is_place && !copied && !is_function_parameter(target) {
             let ty = self.ty(word);
             self.add(ExpressionKind::Share { place: word }, ty, span)
         } else {

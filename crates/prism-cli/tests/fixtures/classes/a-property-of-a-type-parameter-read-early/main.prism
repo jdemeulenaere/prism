@@ -1,0 +1,21 @@
+// expect: ok
+// run: 101
+import /prism/core
+
+class Early<T>(v: T) {
+    val wasNull: Boolean = peek() == null
+    val value: T = v
+    fun peek(): T = value
+}
+class Late<T>(v: T) {
+    val first: T = peek()
+    val value: T = v
+    fun peek(): T = value
+}
+
+fun main() {
+    println(Early(5).wasNull)
+    println(Early(5).value)
+    val n: Int = Late(5).first
+    println(n)
+}

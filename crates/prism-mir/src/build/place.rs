@@ -814,7 +814,14 @@ impl Builder<'_> {
             // The word is read in place, through a shared borrow, when the cast's type is
             // `Copy`, and consumed otherwise (D7 of `uniform-words`).
             CoercionKind::Unbox | CoercionKind::UnboxOrNull => {
-                let operand = if self.is_copy(ty) {
+                // A word read into a type parameter is read in place in every instance, which
+                // takes a reference when its argument is shared (D3 of `generic-classes`).
+                let parameter = match ty {
+                    Type::Parameter(_) => true,
+                    Type::Nullable(inner) => matches!(inner.as_ref(), Type::Parameter(_)),
+                    _ => false,
+                };
+                let operand = if self.is_copy(ty) || parameter {
                     self.word_operand(value)
                 } else {
                     self.operand(value)

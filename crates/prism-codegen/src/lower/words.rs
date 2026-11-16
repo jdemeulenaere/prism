@@ -355,6 +355,11 @@ impl<M: Module> BodyLowering<'_, '_, M> {
         self.checked_word(word, &target, object, pass, fail)?;
 
         self.builder.switch_to_block(pass);
+        // A word read in place into a value that is not `Copy` takes a reference to what it
+        // holds (D3 of `generic-classes`): an instance at a shared type argument.
+        if !consumed && !self.types().is_copy(&target) {
+            self.retain_word(word);
+        }
         let contents = self.word_contents(word, &target)?;
         match (address, machine) {
             (Some(address), _) => {

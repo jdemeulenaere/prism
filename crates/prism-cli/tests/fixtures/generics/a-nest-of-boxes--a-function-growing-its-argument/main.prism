@@ -1,0 +1,4 @@
+// expect: E4027 E4048
+class Box<T>(val value: T)
+
+fun <T> nest(x: T, n: Int): Int = if (n == 0) 0 else nest(Box(x), n - 1)

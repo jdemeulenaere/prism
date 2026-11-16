@@ -1,0 +1,11 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Box<T>(val value: T)
+class Nest<T>(val value: T, val next: Nest<Box<T>>?)
+
+fun main() {
+    val n = Nest(1, Nest(Box(2), null))
+    println(n.next?.value?.value ?: 0)
+}

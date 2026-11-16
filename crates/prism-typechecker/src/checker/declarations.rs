@@ -456,7 +456,11 @@ impl TypeChecker {
         for decl in &source_file.declarations {
             match decl {
                 Declaration::Struct(s) => {
-                    let parameters = type_parameters_of(&s.type_parameters);
+                    let parameters = self.struct_type_parameters(s);
+                    // Its parameters' word forms are known before its fields are lowered.
+                    let id = NominalId::new(self.module_path.clone(), s.name.clone());
+                    self.types
+                        .set_struct_type_parameters(&id, parameters.clone());
                     let fields = self.with_type_parameters(parameters.clone(), |c| {
                         for f in &s.fields {
                             c.check_annotation_names(&f.ty);
@@ -1410,8 +1414,23 @@ impl TypeChecker {
         }
     }
 
+    /// The type parameters of the struct `s`, each a word when a field's type gives it to a
+    /// class or an interface, directly or through another generic struct (D4 of
+    /// `generic-classes`).
+    pub(super) fn struct_type_parameters(&self, s: &prism_ast::StructDecl) -> Vec<TypeParameter> {
+        let mut parameters = type_parameters_of(&s.type_parameters);
+        for parameter in &mut parameters {
+            parameter.is_word = s
+                .fields
+                .iter()
+                .any(|field| self.gives_to_object(&field.ty, &parameter.name));
+        }
+        parameters
+    }
+
     /// Whether the written type `ty` gives the type parameter `name` to a class or an
-    /// interface: as one of its type arguments, bare or nullable, at any depth.
+    /// interface: as one of its type arguments, bare or nullable, at any depth, or as the
+    /// argument of a generic struct's parameter that is a word.
     fn gives_to_object(&self, ty: &prism_ast::types::Type, name: &str) -> bool {
         use prism_ast::types::TypeKind;
         let bare = |argument: &prism_ast::types::Type| {
@@ -1426,16 +1445,25 @@ impl TypeChecker {
                 name: written,
                 type_args,
             } => {
+                let named = self
+                    .class_type_named(written)
+                    .map(|id| self.object_type(&id))
+                    .or_else(|| self.env.lookup_type(written).map(|symbol| symbol.ty()));
                 if !type_args.is_empty()
-                    && matches!(
-                        self.class_type_named(written)
-                            .map(|id| self.object_type(&id))
-                            .or_else(|| self.env.lookup_type(written).map(|symbol| symbol.ty())),
-                        Some(Type::Class { .. } | Type::Interface { .. })
-                    )
+                    && matches!(named, Some(Type::Class { .. } | Type::Interface { .. }))
                     && type_args.iter().any(bare)
                 {
                     return true;
+                }
+                if let Some(Type::Struct { id, .. }) = &named {
+                    let parameters = self.types.parameters(id);
+                    if type_args
+                        .iter()
+                        .zip(parameters)
+                        .any(|(argument, parameter)| parameter.is_word && bare(argument))
+                    {
+                        return true;
+                    }
                 }
                 type_args
                     .iter()

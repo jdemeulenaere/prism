@@ -1,0 +1,6 @@
+// expect: ok
+class Box<T>(val value: T) {
+    fun get(): T = value
+}
+
+fun f(b: Box<Long>): Long = b.get()

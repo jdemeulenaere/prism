@@ -1186,8 +1186,9 @@ impl Validator<'_> {
                             mutable: false,
                             inner,
                         } => {
-                            (inner.is_word() || self.is_object_word(inner))
-                                && self.types.is_copy(ty)
+                            // A word read in place into a shared value takes a reference
+                            // (D3 of `generic-classes`).
+                            inner.is_word() || self.is_object_word(inner)
                         }
                         other => {
                             (other.is_word() || self.is_object_word(other))

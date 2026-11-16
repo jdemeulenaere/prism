@@ -1,0 +1,6 @@
+class main::Box (size 8, align 8, reference)
+contents of main::Box (size 16, align 8)
+  value: Any? at 0
+  count: Int at 8
+nullable Any? (size 8, align 8, null word)
+nullable Box? (size 8, align 8, null pointer)

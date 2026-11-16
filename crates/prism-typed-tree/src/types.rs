@@ -357,9 +357,15 @@ impl TypeTable {
             return std::borrow::Cow::Borrowed(self);
         }
         let mut lowered = self.clone();
-        for definition in lowered.definitions.values_mut() {
+        let classes = &self.classes;
+        for (id, definition) in lowered.definitions.iter_mut() {
             match definition {
-                TypeDef::Struct { fields, .. } => {
+                TypeDef::Struct { fields, parameters } => {
+                    // A generic class's contents are laid out once, each field of a type
+                    // parameter a word (D11 of `generic-classes`).
+                    if classes.contains_key(id) {
+                        parameters.clear();
+                    }
                     for (_, _, ty) in fields {
                         *ty = ty.lowered_classes();
                     }
@@ -545,6 +551,12 @@ impl TypeTable {
     /// The type parameters of `id`, empty when it is not generic or unknown.
     pub fn parameters(&self, id: &NominalId) -> &[TypeParameter] {
         self.definitions.get(id).map_or(&[], TypeDef::parameters)
+    }
+
+    /// Replaces the type parameters of the struct definition of `id`: what its declaration says
+    /// of them once every type it names is known (D4 of `generic-classes`).
+    pub fn set_struct_type_parameters(&mut self, id: &NominalId, new: Vec<TypeParameter>) {
+        self.set_struct_parameters(id, new);
     }
 
     /// Replaces the type parameters of the struct definition of `id`, a class's contents.

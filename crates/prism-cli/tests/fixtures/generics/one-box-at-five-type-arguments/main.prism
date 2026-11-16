@@ -1,0 +1,17 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Box<T>(val value: T) {
+    fun get(): T = value
+}
+class Pet(val id: Int)
+
+fun main() {
+    println(Box(4).get() + 1)
+    println(Box(5L).value * 2L)
+    val n: Box<Int?> = Box(null)
+    println(n.value ?: 7)
+    println(Box(Pet(3)).get().id)
+    println(Box("hi").value.length)
+}

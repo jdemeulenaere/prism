@@ -1,0 +1,5 @@
+// expect: ok
+class Box<T>(val value: T, val count: Int)
+
+fun f(b: Box<Int>): Int = b.count
+fun g(b: Box<Long>?): Int = 0

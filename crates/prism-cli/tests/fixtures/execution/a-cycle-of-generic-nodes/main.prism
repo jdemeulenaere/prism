@@ -1,0 +1,11 @@
+// expect: ok
+fun main() {
+    val a = Node(1)
+    a.next = a
+}
+
+class Node<T>(val value: T) {
+    var next: Node<T>? = null
+}
+
+// run: 102

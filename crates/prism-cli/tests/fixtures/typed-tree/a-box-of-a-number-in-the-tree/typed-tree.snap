@@ -35,7 +35,6 @@ fun main::f(b: Box<Int>): Int @4:1
 fun <U> main::g(b: Box<U>): U @9:1
   local %0 b: Box<U> (parameter)
   coerce unbox: U @9:27
-    share: Any? @9:27
-      field 0 value: Any? @9:27
-        deref: Box<U> @9:27
-          local %0 b: Box<U> @9:27
+    field 0 value: Any? @9:27
+      deref: Box<U> @9:27
+        local %0 b: Box<U> @9:27

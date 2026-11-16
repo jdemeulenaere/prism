@@ -1,0 +1,43 @@
+module main
+fun <U> main::keep(_1: U): U @2:1
+  local _0: U (return)
+  local _1 x: U (argument)
+  bb0:
+    _0 = move _1 @2:25
+    drop _1 -> bb1 @2:1
+  bb1:
+    return @2:1
+fun main::Box(_1: Any?, _2: Long): Rc<Box> @4:1
+  local _0: Rc<Box> (return)
+  local _1 value: Any? (argument)
+  local _2 #location: Long (argument)
+  local _3 this: Rc<Box> (user)
+  local _4: Any? (temporary)
+  bb0:
+    storage_live _3 @4:7
+    _3 = call builtin object(Box) -> bb1 @4:7
+  bb1:
+    storage_live _4 @4:14
+    _4 = share _1 @4:14
+    (*_3).value = move _4 @4:14
+    storage_dead _4 @4:14
+    _0 = move _3 @4:7
+    drop _3 -> bb2 @4:1
+  bb2:
+    storage_dead _3 @4:1
+    drop _1 -> bb3 @4:1
+  bb3:
+    return @4:1
+fun main::Box.kept(_1: Rc<Box>): Any? @5:5
+  local _0: Any? (return)
+  local _1 this: Rc<Box> (argument)
+  local _2: Any? (temporary)
+  bb0:
+    storage_live _2 @5:26
+    _2 = share (*_1).value @5:26
+    _0 = call main::keep<Any?>(move _2) -> bb1 @5:21
+  bb1:
+    storage_dead _2 @5:21
+    drop _1 -> bb2 @5:5
+  bb2:
+    return @5:5

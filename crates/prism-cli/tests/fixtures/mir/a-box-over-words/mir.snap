@@ -1,0 +1,53 @@
+module main
+fun main::Box(_1: Any?, _2: Long): Rc<Box> @2:1
+  local _0: Rc<Box> (return)
+  local _1 value: Any? (argument)
+  local _2 #location: Long (argument)
+  local _3 this: Rc<Box> (user)
+  local _4: Any? (temporary)
+  bb0:
+    storage_live _3 @2:7
+    _3 = call builtin object(Box) -> bb1 @2:7
+  bb1:
+    storage_live _4 @2:14
+    _4 = share _1 @2:14
+    (*_3).value = move _4 @2:14
+    storage_dead _4 @2:14
+    _0 = move _3 @2:7
+    drop _3 -> bb2 @2:1
+  bb2:
+    storage_dead _3 @2:1
+    drop _1 -> bb3 @2:1
+  bb3:
+    return @2:1
+fun main::Box.get(_1: Rc<Box>): Any? @3:5
+  local _0: Any? (return)
+  local _1 this: Rc<Box> (argument)
+  bb0:
+    _0 = share (*_1).value @3:20
+    drop _1 -> bb1 @3:5
+  bb1:
+    return @3:5
+fun main::f(_1: Rc<Box>): Long @6:1
+  local _0: Long (return)
+  local _1 b: Rc<Box> (argument)
+  local _2: Any? (temporary)
+  local _3: Rc<Box> (temporary)
+  local _4: &Any? (temporary)
+  bb0:
+    storage_live _2 @6:29
+    storage_live _3 @6:29
+    _3 = share _1 @6:29
+    _2 = call main::Box.get(move _3) -> bb1 @6:29
+  bb1:
+    storage_live _4 @6:29
+    _4 = &_2 (operator) @6:29
+    _0 = unbox move _4 @6:29
+    storage_dead _4 @6:29
+    storage_dead _3 @6:29
+    drop _2 -> bb2 @6:29
+  bb2:
+    storage_dead _2 @6:29
+    drop _1 -> bb3 @6:1
+  bb3:
+    return @6:1
