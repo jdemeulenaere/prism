@@ -584,10 +584,20 @@ fn the_classification_of_frames_finds_an_image_below_generated_code() {
     set(6, at(8));
     set(7, image);
     // SAFETY: the records are in `memory`.
-    let result = unsafe { classify_frames(at(0), at(8)) };
+    let result = unsafe { classify_frames(at(0), at(0), at(8)) };
     assert!(result.is_err(), "{:?}", result);
     // Without the last image frame, the frames are the entry's and then generated code's.
     set(4, at(8));
     // SAFETY: as above.
-    assert_eq!(unsafe { classify_frames(at(0), at(8)) }, Ok(()));
+    assert_eq!(unsafe { classify_frames(at(0), at(0), at(8)) }, Ok(()));
+    // A frame pointer outside the stack between the raise and the record, as `x29` may be in
+    // Rust code built without frame pointers, is not read: the check fails open.
+    set(4, at(6));
+    // SAFETY: nothing outside `memory` is read.
+    assert_eq!(
+        unsafe { classify_frames(usize::MAX - 7, at(0), at(8)) },
+        Ok(())
+    );
+    assert_eq!(unsafe { classify_frames(at(0) + 3, at(0), at(8)) }, Ok(()));
+    assert!(unsafe { classify_frames(at(0), at(0), at(8)) }.is_err());
 }

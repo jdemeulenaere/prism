@@ -1,0 +1,12 @@
+# Checked runs walk the frame-pointer chain of a raise (D11 of `error-unwinding`): Rust code
+# keeps frame pointers on every target the trampoline is written for. Apple's targets keep them
+# by default; Linux and Android need the flag, in every profile. `RUSTFLAGS`, when set, replaces
+# these flags, so CI's Linux job sets the same one.
+[target.aarch64-unknown-linux-gnu]
+rustflags = ["-C", "force-frame-pointers=yes"]
+
+[target.aarch64-unknown-linux-musl]
+rustflags = ["-C", "force-frame-pointers=yes"]
+
+[target.aarch64-linux-android]
+rustflags = ["-C", "force-frame-pointers=yes"]

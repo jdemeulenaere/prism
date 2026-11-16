@@ -758,20 +758,27 @@ fn frame_pointer() -> usize {
 /// Every frame between here and `record` must keep a frame record.
 #[inline(never)]
 unsafe fn check_frames(record: *mut ProtectedRecord) {
-    if let Err(symbol) = classify_frames(frame_pointer(), record as usize) {
+    if let Err(symbol) = classify_frames(frame_pointer(), stack_pointer(), record as usize) {
         crate::panic::report_fatal(&format!("{}\n  in {}\n", FRAME_MESSAGE, symbol))
     }
 }
 
 /// [`check_frames`] from the frame record at `fp`: `Err` with the symbol of the first image
-/// frame below a frame of generated code.
+/// frame below a frame of generated code. Only a record between `floor`, the stack pointer of
+/// the raise, and the protected record is read, so that a frame pointer that is not one (Rust
+/// code built without frame pointers, where `x29` may hold anything) ends the walk instead of
+/// being read: the check then fails open, as it does where the chain does not reach the record
+/// (review R2 of `error-unwinding`).
 ///
 /// # Safety
 ///
-/// As for [`check_frames`].
-unsafe fn classify_frames(mut fp: usize, record: usize) -> Result<(), String> {
+/// As for [`check_frames`]; the memory between `floor` and `record` must be readable.
+unsafe fn classify_frames(mut fp: usize, floor: usize, record: usize) -> Result<(), String> {
     let mut generated = false;
     loop {
+        if fp < floor || fp >= record || fp % 8 != 0 {
+            return Ok(());
+        }
         let next = *(fp as *const usize);
         let pc = *((fp + 8) as *const usize);
         // The frame whose record is `next` runs the code `pc` returns to; the trampoline's is
