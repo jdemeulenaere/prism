@@ -1,0 +1,10 @@
+// expect: E4047
+interface Named {
+    fun name(): String
+}
+
+object Loading : Named {
+    override fun name(): String = "loading"
+}
+
+fun f(): Loading = Loading()

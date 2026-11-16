@@ -1,0 +1,27 @@
+// expect: ok
+sealed interface Expr {
+    data class Num(val v: Int) : Expr
+
+    data class Neg(val e: Expr) : Expr
+
+    sealed interface Op : Expr
+
+    data class Add(val a: Expr, val b: Expr) : Op
+
+    data object Zero : Op
+}
+
+fun g(e: Expr): Int = when (e) {
+    is Expr.Num -> 1
+    is Expr.Neg -> 2
+    is Expr.Op -> 3
+}
+
+// The nested sealed type covered by its subtypes, the object by its value.
+fun h(e: Expr?): Int = when (e) {
+    is Expr.Num -> 1
+    is Expr.Neg -> 2
+    is Expr.Add -> 3
+    Expr.Zero -> 4
+    null -> 0
+}

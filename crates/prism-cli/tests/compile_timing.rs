@@ -189,9 +189,12 @@ const BACKEND_GROWTH: f64 = 4.6;
 /// conversions to `Any`, type tests, casts and comparisons of words cost a constant in every
 /// stage. Their `type`, `mir`, `borrow`, `lower` and `clif` times may each grow at most
 /// `BACKEND_GROWTH` per x4 on average from the smallest size to the largest.
-const LINEAR_STAGES: [&str; 23] = [
+const LINEAR_STAGES: [&str; 26] = [
     "enum-entries",
     "enum-classes",
+    "objects",
+    "sealed-whens",
+    "sealed-subtypes",
     "collection-literals",
     "collection-classes",
     "data-classes",
@@ -614,6 +617,117 @@ fn enum_classes(n: usize) -> String {
     );
     for c in 0..count {
         writeln!(source, "    total += use{c}()").unwrap();
+    }
+    source.push_str(
+        "    println(total)
+}
+",
+    );
+    source
+}
+
+/// `n` objects with a property and a member each, each read through its name (D19 of
+/// `data-enum-sealed`): an object costs its class and its hidden instance, and a read the
+/// storage's test.
+fn objects(n: usize) -> String {
+    let mut source = String::from(
+        "import /prism/core
+",
+    );
+    for i in 0..n {
+        writeln!(
+            source,
+            "object O{i} {{ var count: Int = {i}; fun next(): Int = count + 1 }}"
+        )
+        .unwrap();
+    }
+    source.push_str(
+        "fun main() {
+    var total = 0
+",
+    );
+    for i in 0..n {
+        writeln!(source, "    O{i}.count += 1; total += O{i}.next()").unwrap();
+    }
+    source.push_str(
+        "    println(total)
+}
+",
+    );
+    source
+}
+
+/// One sealed interface of `n` subtypes, data classes and data objects in turn, and a `when`
+/// with an `is` branch (or the object's value) per subtype reading its property, without
+/// `else` (D19 of `data-enum-sealed`): exhaustiveness is one walk of the subtypes per branch.
+fn sealed_whens(n: usize) -> String {
+    let mut source = String::from(
+        "import /prism/core
+sealed interface S {
+",
+    );
+    for i in 0..n {
+        if i % 2 == 0 {
+            writeln!(source, "    data class C{i}(val v: Int) : S").unwrap();
+        } else {
+            writeln!(source, "    data object D{i} : S").unwrap();
+        }
+    }
+    source.push_str(
+        "}
+fun value(s: S): Int = when (s) {
+",
+    );
+    for i in 0..n {
+        if i % 2 == 0 {
+            writeln!(source, "    is S.C{i} -> s.v + {i}").unwrap();
+        } else {
+            writeln!(source, "    S.D{i} -> {i}").unwrap();
+        }
+    }
+    source.push_str(
+        "}
+fun main() {
+    println(value(S.C0(1)))
+}
+",
+    );
+    source
+}
+
+/// `n / 8` sealed interfaces of eight subtypes each, and for each a `when` statement and a
+/// `when` expression over it (D19 of `data-enum-sealed`): many small hierarchies and many
+/// `when`s cost what their classes and branches cost.
+fn sealed_subtypes(n: usize) -> String {
+    let count = (n / 8).max(1);
+    let mut source = String::from(
+        "import /prism/core
+",
+    );
+    for c in 0..count {
+        writeln!(source, "sealed interface S{c} {{").unwrap();
+        for i in 0..7 {
+            writeln!(source, "    data class A{i}(val v: Int) : S{c}").unwrap();
+        }
+        writeln!(source, "    data object Z : S{c}\n}}").unwrap();
+        writeln!(source, "fun use{c}(s: S{c}): Int {{\n    when (s) {{").unwrap();
+        for i in 0..7 {
+            writeln!(source, "        is S{c}.A{i} -> println(s.v)").unwrap();
+        }
+        writeln!(source, "        S{c}.Z -> println(0)\n    }}").unwrap();
+        writeln!(
+            source,
+            "    return when (s) {{ is S{c}.A0 -> s.v; S{c}.Z -> 0; else -> 1 }}\n}}"
+        )
+        .unwrap();
+    }
+    source.push_str(
+        "fun main() {
+    var total = 0
+",
+    );
+    for c in 0..count {
+        writeln!(source, "    total += use{c}(S{c}.A3({c}))").unwrap();
     }
     source.push_str(
         "    println(total)
@@ -2821,6 +2935,9 @@ fn shapes() -> Vec<Shape> {
         shape("data-class-twins", true, SIZES, data_class_twins),
         shape("enum-entries", true, SIZES, enum_entries),
         shape("enum-classes", true, SIZES, enum_classes),
+        shape("objects", true, SIZES, objects),
+        shape("sealed-whens", true, SIZES, sealed_whens),
+        shape("sealed-subtypes", true, SIZES, sealed_subtypes),
         shape("overloaded-members", true, SIZES, overloaded_members),
         shape("deep-hierarchies", true, SIZES, deep_hierarchies),
         shape("wide-interfaces", true, SIZES, wide_interfaces),

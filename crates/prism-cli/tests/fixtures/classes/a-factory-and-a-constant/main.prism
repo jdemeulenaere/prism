@@ -1,0 +1,17 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+// `minOf` waits for the collections' comparisons; the `if` is what it computes.
+class Todo private constructor(val id: Int) {
+    companion object {
+        const val MAX: Int = 10
+
+        fun create(id: Int): Todo = Todo(if (id < MAX) id else MAX)
+    }
+}
+
+fun main() {
+    println(Todo.create(12).id)
+    println(Todo.MAX)
+}

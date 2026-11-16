@@ -2715,47 +2715,6 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         Ok(())
     }
 
-    /// Calls `prism_rt_panic` with `kind`, `detail` and the location `span`, which ends the
-    /// block.
-    fn panic(&mut self, kind: PanicKind, detail: &str, span: Span) -> Result<(), BackendError> {
-        self.call_panic(kind, detail, span)?;
-        self.builder.ins().trap(UNREACHABLE);
-        Ok(())
-    }
-
-    /// Calls `prism_rt_panic` with `kind`, `detail` and the location `span`, which never
-    /// returns, leaving the block open.
-    fn call_panic(
-        &mut self,
-        kind: PanicKind,
-        detail: &str,
-        span: Span,
-    ) -> Result<(), BackendError> {
-        let pointer = self.pointer();
-        let function = self.runtime_function("prism_rt_panic")?;
-        let detail_data = self.context.text(detail)?;
-        let kind = self
-            .builder
-            .ins()
-            .iconst(types::I32, i64::from(kind as u32));
-        let detail_address = self.data(detail_data);
-        let detail_length = self.builder.ins().iconst(pointer, detail.len() as i64);
-        let [file_address, file_length, line, column] = self.location_values(span)?;
-        self.builder.ins().call(
-            function,
-            &[
-                kind,
-                detail_address,
-                detail_length,
-                file_address,
-                file_length,
-                line,
-                column,
-            ],
-        );
-        Ok(())
-    }
-
     /// Raises "stack overflow" at the body's declaration when the stack pointer is below the
     /// runtime's stack limit (D27), before the body runs. The fast path is one load, one
     /// comparison and one branch. Its cold path asks the runtime first, which applies a pending
@@ -3789,35 +3748,6 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         Ok(())
     }
 
-    /// The file, its length, the line and the column of `span`, as a runtime error takes them.
-    /// In a body with a caller location, the caller's instead (D6 of `library-state`).
-    fn location_values(&mut self, span: Span) -> Result<[Value; 4], BackendError> {
-        let pointer = self.pointer();
-        if let Some(record) = self.caller_location()? {
-            let word = pointer.bytes() as i32;
-            let file = self.builder.ins().load(pointer, aligned(), record, 0);
-            let file_length = self.builder.ins().load(pointer, aligned(), record, word);
-            let line = self
-                .builder
-                .ins()
-                .load(types::I32, aligned(), record, 2 * word);
-            let column = self
-                .builder
-                .ins()
-                .load(types::I32, aligned(), record, 2 * word + 4);
-            return Ok([file, file_length, line, column]);
-        }
-        let (file_data, file_length) = self.context.file_name();
-        let file = self.data(file_data);
-        let file_length = self.builder.ins().iconst(pointer, file_length as i64);
-        let line = self.builder.ins().iconst(types::I32, i64::from(span.line));
-        let column = self
-            .builder
-            .ins()
-            .iconst(types::I32, i64::from(span.column));
-        Ok([file, file_length, line, column])
-    }
-
     /// Stores zero bytes in the `size` bytes at `address`, which is aligned to a word: a
     /// store per word, then one per narrower rest.
     fn clear(&mut self, address: Value, size: u32) {
@@ -4254,7 +4184,10 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 }
                 self.builder.ins().return_(&values);
             }
-            TerminatorKind::Unreachable => self.panic(PanicKind::Unreachable, "", span)?,
+            // The fall-through of an exhaustive `when` without `else`, the only reachable
+            // one, is reached only for an object of a class a reload changed (D12 of
+            // `data-enum-sealed`): Kotlin's `NoWhenBranchMatchedException`, raised.
+            TerminatorKind::Unreachable => self.raise(PanicKind::NoWhenBranchMatched, "", span)?,
             TerminatorKind::Remembered {
                 composer,
                 slot_type,

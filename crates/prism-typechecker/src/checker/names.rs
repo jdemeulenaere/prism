@@ -778,6 +778,11 @@ impl TypeChecker {
     /// Types an identifier read as a value. A name that several functions share is the one
     /// its expected function type selects (D10 of `overloads`), so with none it is `E4041`.
     pub(super) fn infer_ident(&mut self, name: &str, span: Span) -> ExpressionId {
+        // An object, or the companion of a class, named as a value (D10 of
+        // `data-enum-sealed`).
+        if let Some(node) = self.object_named(name, span) {
+            return node;
+        }
         match self.resolve_ident(name, span) {
             // Only a name that resolves to a function may be one of several: a local, a
             // value or a type pays nothing for overloading.

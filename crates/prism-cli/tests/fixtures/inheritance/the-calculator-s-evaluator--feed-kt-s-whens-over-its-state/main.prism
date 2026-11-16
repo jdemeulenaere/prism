@@ -1,0 +1,72 @@
+// expect: ok
+// run: 0
+// feed.kt's FeedUiState and its two whens: the view model's copy in a when over a
+// captured subject, and the screen's when in a composable with an object branch, on stand-ins
+// for the flows, the toolkit and the list of posts (`kotlin-collections`, `coroutines-surface`).
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/state
+import /prism/core
+
+sealed interface FeedUiState {
+    data object Loading : FeedUiState
+    data class Success(val count: Int, val isRefreshing: Boolean = false) : FeedUiState
+    data class Error(val message: String) : FeedUiState
+}
+
+class FeedViewModel {
+    var uiState: FeedUiState = FeedUiState.Loading
+
+    fun refresh() {
+        uiState = when (val state = uiState) {
+            is FeedUiState.Success -> state.copy(isRefreshing = true)
+            else -> FeedUiState.Loading
+        }
+    }
+}
+
+@Composable
+fun CircularProgressIndicator() {
+    println("progress")
+}
+
+@Composable
+fun ErrorMessage(message: String) {
+    println("error $message")
+}
+
+@Composable
+fun PostList(count: Int, refreshing: Boolean) {
+    println("posts $count $refreshing")
+}
+
+@Composable
+fun FeedScreen(state: FeedUiState) {
+    when (state) {
+        FeedUiState.Loading -> CircularProgressIndicator()
+        is FeedUiState.Error -> ErrorMessage(state.message)
+        is FeedUiState.Success -> PostList(state.count, state.isRefreshing)
+    }
+}
+
+@Composable
+fun Screen(pass: &MutableState<Int>, model: &FeedViewModel) {
+    println("pass ${pass.value}")
+    FeedScreen(model.uiState)
+}
+
+fun main() {
+    val pass = mutableStateOf(1)
+    val model = FeedViewModel()
+    val c = composition { Screen(pass, model) }
+    model.uiState = FeedUiState.Success(3)
+    pass.value = 2
+    c.recompose()
+    model.refresh()
+    pass.value = 3
+    c.recompose()
+    pass.value = 4
+    c.recompose()
+    model.uiState = FeedUiState.Error("x")
+    pass.value = 5
+    c.recompose()
+}

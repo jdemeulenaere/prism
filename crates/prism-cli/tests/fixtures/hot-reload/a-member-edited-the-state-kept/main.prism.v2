@@ -1,0 +1,18 @@
+import /prism/core
+
+object Counter {
+    var n: Int = 0
+
+    fun bump(): Int {
+        n += 10
+        return n
+    }
+}
+
+fun main() {
+    var i = 0
+    while (i < 4) {
+        println(Counter.bump())
+        i += 1
+    }
+}

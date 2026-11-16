@@ -1,0 +1,6 @@
+// expect: E4047
+sealed class Shape {
+    class Dot : Shape()
+}
+
+fun f(): Shape = Shape()

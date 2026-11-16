@@ -1684,7 +1684,14 @@ impl TypeChecker {
                 if let Some((node, _)) = self.type_name_member(target, member, expr.span) {
                     return (node, true);
                 }
+                // An object nested in a class is a value (D10 of `data-enum-sealed`).
+                if !*is_safe_nav {
+                    if let Some(node) = self.nested_object_named(target, member, expr.span) {
+                        return (node, false);
+                    }
+                }
                 // The target of `?.` is tested against `null`, at its declared type (D15 and
+
                 // D29 of `smart-casts`).
                 let (base, _) = if *is_safe_nav {
                     self.infer_declared_place(target)

@@ -1,0 +1,21 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+sealed interface S {
+    data class Success(val refreshing: Boolean) : S
+
+    data object Loading : S
+}
+
+fun f(s: S): String = when (s) {
+    is S.Success if s.refreshing -> "refreshing"
+    is S.Success -> "ok"
+    S.Loading -> "loading"
+}
+
+fun main() {
+    println(f(S.Success(true)))
+    println(f(S.Success(false)))
+    println(f(S.Loading))
+}

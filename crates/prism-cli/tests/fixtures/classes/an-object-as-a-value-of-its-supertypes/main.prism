@@ -1,0 +1,20 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+interface Named {
+    fun name(): String
+}
+
+object Loading : Named {
+    override fun name(): String = "loading"
+}
+
+fun show(n: Named) {
+    println(n.name())
+}
+
+fun main() {
+    show(Loading)
+    println(Loading === Loading)
+}

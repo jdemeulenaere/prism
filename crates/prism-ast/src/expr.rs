@@ -212,6 +212,15 @@ pub enum PatternKind {
         end: Expr,
         end_inclusive: bool,
     },
+    /// Kotlin's type test of the subject, `is T`, or `!is T` when `negated` (D12 of
+    /// `data-enum-sealed`): only at the top of a branch of a `when` with a subject.
+    IsType {
+        ty: crate::types::Type,
+        negated: bool,
+    },
+    /// Kotlin's membership test of the subject, `in e`, or `!in e` when `negated`: true when
+    /// `e.contains(subject)` is (D12 of `data-enum-sealed`). `in a..b` is [`Self::InRange`].
+    In { collection: Expr, negated: bool },
 }
 
 /// A sub-pattern of a constructor pattern, optionally naming a struct field (`y = val y`).
@@ -255,9 +264,11 @@ impl Pattern {
                     self.span,
                 ))
             }
-            PatternKind::Wildcard | PatternKind::Binding { .. } | PatternKind::InRange { .. } => {
-                None
-            }
+            PatternKind::Wildcard
+            | PatternKind::Binding { .. }
+            | PatternKind::InRange { .. }
+            | PatternKind::IsType { .. }
+            | PatternKind::In { .. } => None,
         }
     }
 }
@@ -291,6 +302,13 @@ impl fmt::Display for Pattern {
                 let operator = if *end_inclusive { ".." } else { "..<" };
                 write!(f, "in {}{}{}", start, operator, end)
             }
+            PatternKind::IsType { ty, negated } => {
+                write!(f, "{} {}", if *negated { "!is" } else { "is" }, ty)
+            }
+            PatternKind::In {
+                collection,
+                negated,
+            } => write!(f, "{} {}", if *negated { "!in" } else { "in" }, collection),
         }
     }
 }

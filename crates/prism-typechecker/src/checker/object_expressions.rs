@@ -362,6 +362,8 @@ impl FreeNames<'_> {
                 }
             }
             PatternKind::Value(value) => self.expression(value),
+            PatternKind::In { collection, .. } => self.expression(collection),
+            PatternKind::IsType { .. } => {}
             PatternKind::InRange { start, end, .. } => {
                 self.expression(start);
                 self.expression(end);
@@ -853,6 +855,7 @@ impl TypeChecker {
             has_body: true,
             members,
             entries: None,
+            object: None,
             span,
         };
         let file = SourceFile {

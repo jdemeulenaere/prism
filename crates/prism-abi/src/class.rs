@@ -168,6 +168,16 @@ pub struct AbiClass {
     /// properties, private ones included, are `val`s (D5 and D6 of `data-enum-sealed`).
     pub is_data: bool,
     pub only_val_properties: bool,
+    /// Whether the class is an object, or a companion object, with one instance and no
+    /// constructor another file may call (D10 of `data-enum-sealed`).
+    pub is_object: bool,
+    pub is_companion: bool,
+    /// Whether the class or interface is sealed (D11 of `data-enum-sealed`), with the
+    /// qualified names of its direct subtypes that other files may name, sorted, and how many
+    /// others it has: exhaustiveness over it in another file reads this entry alone.
+    pub is_sealed: bool,
+    pub sealed_subtypes: Vec<String>,
+    pub hidden_sealed_subtypes: u32,
 }
 
 /// The header every reference to the class or interface `class` carries.
@@ -440,6 +450,8 @@ impl AbiClass {
                     });
                 }
             }
+            // An object has no constructor another file may call (D10 of `data-enum-sealed`).
+            None if class.is_object() => {}
             // A class without a parameter list and without a secondary constructor has a
             // constructor without parameters.
             None if class.secondary_constructors().next().is_none() => {
@@ -538,6 +550,12 @@ impl AbiClass {
             type_parameters: crate::signature::abi_type_parameters(&class.type_parameters, &scoped),
             is_data: class.is_data(),
             only_val_properties: class.is_data() && class.has_only_val_properties(),
+            is_object: class.object == Some(prism_ast::ObjectKind::Object),
+            is_companion: class.is_companion(),
+            is_sealed: class.modifiers.is_sealed,
+            // Filled from the whole file ([`sealed_subtypes`]).
+            sealed_subtypes: Vec::new(),
+            hidden_sealed_subtypes: 0,
         }
     }
 
@@ -670,6 +688,19 @@ impl AbiClass {
             hasher.write_str("data");
             hasher.write_u8(u8::from(self.only_val_properties));
         }
+        // And one that is neither an object nor sealed.
+        if self.is_object || self.is_companion {
+            hasher.write_str("object");
+            hasher.write_u8(u8::from(self.is_companion));
+        }
+        if self.is_sealed {
+            hasher.write_str("sealed");
+            hasher.write_u64(self.sealed_subtypes.len() as u64);
+            for name in &self.sealed_subtypes {
+                hasher.write_str(name);
+            }
+            hasher.write_u64(u64::from(self.hidden_sealed_subtypes));
+        }
     }
 
     /// The entry as `prism abi` prints it: the class header, then one line per constructor,
@@ -696,16 +727,20 @@ impl AbiClass {
             other => format!("{} ", other),
         };
         let word = match self.kind {
+            _ if self.is_companion => "companion object",
+            _ if self.is_object => "object",
             ClassKind::Class => "class",
             ClassKind::Interface => "interface",
             ClassKind::FunInterface => "fun interface",
         };
         let modifiers = match (self.is_open, self.is_abstract, self.is_data) {
+            _ if self.is_sealed => "sealed ",
             (true, _, _) => "open ",
             (_, true, _) => "abstract ",
             (_, _, true) => "data ",
             _ => "",
         };
+
         let supertypes: Vec<String> = self
             .superclass
             .iter()
@@ -804,6 +839,84 @@ impl AbiClass {
         for nested in &self.nested {
             lines.push(format!("  class {}", nested));
         }
+        if self.is_sealed {
+            for subtype in &self.sealed_subtypes {
+                lines.push(format!("  subtype {}", subtype));
+            }
+            if self.hidden_sealed_subtypes > 0 {
+                lines.push(format!(
+                    "  {} subtypes other files cannot name",
+                    self.hidden_sealed_subtypes
+                ));
+            }
+        }
         lines
     }
+}
+
+/// The direct subtypes of each sealed class or interface of `file` (D11 of
+/// `data-enum-sealed`), by the sealed type's qualified name: those other files may name, by
+/// qualified name and sorted, and how many others there are. A subtype is a class, interface
+/// or object of the file that lists the sealed type among its supertypes, as `bind` binds the
+/// supertype's name in its scope; `module` is the file's module.
+pub fn sealed_subtypes(
+    file: &prism_ast::SourceFile,
+    module: &str,
+    bind: &NameBinder,
+) -> std::collections::HashMap<String, (Vec<String>, u32)> {
+    let mut subtypes: std::collections::HashMap<String, (Vec<String>, u32)> =
+        std::collections::HashMap::new();
+    let sealed: std::collections::HashSet<&str> = declared_classes(file, false)
+        .into_iter()
+        .filter(|class| class.modifiers.is_sealed)
+        .map(|class| class.qualified_name.as_str())
+        .collect();
+    if sealed.is_empty() {
+        return subtypes;
+    }
+    let exported: std::collections::HashSet<&str> = declared_classes(file, true)
+        .into_iter()
+        .map(|class| class.qualified_name.as_str())
+        .collect();
+    for class in declared_classes(file, false) {
+        let scoped = class_scope_binder(&class.qualified_name, bind);
+        for supertype in &class.supertypes {
+            let prism_ast::types::TypeKind::Named { name, .. } = &supertype.ty.kind else {
+                continue;
+            };
+            let Some((_, found_module)) = scoped(name) else {
+                continue;
+            };
+            if found_module != module {
+                continue;
+            }
+            // The qualified name the binder found: the written name in one of the scopes
+            // around the class, innermost first.
+            let mut scope = Some(class.qualified_name.as_str());
+            let mut qualified = None;
+            while let Some(outer) = scope {
+                let candidate = format!("{}.{}", outer, name);
+                if sealed.contains(candidate.as_str()) {
+                    qualified = Some(candidate);
+                    break;
+                }
+                scope = outer.rsplit_once('.').map(|(rest, _)| rest);
+            }
+            let qualified = match qualified {
+                Some(qualified) => qualified,
+                None if sealed.contains(name.as_str()) => name.clone(),
+                None => continue,
+            };
+            let entry = subtypes.entry(qualified).or_default();
+            if exported.contains(class.qualified_name.as_str()) {
+                entry.0.push(class.qualified_name.clone());
+            } else {
+                entry.1 += 1;
+            }
+        }
+    }
+    for (names, _) in subtypes.values_mut() {
+        names.sort();
+    }
+    subtypes
 }

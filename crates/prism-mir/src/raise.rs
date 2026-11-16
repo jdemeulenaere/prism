@@ -174,7 +174,10 @@ pub fn terminator_raises(terminator: &Terminator) -> bool {
         }
         TerminatorKind::Drop { place, .. } => place_raises(place),
         TerminatorKind::Remembered { composer, .. } => operand_raises(composer),
-        TerminatorKind::Goto(_) | TerminatorKind::Return | TerminatorKind::Unreachable => false,
+        // The fall-through of an exhaustive `when` raises `NoWhenBranchMatchedException`
+        // (D12 of `data-enum-sealed`).
+        TerminatorKind::Unreachable => true,
+        TerminatorKind::Goto(_) | TerminatorKind::Return => false,
     }
 }
 

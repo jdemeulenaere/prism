@@ -36,7 +36,12 @@ pub const MAX_NESTING_DEPTH: usize = 256;
 
 /// The error for `_`, a binding or a guard in a `when` without a subject (D2 of
 /// `payload-patterns`).
-const NO_SUBJECT_PATTERN: &str = "A branch of a 'when' without a subject is a condition: '_', 'val' and 'var' bindings and 'if' guards need a subject (use '&&' to combine conditions)";
+/// The error for `is`, `!is` or `!in` at the top of a branch of a `when` without a subject
+/// (D12 of `data-enum-sealed`).
+const NO_SUBJECT_CONDITION: &str = "'is', '!is' and '!in' test the subject of a 'when': write 'when (x) { is T -> ... }', or the condition 'x is T'";
+
+const NO_SUBJECT_PATTERN: &str =
+ "A branch of a 'when' without a subject is a condition: '_', 'val' and 'var' bindings and 'if' guards need a subject (use '&&' to combine conditions)";
 
 /// The error for a reference written as a function type's receiver (`&User.() -> Unit`).
 const RECEIVER_REFERENCE: &str = "A function type's receiver cannot be a reference: write 'User.() -> Unit' for a shared receiver or 'mut User.() -> Unit' for a mutable one";
@@ -397,8 +402,18 @@ impl Parser {
         } = self.parse_header()?;
 
         // 3. Parse declarations until EOF
+        let package_name = package.as_ref().map(|package| package.path.join("."));
         while !self.is_eof() {
-            let declaration = self.parse_declaration()?;
+            let mut declaration = self.parse_declaration()?;
+            // An object stands for its class and its hidden instance, and a data object has
+            // its text and hash (D10 of `data-enum-sealed`).
+            let instances = match &mut declaration {
+                Declaration::Class(class) => {
+                    class.add_data_object_members(package_name.as_deref());
+                    class.object_instances()
+                }
+                _ => Vec::new(),
+            };
             // An enum class stands for its type and the declarations it generates (D9 of
             // `data-enum-sealed`), which follow it.
             let generated = match &declaration {
@@ -410,6 +425,7 @@ impl Parser {
             };
             declarations.push(declaration);
             declarations.extend(generated.into_iter().flatten());
+            declarations.extend(instances);
         }
 
         let end_span = self.peek().span;
@@ -815,15 +831,34 @@ impl Parser {
             }
         }
         if self.at_interface_declaration() {
-            if !modifiers.is_empty() {
+            if !modifiers.is_empty() && !(modifiers.is_sealed && modifiers.written().count() == 1) {
                 return Err(ParseError::new(
                     "An interface is always open, and abstract: write 'interface Name' without 'open' or 'abstract'",
                     modifiers_start,
                 ));
             }
-            let interface =
+            let mut interface =
                 self.parse_interface(visibility, visibility_written, None, start_span)?;
+            interface.modifiers = modifiers;
             return Ok(Declaration::Class(interface));
+        }
+        // An object declaration (D10 of `data-enum-sealed`): `object Name`, `data object Name`.
+        if self.at_object_declaration() {
+            if let Some(context) = &context {
+                return Err(ParseError::new(
+                    "A context parameter applies to a function declaration, as in 'context(scope: RowScope) fun Modifier.weight()'",
+                    context.span,
+                ));
+            }
+            let object = self.parse_object_declaration(
+                visibility,
+                visibility_written,
+                modifiers,
+                modifiers_start,
+                None,
+                start_span,
+            )?;
+            return Ok(Declaration::Class(object));
         }
         if self.at_class_word() {
             let class = self.parse_class(
@@ -838,7 +873,13 @@ impl Parser {
         }
         if modifiers.is_data {
             return Err(ParseError::new(
-                "'data' marks a class, as in 'data class Point(val x: Int)'",
+                "'data' marks a class or an object, as in 'data class Point(val x: Int)'",
+                modifiers_start,
+            ));
+        }
+        if modifiers.is_sealed {
+            return Err(ParseError::new(
+                "'sealed' marks a class or an interface, as in 'sealed interface State'",
                 modifiers_start,
             ));
         }
@@ -3805,6 +3846,16 @@ impl Parser {
             statement.annotations = annotations;
             return Ok(statement);
         }
+        // An object is declared at top level or in a class body (D10 of `data-enum-sealed`).
+        if matches!(self.peek_kind(), TokenKind::Ident(word) if word == classes::OBJECT)
+            && matches!(self.peek_ahead(1), TokenKind::Ident(_))
+            && !self.tokens[(self.cursor + 1).min(self.tokens.len() - 1)].is_preceded_by_newline
+        {
+            return Err(ParseError::new(
+                "Objects in a function body are not supported yet: declare the object at the top level of the file or in a class",
+                self.peek().span,
+            ));
+        }
         // A class is declared at top level or in a class body (D1 of `classes`).
         if self.at_class_word()
             && matches!(self.peek_ahead(1), TokenKind::Ident(_))
@@ -4246,6 +4297,15 @@ impl Parser {
             TokenKind::Val | TokenKind::Var => {
                 Err(ParseError::new(NO_SUBJECT_PATTERN, self.peek().span))
             }
+            TokenKind::NotIn | TokenKind::NotIs => {
+                Err(ParseError::new(NO_SUBJECT_CONDITION, self.peek().span))
+            }
+            TokenKind::Ident(word)
+                if word == "is" && matches!(self.peek_ahead(1), TokenKind::Ident(_)) =>
+            {
+                Err(ParseError::new(NO_SUBJECT_CONDITION, self.peek().span))
+            }
+
             TokenKind::Ident(name) if name == "_" => {
                 Err(ParseError::new(NO_SUBJECT_PATTERN, self.peek().span))
             }
@@ -4283,7 +4343,18 @@ impl Parser {
                     token.span.merge(name_span),
                 ));
             }
+            // Kotlin's conditions at the top of a branch (D12 of `data-enum-sealed`): `in e`
+            // and `!in e`, `is T` and `!is T`.
+            TokenKind::In if !nested => return self.parse_membership_pattern(),
             TokenKind::In => return self.parse_range_pattern(),
+            TokenKind::NotIn | TokenKind::NotIs if !nested => {
+                return self.parse_membership_pattern()
+            }
+            TokenKind::Ident(word)
+                if word == "is" && !nested && matches!(self.peek_ahead(1), TokenKind::Ident(_)) =>
+            {
+                return self.parse_membership_pattern();
+            }
             TokenKind::Ident(_) | TokenKind::Compose if self.is_constructor_pattern_ahead() => {
                 if let Some(pattern) = self.speculate(|p| p.parse_constructor_pattern(nested)) {
                     return Ok(pattern);
@@ -4394,6 +4465,56 @@ impl Parser {
     }
 
     /// `in start..end` or `in start..<end`.
+    /// A condition of Kotlin's `when` at the cursor (D12 of `data-enum-sealed`): `is T`, `!is
+    /// T`, `!in e`, or `in e`, which is a range pattern when `e` is a range literal.
+    fn parse_membership_pattern(&mut self) -> Result<Pattern, ParseError> {
+        let start = self.bump();
+        match start.kind {
+            TokenKind::NotIs => {
+                let ty = self.parse_operator_type("!is")?;
+                let span = start.span.merge(ty.span);
+                Ok(Pattern::new(
+                    PatternKind::IsType { ty, negated: true },
+                    span,
+                ))
+            }
+            TokenKind::Ident(_) => {
+                let ty = self.parse_operator_type("is")?;
+                let span = start.span.merge(ty.span);
+                Ok(Pattern::new(
+                    PatternKind::IsType { ty, negated: false },
+                    span,
+                ))
+            }
+            kind => {
+                let negated = kind == TokenKind::NotIn;
+                let collection = self.parse_expr(Precedence::Lowest)?;
+                let span = start.span.merge(collection.span);
+                match collection.kind {
+                    ExprKind::Binary {
+                        op: op @ (BinaryOp::Range | BinaryOp::HalfOpenRange),
+                        left,
+                        right,
+                    } if !negated => Ok(Pattern::new(
+                        PatternKind::InRange {
+                            start: *left,
+                            end: *right,
+                            end_inclusive: op == BinaryOp::Range,
+                        },
+                        span,
+                    )),
+                    _ => Ok(Pattern::new(
+                        PatternKind::In {
+                            collection,
+                            negated,
+                        },
+                        span,
+                    )),
+                }
+            }
+        }
+    }
+
     fn parse_range_pattern(&mut self) -> Result<Pattern, ParseError> {
         let start_span = self.expect(TokenKind::In)?.span;
         let range_expr = self.parse_expr(Precedence::Lowest)?;

@@ -1115,6 +1115,17 @@ impl<'a> Printer<'a> {
                 text(format!("{} {}", if *is_var { "var" } else { "val" }, name))
             }
             PatternKind::Value(expression) => self.expression(expression),
+            PatternKind::IsType { ty, negated } => concat(vec![
+                text(if *negated { "!is " } else { "is " }),
+                self.ty(ty),
+            ]),
+            PatternKind::In {
+                collection,
+                negated,
+            } => concat(vec![
+                text(if *negated { "!in " } else { "in " }),
+                self.expression(collection),
+            ]),
             PatternKind::InRange {
                 start,
                 end,

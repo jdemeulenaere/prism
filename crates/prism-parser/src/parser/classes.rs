@@ -34,11 +34,14 @@ const PROTECTED: &str = "protected";
 const INHERITANCE_MODIFIERS: [&str; 4] = ["open", "abstract", "override", "final"];
 /// The modifier of a data class (D3 of `data-enum-sealed`), a word everywhere else.
 const DATA: &str = "data";
+/// The modifier of a sealed class or interface (D11 of `data-enum-sealed`).
+const SEALED: &str = "sealed";
+/// The modifier of a companion object (D10 of `data-enum-sealed`).
+const COMPANION: &str = "companion";
 
 /// The modifiers of Kotlin that a class or a member cannot take yet, each with what it is
 /// called in the error.
 const UNSUPPORTED_MODIFIERS: &[(&str, &str)] = &[
-    ("sealed", "'sealed' classes and interfaces"),
     ("value", "'value' classes"),
     ("inner", "'inner' classes"),
     ("annotation", "'annotation' classes"),
@@ -46,8 +49,6 @@ const UNSUPPORTED_MODIFIERS: &[(&str, &str)] = &[
     ("inline", "'inline'"),
     ("infix", "'infix'"),
     ("suspend", "'suspend'"),
-    ("companion", "'companion object'"),
-    ("object", "'object' declarations"),
 ];
 
 /// Where a member is declared: what a body admits.
@@ -111,6 +112,9 @@ impl Parser {
                     || word == PROTECTED
                     || is_inheritance_modifier(word)
                     || word == DATA
+                    || word == SEALED
+                    || word == OBJECT
+                    || word == COMPANION
                     || UNSUPPORTED_MODIFIERS
                         .iter()
                         .any(|(modifier, _)| modifier == word)
@@ -146,7 +150,10 @@ impl Parser {
     /// order. `override` and `final` are members' and are rejected here.
     pub(super) fn parse_declaration_modifiers(&mut self) -> Result<Modifiers, ParseError> {
         let mut modifiers = Modifiers::default();
-        while self.at_inheritance_modifier() || self.at_data_modifier()? {
+        while self.at_inheritance_modifier()
+            || self.at_data_modifier()?
+            || self.at_sealed_modifier()
+        {
             let span = self.peek().span;
             self.take_inheritance_modifier(&mut modifiers)?;
             if modifiers.is_override || modifiers.is_final {
@@ -159,20 +166,144 @@ impl Parser {
         Ok(modifiers)
     }
 
-    /// Whether `data` stands at the cursor before `class` or another modifier (D3 of
-    /// `data-enum-sealed`). `data object` is an error naming objects as not supported yet.
+    /// Whether `data` stands at the cursor before `class`, `object` or another modifier (D3
+    /// and D10 of `data-enum-sealed`).
     fn at_data_modifier(&self) -> Result<bool, ParseError> {
         if !matches!(self.peek_kind(), TokenKind::Ident(word) if word == DATA) {
             return Ok(false);
         }
         match self.peek_ahead(1) {
-            TokenKind::Ident(next) if next == OBJECT => Err(not_supported_yet(
-                "'data object' declarations",
-                self.peek().span,
-            )),
-            TokenKind::Ident(next) => Ok(next == CLASS || is_inheritance_modifier(next)),
+            TokenKind::Ident(next) => {
+                Ok(next == CLASS || next == OBJECT || is_inheritance_modifier(next))
+            }
             _ => Ok(false),
         }
+    }
+
+    /// Whether `sealed` stands at the cursor before `class`, `interface` or another modifier
+    /// (D11 of `data-enum-sealed`).
+    fn at_sealed_modifier(&self) -> bool {
+        matches!(self.peek_kind(), TokenKind::Ident(word) if word == SEALED)
+            && matches!(self.peek_ahead(1), TokenKind::Ident(next)
+                if next == CLASS || next == INTERFACE || is_inheritance_modifier(next))
+    }
+
+    /// Whether an object declaration starts at the cursor: `object Name` (D10 of
+    /// `data-enum-sealed`). `object :` and `object {` are object expressions.
+    pub(super) fn at_object_declaration(&self) -> bool {
+        matches!(self.peek_kind(), TokenKind::Ident(word) if word == OBJECT)
+            && matches!(self.peek_ahead(1), TokenKind::Ident(_))
+            && !self.tokens[(self.cursor + 1).min(self.tokens.len() - 1)].is_preceded_by_newline
+    }
+
+    /// Whether a companion object starts at the cursor: `companion object` (D10 of
+    /// `data-enum-sealed`).
+    fn at_companion_object(&self) -> bool {
+        matches!(self.peek_kind(), TokenKind::Ident(word) if word == COMPANION)
+            && matches!(self.peek_ahead(1), TokenKind::Ident(word) if word == OBJECT)
+    }
+
+    /// An object declaration from `companion` or `object` on (D10 of `data-enum-sealed`): a
+    /// final class without a constructor, named, or `Companion` for a companion written
+    /// without a name. `outer` is the qualified name of the class whose body holds it.
+    pub(super) fn parse_object_declaration(
+        &mut self,
+        visibility: Visibility,
+        visibility_written: bool,
+        modifiers: Modifiers,
+        modifiers_start: Span,
+        outer: Option<&str>,
+        start_span: Span,
+    ) -> Result<ClassDecl, ParseError> {
+        let companion = self.at_companion_object();
+        if companion {
+            self.bump(); // `companion`
+        }
+        let object_span = self.bump().span; // `object`
+        if modifiers.is_open
+            || modifiers.is_abstract
+            || modifiers.is_override
+            || modifiers.is_final
+            || modifiers.is_sealed
+            || (companion && modifiers.is_data)
+        {
+            return Err(ParseError::new(
+                "An object is final: it takes no modifier but 'data', as in 'data object Loading'",
+                modifiers_start,
+            ));
+        }
+        let (name, name_span) = match self.peek_kind() {
+            TokenKind::Ident(_) if !self.at_line_break() => self.expect_ident()?,
+            _ if companion => (prism_ast::object::COMPANION.to_string(), object_span),
+            _ => {
+                return Err(ParseError::new(
+                    "An object declaration needs a name: 'object Name'",
+                    object_span,
+                ))
+            }
+        };
+        let qualified_name = match outer {
+            Some(outer) => format!("{}.{}", outer, name),
+            None => name.clone(),
+        };
+        let mut end_span = name_span;
+        if self.peek_kind() == &TokenKind::Lt {
+            return Err(ParseError::new(
+                "An object has no type parameters: it is one value",
+                self.peek().span,
+            ));
+        }
+        if self.peek_kind() == &TokenKind::LParen && !self.at_line_break() {
+            return Err(ParseError::new(
+                "An object has no constructor: its one instance is made on its first use",
+                self.peek().span,
+            ));
+        }
+        let supertypes = if self.peek_kind() == &TokenKind::Colon && !self.at_line_break() {
+            let supertypes = self.parse_supertypes()?;
+            end_span = supertypes.last().map_or(end_span, |last| last.span);
+            supertypes
+        } else {
+            Vec::new()
+        };
+        let has_body = self.peek_kind() == &TokenKind::LBrace;
+        let mut members = Vec::new();
+        if has_body {
+            let (parsed, end) = self.parse_member_block(&qualified_name, MemberPlace::Class)?;
+            if let Some(constructor) = parsed
+                .iter()
+                .find(|member| matches!(member, ClassMember::Constructor(_)))
+            {
+                return Err(ParseError::new(
+                    "An object has no constructor: its one instance is made on its first use",
+                    constructor.span(),
+                ));
+            }
+            members = parsed;
+            end_span = end;
+        }
+        Ok(ClassDecl {
+            annotations: Vec::new(),
+            kind: ClassKind::Class,
+            modifiers,
+            visibility,
+            visibility_written,
+            name,
+            qualified_name,
+            name_span,
+            type_parameters: Vec::new(),
+            constructor: None,
+            supertypes,
+            has_body,
+            members,
+            entries: None,
+            object: Some(if companion {
+                prism_ast::ObjectKind::Companion
+            } else {
+                prism_ast::ObjectKind::Object
+            }),
+            span: start_span.merge(end_span),
+        })
     }
 
     /// The modifier of [`UNSUPPORTED_MODIFIERS`] at the cursor, when a class or a member
@@ -474,6 +605,7 @@ impl Parser {
             has_body,
             members,
             entries: None,
+            object: None,
             span: start_span.merge(end_span),
         })
     }
@@ -645,6 +777,7 @@ impl Parser {
             has_body,
             members,
             entries,
+            object: None,
             span: start_span.merge(end_span),
         };
         // A data class's generated members, derived from its header (D6 of
@@ -811,7 +944,10 @@ impl Parser {
             if let Some(error) = self.unsupported_class_modifier() {
                 return Err(error);
             }
-            if self.at_inheritance_modifier() || self.at_data_modifier()? {
+            if self.at_inheritance_modifier()
+                || self.at_data_modifier()?
+                || self.at_sealed_modifier()
+            {
                 self.take_inheritance_modifier(&mut modifiers)?;
             } else if self.at_member_visibility().is_some() {
                 if visibility.is_some() {
@@ -829,6 +965,29 @@ impl Parser {
         if let Some(error) = self.unsupported_class_modifier() {
             return Err(error);
         }
+        // An object or a companion object nested in a class or an interface (D10 of
+        // `data-enum-sealed`).
+        if self.at_object_declaration() || self.at_companion_object() {
+            if place == MemberPlace::Object {
+                return Err(not_supported_yet(
+                    "Objects declared in an object expression",
+                    self.peek().span,
+                ));
+            }
+            if let Some(span) = composable {
+                return Err(Self::composable_marks_nothing(span));
+            }
+            let mut nested = self.parse_object_declaration(
+                visibility.unwrap_or(Visibility::Public),
+                visibility.is_some(),
+                modifiers,
+                modifiers_start,
+                Some(class),
+                start_span,
+            )?;
+            nested.annotations = annotations;
+            return Ok(ClassMember::Class(nested));
+        }
         if matches!(self.peek_kind(), TokenKind::Ident(word) if word == INTERFACE)
             || (self.peek_kind() == &TokenKind::Fun
                 && matches!(self.peek_ahead(1), TokenKind::Ident(word) if word == INTERFACE)
@@ -844,7 +1003,7 @@ impl Parser {
             if let Some(span) = composable {
                 return Err(Self::composable_marks_nothing(span));
             }
-            if !modifiers.is_empty() {
+            if !modifiers.is_empty() && !(modifiers.is_sealed && modifiers.written().count() == 1) {
                 return Err(ParseError::new(
                     "'open', 'abstract', 'override' and 'final' mark a member function or property, or a class at the top level",
                     modifiers_start,
@@ -857,6 +1016,7 @@ impl Parser {
                 start_span,
             )?;
             nested.annotations = annotations;
+            nested.modifiers = modifiers;
             return Ok(ClassMember::Class(nested));
         }
         let takes_modifiers = matches!(
@@ -864,14 +1024,20 @@ impl Parser {
             TokenKind::Fun | TokenKind::Val | TokenKind::Var
         ) || matches!(self.peek_kind(), TokenKind::Ident(word) if word == "operator");
         let data_class = matches!(self.peek_kind(), TokenKind::Ident(word) if word == CLASS)
-            && modifiers.is_data
+            && (modifiers.is_data || modifiers.is_sealed)
             && !(modifiers.is_open
                 || modifiers.is_abstract
                 || modifiers.is_override
                 || modifiers.is_final);
         if modifiers.is_data && !data_class {
             return Err(ParseError::new(
-                "'data' marks a class, as in 'data class Point(val x: Int)'",
+                "'data' marks a class or an object, as in 'data class Point(val x: Int)'",
+                modifiers_start,
+            ));
+        }
+        if modifiers.is_sealed && !data_class {
+            return Err(ParseError::new(
+                "'sealed' marks a class or an interface, as in 'sealed interface State'",
                 modifiers_start,
             ));
         }
@@ -939,15 +1105,13 @@ impl Parser {
                 Ok(ClassMember::Constructor(constructor))
             }
             TokenKind::Ident(word) if word == CLASS => {
-                if place != MemberPlace::Class {
+                if place == MemberPlace::Object {
                     return Err(not_supported_yet(
-                        match place {
-                            MemberPlace::Interface => "Classes declared in an interface",
-                            _ => "Classes declared in an object expression",
-                        },
+                        "Classes declared in an object expression",
                         self.peek().span,
                     ));
                 }
+
                 if let Some(span) = composable {
                     return Err(Self::composable_marks_nothing(span));
                 }
@@ -1018,6 +1182,26 @@ impl Parser {
                 property.annotations = annotations;
                 Ok(ClassMember::Property(property))
             }
+            // `const val` in an object (D10 of `data-enum-sealed`): `const` directly before
+            // `val`, a name everywhere else.
+            TokenKind::Ident(word) if word == "const" && self.peek_ahead(1) == &TokenKind::Val => {
+                if let Some(span) = composable {
+                    return Err(Self::composable_marks_nothing(span));
+                }
+                if !modifiers.is_empty() {
+                    return Err(ParseError::new(
+                        "A 'const val' is final: it takes no 'open', 'abstract' or 'override'",
+                        modifiers_start,
+                    ));
+                }
+                self.bump(); // `const`
+                let mut property =
+                    self.parse_member_property(visibility, modifiers, place, start_span)?;
+                property.is_const = true;
+                property.annotations = annotations;
+                Ok(ClassMember::Property(property))
+            }
+
             other => Err(ParseError::new(
                 match place {
                     MemberPlace::Interface => format!(
@@ -1278,6 +1462,7 @@ impl Parser {
             visibility,
             modifiers,
             is_var,
+            is_const: false,
             name,
             name_span,
             ty,

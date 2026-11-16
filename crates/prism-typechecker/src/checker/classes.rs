@@ -76,6 +76,14 @@ pub(crate) struct ClassInfo {
     /// Whether the class is a data class whose declaration breaks a rule (`E4044`): its
     /// generated members are not checked, since they would only repeat the error.
     pub(crate) invalid_data_class: bool,
+    /// An object or a companion object (D10 of `data-enum-sealed`): its name in a value
+    /// position is its instance, and nothing constructs it.
+    pub(crate) object: Option<prism_ast::ObjectKind>,
+    /// A sealed class or interface (D11 of `data-enum-sealed`), with its direct subtypes this
+    /// file may name and how many others it has.
+    pub(crate) is_sealed: bool,
+    pub(crate) sealed_subtypes: Vec<NominalId>,
+    pub(crate) hidden_sealed_subtypes: u32,
 }
 
 impl ClassInfo {
@@ -107,6 +115,10 @@ impl ClassInfo {
             superclass_arguments: Vec::new(),
             interface_arguments: Vec::new(),
             invalid_data_class: false,
+            object: None,
+            is_sealed: false,
+            sealed_subtypes: Vec::new(),
+            hidden_sealed_subtypes: 0,
         }
     }
 
@@ -304,6 +316,24 @@ impl TypeChecker {
         NominalId::new(self.module_path.clone(), class.qualified_name.clone())
     }
 
+    /// The visibility `id` has where it is used: its own, or the least of the classes around
+    /// it when one of them is less visible (a public class nested in a private one is private
+    /// to the file).
+    pub(super) fn effective_visibility(&self, id: &NominalId) -> Visibility {
+        let mut visibility = Visibility::Public;
+        let mut current = Some(id.clone());
+        while let Some(id) = current {
+            let Some(info) = self.classes.get(&id) else {
+                break;
+            };
+            if rank(info.visibility) < rank(visibility) {
+                visibility = info.visibility;
+            }
+            current = info.outer.clone();
+        }
+        visibility
+    }
+
     /// The classes around `id`, outermost first, then `id`: the class scope of its body.
     pub(super) fn class_chain(&self, id: &NominalId) -> Vec<NominalId> {
         let mut chain = vec![id.clone()];
@@ -393,7 +423,11 @@ impl TypeChecker {
                     class.kind,
                 );
                 info.is_open = class.modifiers.is_open;
-                info.is_abstract = class.modifiers.is_abstract;
+                // A sealed class is abstract (D11 of `data-enum-sealed`).
+                info.is_abstract = class.modifiers.is_abstract
+                    || (class.modifiers.is_sealed && !class.kind.is_interface());
+                info.is_sealed = class.modifiers.is_sealed;
+                info.object = class.object;
                 self.classes.insert(id.clone(), info);
                 if class.qualified_name == class.name {
                     let is_object = self.is_object_class(&id);
@@ -1319,7 +1353,22 @@ impl TypeChecker {
         );
         info.is_open = class.is_open;
         info.is_abstract = class.is_abstract;
+        info.is_sealed = class.is_sealed;
+        info.object = if class.is_companion {
+            Some(prism_ast::ObjectKind::Companion)
+        } else if class.is_object {
+            Some(prism_ast::ObjectKind::Object)
+        } else {
+            None
+        };
+        info.sealed_subtypes = class
+            .sealed_subtypes
+            .iter()
+            .map(|name| NominalId::new(id.module.clone(), name.clone()))
+            .collect();
+        info.hidden_sealed_subtypes = class.hidden_sealed_subtypes;
         let hierarchy = crate::types::class_hierarchy_from_abi(class);
+
         info.superclass = hierarchy.superclass;
         info.interfaces = hierarchy.interfaces;
         info.superclass_arguments = hierarchy.superclass_arguments;
@@ -3499,7 +3548,11 @@ impl TypeChecker {
     fn is_stable_place(&self, id: ExpressionId) -> bool {
         match self.builder.kind(id) {
             ExpressionKind::Local(_) | ExpressionKind::Temporary { .. } => true,
-            ExpressionKind::TopLevelValue(_) | ExpressionKind::Index { .. } => false,
+            // An object's instance is never written while `main` runs: its members are read in
+            // place, without a share (D10 of `data-enum-sealed`).
+            ExpressionKind::TopLevelValue(path) => prism_ast::object::is_instance_name(&path.name),
+            ExpressionKind::Index { .. } => false,
+
             ExpressionKind::Deref { pointer } => {
                 matches!(self.builder.type_of(*pointer), Type::Reference { .. })
                     || self.is_stable_place(*pointer)
@@ -3850,23 +3903,41 @@ impl TypeChecker {
         // An abstract class and an interface have no object of their own (D5 of
         // `interfaces-and-inheritance`).
         let abstract_kind = self.classes.get(id).and_then(|info| {
-            if info.is_interface() {
+            if info.object.is_some() {
+                Some("an object")
+            } else if info.is_sealed && info.is_interface() {
+                Some("a sealed interface")
+            } else if info.is_interface() {
                 Some("an interface")
+            } else if info.is_sealed {
+                Some("a sealed class")
             } else if info.is_abstract {
                 Some("an abstract class")
             } else {
                 None
             }
         });
+        // The hidden instance of an object constructs it, once (D10 of `data-enum-sealed`).
+        let abstract_kind = abstract_kind
+            .filter(|kind| *kind != "an object" || !self.constructs_object_instance(id));
         if let Some(kind) = abstract_kind {
-            self.errors.push(TypeError::AbstractMemberNotImplemented {
-                message: format!("'{}' is {}, so it cannot be constructed", id.name, kind),
-                help: Some(format!(
+            let help = if kind == "an object" {
+                format!(
+                    "an object has one instance, made on its first use: write '{}' without parentheses",
+                    id.name
+                )
+            } else {
+                format!(
                     "construct a class that extends '{}' and implements its abstract members",
                     id.name
-                )),
+                )
+            };
+            self.errors.push(TypeError::AbstractMemberNotImplemented {
+                message: format!("'{}' is {}, so it cannot be constructed", id.name, kind),
+                help: Some(help),
                 span: callee.span,
             });
+
             let children = args
                 .iter()
                 .map(|arg| self.with_origin(Origin::Value, |c| c.infer_expr(&arg.value)))

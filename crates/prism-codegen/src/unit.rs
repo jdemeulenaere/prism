@@ -503,11 +503,6 @@ impl<'m, M: Module> UnitContext<'m, M> {
             .declare_data(name, Linkage::Import, true, false)?)
     }
 
-    /// The file name's data object and length.
-    pub fn file_name(&self) -> (DataId, usize) {
-        self.file_name
-    }
-
     /// The caller location record of `line` and `column` in the unit's file, defined on first
     /// use (D6 of `library-state`): the file name's address and length, then the line and the
     /// column as 32-bit words, the layout of `prism_runtime::CallerLocation`.

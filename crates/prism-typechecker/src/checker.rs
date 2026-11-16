@@ -71,6 +71,7 @@ mod method_calls;
 mod names;
 mod numbers;
 mod object_expressions;
+mod objects;
 mod operator_declarations;
 mod operators;
 mod overloads;

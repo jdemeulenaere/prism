@@ -25,8 +25,11 @@ pub struct Modifiers {
     pub is_abstract: bool,
     pub is_override: bool,
     pub is_final: bool,
-    /// `data` before `class` (D3 of `data-enum-sealed`): a data class.
+    /// `data` before `class` (D3 of `data-enum-sealed`): a data class, or with `object` a
+    /// data object (D10).
     pub is_data: bool,
+    /// `sealed` before `class` or `interface` (D11 of `data-enum-sealed`).
+    pub is_sealed: bool,
     /// The order the modifiers are written in, for the formatter.
     pub order: ModifierOrder,
     /// How many of the modifiers are written before the member's visibility, for the
@@ -34,20 +37,26 @@ pub struct Modifiers {
     pub before_visibility: u8,
 }
 
-/// The written order of a declaration's modifiers: up to five words, packed.
+/// The written order of a declaration's modifiers: up to six words, packed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct ModifierOrder {
-    words: [u8; 5],
+    words: [u8; 6],
     length: u8,
 }
 
-/// The modifiers, as [`ModifierOrder`] packs them: the inheritance modifiers, then `data`.
-pub const MODIFIER_WORDS: [&str; 5] = ["open", "abstract", "override", "final", "data"];
+/// The modifiers, as [`ModifierOrder`] packs them: the inheritance modifiers, then `data` and
+/// `sealed`.
+pub const MODIFIER_WORDS: [&str; 6] = ["open", "abstract", "override", "final", "data", "sealed"];
 
 impl Modifiers {
     /// Whether no modifier is written.
     pub fn is_empty(&self) -> bool {
-        !(self.is_open || self.is_abstract || self.is_override || self.is_final || self.is_data)
+        !(self.is_open
+            || self.is_abstract
+            || self.is_override
+            || self.is_final
+            || self.is_data
+            || self.is_sealed)
     }
 
     /// Records the modifier `word`, one of [`MODIFIER_WORDS`]; `false` when it is written
@@ -59,6 +68,7 @@ impl Modifiers {
             "override" => &mut self.is_override,
             "final" => &mut self.is_final,
             "data" => &mut self.is_data,
+            "sealed" => &mut self.is_sealed,
             _ => return false,
         };
         if *flag {
@@ -165,6 +175,9 @@ pub struct ClassDecl {
     /// The entries of an enum class, before its members (D9 of `data-enum-sealed`); `None` for
     /// any other class.
     pub entries: Option<Vec<crate::enum_class::EnumEntry>>,
+    /// What an object declaration declares (D10 of `data-enum-sealed`): an object or a
+    /// companion object; `None` for a class or an interface.
+    pub object: Option<crate::object::ObjectKind>,
     pub span: Span,
 }
 
@@ -297,6 +310,8 @@ pub struct PropertyDecl {
     /// `open`, `abstract`, `override` and `final`.
     pub modifiers: Modifiers,
     pub is_var: bool,
+    /// Whether it is declared `const val`, in an object (D10 of `data-enum-sealed`).
+    pub is_const: bool,
     pub name: String,
     pub name_span: Span,
     pub ty: Option<Type>,

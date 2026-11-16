@@ -41,21 +41,22 @@ impl<'a> Printer<'a> {
     pub(crate) fn class(&mut self, class: &ClassDecl) -> Document {
         // An interface (the `formatting` spec, "Interfaces Are Printed") has the header of a
         // class with `interface` for `class`, type parameters and no constructor.
-        let word = match class.kind {
-            ClassKind::Class => "class",
-            ClassKind::Interface => "interface",
-            ClassKind::FunInterface => "fun interface",
+        let word = match (class.kind, class.object) {
+            (_, Some(ObjectKind::Object)) => "object",
+            (_, Some(ObjectKind::Companion)) => "companion object",
+            (ClassKind::Class, None) => "class",
+            (ClassKind::Interface, None) => "interface",
+            (ClassKind::FunInterface, None) => "fun interface",
         };
         let mut parts = self.class_header(class, word);
         if class.has_body {
             parts.push(text(" "));
-            // A data class's generated members are no source (D6 of `data-enum-sealed`).
+            // A data class's and a data object's generated members are no source (D6 and D10
+            // of `data-enum-sealed`).
             let written: Vec<ClassMember> = class
                 .members
                 .iter()
-                .filter(|member| {
-                    !matches!(member, ClassMember::Function(function) if function.generated.is_some())
-                })
+                .filter(|member| !prism_ast::object::is_generated_member(member))
                 .cloned()
                 .collect();
             parts.push(self.class_member_body(&written, class.span.end - 1));
@@ -175,7 +176,15 @@ impl<'a> Printer<'a> {
                 class.visibility_written.then_some(class.visibility),
                 &class.modifiers,
             ),
-            text(format!("{} {}", word, class.name)),
+            // A companion written without a name is named `Companion` (D10 of
+            // `data-enum-sealed`): its name's span is the word `object`'s.
+            if class.is_companion()
+                && class.name_span.end - class.name_span.start != class.name.len()
+            {
+                text(word.to_string())
+            } else {
+                text(format!("{} {}", word, class.name))
+            },
             self.type_parameters(&class.type_parameters),
         ];
         if let Some(constructor) = &class.constructor {
@@ -399,7 +408,8 @@ impl<'a> Printer<'a> {
         let mut parts = vec![
             written_modifiers(property.visibility, &property.modifiers),
             text(format!(
-                "{} {}",
+                "{}{} {}",
+                if property.is_const { "const " } else { "" },
                 if property.is_var { "var" } else { "val" },
                 property.name
             )),

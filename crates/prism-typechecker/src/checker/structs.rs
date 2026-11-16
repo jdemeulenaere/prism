@@ -893,7 +893,15 @@ impl TypeChecker {
         if let Some((node, _)) = self.type_name_member(target, member, span) {
             return node;
         }
+        // An object nested in a class, or the companion of a nested class (D10 of
+        // `data-enum-sealed`).
+        if !is_safe_nav {
+            if let Some(node) = self.nested_object_named(target, member, span) {
+                return node;
+            }
+        }
         // `super.name` reads what the class inherits (D5 of `interfaces-and-inheritance`).
+
         if let ExprKind::Super { qualifier } = &target.kind {
             let Some(class) = self.super_class(target.span) else {
                 return self.error_node(Vec::new(), span);

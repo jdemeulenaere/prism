@@ -1,0 +1,16 @@
+// expect: ok
+sealed interface S {
+    data class Success(val refreshing: Boolean) : S
+
+    data object Loading : S
+}
+
+fun f(state: S): S = when (state) {
+    is S.Success -> state.copy(refreshing = true)
+    else -> S.Loading
+}
+
+fun g(make: () -> S): Boolean = when (val s = make()) {
+    is S.Success -> s.refreshing
+    S.Loading -> false
+}

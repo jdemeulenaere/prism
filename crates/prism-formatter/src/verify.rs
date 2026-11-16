@@ -421,6 +421,8 @@ fn erase_pattern(pattern: &mut Pattern) {
     match &mut pattern.kind {
         PatternKind::Wildcard | PatternKind::Binding { .. } => {}
         PatternKind::Value(expression) => erase_expression(expression),
+        PatternKind::IsType { ty, .. } => erase_type(ty),
+        PatternKind::In { collection, .. } => erase_expression(collection),
         PatternKind::InRange { start, end, .. } => {
             erase_expression(start);
             erase_expression(end);

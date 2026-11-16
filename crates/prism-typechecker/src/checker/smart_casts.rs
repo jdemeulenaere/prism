@@ -650,6 +650,13 @@ impl TypeChecker {
     ) -> (FactList, FactList) {
         let mut matched = FactList::default();
         let mut unmatched = FactList::default();
+        // Kotlin's conditions on a subject (`is T`, `in e`) give what they give as an `if`
+        // chain's conditions do (D12 of `data-enum-sealed`).
+        let conditions_only = !patterns.is_empty()
+            && patterns
+                .iter()
+                .all(|pattern| matches!(pattern, Pattern::Condition(_)));
+        let subject = if conditions_only { None } else { subject };
         let Some(subject) = subject else {
             // The branch conditions of a `when` without a subject, as those of an `if` chain.
             for (index, pattern) in patterns.iter().enumerate() {

@@ -1,0 +1,2 @@
+0.5
+Binary(op=+, left=Num(value=1.0), right=Neg(operand=Var(name=x)))

@@ -1194,10 +1194,14 @@ impl Validator<'_> {
                     for pattern in &branch.patterns {
                         match (pattern, &subject_ty) {
                             (Pattern::Else, _) => {}
-                            (Pattern::Condition(condition), None) => {
+                            // A condition of a `when` with a subject is Kotlin's `is T` or
+                            // `in e`, which reads the subject itself (D12 of
+                            // `data-enum-sealed`).
+                            (Pattern::Condition(condition), _) => {
                                 self.expression(*condition);
                                 self.expect_type(*condition, &Type::Bool, "condition");
                             }
+
                             (pattern, Some(subject_ty)) => {
                                 self.pattern(pattern, subject_ty, id);
                             }

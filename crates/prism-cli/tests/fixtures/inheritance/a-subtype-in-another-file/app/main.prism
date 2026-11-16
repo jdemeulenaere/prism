@@ -1,0 +1,9 @@
+// expect: E4045
+// entry: app/main.prism
+package app
+
+import /model/state
+
+class Other : State
+
+class Leaf : Base()

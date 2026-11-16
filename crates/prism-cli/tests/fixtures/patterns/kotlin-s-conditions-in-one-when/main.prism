@@ -1,0 +1,34 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+interface Shape
+
+class Circle(val r: Int) : Shape
+
+class Square(val s: Int) : Shape
+
+class Odd {
+    operator fun contains(n: Int): Boolean = n % 2 == 1
+}
+
+fun f(x: Any, n: Int): String = when (x) {
+    is Circle -> "circle"
+    !is Shape -> "other"
+    else -> "square"
+}
+
+fun g(n: Int, odd: Odd): String = when (n) {
+    in odd -> "odd"
+    !in 0..9 -> "big"
+    else -> "small"
+}
+
+fun main() {
+    println(f(Circle(1), 0))
+    println(f(1, 0))
+    println(f(Square(2), 0))
+    println(g(3, Odd()))
+    println(g(12, Odd()))
+    println(g(4, Odd()))
+}

@@ -166,11 +166,15 @@ pub enum PanicKind {
     /// before `next()`; the detail is the message. Kotlin's `IllegalStateException`
     /// (`kotlin-collections`).
     IllegalState = 31,
+    /// An exhaustive `when` without `else` whose subject matched no branch, possible only for
+    /// an object of a class a reload changed; no detail. Kotlin's
+    /// `NoWhenBranchMatchedException` (D12 of `data-enum-sealed`).
+    NoWhenBranchMatched = 32,
 }
 
 impl PanicKind {
     /// Every kind, in code order.
-    pub const ALL: [PanicKind; 28] = [
+    pub const ALL: [PanicKind; 29] = [
         PanicKind::DivisionByZero,
         PanicKind::ValueReadDuringInitialization,
         PanicKind::Unreachable,
@@ -199,6 +203,7 @@ impl PanicKind {
         PanicKind::ConcurrentModification,
         PanicKind::UnsupportedOperation,
         PanicKind::IllegalState,
+        PanicKind::NoWhenBranchMatched,
     ];
 
     /// The kind with code `code`.
@@ -211,12 +216,19 @@ impl PanicKind {
 pub fn panic_message(kind: PanicKind, detail: &str) -> String {
     match kind {
         PanicKind::DivisionByZero => "division by zero".to_string(),
-        PanicKind::ValueReadDuringInitialization => {
-            format!(
+        // An object's instance is the hidden value `Outer$Inner$object` (D10 of
+        // `data-enum-sealed`), named as the object.
+        PanicKind::ValueReadDuringInitialization => match detail.strip_suffix("$object") {
+            Some(object) => format!(
+                "object '{}' read during its own initialization",
+                object.replace('$', ".")
+            ),
+            None => format!(
                 "top-level value '{}' read during its own initialization",
                 detail
-            )
-        }
+            ),
+        },
+
         PanicKind::Unreachable => "internal error: entered unreachable code".to_string(),
         PanicKind::UnlinkedFunction => {
             "internal error: called a function that is not linked".to_string()
@@ -255,6 +267,7 @@ pub fn panic_message(kind: PanicKind, detail: &str) -> String {
         PanicKind::UnsupportedOperation => format!("UnsupportedOperationException: {}", detail),
         PanicKind::IllegalState if detail.is_empty() => "IllegalStateException".to_string(),
         PanicKind::IllegalState => format!("IllegalStateException: {}", detail),
+        PanicKind::NoWhenBranchMatched => "NoWhenBranchMatchedException".to_string(),
     }
 }
 
@@ -509,7 +522,13 @@ mod tests {
                 "remove() before next()",
                 "IllegalStateException: remove() before next()",
             ),
+            (
+                PanicKind::NoWhenBranchMatched,
+                "",
+                "NoWhenBranchMatchedException",
+            ),
         ];
+
         assert_eq!(
             panic_message(PanicKind::NoSuchElement, ""),
             "NoSuchElementException"

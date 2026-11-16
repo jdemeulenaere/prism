@@ -12,7 +12,7 @@
 //! are finite, so the algorithm still terminates.
 
 use prism_ast::Literal;
-use prism_typed_tree::{ExpressionId, Pattern, Type, TypeTable};
+use prism_typed_tree::{ExpressionId, NominalId, Pattern, Type, TypeTable};
 
 /// A constructor of a type.
 #[derive(Debug, Clone, PartialEq)]
@@ -27,6 +27,11 @@ enum Constructor {
     Present,
     /// A literal of an open type, whose constructor set is never complete.
     Literal(Literal),
+    /// Direct subtype `index` of a sealed type (D12 of `data-enum-sealed`); its one field is
+    /// the subtype, whose own constructors are its subtypes when it is sealed too.
+    Subtype(usize),
+    /// The subtypes of a sealed type that the file cannot name, which only `else` covers.
+    Hidden,
 }
 
 /// A reduced pattern.
@@ -52,6 +57,86 @@ pub struct Row<'a> {
     pub guarded: bool,
 }
 
+/// A direct subtype of a sealed type (D11 of `data-enum-sealed`): an object is covered by its
+/// value too, and named without `is`.
+#[derive(Debug, Clone)]
+pub struct SealedSubtype {
+    pub id: NominalId,
+    pub ty: Type,
+    pub is_object: bool,
+}
+
+/// The direct subtypes of a sealed type that the checked file may name, in its entry's order,
+/// and how many others it has.
+#[derive(Debug, Clone, Default)]
+pub struct Sealed {
+    pub subtypes: Vec<SealedSubtype>,
+    pub hidden: u32,
+}
+
+/// A sealed type's subtypes as the algorithm reads them: with each one's position, so that a
+/// pattern finds its subtype in one probe.
+#[derive(Debug)]
+struct SealedIndex {
+    sealed: Sealed,
+    positions: std::collections::HashMap<NominalId, usize>,
+}
+
+/// What the nodes of the patterns are, beyond their kinds: the literal a value is, the type a
+/// condition tests the subject for (`is T`), the object a value names, and the subtypes of a
+/// sealed type.
+pub struct Facts<'a> {
+    pub literal: &'a dyn Fn(ExpressionId) -> Option<Literal>,
+    pub type_test: &'a dyn Fn(ExpressionId) -> Option<Type>,
+    pub object: &'a dyn Fn(ExpressionId) -> Option<NominalId>,
+    pub sealed: &'a dyn Fn(&NominalId) -> Option<Sealed>,
+    /// The sealed types read so far, each read once per `when` whatever its branches.
+    cache:
+        std::cell::RefCell<std::collections::HashMap<NominalId, Option<std::rc::Rc<SealedIndex>>>>,
+}
+
+impl<'a> Facts<'a> {
+    /// The facts of the four functions.
+    pub fn new(
+        literal: &'a dyn Fn(ExpressionId) -> Option<Literal>,
+        type_test: &'a dyn Fn(ExpressionId) -> Option<Type>,
+        object: &'a dyn Fn(ExpressionId) -> Option<NominalId>,
+        sealed: &'a dyn Fn(&NominalId) -> Option<Sealed>,
+    ) -> Self {
+        Facts {
+            literal,
+            type_test,
+            object,
+            sealed,
+            cache: Default::default(),
+        }
+    }
+
+    /// Facts that know literals only: no condition tests a type, no value is an object and no
+    /// type is sealed.
+    pub fn literals_only(literal: &'a dyn Fn(ExpressionId) -> Option<Literal>) -> Self {
+        Facts::new(literal, &|_| None, &|_| None, &|_| None)
+    }
+
+    /// The subtypes of the sealed type `id`, read once.
+    fn sealed_index(&self, id: &NominalId) -> Option<std::rc::Rc<SealedIndex>> {
+        if let Some(found) = self.cache.borrow().get(id) {
+            return found.clone();
+        }
+        let index = (self.sealed)(id).map(|sealed| {
+            let positions = sealed
+                .subtypes
+                .iter()
+                .enumerate()
+                .map(|(position, subtype)| (subtype.id.clone(), position))
+                .collect();
+            std::rc::Rc::new(SealedIndex { sealed, positions })
+        });
+        self.cache.borrow_mut().insert(id.clone(), index.clone());
+        index
+    }
+}
+
 /// Checks whether `rows`, the branches of a `when` over a subject of type `subject`, cover every
 /// value of it. Returns the pattern of one value no unguarded branch covers when they do not.
 /// `literal` gives the literal a value pattern's node is, through its coercions.
@@ -59,14 +144,14 @@ pub fn missing_value(
     types: &TypeTable,
     subject: &Type,
     rows: &[Row],
-    literal: &dyn Fn(ExpressionId) -> Option<Literal>,
+    facts: &Facts,
 ) -> Option<String> {
-    let checker = Matrix { types };
+    let checker = Matrix { types, facts };
     let matrix: Vec<Vec<Reduced>> = rows
         .iter()
         .filter(|row| !row.guarded)
         .flat_map(|row| row.patterns.iter())
-        .map(|pattern| vec![reduce(types, pattern, subject, literal)])
+        .map(|pattern| vec![reduce(types, pattern, subject, facts)])
         .collect();
     let witness = checker.useful(&matrix, &[Reduced::Wildcard], std::slice::from_ref(subject))?;
     Some(checker.render(&witness[0], subject))
@@ -81,12 +166,16 @@ pub fn useless_patterns(
     rows: &[Row],
     literal: &dyn Fn(ExpressionId) -> Option<Literal>,
 ) -> Vec<(usize, usize)> {
-    let checker = Matrix { types };
+    let facts = Facts::literals_only(literal);
+    let checker = Matrix {
+        types,
+        facts: &facts,
+    };
     let mut matrix: Vec<Vec<Reduced>> = Vec::new();
     let mut useless = Vec::new();
     for (branch, row) in rows.iter().enumerate() {
         for (index, pattern) in row.patterns.iter().enumerate() {
-            let reduced = reduce(types, pattern, subject, literal);
+            let reduced = reduce(types, pattern, subject, &facts);
             let useful = matches!(reduced, Reduced::Opaque)
                 || checker
                     .useful(
@@ -107,19 +196,15 @@ pub fn useless_patterns(
 }
 
 /// The reduced form of `pattern`, matching a value of type `ty`.
-fn reduce(
-    types: &TypeTable,
-    pattern: &Pattern,
-    ty: &Type,
-    literal: &dyn Fn(ExpressionId) -> Option<Literal>,
-) -> Reduced {
+fn reduce(types: &TypeTable, pattern: &Pattern, ty: &Type, facts: &Facts) -> Reduced {
+    let literal = facts.literal;
     let reduce_fields = |fields: &[Pattern], parts: Vec<Type>| -> Vec<Reduced> {
         fields
             .iter()
             .enumerate()
             .map(|(index, field)| {
                 let part = parts.get(index).cloned().unwrap_or(Type::Error);
-                reduce(types, field, &part, literal)
+                reduce(types, field, &part, facts)
             })
             .collect()
     };
@@ -151,7 +236,7 @@ fn reduce(
         }
         // A box has one constructor, so its column is its contents' (D9 of `heap-boxes`); a
         // borrow's is its referent's.
-        Pattern::Deref(inner) => reduce(types, inner, peel_indirections(ty), literal),
+        Pattern::Deref(inner) => reduce(types, inner, peel_indirections(ty), facts),
         Pattern::NonNull(inner) => {
             let payload = match ty {
                 Type::Nullable(payload) => payload.as_ref().clone(),
@@ -159,7 +244,7 @@ fn reduce(
             };
             Reduced::Constructor(
                 Constructor::Present,
-                vec![reduce(types, inner, &payload, literal)],
+                vec![reduce(types, inner, &payload, facts)],
             )
         }
         Pattern::Value(value) => match literal(*value) {
@@ -176,10 +261,68 @@ fn reduce(
                     _ => reduced,
                 }
             }
+            // A value that names an object covers the object's class (D12 of
+            // `data-enum-sealed`).
+            None => match (facts.object)(*value) {
+                Some(object) => tested(Type::plain_class(object), ty, facts),
+                None => Reduced::Opaque,
+            },
+        },
+        // `is T` covers `T`'s place among a sealed type's subtypes.
+        Pattern::Condition(condition) => match (facts.type_test)(*condition) {
+            Some(target) => tested(target, ty, facts),
             None => Reduced::Opaque,
         },
-        Pattern::Range { .. } | Pattern::Condition(_) => Reduced::Opaque,
+        Pattern::Range { .. } => Reduced::Opaque,
     }
+}
+
+/// The nominal id of a class or an interface type.
+fn nominal_id(ty: &Type) -> Option<&NominalId> {
+    match ty {
+        Type::Class { id, .. } | Type::Interface { id, .. } => Some(id),
+        _ => None,
+    }
+}
+
+/// What a test that the value is a `target` covers of a value of type `ty` (D12 of
+/// `data-enum-sealed`): all of it when `target` is `ty` or `Any`; the subtype's place among
+/// the subtypes of a sealed type, through the sealed subtypes between them; nothing for
+/// certain otherwise.
+fn tested(target: Type, ty: &Type, facts: &Facts) -> Reduced {
+    if let Type::Nullable(payload) = ty {
+        if matches!(target, Type::Nullable(_)) {
+            return Reduced::Opaque;
+        }
+        return Reduced::Constructor(Constructor::Present, vec![tested(target, payload, facts)]);
+    }
+    let ty = peel_indirections(ty);
+    if target == Type::Any {
+        return Reduced::Wildcard;
+    }
+    let (Some(target_id), Some(id)) = (nominal_id(&target), nominal_id(ty)) else {
+        return Reduced::Opaque;
+    };
+    if target_id == id {
+        return Reduced::Wildcard;
+    }
+    let Some(index) = facts.sealed_index(id) else {
+        return Reduced::Opaque;
+    };
+    if let Some(position) = index.positions.get(target_id) {
+        return Reduced::Constructor(Constructor::Subtype(*position), vec![Reduced::Wildcard]);
+    }
+    // Deeper: through a sealed subtype whose own subtypes reach it.
+    for (index, subtype) in index.sealed.subtypes.iter().enumerate() {
+        if facts.sealed_index(&subtype.id).is_none() {
+            continue;
+        }
+        let inner = tested(target.clone(), &subtype.ty, facts);
+        if !matches!(inner, Reduced::Opaque) {
+            return Reduced::Constructor(Constructor::Subtype(index), vec![inner]);
+        }
+    }
+    Reduced::Opaque
 }
 
 /// The union of the increasing lists `a` and `b`, which share no element, in increasing order.
@@ -210,6 +353,7 @@ fn peel_indirections(mut ty: &Type) -> &Type {
 /// The usefulness algorithm over a matrix of reduced rows.
 struct Matrix<'a> {
     types: &'a TypeTable,
+    facts: &'a Facts<'a>,
 }
 
 impl Matrix<'_> {
@@ -240,6 +384,24 @@ impl Matrix<'_> {
                     fields.into_iter().map(|(_, _, ty)| ty).collect(),
                 )])
             }
+            // A sealed type is covered by covering its direct subtypes (D12 of
+            // `data-enum-sealed`); those the file cannot name, by `else` alone.
+            Type::Class { id, .. } | Type::Interface { id, .. } => {
+                let index = self.facts.sealed_index(id)?;
+                let mut all: Vec<(Constructor, Vec<Type>)> = index
+                    .sealed
+                    .subtypes
+                    .iter()
+                    .enumerate()
+                    .map(|(position, subtype)| {
+                        (Constructor::Subtype(position), vec![subtype.ty.clone()])
+                    })
+                    .collect();
+                if index.sealed.hidden > 0 {
+                    all.push((Constructor::Hidden, Vec::new()));
+                }
+                Some(all)
+            }
             Type::Bool => Some(vec![
                 (Constructor::Bool(true), Vec::new()),
                 (Constructor::Bool(false), Vec::new()),
@@ -256,7 +418,15 @@ impl Matrix<'_> {
     /// does not grow with the enum's other variants.
     fn fields_of(&self, constructor: &Constructor, ty: &Type) -> Vec<Type> {
         match (constructor, peel_indirections(ty)) {
-            (Constructor::Literal(_), _) => Vec::new(),
+            (Constructor::Literal(_) | Constructor::Hidden, _) => Vec::new(),
+            // One probe of the subtype, not a walk of every constructor.
+            (Constructor::Subtype(position), Type::Class { id, .. })
+            | (Constructor::Subtype(position), Type::Interface { id, .. }) => self
+                .facts
+                .sealed_index(id)
+                .and_then(|index| index.sealed.subtypes.get(*position).map(|s| s.ty.clone()))
+                .into_iter()
+                .collect(),
             (Constructor::Variant(index), Type::Enum { id, arguments }) => self
                 .types
                 .instantiated_variant(id, arguments, *index)
@@ -280,7 +450,8 @@ impl Matrix<'_> {
             Constructor::Variant(index) => Some(*index),
             Constructor::Struct | Constructor::Bool(true) | Constructor::Null => Some(0),
             Constructor::Bool(false) | Constructor::Present => Some(1),
-            Constructor::Literal(_) => None,
+            Constructor::Subtype(index) => Some(*index),
+            Constructor::Literal(_) | Constructor::Hidden => None,
         }
     }
 
@@ -466,6 +637,29 @@ impl Matrix<'_> {
                         .next()
                         .unwrap_or_else(|| "_".to_string()),
                     (Constructor::Literal(literal), _) => format!("{:?}", literal),
+                    // A sealed subtype, as Kotlin names it: the deepest one missing, an
+                    // object by its name and a class by `is` (D12 of `data-enum-sealed`).
+                    (Constructor::Subtype(index), Type::Class { id, .. })
+                    | (Constructor::Subtype(index), Type::Interface { id, .. }) => {
+                        if let Some(Witness::Constructor(..)) = fields.first() {
+                            return rendered
+                                .into_iter()
+                                .next()
+                                .unwrap_or_else(|| "_".to_string());
+                        }
+                        let subtype = self.facts.sealed_index(id).and_then(|sealed| {
+                            sealed
+                                .sealed
+                                .subtypes
+                                .get(*index)
+                                .map(|subtype| (subtype.is_object, subtype.id.name.clone()))
+                        });
+                        match subtype {
+                            Some((true, name)) => name,
+                            Some((false, name)) => format!("is {}", name),
+                            None => "_".to_string(),
+                        }
+                    }
                     _ => "_".to_string(),
                 }
             }

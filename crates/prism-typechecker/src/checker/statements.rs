@@ -17,6 +17,10 @@ use prism_typed_tree::{
     StatementKind as TreeStatementKind,
 };
 
+/// The name of the `val` that holds a `when`'s subject that is not a path, for Kotlin's
+/// conditions to read (D12 of `data-enum-sealed`); no source can spell it.
+const HIDDEN_SUBJECT: &str = "when#subject";
+
 /// How the value of a `when` is used.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum WhenUse<'a> {
@@ -497,6 +501,23 @@ impl TypeChecker {
         use_: WhenUse,
         span: Span,
     ) -> ExpressionId {
+        // Kotlin's conditions read the subject once each (D12 of `data-enum-sealed`): a
+        // subject that is not a path is first held in a `val` of the `when`, as
+        // `when (val x = e)` holds it, so that it is evaluated once.
+        let hidden;
+        let declared = match (declared, target) {
+            (None, Some(subject))
+                if Self::uses_subject_conditions(branches) && !Self::is_re_readable(subject) =>
+            {
+                hidden = prism_ast::WhenSubject {
+                    name: HIDDEN_SUBJECT.to_string(),
+                    ty: None,
+                    span: subject.span,
+                };
+                Some(&hidden)
+            }
+            (declared, _) => declared,
+        };
         let (Some(declared), Some(initializer)) = (declared, target) else {
             return self.infer_when(target, branches, use_, span);
         };
@@ -660,6 +681,12 @@ impl TypeChecker {
                     first: first.clone(),
                 };
                 let checked = match (s_ty, &pattern.kind) {
+                    // Kotlin's `is T`, `!is T`, `in e` and `!in e`, conditions on the subject
+                    // (D12 of `data-enum-sealed`).
+                    (_, PatternKind::IsType { .. } | PatternKind::In { .. }) => {
+                        let subject = target.expect("a when with a subject type has a subject");
+                        self.subject_condition(subject, pattern)
+                    }
                     // After a `null` branch, the subject a binding takes is not `null`: it
                     // binds the payload (D9 of `smart-casts`).
                     (Type::Nullable(payload), PatternKind::Binding { .. }) if after_null => {
@@ -805,22 +832,33 @@ impl TypeChecker {
             };
             checker.add(kind, ty, span)
         };
-        // A statement over an enum class must be exhaustive too, as in Kotlin since 1.7 (D12
-        // of `data-enum-sealed`); over any other subject it needs no coverage.
-        let over_enum_class = subject_ty.as_ref().is_some_and(|ty| {
+        // A statement over an enum class or a sealed type must be exhaustive too, as in Kotlin
+        // since 1.7 (D12 of `data-enum-sealed`); over any other subject it needs no coverage.
+        let statement_kind = subject_ty.as_ref().and_then(|ty| {
             let mut ty = ty;
             while let Type::Reference { inner, .. } | Type::Nullable(inner) = ty {
                 ty = inner;
             }
-            matches!(ty, Type::EnumClass(_))
+            match ty {
+                Type::EnumClass(_) => Some("an enum class"),
+                Type::Class { id, .. } | Type::Interface { id, .. }
+                    if self.classes.get(id).is_some_and(|info| info.is_sealed) =>
+                {
+                    Some("a sealed type")
+                }
+                _ => None,
+            }
         });
-        if !value_position && over_enum_class && !covered && !pattern_errors {
+        if let (false, Some(kind), false, false) =
+            (value_position, statement_kind, covered, pattern_errors)
+        {
             if let Some(missing) = &missing {
                 self.errors.push(TypeError::NonExhaustiveWhen {
                     message: format!(
-                        "'when' over an enum class must be exhaustive: '{}' is not covered",
-                        missing
+                        "'when' over {} must be exhaustive: '{}' is not covered",
+                        kind, missing
                     ),
+
                     witness: Some(missing.clone()),
                     span,
                 });
@@ -863,6 +901,64 @@ impl TypeChecker {
                 build(self, tree_branches, ty)
             }
         }
+    }
+
+    /// Whether a branch of `branches` tests the subject with Kotlin's `is`, `!is`, `in` or
+    /// `!in` (D12 of `data-enum-sealed`).
+    fn uses_subject_conditions(branches: &[WhenBranch]) -> bool {
+        branches.iter().any(|branch| {
+            branch.patterns.iter().any(|pattern| {
+                matches!(
+                    pattern,
+                    WhenPattern::Pattern(prism_ast::Pattern {
+                        kind: PatternKind::IsType { .. } | PatternKind::In { .. },
+                        ..
+                    })
+                )
+            })
+        })
+    }
+
+    /// Whether `subject` may be read again by each condition of its `when` with the same
+    /// result: a name, `this`, or a property path of them, which a condition does not write.
+    fn is_re_readable(subject: &Expr) -> bool {
+        match &subject.kind {
+            ExprKind::Ident(_) | ExprKind::This => true,
+            ExprKind::MemberAccess {
+                target,
+                is_safe_nav: false,
+                ..
+            } => Self::is_re_readable(target),
+            _ => false,
+        }
+    }
+
+    /// The condition `subject is T`, `subject !is T`, `subject in e` or `subject !in e` that
+    /// the branch pattern `pattern` writes, checked as written: a type test that gives the
+    /// subject's path its facts, or a `contains` call (D12 of `data-enum-sealed`).
+    fn subject_condition(&mut self, subject: &Expr, pattern: &prism_ast::Pattern) -> Pattern {
+        let condition = match &pattern.kind {
+            PatternKind::IsType { ty, negated } => ExprKind::TypeTest {
+                expr: Box::new(subject.clone()),
+                ty: ty.clone(),
+                negated: *negated,
+            },
+            PatternKind::In {
+                collection,
+                negated,
+            } => ExprKind::Binary {
+                op: if *negated {
+                    prism_ast::BinaryOp::NotIn
+                } else {
+                    prism_ast::BinaryOp::In
+                },
+                left: Box::new(subject.clone()),
+                right: Box::new(collection.clone()),
+            },
+            _ => unreachable!("only conditions are checked here"),
+        };
+        let condition = Expr::new(condition, pattern.span);
+        Pattern::Condition(self.check_operand(&condition, &Type::Bool))
     }
 
     /// A branch pattern of a `when` without a subject: a condition. A range is not one: its
@@ -916,7 +1012,64 @@ impl TypeChecker {
                 _ => return None,
             }
         };
-        exhaustiveness::missing_value(&self.types, subject_ty, &rows, &literal)
+        // Kotlin's `is T` on the subject (D12 of `data-enum-sealed`).
+        let type_test = |id: ExpressionId| match self.builder.kind(id) {
+            ExpressionKind::TypeTest {
+                target,
+                negated: false,
+                ..
+            } => Some(target.clone()),
+            _ => None,
+        };
+        // A value that reads an object's instance.
+        let object = |mut id: ExpressionId| loop {
+            match self.builder.kind(id) {
+                ExpressionKind::Coerce { value, .. } => id = *value,
+                ExpressionKind::Copy { place }
+                | ExpressionKind::Move { place }
+                | ExpressionKind::Share { place } => id = *place,
+                ExpressionKind::TopLevelValue(_) => {
+                    return match self.builder.type_of(id) {
+                        Type::Class { id, .. } if self.is_object(id) => Some(id.clone()),
+                        _ => None,
+                    }
+                }
+                _ => return None,
+            }
+        };
+        let sealed = |id: &NominalId| self.sealed_subtypes(id);
+        let facts = exhaustiveness::Facts::new(&literal, &type_test, &object, &sealed);
+
+        exhaustiveness::missing_value(&self.types, subject_ty, &rows, &facts)
+    }
+
+    /// The direct subtypes of the sealed type `id` this file may name, and how many others it
+    /// has (D11 of `data-enum-sealed`); `None` when `id` is not sealed.
+    pub(super) fn sealed_subtypes(&self, id: &NominalId) -> Option<exhaustiveness::Sealed> {
+        let info = self.classes.get(id).filter(|info| info.is_sealed)?;
+        let subtypes = info
+            .sealed_subtypes
+            .iter()
+            .map(|subtype| {
+                let sub = self.classes.get(subtype);
+                exhaustiveness::SealedSubtype {
+                    id: subtype.clone(),
+                    ty: if sub.is_some_and(|sub| sub.is_interface()) {
+                        Type::Interface {
+                            id: subtype.clone(),
+                            arguments: Vec::new(),
+                        }
+                    } else {
+                        Type::plain_class(subtype.clone())
+                    },
+                    is_object: sub.is_some_and(|sub| sub.object.is_some()),
+                }
+            })
+            .collect();
+        Some(exhaustiveness::Sealed {
+            subtypes,
+            hidden: info.hidden_sealed_subtypes,
+        })
     }
 
     /// The branch `id` of an `if` without `else` or of a `when` statement, whose value is

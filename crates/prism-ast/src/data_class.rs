@@ -21,7 +21,7 @@ use crate::types::{ParameterKind, Type};
 impl ClassDecl {
     /// Whether the class is declared `data class`.
     pub fn is_data(&self) -> bool {
-        self.modifiers.is_data
+        self.modifiers.is_data && self.object.is_none()
     }
 
     /// The members the data class derives from its primary constructor's properties: `copy`,

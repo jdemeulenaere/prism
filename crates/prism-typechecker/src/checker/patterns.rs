@@ -167,6 +167,11 @@ impl TypeChecker {
             PatternKind::Constructor { callee, arguments } => {
                 self.constructor_pattern(pattern, callee, arguments, part, mode, bindings)
             }
+            // The parser writes Kotlin's conditions only at the top of a branch, where the
+            // `when` checks them on its subject (D12 of `data-enum-sealed`).
+            PatternKind::IsType { .. } | PatternKind::In { .. } => {
+                unreachable!("a condition is checked by its when")
+            }
         }
     }
 
@@ -306,6 +311,28 @@ impl TypeChecker {
                 return Pattern::Value(self.error_node(Vec::new(), value.span));
             }
         }
+        // A class value compared with a word (an interface, `Any`, an object of a sealed
+        // interface) is boxed, which needs a value of its own rather than a place read in
+        // place: it is taken as an operand is (D10 of `data-enum-sealed`).
+        let boxed = matches!(
+            match part {
+                Type::Nullable(inner) => inner.as_ref(),
+                other => other,
+            },
+            Type::Interface { .. } | Type::Any
+        );
+        if boxed {
+            // A value other than `null` matches a nullable subject that is not `null` and
+            // holds it.
+            if let (Type::Nullable(payload), false) =
+                (part, matches!(value.kind, ExprKind::Literal(Literal::Null)))
+            {
+                let inner = self.with_consuming(true, |c| c.check_expr(value, payload));
+                return Pattern::NonNull(Box::new(Pattern::Value(inner)));
+            }
+            return Pattern::Value(self.with_consuming(true, |c| c.check_expr(value, part)));
+        }
+
         Pattern::Value(self.check_expr(value, part))
     }
 

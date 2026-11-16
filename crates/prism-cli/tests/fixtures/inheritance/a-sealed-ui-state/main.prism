@@ -1,0 +1,20 @@
+// expect: ok
+// run: 0
+import /prism/collections/list_of
+import /prism/core
+
+sealed interface FeedUiState {
+    data object Loading : FeedUiState
+
+    data class Success(val count: Int, val isRefreshing: Boolean = false) : FeedUiState
+
+    data class Error(val message: String) : FeedUiState
+}
+
+fun main() {
+    val states: List<FeedUiState> =
+        listOf(FeedUiState.Loading, FeedUiState.Success(3), FeedUiState.Error("x"))
+    for (state in states) {
+        println(state)
+    }
+}

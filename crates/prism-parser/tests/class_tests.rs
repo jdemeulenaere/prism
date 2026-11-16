@@ -293,10 +293,6 @@ fn generic_classes_and_interfaces_parse() {
 #[test]
 fn class_forms_of_later_packets_are_rejected() {
     for (source, named) in [
-        ("sealed interface Expr", "'sealed' classes and interfaces"),
-        ("data object Loading", "'data object' declarations"),
-        ("class C { companion object { } }", "'companion object'"),
-        ("object Registry", "'object' declarations"),
         (
             "class F(l: Listener) : Listener by l",
             "Delegation to an object ('by')",
@@ -332,7 +328,7 @@ fn class_forms_of_later_packets_are_rejected() {
             "Type parameters on a member function",
         ),
         ("class G { lateinit var x: Int }", "'lateinit'"),
-        ("object Registry { }", "'object' declarations"),
+        ("fun g() { object Local }", "Objects in a function body"),
         ("class H { fun f(): H = this@H }", "'this@'"),
     ] {
         let error = parse_source(source).expect_err(source);

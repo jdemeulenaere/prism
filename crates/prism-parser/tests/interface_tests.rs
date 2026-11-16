@@ -264,7 +264,106 @@ fn parsing_an_object_expression() {
 #[test]
 fn the_word_object_as_a_name() {
     parse("fun f(object: Int): Int = object + 1");
-    let error = parse_source("object Registry { }").expect_err("rejected");
+    let file = parse("object Registry { }");
+    let Declaration::Class(object) = &file.declarations[0] else {
+        panic!("an object declaration");
+    };
+    assert_eq!(object.object, Some(prism_ast::ObjectKind::Object));
+    assert_eq!(object.name, "Registry");
+}
+
+/// syntax: "Parsing objects".
+#[test]
+fn parsing_objects() {
+    let file = parse("object Registry { val items: Int = 0 }");
+    let Declaration::Class(registry) = &file.declarations[0] else {
+        panic!("an object");
+    };
+    assert!(registry.is_object() && registry.members.len() == 1);
+    // Its hidden instance follows it.
+    assert!(file.declarations[1].is_generated());
+    let file = parse("data object Loading : FeedUiState");
+    let Declaration::Class(loading) = &file.declarations[0] else {
+        panic!("a data object");
+    };
+    assert!(loading.is_object() && loading.modifiers.is_data);
+    assert_eq!(loading.supertypes.len(), 1);
+    let file =
+        parse("class Todo { companion object Factory : Maker { fun create(): Todo = Todo() } }");
+    let Declaration::Class(todo) = &file.declarations[0] else {
+        panic!("a class");
+    };
+    let Some(ClassMember::Class(factory)) = todo.members.first() else {
+        panic!("a companion");
+    };
+    assert!(factory.is_companion());
+    assert_eq!(factory.qualified_name, "Todo.Factory");
+    parse("fun f(companion: Int): Int = companion");
+    let file = parse("class C { companion object { } }");
+    let Declaration::Class(class) = &file.declarations[0] else {
+        panic!("a class");
+    };
+    let Some(ClassMember::Class(companion)) = class.members.first() else {
+        panic!("a companion");
+    };
+    assert_eq!(companion.name, "Companion");
+}
+
+/// syntax: "Parsing conditions".
+#[test]
+fn parsing_conditions() {
+    let file = parse(
+        "fun f(x: Any): Int = when (x) { is Circle, is Square -> 1; !is Shape -> 2; in odd -> 3; !in 0..9 -> 4; is Success if x.ok -> 5; else -> 6 }",
+    );
+    let [Declaration::Function(f)] = &file.declarations[..] else {
+        panic!("one function");
+    };
+    let Some(FunctionBody::Expr(body)) = &f.body else {
+        panic!("an expression body");
+    };
+    let ExprKind::When { branches, .. } = &body.kind else {
+        panic!("a when");
+    };
+    let kinds: Vec<Vec<&PatternKind>> = branches
+        .iter()
+        .map(|branch| {
+            branch
+                .patterns
+                .iter()
+                .filter_map(|pattern| match pattern {
+                    WhenPattern::Pattern(pattern) => Some(&pattern.kind),
+                    WhenPattern::Else => None,
+                })
+                .collect()
+        })
+        .collect();
+    assert!(matches!(
+        kinds[0][..],
+        [
+            PatternKind::IsType { negated: false, .. },
+            PatternKind::IsType { negated: false, .. }
+        ]
+    ));
+    assert!(matches!(
+        kinds[1][..],
+        [PatternKind::IsType { negated: true, .. }]
+    ));
+    assert!(matches!(
+        kinds[2][..],
+        [PatternKind::In { negated: false, .. }]
+    ));
+    assert!(matches!(
+        kinds[3][..],
+        [PatternKind::In { negated: true, .. }]
+    ));
+    assert!(matches!(
+        kinds[4][..],
+        [PatternKind::IsType { negated: false, .. }]
+    ));
+    assert!(branches[4].guard.is_some());
+    // Without a subject, a condition tests nothing.
+    let error = parse_source("fun f(x: Any): Int = when { is Circle -> 1; else -> 0 }")
+        .expect_err("a type test needs a subject");
     assert_eq!(error.code, "E2001");
 }
 
@@ -303,6 +402,11 @@ fn forms_that_are_supported_now() {
         "open class A",
         "class B : A() { override fun toString(): String = \"b\" }",
         "abstract class S { protected abstract fun f(): Int }",
+        "sealed interface Expr",
+        "sealed class Shape { class Dot : Shape() }",
+        "class C { companion object { } }",
+        "object Registry",
+        "interface Counter { class Inner }",
     ] {
         parse(source);
     }
@@ -314,7 +418,6 @@ fn an_interface_has_no_state_members() {
     for (source, message) in [
         ("interface Counter { init { } }", "no 'init' block"),
         ("interface Counter { constructor() }", "no constructor"),
-        ("interface Counter { class Inner }", "not supported yet"),
         ("open interface Counter", "always open"),
     ] {
         let error = parse_source(source).expect_err(source);

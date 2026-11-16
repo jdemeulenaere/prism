@@ -1,0 +1,16 @@
+// expect: ok
+// entry: probe/main.prism
+// run: 0
+package probe
+
+import /prism/core
+
+sealed interface UiState {
+    data object Loading : UiState
+}
+
+fun main() {
+    println(UiState.Loading)
+    println(UiState.Loading.hashCode())
+    println(UiState.Loading == UiState.Loading)
+}

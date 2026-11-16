@@ -106,7 +106,7 @@ Deliberately left until after the borrow checker (from the same session):
 - [x] Escaping closures that capture by move, needed by compose event handlers such as `onClick`. Done in `escaping-closures` (item 23): they own their captures, decided by the type checker from the source.
 - [ ] Trait conformance syntax: with extension-only methods, conformances need their own block (Swift's `extension T : P`, Rust's `impl P for T`).
 - [x] Field visibility (`private var balance`), the encapsulation boundary for extension functions. The `E4010` rule for an extension named like a field then applies only to fields visible where the extension is declared (from `extension-methods`). Done in `field-visibility` (D1, D5).
-- [ ] Static and companion functions (`User.create()`) (non-goal of `extension-methods`).
+- [x] Static and companion functions (`User.create()`) (non-goal of `extension-methods`): companion objects, `data-enum-sealed` D10.
 - [ ] Loop labels (`break@outer`) (deferred by `statements-and-loops`).
 - [ ] Deferred `val` initialization (`val x: Int` assigned once on every path).
 - [x] Iterating anything other than `Range` in `for` loops, which needs generics and an iteration trait (deferred by `statements-and-loops`). Done for `List<T>` in `collections` (item 24), as a second built-in iterable; strings and user types wait for the iteration protocol listed in its follow-ups.
@@ -653,7 +653,7 @@ Follow-ups of `interfaces-and-inheritance` (packet 9 of [`docs/design/surface.md
 - [ ] `the_same_clicks_run_the_same_instructions` (`run_cli_tests.rs`, of `frame-measurement`) failed once in about twenty runs of the suite under load (345,564 against 338,152 instructions for one script): its tolerance or its script on a loaded machine.
 
 Follow-ups of `numeric-tower`:
-- [ ] Companion constants (`Int.MAX_VALUE`, `Long.MIN_VALUE`, `Float.NaN`) with companion objects (packet 8).
+- [ ] Companion constants (`Int.MAX_VALUE`, `Long.MIN_VALUE`, `Float.NaN`) with companion objects (packet 8): companion objects exist (`data-enum-sealed` D10); what is left is the library declaring companions on the built-in types, which need a class declaration the member files can carry.
 - [ ] `LongRange` and `CharRange` (`0L..<n`, `'a'..'z'`) and progressions, with `stdlib-core`.
 - [ ] The toolkit's `Float` parameters (`fillMaxWidth(fraction)`, `weight`, `Dp` over a `Float`), with `toolkit-as-compose`.
 - [ ] The `infix` modifier and its check (any `infix fun` called infix; the six bit functions are the only infix words today), with packet 13.

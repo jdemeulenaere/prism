@@ -1,0 +1,38 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+// calc.kt's tree and evaluator, as Kotlin writes them; `pow` and its `throw` wait for the
+// math functions and `exceptions-surface`.
+sealed interface Expr {
+    data class Num(val value: Double) : Expr
+
+    data class Var(val name: String) : Expr
+
+    data class Neg(val operand: Expr) : Expr
+
+    data class Binary(val op: Char, val left: Expr, val right: Expr) : Expr
+}
+
+fun evaluate(expr: Expr, x: Double): Double = when (expr) {
+    is Expr.Num -> expr.value
+    is Expr.Var -> x
+    is Expr.Neg -> -evaluate(expr.operand, x)
+    is Expr.Binary -> {
+        val l = evaluate(expr.left, x)
+        val r = evaluate(expr.right, x)
+        when (expr.op) {
+            '+' -> l + r
+            '-' -> l - r
+            '*' -> l * r
+            '/' -> l / r
+            else -> 0.0
+        }
+    }
+}
+
+fun main() {
+    val tree = Expr.Binary('+', Expr.Num(1.0), Expr.Neg(Expr.Var("x")))
+    println(evaluate(tree, 0.5))
+    println(tree)
+}

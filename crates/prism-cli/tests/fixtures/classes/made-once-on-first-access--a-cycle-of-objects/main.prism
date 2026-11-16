@@ -1,0 +1,24 @@
+// expect: ok
+// run: 101
+import /prism/core
+
+// An object read while its own initializer runs raises, as a top-level value does (D10 of
+// `data-enum-sealed`); on the JVM `A.x` reads a field not yet written. Inside its own body an
+// object's name is the instance being made, as in Kotlin.
+object A {
+    val x: Int = B.y + 1
+}
+
+object B {
+    val y: Int = A.x + 1
+}
+
+object Self {
+    val a: Int = 1
+    val b: Int = Self.a + 1
+}
+
+fun main() {
+    println(Self.b)
+    println(A.x)
+}

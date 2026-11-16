@@ -1,0 +1,15 @@
+// expect: E4009
+import /prism/core
+
+sealed interface Expr {
+    data class Num(val v: Int) : Expr
+
+    data object Zero : Expr
+}
+
+// A statement over a sealed type is exhaustive, as in Kotlin since 1.7.
+fun f(e: Expr) {
+    when (e) {
+        is Expr.Num -> println(1)
+    }
+}

@@ -118,6 +118,7 @@ fn rewrite_class(class: &mut ClassDecl) {
                 visibility: modifier.visibility,
                 modifiers: parameter.modifiers,
                 is_var: modifier.is_var,
+                is_const: false,
                 name: parameter.param.name.clone(),
                 name_span: at,
                 ty: Some(parameter.param.ty.clone()),

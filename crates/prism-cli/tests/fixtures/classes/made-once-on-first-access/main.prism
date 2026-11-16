@@ -1,0 +1,17 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+object Counter {
+    var n: Int = 0
+    init {
+        println("init")
+    }
+}
+
+fun main() {
+    println("before")
+    Counter.n += 1
+    Counter.n += 1
+    println(Counter.n)
+}

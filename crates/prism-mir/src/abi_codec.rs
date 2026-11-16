@@ -438,6 +438,11 @@ impl Codec for AbiClass {
             type_parameters,
             is_data,
             only_val_properties,
+            is_object,
+            is_companion,
+            is_sealed,
+            sealed_subtypes,
+            hidden_sealed_subtypes,
         } = self;
         kind.encode(encoder);
         is_open.encode(encoder);
@@ -451,6 +456,11 @@ impl Codec for AbiClass {
         type_parameters.encode(encoder);
         is_data.encode(encoder);
         only_val_properties.encode(encoder);
+        is_object.encode(encoder);
+        is_companion.encode(encoder);
+        is_sealed.encode(encoder);
+        sealed_subtypes.encode(encoder);
+        hidden_sealed_subtypes.encode(encoder);
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
         Some(AbiClass {
@@ -466,6 +476,11 @@ impl Codec for AbiClass {
             type_parameters: decoder.decode()?,
             is_data: decoder.decode()?,
             only_val_properties: decoder.decode()?,
+            is_object: decoder.decode()?,
+            is_companion: decoder.decode()?,
+            is_sealed: decoder.decode()?,
+            sealed_subtypes: decoder.decode()?,
+            hidden_sealed_subtypes: decoder.decode()?,
         })
     }
 }
@@ -911,6 +926,11 @@ mod tests {
             type_parameters: vec![parameter.clone()],
             is_data: true,
             only_val_properties: true,
+            is_object: true,
+            is_companion: true,
+            is_sealed: true,
+            sealed_subtypes: vec!["C.E".to_string(), "F".to_string()],
+            hidden_sealed_subtypes: 2,
         };
         let symbols = vec![
             ExportedSymbol::Function {
@@ -1037,6 +1057,28 @@ mod tests {
             decode::<Vec<NominalHeader>>(&encode(&headers)),
             Some(headers)
         );
+    }
+
+    /// A sealed type's entry with its subtypes, and an object's (D10 and D11 of
+    /// `data-enum-sealed`), round-trip through the codec.
+    #[test]
+    fn a_sealed_entry_with_its_subtypes_round_trips() {
+        let sealed = AbiClass {
+            kind: ClassKind::Interface,
+            is_sealed: true,
+            sealed_subtypes: vec!["State.Busy".to_string(), "State.Idle".to_string()],
+            hidden_sealed_subtypes: 1,
+            nested: vec!["State.Busy".to_string(), "State.Idle".to_string()],
+            ..AbiClass::default()
+        };
+        let object = AbiClass {
+            is_object: true,
+            interfaces: vec![nominal("prism/s", "State", vec![])],
+            ..AbiClass::default()
+        };
+        for class in [sealed, object] {
+            assert_eq!(decode::<AbiClass>(&encode(&class)), Some(class));
+        }
     }
 
     #[test]

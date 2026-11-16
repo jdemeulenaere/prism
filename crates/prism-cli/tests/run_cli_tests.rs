@@ -4155,3 +4155,24 @@ fn identity_of_a_value_has_kotlins_headline() {
     );
     assert!(!errors.contains("type mismatch"), "{}", errors);
 }
+
+/// code-generation: "Reading an object in a loop" (D10 of `data-enum-sealed`): a member of an
+/// object is read and written in its instance, after the storage's state test, without a share.
+#[test]
+fn reading_an_object_in_a_loop() {
+    let directory = single_file(
+        "object_read",
+        "object Counter { var n: Int = 0 }\nfun bump() { Counter.n += 1 }\nfun main() { bump() }\n",
+    );
+    let dump = prism(&["dump-clif", "main.prism"], &directory);
+    assert_eq!(dump.status.code(), Some(0), "{}", stderr(&dump));
+    let dump = stdout(&dump);
+    let bump = function_ir(&dump, "main::bump");
+    // The instance is read through its storage's accessor, which tests its state byte.
+    assert!(bump.contains("Counter$object#get#slot"), "{}", bump);
+    assert!(
+        !bump.contains("retain") && !bump.contains("release"),
+        "{}",
+        bump
+    );
+}

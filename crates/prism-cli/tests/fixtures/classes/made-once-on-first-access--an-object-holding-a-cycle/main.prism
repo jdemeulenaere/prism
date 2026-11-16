@@ -1,0 +1,21 @@
+// expect: ok
+// run: 102
+import /prism/core
+
+// An object is dropped with the top-level values when `main` returns; a cycle that only it
+// held is reported as any leaked cycle is (D10 of `data-enum-sealed`).
+class Node(val name: String) {
+    var next: Node? = null
+}
+
+object Graph {
+    val root: Node = Node("root")
+
+    init {
+        root.next = root
+    }
+}
+
+fun main() {
+    println(Graph.root.next?.name)
+}

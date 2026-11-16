@@ -1,0 +1,10 @@
+// expect: E4009
+sealed interface S {
+    class A : S
+
+    class B : S
+}
+
+fun f(s: S): Int = when (s) {
+    is S.A -> 1
+}

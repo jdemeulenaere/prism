@@ -1,0 +1,57 @@
+sealed interface Expr {
+    data class Num(val value: Double) : Expr
+
+    data class Var(val name: String) : Expr
+
+    data class Neg(val operand: Expr) : Expr
+
+    data class Binary(val op: Char, val left: Expr, val right: Expr) : Expr
+}
+
+sealed interface FeedUiState {
+    data object Loading : FeedUiState
+
+    data class Success(val count: Int, val isRefreshing: Boolean = false) : FeedUiState
+
+    data class Error(val message: String) : FeedUiState
+}
+
+sealed class Shape {
+    class Dot : Shape()
+}
+
+object Registry {
+    var count: Int = 0
+
+    fun bump(): Int = count + 1
+}
+
+class Todo private constructor(val id: Int) {
+    companion object {
+        const val MAX: Int = 10
+
+        fun create(id: Int): Todo = Todo(id)
+    }
+}
+
+class Named {
+    companion object Factory : Maker
+}
+
+fun evaluate(expr: Expr, x: Double): Double = when (expr) {
+    is Expr.Num -> expr.value
+    is Expr.Var -> x
+    is Expr.Neg -> -evaluate(expr.operand, x)
+    is Expr.Binary -> 0.0
+}
+
+fun describe(state: FeedUiState, n: Int, odd: Odd): String = when (state) {
+    FeedUiState.Loading -> "loading"
+    is FeedUiState.Error, !is FeedUiState.Success -> "error"
+    is FeedUiState.Success if state.isRefreshing -> "refreshing"
+    else -> when (n) {
+        in odd -> "odd"
+        !in 0..9 -> "big"
+        else -> "small"
+    }
+}

@@ -504,6 +504,70 @@ fn an_enum_class_entry() {
     );
 }
 
+/// The files of the sealed half of "Enum, Object and Sealed Entries" (`compilation-and-abi`,
+/// D11 of `data-enum-sealed`): a library exporting a sealed interface and an object, and an
+/// importer matching every subtype without `else`.
+const STATE: &str = "package model
+public sealed interface State {
+    public data object Idle : State
+    public data class Busy(val percent: Int) : State
+}
+public object Registry {
+    public var count: Int = 0
+}
+fun helper(): Int = 1
+";
+const STATE_MAIN: &str = "package app
+import /model/state
+import /prism/core
+fun describe(s: State): String = when (s) {
+    State.Idle -> \"idle\"
+    is State.Busy -> \"busy\"
+}
+fun main() {
+    Registry.count += 1
+    println(describe(State.Busy(Registry.count)))
+}
+";
+
+/// compilation-and-abi: "Adding a subtype rechecks the files that match the type": the sealed
+/// type's entry lists its subtypes, so a body edit rechecks no importer, and a private subtype
+/// added changes the entry, rechecks the importer and asks it for `else`.
+#[test]
+fn adding_a_subtype_rechecks_the_files_that_match_the_type() {
+    let workspace = Workspace::new(
+        "sealed-subtypes",
+        &[("model/state.prism", STATE), ("app/main.prism", STATE_MAIN)],
+    );
+    let output = workspace.run(&["abi", "model/state.prism"]);
+    let text = String::from_utf8_lossy(&output.stdout).to_string();
+    assert!(
+        text.contains("public sealed interface State")
+            && text.contains("subtype State.Busy")
+            && text.contains("public object Registry"),
+        "{}",
+        text
+    );
+    let (stdout, _) = workspace.run_explain("app/main.prism");
+    assert_eq!(stdout, "busy\n");
+    workspace.write("model/state.prism", &STATE.replace("= 1\n", "= 2\n"));
+    let (stdout, explained) = workspace.run_explain("app/main.prism");
+    assert_eq!(stdout, "busy\n");
+    assert!(
+        explained.contains(&"checked model/state.prism".to_string())
+            && explained.contains(&"reused app/main.prism".to_string()),
+        "{:?}",
+        explained
+    );
+    workspace.write(
+        "model/state.prism",
+        &format!("{}private class Hidden : State\n", STATE),
+    );
+    let output = workspace.run(&["check", "app/main.prism"]);
+    let errors = String::from_utf8_lossy(&output.stderr).to_string();
+    assert!(errors.contains("E4009"), "{}", errors);
+}
+
 /// The files of "Changing a field default" and "A body edit beside a field default"
 /// (`compilation-and-abi`): a library exporting a struct whose field has a default, and an
 /// importer constructing it without that field.

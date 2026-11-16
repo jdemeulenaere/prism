@@ -285,13 +285,44 @@ impl TypeChecker {
             let Some(info) = self.classes.get(&found) else {
                 continue;
             };
-            let (found_visibility, extensible) = (info.visibility, info.is_extensible());
-            if rank(found_visibility) < rank(class.visibility) {
+            let (found_sealed, found_own) = (info.is_sealed, info.own);
+            // A sealed type's direct subtypes are declared in its file (D11 of
+            // `data-enum-sealed`, the owner's answer 5): exhaustiveness in any file then reads
+            // its entry alone.
+            if found_sealed && !found_own {
+                self.supertype_error(
+                    format!(
+                        "'{}' is sealed: its subtypes are declared in its file, '/{}'",
+                        found.name, found.module
+                    ),
+                    Some(format!(
+                        "move '{}' into '/{}', or list a supertype that is not sealed",
+                        class.name, found.module
+                    )),
+                    span,
+                );
+                continue;
+            }
+            if found_sealed {
+                if let Some(info) = self.classes.get_mut(&found) {
+                    if !info.sealed_subtypes.contains(id) {
+                        info.sealed_subtypes.push(id.clone());
+                    }
+                }
+            }
+            // A nested declaration is no more visible than the classes around it.
+            let found_visibility = self.effective_visibility(&found);
+            let own_visibility = self.effective_visibility(id);
+            let Some(info) = self.classes.get(&found) else {
+                continue;
+            };
+            let extensible = info.is_extensible();
+            if rank(found_visibility) < rank(own_visibility) {
                 let what = if is_interface { "interface" } else { "class" };
                 self.supertype_error(
                     format!(
                         "a {} {} cannot extend the {} {} '{}'",
-                        class.visibility,
+                        own_visibility,
                         what,
                         found_visibility,
                         if found_interface {

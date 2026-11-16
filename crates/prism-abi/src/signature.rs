@@ -1627,11 +1627,18 @@ impl FileAbi {
 
         // Each class that is not private, a nested one under its qualified name, with its
         // entry (D17 of `classes`).
+        // A sealed type's entry lists its direct subtypes (D11 of `data-enum-sealed`).
+        let mut sealed = crate::class::sealed_subtypes(file, module, &bind);
         for class in crate::class::declared_classes(file, true) {
+            let mut entry = crate::class::AbiClass::of(class, &bind);
+            if let Some((subtypes, hidden)) = sealed.remove(&class.qualified_name) {
+                entry.sealed_subtypes = subtypes;
+                entry.hidden_sealed_subtypes = hidden;
+            }
             symbols.push(ExportedSymbol::Class {
                 visibility: class.visibility,
                 name: class.qualified_name.clone(),
-                class: crate::class::AbiClass::of(class, &bind),
+                class: entry,
             });
         }
 
@@ -1809,8 +1816,22 @@ fn hash_pattern_span_free(pattern: &Pattern, hasher: &mut DeterministicHasher) {
             hasher.write_u8(if *end_inclusive { 1 } else { 0 });
         }
         PatternKind::Wildcard => hasher.write_u8(4),
+        PatternKind::IsType { ty, negated } => {
+            hasher.write_u8(7);
+            hasher.write_u8(u8::from(*negated));
+            hasher.write_str(&ty.to_string());
+        }
+        PatternKind::In {
+            collection,
+            negated,
+        } => {
+            hasher.write_u8(8);
+            hasher.write_u8(u8::from(*negated));
+            hash_expr_span_free(collection, hasher);
+        }
         PatternKind::Binding { is_var, name } => {
             hasher.write_u8(5);
+
             hasher.write_u8(if *is_var { 1 } else { 0 });
             hasher.write_str(name);
         }
