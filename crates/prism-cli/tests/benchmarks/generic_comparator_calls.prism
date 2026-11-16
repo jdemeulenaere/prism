@@ -1,0 +1,21 @@
+import /prism/core
+
+// A call through `Comparator<Int>` 10 million times, to a class that implements it at `Int`:
+// the interface call reaches the thunk that unboxes the two words and calls the override
+// (D9 of `generic-classes`).
+interface Comparator<in T> {
+    fun compare(a: T, b: T): Int
+}
+
+class IntOrder : Comparator<Int> {
+    override fun compare(a: Int, b: Int): Int = a - b + 1
+}
+
+fun main() {
+    val c: Comparator<Int> = IntOrder()
+    var total = 0
+    for (i in 0..<10000000) {
+        total += c.compare(i, i)
+    }
+    println(total)
+}

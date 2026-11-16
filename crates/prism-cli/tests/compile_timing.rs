@@ -184,8 +184,13 @@ const BACKEND_GROWTH: f64 = 4.6;
 /// conversions to `Any`, type tests, casts and comparisons of words cost a constant in every
 /// stage. Their `type`, `mir`, `borrow`, `lower` and `clif` times may each grow at most
 /// `BACKEND_GROWTH` per x4 on average from the smallest size to the largest.
-const LINEAR_STAGES: [&str; 8] = [
+const LINEAR_STAGES: [&str; 13] = [
     "word-coercions",
+    "generic-classes",
+    "generic-uses",
+    "generic-hierarchies",
+    "variance-checks",
+    "generic-overrides",
     "class-objects",
     "class-members",
     "deep-hierarchies",
@@ -1470,6 +1475,126 @@ fn word_locals(n: usize) -> String {
     )
 }
 
+/// `n` generic classes of two type parameters, each with a property, two members and a
+/// constructor, each used at four arguments: `Int`, `Long`, a class and an interface (D22 of
+/// `generic-classes`).
+fn generic_classes(n: usize) -> String {
+    let mut source = String::from(
+        "import /prism/core\ninterface Named {\n    fun name(): Int\n}\nclass Pet(val id: Int) : Named {\n    override fun name(): Int = id\n}\n",
+    );
+    let mut body = String::new();
+    for i in 0..n {
+        writeln!(
+            source,
+            "class G{i}<A, B>(var first: A, val second: B) {{\n    fun get(): A = first\n    fun swap(x: A): A {{\n        val old = first\n        first = x\n        return old\n    }}\n}}"
+        )
+        .unwrap();
+        writeln!(
+            body,
+            "    val a{i} = G{i}(1, 2L)\n    val b{i} = G{i}(2L, Pet({i}))\n    val c{i}: G{i}<Named, Int> = G{i}(Pet(1), 3)\n    total += a{i}.get() + a{i}.swap(4) + b{i}.get().toInt() + b{i}.second.id + c{i}.get().name() + c{i}.second"
+        )
+        .unwrap();
+    }
+    format!("{source}fun main() {{\n    var total = 0\n{body}    println(total)\n}}\n")
+}
+
+/// One `Box<T>` used at `n` distinct classes: no instance is made of it, so the `inst` stage
+/// must not grow (D22 of `generic-classes`).
+fn generic_uses(n: usize) -> String {
+    let mut source = String::from(
+        "import /prism/core\nclass Box<T>(var value: T) {\n    fun get(): T = value\n}\n",
+    );
+    let mut body = String::new();
+    for i in 0..n {
+        writeln!(source, "class C{i}(val id: Int)").unwrap();
+        writeln!(body, "    total += Box(C{i}({i})).get().id").unwrap();
+    }
+    format!("{source}fun main() {{\n    var total = 0\n{body}    println(total)\n}}\n")
+}
+
+/// `n / 8` chains of depth 8 of generic interfaces and classes passing their parameter down,
+/// each leaf tested against its root with arguments (D22 of `generic-classes`): the supertype
+/// map, memoized.
+fn generic_hierarchies(n: usize) -> String {
+    let mut source = String::from("import /prism/core\n");
+    let mut body = String::new();
+    for chain in 0..n / 8 {
+        writeln!(source, "interface R{chain}<T> {{\n    fun get(): T\n}}").unwrap();
+        for level in 1..8 {
+            let parent = if level == 1 {
+                format!("R{chain}<T>")
+            } else {
+                format!("I{chain}x{}<T>", level - 1)
+            };
+            writeln!(source, "interface I{chain}x{level}<T> : {parent}").unwrap();
+        }
+        writeln!(
+            source,
+            "class L{chain}<T>(val v: T) : I{chain}x7<T> {{\n    override fun get(): T = v\n}}"
+        )
+        .unwrap();
+        writeln!(
+            body,
+            "    val r{chain}: R{chain}<Int> = L{chain}({chain})\n    if (r{chain} is L{chain}<Int>) total += r{chain}.get()"
+        )
+        .unwrap();
+    }
+    format!("{source}fun main() {{\n    var total = 0\n{body}    println(total)\n}}\n")
+}
+
+/// `n / 8` interfaces with `out` or `in` parameters, of 8 members over their parameter: the
+/// variance check, one walk per declared type (D22 of `generic-classes`).
+fn variance_checks(n: usize) -> String {
+    let mut source = String::from("import /prism/core\n");
+    for i in 0..n / 8 {
+        if i % 2 == 0 {
+            writeln!(source, "interface P{i}<out T> {{").unwrap();
+            for m in 0..8 {
+                writeln!(source, "    fun m{m}(): T").unwrap();
+            }
+        } else {
+            writeln!(source, "interface Q{i}<in T> {{").unwrap();
+            for m in 0..8 {
+                writeln!(source, "    fun m{m}(x: T): Int").unwrap();
+            }
+        }
+        writeln!(source, "}}").unwrap();
+    }
+    format!("{source}fun main() {{\n    println(0)\n}}\n")
+}
+
+/// `n` classes implementing `Comparator<C_i>` with typed overrides, called through the
+/// interface, and `n / 16` members joined from a class and the interface, with thunks (D22 of
+/// `generic-classes`).
+fn generic_overrides(n: usize) -> String {
+    let mut source = String::from(
+        "import /prism/core\ninterface Comparator<in T> {\n    fun compare(a: T, b: T): Int\n}\n",
+    );
+    let mut body = String::new();
+    for i in 0..n {
+        writeln!(source, "class C{i}(val id: Int)").unwrap();
+        if i % 16 == 0 {
+            writeln!(
+                source,
+                "open class B{i} {{\n    open fun compare(a: C{i}, b: C{i}): Int = a.id - b.id\n}}\nclass O{i} : B{i}(), Comparator<C{i}>"
+            )
+            .unwrap();
+        } else {
+            writeln!(
+                source,
+                "class O{i} : Comparator<C{i}> {{\n    override fun compare(a: C{i}, b: C{i}): Int = a.id - b.id\n}}"
+            )
+            .unwrap();
+        }
+        writeln!(
+            body,
+            "    val o{i}: Comparator<C{i}> = O{i}()\n    total += o{i}.compare(C{i}({i}), C{i}(1))"
+        )
+        .unwrap();
+    }
+    format!("{source}fun main() {{\n    var total = 0\n{body}    println(total)\n}}\n")
+}
+
 /// One template of `n` parts, alternating `Int`, `String` and `Bool` parts with text between
 /// them (`string-templates`).
 fn template_parts(n: usize) -> String {
@@ -2410,6 +2535,11 @@ fn shapes() -> Vec<Shape> {
         shape("traced-fields", true, SIZES, traced_fields),
         shape("word-coercions", true, SIZES, word_coercions),
         shape("word-locals", true, SIZES, word_locals),
+        shape("generic-classes", true, SIZES, generic_classes),
+        shape("generic-uses", true, SIZES, generic_uses),
+        shape("generic-hierarchies", true, SIZES, generic_hierarchies),
+        shape("variance-checks", true, SIZES, variance_checks),
+        shape("generic-overrides", true, SIZES, generic_overrides),
         shape("kotlin-spellings", true, SIZES, kotlin_spellings),
         shape("overload-sets", true, SIZES, overload_sets),
         shape("overload-lambdas", true, SIZES, overload_lambdas),

@@ -211,7 +211,9 @@ impl TypeChecker {
         for (argument, implied) in arguments.iter().zip(implied) {
             match implied {
                 Some(implied) if argument.is_star() || *argument == implied => tested.push(implied),
-                _ if argument.is_star() || *argument == Type::Error => tested.push(argument.clone()),
+                _ if argument.is_star() || *argument == Type::Error => {
+                    tested.push(argument.clone())
+                }
                 _ => {
                     let star = Type::Class {
                         id: id.clone(),

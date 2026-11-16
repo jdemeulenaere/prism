@@ -523,7 +523,9 @@ impl Builder<'_> {
                 let temporary = self.new_temporary(held_ty.clone(), held_span);
                 // A place that holds an object keeps it: the composition is given another
                 // reference to the object (D22 of `classes`).
-                if is_place && (self.is_object_reference(&held_ty) || held_ty.is_counted_reference()) {
+                if is_place
+                    && (self.is_object_reference(&held_ty) || held_ty.is_counted_reference())
+                {
                     let place = self.place(held);
                     self.share_into(Place::local(temporary), place, held_span);
                 } else {

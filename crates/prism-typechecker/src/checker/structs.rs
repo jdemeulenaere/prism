@@ -978,7 +978,12 @@ impl TypeChecker {
                     (Some(arguments), Some(declared))
                         if super::generic_members::is_word_position(&declared) =>
                     {
-                        self.read_word(place, &declared.substitute_projected(&arguments, true), true, span)
+                        self.read_word(
+                            place,
+                            &declared.substitute_projected(&arguments, true),
+                            true,
+                            span,
+                        )
                     }
                     _ => place,
                 }

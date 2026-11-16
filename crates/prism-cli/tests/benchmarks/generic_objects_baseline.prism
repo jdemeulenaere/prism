@@ -1,0 +1,14 @@
+import /prism/core
+
+// A final class holding an `Any?` made and dropped 10 million times, its value cast once: the
+// baseline of a generic class's object.
+class Holder(val value: Any?)
+
+fun main() {
+    var total = 0
+    for (i in 0..<10000000) {
+        val h = Holder(1)
+        total += h.value as Int
+    }
+    println(total)
+}

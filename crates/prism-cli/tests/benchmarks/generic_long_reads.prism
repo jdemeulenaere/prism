@@ -1,0 +1,16 @@
+import /prism/core
+
+// A `T` property of a `Box<Long>` read 50 million times: a load of the word, a box, and the
+// checked unbox of its `Long`.
+class Box<T>(val value: T) {
+    private val pad: Int = 0
+}
+
+fun main() {
+    val b = Box(1L)
+    var total = 0L
+    for (i in 0..<50000000) {
+        total += b.value
+    }
+    println(total)
+}

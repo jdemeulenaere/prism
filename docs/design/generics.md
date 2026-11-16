@@ -213,7 +213,7 @@ Each keeps the uniform entry and changes no program's meaning.
 | Stage | As planned | With (U) |
 |---|---|---|
 | 1, headers | Descriptor with reserved `hash`, `text`, `methods` | Unchanged; D15 of `object-headers` already keeps the word possible. |
-| 2, `class` | Classes as shares of structs | First a `uniform-words` packet: the registry, boxed `Long` and `Double`, retain, release, equality, hash and text over words, the two coercions, `Any`. Generic classes and interfaces are compiled once from their first day. Function values get the uniform entry. A struct may be a type argument of a class only if it is immutable; it is boxed. |
+| 2, `class` | Classes as shares of structs | First a `uniform-words` packet: the registry, boxed `Long` and `Double`, retain, release, equality, hash and text over words, the two coercions, `Any`. Generic classes and interfaces are compiled once from their first day. Function values get the uniform entry. As built (`generic-classes`, the owner's decision): a struct is not a type argument of a class at all and is not boxed (`E4048`), since data classes replace structs one stage later and a box would be built for a representation about to go. |
 | 3, collections | "Objects as pointers, values inline": storage per representation | One `ArrayList`, `HashMap` and `HashSet` over words behind Kotlin's interfaces; the primitive arrays; `inline` and the operators. Immutable structs become data classes here, because an element must be a word. |
 | 4, compose | Kept objects by sharing | The same, over a slot table of words; one `MutableState<T>` class and the primitive holders. |
 | 5, count optimizer | | Unchanged. |

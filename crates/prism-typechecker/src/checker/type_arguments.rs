@@ -268,12 +268,10 @@ impl TypeChecker {
                         member: true,
                         position: checked.then_some(Position::In),
                     }));
-                    declared.extend(member.function.return_type.iter().map(|written| {
-                        Declared {
-                            written,
-                            member: true,
-                            position: checked.then_some(Position::Out),
-                        }
+                    declared.extend(member.function.return_type.iter().map(|written| Declared {
+                        written,
+                        member: true,
+                        position: checked.then_some(Position::Out),
                     }));
                 }
                 _ => {}

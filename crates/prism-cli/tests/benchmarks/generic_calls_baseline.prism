@@ -1,0 +1,15 @@
+import /prism/core
+
+// A final member of two `Int`s called 10 million times, the baseline of the generic calls.
+class IntOrder {
+    fun compare(a: Int, b: Int): Int = a - b + 1
+}
+
+fun main() {
+    val c = IntOrder()
+    var total = 0
+    for (i in 0..<10000000) {
+        total += c.compare(i, i)
+    }
+    println(total)
+}

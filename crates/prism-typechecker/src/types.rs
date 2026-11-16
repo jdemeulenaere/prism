@@ -284,12 +284,8 @@ impl TypeRelations for Type {
                 };
                 Some(match common {
                     Some(common) => {
-                        let arguments = join_arguments(
-                            (a, a_arguments),
-                            (b, b_arguments),
-                            &common,
-                            hierarchy,
-                        );
+                        let arguments =
+                            join_arguments((a, a_arguments), (b, b_arguments), &common, hierarchy);
                         Type::Class {
                             id: common,
                             arguments,
@@ -447,7 +443,11 @@ fn join_arguments(
             return Some(arguments.to_vec());
         }
         let map = hierarchy.supertype_arguments_of(id, common)?;
-        Some(map.iter().map(|argument| argument.substitute(arguments)).collect())
+        Some(
+            map.iter()
+                .map(|argument| argument.substitute(arguments))
+                .collect(),
+        )
     };
     let (Some(from_a), Some(from_b)) = (given(a, a_arguments), given(b, b_arguments)) else {
         return Vec::new();

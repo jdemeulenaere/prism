@@ -106,7 +106,10 @@ impl TypeChecker {
                 Type::Class { id: wanted, .. } | Type::Interface { id: wanted, .. },
                 Type::Class { id, .. } | Type::Interface { id, .. },
             ) if wanted != id && !self.types.nominal_parameters(wanted).is_empty() => {
-                match (self.object_type(wanted), self.arguments_toward(found, wanted)) {
+                match (
+                    self.object_type(wanted),
+                    self.arguments_toward(found, wanted),
+                ) {
                     (Type::Class { id, .. }, Some(arguments)) => Type::Class { id, arguments },
                     (Type::Interface { id, .. }, Some(arguments)) => {
                         Type::Interface { id, arguments }
@@ -357,12 +360,9 @@ impl TypeChecker {
                 }
             }
         }
-        candidates.into_iter().find_map(|owner| {
-            self.hidden_member_signatures
-                .get(&owner)?
-                .get(key)
-                .cloned()
-        })
+        candidates
+            .into_iter()
+            .find_map(|owner| self.hidden_member_signatures.get(&owner)?.get(key).cloned())
     }
 
     pub(super) fn apply_override_conventions(&mut self, id: &NominalId) {

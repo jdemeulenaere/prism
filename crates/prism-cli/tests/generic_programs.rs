@@ -313,10 +313,7 @@ fn class_declaration(program: &Program, k: usize, public: &str, out: &mut Two) {
         format!("{public}{open}class G{k}<T>(var a: T, val b: T?) {{"),
         format!("{open}class G{k}(var a: Any?, val b: Any?) {{"),
     );
-    out.line(
-        "    fun get(): T = a",
-        "    fun get(): Any? = a",
-    );
+    out.line("    fun get(): T = a", "    fun get(): Any? = a");
     out.line(
         "    fun put(x: T): T {\n        val old = a\n        a = x\n        return old\n    }",
         "    fun put(x: Any?): Any? {\n        val old = a\n        a = x\n        return old\n    }",
@@ -485,15 +482,16 @@ impl Main {
     }
 
     fn print(&mut self, generic: String, erased: String) {
-        self.out
-            .line(format!("    println({})", generic), format!("    println({})", erased));
+        self.out.line(
+            format!("    println({})", generic),
+            format!("    println({})", erased),
+        );
     }
 
     fn statement(&mut self, generic: String, erased: String) {
         self.out
             .line(format!("    {}", generic), format!("    {}", erased));
     }
-
 }
 
 /// Makes a value of `G<k><kind>`: by its constructor, a generic function or a subclass.
@@ -564,8 +562,14 @@ fn use_value(rng: &mut Rng, program: &Program, main: &mut Main) {
     let k = kind;
     let lit = k.literal(rng);
     match rng.below(22) {
-        0 => main.print(k.show(&format!("{name}.get()")), k.show(&cast(&format!("{name}.get()"), k))),
-        1 => main.print(k.show(&format!("{name}.a")), k.show(&cast(&format!("{name}.a"), k))),
+        0 => main.print(
+            k.show(&format!("{name}.get()")),
+            k.show(&cast(&format!("{name}.get()"), k)),
+        ),
+        1 => main.print(
+            k.show(&format!("{name}.a")),
+            k.show(&cast(&format!("{name}.a"), k)),
+        ),
         2 => main.statement(format!("{name}.a = {lit}"), format!("{name}.a = {lit}")),
         3 => main.print(
             k.show(&format!("{name}.put({lit})")),
@@ -591,9 +595,15 @@ fn use_value(rng: &mut Rng, program: &Program, main: &mut Main) {
             Some((operator, operand)) => {
                 main.statement(
                     format!("{name}.a {operator}= {operand}"),
-                    format!("{name}.a = {} {operator} {operand}", cast(&format!("{name}.a"), k)),
+                    format!(
+                        "{name}.a = {} {operator} {operand}",
+                        cast(&format!("{name}.a"), k)
+                    ),
                 );
-                main.print(k.show(&format!("{name}.a")), k.show(&cast(&format!("{name}.a"), k)));
+                main.print(
+                    k.show(&format!("{name}.a")),
+                    k.show(&cast(&format!("{name}.a"), k)),
+                );
             }
             None => main.print(
                 k.show(&format!("{name}.orElse({lit})")),
@@ -610,11 +620,18 @@ fn use_value(rng: &mut Rng, program: &Program, main: &mut Main) {
         7 => {
             // `==` of a read and the value it is replaced by.
             if k.is_object() {
-                main.print(format!("{name}.get() === {name}.a"), format!("{name}.get() === {name}.a"));
+                main.print(
+                    format!("{name}.get() === {name}.a"),
+                    format!("{name}.get() === {name}.a"),
+                );
             } else {
                 main.print(
                     format!("{name}.a == {name}.put({lit})"),
-                    format!("{} == {}", cast(&format!("{name}.a"), k), cast(&format!("{name}.put({lit})"), k)),
+                    format!(
+                        "{} == {}",
+                        cast(&format!("{name}.a"), k),
+                        cast(&format!("{name}.put({lit})"), k)
+                    ),
                 );
             }
         }
@@ -641,14 +658,23 @@ fn use_value(rng: &mut Rng, program: &Program, main: &mut Main) {
         13 => {
             // A closure that reads the value, called after a write.
             let f = main.fresh("f");
-            main.statement(format!("val {f} = {{ {name}.get() }}"), format!("val {f} = {{ {name}.get() }}"));
+            main.statement(
+                format!("val {f} = {{ {name}.get() }}"),
+                format!("val {f} = {{ {name}.get() }}"),
+            );
             main.statement(format!("{name}.a = {lit}"), format!("{name}.a = {lit}"));
-            main.print(k.show(&format!("{f}()")), k.show(&cast(&format!("{f}()"), k)));
+            main.print(
+                k.show(&format!("{f}()")),
+                k.show(&cast(&format!("{f}()"), k)),
+            );
         }
         14 => {
             // Into `Any?`, tested.
             let o = main.fresh("o");
-            main.statement(format!("val {o}: Any? = {name}.get()"), format!("val {o}: Any? = {name}.get()"));
+            main.statement(
+                format!("val {o}: Any? = {name}.get()"),
+                format!("val {o}: Any? = {name}.get()"),
+            );
             main.print(
                 format!("\"${{{o} is Pet}} ${{{o} is Int}} ${{{o} == null}}\""),
                 format!("\"${{{o} is Pet}} ${{{o} is Int}} ${{{o} == null}}\""),
@@ -665,7 +691,10 @@ fn use_value(rng: &mut Rng, program: &Program, main: &mut Main) {
         16 => {
             // A local read, the property replaced, the local read again.
             let v = main.fresh("v");
-            main.statement(format!("val {v} = {name}.a"), format!("val {v} = {}", cast(&format!("{name}.a"), k)));
+            main.statement(
+                format!("val {v} = {name}.a"),
+                format!("val {v} = {}", cast(&format!("{name}.a"), k)),
+            );
             main.statement(format!("{name}.a = {lit}"), format!("{name}.a = {lit}"));
             main.print(k.show(&v), k.show(&v));
         }
@@ -677,17 +706,26 @@ fn use_value(rng: &mut Rng, program: &Program, main: &mut Main) {
                 format!("val {star}: G{class} = {name}"),
             );
             main.print(
-                format!("\"${{{star}.get() ?: \"null\"}} ${{{star}.text()}} ${{{star}.b == null}}\""),
-                format!("\"${{{star}.get() ?: \"null\"}} ${{{star}.text()}} ${{{star}.b == null}}\""),
+                format!(
+                    "\"${{{star}.get() ?: \"null\"}} ${{{star}.text()}} ${{{star}.b == null}}\""
+                ),
+                format!(
+                    "\"${{{star}.get() ?: \"null\"}} ${{{star}.text()}} ${{{star}.b == null}}\""
+                ),
             );
         }
         20 => {
             // Tested through `Any`, with stars.
             let any = main.fresh("any");
             let other = (class + 1) % program.classes.len();
-            main.statement(format!("val {any}: Any = {name}"), format!("val {any}: Any = {name}"));
+            main.statement(
+                format!("val {any}: Any = {name}"),
+                format!("val {any}: Any = {name}"),
+            );
             main.print(
-                format!("\"${{{any} is G{class}<*>}} ${{{any} is G{other}<*>}} ${{{any} is Pet}}\""),
+                format!(
+                    "\"${{{any} is G{class}<*>}} ${{{any} is G{other}<*>}} ${{{any} is Pet}}\""
+                ),
                 format!("\"${{{any} is G{class}}} ${{{any} is G{other}}} ${{{any} is Pet}}\""),
             );
             main.statement(
@@ -701,12 +739,22 @@ fn use_value(rng: &mut Rng, program: &Program, main: &mut Main) {
                 .filter(|&m| matches!(program.subclasses[m], Subclass::Forwarding { base } if base == class))
                 .collect();
             if forwarding.is_empty() {
-                main.print(format!("{name} is G{class}<{}>", k.name()), format!("{name} is G{class}"));
+                main.print(
+                    format!("{name} is G{class}<{}>", k.name()),
+                    format!("{name} is G{class}"),
+                );
             } else {
                 let m = rng.pick(&forwarding);
                 main.statement(
-                    format!("if ({name} is F{m}<{}>) println({}) else println(\"not F{m}\")", k.name(), k.show(&format!("{name}.first()"))),
-                    format!("if ({name} is F{m}) println({}) else println(\"not F{m}\")", k.show(&cast(&format!("{name}.first()"), k))),
+                    format!(
+                        "if ({name} is F{m}<{}>) println({}) else println(\"not F{m}\")",
+                        k.name(),
+                        k.show(&format!("{name}.first()"))
+                    ),
+                    format!(
+                        "if ({name} is F{m}) println({}) else println(\"not F{m}\")",
+                        k.show(&cast(&format!("{name}.first()"), k))
+                    ),
                 );
             }
         }
@@ -717,8 +765,14 @@ fn use_value(rng: &mut Rng, program: &Program, main: &mut Main) {
                 format!("val {e} = E({lit})"),
             );
             main.print(
-                format!("\"${{{e}.wasNull}} ${{{}}}\"", k.show(&format!("{e}.value"))),
-                format!("\"${{{e}.wasNull}} ${{{}}}\"", k.show(&cast(&format!("{e}.value"), k))),
+                format!(
+                    "\"${{{e}.wasNull}} ${{{}}}\"",
+                    k.show(&format!("{e}.value"))
+                ),
+                format!(
+                    "\"${{{e}.wasNull}} ${{{}}}\"",
+                    k.show(&cast(&format!("{e}.value"), k))
+                ),
             );
         }
         _ => {
@@ -736,7 +790,7 @@ fn use_value(rng: &mut Rng, program: &Program, main: &mut Main) {
 /// sinks.
 fn make_other(rng: &mut Rng, program: &Program, main: &mut Main) {
     match rng.below(5) {
-        0 if program.holder && program.classes.len() > 0 => {
+        0 if program.holder && !program.classes.is_empty() => {
             let kind = rng.pick(&KINDS);
             let k = kind.name();
             let h = main.fresh("h");
@@ -745,7 +799,10 @@ fn make_other(rng: &mut Rng, program: &Program, main: &mut Main) {
                 format!("val {h} = H<{k}>(G0({a}, null))"),
                 format!("val {h} = H(G0({a}, null))"),
             );
-            main.print(kind.show(&format!("{h}.deep()")), kind.show(&cast(&format!("{h}.deep()"), kind)));
+            main.print(
+                kind.show(&format!("{h}.deep()")),
+                kind.show(&cast(&format!("{h}.deep()"), kind)),
+            );
             main.print(
                 kind.show(&format!("{h}.swapIn({b})")),
                 kind.show(&cast(&format!("{h}.swapIn({b})"), kind)),
@@ -756,7 +813,11 @@ fn make_other(rng: &mut Rng, program: &Program, main: &mut Main) {
                 format!("val {old} = {h}.replace(G0({b}, {a}))"),
             );
             main.print(
-                format!("\"${{{}}} ${{{}}}\"", kind.show(&format!("{old}.get()")), kind.show(&format!("{h}.inner.orElse({a})"))),
+                format!(
+                    "\"${{{}}} ${{{}}}\"",
+                    kind.show(&format!("{old}.get()")),
+                    kind.show(&format!("{h}.inner.orElse({a})"))
+                ),
                 format!(
                     "\"${{{}}} ${{{}}}\"",
                     kind.show(&cast(&format!("{old}.get()"), kind)),
@@ -773,10 +834,18 @@ fn make_other(rng: &mut Rng, program: &Program, main: &mut Main) {
                 format!("val {p} = P({a}, {b})"),
             );
             let q = main.fresh("q");
-            main.statement(format!("val {q} = {p}.flip()"), format!("val {q} = {p}.flip()"));
+            main.statement(
+                format!("val {q} = {p}.flip()"),
+                format!("val {q} = {p}.flip()"),
+            );
             let c = first.literal(rng);
             main.print(
-                format!("\"${{{}}} ${{{}}} ${{{}}}\"", second.show(&format!("{q}.first")), first.show(&format!("{p}.takeFirst({c})")), first.show(&format!("{p}.first"))),
+                format!(
+                    "\"${{{}}} ${{{}}} ${{{}}}\"",
+                    second.show(&format!("{q}.first")),
+                    first.show(&format!("{p}.takeFirst({c})")),
+                    first.show(&format!("{p}.first"))
+                ),
                 format!(
                     "\"${{{}}} ${{{}}} ${{{}}}\"",
                     second.show(&cast(&format!("{q}.first"), second)),
@@ -791,13 +860,22 @@ fn make_other(rng: &mut Rng, program: &Program, main: &mut Main) {
                 Subclass::Concrete { kind, .. } => {
                     let c = main.fresh("c");
                     let (a, b) = (kind.literal(rng), kind.literal(rng));
-                    main.statement(format!("val {c} = C{m}({a})"), format!("val {c} = C{m}({a})"));
-                    main.print(kind.show(&format!("{c}.bump({b})")), kind.show(&format!("{c}.bump({b})")));
+                    main.statement(
+                        format!("val {c} = C{m}({a})"),
+                        format!("val {c} = C{m}({a})"),
+                    );
+                    main.print(
+                        kind.show(&format!("{c}.bump({b})")),
+                        kind.show(&format!("{c}.bump({b})")),
+                    );
                     main.print(
                         kind.show(&format!("{c}.pick({b}, true)")),
                         kind.show(&cast(&format!("{c}.pick({b}, true)"), kind)),
                     );
-                    main.print(kind.show(&format!("{c}.a")), kind.show(&cast(&format!("{c}.a"), kind)));
+                    main.print(
+                        kind.show(&format!("{c}.a")),
+                        kind.show(&cast(&format!("{c}.a"), kind)),
+                    );
                 }
                 Subclass::Forwarding { base } => {
                     let kind = rng.pick(&KINDS);
@@ -807,7 +885,10 @@ fn make_other(rng: &mut Rng, program: &Program, main: &mut Main) {
                         format!("val {f} = F{m}<{}>({a})", kind.name()),
                         format!("val {f} = F{m}({a})"),
                     );
-                    main.print(kind.show(&format!("{f}.first()")), kind.show(&cast(&format!("{f}.first()"), kind)));
+                    main.print(
+                        kind.show(&format!("{f}.first()")),
+                        kind.show(&cast(&format!("{f}.first()"), kind)),
+                    );
                     // Kept as a value of its superclass, the static type `use_value` assumes.
                     let g = main.fresh("g");
                     main.statement(
@@ -822,7 +903,11 @@ fn make_other(rng: &mut Rng, program: &Program, main: &mut Main) {
             let j = rng.below(program.sources.len());
             let kinds = &program.sources[j];
             let generic = rng.chance(40);
-            let kind = if generic { rng.pick(&KINDS) } else { rng.pick(kinds) };
+            let kind = if generic {
+                rng.pick(&KINDS)
+            } else {
+                rng.pick(kinds)
+            };
             let k = kind.name();
             let s = main.fresh("src");
             let a = kind.literal(rng);
@@ -836,7 +921,10 @@ fn make_other(rng: &mut Rng, program: &Program, main: &mut Main) {
                 format!("val {s}: Src{j}<{k}> = {}", made.0),
                 format!("val {s}: Src{j} = {}", made.1),
             );
-            main.print(kind.show(&format!("{s}.produce()")), kind.show(&cast(&format!("{s}.produce()"), kind)));
+            main.print(
+                kind.show(&format!("{s}.produce()")),
+                kind.show(&cast(&format!("{s}.produce()"), kind)),
+            );
             main.print(format!("{s}.describe()"), format!("{s}.describe()"));
             if program.sources_out[j] && rng.chance(50) {
                 // A source of `K` as a source of words, through `out T`.
@@ -862,7 +950,11 @@ fn make_other(rng: &mut Rng, program: &Program, main: &mut Main) {
             let j = rng.below(program.sinks.len());
             let kinds = &program.sinks[j];
             let generic = rng.chance(40);
-            let kind = if generic { rng.pick(&KINDS) } else { rng.pick(kinds) };
+            let kind = if generic {
+                rng.pick(&KINDS)
+            } else {
+                rng.pick(kinds)
+            };
             let k = kind.name();
             let s = main.fresh("sink");
             let (a, b) = (kind.literal(rng), kind.literal(rng));
@@ -876,7 +968,10 @@ fn make_other(rng: &mut Rng, program: &Program, main: &mut Main) {
                 format!("val {s}: Sink{j}<{k}> = {}", made.0),
                 format!("val {s}: Sink{j} = {}", made.1),
             );
-            main.print(format!("{s}.accept({b}) + {s}.twice({a})"), format!("{s}.accept({b}) + {s}.twice({a})"));
+            main.print(
+                format!("{s}.accept({b}) + {s}.twice({a})"),
+                format!("{s}.accept({b}) + {s}.twice({a})"),
+            );
             if program.sinks_in[j] && rng.chance(50) {
                 // A sink of words as a sink of `K`, through `in T`.
                 let w = main.fresh("sink");
@@ -884,7 +979,10 @@ fn make_other(rng: &mut Rng, program: &Program, main: &mut Main) {
                     format!("val {w}: Sink{j}<{k}> = SinkG{j}<Any?>(null)"),
                     format!("val {w}: Sink{j} = SinkG{j}(null)"),
                 );
-                main.print(format!("{w}.accept({b}) + {w}.twice({a})"), format!("{w}.accept({b}) + {w}.twice({a})"));
+                main.print(
+                    format!("{w}.accept({b}) + {w}.twice({a})"),
+                    format!("{w}.accept({b}) + {w}.twice({a})"),
+                );
             }
         }
         _ => make_generic(rng, program, main),
@@ -937,12 +1035,21 @@ fn program(seed: u64) -> (Vec<(String, String)>, String) {
             main_text.push_str(&second.generic);
         }
         2 => {
-            sources.push(("m0.prism".to_string(), format!("{header}\n{}{}", first.generic, second.generic)));
+            sources.push((
+                "m0.prism".to_string(),
+                format!("{header}\n{}{}", first.generic, second.generic),
+            ));
             main_text.push_str("import m0\n\n");
         }
         _ => {
-            sources.push(("m0.prism".to_string(), format!("{header}\n{}", first.generic)));
-            sources.push(("m1.prism".to_string(), format!("{header}import m0\n\n{}", second.generic)));
+            sources.push((
+                "m0.prism".to_string(),
+                format!("{header}\n{}", first.generic),
+            ));
+            sources.push((
+                "m1.prism".to_string(),
+                format!("{header}import m0\n\n{}", second.generic),
+            ));
             main_text.push_str("import m0\nimport m1\n\n");
         }
     }

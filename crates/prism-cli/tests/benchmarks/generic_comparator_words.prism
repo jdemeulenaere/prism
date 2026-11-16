@@ -1,0 +1,20 @@
+import /prism/core
+
+// A call through `Comparator<Int>` 10 million times, to a generic class that implements it
+// over its own parameter: the interface call reaches the member itself, no thunk between.
+interface Comparator<in T> {
+    fun compare(a: T, b: T): Int
+}
+
+class Same<T> : Comparator<T> {
+    override fun compare(a: T, b: T): Int = if (a == b) 1 else 0
+}
+
+fun main() {
+    val c: Comparator<Int> = Same()
+    var total = 0
+    for (i in 0..<10000000) {
+        total += c.compare(i, i)
+    }
+    println(total)
+}

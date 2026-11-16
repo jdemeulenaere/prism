@@ -95,6 +95,24 @@ Runs: the fixed set (120 seeds) in the suite; 11,960 programs in 240 s before th
 
 What is not done of group 10: the cache (10.2) and reload (10.3) tests. **A hole to close there**: a caller's check key covers its direct imports' ABI hashes only, and an override's form depends on its supertype's file, which the caller need not import; an edit of `m0` that changes `G.pick(x: T)` to a concrete parameter changes the form of `m1`'s `C.pick` without changing `m1`'s ABI hash, so a cached `main` would call it in the old form. Until the form is part of the overriding file's hash (or of its tables fingerprint, D18), a rebuild of the callers is needed after such an edit; `ROADMAP.md` has the line.
 
+## Measurements of the apply
+
+**`generic_timing`** (release, medians of 15 interleaved runs, 2026-11-16 at load averages 12 to 19 from other agents' builds; the targets are not loosened):
+
+| Figure, over its baseline | ns | Target |
+|---|---|---|
+| a `Box<Int>` property read, over a final class's `Int` | +0.03 | 0.2, met |
+| a `Box<Long>` property read | +0.28 | reported |
+| a call through `Comparator<Int>` reaching a typed override through its thunk, over a final member of two `Int`s | +1.61 | 1.2, **missed** |
+| a call through `Comparator<Int>` to a generic class (no thunk; its body compares two words with `==`) | +3.28 | reported |
+| a direct call of an override in the generic form | +1.52 | 0.9, **missed** |
+| a `Box<Int>` made and dropped, over a final class holding an `Any?` | +0.01 | 0.3, met |
+| a `Box<Long>` made and dropped | +3.26 | reported |
+
+The early +1.82 ns of a `Box<Int>` made and dropped is gone against the baseline the requirement names (a class holding an `Any?` pays the same drop glue). **Where the two missed calls go**, counted in the CLIF of `IntOrder.compare(a: Int, b: Int)` in the generic form against the final member: 90 values against 30. The two word parameters are stored to stack slots and registered in the function's shadow frame as roots for the cycle collector (five stores and the head's update and restore), each is loaded and untagged with a checked test (a compare and a branch to a cold raise), and each is released at the end behind a tag test, its root slot cleared. A word that unboxed to an immediate holds no object, so neither its release nor its root is needed: removing them is a MIR fact ("this word is an immediate after the unbox") that the count optimizer of stage 5 is designed to carry, not a cheap local change, and it is left with its line in `ROADMAP.md`. The drop glue that tests a word field in place (task 11.1) was not tried: the made-and-dropped figure it was meant to shrink now meets its target.
+
+**`compile_timing`** (release, `PRISM_ASSERT_TIMING=1`, the same load), the new shapes, in instructions per x4 on average from 256 to 4,096: `generic-classes` type x4.11, mir x4.06, borrow x4.01, lower x4.10, clif x4.04; `generic-uses` type x4.15, mir x4.01, lower x4.16, `inst` 0.7 to 11.5 ms (no instance is made; the stage scans `main`, which grows with the shape, so it is linear, not flat); `generic-hierarchies` type x4.23, lower x4.25; `variance-checks` type x3.91; `generic-overrides` type x4.43, mir x4.05, lower x4.12; `word-locals` lower x3.91, clif x4.01. `object-expressions` type x4.13 after its fix. The whole suite (`PRISM_ASSERT_TIMING=1`, 601 s at load averages 10 to 13) passes: no shape is over a bound in instructions; three are over theirs in time alone and undecided under load (`class-objects` type x4.19, `deep-hierarchies` x4.17, `generic-overrides` x4.42 in instructions).
+
 ## Goals / Non-Goals
 
 **Goals:**

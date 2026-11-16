@@ -84,7 +84,7 @@ All your code runs on the UI thread. `Dispatchers.Default`, `IO` and `Main` are 
 - **Inheritance is Kotlin's.** `open` and `abstract` classes, `interface` with default methods, `override`, `final override`, `protected`, `super.f()` and `super<I>.f()`, and the members of `Any` (`equals`, `hashCode`, `toString`) overridden like any other. An override called while the superclass is constructed sees the subclass's properties unset, as in Kotlin: a number reads 0, an object property throws `UninitializedPropertyAccessException`.
 - **`is`, `as` and smart casts work on objects.** `if (s is Circle) s.radius`, `x as Named`, `x as? Shape`, through `&&`, `return` and casts, as in Kotlin. An `open` property, an `override` that is still open, and a property of an interface are not smart cast, since a subclass may give them a getter: read the property into a `val` first.
 - **Object expressions and `fun interface` are Kotlin's.** `object : Listener { override fun onClick() { ... } }`, `object { val x = 1 }`, `fun interface Transform { fun apply(n: Int): Int }` with `Transform { it + 1 }`, `Transform(f)` and a lambda passed where a `Transform` is expected. An object keeps what its members use as a lambda that is stored keeps it: an object is shared, a number copied. It cannot capture a `var` local yet, since it would not see later writes: hold the value in an object (`class Counter { var n = 0 }`) and capture that. An object that the object it captures holds (a listener stored in its button) is a cycle, which `--check-allocations` reports until the collector of cycles lands.
-- **Not yet.** Secondary constructors, two member functions of one name, `by`, `data class`, `enum class`, `sealed`, `object` declarations, generic interfaces and classes, `when` with `is` branches. Under `--watch`, adding or removing an override, a supertype or an open member runs `main` again; editing a body does not.
+- **Not yet.** Secondary constructors, two member functions of one name, `by`, `data class`, `enum class`, `sealed`, `object` declarations, `when` with `is` branches. Under `--watch`, adding or removing an override, a supertype or an open member runs `main` again; editing a body does not.
 - **Sealed types.** Declare the subclasses in the same file as the sealed class or interface.
 - **Not supported.** Class delegation (`class A(b: B) : I by b`): write the forwarding methods. A named class inside a function: declare it `private` in the file. Also `contract { }`, `provideDelegate` and `expect`/`actual`.
 
@@ -92,6 +92,11 @@ All your code runs on the UI thread. `Dispatchers.Default`, `IO` and `Main` are 
 
 - When the compiler asks for a type argument, write it: `buildList<String> { … }`, `emptyList<Post>()`. It asks more often than Kotlin for an argument of an overloaded function, when the overloads give that argument different types.
 - `out` and `in` are for declarations (`interface Source<out T>`). At a use (`MutableList<out T>`), add a type parameter or write `*`.
+- Generic classes and interfaces are Kotlin's (`class Box<T>(var value: T)`, `interface Source<out T>`, `Box<*>`), compiled once, so a type argument is something an `Any` holds: a number, a `Boolean`, a `Char`, a `String`, a class, an interface or the nullable of one. A struct, a list or a function type is not one yet: write a class or a `fun interface`.
+- In a member's declared types, a class's type parameter stands as itself, nullable, or inside another class or interface type: `class Button<T>(val onClick: (T) -> Unit)` and a `List<T>` property are not supported yet; declare an extension function, or take a `fun interface` over `T`.
+- A generic function whose body alone gives an unbounded `T` to a class asks for `<T : Any?>`, which is valid Kotlin.
+- A test checks a class's arguments only when they are `*` or implied by the operand (`x is Box<*>`; `s is Cell<Int>` for `s: Source<Int>`); a cast checks the class only, and a wrong argument fails at the read.
+- Numbers are not `Comparable` yet, and `Comparator<in T>` accepts an assignment Kotlin's invariant one rejects.
 
 ## 7. Using a Rust crate
 

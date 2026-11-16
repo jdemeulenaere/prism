@@ -395,7 +395,9 @@ impl TypeChecker {
                 self.knows_generic_classes = Some(known);
                 known
             }
-        } || ordered.iter().any(|(class, _, _)| !class.type_parameters.is_empty());
+        } || ordered
+            .iter()
+            .any(|(class, _, _)| !class.type_parameters.is_empty());
         if any_generic && !self.imported_conventions_applied {
             self.imported_conventions_applied = true;
             // Another file's classes first, bases first: an override there takes the form of
@@ -1309,7 +1311,10 @@ impl TypeChecker {
                         .return_type
                         .as_ref()
                         .map_or(Type::Error, |ty| type_from_abi(ty, &class_parameters));
-                    (function_key(&member.name), Type::function(false, params, ret))
+                    (
+                        function_key(&member.name),
+                        Type::function(false, params, ret),
+                    )
                 })
                 .collect();
             self.hidden_member_signatures.insert(id.clone(), signatures);

@@ -1,0 +1,16 @@
+import /prism/core
+
+// A `T` property of a `Box<Int>` read 50 million times: a load of the word and its checked
+// unbox to an `Int` (D3 of `generic-classes`).
+class Box<T>(val value: T) {
+    private val pad: Int = 0
+}
+
+fun main() {
+    val b = Box(1)
+    var total = 0
+    for (i in 0..<50000000) {
+        total += b.value
+    }
+    println(total)
+}

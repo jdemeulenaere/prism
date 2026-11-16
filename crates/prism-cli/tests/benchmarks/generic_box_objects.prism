@@ -1,0 +1,14 @@
+import /prism/core
+
+// A `Box<Int>` made and dropped 10 million times, its value read once: the constructor stores
+// the number tagged in a word (D2 of `generic-classes`).
+class Box<T>(val value: T)
+
+fun main() {
+    var total = 0
+    for (i in 0..<10000000) {
+        val b = Box(1)
+        total += b.value
+    }
+    println(total)
+}

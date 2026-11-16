@@ -172,7 +172,8 @@ impl TypeChecker {
                     .filter(|property| property.field.is_some())
                     .and_then(|property| property.ty.clone())
                     .filter(super::generic_members::is_word_position);
-                declared.zip(self.member_arguments(&reached, id))
+                declared
+                    .zip(self.member_arguments(&reached, id))
                     .map(|(ty, arguments)| ty.substitute(&arguments))
             }
             _ => None,
