@@ -98,6 +98,10 @@ A property MAY be `open` or `abstract` and MAY be overridden by a stored or a co
 - **WHEN** `interface Named { val name: Int }`, `open class Base { open val level: Int = 1 }`, `class A(override val name: Int) : Named, Base()`, `class B : Named, Base() { override val name: Int get() = 20; override val level: Int = 5; fun below(): Int = super.level }` are declared and `fun show(n: Named, b: Base): Int = n.name + b.level` and `fun main() { val b = B(); println(show(A(7), A(7))); println(show(b, b)); println(b.below()) }` run with `--check-allocations`
 - **THEN** stdout is `8`, `25` and `1`, one per line, and the exit status is 0
 
+#### Scenario: An open property of a lent type
+- **WHEN** `open class Base { open val items: List<Int> = listOf(1) }` is checked, importing the list library
+- **THEN** the type checker emits `E4044` at `items`, saying that an open or overriding property of a type that is not `Copy` is not supported yet and suggesting to make it final
+
 ### Requirement: Protected Members Are Visible in Subclasses
 A `protected` member or constructor MUST be visible in the body of its class and of every subclass, the lambdas and nested classes written there included, on a receiver whose type is the class where the access is written or a subtype of it. A use anywhere else MUST be `E4007`, and a member of an interface MUST NOT be `protected` (`E4044`).
 

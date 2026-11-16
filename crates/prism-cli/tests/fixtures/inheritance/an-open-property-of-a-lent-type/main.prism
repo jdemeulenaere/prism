@@ -1,0 +1,12 @@
+// expect: E4044
+// run: 1
+import /prism/core
+import /prism/collections/list_of
+
+open class Base {
+    open val items: List<Int> = listOf(1)
+}
+
+fun main() {
+    println(Base().items.size)
+}

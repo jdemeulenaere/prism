@@ -181,11 +181,46 @@ impl TypeChecker {
             self.preinferred_arguments.len(),
             self.watched_arguments.len()
         );
+        self.explain_lent_overridable_properties();
         let file = self.finish_file(source_file);
         let recursion =
             crate::recursion::check_polymorphic_recursion(source_file, &file, &self.errors);
         self.errors.extend(recursion);
         file
+    }
+
+    /// Replaces the `E4017` of the getter written for an open or overriding stored property
+    /// whose type is lent rather than copied out of an object (a list, a string, a struct that
+    /// is not `Copy`): the accessor that a table position needs would take the value out, and
+    /// the error named the property's hidden backing field (`items#field`). It is `E4044`,
+    /// saying what to write instead.
+    fn explain_lent_overridable_properties(&mut self) {
+        for error in &mut self.errors {
+            let TypeError::CannotMoveOut {
+                source, ty, span, ..
+            } = error
+            else {
+                continue;
+            };
+            let Some(property) = source
+                .strip_prefix("field '")
+                .and_then(|rest| rest.split_once("#field'"))
+                .map(|(name, _)| name.to_string())
+            else {
+                continue;
+            };
+            *error = TypeError::InvalidClassDeclaration {
+                message: format!(
+                    "the open or overriding property '{}' of type '{}' is not supported yet: it is read through an accessor a subclass can replace, which would take a value of a type that is not 'Copy' out of the object",
+                    property, ty
+                ),
+                help: Some(format!(
+                    "make '{}' final (no 'open' or 'override'), or declare an open function that returns what callers need",
+                    property
+                )),
+                span: *span,
+            };
+        }
     }
 
     /// The typed tree of the file: its items in source order, structs and enums from the type

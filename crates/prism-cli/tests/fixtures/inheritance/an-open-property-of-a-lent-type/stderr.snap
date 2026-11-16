@@ -1,0 +1,5 @@
+error[E4044]: the open or overriding property 'items' of type 'List<Int>' is not supported yet: it is read through an accessor a subclass can replace, which would take a value of a type that is not 'Copy' out of the object
+  --> main.prism:7:14
+    7 |     open val items: List<Int> = listOf(1)
+      |              ^
+   = help: make 'items' final (no 'open' or 'override'), or declare an open function that returns what callers need
