@@ -1,0 +1,30 @@
+window 200x120
+  column #1 0,0 200x86 arrangement spacedBy(2) padding(4)
+    row #2 4,4 192x30 fillMaxWidth
+      text #3 4,4 152x20 "left" weight(1.0)
+      spacer #4 156,4 10x0 width(10)
+      box #5 166,4 30x30 alignment Center size(30x30)
+        text #6 177,9 8x20 "b"
+    box #7 4,36 192x24 contentColor #FF1D1B20 padding(2) background(#FFFEF7FF)
+      row #8 6,38 188x20
+        text #9 6,38 24x20 "one"
+        text #10 30,38 109x20 "two" weight(2.0)
+        text #11 139,38 55x20 "three" weight(1.0)
+    box #12 4,62 40x20
+      text #13 4,62 40x20 "under"
+      text #14 12,62 32x20 "over" align(BottomEnd)
+window 300x120
+  column #1 0,0 300x86 arrangement spacedBy(2) padding(4)
+    row #2 4,4 292x30 fillMaxWidth
+      text #3 4,4 252x20 "left" weight(1.0)
+      spacer #4 256,4 10x0 width(10)
+      box #5 266,4 30x30 alignment Center size(30x30)
+        text #6 277,9 8x20 "b"
+    box #7 4,36 292x24 contentColor #FF1D1B20 padding(2) background(#FFFEF7FF)
+      row #8 6,38 288x20
+        text #9 6,38 24x20 "one"
+        text #10 30,38 176x20 "two" weight(2.0)
+        text #11 206,38 88x20 "three" weight(1.0)
+    box #12 4,62 40x20
+      text #13 4,62 40x20 "under"
+      text #14 12,62 32x20 "over" align(BottomEnd)

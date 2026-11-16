@@ -427,7 +427,7 @@ impl TreeBuilder {
     /// Gives `node` the measure policy `function`.
     pub fn set_policy(&mut self, node: NodeId, function: FunctionValue) -> &mut Self {
         let id = self.register(HandlerKind::Measure, function);
-        self.tree.set_measure_policy(node, id);
+        self.tree.set_measure_policy(node, id, false);
         self
     }
 

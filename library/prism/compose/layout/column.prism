@@ -27,7 +27,7 @@ public compose fun Column(
     horizontalAlignment: Alignment = Alignment.Start,
     content: compose ColumnScope.() -> Unit,
 ) {
-    LayoutNode(
+    ToolkitLayoutNode(
         columnKind,
         { measurables, constraints -> measureLine(true, measurables, constraints) },
         modifier,

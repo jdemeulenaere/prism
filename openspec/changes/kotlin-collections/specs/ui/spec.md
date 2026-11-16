@@ -27,3 +27,10 @@
 #### Scenario: A policy that keeps its list
 - **WHEN** a measure policy stores its `measurables` in a remembered `MutableList` holder and a later frame lays the node out again
 - **THEN** the kept list still holds the measurables it was given, unchanged by the later pass, and the program passes `--check-allocations`
+
+### Requirement: The Toolkit's Layouts Are Lent Their Children's Objects
+The toolkit's own layouts (`Box`, `Row`, `Column`, `Surface`, `Spacer`) MUST register their policies as lent their children's own `NodeMeasurable` objects (`&List<NodeMeasurable>`), which they read with no cast. Such a policy MUST never be called with a child that lacks its object: its measurement reports an error, as a raising policy's does.
+
+#### Scenario: The toolkit's layouts read their children without a cast
+- **WHEN** a column of rows of boxes, texts and spacers, with paddings and weights, is laid out headless at two widths under `--check-allocations`
+- **THEN** it lays out and draws as before, and no toolkit policy's body holds a cast or a type test of a measurable

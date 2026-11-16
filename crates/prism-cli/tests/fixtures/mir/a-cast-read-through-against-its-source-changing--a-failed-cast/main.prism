@@ -1,0 +1,26 @@
+// expect: ok
+// run: 101
+import /prism/core
+import /prism/collections/list_of
+
+interface Shape
+
+class Square(val side: Long) : Shape
+
+class Circle(val radius: Long) : Shape
+
+// The cast fails while the loop holds its list, a string and the other shapes.
+fun total(shapes: &List<Shape>, label: String): Long {
+    var sum = 0L
+    for (shape in shapes) {
+        sum += (shape as Square).side
+        println("$label $sum")
+    }
+    return sum
+}
+
+fun main() {
+    val shapes: List<Shape> = listOf(Square(2L), Square(3L), Circle(4L), Square(5L))
+    val label = "sum" + " so far"
+    println(total(&shapes, label))
+}

@@ -1,0 +1,75 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/collections/list_of
+
+interface Shape
+
+struct Size : Copy {
+    val width: Int
+    val height: Int
+}
+
+class Square(val side: Long) : Shape {
+    override fun toString(): String = "Square($side)"
+}
+
+class Rect(val size: Size, var area: Int) : Shape
+
+class Holder(var shape: Shape)
+
+// The cast's source is a parameter lent to the function.
+fun sideOf(s: &Shape): Long = (s as Square).side
+
+// The cast's result returned: it takes its share.
+fun asSquare(s: &Shape): Square = s as Square
+
+fun printSide(square: Square) {
+    println("passed ${square.side}")
+}
+
+fun main() {
+    // The source replaced in the same statement, after the read, and read again.
+    var s: Shape = Square(1L)
+    val first = (s as Square).side + if (s is Square) {
+        s = Square(5L)
+        10L
+    } else {
+        0L
+    }
+    println("first $first, then ${(s as Square).side}")
+
+    // The source the last reference: its holder let go of the object before the read.
+    val holder = Holder(Square(7L))
+    val kept: Shape = holder.shape
+    holder.shape = Square(8L)
+    println("kept ${(kept as Square).side}, holder ${(holder.shape as Square).side}")
+
+    // Through a borrow lent to a function, and over a borrowed loop.
+    val shapes: List<Shape> = listOf(Square(2L), Square(3L), Square(4L))
+    var sum = 0L
+    for (shape in shapes) {
+        sum += sideOf(shape) + (shape as Square).side
+    }
+    println("sum $sum")
+
+    // A field path of a struct property, and a var property.
+    val r: Shape = Rect(Size(3, 4), 12)
+    println("width ${(r as Rect).size.width}, area ${(r as Rect).area}")
+    (r as Rect).area = 13
+    println("area now ${(r as Rect).area}")
+
+    // A cast through Any.
+    val word: Any = Square(9L)
+    println("word ${(word as Square).side}")
+
+    // The cast's result stored, returned and passed: each takes its share.
+    val stored = s as Square
+    s = Square(6L)
+    println("stored ${stored.side}, now ${(s as Square).side}")
+    val returned = asSquare(holder.shape)
+    holder.shape = Square(11L)
+    println("returned ${returned.side}, holder ${(holder.shape as Square).side}")
+    printSide(s as Square)
+    println("$stored $returned")
+}

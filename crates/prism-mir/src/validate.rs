@@ -1178,6 +1178,28 @@ impl Validator<'_> {
             }
             // An unbox reads a word in place, through a shared borrow, when its result is
             // `Copy`, and consumes the word otherwise (D7 of `uniform-words`).
+            // A cast whose result is only read through is a borrow (owner's decision 1 of
+            // `kotlin-collections` after its tasks 5.1 to 5.3): a shared borrow of a word, tested
+            // in place, gives a shared borrow of the class object it holds.
+            Rvalue::Unbox(operand) if matches!(ty, Type::Reference { mutable: false, .. }) => {
+                let Type::Reference { inner: class, .. } = ty else {
+                    unreachable!()
+                };
+                if !matches!(class.as_ref(), Type::Rc(_)) || !self.types.is_object_reference(class)
+                {
+                    self.report(format!("{} unboxes a borrow into a {}", at, ty));
+                }
+                match self.operand_type(operand, at) {
+                    Some(Type::Reference {
+                        mutable: false,
+                        inner,
+                    }) if inner.is_word() || self.is_object_word(&inner) => {}
+                    Some(found) => {
+                        self.report(format!("{} unboxes a {} into a {}", at, found, ty));
+                    }
+                    None => {}
+                }
+            }
             Rvalue::Unbox(operand) | Rvalue::UnboxOrNull(operand) => {
                 let safe = matches!(rvalue, Rvalue::UnboxOrNull(_));
                 if !(ty.has_word_form() || self.is_object_word(ty))

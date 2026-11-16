@@ -179,16 +179,35 @@ impl ChainEntry {
 /// after each layout step (the step's position plus one), each a counted reference the node
 /// holds until it goes. A measurable names a node and a position, nothing else, so one made for
 /// a position stays the position's whatever chain the node is given later.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Measurables {
-    /// By position; 0 where the node has none.
-    words: Vec<u64>,
+    /// The node's own, as its parent's child (position 0), or [`ABSENT_MEASURABLE`]: in the
+    /// node itself, since every policy call reads it for each child.
+    own: u64,
+    /// By position from 1, the rest of the chain after each step; 0 where the node has none.
+    rest: Vec<u64>,
+}
+
+impl Default for Measurables {
+    fn default() -> Self {
+        Self {
+            own: ABSENT_MEASURABLE,
+            rest: Vec::new(),
+        }
+    }
 }
 
 impl Measurables {
     /// The measurable of `position`, if the node has one.
     pub fn get(&self, position: usize) -> Option<u64> {
-        self.words.get(position).copied().filter(|word| *word != 0)
+        match position {
+            0 => (self.own != ABSENT_MEASURABLE).then_some(self.own),
+            _ => self
+                .rest
+                .get(position - 1)
+                .copied()
+                .filter(|word| *word != 0),
+        }
     }
 
     /// The word a policy or a step is given for `position`: its measurable, or
@@ -197,13 +216,24 @@ impl Measurables {
         self.get(position).unwrap_or(ABSENT_MEASURABLE)
     }
 
+    /// The node's own measurable, as its parent's child, or [`ABSENT_MEASURABLE`]: one load.
+    pub fn own(&self) -> u64 {
+        self.own
+    }
+
     /// Holds `word`, a reference the caller gives up, as the measurable of `position`,
     /// releasing the one it replaces.
     pub fn set(&mut self, position: usize, word: u64) {
-        if self.words.len() <= position {
-            self.words.resize(position + 1, 0);
-        }
-        let old = std::mem::replace(&mut self.words[position], word);
+        let slot = match position {
+            0 => &mut self.own,
+            _ => {
+                if self.rest.len() < position {
+                    self.rest.resize(position, 0);
+                }
+                &mut self.rest[position - 1]
+            }
+        };
+        let old = std::mem::replace(slot, word);
         release_word(old);
     }
 
@@ -224,7 +254,8 @@ impl Measurables {
 
 impl Drop for Measurables {
     fn drop(&mut self) {
-        for word in self.words.drain(..) {
+        release_word(std::mem::replace(&mut self.own, ABSENT_MEASURABLE));
+        for word in self.rest.drain(..) {
             release_word(word);
         }
     }
@@ -232,8 +263,10 @@ impl Drop for Measurables {
 
 /// The word a policy or a step is given for a position whose node has no measurable: the `Int`
 /// 0, an immediate that owns nothing. Only a node the node functions of `/prism/compose/ui` did
-/// not make lacks one (the runtime's own tests build such trees), and Prism code that met it
-/// would fail its cast to `NodeMeasurable` rather than read through it.
+/// not make lacks one (the runtime's own tests build such trees): Prism code that met it would
+/// fail its cast to `NodeMeasurable` rather than read through it, and a toolkit layout's
+/// policy, which reads its children with no cast, is not called with it (its measurement
+/// reports an error, as a raising policy's does).
 pub const ABSENT_MEASURABLE: u64 =
     prism_runtime::word_layout::narrow(prism_runtime::word_layout::INT, 0);
 
@@ -241,7 +274,7 @@ pub const ABSENT_MEASURABLE: u64 =
 /// calls no generated code. The words of the crate's own tests are immediates, which own
 /// nothing.
 fn release_word(word: u64) {
-    if word != 0 {
+    if word != 0 && word != ABSENT_MEASURABLE {
         // SAFETY: the word is a reference the node held, or an immediate.
         unsafe { prism_runtime::prism_rt_word_release(word) }
     }
@@ -272,6 +305,8 @@ pub struct Node {
     pub value_change: Option<HandlerId>,
     /// The measure policy of a node of a policy kind (D8 of `layout-primitive`).
     pub policy: Option<HandlerId>,
+    /// Whether the policy is a toolkit layout's, lent only its children's own measurables.
+    pub policy_lends_nodes: bool,
     /// Its first `weight` (0.0 for none) with its `fill`, and its first `align`, as its
     /// parent's policy reads them: [`Node::weight`] and [`Node::own_alignment`], kept when the
     /// chain is set so that a policy's read is one load.
@@ -320,6 +355,7 @@ impl Node {
             chain: Vec::new(),
             value_change: None,
             policy: None,
+            policy_lends_nodes: false,
             parent_data: (0.0, false, None),
             last_constraints: None,
             size: Size::ZERO,

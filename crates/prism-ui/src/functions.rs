@@ -111,6 +111,14 @@ pub static UI_FUNCTIONS: &[RuntimeFunction] = &[
         raises: false,
     },
     RuntimeFunction {
+        name: "prism_ui_register_node_measure_policy",
+        address: address(prism_ui_register_node_measure_policy as *const ()),
+        parameters: &[Pointer],
+        result: Some(I64),
+        never_returns: false,
+        raises: false,
+    },
+    RuntimeFunction {
         name: "prism_ui_register_measure_policy",
         address: address(prism_ui_register_measure_policy as *const ()),
         parameters: &[Pointer],

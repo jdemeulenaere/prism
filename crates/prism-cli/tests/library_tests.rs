@@ -1512,3 +1512,42 @@ fn a_broken_library_module_is_compiled_at_run_time() {
     assert_eq!(with_image, error_with(None));
     std::fs::remove_dir_all(&directory).ok();
 }
+
+/// ui, "The toolkit's layouts read their children without a cast" (the owner's decision 1 of
+/// `kotlin-collections` after its tasks 5.1 to 5.3): the policies of `Box`, `Row`, `Column`,
+/// `Surface` and `Spacer` are lent their children's own `NodeMeasurable`s, so no toolkit
+/// policy's body casts or tests a measurable, which cost the resize frame a class test per child.
+#[test]
+fn the_toolkit_s_layouts_read_their_children_without_a_cast() {
+    for file in [
+        "compose/layout/box",
+        "compose/layout/row_column",
+        "compose/layout/row",
+        "compose/layout/column",
+        "compose/layout/spacer",
+        "compose/material3/surface",
+    ] {
+        let path = library_directory().join(format!("{}.prism", file));
+        let source = std::fs::read_to_string(&path).unwrap();
+        let code: String = source
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        for word in [" as ", " as? ", " is ", " !is "] {
+            assert!(
+                !code.contains(word),
+                "{} holds `{}`: its policy reads its lent NodeMeasurables directly",
+                file,
+                word.trim()
+            );
+        }
+        if file != "compose/layout/row_column" {
+            assert!(
+                source.contains("ToolkitLayoutNode(") || source.contains("ToolkitLeafLayoutNode("),
+                "{} registers its policy as a toolkit layout's",
+                file
+            );
+        }
+    }
+}

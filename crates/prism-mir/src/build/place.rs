@@ -53,6 +53,14 @@ impl Builder<'_> {
                 self.lower_adapter(destination, id, &ty, span)
             }
             kind if kind.is_place() => {
+                if let Some(destination) = destination {
+                    if self.is_copy(&ty) {
+                        if let Some(operand) = self.borrowed_cast_read(id, &ty, span) {
+                            self.assign(destination.clone(), Rvalue::Use(operand), span);
+                            return;
+                        }
+                    }
+                }
                 let place = self.place(id);
                 match destination {
                     None => self.push_statement(StatementKind::Read(place), span),
@@ -456,7 +464,13 @@ impl Builder<'_> {
         match &expression.kind {
             ExpressionKind::Literal(literal) => Operand::Constant(Self::constant(literal, &ty)),
             ExpressionKind::Move { place } => Operand::Move(self.place(*place), span),
-            ExpressionKind::Copy { place } => Operand::Copy(self.place(*place), span),
+            ExpressionKind::Copy { place } => {
+                let place = *place;
+                if let Some(operand) = self.borrowed_cast_read(place, &ty, span) {
+                    return operand;
+                }
+                Operand::Copy(self.place(place), span)
+            }
             ExpressionKind::Coerce {
                 value,
                 kind: CoercionKind::Subtype,
@@ -481,6 +495,9 @@ impl Builder<'_> {
                         ty
                     );
                 }
+                if let Some(operand) = self.borrowed_cast_read(id, &ty, span) {
+                    return operand;
+                }
                 Operand::Copy(self.place(id), span)
             }
             _ => {
@@ -489,6 +506,110 @@ impl Builder<'_> {
                 Operand::Move(Place::local(local), span)
             }
         }
+    }
+
+    /// `(x as C).p`, a `Copy` property `p` (or a field path of one) read out of the object a
+    /// cast to the class `C` gives, where `x` is a binding or the referent of a shared borrow a
+    /// binding holds: the cast is a borrow (owner's decision 1 of `kotlin-collections` after its
+    /// tasks 5.1 to 5.3). The word is tested in place through a shared borrow of `x`, which
+    /// gives a `&C` (`Rvalue::Unbox` into a reference), and the property is copied out of the
+    /// object at once into a temporary, so the cast takes no share and has no drop: one class
+    /// test where a share, the test and a release were. It is valid because nothing runs
+    /// between the test and the copy (the borrow, the test, then the load), so whatever holds
+    /// `x` holds the object for the read; a raise of the test releases nothing the cast took.
+    /// Any other use of a cast's result (stored, returned, passed, a receiver of a call, a
+    /// property that is not `Copy`) takes its share as before. `None` when `id` is not that
+    /// shape.
+    fn borrowed_cast_read(&mut self, id: ExpressionId, ty: &Type, span: Span) -> Option<Operand> {
+        let mut fields = Vec::new();
+        let mut current = id;
+        while let ExpressionKind::Field { base, index, .. } = &self.expression(current).kind {
+            fields.push(*index);
+            current = *base;
+        }
+        if fields.is_empty() || self.current.is_none() {
+            return None;
+        }
+        let ExpressionKind::Deref { pointer: temporary } = self.expression(current).kind else {
+            return None;
+        };
+        let ExpressionKind::Temporary { value: cast } = self.expression(temporary).kind else {
+            return None;
+        };
+        if self.preallocated.contains_key(&temporary) {
+            return None;
+        }
+        let cast_expression = self.expression(cast);
+        let (class, cast_span) = (cast_expression.ty.clone(), cast_expression.span);
+        let ExpressionKind::Coerce {
+            value: shared,
+            kind: CoercionKind::Unbox,
+        } = cast_expression.kind
+        else {
+            return None;
+        };
+        if !matches!(class, Type::Rc(_)) || !self.is_object_reference(&class) {
+            return None;
+        }
+        let ExpressionKind::Share { place: source } = self.expression(shared).kind else {
+            return None;
+        };
+        // A binding, or what a binding of a shared borrow refers to: no path through a field,
+        // whose guards and accesses this rule does not take part in.
+        let source_expression = self.expression(source);
+        let binding = match &source_expression.kind {
+            ExpressionKind::Local(_) => true,
+            ExpressionKind::Deref { pointer } => {
+                let pointer = self.expression(*pointer);
+                matches!(pointer.kind, ExpressionKind::Local(_))
+                    && matches!(pointer.ty, Type::Reference { mutable: false, .. })
+            }
+            _ => false,
+        };
+        if !binding {
+            return None;
+        }
+        let word_type = source_expression.ty.clone();
+        let source_place = self.place(source);
+        let borrow = self.new_temporary(
+            Type::Reference {
+                mutable: false,
+                inner: Box::new(word_type),
+            },
+            cast_span,
+        );
+        self.assign(
+            Place::local(borrow),
+            Rvalue::Borrow {
+                mutable: false,
+                origin: crate::mir::BorrowOrigin::Operator,
+                place: source_place,
+            },
+            cast_span,
+        );
+        let reference = self.new_temporary(
+            Type::Reference {
+                mutable: false,
+                inner: Box::new(class),
+            },
+            cast_span,
+        );
+        self.assign(
+            Place::local(reference),
+            Rvalue::Unbox(Operand::Copy(Place::local(borrow), cast_span)),
+            cast_span,
+        );
+        let mut place = Self::deref(Self::deref(Place::local(reference)));
+        for index in fields.into_iter().rev() {
+            place = place.project(Projection::Field(index));
+        }
+        let value = self.new_temporary(ty.clone(), span);
+        self.assign(
+            Place::local(value),
+            Rvalue::Use(Operand::Copy(place, span)),
+            span,
+        );
+        Some(Operand::Copy(Place::local(value), span))
     }
 
     /// The operands of `values`, evaluated in this order (D5). An operand reading a place that

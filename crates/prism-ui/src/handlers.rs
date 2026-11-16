@@ -35,6 +35,12 @@ pub enum HandlerKind {
     /// `MeasureScope.(&ModifierElement, Measurable, Constraints) -> MeasureResult`, the
     /// element measurer of `/prism/compose/ui` (D2 of `layout-in-prism`).
     ElementMeasurer,
+    /// `MeasureScope.(&List<NodeMeasurable>, Constraints) -> MeasureResult`, the measure
+    /// policy of a toolkit layout (`Box`, `Row`, `Column`, `Surface`, `Spacer`), which is lent
+    /// each child's own `NodeMeasurable` and never a node without one (owner's decision 1 of
+    /// `kotlin-collections` after its tasks 5.1 to 5.3): its loops read a child's node with no
+    /// cast.
+    NodeMeasure,
 }
 
 impl HandlerKind {
@@ -47,6 +53,7 @@ impl HandlerKind {
             HandlerKind::Measure => 4,
             HandlerKind::LayoutModifier => 5,
             HandlerKind::ElementMeasurer => 6,
+            HandlerKind::NodeMeasure => 7,
         }
     }
 }
@@ -66,6 +73,17 @@ pub fn tag(id: HandlerId, kind: HandlerKind) -> UiResult<HandlerId> {
 pub fn check(id: HandlerId, kind: HandlerKind) -> UiResult<()> {
     match prism_compose::handlers::tag(Handle(id.0)) {
         Some(tag) if tag == kind.tag() || tag == 0 => Ok(()),
+        Some(_) => Err(HANDLER_OF_ANOTHER_TYPE),
+        None => Err(STALE_HANDLER),
+    }
+}
+
+/// Checks that `id` names a live measure policy, and gives whether it is a toolkit layout's
+/// ([`HandlerKind::NodeMeasure`]), lent only its children's own measurables.
+pub fn check_policy(id: HandlerId) -> UiResult<bool> {
+    match prism_compose::handlers::tag(Handle(id.0)) {
+        Some(tag) if tag == HandlerKind::NodeMeasure.tag() => Ok(true),
+        Some(tag) if tag == HandlerKind::Measure.tag() || tag == 0 => Ok(false),
         Some(_) => Err(HANDLER_OF_ANOTHER_TYPE),
         None => Err(STALE_HANDLER),
     }

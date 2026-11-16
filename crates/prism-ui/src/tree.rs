@@ -405,12 +405,18 @@ impl UiTree {
 
     /// Gives a node its measure policy (D8 of `layout-primitive`): one other than the policy
     /// it names marks the node for measuring; the same one keeps its measurement.
-    pub fn set_measure_policy(&mut self, id: NodeId, named: HandlerId) -> Option<()> {
+    pub fn set_measure_policy(
+        &mut self,
+        id: NodeId,
+        named: HandlerId,
+        lends_nodes: bool,
+    ) -> Option<()> {
         let node = self.node_mut(id)?;
         if node.policy == Some(named) {
             return Some(());
         }
         node.policy = Some(named);
+        node.policy_lends_nodes = lends_nodes;
         self.mark_needs_measure(id);
         Some(())
     }
@@ -710,16 +716,16 @@ mod tests {
         let column = tree.create_kind(NodeKind::Column);
         tree.place_after(root, None, column);
         let first = handlers::register(HandlerKind::Measure, policy(NodeKind::Column).unwrap());
-        tree.set_measure_policy(column, first).unwrap();
+        tree.set_measure_policy(column, first, false).unwrap();
         assert_eq!(tree.node(column).unwrap().policy, Some(first));
         clean(&mut tree);
         // The same policy, as a group that makes an equal one again keeps its handle, changes
         // nothing.
-        tree.set_measure_policy(column, first).unwrap();
+        tree.set_measure_policy(column, first, false).unwrap();
         assert!(!tree.needs_layout(), "the same policy changes nothing");
         // Another policy marks the node.
         let other = handlers::register(HandlerKind::Measure, counting_policy());
-        tree.set_measure_policy(column, other).unwrap();
+        tree.set_measure_policy(column, other, false).unwrap();
         assert_eq!(tree.node(column).unwrap().policy, Some(other));
         assert!(tree.node(column).unwrap().needs_measure);
         tree.release(column);

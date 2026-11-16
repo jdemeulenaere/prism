@@ -5,7 +5,7 @@ import /prism/compose/ui/{constraints, measure_scope, modifier, node}
 
 // An empty node whose size comes from its modifier and its constraints.
 public compose fun Spacer(modifier: Modifier) {
-    LeafLayoutNode(
+    ToolkitLeafLayoutNode(
         spacerKind,
         { measurables, constraints -> layout(constraints.minWidth, constraints.minHeight) {} },
         modifier,

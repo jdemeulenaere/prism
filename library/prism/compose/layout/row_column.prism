@@ -29,7 +29,7 @@ private fun oriented(
 // helper is a call through the function table in Tier 1 code.
 internal fun MeasureScope.measureLine(
     vertical: Bool,
-    measurables: &List<Measurable>,
+    measurables: &List<NodeMeasurable>,
     constraints: Constraints,
 ): MeasureResult {
     val properties = prism_ui_line_properties(node)
@@ -46,7 +46,7 @@ internal fun MeasureScope.measureLine(
     var totalWeight = 0.0
     var weighted = 0
     for (measurable in measurables) {
-        val child = (measurable as NodeMeasurable).node
+        val child = measurable.node
         val weight = prism_ui_parent_data(child).weight
         if (bounded && weight > 0.0) {
             totalWeight += weight
@@ -79,7 +79,7 @@ internal fun MeasureScope.measureLine(
         var given = 0
         var seen = 0
         for (measurable in measurables) {
-            val child = (measurable as NodeMeasurable).node
+            val child = measurable.node
             val data = prism_ui_parent_data(child)
             if (data.weight > 0.0) {
                 seen += 1
@@ -115,7 +115,7 @@ internal fun MeasureScope.measureLine(
     return layout(width, height) {
         var position = start
         for (measurable in measurables) {
-            val child = (measurable as NodeMeasurable).node
+            val child = measurable.node
             val placeable = prism_ui_measured(child)
             val code = if (placeable.alignment >= 0) placeable.alignment else alignment
             if (vertical) {

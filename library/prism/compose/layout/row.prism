@@ -27,7 +27,7 @@ public compose fun Row(
     verticalAlignment: Alignment = Alignment.Top,
     content: compose RowScope.() -> Unit,
 ) {
-    LayoutNode(
+    ToolkitLayoutNode(
         rowKind,
         { measurables, constraints -> measureLine(false, measurables, constraints) },
         modifier,

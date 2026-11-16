@@ -267,6 +267,11 @@ impl Layout {
 /// A policy call a measurement makes once the state is let go.
 struct PolicyCall {
     function: FunctionValue,
+    /// Whether a toolkit layout's policy has a child without its own measurable, which its
+    /// composition raised before making: the policy is not called, and the measurement reports
+    /// the error a raising policy would (owner's decision 1 of `kotlin-collections` after its
+    /// tasks 5.1 to 5.3).
+    missing_measurable: bool,
     /// The chain position of the content.
     element: usize,
     list: PrismList,
@@ -373,7 +378,11 @@ fn take_next(id: NodeId, c: Constraints, next: Next) -> Size {
         Next::Done(size) => size,
         Next::Window => measure_window(id),
         Next::Policy(call) => {
-            let raised = call_policy(id, &call);
+            let raised = if call.missing_measurable {
+                report_missing_measurable()
+            } else {
+                call_policy(id, &call)
+            };
             or_raise(with_state(|state| end_policy(state, id, c, raised)))
         }
         Next::Step(call) => {
@@ -512,6 +521,27 @@ fn report_measurement_error(error: prism_runtime::errors::ErrorWord) -> bool {
     };
     true
 }
+
+/// Reports the error of a toolkit layout's policy whose child has no measurable of its own,
+/// which takes no space as a raising policy's does, and gives `true`: the policy reads its
+/// children as `NodeMeasurable`s with no test, so it is never called with one missing. A child
+/// lacks one only when the composition that made it raised before the node functions gave it
+/// one, which that composition reported already.
+fn report_missing_measurable() -> bool {
+    // SAFETY: a runtime error of static text and no location, reported once.
+    let error = unsafe {
+        prism_runtime::errors::error(
+            prism_runtime::PanicKind::IllegalState,
+            NO_NODE_MEASURABLE_TEXT,
+            std::ptr::null(),
+        )
+    };
+    report_measurement_error(error)
+}
+
+/// The text of [`report_missing_measurable`]'s error.
+const NO_NODE_MEASURABLE_TEXT: &str =
+    "a layout's child has no measurable of its own: the composition that made it raised";
 
 /// Calls a step with no state borrowed, as a handler of the app's composition when an app runs,
 /// and gives whether it raised.
@@ -768,6 +798,7 @@ fn prepare_policy(state: &mut State, id: NodeId, c: Constraints) -> UiResult<Pol
         .and_then(crate::handlers::function)
         .ok_or(NO_POLICY)?;
     let element = node.chain.len();
+    let lends_nodes = node.policy_lends_nodes;
     let origin = (node.content.x, node.content.y);
     // One buffer per depth of nested policies, steps not counted.
     let depth = layout.policies;
@@ -779,10 +810,14 @@ fn prepare_policy(state: &mut State, id: NodeId, c: Constraints) -> UiResult<Pol
     buffer.clear();
     let mut child = node.first_child;
     let mut all_placed_before = true;
+    let mut missing_measurable = false;
     while let Some(current) = child {
         let node = tree.node(current).unwrap();
-        // A `Measurable`: the child's own, at position 0.
-        buffer.push(node.measurables.word(0));
+        // A `Measurable`: the child's own, at position 0, which a toolkit layout's policy reads
+        // as a `NodeMeasurable` with no cast, so it is never lent one without.
+        let measurable = node.measurables.own();
+        missing_measurable |= lends_nodes && measurable == crate::node::ABSENT_MEASURABLE;
+        buffer.push(measurable);
         all_placed_before &= node.placed;
         child = node.next;
     }
@@ -810,6 +845,7 @@ fn prepare_policy(state: &mut State, id: NodeId, c: Constraints) -> UiResult<Pol
     );
     Ok(PolicyCall {
         function,
+        missing_measurable,
         element,
         list,
         constraints: c,
@@ -1659,6 +1695,43 @@ mod tests {
         b.tree.set_text(texts[20], "a longer text");
         assert!(b.lay_out_with(&mut layout, &FixedAdvanceMetrics));
         assert_eq!(policy_calls(), calls + 1, "a wider text");
+    }
+
+    /// ui, "The toolkit's layouts read their children without a cast": a toolkit layout's
+    /// policy, which reads its lent words as `NodeMeasurable`s with no test, is never called
+    /// with a child without its own measurable (its measurement reports an error instead, as
+    /// a raising policy's); another policy is lent `ABSENT_MEASURABLE` for it.
+    #[test]
+    fn a_toolkit_policy_is_never_lent_a_child_without_its_measurable() {
+        let mut b = TreeBuilder::new(400, 400);
+        let root = b.root();
+        let column = b.add(root, NodeKind::Column);
+        let child = b.add(column, NodeKind::Spacer);
+        b.tree
+            .node_mut(child)
+            .unwrap()
+            .measurables
+            .set(0, crate::node::ABSENT_MEASURABLE);
+        let prepare = |b: &mut TreeBuilder| {
+            b.installed(|| {
+                with_state(|state| {
+                    let call = prepare_policy(state, column, Constraints::up_to(400, 400));
+                    state.layout.policies = 0;
+                    call.map(|call| (call.list.size, call.missing_measurable))
+                })
+            })
+        };
+        assert_eq!(
+            prepare(&mut b),
+            Ok((1, false)),
+            "a policy of a layout of the program"
+        );
+        let id = b.register(
+            crate::handlers::HandlerKind::NodeMeasure,
+            policy(NodeKind::Column).unwrap(),
+        );
+        b.tree.set_measure_policy(column, id, true);
+        assert_eq!(prepare(&mut b), Ok((1, true)));
     }
 
     /// The misuse details of D13 that Rust code can reach in process, from a policy and from

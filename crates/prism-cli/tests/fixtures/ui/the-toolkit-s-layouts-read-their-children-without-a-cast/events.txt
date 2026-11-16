@@ -1,0 +1,3 @@
+dump
+resize 300 120
+dump

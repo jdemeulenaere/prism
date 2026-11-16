@@ -19,7 +19,7 @@ public interface Measurable {
 // placeable once measured, as Compose's `LayoutNode` is both: measuring it allocates nothing.
 // The node functions make one for each such position a node lacks, when the node is created or
 // its chain grows, and hand it to the runtime, which holds it until the node goes (D14 of
-// `kotlin-collections`). Final, so that `measurable as NodeMeasurable` is one class test.
+// `kotlin-collections`). Final; the toolkit's own layouts are lent these objects as such.
 internal class NodeMeasurable(internal val node: Long, internal val element: Int) : Placeable(),
     Measurable {
     override fun measure(constraints: Constraints): Placeable {

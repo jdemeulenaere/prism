@@ -13,7 +13,7 @@ internal compose fun SurfaceBox(
     contentColor: Color,
     content: compose () -> Unit,
 ) {
-    LayoutNode(
+    ToolkitLayoutNode(
         boxKind,
         { measurables, constraints -> measureBox(measurables, constraints) },
         modifier,

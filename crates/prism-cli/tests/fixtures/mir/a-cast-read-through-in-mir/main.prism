@@ -1,0 +1,12 @@
+// expect: ok
+interface Shape
+
+class Square(val side: Long) : Shape
+
+fun total(shapes: &List<Shape>): Long {
+    var sum = 0L
+    for (s in shapes) {
+        sum += (s as Square).side
+    }
+    return sum
+}

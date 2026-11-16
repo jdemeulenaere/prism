@@ -77,6 +77,12 @@ private external fun prism_ui_register_measure_policy(
     policy: &(MeasureScope.(&List<Measurable>, Constraints) -> MeasureResult),
 ): Long
 
+// Registers a toolkit layout's measure policy, lent its children's own `NodeMeasurable`s, and
+// gives its id; it moves nothing.
+private external fun prism_ui_register_node_measure_policy(
+    policy: &(MeasureScope.(&List<NodeMeasurable>, Constraints) -> MeasureResult),
+): Long
+
 // Gives a layout node its measure policy.
 private external fun prism_ui_set_measure_policy(node: Long, policy: Long): Unit
 
@@ -107,16 +113,41 @@ internal compose fun LayoutNode(
     prism_compose_end_group(composer)
 }
 
-// A node group of `kind` without children, measured by `measurePolicy`, given its policy as
-// `LayoutNode` gives it.
+// A toolkit layout's node group of `kind` (`Box`, `Row`, `Column`, `Surface`), as `LayoutNode`,
+// whose policy is lent each child's own `NodeMeasurable`, which the runtime guarantees, so its
+// loops read a child's node with no cast (owner's decision 1 of `kotlin-collections` after its
+// tasks 5.1 to 5.3; Compose's own layouts read their `LayoutNode` children directly too).
 @ExplicitGroupsComposable
-internal compose fun LeafLayoutNode(
+internal compose fun ToolkitLayoutNode(
     kind: Int,
-    measurePolicy: &(MeasureScope.(&List<Measurable>, Constraints) -> MeasureResult),
+    measurePolicy: &(MeasureScope.(&List<NodeMeasurable>, Constraints) -> MeasureResult),
+    modifier: Modifier,
+    update: (NodeId) -> Unit,
+    content: compose () -> Unit,
+) {
+    val policy = prism_ui_register_node_measure_policy(measurePolicy)
+    val composer = currentComposer()
+    val node = prism_compose_start_node_group(composer, 125, kind)
+    prism_ui_set_measure_policy(node, policy)
+    prism_ui_set_modifier(node, modifier)
+    update(NodeId(node))
+    if (prism_ui_missing_measurable(node) >= 0) {
+        provideMeasurables(node)
+    }
+    content()
+    prism_compose_end_group(composer)
+}
+
+// A toolkit layout's node group of `kind` without children (`Spacer`), given its policy as
+// `ToolkitLayoutNode` gives it.
+@ExplicitGroupsComposable
+internal compose fun ToolkitLeafLayoutNode(
+    kind: Int,
+    measurePolicy: &(MeasureScope.(&List<NodeMeasurable>, Constraints) -> MeasureResult),
     modifier: Modifier,
     update: (NodeId) -> Unit,
 ) {
-    val policy = prism_ui_register_measure_policy(measurePolicy)
+    val policy = prism_ui_register_node_measure_policy(measurePolicy)
     val composer = currentComposer()
     val node = prism_compose_start_node_group(composer, 125, kind)
     prism_ui_set_measure_policy(node, policy)

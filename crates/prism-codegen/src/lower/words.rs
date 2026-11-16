@@ -348,6 +348,9 @@ impl<M: Module> BodyLowering<'_, '_, M> {
         span: Span,
     ) -> Result<(), BackendError> {
         let ty = place.ty(self.body, self.types());
+        if let Type::Reference { inner, .. } = &ty {
+            return self.lower_borrowed_unbox(place, operand, inner, span);
+        }
         let (word, consumed) = self.tested_word(operand, span)?;
         let (target, nullable) = match &ty {
             Type::Nullable(inner) => (inner.as_ref().clone(), true),
@@ -450,6 +453,31 @@ impl<M: Module> BodyLowering<'_, '_, M> {
             self.write_place(place, Lowered::Scalar(result), false)?;
         }
         Ok(())
+    }
+
+    /// `Rvalue::Unbox` of a shared borrow of a word into a shared borrow of the class object
+    /// `class` it holds (owner's decision 1 of `kotlin-collections` after its tasks 5.1 to 5.3):
+    /// the word is loaded through the borrow and tested as a cast tests it, and the result is
+    /// the borrow itself, since an object's word is its reference. No count changes; a word that
+    /// holds no `class` raises the class-cast error at `span` from a cold block.
+    fn lower_borrowed_unbox(
+        &mut self,
+        place: &Place,
+        operand: &Operand,
+        class: &Type,
+        span: Span,
+    ) -> Result<(), BackendError> {
+        let address = self.operand(operand, span)?.scalar()?;
+        let word = self.builder.ins().load(types::I64, aligned(), address, 0);
+        let pass = self.builder.create_block();
+        let fail = self.builder.create_block();
+        let object = self.is_class_object(operand);
+        self.checked_word(word, class, object, pass, fail)?;
+        self.builder.switch_to_block(fail);
+        self.builder.set_cold_block(fail);
+        self.class_cast_failed(word, class, class, span)?;
+        self.builder.switch_to_block(pass);
+        self.write_place(place, Lowered::Scalar(address), false)
     }
 
     /// Raises the error of a failed cast of `word`, which holds no object of the type named

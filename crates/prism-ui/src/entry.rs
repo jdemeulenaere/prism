@@ -144,6 +144,17 @@ pub unsafe extern "C" fn prism_ui_register_measure_policy(policy: *const u8) -> 
     or_raise(setters::register_measure_policy(policy.cast())).word()
 }
 
+/// Registers a toolkit layout's measure policy, lent its children's own `NodeMeasurable`s, and
+/// gives its id (owner's decision 1 of `kotlin-collections` after its tasks 5.1 to 5.3).
+///
+/// # Safety
+///
+/// As [`prism_ui_register_click`].
+#[no_mangle]
+pub unsafe extern "C" fn prism_ui_register_node_measure_policy(policy: *const u8) -> u64 {
+    or_raise(setters::register_node_measure_policy(policy.cast())).word()
+}
+
 /// Registers a `Modifier.layout`'s step and gives its id (D3 of `layout-in-prism`).
 ///
 /// # Safety

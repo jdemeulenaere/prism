@@ -19,7 +19,7 @@ public compose fun Box(
     contentAlignment: Alignment = Alignment.TopStart,
     content: compose BoxScope.() -> Unit,
 ) {
-    LayoutNode(
+    ToolkitLayoutNode(
         boxKind,
         { measurables, constraints -> measureBox(measurables, constraints) },
         modifier,
@@ -33,14 +33,14 @@ public compose fun Box(
 // minimum, each child placed by its own alignment or the box's. Compose's `BoxMeasurePolicy`,
 // which material's surfaces use too.
 internal fun MeasureScope.measureBox(
-    measurables: &List<Measurable>,
+    measurables: &List<NodeMeasurable>,
     constraints: Constraints,
 ): MeasureResult {
     val loose = constraints.copy(minWidth = 0, minHeight = 0)
     var largestWidth = 0
     var largestHeight = 0
     for (measurable in measurables) {
-        val placeable = prism_ui_measure((measurable as NodeMeasurable).node, 0, loose)
+        val placeable = prism_ui_measure(measurable.node, 0, loose)
         if (placeable.width > largestWidth) {
             largestWidth = placeable.width
         }
@@ -56,7 +56,7 @@ internal fun MeasureScope.measureBox(
     val alignment = prism_ui_alignment(node).code
     return layout(width, height) {
         for (measurable in measurables) {
-            val child = (measurable as NodeMeasurable).node
+            val child = measurable.node
             val placeable = prism_ui_measured(child)
             val code = if (placeable.alignment >= 0) placeable.alignment else alignment
             prism_ui_place(

@@ -1,0 +1,2 @@
+panic: class cast: main::Circle cannot be cast to main::Square
+  at main.prism:16:16

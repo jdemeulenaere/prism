@@ -1,0 +1,36 @@
+// expect: ok
+// run: 0
+// events: events.txt
+// ui: the toolkit's layouts (`Box`, `Row`, `Column`, `Surface`, `Spacer`) are lent their
+// children's own `NodeMeasurable`s and read their nodes with no cast (owner's decision 1 of
+// kotlin-collections after its tasks 5.1 to 5.3); laid out at two widths.
+import /prism/compose/layout/{arrangement, box, column, padding, row, size, spacer}
+import /prism/compose/material3/{surface, text}
+import /prism/compose/ui/{alignment, dp, modifier, run_app}
+
+compose fun Screen() {
+    Column(modifier = Modifier.padding(4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(modifier = Modifier.fillMaxWidth()) {
+            Text("left", modifier = Modifier.weight(1.0))
+            Spacer(modifier = Modifier.width(10.dp))
+            Box(modifier = Modifier.size(30.dp), contentAlignment = Alignment.Center) {
+                Text("b")
+            }
+        }
+        Surface(modifier = Modifier.padding(2.dp)) {
+            Row {
+                Text("one")
+                Text("two", modifier = Modifier.weight(2.0))
+                Text("three", modifier = Modifier.weight(1.0))
+            }
+        }
+        Box {
+            Text("under")
+            Text("over", modifier = Modifier.align(Alignment.BottomEnd))
+        }
+    }
+}
+
+fun main() {
+    runApp(width = 200, height = 120) { Screen() }
+}

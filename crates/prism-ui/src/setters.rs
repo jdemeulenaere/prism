@@ -177,9 +177,11 @@ pub fn set_measurable(node: NodeId, position: usize, word: u64) -> UiResult<()> 
 /// `prism_ui_set_measure_policy`: a layout node's measure policy (D8 of `layout-primitive`),
 /// which the node keeps with its measurement when it is the one it names.
 pub fn set_measure_policy(node: NodeId, policy: HandlerId) -> UiResult<()> {
-    handlers::check(policy, HandlerKind::Measure)?;
+    // A toolkit layout's policy is lent its children's own measurables (owner's decision 1 of
+    // `kotlin-collections` after its tasks 5.1 to 5.3).
+    let lends_nodes = handlers::check_policy(policy)?;
     with_node(node, |state| {
-        state.tree.set_measure_policy(node, policy);
+        state.tree.set_measure_policy(node, policy, lends_nodes);
         Ok(())
     })
 }
@@ -194,6 +196,31 @@ pub fn set_measure_policy(node: NodeId, policy: HandlerId) -> UiResult<()> {
 /// `composable-arguments-outlive`).
 pub unsafe fn register_measure_policy(
     policy: *const prism_runtime::FunctionValue,
+) -> UiResult<HandlerId> {
+    register_policy(policy, HandlerKind::Measure)
+}
+
+/// `prism_ui_register_node_measure_policy`: [`register_measure_policy`] for a toolkit
+/// layout's policy, which is lent its children's own `NodeMeasurable`s (owner's decision 1 of
+/// `kotlin-collections` after its tasks 5.1 to 5.3).
+///
+/// # Safety
+///
+/// As [`register_measure_policy`].
+pub unsafe fn register_node_measure_policy(
+    policy: *const prism_runtime::FunctionValue,
+) -> UiResult<HandlerId> {
+    register_policy(policy, HandlerKind::NodeMeasure)
+}
+
+/// Registers the policy at `policy`, tagged with `kind`, during a pass of the running app.
+///
+/// # Safety
+///
+/// As [`register_measure_policy`].
+unsafe fn register_policy(
+    policy: *const prism_runtime::FunctionValue,
+    kind: HandlerKind,
 ) -> UiResult<HandlerId> {
     match runtime::active_composition() {
         None => Err(OUTSIDE_COMPOSITION),
@@ -210,7 +237,7 @@ pub unsafe fn register_measure_policy(
         }),
     }?;
     let handle = prism_compose::handlers::register(policy).map_err(|_| OUTSIDE_COMPOSITION)?;
-    handlers::tag(HandlerId(handle.word()), HandlerKind::Measure)
+    handlers::tag(HandlerId(handle.word()), kind)
 }
 
 /// `prism_ui_register_click`, `_toggle`, `_text` and `_layout_modifier`: registers the function
