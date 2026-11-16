@@ -95,7 +95,7 @@ A parameter whose type is a `String`, a struct, an enum or a nullable laid out w
 
 #### Scenario: Signature of a function over structs
 - **WHEN** `struct Point : Copy { val x: Int, val y: Int }` and `fun f(p: Point, n: Int): Point = p` are declared and `prism dump-clif main.prism` runs
-- **THEN** `f` takes three machine values, the result's address, the address of `p` and the 64-bit `n`, and returns only the error word
+- **THEN** `f` takes three machine values, the result's address, the address of `p` and the 32-bit `n`, and returns only the error word
 
 #### Scenario: A field added keeps the signature
 - **WHEN** `Point` of that file gains a field `val z: Int`
@@ -103,14 +103,14 @@ A parameter whose type is a `String`, a struct, an enum or a nullable laid out w
 
 #### Scenario: Signature of a function over strings
 - **WHEN** `fun greet(name: String, n: Int): String = name` is declared and `prism dump-clif main.prism` runs
-- **THEN** `greet` takes three machine values, the result's address, the address of `name` and the 64-bit `n`, and returns only the error word
+- **THEN** `greet` takes three machine values, the result's address, the address of `name` and the 32-bit `n`, and returns only the error word
 
 ### Requirement: External Functions Are Called by Symbol
 A call of an `external fun` MUST call the imported symbol named like the function directly, with the platform's C calling convention and the machine signature its Prism signature gives: scalars by value, other parameters as addresses, a result in memory through an address passed first, none for `Unit` and `Nothing`; a raising entry point differs ("Raising Entry Points Return the Error Word"). It MUST have no function-table slot and no code of its own. A hot reload never changes what it calls.
 
 #### Scenario: A direct call of an external
 - **WHEN** the unit of `/prism/system` is compiled for a program that calls `exitProcess(1)`
-- **THEN** `exitProcess`'s code calls `prism_rt_exit` directly, passing `status` as a 64-bit integer, and the program's function table has no slot named `prism/system::prism_rt_exit`
+- **THEN** `exitProcess`'s code calls `prism_rt_exit` directly, passing `status` as a 32-bit integer, and the program's function table has no slot named `prism/system::prism_rt_exit`
 
 ### Requirement: Failed Casts Are Raised From Cold Blocks
 A cast whose check fails MUST call `prism_rt_raise_class_cast` from a cold block of its own, with the word, the descriptor tested for or null, the name of the cast's type and the cast's location, and continue at the error block in effect with the error it returns. A failed safe cast MUST NOT call it: it gives `null`, after releasing its operand, as a dropped word is released, when the cast consumed it.
