@@ -1,0 +1,23 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+open class Base(val tag: Int)
+
+data class Derived(val y: Int) : Base(7)
+
+interface Named {
+    fun name(): String
+}
+
+data class Person(val first: String) : Named {
+    override fun name(): String = first
+}
+
+fun main() {
+    println(Derived(2) == Derived(2))
+    println(Derived(2))
+    val named: Named = Person("ada")
+    println(named)
+    println(named.name())
+}

@@ -1,0 +1,8 @@
+package model
+
+public data class Post(val id: Int, private val body: String, val pinned: Boolean = false)
+
+// A plain class's member whose defaults read the receiver, after a parameter given.
+public class Counter(val start: Int, val step: Int) {
+    public fun next(start: Int = this.start, step: Int = this.step): Counter = Counter(start + step, step)
+}

@@ -1,0 +1,9 @@
+Duo(first=1, second=x)
+151
+0
+true
+Duo(first=1, second=y)
+Duo(first=Duo(first=2, second=c), second=Duo(first=2.5, second=true))
+-1065609138
+true
+3

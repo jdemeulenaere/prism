@@ -270,6 +270,26 @@ unsafe extern "C" fn double_hash(value: *const u8) -> i32 {
     fold(double_bits(*(value as *const f64)))
 }
 
+/// `hashCode()` of a typed `Long` (`standard-library`, D4 of `data-enum-sealed`): Kotlin's
+/// `(v xor (v ushr 32)).toInt()`, as of its box.
+#[no_mangle]
+pub extern "C" fn prism_rt_long_hash(value: i64) -> i32 {
+    fold(value as u64)
+}
+
+/// `hashCode()` of a typed `Float`: its bits, every NaN given one form, as of its immediate.
+#[no_mangle]
+pub extern "C" fn prism_rt_float_hash(value: f32) -> i32 {
+    float_bits(value.to_bits()) as i32
+}
+
+/// `hashCode()` of a typed `Double`: its bits, every NaN given one form, folded, as of its
+/// box.
+#[no_mangle]
+pub extern "C" fn prism_rt_double_hash(value: f64) -> i32 {
+    fold(double_bits(value))
+}
+
 unsafe extern "C" fn double_text(value: *const u8) -> *mut u8 {
     owned_text(&crate::double::format_double(*(value as *const f64)))
 }

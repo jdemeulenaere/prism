@@ -4069,3 +4069,23 @@ fn an_override_in_the_generic_form() {
     );
     assert!(!text.contains("Descending.compare#as"), "{}", text);
 }
+
+/// code-generation: "Equality of data objects in the IR dump" (`data-enum-sealed` D2): `==` of
+/// two values of a data class calls its generated `equals` through its slot, which compares the
+/// descriptors, the `Int` field inline and the strings in the runtime, and nothing calls the
+/// runtime's word equality.
+#[test]
+fn equality_of_data_objects_in_the_ir_dump() {
+    let dump = clif_of(
+        "data_class_equality",
+        &[],
+        "import /prism/core\ndata class P(val x: Int, val s: String)\nfun same(a: P, b: P): Boolean = a == b\nfun main() { println(same(P(1, \"a\"), P(1, \"a\"))) }\n",
+    );
+    let same = function_ir(&dump, "main::same");
+    assert!(same.contains("call_indirect"), "{}", same);
+    assert!(!same.contains("protected_call"), "{}", same);
+    let equals = function_ir(&dump, "main::main.P.equals");
+    assert!(equals.contains("prism_rt_string_equals"), "{}", equals);
+    assert!(equals.contains("icmp eq"), "{}", equals);
+    assert!(!dump.contains("prism_rt_word_equals"), "{}", dump);
+}

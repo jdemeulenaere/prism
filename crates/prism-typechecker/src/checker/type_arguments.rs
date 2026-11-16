@@ -20,7 +20,7 @@ pub(super) fn not_an_object_help(argument: &Type) -> String {
     match argument {
         Type::Nullable(inner) => not_an_object_help(inner),
         Type::Struct { .. } => format!(
-            "a struct is not an object yet, so a '{}' cannot be a type argument of a class; declare it as a class",
+            "a struct is not an object yet, so a '{}' cannot be a type argument of a class; declare it as a data class",
             argument
         ),
         Type::Enum { .. } => format!(

@@ -33,6 +33,30 @@ public fun Bool.toString(): String = prism_rt_bool_to_string(this)
 // The one-character text of this `Char`.
 public fun Char.toString(): String = prism_rt_char_to_string(this)
 
+// Kotlin's hash code of this `Int`, as of its word: its value.
+public fun Int.hashCode(): Int = this
+
+// Kotlin's hash code of this `Byte`: its value.
+public fun Byte.hashCode(): Int = toInt()
+
+// Kotlin's hash code of this `Short`: its value.
+public fun Short.hashCode(): Int = toInt()
+
+// Kotlin's hash code of this `Long`: its two halves exclusive-ored.
+public fun Long.hashCode(): Int = prism_rt_long_hash(this)
+
+// Kotlin's hash code of this `Float`: its bits, every NaN one value.
+public fun Float.hashCode(): Int = prism_rt_float_hash(this)
+
+// Kotlin's hash code of this `Double`: its bits, every NaN one value, halves exclusive-ored.
+public fun Double.hashCode(): Int = prism_rt_double_hash(this)
+
+// Kotlin's hash code of this `Char`: its code.
+public fun Char.hashCode(): Int = code
+
+// Kotlin's hash code of this `Boolean`: 1231 for `true`, 1237 for `false`.
+public fun Bool.hashCode(): Int = if (this) 1231 else 1237
+
 // Kotlin's `equals`: whether this value equals `other`, as `==` says. An object of a class
 // that overrides `equals` answers through its override.
 public fun Any.equals(other: Any?): Boolean = prism_rt_word_equals_at(this, other)
@@ -109,3 +133,12 @@ private external fun prism_rt_word_hash(value: &Any): Int
 
 // The runtime's entry that writes the text of the value a word holds to the result.
 private external fun prism_rt_word_to_string(value: &Any): String
+
+// The runtime's hash code of a `Long`.
+private external fun prism_rt_long_hash(value: Long): Int
+
+// The runtime's hash code of a `Float`.
+private external fun prism_rt_float_hash(value: Float): Int
+
+// The runtime's hash code of a `Double`.
+private external fun prism_rt_double_hash(value: Double): Int

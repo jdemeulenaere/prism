@@ -1,0 +1,19 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun main() {
+    println(7.hashCode())
+    println(1234567890123L.hashCode())
+    println(1.5.hashCode())
+    println((0.0 / 0.0).hashCode())
+    println('x'.hashCode())
+    println(true.hashCode())
+    // The same as of their words.
+    val words: Any = 1.5
+    println(words.hashCode() == 1.5.hashCode())
+    println(false.hashCode())
+    println((-3).toByte().hashCode())
+    println(2.5f.hashCode())
+    println((-0.0).hashCode())
+}

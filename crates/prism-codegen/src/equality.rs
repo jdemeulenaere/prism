@@ -544,6 +544,72 @@ impl<'r, 'b, 'm, M: Module> Comparison<'r, 'b, 'm, M> {
         })
     }
 
+    /// The symbol of the generated `equals` of the data class whose objects `ty` refers to,
+    /// when its unit generates one (D2 of `data-enum-sealed`). A data class is final, so an
+    /// object of the type is of that class.
+    fn data_class_equals(&self, ty: &Type) -> Option<String> {
+        let shared = match ty {
+            Type::Nullable(inner) => inner.as_ref(),
+            other => other,
+        };
+        let Type::Rc(contents) = shared else {
+            return None;
+        };
+        let Type::Struct { id, .. } = contents.as_ref() else {
+            return None;
+        };
+        let types = &self.context.file.types;
+        let data = types.class(id)?.data.as_ref()?;
+        if data.glue & prism_typed_tree::DataClassDef::EQUALS == 0 {
+            return None;
+        }
+        Some(crate::tables::implementation_symbol(
+            types,
+            id,
+            prism_typed_tree::hierarchy::ANY_MEMBERS[0],
+        ))
+    }
+
+    /// Joins the result of the generated `equals` `symbol` of the object `left` for `right`,
+    /// called through its slot, with one more reference to each, which it takes.
+    fn call_data_class_equals(
+        &mut self,
+        symbol: &str,
+        left: Value,
+        right: Value,
+    ) -> Result<(), BackendError> {
+        self.flush();
+        let pointer = self.context.pointer;
+        crate::glue::retain_share(self.builder, left);
+        let retain = self.builder.create_block();
+        let retained = self.builder.create_block();
+        self.builder.ins().brif(right, retain, &[], retained, &[]);
+        self.builder.switch_to_block(retain);
+        crate::glue::retain_share(self.builder, right);
+        self.builder.ins().jump(retained, &[]);
+        self.builder.switch_to_block(retained);
+        let slot = self.context.slot(symbol)?;
+        let slot = crate::unit::data_address(self.builder, slot, pointer);
+        let code = self
+            .builder
+            .ins()
+            .load(pointer, MemFlagsData::trusted(), slot, 0);
+        let signature = crate::representation::signature(
+            &[Type::Any, Type::Any.nullable()],
+            &Type::Bool,
+            self.context.call_conv,
+            pointer,
+        );
+        let signature = self.builder.import_signature(signature);
+        let call = self
+            .builder
+            .ins()
+            .call_indirect(signature, code, &[left, right]);
+        let equal = self.builder.inst_results(call)[0];
+        self.join(equal);
+        Ok(())
+    }
+
     /// Whether `ty` is a struct or enum with an `equals` operator.
     fn has_equality_operator(&self, ty: &Type) -> bool {
         self.context.file.types.has_equality_operator(ty)
@@ -743,9 +809,16 @@ impl<'r, 'b, 'm, M: Module> Comparison<'r, 'b, 'm, M> {
                     } else {
                         different
                     };
-                    self.if_both_present(ask, identical, |comparison| {
-                        comparison.call_equality_entry(left, right)
-                    })?;
+                    match self.data_class_equals(ty) {
+                        // A data class's generated `equals` is called directly: it raises no
+                        // error of its own (D2 of `data-enum-sealed`).
+                        Some(symbol) => self.if_both_present(ask, identical, |comparison| {
+                            comparison.call_data_class_equals(&symbol, left, right)
+                        })?,
+                        None => self.if_both_present(ask, identical, |comparison| {
+                            comparison.call_equality_entry(left, right)
+                        })?,
+                    }
                 } else {
                     self.join(identical);
                 }

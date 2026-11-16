@@ -1,0 +1,19 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+data class Duo<out A, out B>(val first: A, val second: B)
+
+fun main() {
+    println(Duo(1, "x"))
+    println(Duo(1, "x").hashCode())
+    println(Duo<Int?, String?>(null, null).hashCode())
+    println(Duo(1, "x") == Duo(1, "x"))
+    println(Duo(1, "x").copy(second = "y"))
+    // Words of every kind, and a nested pair.
+    val nested = Duo(Duo(2L, 'c'), Duo(2.5, true))
+    println(nested)
+    println(nested.hashCode())
+    println(nested == Duo(Duo(2L, 'c'), Duo(2.5, true)))
+    println(nested.copy(first = Duo(3L, 'd')).first.first)
+}

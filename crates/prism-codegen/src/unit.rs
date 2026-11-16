@@ -179,6 +179,9 @@ impl CodeUnit {
                     functions.push(context.class_glue_function(&id, kind, &mut builder_context)?);
                 }
             }
+            // The `equals`, `hashCode` and `toString` of the data classes the file declares,
+            // generated from their layouts (D2 of `data-enum-sealed`).
+            functions.extend(context.data_class_functions(&mut builder_context)?);
         }
         // The records name glue, which they queue: they are defined after the bodies, which ask
         // for them, and before the glue is lowered (D4 of `object-headers`).

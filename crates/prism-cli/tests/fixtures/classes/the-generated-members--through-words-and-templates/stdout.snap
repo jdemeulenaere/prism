@@ -1,0 +1,10 @@
+Todo(id=7, title=write, done=true)
+todo: Todo(id=7, title=write, done=true)
+true
+false
+true
+true
+false
+true
+null
+false

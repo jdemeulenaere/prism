@@ -18,7 +18,7 @@ pub use arena::{Arena, ArenaId, BodyId, ExpressionId, LocalId, StatementId};
 pub use hierarchy::{ClassHierarchy, InterfaceDef, Position, TableMember};
 pub use tree::*;
 pub use types::{
-    ClassDef, NominalId, NominalMarker, ParameterKind, ParameterOwner, Type, TypeDef,
+    ClassDef, DataClassDef, NominalId, NominalMarker, ParameterKind, ParameterOwner, Type, TypeDef,
     TypeParameter, TypeTable, BUILTIN_MODULE,
 };
 pub use validate::foreign_parameters;

@@ -1,0 +1,10 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+data class A(private val x: Int, val y: Int)
+
+fun main() {
+    println(A(1, 2))
+    println(A(1, 2) == A(2, 2))
+}

@@ -1,0 +1,27 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+data class WithBody(val a: Int) {
+    var extra: Int = 5
+}
+
+data class B(val x: Int) {
+    override fun toString(): String = "custom"
+}
+
+open class Base {
+    final override fun toString(): String = "base"
+}
+
+data class C(val x: Int) : Base()
+
+fun main() {
+    val w = WithBody(1)
+    w.extra = 9
+    println(w)
+    println(w == WithBody(1))
+    println(B(1))
+    println(C(1))
+    println(C(1) == C(1))
+}

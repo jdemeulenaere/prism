@@ -89,6 +89,8 @@ pub struct AbiMember {
     /// body. `None` for an expression body without a return type, which is inferred in its
     /// file and usable there only. A constructor's is its class.
     pub return_type: Option<AbiType>,
+    /// Whether a data class has the member without writing it (D6 of `data-enum-sealed`).
+    pub generated: bool,
 }
 
 /// A property of a class's entry.
@@ -162,6 +164,10 @@ pub struct AbiClass {
     pub nested: Vec<String>,
     /// The type parameters, with their variance and bounds (D17 of `generic-classes`).
     pub type_parameters: Vec<crate::abi_type::AbiTypeParameter>,
+    /// Whether the class is a data class, and whether all its primary constructor's
+    /// properties, private ones included, are `val`s (D5 and D6 of `data-enum-sealed`).
+    pub is_data: bool,
+    pub only_val_properties: bool,
 }
 
 /// The header every reference to the class or interface `class` carries.
@@ -262,7 +268,12 @@ pub(crate) fn class_scope_binder<'a>(
     }
 }
 
-fn parameters(params: &[&Param], type_parameters: &[&str], bind: &NameBinder) -> Vec<AbiParameter> {
+fn parameters(
+    params: &[&Param],
+    type_parameters: &[&str],
+    bind: &NameBinder,
+    receiver: bool,
+) -> Vec<AbiParameter> {
     let names: Vec<String> = params.iter().map(|p| p.name.clone()).collect();
     params
         .iter()
@@ -283,7 +294,7 @@ fn parameters(params: &[&Param], type_parameters: &[&str], bind: &NameBinder) ->
                     .default_value
                     .as_ref()
                     .map_or(prism_ast::DefaultInputs::ALL, |default| {
-                        prism_ast::default_inputs(default, None, false, &names[..index])
+                        prism_ast::default_inputs(default, None, receiver, &names[..index])
                     }),
                 is_vararg: p.is_vararg,
             }
@@ -389,8 +400,9 @@ impl AbiClass {
                         name: class.name.clone(),
                         is_compose: false,
                         is_operator: false,
-                        params: parameters(&params, &names, &scoped),
+                        params: parameters(&params, &names, &scoped, false),
                         return_type: Some(own_type()),
+                        generated: false,
                     });
                 }
                 for parameter in &constructor.params {
@@ -425,6 +437,7 @@ impl AbiClass {
                     is_operator: false,
                     params: Vec::new(),
                     return_type: Some(own_type()),
+                    generated: false,
                 });
             }
             None => {}
@@ -441,8 +454,9 @@ impl AbiClass {
                 name: class.name.clone(),
                 is_compose: false,
                 is_operator: false,
-                params: parameters(&params, &names, &scoped),
+                params: parameters(&params, &names, &scoped, false),
                 return_type: Some(own_type()),
+                generated: false,
             });
         }
 
@@ -471,14 +485,19 @@ impl AbiClass {
                         (None, Some(FunctionBody::Expr(_))) => None,
                         (None, _) => Some(AbiType::Unit),
                     };
+                    // A generated `equals`, `hashCode` or `toString` has glue for its body.
                     functions.push(AbiMember {
                         visibility: function.visibility,
-                        modifiers: AbiModifiers::of(&member.modifiers, function.body.is_some()),
+                        modifiers: AbiModifiers::of(
+                            &member.modifiers,
+                            function.body.is_some() || member.generated.is_some(),
+                        ),
                         name: function.name.clone(),
                         is_compose: function.is_compose,
                         is_operator: function.is_operator,
-                        params: parameters(&params, &names, &scoped),
+                        params: parameters(&params, &names, &scoped, true),
                         return_type,
+                        generated: member.generated.is_some(),
                     });
                 }
                 ClassMember::Class(inner) => {
@@ -503,6 +522,8 @@ impl AbiClass {
             properties,
             nested,
             type_parameters: crate::signature::abi_type_parameters(&class.type_parameters, &scoped),
+            is_data: class.is_data(),
+            only_val_properties: class.is_data() && class.has_only_val_properties(),
         }
     }
 
@@ -537,7 +558,7 @@ impl AbiClass {
             hasher.write_str(member.visibility.as_str());
             hasher.write_str(&member.name);
             hasher.write_u8(u8::from(member.is_compose) | u8::from(member.is_operator) << 1);
-            hasher.write_u8(member.modifiers.bits());
+            hasher.write_u8(member.modifiers.bits() | u8::from(member.generated) << 5);
             hasher.write_u64(member.params.len() as u64);
             for parameter in &member.params {
                 hasher.write_str(&parameter.name);
@@ -630,6 +651,11 @@ impl AbiClass {
             hasher.write_str("type parameters");
             crate::abi_type::hash_type_parameters(&self.type_parameters, hasher);
         }
+        // So does a class that is not a data class.
+        if self.is_data {
+            hasher.write_str("data");
+            hasher.write_u8(u8::from(self.only_val_properties));
+        }
     }
 
     /// The entry as `prism abi` prints it: the class header, then one line per constructor,
@@ -660,9 +686,10 @@ impl AbiClass {
             ClassKind::Interface => "interface",
             ClassKind::FunInterface => "fun interface",
         };
-        let modifiers = match (self.is_open, self.is_abstract) {
-            (true, _) => "open ",
-            (_, true) => "abstract ",
+        let modifiers = match (self.is_open, self.is_abstract, self.is_data) {
+            (true, _, _) => "open ",
+            (_, true, _) => "abstract ",
+            (_, _, true) => "data ",
             _ => "",
         };
         let supertypes: Vec<String> = self
@@ -753,6 +780,8 @@ impl AbiClass {
                 // An interface's member without a body, and an abstract one, is abstract.
                 if !function.modifiers.has_body && !function.modifiers.is_abstract {
                     " (abstract)"
+                } else if function.generated {
+                    " (generated)"
                 } else {
                     ""
                 }

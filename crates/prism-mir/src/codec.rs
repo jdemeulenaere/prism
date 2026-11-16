@@ -756,6 +756,7 @@ impl Codec for TypeTable {
             class.checked.encode(encoder);
             class.imported.encode(encoder);
             class.hierarchy.encode(encoder);
+            class.data.encode(encoder);
         }
         // The interfaces (D2 of `interfaces-and-inheritance`), each with its record.
         let interfaces: Vec<&NominalId> = self.interface_ids().collect();
@@ -817,6 +818,7 @@ impl Codec for TypeTable {
                 checked: decoder.decode()?,
                 imported: decoder.decode()?,
                 hierarchy: decoder.decode()?,
+                data: decoder.decode()?,
             };
             table.insert_class(id, class);
         }
@@ -827,6 +829,25 @@ impl Codec for TypeTable {
             table.replace_interface(id, interface);
         }
         Some(table)
+    }
+}
+
+impl Codec for prism_typed_tree::DataClassDef {
+    fn encode(&self, encoder: &mut Encoder) {
+        self.name.encode(encoder);
+        self.properties.encode(encoder);
+        self.only_val_properties.encode(encoder);
+        encoder.u8(self.glue);
+        encoder.u8(self.inherited);
+    }
+    fn decode(decoder: &mut Decoder) -> Option<Self> {
+        Some(prism_typed_tree::DataClassDef {
+            name: decoder.decode()?,
+            properties: decoder.decode()?,
+            only_val_properties: decoder.decode()?,
+            glue: decoder.u8()?,
+            inherited: decoder.u8()?,
+        })
     }
 }
 

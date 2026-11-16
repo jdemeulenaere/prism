@@ -25,6 +25,8 @@ pub struct Modifiers {
     pub is_abstract: bool,
     pub is_override: bool,
     pub is_final: bool,
+    /// `data` before `class` (D3 of `data-enum-sealed`): a data class.
+    pub is_data: bool,
     /// The order the modifiers are written in, for the formatter.
     pub order: ModifierOrder,
     /// How many of the modifiers are written before the member's visibility, for the
@@ -32,20 +34,20 @@ pub struct Modifiers {
     pub before_visibility: u8,
 }
 
-/// The written order of a declaration's inheritance modifiers: up to four words, packed.
+/// The written order of a declaration's modifiers: up to five words, packed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct ModifierOrder {
-    words: [u8; 4],
+    words: [u8; 5],
     length: u8,
 }
 
-/// The inheritance modifiers, as [`ModifierOrder`] packs them.
-pub const MODIFIER_WORDS: [&str; 4] = ["open", "abstract", "override", "final"];
+/// The modifiers, as [`ModifierOrder`] packs them: the inheritance modifiers, then `data`.
+pub const MODIFIER_WORDS: [&str; 5] = ["open", "abstract", "override", "final", "data"];
 
 impl Modifiers {
     /// Whether no modifier is written.
     pub fn is_empty(&self) -> bool {
-        !(self.is_open || self.is_abstract || self.is_override || self.is_final)
+        !(self.is_open || self.is_abstract || self.is_override || self.is_final || self.is_data)
     }
 
     /// Records the modifier `word`, one of [`MODIFIER_WORDS`]; `false` when it is written
@@ -56,6 +58,7 @@ impl Modifiers {
             "abstract" => &mut self.is_abstract,
             "override" => &mut self.is_override,
             "final" => &mut self.is_final,
+            "data" => &mut self.is_data,
             _ => return false,
         };
         if *flag {
@@ -235,6 +238,34 @@ pub struct MemberFunction {
     /// abstract, which an interface's member is without the word.
     pub modifiers: Modifiers,
     pub function: FunctionDecl,
+    /// What generated the member, for a member of a data class that no source writes
+    /// (D3 of `data-enum-sealed`); `None` for a written member.
+    pub generated: Option<GeneratedMember>,
+}
+
+/// A member a data class has without writing it (D3 and D6 of `data-enum-sealed`), derived
+/// from its primary constructor by [`ClassDecl::data_members`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum GeneratedMember {
+    /// `copy`, with one parameter per constructor property, each defaulting to its value.
+    Copy,
+    /// `componentK`, reading the `K`th constructor property (from 1).
+    Component(usize),
+    /// `equals`, `hashCode` and `toString`: declarations without a body, whose code is glue
+    /// generated from the class's layout.
+    Equals,
+    HashCode,
+    ToString,
+}
+
+impl GeneratedMember {
+    /// Whether the member's code is glue of the class's layout rather than a body.
+    pub fn is_glue(self) -> bool {
+        matches!(
+            self,
+            GeneratedMember::Equals | GeneratedMember::HashCode | GeneratedMember::ToString
+        )
+    }
 }
 
 /// A member property: `private var filter: Int = 0`, with its accessors.

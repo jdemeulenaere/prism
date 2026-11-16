@@ -1577,6 +1577,7 @@ impl TypeChecker {
                 library: None,
                 span,
             },
+            generated: None,
         };
         let interface = self.type_syntax(
             Type::Interface {

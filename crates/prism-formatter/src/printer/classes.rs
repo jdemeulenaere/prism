@@ -75,7 +75,16 @@ impl<'a> Printer<'a> {
         parts.push(self.supertype_list(&class.supertypes));
         if class.has_body {
             parts.push(text(" "));
-            parts.push(self.class_member_body(&class.members, class.span.end - 1));
+            // A data class's generated members are no source (D6 of `data-enum-sealed`).
+            let written: Vec<ClassMember> = class
+                .members
+                .iter()
+                .filter(|member| {
+                    !matches!(member, ClassMember::Function(function) if function.generated.is_some())
+                })
+                .cloned()
+                .collect();
+            parts.push(self.class_member_body(&written, class.span.end - 1));
         }
         concat(parts)
     }
@@ -157,9 +166,12 @@ impl<'a> Printer<'a> {
         let mut plain = parameter.param.clone();
         let annotations = inline_annotations(&plain.annotations);
         plain.annotations.clear();
+        // `vararg val xs: Int`, Kotlin's order, which the type checker rejects.
+        let vararg = std::mem::take(&mut plain.is_vararg);
         concat(vec![
             text(annotations),
             written_modifiers(property.visibility, &parameter.modifiers),
+            text(if vararg { "vararg " } else { "" }),
             text(if property.is_var { "var " } else { "val " }),
             self.parameter(&plain),
         ])

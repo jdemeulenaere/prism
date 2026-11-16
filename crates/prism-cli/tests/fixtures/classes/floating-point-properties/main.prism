@@ -1,0 +1,21 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+data class D(val v: Double)
+
+data class F(val v: Float, val w: Double?)
+
+fun main() {
+    println(D(0.0 / 0.0) == D(0.0 / 0.0))
+    println(D(0.0) == D(-0.0))
+    println(D(0.0 / 0.0).hashCode())
+    println(D(-0.0).hashCode())
+    // A `Float`, and a nullable `Double`, by the same rule.
+    println(F(0.0f / 0.0f, 0.0 / 0.0) == F(0.0f / 0.0f, 0.0 / 0.0))
+    println(F(0.0f, -0.0) == F(-0.0f, -0.0))
+    println(F(1.5f, null) == F(1.5f, null))
+    println(F(1.5f, null) == F(1.5f, 0.0))
+    println(F(0.0f / 0.0f, null).hashCode())
+    println(F(1.5f, 2.5))
+}

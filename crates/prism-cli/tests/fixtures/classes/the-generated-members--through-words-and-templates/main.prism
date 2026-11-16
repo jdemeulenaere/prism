@@ -1,0 +1,26 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+// The generated members reached through `Any`, a template, `!=` and a nullable: the
+// descriptor's entries and the class's table hold them.
+data class Todo(val id: Int, val title: String, val done: Boolean)
+
+fun describe(value: Any?): String = if (value == null) "null" else "$value"
+
+fun main() {
+    val todo = Todo(7, "write", true)
+    val same: Any = Todo(7, "write", true)
+    val other: Any = Todo(7, "read", true)
+    println(describe(todo))
+    println("todo: $todo")
+    println(same == todo)
+    println(other == todo)
+    println(todo != Todo(7, "write", false))
+    println(same.hashCode() == todo.hashCode())
+    val missing: Todo? = null
+    println(missing == todo)
+    println(todo == todo)
+    println(describe(missing))
+    println(todo.equals("write"))
+}

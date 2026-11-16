@@ -119,10 +119,11 @@ pub use string::{
     TEMPLATE_TEXT,
 };
 pub use word::{
-    box_counts, prism_rt_box_double, prism_rt_box_long, prism_rt_class_is, prism_rt_word_clone_at,
-    prism_rt_word_default_text, prism_rt_word_descriptor, prism_rt_word_equals,
-    prism_rt_word_equals_at, prism_rt_word_hash, prism_rt_word_identical,
-    prism_rt_word_identity_hash, prism_rt_word_is, prism_rt_word_release, prism_rt_word_release_at,
-    prism_rt_word_retain, prism_rt_word_to_string, reset_box_counts, DOUBLE_DESCRIPTOR,
-    DOUBLE_DESCRIPTOR_SYMBOL, LONG_DESCRIPTOR, LONG_DESCRIPTOR_SYMBOL, OTHER_BOXES,
+    box_counts, prism_rt_box_double, prism_rt_box_long, prism_rt_class_is, prism_rt_double_hash,
+    prism_rt_float_hash, prism_rt_long_hash, prism_rt_word_clone_at, prism_rt_word_default_text,
+    prism_rt_word_descriptor, prism_rt_word_equals, prism_rt_word_equals_at, prism_rt_word_hash,
+    prism_rt_word_identical, prism_rt_word_identity_hash, prism_rt_word_is, prism_rt_word_release,
+    prism_rt_word_release_at, prism_rt_word_retain, prism_rt_word_to_string, reset_box_counts,
+    DOUBLE_DESCRIPTOR, DOUBLE_DESCRIPTOR_SYMBOL, LONG_DESCRIPTOR, LONG_DESCRIPTOR_SYMBOL,
+    OTHER_BOXES,
 };

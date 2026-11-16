@@ -579,10 +579,33 @@ pub fn class_contents_from_abi(
             ty.property_storage(),
         ));
     }
+    // Which members its unit generates, which another unit's `==` may call directly; the glue
+    // itself is its own unit's.
+    let generated = |name: &str, bit: u8| {
+        if class
+            .functions
+            .iter()
+            .any(|function| function.generated && function.name == name)
+        {
+            bit
+        } else {
+            0
+        }
+    };
+    let data = class.is_data.then(|| prism_typed_tree::DataClassDef {
+        name: String::new(),
+        properties: Vec::new(),
+        only_val_properties: class.only_val_properties,
+        glue: generated("equals", prism_typed_tree::DataClassDef::EQUALS)
+            | generated("hashCode", prism_typed_tree::DataClassDef::HASH_CODE)
+            | generated("toString", prism_typed_tree::DataClassDef::TO_STRING),
+        inherited: 0,
+    });
     let class = prism_typed_tree::ClassDef {
         checked,
         imported: true,
         hierarchy: class_hierarchy_from_abi(class),
+        data,
     };
     (fields, class)
 }

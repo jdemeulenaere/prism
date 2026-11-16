@@ -293,8 +293,8 @@ fn generic_classes_and_interfaces_parse() {
 #[test]
 fn class_forms_of_later_packets_are_rejected() {
     for (source, named) in [
-        ("data class P(val x: Int)", "'data' classes"),
         ("sealed interface Expr", "'sealed' classes and interfaces"),
+        ("data object Loading", "'data object' declarations"),
         ("class C { companion object { } }", "'companion object'"),
         ("object Registry", "'object' declarations"),
         (
@@ -325,4 +325,56 @@ fn class_forms_of_later_packets_are_rejected() {
             error.message
         );
     }
+}
+
+/// syntax: "Parsing the modifiers" (`data-enum-sealed`): the data class half, and the words
+/// staying names elsewhere.
+#[test]
+fn parsing_the_modifiers() {
+    let post = class_of("public data class Post(val id: Int, val title: String,)");
+    assert!(post.modifiers.is_data);
+    assert_eq!(post.name, "Post");
+    // Its generated members come first, derived from the header (D6).
+    let generated: Vec<(&str, GeneratedMember)> = post
+        .members
+        .iter()
+        .filter_map(|member| match member {
+            ClassMember::Function(function) => function
+                .generated
+                .map(|generated| (function.function.name.as_str(), generated)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        generated,
+        vec![
+            ("copy", GeneratedMember::Copy),
+            ("component1", GeneratedMember::Component(1)),
+            ("component2", GeneratedMember::Component(2)),
+            ("equals", GeneratedMember::Equals),
+            ("hashCode", GeneratedMember::HashCode),
+            ("toString", GeneratedMember::ToString),
+        ]
+    );
+    // A nested data class, and a body declaring `toString`, which is not generated.
+    let outer = class_of(
+        "class Outer { data class Inner(val v: Double) { override fun toString(): String = \"i\" } }",
+    );
+    let ClassMember::Class(inner) = &outer.members[0] else {
+        panic!("expected a nested class");
+    };
+    assert!(inner.modifiers.is_data);
+    assert_eq!(
+        inner
+            .functions()
+            .filter(|function| function.function.name == "toString")
+            .count(),
+        1
+    );
+    // `data` is a name where no declaration starts.
+    let file = parse("fun f(data: Int, sealed: Int): Int = data + sealed");
+    assert!(matches!(&file.declarations[..], [Declaration::Function(_)]));
+    // A plain class has no generated member.
+    let plain = class_of("class P(val x: Int)");
+    assert!(plain.members.is_empty());
 }

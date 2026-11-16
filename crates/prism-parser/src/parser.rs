@@ -784,6 +784,12 @@ impl Parser {
                 self.parse_class(visibility, visibility_written, modifiers, None, start_span)?;
             return Ok(Declaration::Class(class));
         }
+        if modifiers.is_data {
+            return Err(ParseError::new(
+                "'data' marks a class, as in 'data class Point(val x: Int)'",
+                modifiers_start,
+            ));
+        }
         if !modifiers.is_empty() {
             return Err(ParseError::new(
                 "'open' and 'abstract' mark a class at the top level, as in 'open class Base'; a function or a value has no subclass",

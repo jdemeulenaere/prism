@@ -1,0 +1,9 @@
+N(i=1, l=2, f=1.5, d=2.5, c=x, b=3, s=4, z=true, n=null)
+-52441495
+-1028862396
+Outer(inner=Inner(name=a), maybe=null, count=3, word=1.5, at=Point(x=1, y=2), long=1234567890123)
+964328239
+true
+false
+Outer(inner=Inner(name=b), maybe=Inner(name=c), count=null, word=w, at=Point(x=3, y=4), long=0)
+-1397764553

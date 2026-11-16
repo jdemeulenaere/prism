@@ -367,6 +367,79 @@ fn adding_a_setter_changes_the_abi() {
     );
 }
 
+/// The files of "The ABI of a data class" and "A body edit rechecks no importer"
+/// (`compilation-and-abi`, D6 of `data-enum-sealed`): a library exporting a data class, and an
+/// importer calling its `copy` with a named argument.
+const POST: &str = "package lib\npublic data class Post(val id: Int, private val body: String) {\n    override fun toString(): String = \"post\"\n    fun size(): Int = 1\n}\n";
+const POST_MAIN: &str = "package app\nimport /lib/post\nimport /prism/core\nfun main() {\n    val post = Post(1, \"b\")\n    println(post.copy(id = 2).component1())\n    println(post == post.copy())\n}\n";
+
+/// compilation-and-abi: "The ABI of a data class".
+#[test]
+fn the_abi_of_a_data_class() {
+    let workspace = Workspace::new(
+        "data-abi",
+        &[("lib/post.prism", POST), ("app/main.prism", POST_MAIN)],
+    );
+    let (_, symbols) = abi_of(&workspace, "lib/post.prism");
+    let output = workspace.run(&["abi", "lib/post.prism"]);
+    let text = String::from_utf8_lossy(&output.stdout).to_string();
+    for expected in [
+        "public data class Post",
+        "fun copy(id: Int = ..., body: String = ...): Post (generated)",
+        "operator fun component1(): Int (generated)",
+        "override fun equals(other: Any?): Boolean (generated)",
+        "override fun hashCode(): Int (generated)",
+        "override fun toString(): String",
+    ] {
+        assert!(text.contains(expected), "{}: {}", expected, text);
+    }
+    // The private property's component is private, and private members are not in the entry.
+    assert!(!text.contains("component2"), "{}", text);
+    assert!(
+        !text.contains("override fun toString(): String (generated)"),
+        "{}",
+        text
+    );
+    assert!(symbols
+        .iter()
+        .any(|line| line.starts_with("public data class Post")));
+}
+
+/// compilation-and-abi: "A body edit rechecks no importer".
+#[test]
+fn a_body_edit_rechecks_no_importer() {
+    let workspace = Workspace::new(
+        "data-body-edit",
+        &[("lib/post.prism", POST), ("app/main.prism", POST_MAIN)],
+    );
+    let (stdout, _) = workspace.run_explain("app/main.prism");
+    assert_eq!(stdout, "2\ntrue\n");
+    workspace.write("lib/post.prism", &POST.replace("= 1\n", "= 2\n"));
+    let (stdout, explained) = workspace.run_explain("app/main.prism");
+    assert_eq!(stdout, "2\ntrue\n");
+    assert!(
+        explained.contains(&"checked lib/post.prism".to_string())
+            && explained.contains(&"reused app/main.prism".to_string()),
+        "{:?}",
+        explained
+    );
+    workspace.write(
+        "lib/post.prism",
+        &POST.replace(
+            "private val body: String)",
+            "private val body: String, val pinned: Boolean = false)",
+        ),
+    );
+    let (stdout, explained) = workspace.run_explain("app/main.prism");
+    assert_eq!(stdout, "2\ntrue\n");
+    assert!(
+        explained.contains(&"checked lib/post.prism".to_string())
+            && explained.contains(&"checked app/main.prism".to_string()),
+        "{:?}",
+        explained
+    );
+}
+
 /// The files of "Changing a field default" and "A body edit beside a field default"
 /// (`compilation-and-abi`): a library exporting a struct whose field has a default, and an
 /// importer constructing it without that field.

@@ -1,0 +1,10 @@
+// expect: E4044
+import /prism/core
+
+struct Address { val street: String }
+
+data class A(val tags: List<Int>)
+
+data class B(val onClick: () -> Unit)
+
+data class C(val address: Address)

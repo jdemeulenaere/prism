@@ -32,12 +32,13 @@ pub(super) const SUPER: &str = "super";
 const PROTECTED: &str = "protected";
 /// The inheritance modifiers (D1 of `interfaces-and-inheritance`).
 const INHERITANCE_MODIFIERS: [&str; 4] = ["open", "abstract", "override", "final"];
+/// The modifier of a data class (D3 of `data-enum-sealed`), a word everywhere else.
+const DATA: &str = "data";
 
 /// The modifiers of Kotlin that a class or a member cannot take yet, each with what it is
 /// called in the error.
 const UNSUPPORTED_MODIFIERS: &[(&str, &str)] = &[
     ("sealed", "'sealed' classes and interfaces"),
-    ("data", "'data' classes"),
     ("value", "'value' classes"),
     ("inner", "'inner' classes"),
     ("annotation", "'annotation' classes"),
@@ -101,6 +102,7 @@ impl Parser {
                     || word == super::INTERNAL
                     || word == PROTECTED
                     || is_inheritance_modifier(word)
+                    || word == DATA
                     || UNSUPPORTED_MODIFIERS
                         .iter()
                         .any(|(modifier, _)| modifier == word)
@@ -136,7 +138,7 @@ impl Parser {
     /// order. `override` and `final` are members' and are rejected here.
     pub(super) fn parse_declaration_modifiers(&mut self) -> Result<Modifiers, ParseError> {
         let mut modifiers = Modifiers::default();
-        while self.at_inheritance_modifier() {
+        while self.at_inheritance_modifier() || self.at_data_modifier()? {
             let span = self.peek().span;
             self.take_inheritance_modifier(&mut modifiers)?;
             if modifiers.is_override || modifiers.is_final {
@@ -147,6 +149,22 @@ impl Parser {
             }
         }
         Ok(modifiers)
+    }
+
+    /// Whether `data` stands at the cursor before `class` or another modifier (D3 of
+    /// `data-enum-sealed`). `data object` is an error naming objects as not supported yet.
+    fn at_data_modifier(&self) -> Result<bool, ParseError> {
+        if !matches!(self.peek_kind(), TokenKind::Ident(word) if word == DATA) {
+            return Ok(false);
+        }
+        match self.peek_ahead(1) {
+            TokenKind::Ident(next) if next == OBJECT => Err(not_supported_yet(
+                "'data object' declarations",
+                self.peek().span,
+            )),
+            TokenKind::Ident(next) => Ok(next == CLASS || is_inheritance_modifier(next)),
+            _ => Ok(false),
+        }
     }
 
     /// The modifier of [`UNSUPPORTED_MODIFIERS`] at the cursor, when a class or a member
@@ -458,7 +476,7 @@ impl Parser {
             members = parsed;
             end_span = end;
         }
-        Ok(ClassDecl {
+        let mut class = ClassDecl {
             annotations: Vec::new(),
             kind: ClassKind::Class,
             modifiers,
@@ -473,7 +491,11 @@ impl Parser {
             has_body,
             members,
             span: start_span.merge(end_span),
-        })
+        };
+        // A data class's generated members, derived from its header (D6 of
+        // `data-enum-sealed`).
+        class.add_data_members();
+        Ok(class)
     }
 
     /// The visibility modifier at the cursor in a class header or body, where no member and
@@ -553,6 +575,13 @@ impl Parser {
                     break;
                 }
             }
+            // `vararg val xs: Int`, Kotlin's order: read here, and rejected by the type checker,
+            // which says why (`E4044`).
+            let vararg_property = matches!(self.peek_kind(), TokenKind::Ident(word) if word == "vararg")
+                && matches!(self.peek_ahead(1), TokenKind::Val | TokenKind::Var);
+            if vararg_property {
+                self.bump();
+            }
             if !modifiers.is_empty() && !matches!(self.peek_kind(), TokenKind::Val | TokenKind::Var)
             {
                 return Err(ParseError::new(
@@ -577,6 +606,7 @@ impl Parser {
                 return Err(not_supported_yet("'vararg' properties", self.peek().span));
             }
             let mut param = self.parse_param(has_vararg)?;
+            param.is_vararg |= vararg_property;
             has_vararg |= param.is_vararg;
             // A `val` or `var` parameter is stored in the object, which may outlive what a
             // borrow refers to; a plain parameter lives for the construction only.
@@ -626,7 +656,7 @@ impl Parser {
             if let Some(error) = self.unsupported_class_modifier() {
                 return Err(error);
             }
-            if self.at_inheritance_modifier() {
+            if self.at_inheritance_modifier() || self.at_data_modifier()? {
                 self.take_inheritance_modifier(&mut modifiers)?;
             } else if self.at_member_visibility().is_some() {
                 if visibility.is_some() {
@@ -658,7 +688,19 @@ impl Parser {
             self.peek_kind(),
             TokenKind::Fun | TokenKind::Val | TokenKind::Var
         ) || matches!(self.peek_kind(), TokenKind::Ident(word) if word == "operator");
-        if !modifiers.is_empty() && !takes_modifiers {
+        let data_class = matches!(self.peek_kind(), TokenKind::Ident(word) if word == CLASS)
+            && modifiers.is_data
+            && !(modifiers.is_open
+                || modifiers.is_abstract
+                || modifiers.is_override
+                || modifiers.is_final);
+        if modifiers.is_data && !data_class {
+            return Err(ParseError::new(
+                "'data' marks a class, as in 'data class Point(val x: Int)'",
+                modifiers_start,
+            ));
+        }
+        if !modifiers.is_empty() && !takes_modifiers && !data_class {
             return Err(ParseError::new(
                 "'open', 'abstract', 'override' and 'final' mark a member function or property, or a class at the top level",
                 modifiers_start,
@@ -734,7 +776,7 @@ impl Parser {
                 let mut nested = self.parse_class(
                     visibility.unwrap_or(Visibility::Public),
                     visibility.is_some(),
-                    Modifiers::default(),
+                    modifiers,
                     Some(class),
                     start_span,
                 )?;
@@ -785,6 +827,7 @@ impl Parser {
                     visibility_written: visibility.is_some(),
                     modifiers,
                     function,
+                    generated: None,
                 }))
             }
             TokenKind::Val | TokenKind::Var => {

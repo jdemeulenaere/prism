@@ -38,6 +38,8 @@ pub(crate) enum Convention {
     Iterator,
     HasNext,
     Next,
+    /// `componentN`: destructuring (D7 of `data-enum-sealed`).
+    Component,
 }
 
 /// The convention of a function named `name`, if it names one.
@@ -54,6 +56,7 @@ pub(crate) fn convention(name: &str) -> Option<Convention> {
         "iterator" => Convention::Iterator,
         "hasNext" => Convention::HasNext,
         "next" => Convention::Next,
+        name if super::classes::is_component_name(name) => Convention::Component,
         _ => return None,
     })
 }
@@ -75,12 +78,13 @@ pub(super) fn served(name: &str) -> &'static str {
         "set" => "indexed assignment 'a[i] = v'",
         "invoke" => "calls 'a(...)'",
         "iterator" | "hasNext" | "next" => "'for' loops",
+        name if super::classes::is_component_name(name) => "destructuring 'val (a, b) = x'",
         _ => "no operator",
     }
 }
 
 /// The names of every convention, for the help of an unknown one.
-const CONVENTION_NAMES: &str = "plus, minus, times, div, rem, unaryMinus, not, compareTo, equals, contains, get, set, invoke, iterator, hasNext, next, and the hooks drop and clone";
+const CONVENTION_NAMES: &str = "plus, minus, times, div, rem, unaryMinus, not, compareTo, equals, contains, get, set, invoke, iterator, hasNext, next, componentN, and the hooks drop and clone";
 
 /// A drop or clone hook (D1 of `drop-and-clone-hooks`): an `operator` extension that the
 /// language calls when a value of its type is dropped or cloned.
@@ -289,7 +293,7 @@ impl TypeChecker {
             // A shared `set` serves types that change through `var` fields, as a state list
             // does (`library-state` D15).
             Convention::Get | Convention::Next | Convention::Set => mode != ReceiverMode::Consuming,
-            Convention::Invoke => true,
+            Convention::Invoke | Convention::Component => true,
         };
         if !mode_ok {
             let required = match convention {
@@ -306,7 +310,7 @@ impl TypeChecker {
         // Parameters.
         let parameters_ok = match convention {
             Convention::Arithmetic | Convention::CompareTo | Convention::Contains => count == 1,
-            Convention::Unary | Convention::Iterator => count == 0,
+            Convention::Unary | Convention::Iterator | Convention::Component => count == 0,
             Convention::Get => count >= 1,
             Convention::Set => count >= 2,
             Convention::Invoke => true,
@@ -330,7 +334,7 @@ impl TypeChecker {
                 Convention::Arithmetic | Convention::CompareTo | Convention::Contains => {
                     "takes one parameter".to_string()
                 }
-                Convention::Unary => "takes no parameter".to_string(),
+                Convention::Unary | Convention::Component => "takes no parameter".to_string(),
                 Convention::Iterator => {
                     "takes no parameter: it returns the initial cursor".to_string()
                 }

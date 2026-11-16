@@ -1,0 +1,16 @@
+// expect: ok
+// entry: app/main.prism
+// run: 0
+package app
+
+import /prism/core
+import /model/state
+
+fun main() {
+    val post = Post(1, "body")
+    println(post.copy(id = 2))
+    println(post.copy(id = 3, pinned = true) == Post(3, "body", true))
+    val counter = Counter(1, 10).next(start = 5)
+    println(counter.start)
+    println(counter.next().start)
+}

@@ -1,0 +1,19 @@
+// expect: ok
+// entry: app/main.prism
+// run: 0
+package app
+
+import /prism/core
+import /model/state
+
+fun main() {
+    val original = SettingsUiState()
+    val changed = original.copy(notifications = false, weeklyDigest = true)
+    println(changed)
+    println(changed == original)
+    // The other generated members, through the entry too.
+    println(changed.component1().length)
+    println(changed.component2())
+    println(changed.hashCode() == SettingsUiState("", false, true).hashCode())
+    println("$original")
+}

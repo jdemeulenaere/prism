@@ -52,6 +52,7 @@ mod classes;
 mod closures;
 mod coercions;
 mod compose;
+mod data_classes;
 mod declarations;
 mod diagnostics;
 mod embedded;

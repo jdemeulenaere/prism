@@ -1,0 +1,13 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+data class Todo(val id: Int, val title: String, val done: Boolean)
+
+fun main() {
+    println(Todo(1, "a", false))
+    println(Todo(1, "a", false).hashCode())
+    println(Todo(1, "a", false) == Todo(1, "a", false))
+    println(Todo(1, "a", false).copy(done = true))
+    println(Todo(1, "a", false).component2())
+}

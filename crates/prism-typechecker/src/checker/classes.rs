@@ -73,6 +73,9 @@ pub(crate) struct ClassInfo {
     pub(crate) superclass_arguments: Vec<Type>,
     /// The type arguments each of [`Self::interfaces`] is given.
     pub(crate) interface_arguments: Vec<Vec<Type>>,
+    /// Whether the class is a data class whose declaration breaks a rule (`E4044`): its
+    /// generated members are not checked, since they would only repeat the error.
+    pub(crate) invalid_data_class: bool,
 }
 
 impl ClassInfo {
@@ -103,6 +106,7 @@ impl ClassInfo {
             interfaces: Vec::new(),
             superclass_arguments: Vec::new(),
             interface_arguments: Vec::new(),
+            invalid_data_class: false,
         }
     }
 
@@ -738,6 +742,18 @@ impl TypeChecker {
                 }
             }
         }
+        if class.is_data() {
+            self.check_data_class_declaration(class, &parameter_types);
+        } else if let Some(parameter) = parameters
+            .iter()
+            .find(|parameter| parameter.property.is_some() && parameter.param.is_vararg)
+        {
+            self.invalid_class(
+                "'vararg' properties are not supported yet".to_string(),
+                Some("take a 'List' property, or a plain 'vararg' parameter".to_string()),
+                parameter.span,
+            );
+        }
         // An interface has no constructor; an abstract class's is called only by its
         // subclasses' constructors (D5 of `interfaces-and-inheritance`).
         if !interface && has_primary {
@@ -947,7 +963,8 @@ impl TypeChecker {
                                 | "unaryMinus"
                                 | "not"
                                 | "invoke"
-                        ) {
+                        ) && !is_component_name(&declaration.name)
+                        {
                             self.invalid_class(
                                 format!(
                                     "the operator '{}' is not supported as a member of a class yet",
@@ -988,7 +1005,9 @@ impl TypeChecker {
                                 is_abstract: member.modifiers.is_abstract,
                                 is_override: member.modifiers.is_override,
                                 is_final: member.modifiers.is_final,
-                                has_body: declaration.body.is_some(),
+                                // A data class's generated `equals`, `hashCode` and
+                                // `toString` have glue for a body (D2 of `data-enum-sealed`).
+                                has_body: declaration.body.is_some() || member.generated.is_some(),
                             },
                             extension,
                             written,
@@ -1012,6 +1031,7 @@ impl TypeChecker {
                     checked,
                     imported: false,
                     hierarchy,
+                    data: Self::data_class_record(class),
                 },
             );
         }
@@ -2026,6 +2046,13 @@ impl TypeChecker {
             match member {
                 // An abstract member has no body to check.
                 ClassMember::Function(member) if member.function.body.is_none() => {}
+                // A data class whose declaration is rejected has members that would repeat it.
+                ClassMember::Function(member)
+                    if member.generated.is_some()
+                        && self
+                            .classes
+                            .get(&id)
+                            .is_some_and(|info| info.invalid_data_class) => {}
                 ClassMember::Function(member) => {
                     if self
                         .member_function_at(&id, &member.function.name, member.function.span)
@@ -4112,6 +4139,15 @@ pub(crate) fn initializer_name(name: &str) -> String {
 
 /// The name of the member that stands for the backing field of the property `property` in its
 /// accessors, where it is written `field` (D11 of `classes`).
+/// Whether `name` is `componentN`, the convention of destructuring (D7 of `data-enum-sealed`).
+pub(super) fn is_component_name(name: &str) -> bool {
+    name.strip_prefix("component").is_some_and(|number| {
+        !number.is_empty()
+            && !number.starts_with('0')
+            && number.bytes().all(|byte| byte.is_ascii_digit())
+    })
+}
+
 fn backing_field_member(property: &str) -> String {
     format!("{}#field", property)
 }

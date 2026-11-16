@@ -4,6 +4,7 @@
 //! and syntax specifications in `openspec/specs/syntax/spec.md`.
 
 pub mod class;
+pub mod data_class;
 pub mod decl;
 pub mod defaults;
 pub mod expr;

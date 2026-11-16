@@ -1327,7 +1327,7 @@ impl TypeChecker {
             return;
         };
         let interface = info.is_interface();
-        let declared: Vec<(String, Span, prism_ast::Modifiers, bool)> = class
+        let declared: Vec<(String, Span, prism_ast::Modifiers, bool, bool)> = class
             .members
             .iter()
             .filter_map(|member| match member {
@@ -1336,7 +1336,10 @@ impl TypeChecker {
                         .unwrap_or_else(|| function_key(&function.function.name)),
                     function.function.span,
                     function.modifiers,
-                    function.function.body.is_some(),
+                    // A data class's generated `equals`, `hashCode` and `toString` have glue
+                    // for a body (D2 of `data-enum-sealed`).
+                    function.function.body.is_some() || function.generated.is_some(),
+                    function.generated.is_some(),
                 )),
                 ClassMember::Property(property) => Some((
                     property.name.clone(),
@@ -1347,6 +1350,7 @@ impl TypeChecker {
                     } else {
                         !property.modifiers.is_abstract
                     },
+                    false,
                 )),
                 _ => None,
             })
@@ -1362,11 +1366,12 @@ impl TypeChecker {
                             parameter.span,
                             parameter.modifiers,
                             true,
+                            false,
                         )
                     }),
             )
             .collect();
-        for (key, span, modifiers, has_body) in declared {
+        for (key, span, modifiers, has_body, generated) in declared {
             // Only the declaration the class's table keeps: a duplicate was reported.
             let Some(member) = info.members.get(&key).cloned() else {
                 continue;
@@ -1434,6 +1439,16 @@ impl TypeChecker {
                             Type::Fn { params, .. } if params.len() == *parameters))
             });
             let overridden = self.overridden(id, &key);
+            // A data class does not generate a member its superclass declares final: its
+            // glue calls the superclass's (D3 of `data-enum-sealed`).
+            if generated {
+                if let Some((owner, overridden_member)) = &overridden {
+                    if !self.is_overridable(owner, overridden_member) {
+                        self.inherit_final_data_member(id, &key);
+                        continue;
+                    }
+                }
+            }
             match (modifiers.is_override, overridden, any_member) {
                 (false, None, Some(_)) => self.override_error(
                     format!("'{}' hides a member of 'Any'", name),

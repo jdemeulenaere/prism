@@ -1,0 +1,27 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+data class N(val i: Int, val l: Long, val f: Float, val d: Double, val c: Char, val b: Byte, val s: Short, val z: Boolean, val n: String?)
+
+// A nested data class, an object, a word, nullables in memory and a `Copy` struct.
+data class Inner(val name: String)
+
+class Plain(val n: Int)
+
+struct Point : Copy { val x: Int, val y: Int }
+
+data class Outer(val inner: Inner, val maybe: Inner?, val count: Int?, val word: Any?, val at: Point, val long: Long)
+
+fun main() {
+    println(N(1, 2L, 1.5f, 2.5, 'x', 3, 4, true, null))
+    println(N(1, 2L, 1.5f, 2.5, 'x', 3, 4, true, null).hashCode())
+    println(N(-1, -9223372036854775807L - 1L, -0.0f, 1.0E10, 'é', -3, -4, false, "héllo🚀").hashCode())
+    val outer = Outer(Inner("a"), null, 3, 1.5, Point(1, 2), 1234567890123L)
+    println(outer)
+    println(outer.hashCode())
+    println(outer == Outer(Inner("a"), null, 3, 1.5, Point(1, 2), 1234567890123L))
+    println(outer == outer.copy(count = null))
+    println(Outer(Inner("b"), Inner("c"), null, "w", Point(3, 4), 0L))
+    println(Outer(Inner("b"), Inner("c"), null, "w", Point(3, 4), 0L).hashCode())
+}

@@ -1,0 +1,14 @@
+// expect: E4044 E4010
+import /prism/core
+
+data class V(vararg val xs: Int)
+
+data class P(x: Int)
+
+open data class O(val x: Int)
+
+data class E()
+
+data class C(val a: Int) {
+    fun component1(): Int = 1
+}

@@ -192,6 +192,34 @@ pub struct ClassDef {
     pub imported: bool,
     /// Where the class sits in its hierarchy (D2 of `interfaces-and-inheritance`).
     pub hierarchy: crate::hierarchy::ClassHierarchy,
+    /// What a data class adds (D2 of `data-enum-sealed`); `None` for any other class.
+    pub data: Option<DataClassDef>,
+}
+
+/// The record of a data class (D2 and D5 of `data-enum-sealed`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DataClassDef {
+    /// Its simple name, which its text starts with.
+    pub name: String,
+    /// Its primary constructor's properties, in order: the names of their fields in the
+    /// class's contents. Empty for another file's data class, whose unit has its glue.
+    pub properties: Vec<String>,
+    /// Whether every one of them is a `val`: `===` is then rejected on it, and a composable
+    /// compares it by `==` (D5 and D8).
+    pub only_val_properties: bool,
+    /// Which of `equals`, `hashCode` and `toString` its unit generates as glue of its layout:
+    /// bits 0, 1 and 2.
+    pub glue: u8,
+    /// Which of them a superclass declares `final`, by the same bits: the glue calls the
+    /// superclass's member (D3).
+    pub inherited: u8,
+}
+
+impl DataClassDef {
+    /// The bit of [`Self::glue`] of `equals`, `hashCode` and `toString`.
+    pub const EQUALS: u8 = 1;
+    pub const HASH_CODE: u8 = 2;
+    pub const TO_STRING: u8 = 4;
 }
 
 /// The marker of a struct or enum and its marker parameters: the indices of the type parameters
