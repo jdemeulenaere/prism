@@ -726,13 +726,9 @@ fn signature_of_a_function_over_strings() {
     assert_eq!(dump.status.code(), Some(0), "{}", stderr(&dump));
     let dump = stdout(&dump);
     let signature = function_ir(&dump, "main::greet").lines().next().unwrap();
-    // The reference `name` and the 32-bit `n`; a reference is returned, then the error word
-    // when there is one (D1 of `strings-as-objects`).
-    let expected = if error_returns() {
-        "function %\"main::greet\"(i64, i32) -> i64, i64 "
-    } else {
-        "function %\"main::greet\"(i64, i32) -> i64 "
-    };
+    // The reference `name` and the 32-bit `n`; a reference is returned (D1 of
+    // `strings-as-objects`), in both modes of errors (D2 of `error-unwinding`).
+    let expected = "function %\"main::greet\"(i64, i32) -> i64 ";
     assert!(signature.starts_with(expected), "{}", signature);
     fs::remove_dir_all(&directory).ok();
 }

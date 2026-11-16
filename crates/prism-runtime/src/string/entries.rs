@@ -247,10 +247,9 @@ mod tests {
         let _lock = test_lock();
         start_tracking(true);
         let text = SharedString::new("aé🚀b");
-        let file = "main.prism";
-        let at = |i| unsafe {
-            prism_rt_string_character(text.reference(), i, file.as_ptr(), file.len(), 1, 1)
-        };
+        static SITE: prism_object::Location = prism_object::Location::new("main.prism", 1, 1);
+        // SAFETY: the string is live and the location a static record.
+        let at = |i| unsafe { prism_rt_string_character(text.reference(), i, &SITE) };
         assert_eq!(
             (at(0), at(1), at(2), at(3), at(4)),
             (97, 0xE9, 0xD83D, 0xDE80, 98)

@@ -1889,14 +1889,16 @@ fn a_frame_and_its_records_in_the_ir_dump() {
         .find(|line| line.contains("= %\"prism_rt_string_concatenate\""))
         .and_then(|line| line.split(" = ").next())
         .expect("the concatenation's import");
+    // The concatenation gives the reference (D1 of `strings-as-objects`), stored into `t`'s
+    // slot, whose address the record then holds.
     let concatenation = lines
         .iter()
-        .position(|line| line.starts_with(&format!("call {}(", concatenate)))
+        .position(|line| line.contains(&format!("= call {}(", concatenate)))
         .expect("the concatenation");
     assert!(
         lines[concatenation..]
             .iter()
-            .take(4)
+            .take(6)
             .any(|line| line.ends_with(&record(0))),
         "the record of t is not set after the concatenation:\n{}",
         ir
@@ -1950,43 +1952,32 @@ fn a_temporary_moved_before_anything_can_raise() {
     let Some(frame) = shadow_slot(ir) else {
         return;
     };
-    // The concatenation's destination, `call fnC(vD, ...)` with `vD = stack_addr.i64 ssN`.
+    // The concatenation's result, `vR = call fnC(...)`, a reference (D1 of
+    // `strings-as-objects`), is given to `take` as it is: never stored, so no record holds it.
     let lines: Vec<&str> = ir.lines().map(str::trim).collect();
     let concatenate = lines
         .iter()
         .find(|line| line.contains("= %\"prism_rt_string_concatenate\""))
         .and_then(|line| line.split(" = ").next())
         .expect("the concatenation's import");
-    let destination = lines
+    let result = lines
         .iter()
-        .find_map(|line| line.strip_prefix(&format!("call {}(", concatenate)))
-        .and_then(|arguments| arguments.split(',').next())
+        .find(|line| line.contains(&format!("= call {}(", concatenate)))
+        .and_then(|line| line.split(" = ").next())
         .expect("the concatenation");
-    let slot = lines
-        .iter()
-        .find_map(|line| line.strip_prefix(&format!("{} = stack_addr.i64 ", destination)))
-        .expect("the destination's slot");
-    // No value addressing that slot is stored into the frame.
-    let addresses: Vec<&str> = lines
-        .iter()
-        .filter(|line| line.ends_with(&format!("stack_addr.i64 {}", slot)))
-        .filter_map(|line| line.split(" = ").next())
-        .collect();
-    let records: Vec<&str> = lines
-        .iter()
-        .filter(|line| line.contains(&format!("stack_addr.i64 {}+", frame)))
-        .filter_map(|line| line.split(" = ").next())
-        .collect();
+    let _ = frame;
     for line in &lines {
         let Some(rest) = line.strip_prefix("store notrap ") else {
             continue;
         };
-        let Some((value, address)) = rest.split_once(", ") else {
-            continue;
-        };
+        let stored = rest
+            .trim_start_matches("aligned ")
+            .split(", ")
+            .next()
+            .unwrap_or("");
         assert!(
-            !(addresses.contains(&value) && records.contains(&address)),
-            "the concatenation's temporary is recorded:\n{}",
+            stored != result,
+            "the concatenation's temporary is stored:\n{}",
             ir
         );
     }

@@ -331,10 +331,12 @@ mod tests {
         assert!(names.contains(&"t".to_string()), "{:?}", names);
     }
 
+    /// A string given to a call is shared and still crosses it (D10 of `strings-as-objects`): a
+    /// box is moved.
     #[test]
     fn a_value_moved_into_a_call_does_not_cross_it() {
         let names = crossing(
-            "fun take(s: String): Int = s.length\nfun f(): Int { val t = \"a\" + \"b\"; return take(t) }\n",
+            "fun take(s: Heap<Int>): Int = 1\nfun f(): Int { val t = Heap(1); return take(t) }\n",
             "f",
         );
         assert!(!names.contains(&"t".to_string()), "{:?}", names);
