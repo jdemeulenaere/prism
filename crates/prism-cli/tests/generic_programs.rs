@@ -41,6 +41,14 @@
 //! a generic function bounded by `Comparable` (`higher`). Their erasures are `fun interface`s
 //! over `Any?` (`Pick`, `Order`), objects over `Any?` with casts, and `Rank` compared by hand.
 //!
+//! The review adds joins and bounded subclasses: a plain `Base<j><n>` in the first file, a
+//! generic `Join<j><n><T> : Base<j><n>(...), Src<j><K>` in the second (its own unit defines
+//! the thunk between the two forms), and in `main`'s file a subclass overriding the joined
+//! member and one that does not, each called through its class, its base and the interface;
+//! and subclasses `NB<k><T : Named>` and `PB<k><T : Pet>` of the open classes, calling their
+//! bound's members on what `G<k>`'s members give and giving it where the bound is expected.
+//! Erased, the base's member is `produceTyped()` and `Join`'s `produce()` calls it.
+//!
 //! A fixed set of seeds runs in the suite; `PRISM_FUZZ_SECONDS=<n>` runs new seeds for `n`
 //! seconds from `PRISM_FUZZ_SEED`, `PRISM_FUZZ_PROGRAMS=<n>` changes the fixed set's size, and
 //! `PRISM_FUZZ_ONE_GENERIC=<seed>` prints and runs one seed. A failure names its seed and
@@ -248,6 +256,14 @@ struct Program {
     sinks_in: Vec<bool>,
     /// The number of files the generic form is split into (1 to 3).
     files: usize,
+    /// Per join: the source interface `Src<j>` and the kind at which `Join<j><n><T>` joins
+    /// `Base<j><n>.produce()` (the raw form) and `Src<j><K>.produce()` (the word), with a
+    /// subclass overriding it and one that does not, both declared in `main`'s file (review
+    /// R1 and R4).
+    joins: Vec<(usize, Kind)>,
+    /// Whether the open classes get subclasses with a parameter bounded by `Named` and by
+    /// `Pet` given to `G<k>`'s (review R2 and R3).
+    bounded: bool,
 }
 
 fn generate(rng: &mut Rng) -> Program {
@@ -287,7 +303,16 @@ fn generate(rng: &mut Rng) -> Program {
     let sinks: Vec<Vec<Kind>> = (0..rng.below(3)).map(|_| kinds(rng)).collect();
     let sources_out = sources.iter().map(|_| rng.chance(60)).collect();
     let sinks_in = sinks.iter().map(|_| rng.chance(60)).collect();
+    let mut joins: Vec<(usize, Kind)> = Vec::new();
+    for j in 0..sources.len() {
+        if rng.chance(70) {
+            let kind = rng.pick(&KINDS);
+            joins.push((j, kind));
+        }
+    }
     Program {
+        joins,
+        bounded: rng.chance(50),
         classes,
         holder: rng.chance(60),
         pair: rng.chance(60),
@@ -459,6 +484,125 @@ fn interface_declarations(program: &Program, public: &str, out: &mut Two) {
             out.line(
                 format!("{public}class Sink{j}{n} : Sink{j}<{k}> {{\n    override fun accept(x: {k}): Int = {measured}\n}}\n"),
                 format!("class Sink{j}{n} : Sink{j} {{\n    override fun accept(x: Any?): Int {{\n        val x = x as {k}\n        return {measured}\n    }}\n}}\n"),
+            );
+        }
+    }
+}
+
+/// The bases of the joins, in the first file: a plain open class whose `produce()` gives a
+/// `K` in the raw form. Erased, the member is named `produceTyped`, since an erased class could
+/// not inherit it beside `Src<j>`'s `produce(): Any?`.
+fn join_bases(program: &Program, public: &str, out: &mut Two) {
+    for &(j, kind) in &program.joins {
+        let (k, n) = (kind.name(), class_suffix(kind));
+        out.line(
+            format!("{public}open class Base{j}{n}(val seed: {k}) {{\n    open fun produce(): {k} = seed\n}}\n"),
+            format!("open class Base{j}{n}(val seed: {k}) {{\n    open fun produceTyped(): {k} = seed\n}}\n"),
+        );
+    }
+}
+
+/// The joining classes, in the second file: `Join<j><n><T>` inherits `Base<j><n>.produce()`
+/// and implements `Src<j><K>` with it, so its own unit defines the thunk; a generic class, so
+/// that the thunk takes a receiver of any arguments (review R1). The bounded subclasses of
+/// the open generic classes call their bound's members on what `G<k>`'s members give (R2)
+/// and give it where their bound's class is expected (R3).
+fn join_declarations(program: &Program, public: &str, out: &mut Two) {
+    for &(j, kind) in &program.joins {
+        let (k, n) = (kind.name(), class_suffix(kind));
+        out.line(
+            format!("{public}open class Join{j}{n}<T>(seed: {k}, val tag: T) : Base{j}{n}(seed), Src{j}<{k}>\n"),
+            format!("open class Join{j}{n}(seed: {k}, val tag: Any?) : Base{j}{n}(seed), Src{j} {{\n    override fun produce(): Any? = produceTyped()\n}}\n"),
+        );
+    }
+    if program.bounded {
+        for (k, class) in program.classes.iter().enumerate() {
+            if !class.open {
+                continue;
+            }
+            out.line(
+                format!("{public}class NB{k}<T : Named>(x: T) : G{k}<T>(x, null) {{\n    fun names(): String = get().name() + \"/\" + a.name()\n    fun named(): Named = a\n}}\n"),
+                format!("class NB{k}(x: Any?) : G{k}(x, null) {{\n    fun names(): String = (get() as Named).name() + \"/\" + (a as Named).name()\n    fun named(): Named = a as Named\n}}\n"),
+            );
+            out.line(
+                format!("{public}class PB{k}<T : Pet>(x: T) : G{k}<T>(x, null) {{\n    fun ids(): Int = get().id + a.id\n    fun pet(): Pet = a\n}}\n"),
+                format!("class PB{k}(x: Any?) : G{k}(x, null) {{\n    fun ids(): Int = (get() as Pet).id + (a as Pet).id\n    fun pet(): Pet = a as Pet\n}}\n"),
+            );
+        }
+    }
+}
+
+/// The subclasses of the joining classes, in `main`'s file: `Low<j><n>` overrides `produce()`,
+/// `Same<j><n>` does not; another file's thunk fills their `Src<j>` tables (review R4).
+fn join_subclasses(rng: &mut Rng, program: &Program, out: &mut Two) {
+    for &(j, kind) in &program.joins {
+        let (k, n) = (kind.name(), class_suffix(kind));
+        let (a, b) = (kind.literal(rng), kind.literal(rng));
+        let combined = kind.combine("seed", "seed");
+        out.line(
+            format!("class Low{j}{n} : Join{j}{n}<Int>({a}, 1) {{\n    override fun produce(): {k} = {combined}\n}}\n"),
+            format!("class Low{j}{n} : Join{j}{n}({a}, 1) {{\n    override fun produceTyped(): {k} = {combined}\n}}\n"),
+        );
+        out.line(
+            format!("class Same{j}{n} : Join{j}{n}<String>({b}, \"s\")\n"),
+            format!("class Same{j}{n} : Join{j}{n}({b}, \"s\")\n"),
+        );
+    }
+}
+
+/// `main`'s uses of the joins and the bounded subclasses: each through its class, its base and
+/// its interface, and the interface's default body.
+fn use_joins(rng: &mut Rng, program: &Program, main: &mut Main) {
+    for &(j, kind) in &program.joins {
+        let (k, n) = (kind.name(), class_suffix(kind));
+        for class in ["Low", "Same"] {
+            let value = main.fresh("join");
+            main.statement(
+                format!("val {value} = {class}{j}{n}()"),
+                format!("val {value} = {class}{j}{n}()"),
+            );
+            main.print(
+                kind.show(&format!("{value}.produce()")),
+                kind.show(&format!("{value}.produceTyped()")),
+            );
+            let base = main.fresh("base");
+            main.statement(
+                format!("val {base}: Base{j}{n} = {value}"),
+                format!("val {base}: Base{j}{n} = {value}"),
+            );
+            main.print(
+                kind.show(&format!("{base}.produce()")),
+                kind.show(&format!("{base}.produceTyped()")),
+            );
+            let source = main.fresh("source");
+            main.statement(
+                format!("val {source}: Src{j}<{k}> = {value}"),
+                format!("val {source}: Src{j} = {value}"),
+            );
+            main.print(
+                kind.show(&format!("{source}.produce()")),
+                kind.show(&cast(&format!("{source}.produce()"), kind)),
+            );
+            main.print(format!("{source}.describe()"), format!("{source}.describe()"));
+        }
+    }
+    if program.bounded {
+        for (k, class) in program.classes.iter().enumerate() {
+            if !class.open {
+                continue;
+            }
+            let id = rng.below(20);
+            main.print(
+                format!("NB{k}(named({id})).names()"),
+                format!("NB{k}(named({id})).names()"),
+            );
+            main.print(
+                format!("NB{k}(Pet({id})).named().name()"),
+                format!("NB{k}(Pet({id})).named().name()"),
+            );
+            main.print(
+                format!("PB{k}(Pet({id})).ids() + PB{k}(Pet({id})).pet().id"),
+                format!("PB{k}(Pet({id})).ids() + PB{k}(Pet({id})).pet().id"),
             );
         }
     }
@@ -1167,6 +1311,7 @@ fn program(seed: u64) -> (Vec<(String, String)>, String) {
     // classes, then the holders, subclasses and interfaces.
     let mut first = Two::default();
     first.both(prelude(public));
+    join_bases(&program, public, &mut first);
     // A property of a type parameter read early: the null word, in both forms.
     first.line(
         format!("{public}class E<T>(v: T) {{\n    val wasNull: Boolean = peek() == null\n    val value: T = v\n    fun peek(): T = value\n}}\n"),
@@ -1181,7 +1326,10 @@ fn program(seed: u64) -> (Vec<(String, String)>, String) {
         subclass_declaration(&program, m, public, &mut second);
     }
     interface_declarations(&program, public, &mut second);
+    join_declarations(&program, public, &mut second);
     ordering_declarations(public, &mut second);
+    let mut own = Two::default();
+    join_subclasses(&mut rng, &program, &mut own);
     let mut main = Main {
         out: Two::default(),
         values: Vec::new(),
@@ -1193,6 +1341,7 @@ fn program(seed: u64) -> (Vec<(String, String)>, String) {
     for _ in 0..12 + rng.below(30) {
         use_value(&mut rng, &program, &mut main);
     }
+    use_joins(&mut rng, &program, &mut main);
     // The generic form, split over its files.
     let mut sources = Vec::new();
     let mut main_text = header.to_string();
@@ -1221,13 +1370,14 @@ fn program(seed: u64) -> (Vec<(String, String)>, String) {
             main_text.push_str("import m0\nimport m1\n\n");
         }
     }
+    main_text.push_str(&own.generic);
     main_text.push_str("fun main() {\n");
     main_text.push_str(&main.out.generic);
     main_text.push_str("}\n");
     sources.push(("main.prism".to_string(), main_text));
     let erased = format!(
-        "{erased_header}\n{}{}fun main() {{\n{}}}\n",
-        first.erased, second.erased, main.out.erased
+        "{erased_header}\n{}{}{}fun main() {{\n{}}}\n",
+        first.erased, second.erased, own.erased, main.out.erased
     );
     (sources, erased)
 }
