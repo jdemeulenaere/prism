@@ -124,6 +124,68 @@ Differences from the decisions below, with their reasons and costs, by task grou
 - **Measured at the stop** (release, load averages 9 to 12): the todo app's cold start to `main` is 617,164,007 instructions (least of five), -0.08% against task 1.4's record, as expected since nothing a UI program loads changed. `PRISM_ASSERT_TIMING=1` `compile_timing`, all shapes: **no shape over its bound in instructions** (the largest growth x4.40, `interface-calls`' type stage); five stages over x4.6 in time alone (`deep-hierarchies` type x4.76 and mir x4.65, `wide-interfaces` mir x4.63, `interface-calls` type x4.67 and mir x4.66) while other processes used 23 to 33% of the cores, which fails the test as a time miss, and a dozen undecided at 70 to 98%; none of these shapes uses the arrays, and their instructions grow x4.0 to x4.4.
 - **Known gaps met while probing** (not this packet's, noted for its later groups): a nullable `Any?` cannot be printed or put in a template without `?:` (`E4026`), where Kotlin prints `null`; `toString()` on an `Any?` needs a safe call.
 
+## Measured at stopping point 1
+
+The profile the bounds of D20 asked for (2026-11-16, the fourth implementer), on `main` at `f1cd2a9b`, then the fixes it led to. **Method**: instructions of `main`'s thread over each benchmark's baseline (`collection_timing.rs`' programs, `PRISM_INSTRUCTION_STATS=1`, least of runs: load does not move them); for one operation, a single-stepped trace under `lldb` between two `println` markers of a probe program, each instruction attributed to its function (the runtime's by symbol, the JIT's by the addresses the linker gave each slot), and the Cranelift IR and the machine code of the hot members read beside it (a local `PRISM_DISASSEMBLE` hook in `link.rs`, not committed). Steady state: the probe adds to a list that does not grow, and looks up a key present in a map of 100.
+
+**How deep the calls go.** `xs.add(i)` on a `MutableList<Int>` is one interface call (an immediate test, the descriptor, the interface directory's hash, the id check, the table, an indirect call: 28 instructions at the caller), with no thunk: the table holds `ArrayList.add` itself, whose generic form already takes the word. On an `ArrayList<Int>` receiver it is a direct call. `ArrayList.add` called four runtime functions on its common path: `prism_rt_access_begin`, `prism_rt_access_end`, `prism_rt_object_release_at` (its `words` local) and `prism_rt_object_release` (its receiver). A map `get` with an `Int` key went `get` (interface call) → `hashOf` → `Any.hashCode` → `prism_rt_word_hash` → `findEntry` → `spread`, with seven array reads, each its own count pair.
+
+**`add` of an `Int`, 413 instructions** (amortized; common path from the trace, growth from the difference):
+
+| Work | Instructions |
+|---|---|
+| The field guard: a run-time access (`prism_rt_access_begin`, `_end`, a thread-local stack) around each read of `storage`, whose type during initialization is `WordArray?`, which `is_counted_reference` did not count; `grow`'s three reads amortized | 185 |
+| Growth, amortized: `copyOf` retaining each word copied, the old array's drop releasing each (18 a word, 2.45 words an `add` at 1.5x growth), `grow`'s call and frame, the allocation | 62 |
+| The shadow frame: link (17), unlink (4), record writes and clears (14) | 35 |
+| The interface call at the caller | 28 |
+| Count pairs: the receiver (caller's retain 9, callee's release through a call 9), the `words` local (share 7, release through `prism_rt_object_release_at` 10), the element word (the hidden `element#word` shared into `element` and both dropped, shared again for `set`: tests only for an `Int`, 12) | 47 |
+| Prologue, epilogue and the stack check | 18 |
+| Word coercion: the `Int` tagged at the caller | 4 |
+| Checks: `storage`'s initialization check, `set`'s bounds check | 9 |
+| The work itself: `modifications`, `length` read and written, the size compare, the store and the old word's test, the result | 25 |
+
+**Map `get` of an `Int` key, 1,732 instructions**: the field guard on six array reads, **929**; the seven array reads' count pairs, each share released through a generated nullable drop glue and `prism_rt_object_release_at` (28 a drop), **about 235**; hashing **113** (`hashOf`'s frame 49, the `Any.hashCode` wrapper 18, `prism_rt_word_hash` 46 of which 15 the thread-local pending-error check); two frames (`get`, `findEntry`) with records, about 90; the caller's interface call, receiver pair, key tag and the result's unbox and drop, 68; owned arguments for `findEntry` (`this` and the key shared, released by the callee), about 40; `spread` 17; `===` through `prism_rt_word_identical`, about 10; the probe itself (mask, three loads, two compares), about 60; the rest moves and branches Cranelift's unoptimized code keeps (`opt_level=none`, Tier 1).
+
+**`xs[i]` through `MutableList<Int>`, 71**: the receiver shared by the MIR and released in line (17), the class test (12), the bounds check against `length` and the array's own (10), the element's word shared, recorded, unboxed and dropped (17), the load (6), moves (9). **The index loop, 45 an element**: the `fast` flag tested twice (4), `hasNext` (7), the count and cursor checks (8), the array's bounds check (5), the load (5), the element's word shared, recorded, unboxed, its record cleared and dropped (14), the cursor (3), the body (3) and the back edge.
+
+### The fixes
+
+Each its own commit; `cargo test --workspace` ran green before commits 1 and 2, and once for commits 3 to 5 together, at 5's head; instructions per operation (`add`, `xs[i]`, index loop, protocol loop, map `get` `String`/`Int`, `put` of a new key `String`/`Int`):
+
+| Commit | add | `xs[i]` | loop | protocol | get S | get I | put S | put I |
+|---|---|---|---|---|---|---|---|---|
+| `main` (`f1cd2a9b`) | 412.9 | 71.0 | 45.1 | 452.6 | 5,320 | 1,732 | 24,578 | 4,192 |
+| 1. An array's nullable is a counted reference: no field guard on array properties (`types.rs`) | 228.3 | 71.0 | 45.1 | 278.6 | 2,060 | 803 | 8,539 | 1,858 |
+| 2. The maps read each array once per operation, the hash in line, the index's placement and deletion in `hash_index.prism`; `ArrayList.set` and `grow` read `storage` once | 226.8 | 71.0 | 45.1 | 278.6 | 827 | 526 | 2,202 | 1,208 |
+| 3. An override's word parameter of the class's own type parameter is moved into its local, not shared and dropped twice (`bodies.rs`) | 220.7 | 71.0 | 45.1 | 278.6 | 808 | 520 | 2,175 | 1,195 |
+| 4. Runtime: `copyOf` copies words with one `memcpy` and retains only when a reference is among them; a word array of no reference is freed without a pass of releases; `hashCode()` and `==` of an immediate skip the pending-error slot | 188.9 | 71.0 | 45.1 | 278.6 | 818 | 511 | 2,185 | 1,173 |
+| 5. Drops of shares, strings, arrays and their nullables, and of words, release in line (the runtime only when the count was one); `===` of equal words answers in line; both at most 64 a body | 183.8 | 71.0 | 45.1 | 265.6 | 767 | 469 | 2,081 | 1,048 |
+
+(Row 4's map figures were taken with row 5's in-line `===` already built: `add` alone was measured without it.)
+
+**Soundness of the compiler changes.** Row 1: a property of `WordArray?` type is read by sharing, so replacing it frees nothing a borrow reaches, as for `String?`; `lowering_tests::array_properties_are_not_guarded` replaces the property between the read of `set`'s receiver and the call, under the allocation check. Row 3: the hidden parameter is read once, by the move, and nothing names it after; `typed-tree/an-override-of-a-generic-member--a-word-of-the-class-s-own-parameter` stores the word in a property and reads it after, the call's argument the last reference, under the allocation check and the fixtures' error injection. Row 5: the in-line release is the runtime's arithmetic (one unsigned compare that ignores the flags, so a static object is never destroyed), and the runtime is called exactly when the count was one; `execution/shared-values-are-destroyed-after-their-holder-in-order--released-in-line` drops nullable shares, a replaced `var` string, a cleared word property and a cleared list, its hooks printing the order. **Compile-time cost**: row 5 adds, per drop, two blocks and five instructions in place of a call; Cranelift's SSA construction looks a variable up through every join, so a body of thousands of drops went quadratic (`arguments-clone`, `lower` x8.09 per x4) until each body lowers at most 64 joins in line and calls the runtime past them (`IN_LINE_JOINS`), with each new block sealed as soon as its predecessors are known.
+
+### What is left, and what removes it
+
+At row 5, against D20's bounds read as instructions (about 30 an ns on the reference machine at the measured IPC): `add` 184 (3 ns ≈ 90), `xs[i]` 71 (1.2 ns ≈ 40), the loop 45 (1.0 ns ≈ 33), map `get` `Int` 469 (5 ns ≈ 150), `String` 767 (25 ns ≈ 750); the wall-time figures are in the re-measure below. What stage 5's count optimizer (`memory-model.md`: borrowed reads of locals, parameters and `val` paths; last-use moves; fusion of adjacent pairs) would remove, counted on the traces:
+
+| Rule | `add` | `xs[i]` | loop | `get` `Int` |
+|---|---|---|---|---|
+| Borrowed receiver (the receiver a local or a parameter of the caller; with today's owned convention, the convention change of `memory-model.md` "Parameters and receivers are borrowed") | 18 | 17 | 0 | 18 caller + 24 for `findEntry`'s `this` |
+| Last-use move (the element into `set`; the key into `findEntry`) | 8 (`Int`), about 12 (objects) | 0 | 0 | 10 |
+| A `var` property's value used before any call or write takes no count (`storage` for `size` and `set`; `valueWords` for `get`) | 15, with `add` reading `storage` twice instead of into `words` | 0 | 0 | 13 |
+| Fusion: a word shared, then unboxed to a `Copy` value and dropped with nothing between | 0 | 11 | 11 | 6 |
+| No shadow frame when no owned local crosses a raise site (follows from the rows above) | 27 | 0 | 0 | about 20 |
+| **Sum** | **about 68** | **28** | **11** | **about 90** |
+
+So stage 5 would bring `add` to about 116 and `xs[i]` to about 43, the loop to about 34, which are the bounds within the wall-clock noise for `xs[i]` and the loop and still about 1.3 times it for `add`, whose last large items are the interface call (28: an `add` fast path after the class test, as `get` has, would make it a direct call for 12) and growth (about 28). The maps stay at 2 to 3 times their `Int` bound after stage 5: the hash of an `Int` key goes through `Any.hashCode`, `prism_rt_word_hash` and `hash_of` (about 60 instructions with the calls), which an in-line hash of immediates in the backend (a tag test, the payload; the runtime for references) would take to about 6, and each of `get` and `findEntry` costs a frame (about 35 each), which an `inline` `findEntry` (Kotlin's `inline`, `surface.md`) would halve.
+
+**A first slice of stage 5 was not built.** The smallest one that pays here, "no count pair for a value read from a property of `this` and used before any call or write", has to treat `WordArray.set` as a call (it releases the old word, which may destroy an object whose hook runs code), exclude its temporaries from the shadow records (a raise between the read and the use would release a reference never taken), and be checked differentially (each fixture compiled with and without it, outputs and the allocation check compared). It is local and linear, but it changes the record planning of `shadow.rs` and the drop elaboration's input, which is more than this packet's time allowed; `add` gains 15 from it only after `add` is rewritten to read `storage` twice. Recommended as the first commit of stage 5, before the switch only if the switch's `list_timing` and frame records need it (they do not: see the frames below).
+
+### The frames on an `ArrayList` model
+
+A scratch copy of the todo app (not committed; the example is unchanged) whose `TodoList.items` is an `ArrayList<Rc<Todo>>` instead of a `SnapshotStateList`, `activeCount` a `for` over it, `sampleTodos` building one: the screen's `for (todo in list.items)` and the count take the index loop. Headless, `--frame-stats`, 100 frames, the same binary (row 5): **toggle 3,874,980 instructions a frame against 3,885,881 for the example (-0.3%)**, **typing 6,550,563 against 6,791,431 (-3.5%)**, 3 allocations a frame in each, as the records (`TODO_TOGGLE` 3,888,316, `TODO_TYPING` 6,785,165). The index loop over an `ArrayList` is cheaper per element than the state list's cursor protocol it replaces, so the switch costs the frames nothing; the toggle's `count` over 1,000 items is about 45,000 instructions of its 3.9 million.
+
 ## Goals / Non-Goals
 
 **Goals:**
