@@ -170,9 +170,12 @@ struct Record {
 /// much each moved, and why. They were recorded first at `frame-measurement`'s archive
 /// (`39727e5c`), then at `numeric-tower`'s flag day (`e7872dd2`). The allocations of the click,
 /// toggle and typing frames are 3 since `strings-as-objects` made a string one shared object: a
-/// text node holds a share of the string it is given, where it allocated a copy of it.
+/// text node holds a share of the string it is given, where it allocated a copy of it. The
+/// counter's click is 5.4 % lighter since `error-unwinding`'s review (R1): a layout node is
+/// started in the body of `LayoutNode`, which sets its policy and modifier itself, instead of
+/// through `Node` and an update closure of its own.
 const COUNTER_CLICK: Record = Record {
-    instructions: 70_712,
+    instructions: 66_913,
     allocations: 3,
 };
 const TODO_TOGGLE: Record = Record {
@@ -976,7 +979,7 @@ fn the_frames_work_is_judged_against_its_record() {
         );
         assert!(judged[0]
             .0
-            .starts_with("counter click: frame instructions 70712, +0.00 %"));
+            .starts_with("counter click: frame instructions 66913, +0.00 %"));
         for (factor, verdict, advice) in [
             (1.019, Verdict::Met, None),
             (1.021, Verdict::Missed, Some("HEAVIER")),
