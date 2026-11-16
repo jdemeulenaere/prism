@@ -11,7 +11,7 @@ Why: Compose's design assumes shared ownership (the composition keeps arguments 
 ### What the user sees
 
 1. **Classes are shared objects**, with Kotlin's syntax. Anyone holding one can change its `var` properties.
-2. **There are no mutable value types.** A data class with only `val` properties is a value: the compiler may store it inline or box it, and nobody can tell (it boxes for now). A data class with a `var` is an object, as in Kotlin. A value class is its underlying value.
+2. **There are no mutable value types.** A data class with only `val` properties is a value: the compiler may store it inline or box it (it boxes for now), and typed code cannot tell, since `===` and `!==` on an operand typed as such a data class (or as `String`) are errors that say to write `==` (`data-enum-sealed` D5); through `Any` or a type parameter `===` compares words, which is identity while such values are objects. A data class with a `var` is an object, as in Kotlin. A value class is its underlying value.
 3. **Strings are immutable. Collections are Kotlin's:** `List`, `Map` and `Set` are read-only views of shared objects; `MutableList` and the others change in place. Changing a collection while iterating over it raises Kotlin's `ConcurrentModificationException`.
 4. **Lambdas capture by sharing.** A captured `var` is shared between the lambda and its scope. `inline fun`, as in Kotlin, says a lambda parameter is called but not stored.
 5. **Equality is Kotlin's:** `==` calls `equals` (generated for data classes, identity by default for classes), `===` is identity.
