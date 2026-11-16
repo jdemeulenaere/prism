@@ -225,6 +225,7 @@ mod tests {
                 index: 0,
                 name: "T".to_string(),
                 bound,
+                ..Default::default()
             });
             let nullable = parameter.clone().nullable();
             for ty in [&parameter, &nullable] {

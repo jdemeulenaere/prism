@@ -103,10 +103,11 @@ impl TypeChecker {
                 {
                     let key = match &f.receiver {
                         Some(receiver) => InferenceKey::Extension {
-                            receiver: ReceiverKey::of(&self.with_type_parameters(
-                                type_parameters_of(&f.type_parameters),
-                                |c| c.lower_type(&receiver.ty),
-                            )),
+                            receiver: ReceiverKey::of(
+                                &self.with_type_parameters(self.function_type_parameters(f), |c| {
+                                    c.lower_type(&receiver.ty)
+                                }),
+                            ),
                             name: operator_declarations::extension_name(
                                 &f.name,
                                 receiver.mode,
@@ -660,7 +661,7 @@ impl TypeChecker {
     /// a generic body is checked once, against its type parameters and their bounds alone (D5
     /// of `generics`).
     pub fn check_function_body(&mut self, f: &FunctionDecl) {
-        self.with_type_parameters(type_parameters_of(&f.type_parameters), |c| {
+        self.with_type_parameters(self.function_type_parameters(f), |c| {
             c.check_function_body_in_scope(f)
         });
     }
@@ -670,7 +671,27 @@ impl TypeChecker {
         // An extension on a class receives the object (D5 of `classes`).
         let on_class = self.class_receiver_declaration(f);
         let f = on_class.as_ref().unwrap_or(f);
-        let receiver_ty = f.receiver.as_ref().map(|r| self.lower_type(&r.ty));
+        // A member's receiver names its class with the class's own type parameters (`Box<T>`),
+        // which are in scope in its body (D6 of `generic-classes`).
+        let member_class = match (&on_class, &f.receiver) {
+            (None, Some(receiver)) => match &receiver.ty.kind {
+                prism_ast::types::TypeKind::Named { name, .. } => self
+                    .class_type_named(name)
+                    .filter(|id| self.classes.get(id).is_some_and(|info| info.own)),
+                _ => None,
+            },
+            _ => None,
+        };
+        let receiver_ty = match &member_class {
+            Some(id) => {
+                let chain = self.class_chain(id);
+                let saved = std::mem::replace(&mut self.class_scope, chain);
+                let ty = f.receiver.as_ref().map(|r| self.lower_type(&r.ty));
+                self.class_scope = saved;
+                ty
+            }
+            None => f.receiver.as_ref().map(|r| self.lower_type(&r.ty)),
+        };
         let context_ty = f
             .context
             .as_ref()

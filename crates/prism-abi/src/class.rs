@@ -160,6 +160,8 @@ pub struct AbiClass {
     pub properties: Vec<AbiProperty>,
     /// The qualified names of the nested classes that are not private, sorted.
     pub nested: Vec<String>,
+    /// The type parameters, with their variance and bounds (D17 of `generic-classes`).
+    pub type_parameters: Vec<crate::abi_type::AbiTypeParameter>,
 }
 
 /// The header every reference to the class or interface `class` carries.
@@ -260,13 +262,13 @@ pub(crate) fn class_scope_binder<'a>(
     }
 }
 
-fn parameters(params: &[&Param], bind: &NameBinder) -> Vec<AbiParameter> {
+fn parameters(params: &[&Param], type_parameters: &[&str], bind: &NameBinder) -> Vec<AbiParameter> {
     let names: Vec<String> = params.iter().map(|p| p.name.clone()).collect();
     params
         .iter()
         .enumerate()
         .map(|(index, p)| {
-            let lowered = AbiType::from_ast(&p.ty, &[], bind);
+            let lowered = AbiType::from_ast(&p.ty, type_parameters, bind);
             AbiParameter {
                 name: p.name.clone(),
                 ty: if p.is_vararg {
@@ -289,10 +291,15 @@ fn parameters(params: &[&Param], bind: &NameBinder) -> Vec<AbiParameter> {
         .collect()
 }
 
-fn property(property: &PropertyDecl, interface: bool, bind: &NameBinder) -> AbiProperty {
+fn property(
+    property: &PropertyDecl,
+    interface: bool,
+    type_parameters: &[&str],
+    bind: &NameBinder,
+) -> AbiProperty {
     let visibility = property.visibility.unwrap_or(Visibility::Public);
     let ty = match (&property.ty, &property.initializer) {
-        (Some(ty), _) => Some(AbiType::from_ast(ty, &[], bind)),
+        (Some(ty), _) => Some(AbiType::from_ast(ty, type_parameters, bind)),
         (None, Some(initializer)) => literal_type(initializer),
         (None, None) => None,
     };
@@ -325,7 +332,13 @@ impl AbiClass {
     /// syntax alone.
     pub fn of(class: &ClassDecl, bind: &NameBinder) -> Self {
         let scoped = class_scope_binder(&class.qualified_name, bind);
-        let lower = |ty: &Type| AbiType::from_ast(ty, &[], &scoped);
+        // The class's type parameters, by position (D17 of `generic-classes`).
+        let names: Vec<&str> = class
+            .type_parameters
+            .iter()
+            .map(|parameter| parameter.name.as_str())
+            .collect();
+        let lower = |ty: &Type| AbiType::from_ast(ty, &names, &scoped);
         let own_type = || {
             scoped(&class.qualified_name).map_or_else(
                 || AbiType::Unbound {
@@ -338,7 +351,14 @@ impl AbiClass {
                     marker_parameters: header.marker_parameters,
                     module,
                     name: class.qualified_name.clone(),
-                    args: Vec::new(),
+                    args: names
+                        .iter()
+                        .enumerate()
+                        .map(|(index, name)| AbiType::Parameter {
+                            index: index as u32,
+                            name: name.to_string(),
+                        })
+                        .collect(),
                 },
             )
         };
@@ -369,7 +389,7 @@ impl AbiClass {
                         name: class.name.clone(),
                         is_compose: false,
                         is_operator: false,
-                        params: parameters(&params, &scoped),
+                        params: parameters(&params, &names, &scoped),
                         return_type: Some(own_type()),
                     });
                 }
@@ -421,7 +441,7 @@ impl AbiClass {
                 name: class.name.clone(),
                 is_compose: false,
                 is_operator: false,
-                params: parameters(&params, &scoped),
+                params: parameters(&params, &names, &scoped),
                 return_type: Some(own_type()),
             });
         }
@@ -432,7 +452,12 @@ impl AbiClass {
             match member {
                 ClassMember::Property(declared) => {
                     if public(declared.visibility) != Visibility::Private {
-                        properties.push(property(declared, class.kind.is_interface(), &scoped));
+                        properties.push(property(
+                            declared,
+                            class.kind.is_interface(),
+                            &names,
+                            &scoped,
+                        ));
                     }
                 }
                 ClassMember::Function(member) => {
@@ -452,7 +477,7 @@ impl AbiClass {
                         name: function.name.clone(),
                         is_compose: function.is_compose,
                         is_operator: function.is_operator,
-                        params: parameters(&params, &scoped),
+                        params: parameters(&params, &names, &scoped),
                         return_type,
                     });
                 }
@@ -477,6 +502,7 @@ impl AbiClass {
             functions,
             properties,
             nested,
+            type_parameters: crate::signature::abi_type_parameters(&class.type_parameters, &scoped),
         }
     }
 
@@ -599,6 +625,11 @@ impl AbiClass {
         for name in &self.nested {
             hasher.write_str(name);
         }
+        // A class without type parameters keeps the bytes it always had.
+        if !self.type_parameters.is_empty() {
+            hasher.write_str("type parameters");
+            crate::abi_type::hash_type_parameters(&self.type_parameters, hasher);
+        }
     }
 
     /// The entry as `prism abi` prints it: the class header, then one line per constructor,
@@ -645,9 +676,19 @@ impl AbiClass {
         } else {
             format!(" : {}", supertypes.join(", "))
         };
+        let type_parameters = if self.type_parameters.is_empty() {
+            String::new()
+        } else {
+            let rendered: Vec<String> = self
+                .type_parameters
+                .iter()
+                .map(ToString::to_string)
+                .collect();
+            format!("<{}>", rendered.join(", "))
+        };
         let mut lines = vec![format!(
-            "{} {}{} {}{}",
-            visibility, modifiers, word, name, supertypes
+            "{} {}{} {}{}{}",
+            visibility, modifiers, word, name, type_parameters, supertypes
         )];
         for constructor in &self.constructors {
             lines.push(format!(

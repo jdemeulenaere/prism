@@ -867,6 +867,8 @@ impl TypeChecker {
         let type_parameters = std::mem::take(&mut self.type_parameter_scope);
         let class_scope = std::mem::take(&mut self.class_scope);
         self.register_class_names(&file);
+        self.register_class_bounds(&file);
+        self.register_supertypes(&file);
         self.register_class_members(&file);
         self.class_scope = class_scope;
         self.type_parameter_scope = type_parameters;

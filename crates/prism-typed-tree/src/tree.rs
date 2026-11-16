@@ -1119,6 +1119,7 @@ impl BuiltinFunction {
             index: 0,
             name: "T".to_string(),
             bound: None,
+            ..Default::default()
         }
     }
 
@@ -1224,6 +1225,7 @@ impl BuiltinFunction {
             index: 0,
             name: "T".to_string(),
             bound: None,
+            ..Default::default()
         }
     }
 }

@@ -280,6 +280,7 @@ mod tests {
             index,
             name: format!("T{}", index),
             bound: None,
+            ..Default::default()
         })
     }
 

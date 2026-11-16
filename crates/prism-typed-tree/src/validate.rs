@@ -1828,6 +1828,9 @@ pub fn foreign_parameters(ty: &Type, declared: &[TypeParameter]) -> Vec<TypePara
 
 fn collect_foreign_parameters(ty: &Type, declared: &[TypeParameter], out: &mut Vec<TypeParameter>) {
     match ty {
+        // A class's or an interface's parameter is the word in the bodies compiled once (D11 of
+        // `generic-classes`), never instantiated.
+        Type::Parameter(parameter) if parameter.is_class_parameter() => {}
         Type::Parameter(parameter) => {
             if declared.get(parameter.index as usize) != Some(parameter) {
                 out.push(parameter.clone());
@@ -2572,6 +2575,7 @@ mod tests {
             index: 0,
             name: "T".to_string(),
             bound: None,
+            ..Default::default()
         })
     }
 

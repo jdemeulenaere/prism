@@ -267,7 +267,7 @@ impl TypeChecker {
             return report(self, message, None);
         }
         let parameters: Vec<Type> = {
-            let type_parameters = super::declarations::type_parameters_of(&f.type_parameters);
+            let type_parameters = self.function_type_parameters(f);
             self.with_type_parameters(type_parameters, |c| {
                 f.params.iter().map(|p| c.parameter_type(p)).collect()
             })
@@ -355,7 +355,7 @@ impl TypeChecker {
         }
         match &f.return_type {
             Some(annotation) => {
-                let type_parameters = super::declarations::type_parameters_of(&f.type_parameters);
+                let type_parameters = self.function_type_parameters(f);
                 let result =
                     self.with_type_parameters(type_parameters, |c| c.lower_type(annotation));
                 self.check_operator_result(f, &result)
@@ -694,7 +694,7 @@ impl TypeChecker {
         }
         match &f.return_type {
             Some(annotation) => {
-                let type_parameters = super::declarations::type_parameters_of(&f.type_parameters);
+                let type_parameters = self.function_type_parameters(f);
                 let result =
                     self.with_type_parameters(type_parameters, |c| c.lower_type(annotation));
                 self.check_hook_result(f, hook, &result)
@@ -716,7 +716,7 @@ impl TypeChecker {
         if result == &Type::Error {
             return true;
         }
-        let type_parameters = super::declarations::type_parameters_of(&f.type_parameters);
+        let type_parameters = self.function_type_parameters(f);
         let receiver_ty =
             self.with_type_parameters(type_parameters, |c| c.lower_type(&receiver.ty));
         let expected = match hook {

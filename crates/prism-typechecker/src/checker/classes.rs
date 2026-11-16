@@ -20,7 +20,7 @@ use super::{Origin, TypeChecker, THIS};
 use crate::captures::BodyKind;
 use crate::error::TypeError;
 use crate::scope::{Mutability, Symbol, SymbolKind};
-use crate::types::{type_from_abi, NominalId, Type, TypeDef};
+use crate::types::{type_from_abi, NominalId, Type, TypeDef, TypeParameter};
 use prism_abi::AbiModifiers;
 use prism_ast::decl::SETTER_SUFFIX;
 use prism_ast::expr::CallArg;
@@ -65,6 +65,11 @@ pub(crate) struct ClassInfo {
     pub(crate) superclass: Option<NominalId>,
     /// The interfaces it lists, in written order, once resolved.
     pub(crate) interfaces: Vec<NominalId>,
+    /// The type arguments the superclass is given, in this type's own type parameters (D6 of
+    /// `generic-classes`).
+    pub(crate) superclass_arguments: Vec<Type>,
+    /// The type arguments each of [`Self::interfaces`] is given.
+    pub(crate) interface_arguments: Vec<Vec<Type>>,
 }
 
 impl ClassInfo {
@@ -92,6 +97,8 @@ impl ClassInfo {
             is_abstract: false,
             superclass: None,
             interfaces: Vec::new(),
+            superclass_arguments: Vec::new(),
+            interface_arguments: Vec::new(),
         }
     }
 
@@ -195,6 +202,23 @@ pub(super) fn rank(visibility: Visibility) -> u8 {
     }
 }
 
+/// The type parameters of a class or an interface as written, before their bounds are lowered:
+/// words, each with its variance (D2 of `generic-classes`).
+pub(super) fn class_type_parameters(parameters: &[prism_ast::TypeParameter]) -> Vec<TypeParameter> {
+    parameters
+        .iter()
+        .enumerate()
+        .map(|(index, parameter)| TypeParameter {
+            index: index as u32,
+            name: parameter.name.clone(),
+            owner: prism_typed_tree::ParameterOwner::Class,
+            variance: parameter.variance,
+            is_word: true,
+            ..Default::default()
+        })
+        .collect()
+}
+
 /// The classes of `file`, each before the classes nested in it.
 fn classes_of(file: &SourceFile) -> Vec<&ClassDecl> {
     file.declarations
@@ -248,6 +272,10 @@ impl TypeChecker {
                     continue;
                 }
                 self.types.insert_marker(id.clone(), None, Vec::new());
+                // Its type parameters are words, their bounds lowered once every name is
+                // declared (D2 and D6 of `generic-classes`).
+                self.check_type_parameter_names(&class.type_parameters);
+                let parameters = class_type_parameters(&class.type_parameters);
                 // An interface has no contents: its record is all there is of it (D2 of
                 // `interfaces-and-inheritance`).
                 if class.kind.is_interface() {
@@ -255,6 +283,7 @@ impl TypeChecker {
                         id.clone(),
                         prism_typed_tree::InterfaceDef {
                             is_fun: class.kind == ClassKind::FunInterface,
+                            parameters,
                             ..Default::default()
                         },
                     );
@@ -262,7 +291,7 @@ impl TypeChecker {
                     self.types.insert_definition(
                         id.clone(),
                         TypeDef::Struct {
-                            parameters: Vec::new(),
+                            parameters,
                             fields: Vec::new(),
                         },
                     );
@@ -323,9 +352,8 @@ impl TypeChecker {
     /// name is declared: its stored properties as the fields of its contents, its member
     /// functions and written accessors as functions with the class as their receiver.
     pub(super) fn register_class_members(&mut self, file: &SourceFile) {
-        // The supertypes first: a member's rules depend on what it overrides (D4 of
-        // `interfaces-and-inheritance`).
-        self.register_supertypes(file);
+        // The supertypes are registered with the names, before any signature (D4 of
+        // `interfaces-and-inheritance`, D6 of `generic-classes`).
         for class in classes_of(file) {
             let id = self.class_id(class);
             if !self.classes.get(&id).is_some_and(|info| info.own) {
@@ -372,6 +400,80 @@ impl TypeChecker {
         }
     }
 
+    /// Lowers the bounds of the type parameters of the file's classes and interfaces, with
+    /// their parameters in scope (`T : Comparable<T>`): a class, an interface, `Any` or `Any?`
+    /// (D6 of `generic-classes`).
+    pub(super) fn register_class_bounds(&mut self, file: &SourceFile) {
+        for class in classes_of(file) {
+            if class
+                .type_parameters
+                .iter()
+                .all(|parameter| parameter.upper_bound.is_none())
+            {
+                continue;
+            }
+            let id = self.class_id(class);
+            if !self.classes.get(&id).is_some_and(|info| info.own) {
+                continue;
+            }
+            let chain = self.class_chain(&id);
+            let saved = std::mem::replace(&mut self.class_scope, chain);
+            let mut parameters = self.types.nominal_parameters(&id).to_vec();
+            for (parameter, written) in parameters.iter_mut().zip(&class.type_parameters) {
+                let Some(bound) = &written.upper_bound else {
+                    continue;
+                };
+                self.check_annotation_names(bound);
+                let lowered = self.lower_type(bound);
+                if self.is_valid_bound(&lowered, bound.span) {
+                    parameter.upper_bound = Some(Box::new(lowered));
+                }
+            }
+            self.class_scope = saved;
+            self.types.set_nominal_parameters(&id, parameters);
+        }
+    }
+
+    /// Whether `bound` may bound a type parameter: a class, an interface, `Any` or `Any?` (D6
+    /// of `generic-classes`); reports `E4044` at `span` otherwise.
+    pub(super) fn is_valid_bound(&mut self, bound: &Type, span: Span) -> bool {
+        let payload = match bound {
+            Type::Nullable(inner) => inner.as_ref(),
+            other => other,
+        };
+        if matches!(
+            payload,
+            Type::Class { .. } | Type::Interface { .. } | Type::Any | Type::Error
+        ) {
+            return true;
+        }
+        self.invalid_class(
+            format!(
+                "'{}' cannot bound a type parameter: a bound is a class, an interface, 'Any' or 'Any?'",
+                bound
+            ),
+            None,
+            span,
+        );
+        false
+    }
+
+    /// The type of a value of the class or interface `id` inside its own body: with its own
+    /// type parameters as arguments (`Box<T>` in `class Box<T>`).
+    pub(super) fn own_object_type(&self, id: &NominalId) -> Type {
+        let arguments: Vec<Type> = self
+            .types
+            .nominal_parameters(id)
+            .iter()
+            .map(TypeParameter::as_type)
+            .collect();
+        match self.object_type(id) {
+            Type::Interface { id, .. } => Type::Interface { id, arguments },
+            Type::Class { id, .. } => Type::Class { id, arguments },
+            other => other,
+        }
+    }
+
     /// The type of a value of the class or interface `id`: [`Type::Class`] or
     /// [`Type::Interface`].
     pub(super) fn object_type(&self, id: &NominalId) -> Type {
@@ -415,7 +517,7 @@ impl TypeChecker {
     }
 
     fn register_members_of(&mut self, class: &ClassDecl, id: &NominalId) {
-        let class_ty = self.object_type(id);
+        let class_ty = self.own_object_type(id);
         let interface = class.kind.is_interface();
         let mut members: HashMap<String, Member> = HashMap::new();
         let mut fields: Vec<(String, bool, Type)> = Vec::new();
@@ -455,27 +557,6 @@ impl TypeChecker {
             .as_ref()
             .map(|constructor| constructor.params.iter().collect())
             .unwrap_or_default();
-        if interface && !class.type_parameters.is_empty() {
-            self.rejected_generic_interfaces.insert(id.clone());
-            self.invalid_class(
-                format!(
-                    "interface '{}': type parameters on an interface are not supported yet",
-                    class.name
-                ),
-                Some("declare the members with the types they take".to_string()),
-                class.type_parameters[0].span,
-            );
-        }
-        if !interface && !class.type_parameters.is_empty() {
-            self.invalid_class(
-                format!(
-                    "class '{}': type parameters on a class are not supported yet",
-                    class.name
-                ),
-                Some("generic classes are checked from the next group of generic-classes".to_string()),
-                class.type_parameters[0].span,
-            );
-        }
         let mut parameter_types = Vec::new();
         for parameter in &parameters {
             self.check_annotation_names(&parameter.param.ty);
@@ -708,13 +789,9 @@ impl TypeChecker {
         }
 
         if !interface {
-            self.types.replace_definition(
-                id.clone(),
-                TypeDef::Struct {
-                    parameters: Vec::new(),
-                    fields,
-                },
-            );
+            let parameters = self.types.nominal_parameters(id).to_vec();
+            self.types
+                .replace_definition(id.clone(), TypeDef::Struct { parameters, fields });
             let hierarchy = self.types.class_hierarchy(id).cloned().unwrap_or_default();
             self.types.insert_class(
                 id.clone(),
@@ -926,6 +1003,7 @@ impl TypeChecker {
         }
         let interface = class.kind.is_interface();
         let (fields, record) = crate::types::class_contents_from_abi(class);
+        let class_parameters = crate::types::class_type_parameters_from_abi(&class.type_parameters);
         self.types.insert_marker(id.clone(), None, Vec::new());
         if interface {
             self.types
@@ -934,7 +1012,7 @@ impl TypeChecker {
             self.types.insert_definition(
                 id.clone(),
                 TypeDef::Struct {
-                    parameters: Vec::new(),
+                    parameters: class_parameters.clone(),
                     fields: fields.clone(),
                 },
             );
@@ -946,10 +1024,20 @@ impl TypeChecker {
         if !known.contains(id) {
             known.push(id.clone());
         }
+        let class_arguments: Vec<Type> = class_parameters
+            .iter()
+            .map(TypeParameter::as_type)
+            .collect();
         let class_ty = if interface {
-            Type::plain_interface(id.clone())
+            Type::Interface {
+                id: id.clone(),
+                arguments: class_arguments,
+            }
         } else {
-            Type::plain_class(id.clone())
+            Type::Class {
+                id: id.clone(),
+                arguments: class_arguments,
+            }
         };
         let visible = match visibility {
             Visibility::Public => true,
@@ -974,6 +1062,8 @@ impl TypeChecker {
         let hierarchy = crate::types::class_hierarchy_from_abi(class);
         info.superclass = hierarchy.superclass;
         info.interfaces = hierarchy.interfaces;
+        info.superclass_arguments = hierarchy.superclass_arguments;
+        info.interface_arguments = hierarchy.interface_arguments;
         if visibility == Visibility::Private {
             self.unimported_member_names.insert(
                 id.clone(),
@@ -999,7 +1089,7 @@ impl TypeChecker {
                 let params: Vec<Type> = member
                     .params
                     .iter()
-                    .map(|parameter| type_from_abi(&parameter.ty, &[]))
+                    .map(|parameter| type_from_abi(&parameter.ty, &class_parameters))
                     .collect();
                 let fn_type = Type::Fn {
                     is_compose: member.is_compose,
@@ -1010,7 +1100,7 @@ impl TypeChecker {
                         member
                             .return_type
                             .as_ref()
-                            .map_or(Type::Error, |ty| type_from_abi(ty, &[])),
+                            .map_or(Type::Error, |ty| type_from_abi(ty, &class_parameters)),
                     ),
                 };
                 Symbol::function_with_defaults(
@@ -1065,7 +1155,10 @@ impl TypeChecker {
                 );
             }
             for property in &class.properties {
-                let ty = property.ty.as_ref().map(|ty| type_from_abi(ty, &[]));
+                let ty = property
+                    .ty
+                    .as_ref()
+                    .map(|ty| type_from_abi(ty, &class_parameters));
                 // A property a subclass may replace is read and written through its accessors,
                 // which its file gives it (D9 of `interfaces-and-inheritance`).
                 let through_accessors = interface || property.is_overridable();
@@ -1308,12 +1401,9 @@ impl TypeChecker {
         if receiver.mode == ReceiverMode::Consuming {
             return None;
         }
-        let prism_ast::types::TypeKind::Named { name, type_args } = &receiver.ty.kind else {
+        let prism_ast::types::TypeKind::Named { name, .. } = &receiver.ty.kind else {
             return None;
         };
-        if !type_args.is_empty() {
-            return None;
-        }
         self.class_type_named(name)?;
         let mut declaration = f.clone();
         if let Some(receiver) = declaration.receiver.as_mut() {

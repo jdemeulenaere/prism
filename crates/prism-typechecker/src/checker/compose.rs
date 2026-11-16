@@ -129,6 +129,7 @@ impl TypeChecker {
             index: 0,
             name: "T".to_string(),
             bound: None,
+            ..Default::default()
         };
         let mut type_parameters = vec![value_parameter.clone()];
         let mut params = Vec::new();
@@ -138,6 +139,7 @@ impl TypeChecker {
                 index: (key + 1) as u32,
                 name: format!("K{}", key + 1),
                 bound: Some(prism_ast::TypeMarker::Copy),
+                ..Default::default()
             };
             params.push(parameter.as_type());
             names.push(format!("key{}", key + 1));

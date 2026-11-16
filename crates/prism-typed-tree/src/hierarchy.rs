@@ -10,7 +10,7 @@
 //! dispatched call and the code that lays the table out all read, so that two units never
 //! disagree about a position (D10).
 
-use crate::types::{NominalId, TypeParameter, TypeTable};
+use crate::types::{NominalId, Type, TypeParameter, TypeTable};
 use std::collections::BTreeSet;
 
 /// The suffix of a member function's key: `area()`. A property's getter is keyed by its name,
@@ -74,6 +74,11 @@ pub struct ClassHierarchy {
     pub superclass: Option<NominalId>,
     /// The interfaces the class lists, in written order.
     pub interfaces: Vec<NominalId>,
+    /// The type arguments the superclass is given, in the class's own type parameters (D6 of
+    /// `generic-classes`); empty for a superclass without type parameters.
+    pub superclass_arguments: Vec<Type>,
+    /// The type arguments each interface of [`Self::interfaces`] is given, in the same order.
+    pub interface_arguments: Vec<Vec<Type>>,
     pub is_open: bool,
     pub is_abstract: bool,
     /// The members the class declares that are not private, sorted by key.
@@ -86,6 +91,9 @@ pub struct InterfaceDef {
     pub parameters: Vec<TypeParameter>,
     /// The super-interfaces it lists, in written order.
     pub supertypes: Vec<NominalId>,
+    /// The type arguments each of [`Self::supertypes`] is given, in the interface's own type
+    /// parameters (D6 of `generic-classes`).
+    pub supertype_arguments: Vec<Vec<Type>>,
     /// Whether it is a `fun interface`.
     pub is_fun: bool,
     /// Whether another file declares it.
@@ -128,32 +136,53 @@ impl Implementation {
     }
 }
 
-/// The class tables a [`TypeTable`] has computed, by class: a cache, which compares equal to any
-/// other and clones empty, so that it changes nothing a table is compared or copied for.
+/// What a [`TypeTable`] has computed from its hierarchy records: the class tables, by class,
+/// and the supertype map, by pair of a class or interface and an ancestor (D6 of
+/// `generic-classes`). A cache, which compares equal to any other and clones empty, so that it
+/// changes nothing a table is compared or copied for.
 #[derive(Default)]
-pub struct TableCache(
-    std::sync::Mutex<std::collections::HashMap<NominalId, std::sync::Arc<Vec<Position>>>>,
-);
+pub struct TableCache(std::sync::Mutex<CachedTables>);
+
+/// The contents of a [`TableCache`].
+#[derive(Default)]
+struct CachedTables {
+    tables: std::collections::HashMap<NominalId, std::sync::Arc<Vec<Position>>>,
+    supertype_arguments:
+        std::collections::HashMap<(NominalId, NominalId), Option<std::sync::Arc<Vec<Type>>>>,
+}
 
 impl TableCache {
     fn get(&self, id: &NominalId) -> Option<std::sync::Arc<Vec<Position>>> {
-        self.lock().get(id).cloned()
+        self.lock().tables.get(id).cloned()
     }
 
     fn insert(&self, id: NominalId, table: std::sync::Arc<Vec<Position>>) {
-        self.lock().insert(id, table);
+        self.lock().tables.insert(id, table);
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn supertype_arguments(
+        &self,
+        pair: &(NominalId, NominalId),
+    ) -> Option<Option<std::sync::Arc<Vec<Type>>>> {
+        self.lock().supertype_arguments.get(pair).cloned()
+    }
+
+    fn insert_supertype_arguments(
+        &self,
+        pair: (NominalId, NominalId),
+        arguments: Option<std::sync::Arc<Vec<Type>>>,
+    ) {
+        self.lock().supertype_arguments.insert(pair, arguments);
     }
 
     pub(crate) fn clear(&self) {
-        self.lock().clear();
+        let mut cached = self.lock();
+        cached.tables.clear();
+        cached.supertype_arguments.clear();
     }
 
-    fn lock(
-        &self,
-    ) -> std::sync::MutexGuard<
-        '_,
-        std::collections::HashMap<NominalId, std::sync::Arc<Vec<Position>>>,
-    > {
+    fn lock(&self) -> std::sync::MutexGuard<'_, CachedTables> {
         self.0
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -186,6 +215,16 @@ pub trait Hierarchy {
     fn is_nominal_subtype(&self, sub: &NominalId, sup: &NominalId) -> bool;
     /// The nearest class both `a` and `b` are subclasses of, itself included, if any.
     fn common_superclass(&self, a: &NominalId, b: &NominalId) -> Option<NominalId>;
+    /// The type arguments `sub` gives its supertype `sup`, in `sub`'s own type parameters (D6
+    /// of `generic-classes`); `None` when unknown.
+    fn supertype_arguments_of(&self, _sub: &NominalId, _sup: &NominalId) -> Option<Vec<Type>> {
+        None
+    }
+    /// The variance of each type parameter of the class or interface `id`; empty when unknown,
+    /// every parameter then invariant.
+    fn variances_of(&self, _id: &NominalId) -> Vec<prism_ast::Variance> {
+        Vec::new()
+    }
 }
 
 /// The relation of a context that knows no hierarchy: every class is only itself.
@@ -219,9 +258,137 @@ impl Hierarchy for TypeTable {
             .into_iter()
             .find(|ancestor| above_b.contains(ancestor))
     }
+
+    fn supertype_arguments_of(&self, sub: &NominalId, sup: &NominalId) -> Option<Vec<Type>> {
+        self.supertype_arguments(sub, sup)
+            .map(|arguments| arguments.as_ref().clone())
+    }
+
+    fn variances_of(&self, id: &NominalId) -> Vec<prism_ast::Variance> {
+        self.parameter_variances(id)
+    }
 }
 
 impl TypeTable {
+    /// The type parameters of the class or interface `id` (D6 of `generic-classes`): a class's
+    /// are its contents', an interface's its record's.
+    pub fn nominal_parameters(&self, id: &NominalId) -> &[TypeParameter] {
+        match self.interfaces.get(id) {
+            Some(interface) => &interface.parameters,
+            None => self.parameters(id),
+        }
+    }
+
+    /// The direct supertypes of the class or interface `id`, each with the type arguments it is
+    /// given, in `id`'s own type parameters: the superclass first, then the interfaces in
+    /// written order.
+    pub fn direct_supertypes(&self, id: &NominalId) -> Vec<(NominalId, Vec<Type>)> {
+        if let Some(interface) = self.interfaces.get(id) {
+            return interface
+                .supertypes
+                .iter()
+                .enumerate()
+                .map(|(index, supertype)| {
+                    let arguments = interface
+                        .supertype_arguments
+                        .get(index)
+                        .cloned()
+                        .unwrap_or_default();
+                    (supertype.clone(), arguments)
+                })
+                .collect();
+        }
+        let Some(hierarchy) = self.class_hierarchy(id) else {
+            return Vec::new();
+        };
+        let mut supertypes = Vec::with_capacity(hierarchy.interfaces.len() + 1);
+        if let Some(superclass) = &hierarchy.superclass {
+            supertypes.push((superclass.clone(), hierarchy.superclass_arguments.clone()));
+        }
+        for (index, interface) in hierarchy.interfaces.iter().enumerate() {
+            let arguments = hierarchy
+                .interface_arguments
+                .get(index)
+                .cloned()
+                .unwrap_or_default();
+            supertypes.push((interface.clone(), arguments));
+        }
+        supertypes
+    }
+
+    /// The supertype map (D6 of `generic-classes`): the type arguments the class or interface
+    /// `id` gives its ancestor `ancestor`, in `id`'s own type parameters (`Y<B, A>`'s for
+    /// `class X<A, B> : Y<B, A>`). `id`'s own parameters for `id` itself; `None` when
+    /// `ancestor` is no supertype of `id`. Memoized per pair beside the class tables and built
+    /// from the parents' answers, so a chain of depth `d` costs `d` substitutions once per pair.
+    /// Where a type reaches one interface through two paths, the first path in declaration
+    /// order answers (the type checker reports two different lists, `E4045`).
+    pub fn supertype_arguments(
+        &self,
+        id: &NominalId,
+        ancestor: &NominalId,
+    ) -> Option<std::sync::Arc<Vec<Type>>> {
+        self.supertype_arguments_within(id, ancestor, 0)
+    }
+
+    fn supertype_arguments_within(
+        &self,
+        id: &NominalId,
+        ancestor: &NominalId,
+        depth: usize,
+    ) -> Option<std::sync::Arc<Vec<Type>>> {
+        if id == ancestor {
+            return Some(std::sync::Arc::new(
+                self.nominal_parameters(id)
+                    .iter()
+                    .map(TypeParameter::as_type)
+                    .collect(),
+            ));
+        }
+        let pair = (id.clone(), ancestor.clone());
+        if let Some(cached) = self.class_tables.supertype_arguments(&pair) {
+            return cached;
+        }
+        // A cycle, which the type checker reports, ends the walk.
+        if depth > 1024 {
+            return None;
+        }
+        let mut found = None;
+        for (supertype, arguments) in self.direct_supertypes(id) {
+            if let Some(through) = self.supertype_arguments_within(&supertype, ancestor, depth + 1)
+            {
+                found = Some(std::sync::Arc::new(
+                    through
+                        .iter()
+                        .map(|argument| argument.substitute(&arguments))
+                        .collect(),
+                ));
+                break;
+            }
+        }
+        self.class_tables
+            .insert_supertype_arguments(pair, found.clone());
+        found
+    }
+
+    /// The variance of each type parameter of the class or interface `id`.
+    pub fn parameter_variances(&self, id: &NominalId) -> Vec<prism_ast::Variance> {
+        self.nominal_parameters(id)
+            .iter()
+            .map(|parameter| parameter.variance)
+            .collect()
+    }
+
+    /// Sets the type parameters of the class or interface `id`, once their bounds are lowered.
+    pub fn set_nominal_parameters(&mut self, id: &NominalId, parameters: Vec<TypeParameter>) {
+        if let Some(interface) = self.interfaces.get_mut(id) {
+            interface.parameters = parameters;
+        } else {
+            self.set_struct_parameters(id, parameters);
+        }
+        self.class_tables.clear();
+    }
+
     /// Records the interface `id`, unless the table records it already from its own file.
     pub fn insert_interface(&mut self, id: NominalId, interface: InterfaceDef) {
         match self.interfaces.get(&id) {
@@ -641,5 +808,78 @@ impl TypeTable {
         self.interface_table(id)
             .iter()
             .position(|known| known == key)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::{ParameterOwner, TypeDef};
+    use crate::ClassDef;
+
+    fn parameter(index: u32, name: &str) -> TypeParameter {
+        TypeParameter {
+            index,
+            name: name.to_string(),
+            owner: ParameterOwner::Class,
+            is_word: true,
+            ..Default::default()
+        }
+    }
+
+    fn class(table: &mut TypeTable, name: &str, parameters: Vec<TypeParameter>) -> NominalId {
+        let id = NominalId::new("main", name);
+        table.insert_definition(
+            id.clone(),
+            TypeDef::Struct {
+                parameters,
+                fields: Vec::new(),
+            },
+        );
+        table.insert_class(id.clone(), ClassDef::default());
+        id
+    }
+
+    /// The supertype map (D6 of `generic-classes`): `class X<A, B> : Y<B, A>` and
+    /// `open class Y<C, D> : Z<D?>` give `Z` the argument `A?` in `X`'s parameters.
+    #[test]
+    fn a_two_level_map_with_permuted_parameters() {
+        let mut table = TypeTable::new();
+        let z = class(&mut table, "Z", vec![parameter(0, "E")]);
+        let y = class(&mut table, "Y", vec![parameter(0, "C"), parameter(1, "D")]);
+        let x = class(&mut table, "X", vec![parameter(0, "A"), parameter(1, "B")]);
+        table.set_class_hierarchy(
+            &y,
+            ClassHierarchy {
+                superclass: Some(z.clone()),
+                superclass_arguments: vec![parameter(1, "D").as_type().nullable()],
+                is_open: true,
+                ..Default::default()
+            },
+        );
+        table.set_class_hierarchy(
+            &x,
+            ClassHierarchy {
+                superclass: Some(y.clone()),
+                superclass_arguments: vec![
+                    parameter(1, "B").as_type(),
+                    parameter(0, "A").as_type(),
+                ],
+                ..Default::default()
+            },
+        );
+        let to_y = table.supertype_arguments(&x, &y).expect("Y is a supertype");
+        assert_eq!(
+            to_y.as_ref(),
+            &vec![parameter(1, "B").as_type(), parameter(0, "A").as_type()]
+        );
+        let to_z = table.supertype_arguments(&x, &z).expect("Z is a supertype");
+        assert_eq!(to_z.as_ref(), &vec![parameter(0, "A").as_type().nullable()]);
+        // Memoized, and the same answer again.
+        assert_eq!(table.supertype_arguments(&x, &z), Some(to_z));
+        assert_eq!(table.supertype_arguments(&z, &x), None);
+        // A record write empties the cache.
+        table.set_class_hierarchy(&x, ClassHierarchy::default());
+        assert_eq!(table.supertype_arguments(&x, &z), None);
     }
 }

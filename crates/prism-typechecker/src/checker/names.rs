@@ -177,6 +177,21 @@ impl TypeChecker {
                         }
                         Type::Enum { id, arguments }
                     }
+                    // A class or an interface with its written arguments (D6 of
+                    // `generic-classes`); a wrong count is reported by
+                    // `check_annotation_names` (`E4020`).
+                    Some(Type::Class { id, .. }) => {
+                        if self.types.nominal_parameters(&id).len() != arguments.len() {
+                            return Type::Error;
+                        }
+                        Type::Class { id, arguments }
+                    }
+                    Some(Type::Interface { id, .. }) => {
+                        if self.types.nominal_parameters(&id).len() != arguments.len() {
+                            return Type::Error;
+                        }
+                        Type::Interface { id, arguments }
+                    }
                     Some(other) => other,
                     None => Type::Opaque(name.clone()),
                 }
@@ -223,9 +238,41 @@ impl TypeChecker {
         }
     }
 
-    /// The type parameter named `name` in scope, if any.
-    fn scoped_type_parameter(&self, name: &str) -> Option<&TypeParameter> {
-        self.type_parameter_scope.iter().find(|p| p.name == name)
+    /// [`Self::lower_type`] with `parameters` as the type parameters in scope.
+    pub(super) fn lower_type_with_parameters(
+        &self,
+        ast_ty: &prism_ast::types::Type,
+        parameters: &[TypeParameter],
+    ) -> Type {
+        // The scope is read through `&self`: lowering with a temporary scope needs a copy of
+        // the checker's only for the types that name a parameter, which a bound always does.
+        let mut lowered = self.lower_type(ast_ty);
+        replace_opaque_parameters(&mut lowered, parameters);
+        lowered
+    }
+
+    /// The type parameter named `name` in scope, if any: the declaration's own, else those of
+    /// the class or interface whose body is being checked (D6 of `generic-classes`). A nested
+    /// class does not see the type parameters of the class around it; an object expression's
+    /// body sees those of the class it is written in.
+    pub(super) fn scoped_type_parameter(&self, name: &str) -> Option<&TypeParameter> {
+        if let Some(parameter) = self.type_parameter_scope.iter().find(|p| p.name == name) {
+            return Some(parameter);
+        }
+        for class in self.class_scope.iter().rev() {
+            if let Some(parameter) = self
+                .types
+                .nominal_parameters(class)
+                .iter()
+                .find(|p| p.name == name)
+            {
+                return Some(parameter);
+            }
+            if !self.is_object_class(class) {
+                break;
+            }
+        }
+        None
     }
 
     /// Runs `f` with `parameters` as the type parameters in scope, restoring the outer scope
@@ -591,6 +638,10 @@ impl TypeChecker {
                         Some(Type::Struct { id, .. }) | Some(Type::Enum { id, .. }) => {
                             Some((format!("type '{}'", name), self.types.parameters(&id).len()))
                         }
+                        Some(Type::Class { id, .. }) | Some(Type::Interface { id, .. }) => Some((
+                            format!("type '{}'", name),
+                            self.types.nominal_parameters(&id).len(),
+                        )),
                         _ => None,
                     }
                 };
@@ -602,6 +653,10 @@ impl TypeChecker {
                             found: type_args.len(),
                             span: ast_ty.span,
                         });
+                    } else if let Some(Type::Class { id, .. } | Type::Interface { id, .. }) =
+                        self.bind_type_name(name)
+                    {
+                        self.check_object_type_arguments(&id, type_args);
                     } else {
                         for arg in type_args {
                             self.check_borrow_free_annotation(arg, name);
@@ -1021,5 +1076,37 @@ pub(crate) fn is_built_in_type(ty: &Type) -> bool {
         | Type::Any => true,
         Type::Struct { id, .. } => *id == NominalId::builtin_range(),
         _ => false,
+    }
+}
+
+/// Replaces each opaque type named like one of `parameters` in `ty` by that parameter: a type
+/// lowered before its declaration's parameters were in scope (a bound that names them).
+fn replace_opaque_parameters(ty: &mut Type, parameters: &[TypeParameter]) {
+    match ty {
+        Type::Opaque(name) => {
+            if let Some(parameter) = parameters.iter().find(|p| &p.name == name) {
+                *ty = parameter.as_type();
+            }
+        }
+        Type::Reference { inner, .. }
+        | Type::Nullable(inner)
+        | Type::Heap(inner)
+        | Type::Rc(inner)
+        | Type::List(inner) => replace_opaque_parameters(inner, parameters),
+        Type::Struct { arguments, .. }
+        | Type::Enum { arguments, .. }
+        | Type::Class { arguments, .. }
+        | Type::Interface { arguments, .. } => {
+            for argument in arguments {
+                replace_opaque_parameters(argument, parameters);
+            }
+        }
+        Type::Fn { params, ret, .. } => {
+            for param in params {
+                replace_opaque_parameters(param, parameters);
+            }
+            replace_opaque_parameters(ret, parameters);
+        }
+        _ => {}
     }
 }

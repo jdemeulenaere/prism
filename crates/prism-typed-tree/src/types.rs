@@ -34,20 +34,79 @@ impl NominalId {
     }
 }
 
-/// A type parameter of a generic function, struct or enum: its position in its declaration's
-/// list, its name and its bound. A type only ever mentions the parameters of one declaration, so
-/// the index identifies the parameter; the name is for rendering.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+/// A type parameter of a generic function, struct, enum, class or interface: its position in its
+/// declaration's list, its name, the kind of declaration that owns it and its bound. A type only
+/// ever mentions the parameters of one declaration, so the index identifies the parameter; the
+/// name is for rendering.
+///
+/// Two type parameters are the same parameter when their index, name and owner are: what the
+/// declaration says of it (its marker, variance, bound and whether it is a word) is the same
+/// wherever the parameter occurs, and a bound that mentions the parameter itself
+/// (`T : Comparable<T>`) holds a copy of it without that bound.
+#[derive(Debug, Clone, Default)]
 pub struct TypeParameter {
     pub index: u32,
     pub name: String,
+    /// The marker bounding a function's type parameter (`Copy` or `Clone`).
     pub bound: Option<TypeMarker>,
+    /// What declares the parameter (D11 of `generic-classes`): a class's or an interface's is a
+    /// word in the bodies compiled once, a function's is instantiated.
+    pub owner: ParameterOwner,
+    /// `out` or `in`, on a class's or an interface's parameter (D8 of `generic-classes`).
+    pub variance: prism_ast::Variance,
+    /// The type bounding the parameter (`T : Entity`, `T : Comparable<T>`): a class, an
+    /// interface, `Any` or `Any?` (D6 of `generic-classes`). Never set with [`Self::bound`].
+    pub upper_bound: Option<Box<Type>>,
+    /// Whether every argument of the parameter has a word form, so that it may be given to a
+    /// class or interface: a class's or an interface's always; a function's when it is bounded
+    /// by a type or its signature gives it to a class or interface (D4 of `generic-classes`).
+    pub is_word: bool,
+}
+
+impl PartialEq for TypeParameter {
+    fn eq(&self, other: &Self) -> bool {
+        self.index == other.index && self.owner == other.owner && self.name == other.name
+    }
+}
+
+impl Eq for TypeParameter {}
+
+impl std::hash::Hash for TypeParameter {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.index.hash(state);
+        self.name.hash(state);
+        self.owner.hash(state);
+    }
+}
+
+/// The kind of declaration a type parameter belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum ParameterOwner {
+    /// A function's, a struct's or an enum's: instantiated per list of arguments.
+    #[default]
+    Function,
+    /// A class's or an interface's: erased, a word in the bodies compiled once (D2 of
+    /// `generic-classes`).
+    Class,
 }
 
 impl TypeParameter {
     /// The parameter as a type, [`Type::Parameter`].
     pub fn as_type(&self) -> Type {
         Type::Parameter(self.clone())
+    }
+
+    /// Whether it is a class's or an interface's type parameter.
+    pub fn is_class_parameter(&self) -> bool {
+        self.owner == ParameterOwner::Class
+    }
+
+    /// The upper bound a value of the parameter may be used as: its bound, or `Any?`.
+    pub fn bound_type(&self) -> Type {
+        match &self.upper_bound {
+            Some(bound) => (**bound).clone(),
+            None => Type::Nullable(Box::new(Type::Any)),
+        }
     }
 
     /// Renders a declaration's type parameter list as written (`<T, U : Copy>`), or nothing for
@@ -63,9 +122,13 @@ impl TypeParameter {
 
 impl fmt::Display for TypeParameter {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.bound {
-            Some(bound) => write!(f, "{} : {}", self.name, bound.as_str()),
-            None => write!(f, "{}", self.name),
+        if let Some(keyword) = self.variance.keyword() {
+            write!(f, "{} ", keyword)?;
+        }
+        match (self.bound, &self.upper_bound) {
+            (Some(bound), _) => write!(f, "{} : {}", self.name, bound.as_str()),
+            (None, Some(bound)) => write!(f, "{} : {}", self.name, bound.qualified()),
+            (None, None) => write!(f, "{}", self.name),
         }
     }
 }
@@ -482,6 +545,13 @@ impl TypeTable {
     /// The type parameters of `id`, empty when it is not generic or unknown.
     pub fn parameters(&self, id: &NominalId) -> &[TypeParameter] {
         self.definitions.get(id).map_or(&[], TypeDef::parameters)
+    }
+
+    /// Replaces the type parameters of the struct definition of `id`, a class's contents.
+    pub(crate) fn set_struct_parameters(&mut self, id: &NominalId, new: Vec<TypeParameter>) {
+        if let Some(TypeDef::Struct { parameters, .. }) = self.definitions.get_mut(id) {
+            *parameters = new;
+        }
     }
 
     /// The fields of struct `id` with `arguments` substituted for its type parameters, if its
@@ -1133,6 +1203,11 @@ impl Type {
     /// until the property is initialized. A number, a `Boolean`, a `Char` and a nullable are
     /// stored as they are, and read as zero, `false` or `null` before their initialization.
     pub fn is_checked_property(&self) -> bool {
+        // A property of a class's type parameter is a word, null until written (D14 of
+        // `generic-classes`).
+        if self.is_class_parameter() {
+            return false;
+        }
         !matches!(
             self,
             Type::Byte
@@ -1201,13 +1276,36 @@ impl Type {
     /// string, or the nullable of either (D10 of `strings-as-objects`). A consuming use of such
     /// a place takes another reference and leaves the place usable.
     pub fn is_shared_value(&self) -> bool {
-        self.is_class_value() || self.is_string_value()
+        self.is_class_value() || self.is_string_value() || self.is_shared_word()
+    }
+
+    /// Whether a value of the type is a word shared as an interface value is (D10 of
+    /// `generic-classes`): a value of a class's or an interface's type parameter, or of a
+    /// function's bounded by a class or an interface, or the nullable of one.
+    pub fn is_shared_word(&self) -> bool {
+        match self {
+            Type::Parameter(parameter) => {
+                parameter.is_class_parameter()
+                    || parameter.upper_bound.as_deref().is_some_and(|bound| {
+                        matches!(bound, Type::Class { .. } | Type::Interface { .. })
+                    })
+            }
+            Type::Nullable(inner) => inner.is_shared_word(),
+            _ => false,
+        }
+    }
+
+    /// Whether the type is a class's or an interface's type parameter.
+    pub fn is_class_parameter(&self) -> bool {
+        matches!(self, Type::Parameter(parameter) if parameter.is_class_parameter())
     }
 
     /// Whether the type mentions a class type anywhere.
     pub fn mentions_class(&self) -> bool {
         match self {
             Type::Class { .. } | Type::Interface { .. } => true,
+            // Erased to the word (D11 of `generic-classes`).
+            Type::Parameter(parameter) => parameter.is_class_parameter(),
             Type::Reference { inner, .. }
             | Type::Nullable(inner)
             | Type::Heap(inner)
@@ -1232,17 +1330,23 @@ impl Type {
         }
         let lower = |types: &[Type]| types.iter().map(Type::lowered_classes).collect();
         match self {
-            Type::Class { id, arguments } => Type::Rc(Box::new(Type::Struct {
+            // One contents whatever the arguments (D2 and D11 of `generic-classes`).
+            Type::Class { id, .. } => Type::Rc(Box::new(Type::Struct {
                 id: id.clone(),
-                arguments: lower(arguments),
+                arguments: Vec::new(),
             })),
             // An interface value is a word (D2 of `interfaces-and-inheritance`).
             Type::Interface { .. } => Type::Any,
+            // A value of a class's type parameter is the word, which may be null (D11 of
+            // `generic-classes`).
+            Type::Parameter(parameter) if parameter.is_class_parameter() => {
+                Type::Nullable(Box::new(Type::Any))
+            }
             Type::Reference { mutable, inner } => Type::Reference {
                 mutable: *mutable,
                 inner: Box::new(inner.lowered_classes()),
             },
-            Type::Nullable(inner) => Type::Nullable(Box::new(inner.lowered_classes())),
+            Type::Nullable(inner) => inner.lowered_classes().nullable(),
             Type::Heap(inner) => Type::Heap(Box::new(inner.lowered_classes())),
             Type::Rc(inner) => Type::Rc(Box::new(inner.lowered_classes())),
             Type::List(inner) => Type::List(Box::new(inner.lowered_classes())),
@@ -1577,8 +1681,10 @@ impl Type {
             | Type::Struct { .. }
             | Type::Enum { .. }
             | Type::Opaque(_)
-            | Type::Fn { .. }
-            | Type::Parameter(_) => false,
+            | Type::Fn { .. } => false,
+            // A class's type parameter, and a function's that is a word (D4 of
+            // `generic-classes`).
+            Type::Parameter(parameter) => parameter.is_word,
         }
     }
 
@@ -1849,6 +1955,7 @@ mod tests {
                 index: 0,
                 name: "T".to_string(),
                 bound: None,
+                ..Default::default()
             }),
         ] {
             assert!(!types.has_word_form(&ty), "{}", ty);
@@ -2074,6 +2181,7 @@ mod tests {
             index,
             name: name.to_string(),
             bound,
+            ..Default::default()
         })
     }
 

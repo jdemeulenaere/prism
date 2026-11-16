@@ -1,0 +1,4 @@
+// expect: E4045
+interface Source<T> { fun next(): T }
+interface IntSource : Source<Int>
+class Both : IntSource, Source<String> { override fun next(): Int = 1 }

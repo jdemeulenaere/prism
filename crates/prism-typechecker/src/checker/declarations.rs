@@ -169,7 +169,7 @@ impl TypeChecker {
 
     /// Reports a duplicate type parameter of one declaration, and one named like a built-in
     /// type the lowering fixes, with `E4010` (D12 of `generics`).
-    fn check_type_parameter_names(&mut self, parameters: &[prism_ast::TypeParameter]) {
+    pub(super) fn check_type_parameter_names(&mut self, parameters: &[prism_ast::TypeParameter]) {
         const BUILT_IN: &[&str] = &[
             "Byte", "Short", "Int", "Long", "Float", "Double", "Bool", "Boolean", "Char", "String",
             "Unit", "Nothing", "Heap", "List", "Rc", "Any",
@@ -423,6 +423,11 @@ impl TypeChecker {
         }
         // So are the classes, nested ones included (D2 of `classes`).
         self.register_class_names(source_file);
+        // Their bounds and supertypes, before any signature is lowered: a type argument
+        // written in one is checked against its bound through the hierarchy (D6 of
+        // `generic-classes`).
+        self.register_class_bounds(source_file);
+        self.register_supertypes(source_file);
         // A type's hooks are part of its definition, known before any body or extension is
         // checked (D10 of `drop-and-clone-hooks`); their shapes are checked with the extensions.
         let hooks = prism_abi::hook_types(source_file);
@@ -726,7 +731,7 @@ impl TypeChecker {
         let Some(entry) = self.check_intrinsic(constructor, &f.name, &text, f.span) else {
             return;
         };
-        let receiver_ty = self.with_type_parameters(type_parameters_of(&f.type_parameters), |c| {
+        let receiver_ty = self.with_type_parameters(self.function_type_parameters(f), |c| {
             c.check_annotation_names(&receiver.ty);
             c.lower_type(&receiver.ty)
         });
@@ -1000,7 +1005,8 @@ impl TypeChecker {
     /// unannotated private expression body gets the error type as a provisional return type.
     pub(super) fn function_symbol(&mut self, f: &FunctionDecl) -> Symbol {
         self.check_type_parameter_names(&f.type_parameters);
-        let type_parameters = type_parameters_of(&f.type_parameters);
+        self.check_function_bounds(f);
+        let type_parameters = self.function_type_parameters(f);
         let symbol =
             self.with_type_parameters(type_parameters.clone(), |c| c.function_signature_symbol(f));
         symbol.with_type_parameters(type_parameters)
@@ -1097,7 +1103,7 @@ impl TypeChecker {
         if f.is_external() {
             self.check_external(f);
         }
-        let receiver_ty = self.with_type_parameters(type_parameters_of(&f.type_parameters), |c| {
+        let receiver_ty = self.with_type_parameters(self.function_type_parameters(f), |c| {
             c.check_annotation_names(&receiver.ty);
             c.lower_type(&receiver.ty)
         });
@@ -1320,6 +1326,141 @@ fn type_size(ty: &Type) -> usize {
     }
 }
 
+impl TypeChecker {
+    /// The type parameters of the function `f` (D4 and D6 of `generic-classes`): each bounded
+    /// by its marker or by its lowered type bound, which may mention the function's parameters
+    /// (`T : Comparable<T>`), and a word when it has a type bound or when the signature gives it
+    /// to a class or interface (`fun <T> wrap(x: T): Box<T>`). An invalid bound is dropped;
+    /// [`Self::check_function_bounds`] reports it.
+    pub(super) fn function_type_parameters(&self, f: &FunctionDecl) -> Vec<TypeParameter> {
+        let mut parameters = type_parameters_of(&f.type_parameters);
+        if parameters.is_empty() {
+            return parameters;
+        }
+        for (parameter, written) in parameters.iter_mut().zip(&f.type_parameters) {
+            parameter.is_word = written.upper_bound.is_some();
+        }
+        let written: Vec<&prism_ast::types::Type> = f
+            .params
+            .iter()
+            .map(|parameter| &parameter.ty)
+            .chain(f.receiver.iter().map(|receiver| &receiver.ty))
+            .chain(f.return_type.iter())
+            .collect();
+        for parameter in &mut parameters {
+            parameter.is_word = parameter.is_word
+                || written
+                    .iter()
+                    .any(|ty| self.gives_to_object(ty, &parameter.name));
+        }
+        if f.type_parameters
+            .iter()
+            .any(|parameter| parameter.upper_bound.is_some())
+        {
+            let unbounded = parameters.clone();
+            let bounds: Vec<Option<Type>> = f
+                .type_parameters
+                .iter()
+                .map(|written| {
+                    written.upper_bound.as_ref().map(|bound| {
+                        // `lower_type` reads the scope only, so a clone of the checker's
+                        // scope is not needed: the bound is lowered with the unbounded
+                        // parameters in scope.
+                        self.lower_type_with_parameters(bound, &unbounded)
+                    })
+                })
+                .collect();
+            for (parameter, bound) in parameters.iter_mut().zip(bounds) {
+                let Some(bound) = bound else {
+                    continue;
+                };
+                let payload = match &bound {
+                    Type::Nullable(inner) => inner.as_ref(),
+                    other => other,
+                };
+                if matches!(
+                    payload,
+                    Type::Class { .. } | Type::Interface { .. } | Type::Any
+                ) {
+                    parameter.upper_bound = Some(Box::new(bound));
+                    parameter.is_word = true;
+                }
+            }
+        }
+        parameters
+    }
+
+    /// Reports a type bound of `f`'s type parameters that is not a class, an interface, `Any`
+    /// or `Any?` (`E4044`), and the names its bounds write.
+    pub(super) fn check_function_bounds(&mut self, f: &FunctionDecl) {
+        let mut unbounded = type_parameters_of(&f.type_parameters);
+        // A parameter bounded by a type is a word, also inside the bounds (`T : Comparable<T>`).
+        for (parameter, written) in unbounded.iter_mut().zip(&f.type_parameters) {
+            parameter.is_word = written.upper_bound.is_some();
+        }
+        for written in &f.type_parameters {
+            let Some(bound) = &written.upper_bound else {
+                continue;
+            };
+            let outer = std::mem::replace(&mut self.type_parameter_scope, unbounded.clone());
+            self.check_annotation_names(bound);
+            let lowered = self.lower_type(bound);
+            self.type_parameter_scope = outer;
+            self.is_valid_bound(&lowered, bound.span);
+        }
+    }
+
+    /// Whether the written type `ty` gives the type parameter `name` to a class or an
+    /// interface: as one of its type arguments, bare or nullable, at any depth.
+    fn gives_to_object(&self, ty: &prism_ast::types::Type, name: &str) -> bool {
+        use prism_ast::types::TypeKind;
+        let bare = |argument: &prism_ast::types::Type| {
+            let argument = match &argument.kind {
+                TypeKind::Nullable(inner) => inner.as_ref(),
+                _ => argument,
+            };
+            matches!(&argument.kind, TypeKind::Named { name: written, type_args } if written == name && type_args.is_empty())
+        };
+        match &ty.kind {
+            TypeKind::Named {
+                name: written,
+                type_args,
+            } => {
+                if !type_args.is_empty()
+                    && matches!(
+                        self.class_type_named(written)
+                            .map(|id| self.object_type(&id))
+                            .or_else(|| self.env.lookup_type(written).map(|symbol| symbol.ty())),
+                        Some(Type::Class { .. } | Type::Interface { .. })
+                    )
+                    && type_args.iter().any(bare)
+                {
+                    return true;
+                }
+                type_args
+                    .iter()
+                    .any(|argument| self.gives_to_object(argument, name))
+            }
+            TypeKind::Nullable(inner) | TypeKind::Reference { inner, .. } => {
+                self.gives_to_object(inner, name)
+            }
+            TypeKind::Function {
+                receiver,
+                params,
+                return_type,
+                ..
+            } => {
+                receiver
+                    .iter()
+                    .any(|receiver| self.gives_to_object(&receiver.ty, name))
+                    || params.iter().any(|param| self.gives_to_object(param, name))
+                    || self.gives_to_object(return_type, name)
+            }
+            TypeKind::Unit | TypeKind::Star => false,
+        }
+    }
+}
+
 /// The semantic type parameters of a declaration's written ones, by position.
 pub(super) fn type_parameters_of(parameters: &[prism_ast::TypeParameter]) -> Vec<TypeParameter> {
     parameters
@@ -1329,6 +1470,8 @@ pub(super) fn type_parameters_of(parameters: &[prism_ast::TypeParameter]) -> Vec
             index: index as u32,
             name: parameter.name.clone(),
             bound: parameter.bound,
+            variance: parameter.variance,
+            ..Default::default()
         })
         .collect()
 }

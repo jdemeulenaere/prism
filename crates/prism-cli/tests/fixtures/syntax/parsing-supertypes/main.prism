@@ -1,4 +1,4 @@
-// expect: E4044
+// expect: ok
 open class ViewModel
 open class Exception(val message: String)
 interface Listener

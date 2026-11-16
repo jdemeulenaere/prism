@@ -91,7 +91,9 @@ impl TypeRelations for Type {
             }
         }
 
-        // A class or interface is each of its supertypes (D2 of `interfaces-and-inheritance`).
+        // A class or interface is each of its supertypes (D2 of `interfaces-and-inheritance`),
+        // with the arguments its supertypes are given compared by their variance (D8 of
+        // `generic-classes`).
         if let (
             Type::Class {
                 id: self_id,
@@ -104,11 +106,26 @@ impl TypeRelations for Type {
             Type::Class { id, arguments } | Type::Interface { id, arguments },
         ) = (self, expected)
         {
-            if self_arguments.is_empty()
-                && arguments.is_empty()
-                && hierarchy.is_nominal_subtype(self_id, id)
+            if hierarchy.is_nominal_subtype(self_id, id)
+                && arguments_conform(self_id, self_arguments, id, arguments, hierarchy)
             {
                 return true;
+            }
+        }
+
+        // A value of a type parameter is a value of its bound, and a word parameter's is an
+        // `Any?` (D6 of `generic-classes`).
+        if let Type::Parameter(parameter) = self {
+            if let Some(bound) = &parameter.upper_bound {
+                if bound.is_assignable_in(expected, hierarchy) {
+                    return true;
+                }
+            }
+            if parameter.is_word {
+                let nullable_any = Type::Nullable(Box::new(Type::Any));
+                if expected == &nullable_any {
+                    return true;
+                }
             }
         }
 
@@ -337,8 +354,55 @@ pub fn type_parameters_from_abi(parameters: &[AbiTypeParameter]) -> Vec<TypePara
             index: index as u32,
             name: parameter.name.clone(),
             bound: parameter.bound,
+            variance: parameter.variance,
+            // A type bound of a function's parameter is a word's (D4 of `generic-classes`).
+            is_word: parameter.upper_bound.is_some(),
+            ..Default::default()
         })
         .collect()
+}
+
+/// Whether a class or interface `found` with `found_arguments` conforms, as a subtype, to its
+/// supertype `expected` with `expected_arguments` (D8 of `generic-classes`): the arguments
+/// `found` gives `expected`, substituted, compared one by one by the variance of `expected`'s
+/// parameter. A type written without arguments, which only the compiler writes, is compared by
+/// its id alone.
+fn arguments_conform(
+    found: &NominalId,
+    found_arguments: &[Type],
+    expected: &NominalId,
+    expected_arguments: &[Type],
+    hierarchy: &dyn Hierarchy,
+) -> bool {
+    if expected_arguments.is_empty() || (found_arguments.is_empty() && found == expected) {
+        return true;
+    }
+    let given: Vec<Type> = if found == expected {
+        found_arguments.to_vec()
+    } else {
+        match hierarchy.supertype_arguments_of(found, expected) {
+            Some(map) => map
+                .iter()
+                .map(|argument| argument.substitute(found_arguments))
+                .collect(),
+            None => return found_arguments.is_empty(),
+        }
+    };
+    if given.len() != expected_arguments.len() {
+        return false;
+    }
+    let variances = hierarchy.variances_of(expected);
+    given
+        .iter()
+        .zip(expected_arguments)
+        .enumerate()
+        .all(
+            |(index, (given, wanted))| match variances.get(index).copied().unwrap_or_default() {
+                prism_ast::Variance::Out => given.is_assignable_in(wanted, hierarchy),
+                prism_ast::Variance::In => wanted.is_assignable_in(given, hierarchy),
+                prism_ast::Variance::Invariant => same_modulo_errors(given, wanted),
+            },
+        )
 }
 
 /// Whether either type is the error type, which is compatible with everything.
@@ -428,6 +492,7 @@ fn same_modulo_errors(a: &Type, b: &Type) -> bool {
 pub fn class_contents_from_abi(
     class: &prism_abi::AbiClass,
 ) -> (Vec<(String, bool, Type)>, prism_typed_tree::ClassDef) {
+    let parameters = class_type_parameters_from_abi(&class.type_parameters);
     let mut fields = Vec::new();
     let mut checked = Vec::new();
     for property in &class.properties {
@@ -437,7 +502,7 @@ pub fn class_contents_from_abi(
         let Some(ty) = &property.ty else {
             continue;
         };
-        let ty = type_from_abi(ty, &[]);
+        let ty = type_from_abi(ty, &parameters);
         checked.push(ty.is_checked_property());
         fields.push((
             property.name.clone(),
@@ -451,6 +516,37 @@ pub fn class_contents_from_abi(
         hierarchy: class_hierarchy_from_abi(class),
     };
     (fields, class)
+}
+
+/// The type arguments a supertype an entry records is given, in the type parameters of the
+/// entry's class.
+fn supertype_arguments(ty: &AbiType, parameters: &[TypeParameter]) -> Vec<Type> {
+    match ty {
+        AbiType::Nominal { args, .. } => args
+            .iter()
+            .map(|argument| type_from_abi(argument, parameters))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The type parameters of a class's or an interface's entry: words, with their variance and
+/// bounds (D17 of `generic-classes`).
+pub fn class_type_parameters_from_abi(parameters: &[AbiTypeParameter]) -> Vec<TypeParameter> {
+    let mut converted = type_parameters_from_abi(parameters);
+    for parameter in &mut converted {
+        parameter.owner = prism_typed_tree::ParameterOwner::Class;
+        parameter.is_word = true;
+    }
+    // A bound may mention the declaration's parameters (`T : Comparable<T>`).
+    let unbounded = converted.clone();
+    for (parameter, written) in converted.iter_mut().zip(parameters) {
+        parameter.upper_bound = written
+            .upper_bound
+            .as_ref()
+            .map(|bound| Box::new(type_from_abi(bound, &unbounded)));
+    }
+    converted
 }
 
 /// The id of a supertype an entry records, when it is a class or an interface.
@@ -511,9 +607,21 @@ fn table_members_from_abi(class: &prism_abi::AbiClass) -> Vec<prism_typed_tree::
 
 /// Where the class of the entry `class` sits in its hierarchy.
 pub fn class_hierarchy_from_abi(class: &prism_abi::AbiClass) -> prism_typed_tree::ClassHierarchy {
+    let parameters = class_type_parameters_from_abi(&class.type_parameters);
     prism_typed_tree::ClassHierarchy {
         superclass: class.superclass.as_ref().and_then(supertype_id),
         interfaces: class.interfaces.iter().filter_map(supertype_id).collect(),
+        superclass_arguments: class
+            .superclass
+            .as_ref()
+            .map(|ty| supertype_arguments(ty, &parameters))
+            .unwrap_or_default(),
+        interface_arguments: class
+            .interfaces
+            .iter()
+            .filter(|ty| supertype_id(ty).is_some())
+            .map(|ty| supertype_arguments(ty, &parameters))
+            .collect(),
         is_open: class.is_open,
         is_abstract: class.is_abstract,
         members: table_members_from_abi(class),
@@ -522,9 +630,16 @@ pub fn class_hierarchy_from_abi(class: &prism_abi::AbiClass) -> prism_typed_tree
 
 /// The record of the interface of the entry `class`.
 pub fn interface_from_abi(class: &prism_abi::AbiClass) -> prism_typed_tree::InterfaceDef {
+    let parameters = class_type_parameters_from_abi(&class.type_parameters);
     prism_typed_tree::InterfaceDef {
-        parameters: Vec::new(),
         supertypes: class.interfaces.iter().filter_map(supertype_id).collect(),
+        supertype_arguments: class
+            .interfaces
+            .iter()
+            .filter(|ty| supertype_id(ty).is_some())
+            .map(|ty| supertype_arguments(ty, &parameters))
+            .collect(),
+        parameters,
         is_fun: class.kind == prism_ast::ClassKind::FunInterface,
         imported: true,
         members: table_members_from_abi(class),

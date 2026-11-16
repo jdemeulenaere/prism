@@ -83,14 +83,35 @@ pub struct NominalHeader {
 }
 
 /// A type parameter of an exported declaration: its name, recorded for diagnostics but not
-/// hashed (type arguments are positional), and its bound.
+/// hashed (type arguments are positional), its marker bound, and, for a class's or an
+/// interface's, its variance; a type bound of a function's, a class's or an interface's
+/// (D17 of `generic-classes`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct AbiTypeParameter {
     pub name: String,
     pub bound: Option<TypeMarker>,
+    pub variance: prism_ast::Variance,
+    pub upper_bound: Option<AbiType>,
 }
 
-/// Feeds a declaration's type parameters into `hasher`: their number and bounds, not their names.
+impl fmt::Display for AbiTypeParameter {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(keyword) = self.variance.keyword() {
+            write!(f, "{} ", keyword)?;
+        }
+        write!(f, "{}", self.name)?;
+        if let Some(bound) = self.bound {
+            write!(f, " : {}", bound.as_str())?;
+        }
+        if let Some(bound) = &self.upper_bound {
+            write!(f, " : {}", bound)?;
+        }
+        Ok(())
+    }
+}
+
+/// Feeds a declaration's type parameters into `hasher`: their number, bounds and variance, not
+/// their names. A parameter without variance or type bound keeps the bytes it always had.
 pub(crate) fn hash_type_parameters(
     parameters: &[AbiTypeParameter],
     hasher: &mut DeterministicHasher,
@@ -98,6 +119,20 @@ pub(crate) fn hash_type_parameters(
     hasher.write_u64(parameters.len() as u64);
     for parameter in parameters {
         hash_marker(parameter.bound, hasher);
+        if parameter.variance != prism_ast::Variance::Invariant || parameter.upper_bound.is_some() {
+            hasher.write_u8(match parameter.variance {
+                prism_ast::Variance::Invariant => 4,
+                prism_ast::Variance::Out => 5,
+                prism_ast::Variance::In => 6,
+            });
+            match &parameter.upper_bound {
+                Some(bound) => {
+                    hasher.write_u8(1);
+                    bound.hash_into(hasher);
+                }
+                None => hasher.write_u8(0),
+            }
+        }
     }
 }
 

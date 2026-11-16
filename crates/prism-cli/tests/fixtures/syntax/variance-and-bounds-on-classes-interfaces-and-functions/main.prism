@@ -1,0 +1,11 @@
+// expect: ok
+interface Comparable<in T> {
+    fun compareTo(other: T): Int
+}
+
+class Box<out T : Any>(val value: T)
+fun interface Comparator<in T> {
+    fun compare(a: T, b: T): Int
+}
+abstract class ViewModel<S>
+fun <T : Comparable<T>> larger(a: T, b: T): T = a

@@ -1532,6 +1532,7 @@ fn copy_and_clone_tables_cover_every_kind_of_type() {
                 index: 0,
                 name: "T".into(),
                 bound: None,
+                ..Default::default()
             }),
             false,
             false,
@@ -1640,6 +1641,7 @@ fn annotations_of_generic_types_keep_their_arguments_and_bind_parameters_first()
         index: 0,
         name: "T".to_string(),
         bound: None,
+        ..Default::default()
     });
     assert_eq!(
         params,

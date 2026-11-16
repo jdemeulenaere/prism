@@ -74,6 +74,7 @@ mod smart_casts;
 mod statements;
 mod structs;
 mod templates;
+mod type_arguments;
 mod words;
 
 use bodies::{Inference, InferenceKey};

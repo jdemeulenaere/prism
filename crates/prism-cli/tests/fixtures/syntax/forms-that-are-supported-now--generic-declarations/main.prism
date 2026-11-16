@@ -1,0 +1,5 @@
+// expect: ok
+class Box<T>(val value: T)
+interface Source<out T> {
+    fun next(): T
+}

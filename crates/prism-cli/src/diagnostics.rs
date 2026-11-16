@@ -438,6 +438,12 @@ pub fn format_type_error(path: &Path, source: Option<&str>, err: &TypeError) -> 
         }
         | TypeError::MissingOperatorFunction {
             help: Some(help), ..
+        }
+        | TypeError::UnsatisfiedTypeBound {
+            help: Some(help), ..
+        }
+        | TypeError::TypeArgumentNotAnObject {
+            help: Some(help), ..
         } => {
             out.push_str(&format!("   = help: {}\n", help));
         }

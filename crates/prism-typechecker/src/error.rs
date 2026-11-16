@@ -498,6 +498,27 @@ pub enum TypeError {
         span: Span,
     },
 
+    /// E4021: A type argument is not assignable to the type bounding its type parameter, with
+    /// the arguments substituted (`Int` for `T : Entity`, D6 of `generic-classes`).
+    UnsatisfiedTypeBound {
+        argument: Type,
+        parameter: String,
+        bound: Type,
+        owner: String,
+        help: Option<String>,
+        span: Span,
+    },
+
+    /// E4048: A type argument of a class or interface, written or inferred, without a word
+    /// form (D4 of `generic-classes`): a struct, an enum, a list, a function type, `Unit`, or a
+    /// function's type parameter that is not a word. `help` says why and what to write.
+    TypeArgumentNotAnObject {
+        argument: Type,
+        owner: String,
+        help: Option<String>,
+        span: Span,
+    },
+
     /// E4022: A type argument, written or inferred, contains a reference outside a function type
     /// (D7 of `generics`). `owner` describes the generic declaration or type.
     BorrowInTypeArgument {
@@ -917,7 +938,8 @@ impl TypeError {
             TypeError::NotCloneable { .. } => "E4018",
             TypeError::NotAReference { .. } => "E4019",
             TypeError::WrongTypeArgumentCount { .. } => "E4020",
-            TypeError::UnsatisfiedBound { .. } => "E4021",
+            TypeError::UnsatisfiedBound { .. } | TypeError::UnsatisfiedTypeBound { .. } => "E4021",
+            TypeError::TypeArgumentNotAnObject { .. } => "E4048",
             TypeError::BorrowInTypeArgument { .. } => "E4022",
             TypeError::InfinitelySizedType { .. } => "E4023",
             TypeError::InvalidPattern { .. } => "E4024",
@@ -993,7 +1015,9 @@ impl TypeError {
             TypeError::ConsumingCompoundTarget { span, .. } => *span,
             TypeError::NotAReference { span, .. } => *span,
             TypeError::WrongTypeArgumentCount { span, .. } => *span,
-            TypeError::UnsatisfiedBound { span, .. } => *span,
+            TypeError::UnsatisfiedBound { span, .. }
+            | TypeError::UnsatisfiedTypeBound { span, .. }
+            | TypeError::TypeArgumentNotAnObject { span, .. } => *span,
             TypeError::BorrowInTypeArgument { span, .. } => *span,
             TypeError::InfinitelySizedType { span, .. } => *span,
             TypeError::InvalidPattern { span, .. } => *span,
@@ -1528,6 +1552,30 @@ impl TypeError {
                 bound.as_str(),
                 argument,
                 bound.as_str()
+            ),
+            TypeError::UnsatisfiedTypeBound {
+                argument,
+                parameter,
+                bound,
+                owner,
+                ..
+            } => {
+                let bound_text = bound.to_string();
+                let article = if bound_text.starts_with(['A', 'E', 'I', 'O', 'U']) {
+                    "an"
+                } else {
+                    "a"
+                };
+                format!(
+                    "type argument '{}' of {} does not satisfy the bound '{} : {}': '{}' is not {} '{}'",
+                    argument, owner, parameter, bound_text, argument, article, bound_text
+                )
+            }
+            TypeError::TypeArgumentNotAnObject {
+                argument, owner, ..
+            } => format!(
+                "type argument '{}' of {} is not an object: a type argument of a class or an interface has a word form",
+                argument, owner
             ),
             TypeError::BorrowInTypeArgument {
                 argument, owner, ..

@@ -6,7 +6,7 @@ use prism_abi::{
     declared_types, no_imports, type_definitions, AbiError, AbiType, AbiTypeMembers,
     AbiTypeParameter, ContentHash, ExportedSymbol, FileAbi, NominalKind,
 };
-use prism_ast::{ReceiverMode, TypeMarker, Visibility};
+use prism_ast::{ReceiverMode, TypeMarker, Variance, Visibility};
 use prism_parser::parse_source;
 
 fn extract(src: &str) -> FileAbi {
@@ -716,7 +716,9 @@ fn type_parameters_recorded_by_position() {
         type_parameters,
         &vec![AbiTypeParameter {
             name: "T".to_string(),
-            bound: None
+            bound: None,
+            variance: Variance::Invariant,
+            upper_bound: None
         }]
     );
     assert_eq!(fields[0].2, parameter(0, "T"));
@@ -738,11 +740,15 @@ fn type_parameters_recorded_by_position() {
         &vec![
             AbiTypeParameter {
                 name: "A".to_string(),
-                bound: None
+                bound: None,
+                variance: Variance::Invariant,
+                upper_bound: None
             },
             AbiTypeParameter {
                 name: "B".to_string(),
-                bound: Some(TypeMarker::Copy)
+                bound: Some(TypeMarker::Copy),
+                variance: Variance::Invariant,
+                upper_bound: None
             },
         ]
     );
@@ -772,6 +778,36 @@ fn changing_a_bound_changes_the_abi_hash() {
         "public struct Box<T>(val v: T)\n",
         "public struct Box<T, U>(val v: T)\n",
         "adding a type parameter to a struct",
+    );
+}
+
+/// compilation-and-abi: "The type parameters of a class": renaming a class's type parameter
+/// keeps the hash; removing `out` or loosening a bound changes it.
+#[test]
+fn the_type_parameters_of_a_class() {
+    let source = "public interface Source<out T> { public fun next(): T }\npublic class Cell<T : Any>(public val value: T) : Source<T> { override fun next(): T = value }\n";
+    assert_hash_equal(
+        source,
+        &source.replace(
+            "Cell<T : Any>(public val value: T) : Source<T> { override fun next(): T",
+            "Cell<E : Any>(public val value: E) : Source<E> { override fun next(): E",
+        ),
+        "renaming a class's type parameter",
+    );
+    assert_hash_differs(
+        source,
+        &source.replace("Source<out T>", "Source<T>"),
+        "removing 'out'",
+    );
+    assert_hash_differs(
+        source,
+        &source.replace("T : Any>", "T : Any?>"),
+        "making a bound nullable",
+    );
+    assert_hash_differs(
+        "public class Box(public val n: Int)\n",
+        "public class Box<T>(public val n: Int)\n",
+        "adding a type parameter to a class",
     );
 }
 

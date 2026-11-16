@@ -336,6 +336,7 @@ impl Symbol {
                         index,
                         name: String::new(),
                         bound: None,
+                        ..Default::default()
                     })
                 })
                 .collect()
@@ -1229,6 +1230,7 @@ mod tests {
             index: 0,
             name: name.to_string(),
             bound: None,
+            ..Default::default()
         };
         let generic = |name: &str| {
             overload("keep", vec![parameter(name).as_type()])

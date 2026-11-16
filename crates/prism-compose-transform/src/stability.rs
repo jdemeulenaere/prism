@@ -99,6 +99,7 @@ mod tests {
                 index: 0,
                 name: "T".to_string(),
                 bound,
+                ..Default::default()
             })
         };
         let keepable = [

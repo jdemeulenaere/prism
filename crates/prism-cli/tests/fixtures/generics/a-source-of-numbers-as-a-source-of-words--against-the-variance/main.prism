@@ -1,0 +1,7 @@
+// expect: E4005
+interface Source<out T> {
+    fun next(): T
+}
+
+fun good(s: Source<Int>): Source<Any> = s
+fun bad(s: Source<Any>): Source<Int> = s

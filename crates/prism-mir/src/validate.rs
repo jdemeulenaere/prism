@@ -1086,7 +1086,11 @@ impl Validator<'_> {
                         other => other,
                     };
                     // And of a string, an immutable object (D1 of `strings-as-objects`).
-                    if !matches!(shared, Type::Rc(_) | Type::Any | Type::String) {
+                    // And of a value of a type parameter shared as its bound (D10 of
+                    // `generic-classes`), which each instance resolves.
+                    if !matches!(shared, Type::Rc(_) | Type::Any | Type::String)
+                        && !found.is_shared_word()
+                    {
                         self.report(format!("{} shares a {}, which is no share", at, found));
                     }
                 }
@@ -1726,6 +1730,7 @@ mod tests {
             index: 0,
             name: "T".to_string(),
             bound: None,
+            ..Default::default()
         })
     }
 

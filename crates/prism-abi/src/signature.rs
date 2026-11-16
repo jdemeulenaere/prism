@@ -775,13 +775,23 @@ fn enum_header(e: &EnumDecl) -> NominalHeader {
     }
 }
 
-/// The type parameters of a declaration as the ABI records them.
-fn abi_type_parameters(parameters: &[TypeParameter]) -> Vec<AbiTypeParameter> {
+/// The type parameters of a declaration as the ABI records them, a bound that is a type lowered
+/// with the declaration's own parameters in scope (`T : Comparable<T>`).
+pub(crate) fn abi_type_parameters(
+    parameters: &[TypeParameter],
+    bind: &NameBinder,
+) -> Vec<AbiTypeParameter> {
+    let names: Vec<&str> = parameters.iter().map(|p| p.name.as_str()).collect();
     parameters
         .iter()
         .map(|p| AbiTypeParameter {
             name: p.name.clone(),
             bound: p.bound,
+            variance: p.variance,
+            upper_bound: p
+                .upper_bound
+                .as_ref()
+                .map(|bound| AbiType::from_ast(bound, &names, bind)),
         })
         .collect()
 }
@@ -1014,7 +1024,7 @@ pub fn type_definitions(
         .map(|class| AbiTypeDefinition {
             module: module.to_string(),
             name: class.qualified_name.clone(),
-            type_parameters: Vec::new(),
+            type_parameters: abi_type_parameters(&class.type_parameters, &bind),
             marker: None,
             marker_parameters: Vec::new(),
             members: AbiTypeMembers::Class(Box::new(
@@ -1037,7 +1047,7 @@ pub fn type_definitions(
             Declaration::Struct(s) => Some(AbiTypeDefinition {
                 module: module.to_string(),
                 name: s.name.clone(),
-                type_parameters: abi_type_parameters(&s.type_parameters),
+                type_parameters: abi_type_parameters(&s.type_parameters, &bind),
                 marker: s.marker,
                 marker_parameters: struct_header(s).marker_parameters,
                 members: AbiTypeMembers::Fields(struct_fields(s, &bind)),
@@ -1050,7 +1060,7 @@ pub fn type_definitions(
             Declaration::Enum(e) => Some(AbiTypeDefinition {
                 module: module.to_string(),
                 name: e.name.clone(),
-                type_parameters: abi_type_parameters(&e.type_parameters),
+                type_parameters: abi_type_parameters(&e.type_parameters, &bind),
                 marker: e.marker,
                 marker_parameters: enum_header(e).marker_parameters,
                 members: AbiTypeMembers::Variants(enum_variants(e, &bind)),
@@ -1482,7 +1492,7 @@ impl FileAbi {
                         receiver,
                         context: f.context.as_ref().map(|c| lower(&c.ty)),
                         name: f.name.clone(),
-                        type_parameters: abi_type_parameters(&f.type_parameters),
+                        type_parameters: abi_type_parameters(&f.type_parameters, &bind),
                         params,
                         return_type,
                     });
@@ -1513,7 +1523,7 @@ impl FileAbi {
                     symbols.push(ExportedSymbol::Struct {
                         visibility: vis,
                         name: s.name.clone(),
-                        type_parameters: abi_type_parameters(&s.type_parameters),
+                        type_parameters: abi_type_parameters(&s.type_parameters, &bind),
                         marker: s.marker,
                         marker_parameters: struct_header(s).marker_parameters,
                         fields,
@@ -1533,7 +1543,7 @@ impl FileAbi {
                     symbols.push(ExportedSymbol::Enum {
                         visibility: vis,
                         name: e.name.clone(),
-                        type_parameters: abi_type_parameters(&e.type_parameters),
+                        type_parameters: abi_type_parameters(&e.type_parameters, &bind),
                         marker: e.marker,
                         marker_parameters: enum_header(e).marker_parameters,
                         variants,
@@ -1573,7 +1583,7 @@ impl FileAbi {
                         } else {
                             FunctionKind::Prism
                         },
-                        type_parameters: abi_type_parameters(&p.type_parameters),
+                        type_parameters: abi_type_parameters(&p.type_parameters, &bind),
                         receiver: lower(&p.receiver),
                         name: p.name.clone(),
                         ty: lower(&p.ty),

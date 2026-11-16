@@ -127,10 +127,91 @@ impl TypeChecker {
             if let Some(info) = self.classes.get_mut(&id) {
                 if info.superclass.as_ref() == Some(&supertype) {
                     info.superclass = None;
+                    info.superclass_arguments.clear();
                 }
-                info.interfaces.retain(|interface| interface != &supertype);
+                let mut arguments = std::mem::take(&mut info.interface_arguments).into_iter();
+                let interfaces = std::mem::take(&mut info.interfaces);
+                for interface in interfaces {
+                    let given = arguments.next().unwrap_or_default();
+                    if interface != supertype {
+                        info.interfaces.push(interface);
+                        info.interface_arguments.push(given);
+                    }
+                }
             }
             self.store_supertypes(&id);
+        }
+        // One argument list per interface (D6 of `generic-classes`): a class has one table
+        // per interface id.
+        for (id, supertypes) in &written {
+            self.check_one_argument_list(id, supertypes);
+        }
+    }
+
+    /// Reports `E4045` at the supertype of `id` that brings an interface `id` already reaches
+    /// with another list of type arguments, naming both. Each direct supertype's ancestors are
+    /// read through the memoized supertype map, so the check costs one lookup per pair of a
+    /// supertype and an interface it reaches.
+    fn check_one_argument_list(&mut self, id: &NominalId, written: &[(NominalId, Span)]) {
+        let mut reached: std::collections::HashMap<NominalId, Vec<Type>> =
+            std::collections::HashMap::new();
+        for (supertype, arguments) in self.types.direct_supertypes(id) {
+            let span = written
+                .iter()
+                .find(|(written, _)| written == &supertype)
+                .map(|(_, span)| *span);
+            let mut ancestors: Vec<NominalId> = self
+                .types
+                .implemented_interfaces(&supertype)
+                .into_iter()
+                .collect();
+            if self.types.is_interface(&supertype) {
+                ancestors.push(supertype.clone());
+            }
+            for ancestor in ancestors {
+                let Some(map) = self.types.supertype_arguments(&supertype, &ancestor) else {
+                    continue;
+                };
+                if map.is_empty() {
+                    continue;
+                }
+                let given: Vec<Type> = map
+                    .iter()
+                    .map(|argument| argument.substitute(&arguments))
+                    .collect();
+                match reached.get(&ancestor) {
+                    None => {
+                        reached.insert(ancestor, given);
+                    }
+                    Some(earlier) if *earlier == given || given.contains(&Type::Error) => {}
+                    Some(earlier) => {
+                        let render = |types: &[Type]| {
+                            types
+                                .iter()
+                                .map(ToString::to_string)
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        };
+                        let message = format!(
+                            "'{}' is given {} and {}: a class implements an interface with one list of type arguments",
+                            ancestor.name,
+                            render(earlier),
+                            render(&given)
+                        );
+                        if let Some(span) = span {
+                            self.supertype_error(
+                                message,
+                                Some(format!(
+                                    "give '{}' the same type arguments on every path",
+                                    ancestor.name
+                                )),
+                                span,
+                            );
+                        }
+                        break;
+                    }
+                }
+            }
         }
     }
 
@@ -157,16 +238,24 @@ impl TypeChecker {
     fn resolve_supertypes(&mut self, class: &ClassDecl, id: &NominalId) -> Vec<(NominalId, Span)> {
         let is_interface = class.kind.is_interface();
         let mut superclass: Option<NominalId> = None;
+        let mut superclass_arguments: Vec<Type> = Vec::new();
         let mut interfaces: Vec<NominalId> = Vec::new();
+        let mut interface_arguments: Vec<Vec<Type>> = Vec::new();
         let mut resolved = Vec::new();
         for supertype in &class.supertypes {
             self.check_annotation_names(&supertype.ty);
             let ty = self.lower_type(&supertype.ty);
             let span = supertype.span;
-            let (found, found_interface) = match &ty {
+            let (found, found_interface, arguments) = match &ty {
                 Type::Error => continue,
-                Type::Class { id: found, .. } => (found.clone(), false),
-                Type::Interface { id: found, .. } => (found.clone(), true),
+                Type::Class {
+                    id: found,
+                    arguments,
+                } => (found.clone(), false, arguments.clone()),
+                Type::Interface {
+                    id: found,
+                    arguments,
+                } => (found.clone(), true, arguments.clone()),
                 other => {
                     self.supertype_error(
                         format!(
@@ -224,6 +313,7 @@ impl TypeChecker {
                     );
                 }
                 interfaces.push(found.clone());
+                interface_arguments.push(arguments);
                 resolved.push((found, span));
                 continue;
             }
@@ -268,11 +358,14 @@ impl TypeChecker {
                 );
             }
             superclass = Some(found.clone());
+            superclass_arguments = arguments;
             resolved.push((found, span));
         }
         if let Some(info) = self.classes.get_mut(id) {
             info.superclass = superclass;
             info.interfaces = interfaces;
+            info.superclass_arguments = superclass_arguments;
+            info.interface_arguments = interface_arguments;
         }
         self.store_supertypes(id);
         resolved
@@ -286,11 +379,14 @@ impl TypeChecker {
         if info.is_interface() {
             let mut record = self.types.interface(id).cloned().unwrap_or_default();
             record.supertypes = info.interfaces.clone();
+            record.supertype_arguments = info.interface_arguments.clone();
             self.types.replace_interface(id.clone(), record);
         } else {
             let mut record = self.types.class_hierarchy(id).cloned().unwrap_or_default();
             record.superclass = info.superclass.clone();
             record.interfaces = info.interfaces.clone();
+            record.superclass_arguments = info.superclass_arguments.clone();
+            record.interface_arguments = info.interface_arguments.clone();
             record.is_open = info.is_open;
             record.is_abstract = info.is_abstract;
             self.types.set_class_hierarchy(id, record);
@@ -392,6 +488,7 @@ impl TypeChecker {
             let mut record: InterfaceDef = self.types.interface(id).cloned().unwrap_or_default();
             record.members = members;
             record.supertypes = info.interfaces.clone();
+            record.supertype_arguments = info.interface_arguments.clone();
             self.types.replace_interface(id.clone(), record);
         } else {
             let mut record: ClassHierarchy =
@@ -399,6 +496,8 @@ impl TypeChecker {
             record.members = members;
             record.superclass = info.superclass.clone();
             record.interfaces = info.interfaces.clone();
+            record.superclass_arguments = info.superclass_arguments.clone();
+            record.interface_arguments = info.interface_arguments.clone();
             record.is_open = info.is_open;
             record.is_abstract = info.is_abstract;
             self.types.set_class_hierarchy(id, record);
@@ -1013,7 +1112,14 @@ impl TypeChecker {
                     self.check_any_override(&member, &key, span);
                 }
                 (true, Some((owner, overridden)), _) => {
-                    self.check_override_of(&member, &owner, &overridden, &name, span);
+                    // The overridden member's types as `id` sees them: its supertype's
+                    // arguments substituted (D6 of `generic-classes`).
+                    let arguments = self
+                        .types
+                        .supertype_arguments(id, &owner)
+                        .map(|arguments| arguments.as_ref().clone())
+                        .unwrap_or_default();
+                    self.check_override_of(&member, &owner, &overridden, &arguments, &name, span);
                 }
                 (false, None, None) => {}
             }
@@ -1068,6 +1174,7 @@ impl TypeChecker {
         member: &Member,
         owner: &NominalId,
         overridden: &Member,
+        arguments: &[Type],
         name: &str,
         span: Span,
     ) {
@@ -1109,7 +1216,10 @@ impl TypeChecker {
                         ret: base_ret,
                         ..
                     },
-                ) = (function.extension.symbol.ty(), base.extension.symbol.ty())
+                ) = (
+                    function.extension.symbol.ty(),
+                    base.extension.symbol.ty().substitute(arguments),
+                )
                 else {
                     return;
                 };
@@ -1146,7 +1256,8 @@ impl TypeChecker {
                         span,
                     );
                 }
-                if let (Some(ty), Some(base_ty)) = (&property.ty, &base.ty) {
+                let base_ty = base.ty.as_ref().map(|ty| ty.substitute(arguments));
+                if let (Some(ty), Some(base_ty)) = (&property.ty, &base_ty) {
                     if base.is_var {
                         if ty != base_ty {
                             self.override_error(

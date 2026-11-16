@@ -427,6 +427,7 @@ mod tests {
                     index: 0,
                     name: "T".to_string(),
                     bound: None,
+                    ..Default::default()
                 })],
             },
             "size",

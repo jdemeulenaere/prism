@@ -444,6 +444,39 @@ impl TypeChecker {
                     span,
                 });
             }
+            // A word parameter takes only values with a word form (D4 of `generic-classes`),
+            // checked against the signature alone.
+            if parameter.is_word
+                && *argument != Type::Error
+                && *argument != Type::Nothing
+                && !self.types.has_word_form(argument)
+                && !matches!(argument, Type::Nullable(inner) if **inner == Type::Nothing)
+            {
+                self.errors.push(TypeError::TypeArgumentNotAnObject {
+                    argument: argument.clone(),
+                    owner: state.owner.clone(),
+                    help: Some(super::type_arguments::not_an_object_help(argument)),
+                    span,
+                });
+                continue;
+            }
+            // A type bound, with the arguments substituted (D6 of `generic-classes`).
+            if let Some(bound) = &parameter.upper_bound {
+                let bound = bound.substitute(&solution);
+                if *argument != Type::Error
+                    && !crate::types::TypeRelations::is_assignable_in(argument, &bound, &self.types)
+                {
+                    let help = self.bound_help(argument, &bound);
+                    self.errors.push(TypeError::UnsatisfiedTypeBound {
+                        argument: argument.clone(),
+                        parameter: parameter.name.clone(),
+                        bound,
+                        owner: state.owner.clone(),
+                        help,
+                        span,
+                    });
+                }
+            }
         }
         for argument in std::mem::take(&mut state.synthesized) {
             let expected = state.params[argument.index].substitute(&solution);

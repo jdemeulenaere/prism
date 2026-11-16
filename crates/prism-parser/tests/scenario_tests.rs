@@ -1080,7 +1080,10 @@ fn malformed_type_parameter_lists_rejected() {
         ("fun <> f() {}", "at least one type parameter"),
         ("fun <T : A : B> f(x: T) {}", "exactly one bound"),
         ("fun <T : Copy, Clone> f(x: T) {}", "exactly one bound"),
-        ("fun <out T> f(x: T) {}", "declared on a class's or an interface's"),
+        (
+            "fun <out T> f(x: T) {}",
+            "declared on a class's or an interface's",
+        ),
         ("struct Box<T : Copy>(val v: T)", "cannot be bounded yet"),
     ] {
         let err = parse_source(src).expect_err(src);
@@ -1153,7 +1156,8 @@ fn stars_and_use_site_projections() {
         let err = parse_source(src).expect_err(src);
         assert_eq!(err.code, "E2001", "{}", src);
         assert!(
-            err.message.contains("variance is declared on the type parameter"),
+            err.message
+                .contains("variance is declared on the type parameter"),
             "{}: {}",
             src,
             err

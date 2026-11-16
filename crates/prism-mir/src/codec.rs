@@ -415,16 +415,48 @@ impl Codec for TypeMarker {
 
 impl Codec for TypeParameter {
     fn encode(&self, encoder: &mut Encoder) {
-        let TypeParameter { index, name, bound } = self;
+        let TypeParameter {
+            index,
+            name,
+            bound,
+            owner,
+            variance,
+            upper_bound,
+            is_word,
+        } = self;
         encoder.length(*index as usize);
         name.encode(encoder);
         bound.encode(encoder);
+        encoder.u8(match owner {
+            prism_typed_tree::ParameterOwner::Function => 0,
+            prism_typed_tree::ParameterOwner::Class => 1,
+        });
+        encoder.u8(match variance {
+            prism_ast::Variance::Invariant => 0,
+            prism_ast::Variance::Out => 1,
+            prism_ast::Variance::In => 2,
+        });
+        upper_bound.encode(encoder);
+        is_word.encode(encoder);
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
         Some(TypeParameter {
             index: u32::try_from(decoder.length()?).ok()?,
             name: decoder.decode()?,
             bound: decoder.decode()?,
+            owner: match decoder.u8()? {
+                0 => prism_typed_tree::ParameterOwner::Function,
+                1 => prism_typed_tree::ParameterOwner::Class,
+                _ => return None,
+            },
+            variance: match decoder.u8()? {
+                0 => prism_ast::Variance::Invariant,
+                1 => prism_ast::Variance::Out,
+                2 => prism_ast::Variance::In,
+                _ => return None,
+            },
+            upper_bound: decoder.decode()?,
+            is_word: decoder.decode()?,
         })
     }
 }
@@ -818,6 +850,8 @@ impl Codec for prism_typed_tree::ClassHierarchy {
     fn encode(&self, encoder: &mut Encoder) {
         self.superclass.encode(encoder);
         self.interfaces.encode(encoder);
+        self.superclass_arguments.encode(encoder);
+        self.interface_arguments.encode(encoder);
         self.is_open.encode(encoder);
         self.is_abstract.encode(encoder);
         self.members.encode(encoder);
@@ -826,6 +860,8 @@ impl Codec for prism_typed_tree::ClassHierarchy {
         Some(prism_typed_tree::ClassHierarchy {
             superclass: decoder.decode()?,
             interfaces: decoder.decode()?,
+            superclass_arguments: decoder.decode()?,
+            interface_arguments: decoder.decode()?,
             is_open: decoder.decode()?,
             is_abstract: decoder.decode()?,
             members: decoder.decode()?,
@@ -837,6 +873,7 @@ impl Codec for prism_typed_tree::InterfaceDef {
     fn encode(&self, encoder: &mut Encoder) {
         self.parameters.encode(encoder);
         self.supertypes.encode(encoder);
+        self.supertype_arguments.encode(encoder);
         self.is_fun.encode(encoder);
         self.imported.encode(encoder);
         self.members.encode(encoder);
@@ -845,6 +882,7 @@ impl Codec for prism_typed_tree::InterfaceDef {
         Some(prism_typed_tree::InterfaceDef {
             parameters: decoder.decode()?,
             supertypes: decoder.decode()?,
+            supertype_arguments: decoder.decode()?,
             is_fun: decoder.decode()?,
             imported: decoder.decode()?,
             members: decoder.decode()?,
@@ -2366,6 +2404,7 @@ mod tests {
             index: 1,
             name: "T".to_string(),
             bound: Some(TypeMarker::Copy),
+            ..Default::default()
         };
         let ty = Type::Fn {
             is_compose: true,

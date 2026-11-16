@@ -317,9 +317,18 @@ impl PropertyDecl {
 }
 
 impl ClassDecl {
-    /// The type of the class as written from anywhere in its file: its qualified name.
+    /// The type of the class as written from anywhere in its file: its qualified name, with
+    /// its own type parameters as arguments (`Box<T>`, D6 of `generic-classes`).
     pub fn receiver_type(&self, span: Span) -> Type {
-        Type::named(self.qualified_name.clone(), span)
+        if self.type_parameters.is_empty() {
+            return Type::named(self.qualified_name.clone(), span);
+        }
+        let arguments = self
+            .type_parameters
+            .iter()
+            .map(|parameter| Type::named(parameter.name.clone(), span))
+            .collect();
+        Type::generic(self.qualified_name.clone(), arguments, span)
     }
 
     fn receiver(&self, span: Span) -> Option<Box<Receiver>> {
