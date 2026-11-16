@@ -1,0 +1,14 @@
+// expect: ok
+// run: 101
+// `set` through `MutableList` checks its index at this line, before the call, and the object
+// the call would have taken is released by the raise (task 4.6).
+import /prism/collections/mutable_list_of
+import /prism/core
+
+class Label(val text: String)
+
+fun main() {
+    val xs: MutableList<Label> = mutableListOf(Label("a"), Label("b"))
+    println(xs.set(1, Label("c")).text)
+    println(xs.set(2, Label("d")).text)
+}

@@ -1,0 +1,12 @@
+// expect: ok
+// run: 101
+// `set` on an `ArrayList` itself, a direct call, reports this line (task 4.6).
+import /prism/collections/array_list
+import /prism/core
+
+fun main() {
+    val xs = ArrayList<Int>()
+    xs.add(1)
+    println(xs.set(0, 7))
+    println(xs.set(-1, 8))
+}

@@ -58,7 +58,70 @@ impl ArrayListMember {
     }
 }
 
+/// Whether a call of `member` through `kind`, or of the member `name` of `ArrayList` itself
+/// (`kind` `None`), is `set` or `removeAt` of a list, whose index an `ArrayList` checks at the
+/// caller's line before the call (task 4.6 of `kotlin-collections`).
+pub(super) fn checks_index(module: &str, name: &str, kind: Option<&DispatchKind>) -> bool {
+    if !matches!(name, "set" | "removeAt") {
+        return false;
+    }
+    match kind {
+        Some(DispatchKind::Interface { interface }) => {
+            interface.module == "prism/collections/list" && interface.name == "MutableList"
+        }
+        Some(_) => false,
+        None => module == ARRAY_LIST_MODULE,
+    }
+}
+
 impl<M: Module> BodyLowering<'_, '_, M> {
+    /// The index check of `set` and `removeAt` on an `ArrayList`, before the call and at the
+    /// caller's line (task 4.6 of `kotlin-collections`): `IndexOutOfBoundsException` with
+    /// Kotlin's message when `index` is outside `0..<length`. The call's operands are no longer
+    /// recorded, so the raise first releases what the call would have consumed: the receiver
+    /// (`consumed_list`) and the element word `set` takes (`consumed_word`), as `get`'s inline
+    /// read does. `test_class` for a receiver of an interface type: any other class takes the
+    /// call alone, which checks its own index.
+    pub(super) fn array_list_index_check(
+        &mut self,
+        list: Value,
+        index: Value,
+        test_class: bool,
+        consumed_list: bool,
+        consumed_word: Option<Value>,
+        span: Span,
+    ) -> Result<(), BackendError> {
+        let checked = self.builder.create_block();
+        if test_class {
+            let list_block = self.builder.create_block();
+            self.array_list_check(list, list_block, checked)?;
+            self.builder.switch_to_block(list_block);
+        }
+        let length = self.array_list_int(list, ARRAY_LIST_LENGTH_OFFSET);
+        let outside = self
+            .builder
+            .ins()
+            .icmp(IntCC::UnsignedGreaterThanOrEqual, index, length);
+        let failure = self.builder.create_block();
+        self.builder.set_cold_block(failure);
+        self.builder.ins().brif(outside, failure, &[], checked, &[]);
+        self.builder.switch_to_block(failure);
+        if let Some(word) = consumed_word {
+            self.call_runtime("prism_rt_word_release", &[word])?;
+        }
+        if consumed_list {
+            self.call_runtime(crate::glue::RELEASE, &[list])?;
+        }
+        let record = self.location_record(span)?;
+        self.call_runtime(
+            "prism_rt_raise_index_out_of_bounds",
+            &[index, length, record],
+        )?;
+        self.builder.ins().trap(UNREACHABLE);
+        self.builder.switch_to_block(checked);
+        Ok(())
+    }
+
     /// Ends the current block with the test of the object word `word` for the class
     /// `ArrayList`: a branch to `pass` when it refers to an object whose descriptor has tables
     /// and whose display names `ArrayList` at its depth, and to `fail` otherwise. Nothing is

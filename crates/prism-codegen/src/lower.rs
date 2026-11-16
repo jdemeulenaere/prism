@@ -2947,6 +2947,43 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     }
                     return self.finish_call(target);
                 }
+                // `set` and `removeAt` of an `ArrayList` check their index at the caller's
+                // line, before the call (task 4.6 of `kotlin-collections`).
+                let index_check = match callee {
+                    Callee::Dispatched(dispatch) => array_lists::checks_index(
+                        &dispatch.member.module,
+                        &dispatch.member.name,
+                        Some(&dispatch.kind),
+                    )
+                    .then_some(true),
+                    Callee::Function(path) => {
+                        array_lists::checks_index(&path.module, &path.name, None).then_some(false)
+                    }
+                    _ => None,
+                };
+                if let Some(test_class) = index_check {
+                    if result_temporary.is_none() && values.len() >= 2 {
+                        let owned = |position: usize| {
+                            !matches!(
+                                arguments
+                                    .get(position)
+                                    .and_then(|argument| self.operand_type(argument)),
+                                Some(Type::Reference { .. }) | None
+                            )
+                        };
+                        let consumed_list = owned(0);
+                        let consumed_word = (values.len() == 3 && owned(2)).then(|| values[2]);
+                        self.clear_moved_operands(arguments)?;
+                        self.array_list_index_check(
+                            values[0],
+                            values[1],
+                            test_class,
+                            consumed_list,
+                            consumed_word,
+                            span,
+                        )?;
+                    }
+                }
                 // `get` of a value of the class `ArrayList` itself reads it inline, as the call
                 // would, raising at the caller's line (task 4.6 of `kotlin-collections`).
                 if let Callee::Function(path) = callee {
