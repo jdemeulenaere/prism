@@ -1,0 +1,16 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Code private constructor(val n: Int) {
+    constructor(s: String) : this(s.length) {
+    }
+
+    fun twice(): Code = Code(n * 2)
+}
+
+fun main() {
+    val c = Code("abc")
+    println(c.n)
+    println(c.twice().n)
+}

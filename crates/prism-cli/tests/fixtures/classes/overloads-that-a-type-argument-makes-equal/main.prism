@@ -1,0 +1,26 @@
+// expect: E4041
+import /prism/core
+
+class Box<E>(var last: E) {
+    fun remove(element: E): String = "element"
+
+    fun remove(index: Int): String = "index"
+}
+
+class Slot<E> {
+    constructor(element: E) {
+    }
+
+    constructor(index: Int) {
+    }
+}
+
+fun f(): String = Box<Int>(1).remove(3)
+
+fun g(): Slot<Int> = Slot<Int>(3)
+
+fun accepted(): String =
+    Box<String>("a").remove(3) + Box<String>("a").remove("x") + Box<Int>(1).remove(element = 3) +
+        Box<Int>(1).remove(index = 3)
+
+fun alsoAccepted(): Slot<String> = Slot<String>(3)

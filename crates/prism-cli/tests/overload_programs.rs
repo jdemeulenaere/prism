@@ -15,7 +15,10 @@
 //! the overload of the static type's member set with the arguments' exact types (members
 //! before the extension, as Kotlin applies them), run by the nearest class of the object
 //! that declares it, and the constructors' traces in Kotlin's order. Every program runs under
-//! `--check-allocations`.
+//! `--check-allocations`. Half of the programs are three files (`I` and `A`, then `B`, then
+//! `C` and `main`), whose keys the importers read from ABI entries; `I` or `A` may declare
+//! `f` once, so that its key is the name alone and the overloads below carry their parameter
+//! types (review of `class-constructors-and-overloads`).
 //!
 //! The programs are written so that Kotlin reads them unchanged but for the import line:
 //! `PRISM_OVERLOAD_KOTLIN=<dir>` writes each program's Kotlin form and expected output there,
@@ -81,10 +84,55 @@ fn all_signatures() -> Vec<Signature> {
     all
 }
 
-/// One generated program: its Prism source and the output the oracle expects.
+/// One generated program: its Prism source and the output the oracle expects. When `split`
+/// holds, the program is three files: `lib/base.prism` (`I` and `A`, the text before
+/// `base_end`), `lib/mid.prism` (`B`, up to `mid_end`) and `app/main.prism` (the rest), so
+/// that the keys of `A` and `I` reach `B` and `C` from ABI entries alone.
 struct Program {
     source: String,
     expected: String,
+    split: bool,
+    base_end: usize,
+    mid_end: usize,
+}
+
+impl Program {
+    /// The program's files, by path from the root, the entry last.
+    fn files(&self) -> Vec<(&'static str, String)> {
+        if !self.split {
+            return vec![("main.prism", self.source.clone())];
+        }
+        let body = self
+            .source
+            .strip_prefix("import /prism/core\n\n")
+            .unwrap_or(&self.source);
+        let offset = self.source.len() - body.len();
+        let (base, mid, rest) = (
+            &self.source[offset..self.base_end],
+            &self.source[self.base_end..self.mid_end],
+            &self.source[self.mid_end..],
+        );
+        vec![
+            (
+                "lib/base.prism",
+                format!("package lib\n\nimport /prism/core\n\n{}", base),
+            ),
+            (
+                "lib/mid.prism",
+                format!(
+                    "package lib\n\nimport /lib/base\nimport /prism/core\n\n{}",
+                    mid
+                ),
+            ),
+            (
+                "app/main.prism",
+                format!(
+                    "package app\n\nimport /lib/base\nimport /lib/mid\nimport /prism/core\n\n{}",
+                    rest
+                ),
+            ),
+        ]
+    }
 }
 
 fn declare(source: &mut String, class: &str, signature: &Signature, modifier: &str) {
@@ -116,16 +164,23 @@ fn pick(random: &mut Random, from: &[Signature], count: usize) -> Vec<Signature>
 fn program(seed: u64) -> Program {
     let mut random = Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     let signatures = all_signatures();
-    // The interface declares two or three, the class `A` two or three others: each introducer
-    // sees several functions of the name, so no two supertypes join one key (D4).
-    let count = 2 + random.below(2);
+    // The interface declares one to three, the class `A` one to three others. A name declared
+    // once where it is introduced keys its member by the name alone, and the overloads a
+    // subtype adds carry their parameter types (D2); two introducers that each declare it
+    // once would join one key (D4, not supported), so then `A` declares two.
+    let count = 1 + random.below(3);
     let interface = pick(&mut random, &signatures, count);
     let others: Vec<Signature> = signatures
         .iter()
         .filter(|signature| !interface.contains(signature))
         .cloned()
         .collect();
-    let count = 2 + random.below(2);
+    let count = 1 + random.below(3);
+    let count = if interface.len() == 1 {
+        count.max(2)
+    } else {
+        count
+    };
     let a = pick(&mut random, &others, count);
     // `B` implements every interface overload, overrides some of `A`'s and adds others.
     let mut b: Vec<Signature> = interface.clone();
@@ -154,9 +209,10 @@ fn program(seed: u64) -> Program {
         .cloned()
         .collect();
 
+    let split = random.chance(50);
     let mut source = String::from("import /prism/core\n\n");
     let mut expected = String::new();
-    source.push_str("interface I {\n");
+    source.push_str("public interface I {\n");
     for signature in &interface {
         let parameters: Vec<String> = signature
             .iter()
@@ -168,7 +224,7 @@ fn program(seed: u64) -> Program {
     source.push_str("}\n\n");
 
     // `A`: no primary constructor; `A(n: Int)` writes the tag, `A(s: String)` delegates.
-    source.push_str("open class A {\n    val tag: Int\n\n");
+    source.push_str("public open class A {\n    val tag: Int\n\n");
     source.push_str(
         "    constructor(n: Int) {\n        tag = n\n        println(\"A(Int)\")\n    }\n\n",
     );
@@ -181,7 +237,8 @@ fn program(seed: u64) -> Program {
     source.push_str("}\n\n");
     let a_by_string = random.chance(50);
     let b_delegates = random.chance(50);
-    source.push_str("open class B : A, I {\n");
+    let base_end = source.len();
+    source.push_str("public open class B : A, I {\n");
     // B(k: Int) calls one of A's constructors; B() calls it through this(...) or calls super.
     if a_by_string {
         source.push_str("    constructor(k: Int) : super(if (k > 1) \"xx\" else \"x\") {\n        println(\"B(Int)\")\n    }\n\n");
@@ -204,6 +261,7 @@ fn program(seed: u64) -> Program {
         declare(&mut source, "B", signature, modifier);
     }
     source.push_str("}\n\n");
+    let mid_end = source.len();
     let c_calls_empty = random.chance(50);
     if c_calls_empty {
         source.push_str("class C : B() {\n");
@@ -330,7 +388,13 @@ fn program(seed: u64) -> Program {
     let b_tag = 2;
     let c_tag = if c_calls_empty { b_tag } else { 1 };
     writeln!(expected, "{}", 3 + b_tag + c_tag).unwrap();
-    Program { source, expected }
+    Program {
+        source,
+        expected,
+        split,
+        base_end,
+        mid_end,
+    }
 }
 
 fn temp_dir(name: &str) -> PathBuf {
@@ -357,12 +421,17 @@ fn check_seed(seed: u64, root: &std::path::Path) -> Result<(), String> {
         .unwrap();
     }
     let directory = root.join(format!("seed{}", seed));
-    fs::create_dir_all(&directory).unwrap();
-    fs::write(directory.join("main.prism"), &program.source).unwrap();
+    let files = program.files();
+    for (path, content) in &files {
+        let path = directory.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+    let entry = files.last().expect("a program has an entry").0;
     let output = Command::new(env!("CARGO_BIN_EXE_prism"))
         .current_dir(&directory)
         .env("PRISM_CACHE", root.join("cache"))
-        .args(["run", "--check-allocations", "main.prism"])
+        .args(["run", "--check-allocations", entry])
         .output()
         .expect("failed to execute prism CLI");
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -371,7 +440,11 @@ fn check_seed(seed: u64, root: &std::path::Path) -> Result<(), String> {
             "seed {}: status {:?}\n--- source\n{}\n--- expected\n{}\n--- stdout\n{}\n--- stderr\n{}",
             seed,
             output.status.code(),
-            program.source,
+            files
+                .iter()
+                .map(|(path, content)| format!("// {}\n{}", path, content))
+                .collect::<Vec<_>>()
+                .join("\n"),
             program.expected,
             stdout,
             String::from_utf8_lossy(&output.stderr)

@@ -1,0 +1,32 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+interface Named {
+    fun id(): Int
+}
+
+class Child(val k: Int)
+
+open class Shape {
+    var count: Int = 4
+    var child: Child = Child(0)
+}
+
+class Sq : Shape(), Named {
+    override fun id(): Int = 5
+}
+
+fun f(x: Shape): Int {
+    if (x is Named) {
+        x.count += 1
+        x.child = Child(x.child.k + x.count)
+        return x.count + x.child.k + x.id()
+    }
+    return 0
+}
+
+fun main() {
+    println(f(Sq()))
+    println(f(Shape()))
+}

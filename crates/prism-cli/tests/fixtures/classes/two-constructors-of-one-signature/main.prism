@@ -1,0 +1,16 @@
+// expect: E4010
+class C(val a: String) {
+    constructor(x: Int) : this(x.toString()) {
+    }
+
+    constructor(y: Int) : this("b") {
+    }
+}
+
+class D {
+    constructor(a: Int) {
+    }
+
+    constructor(b: Int) {
+    }
+}

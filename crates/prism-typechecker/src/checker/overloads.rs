@@ -909,6 +909,8 @@ impl TypeChecker {
         first: (&Candidate, &[Slot]),
         second: (&Candidate, &[Slot]),
         args: &[CallArg],
+        hierarchy: &dyn prism_typed_tree::hierarchy::Hierarchy,
+        sam: &dyn Fn(&Type) -> Option<Type>,
     ) -> bool {
         args.iter().enumerate().all(|(position, arg)| {
             let ours = slot_type(first.0.parts().0, first.1[position]);
@@ -920,12 +922,19 @@ impl TypeChecker {
             if super::numbers::is_integer_literal_expression(&arg.value) {
                 return !ours.mentions_parameter()
                     && (literal_preference(ours) < literal_preference(theirs)
-                        || ours.is_assignable_to(theirs));
+                        || ours.is_assignable_in(theirs, hierarchy));
             }
             if !matches!(arg.value.kind, ExprKind::Closure { .. }) {
-                return !ours.mentions_parameter() && ours.is_assignable_to(theirs);
+                // A class is more specific than its supertypes, as Kotlin's `f(Dog)` is
+                // than `f(Animal)`.
+                return !ours.mentions_parameter() && ours.is_assignable_in(theirs, hierarchy);
             }
-            match (function_type_of(ours), function_type_of(theirs)) {
+            // A `fun interface` takes a lambda as its function's type does: a lambda for `F`
+            // and for `(Int) -> Int` is as specific in both, and another argument, or the
+            // tie-breaker of D9 of `class-constructors-and-overloads`, decides, as in Kotlin.
+            let ours_function = function_type_of(ours).cloned().or_else(|| sam(ours));
+            let theirs_function = function_type_of(theirs).cloned().or_else(|| sam(theirs));
+            match (ours_function.as_ref(), theirs_function.as_ref()) {
                 (
                     Some(Type::Fn {
                         receiver, params, ..
@@ -942,7 +951,7 @@ impl TypeChecker {
                             ours == theirs
                                 || (!ours.mentions_parameter()
                                     && !theirs.mentions_parameter()
-                                    && theirs.is_assignable_to(ours))
+                                    && theirs.is_assignable_in(ours, hierarchy))
                         })
                 }
                 _ => false,
@@ -981,6 +990,20 @@ impl TypeChecker {
     ) -> Result<usize, TypeError> {
         let tied: Vec<usize> = {
             let candidates = self.candidates(source);
+            let hierarchy = &self.types;
+            // The function type of a `fun interface` parameter, its type arguments given.
+            let sam = |ty: &Type| -> Option<Type> {
+                let ty = match ty {
+                    Type::Nullable(inner) => inner.as_ref(),
+                    other => other,
+                };
+                match ty {
+                    Type::Interface { id, arguments } => self
+                        .sam_function_type(id)
+                        .map(|function| function.substitute(arguments)),
+                    _ => None,
+                }
+            };
             let level = alive
                 .iter()
                 .map(|(index, _)| candidates[*index].level)
@@ -995,8 +1018,8 @@ impl TypeChecker {
                     (&candidates[a.0], a.1.as_slice()),
                     (&candidates[b.0], b.1.as_slice()),
                 );
-                Self::at_least_as_specific(first, second, args)
-                    && (!Self::at_least_as_specific(second, first, args)
+                Self::at_least_as_specific(first, second, args, hierarchy, &sam)
+                    && (!Self::at_least_as_specific(second, first, args, hierarchy, &sam)
                         || Self::tie_breaker(first.0, first.1)
                             < Self::tie_breaker(second.0, second.1))
             };
@@ -1042,12 +1065,23 @@ impl TypeChecker {
         let candidates = self.candidates(source);
         // Functions of equal parameter types in two files of one level (`E4012`).
         let first = &candidates[tied[0]];
+        // Members whose parameter types became equal when a receiver's type arguments were
+        // substituted (`remove(element: E)` and `remove(index: Int)` on a `Box<Int>`) are two
+        // declarations, and the call is ambiguous, as in Kotlin (D3 of
+        // `class-constructors-and-overloads`): neither shortcut below applies.
+        // (A struct's constructor is built from its declaration, not substituted.)
+        let substituted = tied.iter().any(|index| {
+            let candidate = &candidates[*index];
+            candidate.constructor.is_none() && matches!(candidate.symbol, Cow::Owned(_))
+        });
         // In one file they are a function and the struct's constructor it duplicates, which
         // is reported where it is declared (`E4010`): the first declared is meant.
-        if tied.iter().all(|index| {
-            let other = &candidates[*index];
-            other.module == first.module && other.symbol.same_parameter_types(&first.symbol)
-        }) {
+        if !substituted
+            && tied.iter().all(|index| {
+                let other = &candidates[*index];
+                other.module == first.module && other.symbol.same_parameter_types(&first.symbol)
+            })
+        {
             return Ok(tied[0]);
         }
         let duplicated: Vec<String> = tied
@@ -1058,7 +1092,7 @@ impl TypeChecker {
             .collect();
         let mut modules = duplicated.clone();
         modules.dedup();
-        if duplicated.len() == tied.len() && modules.len() > 1 {
+        if !substituted && duplicated.len() == tied.len() && modules.len() > 1 {
             return Err(TypeError::AmbiguousImport {
                 name: source.display(),
                 modules: duplicated,

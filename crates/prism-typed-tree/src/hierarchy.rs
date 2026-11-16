@@ -508,13 +508,17 @@ impl TypeTable {
     /// reports, ends the walk.
     pub fn superclass_chain(&self, id: &NominalId) -> Vec<NominalId> {
         let mut chain = vec![id.clone()];
+        // The classes met, for a test of a cycle in constant time: a chain of depth `d` is
+        // walked in `d` steps, not `d^2 / 2` comparisons.
+        let mut seen: std::collections::HashSet<&NominalId> = std::collections::HashSet::new();
+        seen.insert(id);
         let mut current = id;
         while let Some(superclass) = self.superclass(current) {
-            if chain.contains(superclass) {
+            if !seen.insert(superclass) {
                 break;
             }
             chain.push(superclass.clone());
-            current = chain.last().expect("just pushed");
+            current = superclass;
         }
         chain
     }

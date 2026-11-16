@@ -3379,3 +3379,62 @@ fn an_override_s_form_follows_its_supertypes_edits() {
         "introduced in the middle",
     );
 }
+
+/// compilation-and-abi: "An interface that gains an overload rechecks its implementers"
+/// (review of `class-constructors-and-overloads`). The interface's member takes the key of its
+/// parameter types when a second member of its name is added, so the class of another file
+/// that implements it, and the subclass of a third file, are checked again with the new keys,
+/// and every call still reaches its body.
+#[test]
+fn an_interface_that_gains_an_overload_rechecks_its_implementers() {
+    const I: &str = "package lib\npublic interface I {\n    fun f(x: Int): Int\n}\n";
+    const MID: &str = "package lib\nimport /lib/i\npublic open class Mid : I {\n    override fun f(x: Int): Int = 1\n    public open fun g(): Int = 7\n}\n";
+    const LEAF: &str = "package app\nimport /lib/i\nimport /lib/mid\npublic class Leaf : Mid() {\n    override fun f(x: Int): Int = 2\n    override fun g(): Int = 8\n}\n";
+    const MAIN: &str = "package app\nimport /lib/i\nimport /lib/mid\nimport leaf\nimport /prism/core\nfun main() {\n    val i: I = Leaf()\n    println(i.f(1))\n    val m: Mid = Leaf()\n    println(m.g() + m.f(3))\n    println(Mid().f(4))\n}\n";
+    let workspace = Workspace::new(
+        "interface_overload",
+        &[
+            ("lib/i.prism", I),
+            ("lib/mid.prism", MID),
+            ("app/leaf.prism", LEAF),
+            ("app/main.prism", MAIN),
+        ],
+    );
+    let (stdout, _) = workspace.run_explain("app/main.prism");
+    assert_eq!(stdout, "2\n10\n1\n");
+    // `f` becomes overloaded where it is introduced: its key carries `(Int)` now.
+    workspace.write(
+        "lib/i.prism",
+        "package lib\npublic interface I {\n    fun f(s: String): Int = 5\n    fun f(x: Int): Int\n}\n",
+    );
+    let (stdout, explained) = workspace.run_explain("app/main.prism");
+    assert_eq!(stdout, "2\n10\n1\n");
+    for file in [
+        "lib/i.prism",
+        "lib/mid.prism",
+        "app/leaf.prism",
+        "app/main.prism",
+    ] {
+        assert!(
+            explained.contains(&format!("checked {}", file)),
+            "{} is checked again: {:?}",
+            file,
+            explained
+        );
+    }
+    // A caller of the new overload, through the interface and the subclass.
+    workspace.write(
+        "app/main.prism",
+        &MAIN.replace(
+            "    println(Mid().f(4))\n",
+            "    println(Mid().f(4))\n    println(i.f(\"ab\") + Leaf().f(\"c\"))\n",
+        ),
+    );
+    let (stdout, explained) = workspace.run_explain("app/main.prism");
+    assert_eq!(stdout, "2\n10\n1\n10\n");
+    assert!(
+        explained.contains(&"reused app/leaf.prism".to_string()),
+        "{:?}",
+        explained
+    );
+}

@@ -833,6 +833,19 @@ impl TypeChecker {
                 )
                 .with_module(self.module_path.clone())
                 .with_vararg(secondary.params.iter().position(|p| p.is_vararg));
+                // Two constructors of equal parameter types are one declaration (D1 of
+                // `overloads`); the second is still checked, under the error.
+                if let Some(earlier) = constructors
+                    .iter()
+                    .find(|earlier: &&Constructor| earlier.symbol.same_parameter_types(&symbol))
+                {
+                    self.errors.push(TypeError::DuplicateOverload {
+                        declared: symbol.overload_text(),
+                        earlier: earlier.symbol.overload_text(),
+                        constructor: false,
+                        span: secondary.span,
+                    });
+                }
                 constructors.push(Constructor { visibility, symbol });
             }
             // Several constructors are overloads: their symbols carry their parameter types
@@ -2246,14 +2259,16 @@ impl TypeChecker {
             // `class-constructors-and-overloads`).
             if secondary.delegation.is_none() || secondary.super_call {
                 if initializers_reported {
-                    let span = secondary.span;
+                    // Only an error reported before is dropped: one this constructor alone
+                    // causes must stop the build, since its body was not judged.
                     let new: Vec<TypeError> = self
                         .errors
                         .drain(errors_before..)
+                        .collect::<Vec<_>>()
+                        .into_iter()
                         .filter(|error| {
-                            let at = error.span();
                             matches!(error, TypeError::PropertyNotInitialized { .. })
-                                || (at.start >= span.start && at.end <= span.end)
+                                || !self.errors.contains(error)
                         })
                         .collect();
                     self.errors.extend(new);
@@ -2602,12 +2617,16 @@ impl TypeChecker {
         }
 
         // In initializers and `init` blocks only the plain parameters are in scope: the name
-        // of a `val` or `var` parameter is its property there.
+        // of a `val` or `var` parameter is its property there. A secondary constructor's
+        // parameters are in scope in its own body only, as in Kotlin: the initializers it runs
+        // belong to the class, and see no constructor's parameters.
         self.env.exit_scope();
         self.env.enter_scope();
-        for (symbol, _, is_property) in &bound {
-            if !is_property {
-                self.define_local(symbol.clone());
+        if secondary.is_none() {
+            for (symbol, _, is_property) in &bound {
+                if !is_property {
+                    self.define_local(symbol.clone());
+                }
             }
         }
         // A `return` belongs to no function here.
@@ -2709,6 +2728,9 @@ impl TypeChecker {
         // A secondary constructor's body, last (D6 of `class-constructors-and-overloads`).
         if body == ConstructorBody::Initializer {
             if let Some(written) = secondary.and_then(|secondary| secondary.body.as_ref()) {
+                for (symbol, _, _) in &bound {
+                    self.define_local(symbol.clone());
+                }
                 let value =
                     self.with_origin(Origin::Value, |c| c.check_block(written, Some(&Type::Unit)));
                 statements.push(
@@ -3849,8 +3871,16 @@ impl TypeChecker {
         // `class-constructors-and-overloads`).
         let visible: Vec<Constructor> =
             self.visible_constructors(id).into_iter().cloned().collect();
+        // Several constructors of which one is visible here (a private primary constructor
+        // beside a public secondary one) are chosen among too: the visible one, never the
+        // first declared.
+        let several = !visible.is_empty()
+            && self
+                .classes
+                .get(id)
+                .is_some_and(|info| info.constructors.len() > 1);
         let mut overloaded = None;
-        let explicit: Vec<Type> = if visible.len() > 1 && generic && !type_arguments.is_empty() {
+        let explicit: Vec<Type> = if several && generic && !type_arguments.is_empty() {
             type_arguments
                 .iter()
                 .map(|ty| self.lower_type(ty))
@@ -3858,7 +3888,7 @@ impl TypeChecker {
         } else {
             Vec::new()
         };
-        let constructor = if visible.len() > 1 {
+        let constructor = if several {
             let source = super::overloads::Source::Constructors {
                 class: id,
                 name: &id.name,

@@ -379,9 +379,23 @@ impl AbiClass {
         let mut properties = Vec::new();
         let mut superclass = None;
         let mut interfaces = Vec::new();
+        // A class without a primary constructor writes its superclass without arguments, and
+        // calls its constructor with `super(...)` (D6 of `class-constructors-and-overloads`):
+        // its superclass is the supertype that binds to a class, as the type checker resolves
+        // it. Its importers would otherwise take the class for an interface.
+        let without_primary =
+            class.constructor.is_none() && class.secondary_constructors().next().is_some();
         for supertype in &class.supertypes {
             let ty = lower(&supertype.ty);
-            if supertype.arguments.is_some() && superclass.is_none() {
+            let names_class = without_primary
+                && matches!(
+                    ty,
+                    AbiType::Nominal {
+                        kind: NominalKind::Class,
+                        ..
+                    }
+                );
+            if (supertype.arguments.is_some() || names_class) && superclass.is_none() {
                 superclass = Some(ty);
             } else {
                 interfaces.push(ty);

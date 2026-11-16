@@ -1,0 +1,28 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+open class Animal
+
+class Dog : Animal()
+
+fun f(x: Animal): String = "animal"
+
+fun f(x: Dog): String = "dog"
+
+fun f(x: Any): String = "any"
+
+class Keeper {
+    fun feed(x: Animal): String = "animal"
+
+    fun feed(x: Dog): String = "dog"
+}
+
+fun main() {
+    val d: Animal = Dog()
+    println(f(Dog()))
+    println(f(d))
+    println(f(1))
+    println(Keeper().feed(Dog()))
+    println(Keeper().feed(d))
+}

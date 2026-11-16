@@ -180,8 +180,21 @@ impl TypeChecker {
         }
 
         // A member the receiver's type inherits is called on the receiver upcast to the
-        // supertype that declares it (D6 of `interfaces-and-inheritance`).
-        if let Some(upcast) = self.receiver_for_inherited(receiver, member) {
+        // supertype that declares it (D6 of `interfaces-and-inheritance`). When an extension
+        // of the receiver's own type has the name too, the call chooses among the members and
+        // it first, and the receiver is upcast to the chosen member's owner after (D3 of
+        // `class-constructors-and-overloads`).
+        let own_extension = matches!(
+            peel_indirection(&receiver_ty),
+            Type::Class { .. } | Type::Interface { .. }
+        ) && !matches!(
+            self.find_extension(peel_indirection(&receiver_ty), member),
+            ExtensionLookup::None
+        );
+        if let Some(upcast) = (!own_extension)
+            .then(|| self.receiver_for_inherited(receiver, member))
+            .flatten()
+        {
             let call = MethodCall {
                 callee,
                 target,

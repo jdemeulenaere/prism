@@ -1291,7 +1291,20 @@ impl TypeChecker {
             return None;
         }
         let name = prism_typed_tree::hierarchy::function_name(&key)?.to_string();
-        let extension = self.member(&Type::plain_interface(id.clone()), &name)?;
+        // The abstract function by its key: among overloads of its name, the one without a
+        // body (D1 of `class-constructors-and-overloads`).
+        let owner = self
+            .member_functions(id, &name)
+            .iter()
+            .find(|(_, known)| *known == key)
+            .map(|(owner, _)| owner.clone());
+        let extension = match owner
+            .as_ref()
+            .and_then(|owner| self.member_function_with_key(owner, &key))
+        {
+            Some(function) => &function.extension,
+            None => self.member(&Type::plain_interface(id.clone()), &name)?,
+        };
         let SymbolKind::Function {
             fn_type:
                 Type::Fn {
@@ -1332,7 +1345,9 @@ impl TypeChecker {
             .collect();
         let functions = abstract_members
             .iter()
-            .filter(|key| key.ends_with("()"))
+            // A function's key ends with its parameter list, empty or not (`apply()`, or
+            // `apply(Int)` for an overloaded name).
+            .filter(|key| key.ends_with(')'))
             .count();
         if functions == 1 && abstract_members.len() == 1 {
             return;

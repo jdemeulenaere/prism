@@ -674,6 +674,24 @@ impl TypeChecker {
 
     /// The member functions named `name` that the class or interface `id` inherits, written
     /// with their parameter types as `id` sees them (`'f(Int)'`).
+    /// The ancestor of `id` that declares a member keyed `key` and whose file this one does
+    /// not import, so that its declaration is not read.
+    fn unimported_declarer(&self, id: &NominalId, key: &str) -> Option<NominalId> {
+        let name = member_name(key);
+        // A type this file knows only by name holds no members of its own here.
+        self.types.ancestors(id).into_iter().find(|ancestor| {
+            !self
+                .classes
+                .get(ancestor)
+                .is_some_and(|info| member_with_key(info, key).is_some())
+                && self
+                    .types
+                    .declared_functions(ancestor, name)
+                    .iter()
+                    .any(|function| function.key == key)
+        })
+    }
+
     fn inherited_overload_texts(&self, id: &NominalId, name: &str) -> Vec<String> {
         let mut texts = Vec::new();
         for ancestor in self.types.ancestors(id) {
@@ -709,6 +727,10 @@ impl TypeChecker {
             std::collections::HashMap::new();
         let mut reported: Vec<String> = Vec::new();
         let mut errors = Vec::new();
+        // The other way round: one signature under two keys, from a supertype where its name
+        // is overloaded and one where it is not, which no table position joins either.
+        let mut keyed: std::collections::HashMap<(String, Vec<Type>), (NominalId, String)> =
+            std::collections::HashMap::new();
         for ancestor in self.types.ancestors(id) {
             let members: &[TableMember] = match self.types.interface(&ancestor) {
                 Some(interface) => &interface.members,
@@ -719,16 +741,46 @@ impl TypeChecker {
             };
             for function in members.iter().filter(|member| member.is_function()) {
                 let parameters = self.types.inherited_parameters(id, &ancestor, function);
+                let name = member_name(&function.key).to_string();
+                match keyed.get(&(name.clone(), parameters.clone())) {
+                    Some((first, key))
+                        if *key != function.key && !reported.contains(&function.key) =>
+                    {
+                        reported.push(function.key.clone());
+                        reported.push(key.clone());
+                        errors.push((
+                            format!(
+                                "joining the members '{}' of '{}' and '{}', overloaded in one and not in the other, is not supported yet",
+                                name, first.name, ancestor.name
+                            ),
+                            format!(
+                                "declare the same overloads of '{}' in both supertypes, or give one of them another name",
+                                name
+                            ),
+                        ));
+                    }
+                    Some(_) => {}
+                    None => {
+                        keyed.insert(
+                            (name, parameters.clone()),
+                            (ancestor.clone(), function.key.clone()),
+                        );
+                    }
+                }
                 match seen.get(&function.key) {
                     Some((first, known))
                         if *known != parameters && !reported.contains(&function.key) =>
                     {
                         reported.push(function.key.clone());
-                        errors.push(format!(
-                            "joining the members '{}' of '{}' and '{}', which take different parameter types, is not supported yet",
-                            member_name(&function.key),
-                            first.name,
-                            ancestor.name
+                        errors.push((
+                            format!(
+                                "joining the members '{}' of '{}' and '{}', which take different parameter types, is not supported yet",
+                                member_name(&function.key),
+                                first.name,
+                                ancestor.name
+                            ),
+                            "declare both members in one supertype, or give one of them another name"
+                                .to_string(),
                         ));
                     }
                     Some(_) => {}
@@ -739,15 +791,8 @@ impl TypeChecker {
             }
         }
         let joined = errors.is_empty();
-        for message in errors {
-            self.override_error(
-                message,
-                Some(
-                    "declare both members in one supertype, or give one of them another name"
-                        .to_string(),
-                ),
-                span,
-            );
+        for (message, help) in errors {
+            self.override_error(message, Some(help), span);
         }
         joined
     }
@@ -1165,6 +1210,27 @@ impl TypeChecker {
         let Some(info) = self.classes.get(&id) else {
             return direct;
         };
+        let table_key = match key.strip_suffix(prism_ast::decl::SETTER_SUFFIX) {
+            Some(property) => property.to_string(),
+            None => key.clone(),
+        };
+        // The member the type keeps under the key must be the function called: an extension
+        // of the type whose key, its name alone where its file does not overload it, is a
+        // member's, is called directly, never through the member's position (review of
+        // `class-constructors-and-overloads`).
+        let is_member = |member: &Member| match member {
+            Member::Function(function) => {
+                function.extension.module == extension.module
+                    && function.extension.symbol.span == extension.symbol.span
+            }
+            Member::Property(_) => true,
+        };
+        if !extension.property
+            && !member.ends_with(prism_ast::decl::SETTER_SUFFIX)
+            && !info.members.get(&table_key).is_some_and(is_member)
+        {
+            return direct;
+        }
         if interface {
             return match self.table_position(&id, &key) {
                 Some(position) => Callee::Dispatched(Box::new(Dispatch {
@@ -1180,10 +1246,6 @@ impl TypeChecker {
         if !info.is_extensible() {
             return direct;
         }
-        let table_key = match key.strip_suffix(prism_ast::decl::SETTER_SUFFIX) {
-            Some(property) => property.to_string(),
-            None => key.clone(),
-        };
         let open = info
             .members
             .get(&table_key)
@@ -1269,6 +1331,23 @@ impl TypeChecker {
     /// The member keyed `key` that the class or interface `id` would override: the nearest
     /// declaration in its supertypes, with its owner, or one of `Any`'s.
     pub(super) fn overridden(&self, id: &NominalId, key: &str) -> Option<(NominalId, Member)> {
+        // The superclass chain first, walked only as far as the nearest declaration: an
+        // override of its superclass's member costs one step, not a walk of the chain.
+        let mut seen: std::collections::HashSet<&NominalId> = std::collections::HashSet::new();
+        let mut current = self.classes.get(id)?.superclass.as_ref();
+        while let Some(class) = current {
+            if !seen.insert(class) {
+                break;
+            }
+            if let Some(member) = self
+                .classes
+                .get(class)
+                .and_then(|info| member_with_key(info, key))
+            {
+                return Some((class.clone(), member.clone()));
+            }
+            current = self.types.superclass(class);
+        }
         self.override_candidates(id).into_iter().find_map(|owner| {
             let owner_info = self.classes.get(&owner)?;
             member_with_key(owner_info, key).map(|member| (owner.clone(), member.clone()))
@@ -1468,6 +1547,16 @@ impl TypeChecker {
                     )),
                     span,
                 ),
+                // The member it overrides is declared by a supertype whose file is not imported
+                // here: its declaration is not read (`type-system`, E4014).
+                (true, None, None) if self.unimported_declarer(id, &key).is_some() => {
+                    let owner = self.unimported_declarer(id, &key).expect("checked above");
+                    self.errors.push(TypeError::MemberOfUnimportedType {
+                        type_name: owner.name,
+                        module: owner.module,
+                        span,
+                    });
+                }
                 (true, None, None) => self.override_error(
                     match self.inherited_overload_texts(id, &name) {
                         texts if texts.is_empty() => format!(

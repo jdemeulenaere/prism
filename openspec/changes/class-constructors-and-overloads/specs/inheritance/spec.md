@@ -16,11 +16,15 @@ The member functions of a name on a class or an interface MUST be those it decla
 - **THEN** the type checker emits `E4046` at `f` in `S`, saying that it overrides nothing and listing `f(Int)` and `f(String)`
 
 ### Requirement: Two Supertypes Joining a Name Under Different Parameter Types
-A class or an interface that inherits, from two supertypes that each declare a member function of one name once, two members of that name with different parameter types MUST be rejected with `E4046` at its declaration, saying that joining them is not supported yet.
+A class or an interface that inherits, from two supertypes that each declare a member function of one name once, two members of that name with different parameter types MUST be rejected with `E4046` at its declaration, saying that joining them is not supported yet; so MUST one that inherits members of one name and one signature from a supertype that overloads the name and one that declares it once, whose keys differ.
 
 #### Scenario: Two supertypes declaring f differently
 - **WHEN** `open class A { open fun f(x: Int): Int = 1 }`, `interface I { fun f(x: String): Int }` and `class C : A(), I { override fun f(x: String): Int = 2 }` are checked
 - **THEN** the type checker emits `E4046` at `C`, saying that joining the members `f` of `A` and `I` is not supported yet
+
+#### Scenario: One signature overloaded in one supertype and not in the other
+- **WHEN** `open class A { open fun f(x: Int): Int = 1; open fun f(x: String): Int = 2 }`, `interface I { fun f(x: Int): Int }` and `class C : A(), I { override fun f(x: Int): Int = 5 }` are checked
+- **THEN** the type checker emits `E4046` at `C`, saying that joining the members `f` of `A` and `I`, overloaded in one and not in the other, is not supported yet, beside the `E4047` of the member of `I` that no position of `C` implements
 
 ## MODIFIED Requirements
 
@@ -30,6 +34,10 @@ A member with the name and parameter types of a member its class inherits MUST b
 #### Scenario: A missing and a stray override
 - **WHEN** `open class A { open fun f(): Int = 1 }`, `class B : A() { fun f(): Int = 2 }`, `class C : A() { override fun g(): Int = 2 }` and `class D { fun toString(): String = "d" }` are checked
 - **THEN** the type checker emits `E4046` at `f` in `B`, with help suggesting `override fun f`, at `g` in `C`, saying that it overrides nothing, and at `toString` in `D`, saying that it hides a member of `Any`
+
+#### Scenario: An override of a member of a file not imported
+- **WHEN** `lib/i.prism` declares `public interface I { fun f(x: Int): Int }`, `lib/mid.prism`, importing it, declares `public abstract class Mid : I { public open fun g(): Int = 7 }`, and `app/main.prism`, importing `lib/mid` alone, declares `public class Leaf : Mid() { override fun f(x: Int): Int = 2; override fun g(): Int = 8 }`
+- **THEN** the type checker emits `E4014` at `f`, naming `I` and `lib/i` with the help `add 'import /lib/i'`, rather than saying that `f` overrides nothing: the declaration it overrides is read only from an import
 
 ### Requirement: A Subclass Is Constructed After Its Superclass
 Constructing an object of a class with a superclass MUST, in this order: evaluate the constructor's arguments; make the object, of the constructed class; evaluate the superclass constructor's arguments; run the superclass's construction on the object, which does the same for its own superclass first; then initialize the class's constructor properties and run its initializers and `init` blocks as written. The superclass's constructor is chosen among its constructors by its arguments as an overloaded call is, whether they are written in the supertype list or in a `super(...)` call.

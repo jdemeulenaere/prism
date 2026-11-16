@@ -1,0 +1,35 @@
+// expect: ok
+// run: 0
+package app
+
+import /lib/base
+import /lib/mid
+import /prism/core
+
+class D : B {
+    var own: Child = Child(3)
+
+    constructor() : super(7) {
+        own = Child(tag + extra.k + child.k)
+    }
+
+    override fun describe(): String = "D " + own.k.toString()
+}
+
+class E : B(5) {
+    val mine: Child = Child(6)
+}
+
+fun main() {
+    val b = B()
+    println(b.tag)
+    val a: A = b
+    println(a.describe())
+    val d = D()
+    val viaA: A = d
+    println(viaA.describe() + " " + d.tag.toString() + " " + d.extra.k.toString())
+    val e: A = E()
+    println(e.describe() + " " + e.child.k.toString())
+    d.extra = Child(9)
+    println(d.extra.k + d.own.k)
+}

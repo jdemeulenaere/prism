@@ -85,7 +85,12 @@ impl TypeChecker {
                                 Some((base_id, _, _)) => base_id,
                                 None => self.infer_place(base).0,
                             };
-                            let base_ty = self.ty(base_id);
+                            // A property of another type known of a narrowed path (D10 of
+                            // `class-constructors-and-overloads`).
+                            let base_ty = match self.read_as_type_with_member(base_id, member) {
+                                Some(retyped) => retyped,
+                                None => self.ty(base_id),
+                            };
                             // A property the class inherits is written through the supertype
                             // that declares it, with the arguments the receiver gives it (D6
                             // of `generic-classes`).

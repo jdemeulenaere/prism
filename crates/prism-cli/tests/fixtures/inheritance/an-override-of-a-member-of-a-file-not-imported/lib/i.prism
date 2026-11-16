@@ -1,0 +1,5 @@
+package lib
+
+public interface I {
+    fun f(x: Int): Int
+}

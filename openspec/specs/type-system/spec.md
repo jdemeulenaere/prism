@@ -1660,6 +1660,10 @@ Among the candidates that accept a call, the one whose parameter types are each 
 - **WHEN** `fun show(x: Int): Int = 1`, `fun show(x: Int?): Int = 2`, `fun pass(n: Int?): Int = show(n)` and a `main` that prints `show(1)`, `pass(3)` and `show(null)` run
 - **THEN** it prints `1`, `2` and `2`
 
+#### Scenario: A class before its superclass
+- **WHEN** `open class Animal`, `class Dog : Animal()`, `fun f(x: Animal): String = "animal"`, `fun f(x: Dog): String = "dog"`, `fun f(x: Any): String = "any"` and `class Keeper { fun feed(x: Animal): String = "animal"; fun feed(x: Dog): String = "dog" }` are declared and a `main` with `val d: Animal = Dog()` prints `f(Dog())`, `f(d)`, `f(1)`, `Keeper().feed(Dog())` and `Keeper().feed(d)` with `--check-allocations`
+- **THEN** it prints `dog`, `animal`, `any`, `dog` and `animal`, one per line, as Kotlin does: a class is assignable to its superclass, so the parameter of the class is the more specific
+
 #### Scenario: A function that is not generic first
 - **WHEN** `fun <T> pick(x: &T): Int = 1`, `fun pick(x: &String): Int = 2` and a `main` that prints `pick("a")` and `pick(7)` run
 - **THEN** it prints `2` and `1`

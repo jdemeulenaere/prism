@@ -1,0 +1,24 @@
+// expect: ok
+// run: 0
+package app
+
+import /lib/base
+import /prism/core
+
+fun A.f(b: Boolean): String = "extension of A"
+
+fun I.g(b: Boolean): String = "extension of I"
+
+fun J.g(s: String): String = "extension of J " + s
+
+fun main() {
+    val a: A = Both()
+    println(a.f(true))
+    println(a.f(Child(1), 2L))
+    val i: I = Both()
+    println(i.g(false))
+    println(i.g(Child(3), 4L))
+    val j: J = Both()
+    println(j.g("s"))
+    println(j.g(Child(5), 6L))
+}

@@ -1,0 +1,10 @@
+// expect: E4014
+package app
+
+import /lib/mid
+
+public class Leaf : Mid() {
+    override fun f(x: Int): Int = 2
+
+    override fun g(): Int = 8
+}

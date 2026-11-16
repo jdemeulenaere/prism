@@ -1,0 +1,21 @@
+// expect: E4001
+class Single {
+    val a: Int = x
+
+    constructor(x: Int) {
+    }
+}
+
+class Two {
+    val a: String = x
+
+    init {
+        val y: Int = x
+    }
+
+    constructor(x: String) {
+    }
+
+    constructor(x: Int) {
+    }
+}

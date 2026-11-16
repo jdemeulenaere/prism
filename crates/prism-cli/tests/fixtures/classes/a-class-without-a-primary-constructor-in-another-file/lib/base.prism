@@ -1,0 +1,16 @@
+package lib
+
+import /prism/core
+
+public class Child(val k: Int)
+
+public open class A {
+    val tag: Int
+    var child: Child = Child(1)
+
+    constructor(n: Int) {
+        tag = n
+    }
+
+    public open fun describe(): String = "A " + tag.toString()
+}

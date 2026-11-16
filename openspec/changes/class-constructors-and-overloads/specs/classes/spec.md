@@ -15,6 +15,14 @@ A class, an interface or an object expression MAY declare several member functio
 - **WHEN** `class Bag<E>(var last: E) { fun put(element: E): Int = 1; fun put(index: Int, element: E): Int = 2 }` is declared and `fun main() { val b = Bag<String>("x"); println(b.put("y") + b.put(0, "z")) }` runs with `--check-allocations`
 - **THEN** stdout is `3`, and the exit status is 0
 
+#### Scenario: Overloads that a type argument makes equal
+- **WHEN** `class Box<E>(var last: E) { fun remove(element: E): String = "element"; fun remove(index: Int): String = "index" }` and `class Slot<E> { constructor(element: E) { }; constructor(index: Int) { } }` are declared and `Box<Int>(1).remove(3)`, `Slot<Int>(3)`, `Box<String>("a").remove(3)`, `Box<Int>(1).remove(element = 3)` and `Slot<String>(3)` are checked
+- **THEN** the type checker emits `E4041` for `Box<Int>(1).remove(3)` and for `Slot<Int>(3)`, whose two candidates both take an `Int` there, as Kotlin reports them, and accepts the others: two declarations are never taken for one because a type argument made their parameter types equal
+
+#### Scenario: A fun interface whose function is overloaded
+- **WHEN** `fun interface Op { fun apply(x: Int): Int; fun apply(s: String): Int = s.length + apply(10) }` and `fun run(o: Op): Int = o.apply(2) + o.apply("ab")` are declared and `fun main() { val o = Op { it * 3 }; println(o.apply(2)); println(o.apply("x")); println(run { it + 1 }) }` runs with `--check-allocations`
+- **THEN** stdout is `6`, `31` and `16`, one per line, and the exit status is 0: the one abstract function is the overload without a body, which the lambda implements
+
 ### Requirement: Secondary Constructors Delegate
 A `constructor(...)` member MUST declare another constructor of its class. Its `: this(...)` MUST choose among the class's constructors as an overloaded call chooses, and its arguments MUST be evaluated first, with the constructor's parameters in scope and without the object (`E4045` for a use of `this` or of a member there); then the chosen constructor MUST run whole on the object; then the body, in which every property is initialized.
 
@@ -52,6 +60,14 @@ A class without a parameter list that declares secondary constructors MUST have 
 - **WHEN** `open class A(val n: Int = 0)`, `open class N(val n: Int)`, `class B : A { constructor() { } }`, `class H : N { constructor() { } }` and `class I : N(1) { constructor(x: Int) : super(x) }` are checked
 - **THEN** the type checker accepts `B`, emits `E4044` at the constructor of `H`, saying that `N` has no constructor without arguments, and `E4045` at `N(1)` in `I`
 
+#### Scenario: A class without a primary constructor in another file
+- **WHEN** `lib/base.prism` declares `public class Child(val k: Int)` and `public open class A { val tag: Int; var child: Child = Child(1); constructor(n: Int) { tag = n }; public open fun describe(): String = "A " + tag.toString() }`, `lib/mid.prism`, importing it, declares `public open class B : A { var extra: Child = Child(2); constructor(k: Int) : super(k * 10) { }; constructor() : this(4) { }; override fun describe(): String = "B " + tag.toString() + " " + extra.k.toString() }`, and `app/main.prism`, importing both, declares `class D : B { var own: Child = Child(3); constructor() : super(7) { own = Child(tag + extra.k + child.k) }; override fun describe(): String = "D " + own.k.toString() }`, `class E : B(5) { val mine: Child = Child(6) }` and a `main` that prints `B().tag`, `describe()` through `A` of a `B`, of a `D` with `d.tag` and `d.extra.k`, and of an `E` with its `child.k`, then assigns `d.extra = Child(9)` and prints `d.extra.k + d.own.k`, with `--check-allocations`
+- **THEN** stdout is `40`, `B 40 2`, `D 73 70 2`, `B 50 2 1` and `82`, one per line, and the exit status is 0: the ABI entry of `B` names `A` as its superclass, the supertype that binds to a class, so its importers lay out and dispatch through `A` as `B`'s own file does
+
+#### Scenario: Initializers do not see a constructor's parameters
+- **WHEN** `class Single { val a: Int = x; constructor(x: Int) { } }` and `class Two { val a: String = x; init { val y: Int = x }; constructor(x: String) { }; constructor(x: Int) { } }` are checked
+- **THEN** the type checker emits `E4001` for each `x` in an initializer or an `init` block, as Kotlin does: a constructor's parameters are in scope in its own `super(...)` arguments and body only
+
 ### Requirement: Constructors Overload
 A call `C(...)`, a `this(...)` delegation, a supertype call and a `super(...)` call MUST choose among the constructors of the class they name as a call of an overloaded function chooses: by shape, then by types, the fewest defaults used breaking a tie. A private constructor MUST be a candidate only inside its class.
 
@@ -62,6 +78,14 @@ A call `C(...)`, a `this(...)` delegation, a supertype call and a `super(...)` c
 #### Scenario: No constructor accepts the call
 - **WHEN** `class P(val x: Int) { constructor(s: String) : this(s.length) }` is declared and `fun f(): P = P(1.5)` is checked
 - **THEN** the type checker emits `E4004`, listing `P(Int)` and `P(String)`
+
+#### Scenario: A private primary constructor beside a public one
+- **WHEN** `class Code private constructor(val n: Int) { constructor(s: String) : this(s.length) { }; fun twice(): Code = Code(n * 2) }` is declared and `fun main() { val c = Code("abc"); println(c.n); println(c.twice().n) }` runs with `--check-allocations`
+- **THEN** stdout is `3` and `6`, one per line, and the exit status is 0: outside the class the one visible constructor is chosen, and inside it both are candidates
+
+#### Scenario: Two constructors of one signature
+- **WHEN** `class C(val a: String) { constructor(x: Int) : this(x.toString()) { }; constructor(y: Int) : this("b") { } }` and `class D { constructor(a: Int) { }; constructor(b: Int) { } }` are checked
+- **THEN** the type checker emits `E4010` at the second constructor of each, showing `C(Int)` and `D(Int)`, as two functions of one signature are
 
 ## MODIFIED Requirements
 

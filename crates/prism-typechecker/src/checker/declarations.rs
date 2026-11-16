@@ -1187,6 +1187,27 @@ impl TypeChecker {
         // `classes`).
         let member_clash = match &receiver_ty {
             Type::Class { .. } => None,
+            // An interface's member functions are a level before its extensions, as a
+            // class's are (D3 of `class-constructors-and-overloads`): only one of the
+            // extension's parameter types, in the interface's own file, hides it.
+            Type::Interface { id, .. } if !self.member_functions(id, &f.name).is_empty() => {
+                let own = self.classes.get(id).is_some_and(|info| info.own);
+                let parameters: Vec<Type> =
+                    f.params.iter().map(|p| self.parameter_type(p)).collect();
+                let hidden = own
+                    && self
+                        .member_functions(id, &f.name)
+                        .iter()
+                        .any(|(owner, key)| {
+                            self.member_function_with_key(owner, key)
+                                .is_some_and(|function| {
+                                    function.parameters.parameters == parameters
+                                })
+                        });
+                hidden
+                    .then(|| self.member(&receiver_ty, &f.name).map(|m| m.module.clone()))
+                    .flatten()
+            }
             _ => self.member(&receiver_ty, &f.name).map(|m| m.module.clone()),
         };
         let context = symbol.context().cloned();

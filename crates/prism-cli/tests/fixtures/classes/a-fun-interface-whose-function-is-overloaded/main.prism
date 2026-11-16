@@ -1,0 +1,18 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun interface Op {
+    fun apply(x: Int): Int
+
+    fun apply(s: String): Int = s.length + apply(10)
+}
+
+fun run(o: Op): Int = o.apply(2) + o.apply("ab")
+
+fun main() {
+    val o = Op { it * 3 }
+    println(o.apply(2))
+    println(o.apply("x"))
+    println(run { it + 1 })
+}

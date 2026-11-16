@@ -1,0 +1,16 @@
+package lib
+
+import /lib/base
+import /prism/core
+
+public open class B : A {
+    var extra: Child = Child(2)
+
+    constructor(k: Int) : super(k * 10) {
+    }
+
+    constructor() : this(4) {
+    }
+
+    override fun describe(): String = "B " + tag.toString() + " " + extra.k.toString()
+}

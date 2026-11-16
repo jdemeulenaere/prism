@@ -1,0 +1,26 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun interface F {
+    fun f(x: Int): Int
+}
+
+fun interface G<T> {
+    fun g(x: T): T
+}
+
+fun pick(f: F, n: Int): String = "F"
+
+fun pick(f: (Int) -> Int, n: Long): String = "fn"
+
+fun take(f: G<Int>, n: Int): String = "G"
+
+fun take(f: (Int) -> Int, n: Long): String = "fn"
+
+fun main() {
+    println(pick({ it }, 1))
+    println(pick({ it }, 2L))
+    println(take({ it }, 1))
+    println(take({ x: Int -> x }, 2L))
+}

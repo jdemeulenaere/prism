@@ -1,0 +1,7 @@
+package lib
+
+import /lib/i
+
+public abstract class Mid : I {
+    public open fun g(): Int = 7
+}

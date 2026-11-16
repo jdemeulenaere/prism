@@ -1,0 +1,19 @@
+package lib
+
+public class Child(val k: Int)
+
+public open class A {
+    open fun f(c: Child, n: Long): String = "member " + c.k.toString()
+}
+
+public interface I {
+    fun g(c: Child, n: Long): String
+}
+
+public interface J : I
+
+public class Both : A(), J {
+    override fun f(c: Child, n: Long): String = "Both.f " + c.k.toString()
+
+    override fun g(c: Child, n: Long): String = "Both.g " + c.k.toString()
+}

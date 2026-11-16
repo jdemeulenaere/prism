@@ -10,3 +10,7 @@ A member function's table key MUST be its name alone unless the type that introd
 #### Scenario: A private overload changes no other file
 - **WHEN** `lib/base.prism` declares `public open class Base { open fun f(x: Int): Int = 1 }`, `app/main.prism` imports it, declares `class Sub : Base() { override fun f(x: Int): Int = 2 }` and prints `Base().f(1) + Sub().f(1)`, the program runs with `prism run --explain-cache app/main.prism`, `Base` gains `private fun f(s: String): Int = 3`, and the program runs again
 - **THEN** both runs print `3`, and the second lists `app/main.prism` as `reused`
+
+#### Scenario: An interface that gains an overload rechecks its implementers
+- **WHEN** `lib/i.prism` declares `public interface I { fun f(x: Int): Int }`, `lib/mid.prism` a `public open class Mid : I` overriding `f` and declaring `public open fun g(): Int = 7`, `app/leaf.prism` a `public class Leaf : Mid()` overriding both, and `app/main.prism` calls `f` through `I` and `Mid` and `g` through `Mid`, the program runs with `prism run --explain-cache`, `I` gains `fun f(s: String): Int = 5`, the program runs again, and then `main` also calls `f("ab")` through `I` and `f("c")` on a `Leaf`
+- **THEN** the first two runs print the same lines, the second lists every file as `checked`, since the key of `f(Int)` carries its parameter types now, and the third prints a fourth line `10` and lists `app/leaf.prism` as `reused`
