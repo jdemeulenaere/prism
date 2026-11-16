@@ -344,18 +344,23 @@ impl DependencyGraph {
             let mut direct_imports = Vec::new();
             let mut imported: HashSet<PathBuf> = HashSet::new();
             for import_decl in &source_file.imports {
+                // An error of one import shows where it is written (D5 of `grouped-imports`).
+                let at_import = |error: ResolveError| {
+                    error.at_import(&current_path, import_decl.span, &content)
+                };
                 let resolved_target = match resolve_library_import(import_decl, library) {
                     LibraryImport::Module(key) => {
                         library_keys.insert(key.clone());
                         key
                     }
-                    LibraryImport::Missing(error) => return Err(error),
+                    LibraryImport::Missing(error) => return Err(at_import(error)),
                     LibraryImport::NotLibrary => resolve_import_with(
                         &current_path,
                         import_decl,
                         &authoritative_root,
                         &mut listings,
-                    )?,
+                    )
+                    .map_err(at_import)?,
                 };
                 if imported.insert(resolved_target.clone()) {
                     direct_imports.push(resolved_target.clone());
@@ -605,6 +610,7 @@ fn library_node(
         .module(module)
         .ok_or_else(|| ResolveError::LibraryImportNotFound {
             import_path: format!("/{}", module),
+            site: None,
             reason: format!("the bundled library has no module '{}'", module),
             files: Vec::new(),
         })?
@@ -637,16 +643,18 @@ fn library_node(
     let package_dir: Vec<&str> = module.split('/').collect();
     let mut direct_imports = Vec::new();
     for import in &source_file.imports {
+        let at_import = |error: ResolveError| error.at_import(key, import.span, &source);
         let target = if import.is_root {
             match resolve_library_import(import, library) {
                 LibraryImport::Module(target) => target,
-                LibraryImport::Missing(error) => return Err(error),
+                LibraryImport::Missing(error) => return Err(at_import(error)),
                 LibraryImport::NotLibrary => {
-                    return Err(ResolveError::LibraryImportNotFound {
+                    return Err(at_import(ResolveError::LibraryImportNotFound {
                         import_path: import.path_string(),
+                        site: None,
                         reason: "library files import only library modules".to_string(),
                         files: Vec::new(),
-                    })
+                    }))
                 }
             }
         } else {
@@ -655,14 +663,15 @@ fn library_node(
             segments.extend(import.path.iter().map(String::as_str));
             let sibling = segments.join("/");
             if library.module(&sibling).is_none() {
-                return Err(ResolveError::LibraryImportNotFound {
+                return Err(at_import(ResolveError::LibraryImportNotFound {
                     import_path: import.path_string(),
+                    site: None,
                     reason: format!(
                         "library files import only library modules, and the bundled library has no module '{}'",
                         sibling
                     ),
                     files: Vec::new(),
-                });
+                }));
             }
             library_key(&sibling)
         };

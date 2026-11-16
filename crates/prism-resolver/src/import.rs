@@ -43,6 +43,7 @@ pub fn resolve_import_with(
     if import.path.is_empty() {
         return Err(ResolveError::InvalidImportPath {
             import_path: import_str,
+            site: None,
             reason: "import path cannot be empty".to_string(),
         });
     }
@@ -56,6 +57,7 @@ pub fn resolve_import_with(
         {
             return Err(ResolveError::InvalidImportPath {
                 import_path: import_str,
+                site: None,
                 reason: if component.is_empty() {
                     "empty import path components are forbidden".to_string()
                 } else {
@@ -69,6 +71,7 @@ pub fn resolve_import_with(
     if !import.is_root && import.path.len() != 1 {
         return Err(ResolveError::InvalidImportPath {
             import_path: import_str,
+            site: None,
             reason: "sibling imports must specify a single identifier".to_string(),
         });
     }
@@ -101,6 +104,7 @@ pub fn resolve_import_with(
     if normalized_candidate == normalize_path(source_file) {
         return Err(ResolveError::InvalidImportPath {
             import_path: import_str,
+            site: None,
             reason: "a file cannot import itself".to_string(),
         });
     }
@@ -123,6 +127,7 @@ pub fn resolve_import_with(
             if !canon_target.starts_with(&canon_root) {
                 return Err(ResolveError::WorkspaceBoundaryViolation {
                     import_path: import_str,
+                    site: None,
                     target_path: canon_target,
                     workspace_root: effective_root.to_path_buf(),
                 });
@@ -139,6 +144,7 @@ pub fn resolve_import_with(
     if !candidate_metadata.is_some_and(|metadata| metadata.is_file()) {
         return Err(ResolveError::FileNotFound {
             import_path: import_str,
+            site: None,
             target_path: normalized_candidate,
         });
     }
@@ -151,6 +157,7 @@ pub fn resolve_import_with(
             if !listings.contains(&curr, dir) {
                 return Err(ResolveError::FileNotFound {
                     import_path: import_str,
+                    site: None,
                     target_path: normalized_candidate,
                 });
             }
@@ -159,6 +166,7 @@ pub fn resolve_import_with(
         if !listings.contains(&curr, &file_name) {
             return Err(ResolveError::FileNotFound {
                 import_path: import_str,
+                site: None,
                 target_path: normalized_candidate,
             });
         }
@@ -178,6 +186,7 @@ pub fn candidate_target_path(
     if import.path.is_empty() {
         return Err(ResolveError::InvalidImportPath {
             import_path: import_str,
+            site: None,
             reason: "import path cannot be empty".to_string(),
         });
     }
@@ -191,6 +200,7 @@ pub fn candidate_target_path(
         {
             return Err(ResolveError::InvalidImportPath {
                 import_path: import_str,
+                site: None,
                 reason: if component.is_empty() {
                     "empty import path components are forbidden".to_string()
                 } else {
@@ -203,6 +213,7 @@ pub fn candidate_target_path(
     if !import.is_root && import.path.len() != 1 {
         return Err(ResolveError::InvalidImportPath {
             import_path: import_str,
+            site: None,
             reason: "sibling imports must specify a single identifier".to_string(),
         });
     }
@@ -276,6 +287,7 @@ pub fn resolve_library_import(
     };
     LibraryImport::Missing(ResolveError::LibraryImportNotFound {
         import_path: import.path_string(),
+        site: None,
         reason,
         files,
     })

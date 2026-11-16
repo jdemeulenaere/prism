@@ -1,0 +1,6 @@
+error[E1002]: imported file not found
+  --> app/main.prism:5:1
+    5 | import /lib/nothing
+      | ^
+   = note: cannot resolve import '/lib/nothing': target file 'lib/nothing.prism' does not exist
+   = help: Check spelling or verify target file exists at root.

@@ -1,0 +1,11 @@
+// expect: ok
+// run: 0
+package app
+
+import /lib/text
+import /lib/{text, text}
+import /prism/core
+
+fun main() {
+    println(greet())
+}

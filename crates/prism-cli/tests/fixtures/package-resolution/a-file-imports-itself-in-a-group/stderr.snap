@@ -1,0 +1,6 @@
+error[E1006]: invalid import path
+  --> app/main.prism:5:17
+    5 | import {helper, main}
+      |                 ^
+   = note: import path 'main' is invalid: a file cannot import itself
+   = help: Use sibling import 'name' or root-anchored import '/path'.

@@ -350,6 +350,7 @@ pub(crate) fn assert_workspace_boundary(graph: &DependencyGraph) -> Result<(), W
                     import_path: diagnostics::display_path(path),
                     target_path: canon_path,
                     workspace_root: effective_root,
+                    site: None,
                 },
             ));
         }

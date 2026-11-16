@@ -31,5 +31,5 @@ A grouped import line (`syntax`, "Grouped Imports") MUST resolve exactly as its 
 A `FileNotFound` (`E1002`), `WorkspaceBoundaryViolation` (`E1005`) or `InvalidImportPath` (`E1006`) of an import MUST be shown at the import's place: the importing file, line and column of the import line, or of the name in a group, since a grouped name's path is not written whole in the file.
 
 #### Scenario: A missing file is shown at its import
-- **WHEN** `app/main.prism` declares `package app` on line 1 and `import /lib/nothing` on line 3, and `prism check app/main.prism` runs from the workspace root
-- **THEN** the diagnostic `error[E1002]` shows `--> app/main.prism:3:1`
+- **WHEN** `app/main.prism` declares `package app` and, on line 5, `import /lib/nothing`, and `prism check app/main.prism` runs from the workspace root
+- **THEN** the diagnostic `error[E1002]` shows `--> app/main.prism:5:1` and quotes the import line, with a caret under its first column; a name in a group is shown at its own column

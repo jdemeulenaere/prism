@@ -1,0 +1,7 @@
+// expect: E1002
+// run: 1
+package app
+
+import /lib/nothing
+
+fun main() {}

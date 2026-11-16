@@ -12,7 +12,7 @@ pub mod import;
 pub mod root;
 pub mod scanner;
 
-pub use error::ResolveError;
+pub use error::{ImportSite, ResolveError};
 pub use graph::{
     library_key, library_parses, DependencyGraph, PrecompiledHeader, PrecompiledModules,
     SccCluster, SourceNode, SourceOrigin, SourceStore,

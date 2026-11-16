@@ -88,6 +88,7 @@ pub fn format_resolve_error(err: &ResolveError) -> String {
         ResolveError::FileNotFound {
             import_path,
             target_path,
+            ..
         } => {
             out.push_str(&format!("error[{}]: imported file not found\n", code));
             out.push_str(&format!(
@@ -100,6 +101,7 @@ pub fn format_resolve_error(err: &ResolveError) -> String {
             import_path,
             reason,
             files,
+            ..
         } => {
             out.push_str(&format!("error[{}]: imported module not found\n", code));
             out.push_str(&format!(
@@ -167,6 +169,7 @@ pub fn format_resolve_error(err: &ResolveError) -> String {
             import_path,
             target_path,
             workspace_root,
+            ..
         } => {
             out.push_str(&format!(
                 "error[{}]: import escapes workspace boundary\n",
@@ -182,6 +185,7 @@ pub fn format_resolve_error(err: &ResolveError) -> String {
         ResolveError::InvalidImportPath {
             import_path,
             reason,
+            ..
         } => {
             out.push_str(&format!("error[{}]: invalid import path\n", code));
             out.push_str(&format!(
@@ -200,6 +204,23 @@ pub fn format_resolve_error(err: &ResolveError) -> String {
         } => {
             out.push_str(&format_parse_error(path, Some(source), error));
         }
+    }
+
+    // An error of one import is shown where the import is written: a grouped name's path is
+    // not written whole in the file (D5 of `grouped-imports`).
+    if let Some(site) = err.import_site() {
+        let header_end = out.find('\n').map_or(out.len(), |end| end + 1);
+        let mut place = format!(
+            "  --> {}:{}:{}\n",
+            display_path(&site.file),
+            site.span.line,
+            site.span.column
+        );
+        if let Some(snippet) = render_code_snippet(&site.source, site.span.line, site.span.column) {
+            place.push_str(&snippet);
+            place.push('\n');
+        }
+        out.insert_str(header_end, &place);
     }
 
     if let Some(suggestion) = err.suggestion() {
@@ -1065,6 +1086,7 @@ mod tests {
         let err = ResolveError::FileNotFound {
             import_path: "/core/math".to_string(),
             target_path: PathBuf::from("/workspace/core/math.prism"),
+            site: None,
         };
         let formatted = format_resolve_error(&err);
         assert!(formatted.contains("error[E1002]: imported file not found"));

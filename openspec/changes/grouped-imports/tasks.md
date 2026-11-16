@@ -15,8 +15,8 @@ The formatter comes before resolution because every fixture that parses is forma
 
 ## 3. Resolution per name, and the place of an import error
 
-- [ ] 3.1 Give `E1002`, `E1005` and `E1006` of an import the importing file and the import's span, attached where the resolver walks a file's imports (workspace and library files), and render it as `--> file:line:column` (D5); verify a fixture "A missing file is shown at its import" with its `stderr.snap`, and that the watch session still watches a missing import's target.
-- [ ] 3.2 Verify that a group resolves as its lines: a resolver test of "A group resolves as its lines" comparing the two graphs and direct imports; fixtures for "A grouped program runs" (executable, `--check-allocations`), "A missing name in a group" (workspace and library), "A directory named in a group", "A file imports itself in a group", "A name imported twice", and "A group names one file per name" (`system-invariants`).
+- [x] 3.1 Give `E1002`, `E1005` and `E1006` of an import the importing file and the import's span, attached where the resolver walks a file's imports (workspace and library files), and render it as `--> file:line:column` (D5); verify a fixture "A missing file is shown at its import" with its `stderr.snap`, and that the watch session still watches a missing import's target.
+- [x] 3.2 Verify that a group resolves as its lines: a resolver test of "A group resolves as its lines" comparing the two graphs and direct imports; fixtures for "A grouped program runs" (executable, `--check-allocations`), "A missing name in a group" (workspace and library), "A directory named in a group", "A file imports itself in a group", "A name imported twice", and "A group names one file per name" (`system-invariants`).
 
 ## 4. Measurements and the cache
 

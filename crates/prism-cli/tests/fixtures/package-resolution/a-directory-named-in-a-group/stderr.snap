@@ -1,0 +1,6 @@
+error[E1002]: imported module not found
+  --> main.prism:3:24
+    3 | import /prism/compose/{material3}
+      |                        ^
+   = note: cannot resolve import '/prism/compose/material3': 'prism/compose/material3' is a directory of the bundled library, and an import names one file
+   = help: import the file that declares what you use: 'import /prism/compose/material3/button', 'import /prism/compose/material3/checkbox', 'import /prism/compose/material3/color_scheme', 'import /prism/compose/material3/material_theme', 'import /prism/compose/material3/surface', 'import /prism/compose/material3/text', 'import /prism/compose/material3/text_field', 'import /prism/compose/material3/typography'

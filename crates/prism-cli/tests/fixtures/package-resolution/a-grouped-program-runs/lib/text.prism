@@ -1,0 +1,3 @@
+package lib
+
+public fun greet(): String = "hello"

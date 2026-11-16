@@ -927,3 +927,93 @@ fn an_entry_given_under_another_case() {
     assert!(graph.get_node(&given).is_none());
     assert_eq!(graph.get_node(&helper).unwrap().direct_imports, vec![main]);
 }
+
+// ---------------------------------------------------------------------------
+// Grouped imports (`grouped-imports`)
+// ---------------------------------------------------------------------------
+
+/// The workspace files of `graph`, sorted, and the direct imports of `entry`, in order.
+fn files_and_imports(graph: &DependencyGraph, entry: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let mut files: Vec<PathBuf> = graph
+        .nodes
+        .values()
+        .filter(|node| !node.is_library())
+        .map(|node| node.path.clone())
+        .collect();
+    files.sort();
+    let imports = graph.get_node(entry).unwrap().direct_imports.clone();
+    (files, imports)
+}
+
+/// package-resolution: "A group resolves as its lines": a grouped line gives the graph and the
+/// direct imports, in order, of its expansion (D2 of `grouped-imports`).
+#[test]
+fn a_group_resolves_as_its_lines() {
+    let ws = TestWorkspace::new("grouped_lines");
+    ws.write_file("lib/text.prism", "package lib\n");
+    ws.write_file("lib/math.prism", "package lib\n");
+    ws.write_file("lib/draft.prism", "this does not parse\n");
+    ws.write_file("app/model.prism", "package app\n");
+    ws.write_file("app/view.prism", "package app\n");
+    let main = ws.write_file(
+        "app/main.prism",
+        "package app\n\nimport /lib/{text, math}\nimport {model, view}\n",
+    );
+    let grouped = DependencyGraph::from_entries(&[&main]).expect("grouped imports");
+    let (grouped_files, grouped_imports) = files_and_imports(&grouped, &main);
+    ws.write_file(
+        "app/main.prism",
+        "package app\n\nimport /lib/text\nimport /lib/math\nimport model\nimport view\n",
+    );
+    let lines = DependencyGraph::from_entries(&[&main]).expect("import lines");
+    let (line_files, line_imports) = files_and_imports(&lines, &main);
+    assert_eq!(grouped_files, line_files);
+    assert_eq!(grouped_imports, line_imports);
+    let names: Vec<String> = grouped_imports
+        .iter()
+        .map(|path| {
+            let relative = path.strip_prefix(ws.path()).unwrap_or(path);
+            relative.display().to_string()
+        })
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "lib/text.prism",
+            "lib/math.prism",
+            "app/model.prism",
+            "app/view.prism"
+        ]
+    );
+    // The file nothing names is not part of the graph.
+    assert!(!grouped_files
+        .iter()
+        .any(|file| file.ends_with("draft.prism")));
+}
+
+/// package-resolution: "A missing name in a group" and "A file imports itself in a group":
+/// the error of one name carries the place of that name (D5 of `grouped-imports`).
+#[test]
+fn an_error_of_a_grouped_name_is_located_at_the_name() {
+    let ws = TestWorkspace::new("grouped_error_place");
+    ws.write_file("lib/text.prism", "package lib\n");
+    ws.write_file("app/helper.prism", "package app\n");
+    let main = ws.write_file(
+        "app/main.prism",
+        "package app\n\nimport /lib/{text, nothing}\n",
+    );
+    let error = DependencyGraph::from_entries(&[&main]).expect_err("a missing file");
+    assert_eq!(error.code(), "E1002");
+    let ResolveError::FileNotFound { import_path, .. } = &error else {
+        panic!("FileNotFound: {:?}", error);
+    };
+    assert_eq!(import_path, "/lib/nothing");
+    let site = error.import_site().expect("a place");
+    assert!(site.file.ends_with("app/main.prism"), "{:?}", site.file);
+    assert_eq!((site.span.line, site.span.column), (3, 20));
+    ws.write_file("app/main.prism", "package app\n\nimport {helper, main}\n");
+    let error = DependencyGraph::from_entries(&[&main]).expect_err("a self import");
+    assert_eq!(error.code(), "E1006");
+    let site = error.import_site().expect("a place");
+    assert_eq!((site.span.line, site.span.column), (3, 17));
+}

@@ -1,0 +1,5 @@
+error[E1002]: imported module not found
+  --> main.prism:3:40
+    3 | import /prism/compose/material3/{text, nothing}
+      |                                        ^
+   = note: cannot resolve import '/prism/compose/material3/nothing': the bundled library has no module 'prism/compose/material3/nothing'

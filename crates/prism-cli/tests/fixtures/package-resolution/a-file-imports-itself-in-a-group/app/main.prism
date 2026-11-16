@@ -1,0 +1,7 @@
+// expect: E1006
+// run: 1
+package app
+
+import {helper, main}
+
+fun main() {}

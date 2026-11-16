@@ -1,0 +1,5 @@
+// expect: E1002
+// run: 1
+import /prism/compose/material3/{text, nothing}
+
+fun main() {}

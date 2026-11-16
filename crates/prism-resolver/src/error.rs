@@ -2,9 +2,10 @@
 //!
 //! Codes follow the catalog in the `diagnostics` spec (`openspec/specs/diagnostics/spec.md`).
 
+use prism_ast::Span;
 use prism_parser::ParseError;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Structured diagnostics for package and import resolution.
 #[derive(Debug)]
@@ -20,6 +21,8 @@ pub enum ResolveError {
     FileNotFound {
         import_path: String,
         target_path: PathBuf,
+        /// Where the import is written, once the resolver walking the file's imports knows it.
+        site: Option<Box<ImportSite>>,
     },
     /// E1003: Multiple files in the same directory declare different packages.
     PackageHeterogeneity {
@@ -39,9 +42,14 @@ pub enum ResolveError {
         import_path: String,
         target_path: PathBuf,
         workspace_root: PathBuf,
+        site: Option<Box<ImportSite>>,
     },
     /// E1006: An import path syntax is invalid (e.g. contains `..` or relative parent traversal).
-    InvalidImportPath { import_path: String, reason: String },
+    InvalidImportPath {
+        import_path: String,
+        reason: String,
+        site: Option<Box<ImportSite>>,
+    },
     /// E1002: An import of the bundled library names no module of it, or a library file
     /// imports something other than a library module (D2 of `standard-library`). `reason`
     /// says which.
@@ -52,6 +60,7 @@ pub enum ResolveError {
         /// files directly in it (`/prism/compose/material3/button`), sorted, which are the
         /// imports to choose from. Empty otherwise.
         files: Vec<String>,
+        site: Option<Box<ImportSite>>,
     },
     /// E1008: A workspace file declares the package `prism`, or one below it, which names the
     /// bundled library (D2 of `standard-library`).
@@ -68,7 +77,48 @@ pub enum ResolveError {
     },
 }
 
+/// Where an import is written: the importing file, the import's span (its name, in a group)
+/// and the file's text, which the diagnostic quotes. A grouped name's path is not written whole
+/// in the file, so an import error shows its place (D5 of `grouped-imports`).
+#[derive(Debug, Clone)]
+pub struct ImportSite {
+    pub file: PathBuf,
+    pub span: Span,
+    pub source: String,
+}
+
 impl ResolveError {
+    /// This error located at the import `span` of `file`, whose text is `source`, when it is an
+    /// error of one import that has no place yet; any other error unchanged. Called only on an
+    /// error, by the code that walks a file's imports.
+    pub fn at_import(mut self, file: &Path, span: Span, source: &str) -> Self {
+        if let ResolveError::FileNotFound { site, .. }
+        | ResolveError::WorkspaceBoundaryViolation { site, .. }
+        | ResolveError::InvalidImportPath { site, .. }
+        | ResolveError::LibraryImportNotFound { site, .. } = &mut self
+        {
+            if site.is_none() {
+                *site = Some(Box::new(ImportSite {
+                    file: file.to_path_buf(),
+                    span,
+                    source: source.to_string(),
+                }));
+            }
+        }
+        self
+    }
+
+    /// Where the import this error is about is written, when known.
+    pub fn import_site(&self) -> Option<&ImportSite> {
+        match self {
+            ResolveError::FileNotFound { site, .. }
+            | ResolveError::WorkspaceBoundaryViolation { site, .. }
+            | ResolveError::InvalidImportPath { site, .. }
+            | ResolveError::LibraryImportNotFound { site, .. } => site.as_deref(),
+            _ => None,
+        }
+    }
+
     /// Returns the standardized error code (e.g. `E1001`).
     pub fn code(&self) -> &'static str {
         match self {
@@ -136,6 +186,7 @@ impl fmt::Display for ResolveError {
             ResolveError::FileNotFound {
                 import_path,
                 target_path,
+                ..
             } => {
                 write!(
                     f,
@@ -179,6 +230,7 @@ impl fmt::Display for ResolveError {
                 import_path,
                 target_path,
                 workspace_root,
+                ..
             } => {
                 write!(
                     f,
@@ -192,6 +244,7 @@ impl fmt::Display for ResolveError {
             ResolveError::InvalidImportPath {
                 import_path,
                 reason,
+                ..
             } => {
                 write!(
                     f,
