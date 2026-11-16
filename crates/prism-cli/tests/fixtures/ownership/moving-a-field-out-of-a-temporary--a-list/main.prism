@@ -1,0 +1,5 @@
+// expect: E4017
+import /prism/collections/list_of
+struct User { val id: Int, val name: List<Int> }
+fun make(): User = User(1, listOf(1))
+fun f(): List<Int> = make().name

@@ -1,4 +1,5 @@
-// expect: E4028
-// run: 1
+// expect: ok
+// run: 0
+import /prism/core
 struct F { val s: String, val f: () -> Int = { s.length } }
-fun main() {}
+fun main() { val x = F("abc"); println(x.f()) }

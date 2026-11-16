@@ -1,0 +1,8 @@
+// expect: E5005
+fun take(s: List<Int>) {}
+fun greet(s: &List<Int>): Int = 1
+fun f(s: List<Int>) {
+    val r = &s
+    take(s)
+    greet(r)
+}

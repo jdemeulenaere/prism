@@ -1175,6 +1175,23 @@ impl Type {
         }
     }
 
+    /// Whether a value of the type is a reference to an immutable string object, or `null`: a
+    /// `String` or a `String?` (D1 of `strings-as-objects`).
+    pub fn is_string_value(&self) -> bool {
+        match self {
+            Type::String => true,
+            Type::Nullable(inner) => **inner == Type::String,
+            _ => false,
+        }
+    }
+
+    /// Whether a place of the type is shared where another would move: a class value or a
+    /// string, or the nullable of either (D10 of `strings-as-objects`). A consuming use of such
+    /// a place takes another reference and leaves the place usable.
+    pub fn is_shared_value(&self) -> bool {
+        self.is_class_value() || self.is_string_value()
+    }
+
     /// Whether the type mentions a class type anywhere.
     pub fn mentions_class(&self) -> bool {
         match self {

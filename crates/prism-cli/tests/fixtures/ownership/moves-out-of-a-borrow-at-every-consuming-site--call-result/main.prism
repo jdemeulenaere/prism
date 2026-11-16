@@ -1,5 +1,8 @@
-// expect: E4017
+// expect: ok
+// run: 0
+import /prism/core
 fun get(s: &String): &String = s
 fun f(r: &String) {
     val c: String = get(r)
 }
+fun main() { f("a"); println("done") }

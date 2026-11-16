@@ -1,3 +1,6 @@
-// expect: E4017
+// expect: ok
+// run: 0
+import /prism/core
 fun g(s: String): Int = 1
 fun f(a: &String): Int = g(a)
+fun main() { println(f("a")) }

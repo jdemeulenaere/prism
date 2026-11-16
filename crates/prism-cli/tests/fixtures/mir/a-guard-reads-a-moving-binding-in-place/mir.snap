@@ -40,7 +40,7 @@ fun main::f(_1: Msg): String @4:1
     storage_dead _6 @4:55
     read _3 @4:45
     destructure move _1 as Text => (0: _2) @4:45
-    _0 = move _2 @4:67
+    _0 = share _2 @4:67
     storage_dead _3 @4:36
     drop _2 -> bb7 @4:36
   bb5:

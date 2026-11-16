@@ -1,7 +1,10 @@
-// expect: E5001
+// expect: ok
+// run: 0
+import /prism/core
 fun take(s: String) {}
 struct Tag { val s: String }
 fun f(a: String) {
     take(a)
     take(a)
 }
+fun main() { f("a"); println("done") }

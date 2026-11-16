@@ -1,0 +1,4 @@
+// expect: E4017
+struct User { val name: String }
+struct Team { val lead: User }
+fun b(t: &Team): User = t.lead

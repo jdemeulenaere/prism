@@ -1,12 +1,3 @@
-error[E5007]: a closure that captures the reference 't' cannot escape
-  --> main.prism:5:33
-    5 | fun f(t: &Todo): () -> String = { t.title.clone() }
-      |                                 ^^^^^^^^^^^^^^^^^^^ returned here
-  --> main.prism:5:35
-    5 | fun f(t: &Todo): () -> String = { t.title.clone() }
-      |                                   ^^^^^^^ 't' is captured here
-   = note: a closure that escapes owns what it captures, and a reference cannot be owned
-   = help: clone 't.title' into a 'val' before the closure and capture that instead: 'val title = t.title.clone()'
 error[E5007]: a closure that captures the reference 'c' cannot escape
   --> main.prism:6:33
     6 | fun g(c: &Counter): () -> Int = { c.n }

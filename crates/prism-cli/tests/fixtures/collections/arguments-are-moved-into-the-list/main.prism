@@ -1,4 +1,5 @@
-// expect: E5001
+// expect: ok
+// run: 0
 import /prism/collections/list_of
 import /prism/core
 
@@ -7,3 +8,4 @@ fun f(s: String): List<String> {
     println(s)
     return xs
 }
+fun main() { val xs = f(1.toString()); println(xs.size) }

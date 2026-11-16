@@ -1,5 +1,9 @@
-// expect: E4017
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/collections/list_of
 fun f(names: List<String>): String {
     val first = names[0]
     return first
 }
+fun main() { println(f(listOf("a", "b"))) }

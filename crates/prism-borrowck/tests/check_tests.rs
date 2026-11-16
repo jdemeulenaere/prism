@@ -66,16 +66,17 @@ fn passes(source: &str) {
 }
 
 const TAKE: &str = "fun take(s: String) {}\n";
+const TAKE_BUFFER: &str = "fun take(s: Buffer) {} struct Buffer : Clone { val inner: Inner } struct Inner : Clone { val n: Int }\n";
 
 #[test]
 fn a_second_move() {
-    let source = format!("{}fun f(s: String) {{ take(s); take(s) }}\n", TAKE);
+    let source = format!("{}fun f(s: Buffer) {{ take(s); take(s) }}\n", TAKE_BUFFER);
     assert_eq!(
         rendered(&source),
         "\
 E5001 use of moved value 's' @2:34 value used here after move
   related @2:25 value moved here
-  note: 's' has type 'String', which is not 'Copy'
+  note: 's' has type 'Buffer', which is not 'Copy'
   help: clone it where it moves: 's.clone()'"
     );
 }
@@ -83,15 +84,15 @@ E5001 use of moved value 's' @2:34 value used here after move
 #[test]
 fn a_conditional_move_is_a_possible_move() {
     let source = format!(
-        "{}fun f(c: Bool, s: String) {{ if (c) take(s); take(s) }}\n",
-        TAKE
+        "{}fun f(c: Bool, s: Buffer) {{ if (c) take(s); take(s) }}\n",
+        TAKE_BUFFER
     );
     assert_eq!(
         rendered(&source),
         "\
 E5001 use of possibly moved value 's' @2:50 value used here after move
   related @2:41 value moved here
-  note: 's' has type 'String', which is not 'Copy'
+  note: 's' has type 'Buffer', which is not 'Copy'
   help: clone it where it moves: 's.clone()'"
     );
 }
@@ -99,20 +100,20 @@ E5001 use of possibly moved value 's' @2:50 value used here after move
 #[test]
 fn a_move_in_a_loop_is_labelled_as_a_previous_iteration() {
     let source = format!(
-        "{}fun f(c: Bool, s: String) {{ while (c) take(s) }}\n",
-        TAKE
+        "{}fun f(c: Bool, s: Buffer) {{ while (c) take(s) }}\n",
+        TAKE_BUFFER
     );
     assert_eq!(
         rendered(&source),
         "\
 E5001 use of possibly moved value 's' @2:44 value used here after move
   related @2:44 value moved here, in previous iteration of loop
-  note: 's' has type 'String', which is not 'Copy'
+  note: 's' has type 'Buffer', which is not 'Copy'
   help: clone it where it moves: 's.clone()'"
     );
     let source = format!(
-        "{}fun f(c: Bool) {{ var s = \"a\"; while (c) take(s) }}\n",
-        TAKE
+        "{}fun f(c: Bool) {{ var s = Buffer(Inner(1)); while (c) take(s) }}\n",
+        TAKE_BUFFER
     );
     assert!(
         rendered(&source).contains("help: assign 's' a new value before the next iteration"),
@@ -125,22 +126,25 @@ E5001 use of possibly moved value 's' @2:44 value used here after move
 #[test]
 fn the_second_operand_of_a_construction_sees_the_first_move() {
     let source = "\
-struct Pair { val a: String, val b: String }
-fun f(s: String): Pair = Pair(s, s)
+struct Pair { val a: Buffer, val b: Buffer } struct Buffer : Clone { val items: List<Int> }
+fun f(s: Buffer): Pair = Pair(s, s)
 ";
     assert_eq!(
         rendered(source),
         "\
 E5001 use of moved value 's' @2:34 value used here after move
   related @2:31 value moved here
-  note: 's' has type 'String', which is not 'Copy'
+  note: 's' has type 'Buffer', which is not 'Copy'
   help: clone it where it moves: 's.clone()'"
     );
 }
 
 #[test]
 fn a_borrow_after_a_move() {
-    let source = format!("{}fun f(s: String) {{ take(s); val r = &s }}\n", TAKE);
+    let source = format!(
+        "{}fun f(s: Buffer) {{ take(s); val r = &s }}\n",
+        TAKE_BUFFER
+    );
     let out = rendered(&source);
     assert!(
         out.starts_with("E5001 use of moved value 's' @2:37 value borrowed here after move"),
@@ -152,8 +156,8 @@ fn a_borrow_after_a_move() {
 #[test]
 fn a_closure_capturing_a_moved_value() {
     let source = format!(
-        "{}fun greet(s: &String): Int = 1\nfun run(f: () -> Int): Int = f()\nfun f(s: String): Int {{ take(s); return run {{ greet(s) }} }}\n",
-        TAKE
+        "{}fun greet(s: &Buffer): Int = 1\nfun run(f: () -> Int): Int = f()\nfun f(s: Buffer): Int {{ take(s); return run {{ greet(s) }} }}\n",
+        TAKE_BUFFER
     );
     let out = rendered(&source);
     assert!(
@@ -264,13 +268,13 @@ fn label_texts(source: &str) -> Vec<String> {
 #[test]
 fn labels_point_at_the_operands() {
     let declarations = "\
-struct Pair { val a: String, val b: String }
-struct User { var name: String }
+struct Pair { val a: Buffer, val b: Buffer } struct Buffer : Clone { val inner: Inner } struct Inner : Clone { val n: Int }
+struct User { var name: Buffer }
 struct Point { var x: Int }
 struct Stack { var count: Int }
 enum Color { Red, Green }
 mut fun Stack.push(n: Int) {}
-fun take(s: String) {}
+fun take(s: Buffer) {}
 fun takeUser(u: User) {}
 fun takePoint(p: Point) {}
 fun takeStack(s: Stack) {}
@@ -279,17 +283,17 @@ fun run(f: () -> Int): Int = f()
 fun next(): Int = 0
 ";
     let cases: &[(&str, &[&str])] = &[
-        ("fun f(s: String): Pair = Pair(s, s)", &["s", "s"]),
+        ("fun f(s: Buffer): Pair = Pair(s, s)", &["s", "s"]),
         (
-            "fun f(s: String): Bool { val t = s; return s == \"a\" }",
+            "fun f(s: Buffer): Bool { val t = s; return s == Buffer(Inner(1)) }",
             &["s", "s"],
         ),
         (
-            "fun f(s: String?): Bool { val t = s; return s == null }",
+            "fun f(s: Buffer?): Bool { val t = s; return s == null }",
             &["s", "s"],
         ),
         (
-            "fun f() { var u = User(\"a\"); takeUser(u); u.name = \"b\" }",
+            "fun f() { var u = User(Buffer(Inner(1))); takeUser(u); u.name = Buffer(Inner(2)) }",
             &["u.name", "u"],
         ),
         (
@@ -297,7 +301,7 @@ fun next(): Int = 0
             &["p.x", "p"],
         ),
         (
-            "fun f(t: String) { var s = \"a\"; s = t; s = t }",
+            "fun f(t: Buffer) { var s = Buffer(Inner(1)); s = t; s = t }",
             &["t", "t"],
         ),
         (
@@ -313,7 +317,7 @@ fun next(): Int = 0
             &["g", "g"],
         ),
         (
-            "fun f(c: Bool) { do { val s = \"a\"; if (c) continue; val x = next() } while (x > 0) }",
+            "fun f(c: Bool) { do { val s = Buffer(Inner(1)); if (c) continue; val x = next() } while (x > 0) }",
             &["x", "continue"],
         ),
     ];

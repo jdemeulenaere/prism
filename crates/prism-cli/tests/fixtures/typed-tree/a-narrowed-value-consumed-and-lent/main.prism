@@ -1,8 +1,9 @@
 // expect: ok
-fun size(s: &String): Int = s.length
+import /prism/collections/list_of
+fun size(s: &List<Int>): Int = s.size
 
-fun f(s: String?): String {
-    if (s == null) return ""
+fun f(s: List<Int>?): List<Int> {
+    if (s == null) return listOf(1)
     val n = size(s)
     return s
 }

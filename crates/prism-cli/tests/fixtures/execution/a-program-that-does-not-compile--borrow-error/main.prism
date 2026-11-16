@@ -1,4 +1,5 @@
 // expect: E5001
 // run: 1
-fun take(s: String) {}
-fun main() { val s = "a"; take(s); take(s) }
+import /prism/collections/list_of
+fun take(xs: List<Int>) {}
+fun main() { val s = listOf(1); take(s); take(s) }

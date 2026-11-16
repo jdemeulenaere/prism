@@ -1,5 +1,5 @@
 // expect: ok
-fun f(s: String, n: Int) {
+fun f(s: List<Int>, n: Int) {
     val a = s
     val b = n
 }

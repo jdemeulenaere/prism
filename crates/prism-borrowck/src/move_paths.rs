@@ -412,7 +412,7 @@ mod tests {
     #[test]
     fn a_move_into_a_call() {
         let (_, data) = gather(
-            "fun take(s: String) {}\nfun f(s: String) { take(s) }\n",
+            "fun take(s: Buffer) {} struct Buffer : Clone { val inner: Inner } struct Inner : Clone { val n: Int }\nfun f(s: Buffer) { take(s) }\n",
             "f",
         );
         // `s` moves into the argument temporary, which moves into the call.
@@ -459,7 +459,7 @@ fun f(p: Point): Pair = Pair(p, p)
 
     #[test]
     fn a_binding_initializes_its_local_and_moves_its_value() {
-        let (body, data) = gather("fun f(a: String) { val b = a }\n", "f");
+        let (body, data) = gather("fun f(a: Buffer) { val b = a } struct Buffer : Clone { val inner: Inner } struct Inner : Clone { val n: Int }\n", "f");
         let b = body
             .locals
             .iter()

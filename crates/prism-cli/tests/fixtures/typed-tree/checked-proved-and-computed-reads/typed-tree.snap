@@ -13,7 +13,7 @@ public fun main::Label(text: String): Label @2:1
         deref: Label @2:13
           local %1 this: Label @2:13
       value: coerce wrap nullable: String? @2:13
-        move: String @2:13
+        share: String @2:13
           local %0 text: String @2:13
     initialize @3:5
       target: field 1 size: Int @3:5

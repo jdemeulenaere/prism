@@ -1,0 +1,6 @@
+// expect: E5001
+struct Pair {
+    val a: List<Int>
+    val b: List<Int>
+}
+fun f(s: List<Int>): Pair = Pair(s, s)

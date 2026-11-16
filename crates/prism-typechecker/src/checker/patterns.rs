@@ -1389,17 +1389,17 @@ mod tests {
             ),
             &["E4002"],
         );
-        let text = "enum Msg { Text(String) }\n";
+        let text = "enum Msg { Text(Buffer) } struct Buffer : Clone { val inner: Inner } struct Inner : Clone { val n: Int }\n";
         assert_codes(
             &format!(
-                "{}fun take(s: String): Bool = true\nfun f(m: Msg): Int = when (m) {{ Msg.Text(val s) if take(s) -> 1; else -> 2 }}\n",
+                "{}fun take(s: Buffer): Bool = true\nfun f(m: Msg): Int = when (m) {{ Msg.Text(val s) if take(s) -> 1; else -> 2 }}\n",
                 text
             ),
             &["E4017"],
         );
         assert_codes(
             &format!(
-                "{}fun short(s: &String): Bool = true\nfun f(m: Msg): String = when (m) {{ Msg.Text(val s) if short(s) -> s; Msg.Text(_) -> \"long\" }}\n",
+                "{}fun short(s: &Buffer): Bool = true\nfun f(m: Msg): Buffer = when (m) {{ Msg.Text(val s) if short(s) -> s; Msg.Text(_) -> Buffer(Inner(1)) }}\n",
                 text
             ),
             &[],

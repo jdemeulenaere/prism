@@ -1,0 +1,8 @@
+// expect: E4028
+struct Button { val onClick: () -> Int }
+fun f(): Button {
+    var s = "a"
+    val b = Button({ s.length })
+    s = "bb"
+    return b
+}

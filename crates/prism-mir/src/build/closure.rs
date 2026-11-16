@@ -194,8 +194,9 @@ impl Builder<'_> {
     /// guarded field, last as long as the statement (D4 of `shared-references`).
     fn take_share(&mut self, place: Place, span: Span) -> LocalId {
         let ty = self.place_type(&place);
-        // Another reference to the object of a class, or `null` (D3 of `classes`).
-        if self.is_object_reference(&ty) {
+        // Another reference to the object of a class, or `null` (D3 of `classes`), or to a
+        // string (D10 of `strings-as-objects`): one share statement.
+        if self.is_object_reference(&ty) || ty.is_string_value() {
             let share = self.new_temporary(ty, span);
             self.share_into(Place::local(share), place, span);
             return share;

@@ -1,0 +1,5 @@
+// expect: E4017
+struct User {
+    val name: List<Int>
+}
+fun g(c: Bool, u: User, v: User): List<Int> = (if (c) u.name else v.name).clone()

@@ -1,0 +1,16 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+struct Button { val onClick: () -> Int }
+struct User { val name: String }
+fun make(u: &User, r: &String, s: String): Button {
+    val b = Button({ u.name.length + r.length + s.length })
+    println(s)
+    return b
+}
+fun main() {
+    val u = User(10.toString())
+    val b = make(u, 200.toString(), 3000.toString())
+    println(b.onClick())
+}

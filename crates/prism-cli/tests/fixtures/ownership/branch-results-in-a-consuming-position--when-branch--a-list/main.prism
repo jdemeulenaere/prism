@@ -1,0 +1,7 @@
+// expect: E4017
+import /prism/collections/list_of
+struct User { val name: List<Int> }
+fun f(u: User, c: Int): List<Int> = when (c) {
+    0 -> u.name
+    else -> listOf(1)
+}

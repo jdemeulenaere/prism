@@ -1,6 +1,9 @@
-// expect: E4017
+// expect: ok
+// run: 0
+import /prism/core
 struct User { val name: String }
 fun f(u: User, c: Int): String = when (c) {
     0 -> u.name
     else -> "x"
 }
+fun main() { println(f(User("u"), 0) + f(User("v"), 1)) }

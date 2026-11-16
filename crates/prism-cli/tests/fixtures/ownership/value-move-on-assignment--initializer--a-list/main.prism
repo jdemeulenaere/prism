@@ -1,0 +1,7 @@
+// expect: E5001
+fun take(s: List<Int>) {}
+struct Tag { val s: List<Int> }
+fun f(a: List<Int>) {
+    val b = a
+    take(a)
+}

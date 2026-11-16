@@ -226,14 +226,13 @@ mod tests {
             .reaching(reaching.cursor(body).seek(location), path);
         (initialized, events)
     }
-
-    const DECLARATIONS: &str = "fun take(s: String) {}\nfun g() {}\n";
+    const DECLARATIONS_BUFFER: &str = "fun take(s: Buffer) {} struct Buffer : Clone { val inner: Inner } struct Inner : Clone { val n: Int }\nfun g() {}\n";
 
     #[test]
     fn a_conditional_move_leaves_the_value_possibly_initialized() {
         let source = format!(
-            "{}fun f(c: Bool, s: String) {{ if (c) take(s); g() }}\n",
-            DECLARATIONS
+            "{}fun f(c: Bool, s: Buffer) {{ if (c) take(s); g() }}\n",
+            DECLARATIONS_BUFFER
         );
         let (initialized, events) = state_before_call(&source, "s", "g");
         assert!(initialized);
@@ -244,15 +243,15 @@ mod tests {
     #[test]
     fn an_assignment_reinitializes_a_moved_value() {
         let source = format!(
-            "{}fun f(a: String, b: String) {{ var s = a; take(s); s = b; g() }}\n",
-            DECLARATIONS
+            "{}fun f(a: Buffer, b: Buffer) {{ var s = a; take(s); s = b; g() }}\n",
+            DECLARATIONS_BUFFER
         );
         let (initialized, events) = state_before_call(&source, "s", "g");
         assert!(initialized);
         assert_eq!(events, vec![]);
         let source = format!(
-            "{}fun f(a: String) {{ var s = a; take(s); g() }}\n",
-            DECLARATIONS
+            "{}fun f(a: Buffer) {{ var s = a; take(s); g() }}\n",
+            DECLARATIONS_BUFFER
         );
         let (initialized, events) = state_before_call(&source, "s", "g");
         assert!(!initialized);
@@ -262,8 +261,8 @@ mod tests {
     #[test]
     fn a_move_in_a_loop_reaches_the_loop_head() {
         let source = format!(
-            "{}fun f(c: Bool, s: String) {{ while (c) take(s) }}\n",
-            DECLARATIONS
+            "{}fun f(c: Bool, s: Buffer) {{ while (c) take(s) }}\n",
+            DECLARATIONS_BUFFER
         );
         let file = lower(&source);
         let body = body(&file, "f");

@@ -1,4 +1,7 @@
-// expect: E4017
+// expect: ok
+// run: 0
+import /prism/core
 enum Msg { Text(String) }
 fun take(s: String): Bool = true
 fun f(m: Msg): Int = when (m) { Msg.Text(val s) if take(s) -> 1; else -> 2 }
+fun main() { println(f(Msg.Text("a"))) }

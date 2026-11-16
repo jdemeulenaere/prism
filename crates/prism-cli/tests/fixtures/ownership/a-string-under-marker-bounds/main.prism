@@ -1,0 +1,6 @@
+// expect: E4016 E4021
+struct Pair : Copy { val name: String }
+fun <T : Clone> twice(x: &T): T = x.clone()
+fun <T : Copy> same(x: T): T = x
+fun a(s: String): String = twice(s)
+fun b(s: String): String = same(s)

@@ -1085,7 +1085,8 @@ impl Validator<'_> {
                         Type::Nullable(inner) => inner.as_ref(),
                         other => other,
                     };
-                    if !matches!(shared, Type::Rc(_) | Type::Any) {
+                    // And of a string, an immutable object (D1 of `strings-as-objects`).
+                    if !matches!(shared, Type::Rc(_) | Type::Any | Type::String) {
                         self.report(format!("{} shares a {}, which is no share", at, found));
                     }
                 }

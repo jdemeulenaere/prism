@@ -1,0 +1,6 @@
+// expect: E4017
+import /prism/collections/list_of
+fun f(m: &mut List<Int>) {
+    var b = listOf(1)
+    b = m
+}

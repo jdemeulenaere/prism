@@ -139,7 +139,7 @@ E5004 cannot assign to 'x' because it is borrowed @14:63 'x' is assigned here wh
 #[test]
 fn moving_a_borrowed_value() {
     assert_eq!(
-        check("fun f(s: String) { val r = &s; take(s); greet(r) }\n"),
+        check("fun f(s: Buffer) { val r = &s; take(s); greet(r) } struct Buffer : Clone { val inner: Inner } struct Inner : Clone { val n: Int } fun take(s: Buffer) {} fun greet(s: &Buffer): Int = 1\n"),
         "\
 E5005 cannot move out of 's' because it is borrowed @14:37 's' is moved here while borrowed
   related @14:28 's' is borrowed here

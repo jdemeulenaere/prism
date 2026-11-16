@@ -39,7 +39,7 @@ fun main::f(_1: Doc): String @4:1
     goto -> bb6 @4:25
   bb5:
     destructure move _4 as Text => (0: _2) @5:26
-    _0 = move _2 @5:37
+    _0 = share _2 @5:37
     drop _4 -> bb7 @5:5
   bb6:
     _0 = const "" @6:13

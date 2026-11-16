@@ -1,10 +1,11 @@
 // expect: ok
-fun greet(s: &String): Int = 1
+import /prism/collections/list_of
+fun greet(s: &List<Int>): Int = 1
 fun f(): Int {
     var count = 0
     var h: () -> Int = { 0 }
     if (count == 0) {
-        val s = "a"
+        val s = listOf(1)
         h = {
             count += 1
             greet(s)

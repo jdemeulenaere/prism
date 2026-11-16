@@ -1,3 +1,3 @@
 // expect: ok
-fun take(s: String) {}
-fun f(c: Bool, s: String) { if (c) take(s) }
+fun take(s: List<Int>) {}
+fun f(c: Bool, s: List<Int>) { if (c) take(s) }

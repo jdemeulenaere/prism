@@ -1,6 +1,6 @@
 // expect: ok
-fun greet(s: &String): Int = 1
-fun f(s: String, n: Int): () -> Int {
+fun greet(s: &List<Int>): Int = 1
+fun f(s: List<Int>, n: Int): () -> Int {
     var count = 0
     val h = {
         count += 1

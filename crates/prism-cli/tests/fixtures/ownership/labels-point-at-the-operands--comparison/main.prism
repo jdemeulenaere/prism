@@ -1,5 +1,8 @@
-// expect: E5001
+// expect: ok
+// run: 0
+import /prism/core
 fun g(s: String): Bool {
     val t = s
     return s == "a"
 }
+fun main() { println(g("a")) }

@@ -262,9 +262,9 @@ impl TypeChecker {
             kind if kind.is_place() => {
                 let place = self.as_place(id);
                 let (ty, span) = (self.ty(place), self.builder.span_of(place));
-                // A place that holds a reference to an object is shared, and stays as it was
-                // (D3 of `classes`).
-                let kind = if ty.is_class_value() {
+                // A place that holds a reference to an object, a class value or a string, is
+                // shared, and stays as it was (D3 of `classes`, D10 of `strings-as-objects`).
+                let kind = if ty.is_shared_value() {
                     ExpressionKind::Share { place }
                 } else if self.is_copy(&ty) {
                     ExpressionKind::Copy { place }
@@ -1024,7 +1024,7 @@ impl TypeChecker {
     fn copy(&mut self, id: ExpressionId) -> ExpressionId {
         let place = self.as_place(id);
         let (ty, span) = (self.ty(place), self.builder.span_of(place));
-        let kind = if ty.is_class_value() {
+        let kind = if ty.is_shared_value() {
             ExpressionKind::Share { place }
         } else {
             ExpressionKind::Copy { place }
@@ -1083,9 +1083,9 @@ impl TypeChecker {
                 })
                 .clone();
                 let through_boxes_only = receiver.layers.iter().all(|layer| layer == &Layer::Heap);
-                // An object behind references, boxes or shares is shared out (D4 of
-                // `classes`).
-                if self.is_copy(&reached) || reached.is_class_value() {
+                // An object or a string behind references, boxes or shares is shared out (D4 of
+                // `classes`, D10 of `strings-as-objects`).
+                if self.is_copy(&reached) || reached.is_shared_value() {
                     ReceiverPass::CopyOut
                 } else if through_boxes_only {
                     // An owned receiver behind boxes is moved and unboxed, once per box (D7 of
@@ -1285,8 +1285,9 @@ impl TypeChecker {
             if !referent.is_assignable_in(expected, &self.types) {
                 continue;
             }
-            // A class value is shared out of where it is borrowed (D4 of `classes`).
-            return if self.is_copy(referent) || referent.is_class_value() {
+            // A class value or a string is shared out of where it is borrowed (D4 of
+            // `classes`, D10 of `strings-as-objects`).
+            return if self.is_copy(referent) || referent.is_shared_value() {
                 Coercion::Fits(Adjustment::CopyOut {
                     layers,
                     through_nullable,
@@ -1430,9 +1431,9 @@ impl TypeChecker {
     /// closure captures. Pass-through forms (`if`, `when`, blocks, `?:`) mark their
     /// children as consumed instead.
     pub(super) fn check_move_source(&mut self, expr: &Expr, ty: &Type) {
-        // No place of class type is ever moved: a consuming use takes a share (D3 of
-        // `classes`).
-        if self.is_copy(ty) || ty.is_class_value() {
+        // No place of class or string type is ever moved: a consuming use takes a share (D3 of
+        // `classes`, D10 of `strings-as-objects`).
+        if self.is_copy(ty) || ty.is_shared_value() {
             return;
         }
         if let Some(field) = self.implicit_this_field(expr) {

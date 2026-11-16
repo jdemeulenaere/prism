@@ -47,7 +47,7 @@ fun main::g(_1: Two): String @8:1
     destructure move _6 as A => (0: _2) @9:22
     destructure move _5 => (0: _8, 1: _9) @9:22
     destructure move _9 as A => (0: _3) @9:22
-    _0 = move _2 @9:62
+    _0 = share _2 @9:62
     drop _9 -> bb6 @9:5
   bb4:
     storage_dead _12 @8:25

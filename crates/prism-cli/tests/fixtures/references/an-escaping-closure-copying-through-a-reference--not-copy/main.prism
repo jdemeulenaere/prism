@@ -1,4 +1,7 @@
-// expect: E5007
+// expect: ok
+// run: 0
+import /prism/core
 // The closure owns the reference `t`, because `t.title` is not `Copy`.
 struct Todo { val id: Int, val title: String }
 fun h(t: &Todo): () -> Int = { t.title.length }
+fun main() { val t = Todo(1, "abc"); println(h(t)()) }

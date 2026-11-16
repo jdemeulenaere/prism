@@ -1,0 +1,7 @@
+// expect: E5001
+struct User { val name: String }
+fun take(u: User): Int = u.name.length
+fun a(u: User): Int {
+    val v = u
+    return take(u)
+}

@@ -4,7 +4,7 @@ fun main::f(a: String?): Unit @2:1
   local %1 s: String? (var)
   block: Unit @2:19
     let %1 s @3:5
-      move: String? @3:13
+      share: String? @3:13
         local %0 a: String? @3:13
     expression @4:5
       if: Unit @4:5

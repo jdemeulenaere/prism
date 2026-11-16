@@ -1,5 +1,8 @@
-// expect: E4017
+// expect: ok
+// run: 0
 import /prism/collections/list_of
 import /prism/collections/map
+import /prism/core
 
 fun g(): List<String> = listOf("a").map { it }
+fun main() { println(g()[0]) }

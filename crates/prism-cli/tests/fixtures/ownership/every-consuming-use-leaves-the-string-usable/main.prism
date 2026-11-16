@@ -1,0 +1,17 @@
+// expect: ok
+// run: 0
+import /prism/collections/list
+import /prism/collections/list_of
+import /prism/core
+
+struct Tag { val text: String }
+fun take(s: String): Int = s.length
+fun main() {
+    val s = 12.toString()
+    val t = s
+    var u = s
+    u = s
+    val g = Tag(s)
+    val xs = listOf(s, s)
+    println(take(s) + take(s) + t.length + u.length + g.text.length + xs[1].length)
+}

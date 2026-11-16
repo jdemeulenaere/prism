@@ -1,7 +1,10 @@
-// expect: E5001
+// expect: ok
+// run: 0
+import /prism/core
 fun <T> bag(vararg xs: T): List<T> = xs
 
 fun g(a: String) {
     val v = bag(a)
     val again = a
 }
+fun main() { g("a"); println("done") }

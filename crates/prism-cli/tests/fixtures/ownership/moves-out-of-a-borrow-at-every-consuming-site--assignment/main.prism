@@ -1,5 +1,8 @@
-// expect: E4017
+// expect: ok
+// run: 0
+import /prism/core
 fun f(m: &mut String) {
     var b = "x"
     b = m
 }
+fun main() { var s = "a"; f(&mut s); println(s) }

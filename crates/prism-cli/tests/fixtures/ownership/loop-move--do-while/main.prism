@@ -1,7 +1,10 @@
-// expect: E5001
+// expect: ok
+// run: 0
+import /prism/core
 fun take(s: String) {}
 fun f(c: Bool, s: String) {
     do {
         take(s)
     } while (c)
 }
+fun main() { f(false, "a"); println("done") }

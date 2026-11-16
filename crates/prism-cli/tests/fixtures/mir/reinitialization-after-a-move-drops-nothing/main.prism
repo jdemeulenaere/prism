@@ -1,3 +1,4 @@
 // expect: ok
-fun take(s: String) {}
-fun f() { var s = "a"; take(s); s = "b" }
+import /prism/collections/list_of
+fun take(s: List<Int>) {}
+fun f() { var s = listOf(1); take(s); s = listOf(1) }

@@ -5,13 +5,17 @@ fun main::Todo(_1: String, _2: Long): Rc<Todo> @2:1
   local _2 #location: Long (argument)
   local _3 this: Rc<Todo> (user)
   local _4: String? (temporary)
+  local _5: String (temporary)
   bb0:
     storage_live _3 @2:7
     _3 = call builtin object(Todo) -> bb1 @2:7
   bb1:
     storage_live _4 @2:12
-    _4 = wrap move _1 @2:12
+    storage_live _5 @2:12
+    _5 = share _1 @2:12
+    _4 = wrap move _5 @2:12
     (*_3).title = move _4 @2:12
+    storage_dead _5 @2:12
     storage_dead _4 @2:12
     _0 = move _3 @2:7
     drop _3 -> bb2 @2:1

@@ -1,25 +1,31 @@
 module main
-fun main::f(_1: String?): String @2:1
-  local _0: String (return)
-  local _1 s: String? (argument)
+fun main::f(_1: List<Int>?): List<Int> @3:1
+  local _0: List<Int> (return)
+  local _1 s: List<Int>? (argument)
   local _2: Boolean (temporary)
   local _3: Int (temporary)
+  local _4: List<Int> (temporary)
   bb0:
-    storage_live _2 @3:9
-    storage_live _3 @3:9
-    _3 = discriminant _1 @3:9
-    _2 = move _3 == const 0 @3:9
-    storage_dead _3 @3:9
-    switch move _2 [0 -> bb2, otherwise -> bb1] @3:9
+    storage_live _2 @4:9
+    storage_live _3 @4:9
+    _3 = discriminant _1 @4:9
+    _2 = move _3 == const 0 @4:9
+    storage_dead _3 @4:9
+    switch move _2 [0 -> bb2, otherwise -> bb1] @4:9
   bb1:
-    storage_dead _2 @3:9
-    _0 = const "" @3:27
-    goto -> bb3 @3:20
+    storage_dead _2 @4:9
+    storage_live _4 @4:34
+    _4 = call builtin varargList<Int>(const 1) -> bb3 @4:34
   bb2:
-    storage_dead _2 @3:9
-    _0 = move (_1 as payload) @4:12
-    goto -> bb3 @4:5
+    storage_dead _2 @4:9
+    _0 = move (_1 as payload) @5:12
+    goto -> bb5 @5:5
   bb3:
-    drop _1 -> bb4 @2:1
+    _0 = call prism/collections/list_of::listOf<Int>(move _4) -> bb4 @4:27
   bb4:
-    return @2:1
+    storage_dead _4 @4:20
+    goto -> bb5 @4:20
+  bb5:
+    drop _1 -> bb6 @3:1
+  bb6:
+    return @3:1

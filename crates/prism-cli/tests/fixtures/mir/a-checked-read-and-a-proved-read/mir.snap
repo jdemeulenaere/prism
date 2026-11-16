@@ -5,24 +5,28 @@ fun main::Label(_1: String, _2: Long): Rc<Label> @2:1
   local _2 #location: Long (argument)
   local _3 this: Rc<Label> (user)
   local _4: String? (temporary)
-  local _5: Int (temporary)
-  local _6: &String (temporary)
+  local _5: String (temporary)
+  local _6: Int (temporary)
+  local _7: &String (temporary)
   bb0:
     storage_live _3 @2:7
     _3 = call builtin object(Label) -> bb1 @2:7
   bb1:
     storage_live _4 @2:13
-    _4 = wrap move _1 @2:13
+    storage_live _5 @2:13
+    _5 = share _1 @2:13
+    _4 = wrap move _5 @2:13
     (*_3).text = move _4 @2:13
+    storage_dead _5 @2:13
     storage_dead _4 @2:13
-    storage_live _5 @3:21
     storage_live _6 @3:21
-    _6 = &((*_3).text as payload) (receiver) @3:21
-    _5 = call builtin length(move _6) -> bb2 @3:21
+    storage_live _7 @3:21
+    _7 = &((*_3).text as payload) (receiver) @3:21
+    _6 = call builtin length(move _7) -> bb2 @3:21
   bb2:
-    (*_3).size = move _5 @3:5
+    (*_3).size = move _6 @3:5
+    storage_dead _7 @3:5
     storage_dead _6 @3:5
-    storage_dead _5 @3:5
     _0 = move _3 @2:7
     drop _3 -> bb3 @2:1
   bb3:

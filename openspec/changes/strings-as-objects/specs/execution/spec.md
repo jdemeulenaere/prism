@@ -43,3 +43,33 @@ A string made at run time MUST be freed when the last reference to it is release
 #### Scenario: Codes of characters
 - **WHEN** `fun main() { println('a'.code); println(97.toChar()); println('a' + 1); println('z' - 'a'); println('7' - '0'); println(65601.toChar()); println(0xD800.toChar().code); println(0xD800.toChar()) }` runs with `--check-allocations`
 - **THEN** stdout is `97`, `a`, `b`, `25`, `7`, `A`, `55296` and the replacement character U+FFFD, one per line, and the exit status is 0
+
+### Requirement: Running a Program
+`prism run <file.prism>` MUST check the entry file and every file it transitively imports as `prism check` does, compile them, and call the entry file's `main`. Diagnostics MUST go to stderr and the program's output to stdout. It MUST exit with status 0 when `main` returns, and with status 1, without running any of the program, when the program does not compile.
+
+#### Scenario: Running a multi-file program
+- **WHEN** `lib/math.prism` declares `public fun twice(n: Int): Int = n * 2`, and `app/main.prism` imports `/lib/math` and declares `fun main() { println(twice(21)) }`
+- **THEN** `prism run app/main.prism` prints `42` followed by a newline to stdout, nothing to stderr, and exits with status 0
+
+#### Scenario: A program that does not compile
+- **WHEN** `prism run main.prism` runs on `fun main() { println(1); val x: Int = true }`, or on `fun take(xs: List<Int>) {}` and `fun main() { val s = listOf(1); take(s); take(s) }`
+- **THEN** it reports `E4002`, or `E5001`, on stderr, prints nothing to stdout and exits with status 1
+
+### Requirement: Drop Hooks Run Wherever Values Are Dropped
+A value with a drop hook MUST run it exactly once when it is dropped as a field or payload of a value without a hook, as a nullable's payload, a list element (in index order when the list is dropped, and when an element is overwritten), a box's contents, a capture a closure owns, or a type-parameter value of a generic instance. Unboxing or removing an element MUST move the value without running its hook.
+
+#### Scenario: List elements run their hooks
+- **WHEN** with the `Noisy` of "Locals run their hooks in reverse order", `fun main() { var xs = listOf(Noisy("1"), Noisy("2"), Noisy("3")); xs[0] = Noisy("4"); val second = xs.removeAt(1); println("end") }` runs with `--check-allocations`
+- **THEN** it prints `drop 1`, `end`, `drop 2`, `drop 4` and `drop 3`
+
+#### Scenario: Box contents and fields run their hooks
+- **WHEN** with that `Noisy`, `struct Holder { val n: Noisy, val tag: Int }` is declared and `fun main() { val h = Heap(Noisy("boxed")); val o: Noisy? = Noisy("maybe"); val none: Noisy? = null; val held = Holder(Noisy("held"), 1); val out = Heap(Noisy("out")).unbox(); println("end") }` runs with `--check-allocations`
+- **THEN** it prints `end`, `drop out`, `drop held`, `drop maybe` and `drop boxed`
+
+#### Scenario: A closure's owned capture runs its hook with the closure
+- **WHEN** with that `Noisy`, `fun show(n: &Noisy) { println(n.name) }` and `fun keep(): () -> Unit { val n = Noisy("c"); return { show(n) } }` are declared and `fun main() { val f = keep(); f(); println("end") }` runs with `--check-allocations`
+- **THEN** it prints `c`, `end` and `drop c`: the closure owns `n`, which it lends whole (a closure reading only `n.name` would share the string, and `n` would be dropped when `keep` returns)
+
+#### Scenario: An instance runs the hook of its type argument
+- **WHEN** with that `Noisy`, `fun <T> discard(x: T) {}` and `fun <T> pick(a: T, b: T, first: Bool): T = if (first) a else b` are declared and `fun main() { discard(Noisy("g")); val p = pick(Noisy("a"), Noisy("b"), true); println("end") }` runs with `--check-allocations`
+- **THEN** it prints `drop g`, `drop b`, `end` and `drop a`

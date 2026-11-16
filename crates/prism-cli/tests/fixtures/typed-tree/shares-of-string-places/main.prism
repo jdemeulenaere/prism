@@ -1,0 +1,8 @@
+// expect: ok
+struct User { val name: String }
+fun f(u: &User, r: &String, s: String): String {
+    val a = u.name
+    val b: String = r
+    val c = s
+    return a + b + c + "!"
+}

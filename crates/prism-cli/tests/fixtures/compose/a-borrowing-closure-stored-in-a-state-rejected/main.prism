@@ -1,6 +1,9 @@
-// expect: E5007
+// expect: ok
+// run: 0
 import /prism/compose/runtime/state
+import /prism/core
 
 fun f(s: &MutableState<() -> Int>, r: &String) {
     s.value = { r.length + 1 }
 }
+fun main() { val s = mutableStateOf({ 0 }); f(s, "abc"); println(s.value()) }

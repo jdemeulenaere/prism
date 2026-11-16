@@ -1,0 +1,8 @@
+// expect: E5001
+fun take(s: List<Int>) {}
+fun check(s: List<Int>): Bool = true
+fun g() {}
+fun f(c: Bool, n: Int, s: List<Int>) {
+    if (c) take(s)
+    take(s)
+}

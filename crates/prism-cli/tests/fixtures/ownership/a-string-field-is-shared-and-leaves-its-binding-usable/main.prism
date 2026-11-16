@@ -1,0 +1,13 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+struct User { val id: Int, val name: String }
+struct Button { val onClick: () -> Int }
+fun take(u: User): Int = u.id
+fun f(u: User): Button {
+    val b = Button({ u.name.length + u.id })
+    println(take(u))
+    return b
+}
+fun main() { println(f(User(7, "abc")).onClick()) }

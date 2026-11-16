@@ -1,4 +1,6 @@
-// expect: E5001
+// expect: ok
+// run: 0
+import /prism/core
 struct Button { val onClick: () -> Int }
 fun take(s: String) {}
 fun greet(s: &String): Int = 1
@@ -7,3 +9,4 @@ fun f(s: String): Button {
     take(s)
     return b
 }
+fun main() { println(f("a").onClick()) }

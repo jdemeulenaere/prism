@@ -1,0 +1,9 @@
+error[E5001]: use of moved value 's'
+  --> main.prism:10:10
+   10 |     show(s)
+      |          ^ value borrowed here after move
+  --> main.prism:9:10
+    9 |     take(s)
+      |          ^ value moved here
+   = note: 's' has type 'List<Int>?', which is not 'Copy'
+   = help: clone it where it moves: 's?.clone()'

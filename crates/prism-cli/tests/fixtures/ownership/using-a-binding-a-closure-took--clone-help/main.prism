@@ -1,5 +1,6 @@
-// expect: E5001
-// run: 1
+// expect: ok
+// run: 0
+import /prism/core
 // A value a closure owns is moved where the closure is built, so a clone written inside the
 // closure would be moved with it: the help clones it into a 'val' the closure captures.
 struct Button { val onClick: () -> Int }
@@ -10,4 +11,4 @@ fun f(s: String): Button {
     take(s)
     return b
 }
-fun main() {}
+fun main() { println(f("a").onClick()) }

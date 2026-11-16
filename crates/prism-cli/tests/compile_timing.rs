@@ -1305,6 +1305,40 @@ fn string_concatenation(n: usize) -> String {
     format!("fun main() {{\n{body}    println(s.length)\n}}\n")
 }
 
+/// `n` distinct string literals in one unit, half of them over 64 units of text that is not
+/// ASCII, which carry an index (D7 of `strings-as-objects`): one static object each.
+fn string_literals(n: usize) -> String {
+    let mut body = String::from("    var total = 0\n");
+    for i in 0..n {
+        let text = if i % 2 == 0 {
+            format!("literal {i}")
+        } else {
+            format!("{}{i}", "é".repeat(70))
+        };
+        writeln!(body, "    total += \"{text}\".length").unwrap();
+    }
+    format!("fun main() {{\n{body}    println(total)\n}}\n")
+}
+
+/// `n` consuming uses of string places (D10 of `strings-as-objects`): locals, a parameter and
+/// a field shared into calls, bindings and constructions, each a share where it was a move or
+/// an error.
+fn string_shares(n: usize) -> String {
+    let mut body = String::from("    val s = 1.toString()\n    val box = Holder(s)\n");
+    for i in 0..n {
+        match i % 4 {
+            0 => writeln!(body, "    val a{i} = s").unwrap(),
+            1 => writeln!(body, "    val a{i} = take(s, box.text)").unwrap(),
+            2 => writeln!(body, "    val a{i} = Holder(box.text)").unwrap(),
+            _ => writeln!(body, "    val a{i} = take(p, s)").unwrap(),
+        }
+    }
+    format!(
+        "struct Holder {{ val text: String }}\nfun take(a: String, b: String): Int = a.length + b.length\n\
+         fun f(p: String) {{\n{body}}}\nfun main() {{ f(\"x\") }}\n"
+    )
+}
+
 /// `n` strings, each borrowed, with every borrow live until the end.
 fn live_borrows(n: usize) -> String {
     let mut body = String::new();
@@ -2230,6 +2264,8 @@ fn shapes() -> Vec<Shape> {
         shape("when-patterns", true, SIZES, when_patterns),
         shape("string-concatenation", true, SIZES, string_concatenation),
         shape("live-borrows", true, SIZES, live_borrows),
+        shape("string-literals", true, SIZES, string_literals),
+        shape("string-shares", true, SIZES, string_shares),
         shape("moves-and-drops", true, SIZES, moves_and_drops),
         shape("error-edges", true, SIZES, error_edges),
         shape("raise-sites", true, SIZES, raise_sites),

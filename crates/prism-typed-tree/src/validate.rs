@@ -646,12 +646,12 @@ impl Validator<'_> {
                 self.expect_type(*storage, &ty.clone().nullable(), "property storage");
             }
             ExpressionKind::Share { place } => {
-                // A share is taken of a place of class type or of its nullable (D3 of
-                // `classes`).
+                // A share is taken of a place of class or string type or of its nullable (D3 of
+                // `classes`, D10 of `strings-as-objects`).
                 self.expression(*place);
                 self.expect_place(*place, "shared operand");
                 self.expect_type(*place, &ty, "shared place");
-                if !ty.is_class_value() && ty != Type::Error {
+                if !ty.is_shared_value() && ty != Type::Error {
                     self.report(format!(
                         "share {} of a {}, which is no class value",
                         id.0, ty
@@ -1251,7 +1251,7 @@ impl Validator<'_> {
                     // of `classes`).
                     if capture.mode == CaptureMode::Share
                         && !matches!(path_type, Type::Rc(_) | Type::Error)
-                        && !path_type.is_class_value()
+                        && !path_type.is_shared_value()
                     {
                         let message = format!(
                             "closure {} shares '{}', whose type {} is neither an Rc nor a class",

@@ -1,0 +1,4 @@
+// expect: E4028
+// run: 1
+struct F { val s: List<Int>, val f: () -> Int = { s.size } }
+fun main() {}

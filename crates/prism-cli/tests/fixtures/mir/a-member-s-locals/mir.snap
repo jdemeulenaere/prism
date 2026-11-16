@@ -6,14 +6,18 @@ fun main::Todo(_1: Int, _2: String, _3: Long): Rc<Todo> @2:1
   local _3 #location: Long (argument)
   local _4 this: Rc<Todo> (user)
   local _5: String? (temporary)
+  local _6: String (temporary)
   bb0:
     storage_live _4 @2:7
     _4 = call builtin object(Todo) -> bb1 @2:7
   bb1:
     (*_4).id = copy _1 @2:12
     storage_live _5 @2:25
-    _5 = wrap move _2 @2:25
+    storage_live _6 @2:25
+    _6 = share _2 @2:25
+    _5 = wrap move _6 @2:25
     (*_4).title = move _5 @2:25
+    storage_dead _6 @2:25
     storage_dead _5 @2:25
     _0 = move _4 @2:7
     drop _4 -> bb2 @2:1

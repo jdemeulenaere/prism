@@ -1,5 +1,8 @@
-// expect: E5001
+// expect: ok
+// run: 0
 // entry: app/main.prism
 package app
 import /lib/text
+import /prism/core
 fun f(s: String): String = shout(s)
+fun main() { println(f("hey")) }

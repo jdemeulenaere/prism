@@ -1,6 +1,9 @@
-// expect: E5001
+// expect: ok
+// run: 0
+import /prism/core
 struct Pair {
     val a: String
     val b: String
 }
 fun f(s: String): Pair = Pair(s, s)
+fun main() { val p = f("a"); println(p.a + p.b) }

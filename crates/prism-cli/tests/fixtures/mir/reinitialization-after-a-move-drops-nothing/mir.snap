@@ -1,32 +1,48 @@
 module main
-fun main::take(_1: String): Unit @2:1
+fun main::take(_1: List<Int>): Unit @3:1
   local _0: Unit (return)
-  local _1 s: String (argument)
+  local _1 s: List<Int> (argument)
   bb0:
-    _0 = const () @2:21
-    drop _1 -> bb1 @2:1
+    _0 = const () @3:24
+    drop _1 -> bb1 @3:1
   bb1:
-    return @2:1
-fun main::f(): Unit @3:1
-  local _0: Unit (return)
-  local _1 s: String (user, var)
-  local _2: String (temporary)
-  local _3: Unit (temporary)
-  bb0:
-    storage_live _1 @3:11
-    _1 = const "a" @3:19
-    storage_live _2 @3:29
-    _2 = move _1 @3:29
-    storage_live _3 @3:24
-    _3 = call main::take(move _2) -> bb1 @3:24
-  bb1:
-    storage_dead _3 @3:24
-    storage_dead _2 @3:24
-    drop _1 -> bb2 @3:33
-  bb2:
-    _1 = const "b" @3:33
-    _0 = const () @3:9
-    drop _1 -> bb3 @3:41
-  bb3:
-    storage_dead _1 @3:41
     return @3:1
+fun main::f(): Unit @4:1
+  local _0: Unit (return)
+  local _1 s: List<Int> (user, var)
+  local _2: List<Int> (temporary)
+  local _3: List<Int> (temporary)
+  local _4: Unit (temporary)
+  local _5: List<Int> (temporary)
+  local _6: List<Int> (temporary)
+  bb0:
+    storage_live _1 @4:11
+    storage_live _2 @4:26
+    _2 = call builtin varargList<Int>(const 1) -> bb1 @4:26
+  bb1:
+    _1 = call prism/collections/list_of::listOf<Int>(move _2) -> bb2 @4:19
+  bb2:
+    storage_dead _2 @4:11
+    storage_live _3 @4:35
+    _3 = move _1 @4:35
+    storage_live _4 @4:30
+    _4 = call main::take(move _3) -> bb3 @4:30
+  bb3:
+    storage_dead _4 @4:30
+    storage_dead _3 @4:30
+    storage_live _5 @4:43
+    storage_live _6 @4:50
+    _6 = call builtin varargList<Int>(const 1) -> bb4 @4:50
+  bb4:
+    _5 = call prism/collections/list_of::listOf<Int>(move _6) -> bb5 @4:43
+  bb5:
+    drop _1 -> bb6 @4:39
+  bb6:
+    _1 = move _5 @4:39
+    storage_dead _6 @4:39
+    storage_dead _5 @4:39
+    _0 = const () @4:9
+    drop _1 -> bb7 @4:53
+  bb7:
+    storage_dead _1 @4:53
+    return @4:1

@@ -1,0 +1,9 @@
+// expect: E5005
+fun first(a: &List<Int>, b: &List<Int>): &List<Int> = a
+fun take(s: List<Int>) {}
+fun greet(s: &List<Int>): Int = 1
+fun f(x: List<Int>, y: List<Int>) {
+    val r = first(&x, &y)
+    take(y)
+    greet(r)
+}

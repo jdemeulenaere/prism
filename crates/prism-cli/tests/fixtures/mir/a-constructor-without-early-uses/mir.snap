@@ -1,11 +1,11 @@
 module main
-fun main::Todo(_1: Int, _2: String, _3: Long): Rc<Todo> @2:1
+fun main::Todo(_1: Int, _2: List<Int>, _3: Long): Rc<Todo> @2:1
   local _0: Rc<Todo> (return)
   local _1 id: Int (argument)
-  local _2 title: String (argument)
+  local _2 title: List<Int> (argument)
   local _3 #location: Long (argument)
   local _4 this: Rc<Todo> (user)
-  local _5: String? (temporary)
+  local _5: List<Int>? (temporary)
   bb0:
     storage_live _4 @2:7
     _4 = call builtin object(Todo) -> bb1 @2:7

@@ -25,12 +25,12 @@ fn mir(source: &str) -> String {
 fn straight_line_function() {
     let expected = "\
 module main
-fun main::f(_1: Int, _2: String): Int @1:1
+fun main::f(_1: Int, _2: Buffer): Int @1:1
   local _0: Int (return)
   local _1 a: Int (argument)
-  local _2 s: String (argument)
+  local _2 s: Buffer (argument)
   local _3 n: Int (user)
-  local _4 t: String (user)
+  local _4 t: Buffer (user)
   bb0:
     storage_live _3 @1:33
     _3 = copy _1 + const 1 @1:41
@@ -45,7 +45,7 @@ fun main::f(_1: Int, _2: String): Int @1:1
   bb2:
     return @1:1
 ";
-    let actual = mir("fun f(a: Int, s: String): Int { val n = a + 1; val t = s; n }\n");
+    let actual = mir("fun f(a: Int, s: Buffer): Int { val n = a + 1; val t = s; n } struct Buffer : Clone { val inner: Inner } struct Inner : Clone { val n: Int }\n");
     assert_eq!(actual, expected, "\n{}", actual);
 }
 

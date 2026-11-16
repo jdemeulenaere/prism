@@ -1,7 +1,9 @@
-// expect: E5005
+// expect: ok
+// run: 0
 // entry: app/main.prism
 package app
 import /lib/team
+import /prism/core
 fun greet(s: &String): Int = 1
 fun take(s: String) {}
 fun g(a: String, b: String): Int {
@@ -9,3 +11,4 @@ fun g(a: String, b: String): Int {
     take(b)
     return greet(r)
 }
+fun main() { println(g("a", "b")) }

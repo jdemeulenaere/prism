@@ -1,0 +1,5 @@
+// expect: E5001
+fun take(s: List<Int>) {}
+fun f(c: Bool, s: List<Int>) {
+    for (i in 0..3) take(s)
+}

@@ -1,0 +1,5 @@
+// expect: E4017
+fun get(s: &List<Int>): &List<Int> = s
+fun f(r: &List<Int>) {
+    val c: List<Int> = get(r)
+}

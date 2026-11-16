@@ -1,0 +1,47 @@
+module main
+phase elaborated
+fun main::take(_1: String): Int @2:1
+  local _0: Int (return)
+  local _1 s: String (argument)
+  local _2: &String (temporary)
+  bb0:
+    storage_live _2 @2:28
+    _2 = &_1 (receiver) @2:28
+    _0 = call builtin length(move _2) -> bb1 @2:28
+  bb1:
+    storage_dead _2 @2:28
+    drop _1 -> bb2 @2:1
+  bb2:
+    return @2:1
+fun main::f(_1: String): Int @3:1
+  local _0: Int (return)
+  local _1 s: String (argument)
+  local _2 t: String (user)
+  local _3: Int (temporary)
+  local _4: String (temporary)
+  local _5: Int (temporary)
+  local _6: String (temporary)
+  bb0:
+    storage_live _2 @4:5
+    _2 = share _1 @4:13
+    storage_live _3 @5:12
+    storage_live _4 @5:17
+    _4 = share _1 @5:17
+    _3 = call main::take(move _4) -> bb1 @5:12
+  bb1:
+    storage_live _5 @5:22
+    storage_live _6 @5:27
+    _6 = share _2 @5:27
+    _5 = call main::take(move _6) -> bb2 @5:22
+  bb2:
+    _0 = move _3 + move _5 @5:12
+    storage_dead _6 @5:5
+    storage_dead _5 @5:5
+    storage_dead _4 @5:5
+    storage_dead _3 @5:5
+    drop _2 -> bb3 @5:5
+  bb3:
+    storage_dead _2 @5:5
+    drop _1 -> bb4 @3:1
+  bb4:
+    return @3:1

@@ -1,0 +1,6 @@
+// expect: E4017
+struct User { val name: List<Int> }
+
+fun f(u: User): Heap<List<Int>> = Heap(u.name)
+
+fun g(u: User): Heap<User> = Heap(u)

@@ -1,0 +1,2 @@
+// expect: E4017
+fun f(a: List<Int>, b: List<Int> = a): Int = 1

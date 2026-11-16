@@ -1,0 +1,9 @@
+// expect: E5001
+import /prism/collections/list_of
+
+fun count(xs: List<String>): Int = xs.size
+fun f(): Int {
+    val xs = listOf("a", "b")
+    val n = count(xs)
+    return n + xs.size
+}

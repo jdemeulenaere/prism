@@ -1,5 +1,6 @@
 // expect: ok
-fun f(s: String?): String {
-    if (s == null) return ""
+import /prism/collections/list_of
+fun f(s: List<Int>?): List<Int> {
+    if (s == null) return listOf(1)
     return s
 }

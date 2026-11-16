@@ -1,0 +1,5 @@
+// expect: E4017
+import /prism/collections/list_of
+import /prism/collections/map
+
+fun g(): List<List<Int>> = listOf(listOf(1)).map { it }

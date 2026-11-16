@@ -1,13 +1,36 @@
 module app/main
 phase elaborated
-fun app/main::f(_1: String): String @5:1
+fun app/main::f(_1: String): String @7:1
   local _0: String (return)
   local _1 s: String (argument)
   local _2: String (temporary)
   bb0:
-    storage_live _2 @5:34
-    _2 = move _1 @5:34
-    _0 = call lib/text::shout(move _2) -> bb1 @5:28
+    storage_live _2 @7:34
+    _2 = share _1 @7:34
+    _0 = call lib/text::shout(move _2) -> bb1 @7:28
   bb1:
-    storage_dead _2 @5:28
-    return @5:1
+    storage_dead _2 @7:28
+    drop _1 -> bb2 @7:1
+  bb2:
+    return @7:1
+fun app/main::main(): Unit @8:1
+  local _0: Unit (return)
+  local _1: &String (temporary)
+  local _2: String (temporary)
+  local _3: Unit (temporary)
+  bb0:
+    storage_live _1 @8:22
+    storage_live _2 @8:22
+    _2 = call app/main::f(const "hey") -> bb1 @8:22
+  bb1:
+    _1 = &_2 (argument) @8:22
+    storage_live _3 @8:14
+    _3 = call builtin println(move _1) -> bb2 @8:14
+  bb2:
+    storage_dead _3 @8:14
+    drop _2 -> bb3 @8:14
+  bb3:
+    storage_dead _2 @8:14
+    storage_dead _1 @8:14
+    _0 = const () @8:12
+    return @8:1

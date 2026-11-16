@@ -1,0 +1,6 @@
+// expect: E5001
+import /prism/collections/list_of
+fun g(s: List<Int>): Bool {
+    val t = s
+    return s == listOf(1)
+}

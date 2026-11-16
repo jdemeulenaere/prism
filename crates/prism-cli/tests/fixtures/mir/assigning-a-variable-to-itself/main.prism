@@ -1,5 +1,6 @@
 // expect: ok
+import /prism/collections/list_of
 fun f() {
-    var s = "a"
+    var s = listOf(1)
     s = s
 }

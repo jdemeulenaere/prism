@@ -1,0 +1,12 @@
+// expect: E4017
+import /prism/core
+import /prism/collections/list_of
+
+struct User {
+    val name: List<Int>
+    val nick: List<Int>?
+}
+
+fun f(c: Bool, u: User) {
+    println((u.nick ?: listOf(1)).size)
+}

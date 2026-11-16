@@ -1,6 +1,9 @@
-// expect: E4017
+// expect: ok
+// run: 0
+import /prism/core
 struct Row {
     val name: String
 }
 
 fun f(r: &Row): String = r.name
+fun main() { println(f(Row("a"))) }

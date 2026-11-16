@@ -1,0 +1,10 @@
+// expect: E5001
+import /prism/collections/list_of
+fun take(s: List<Int>) {}
+fun f(c: Bool, d: Bool) {
+    var t = listOf(1)
+    while (c) {
+        take(t)
+        if (d) t = listOf(1)
+    }
+}

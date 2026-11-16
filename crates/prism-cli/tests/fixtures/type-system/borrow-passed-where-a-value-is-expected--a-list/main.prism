@@ -1,0 +1,3 @@
+// expect: E4017
+fun g(s: List<Int>): Int = 1
+fun f(a: &List<Int>): Int = g(a)

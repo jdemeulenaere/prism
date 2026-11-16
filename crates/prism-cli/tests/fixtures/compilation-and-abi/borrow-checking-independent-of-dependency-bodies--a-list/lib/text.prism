@@ -1,0 +1,5 @@
+package lib
+public fun shout(s: List<Int>): List<Int> {
+    val t = s
+    return s
+}

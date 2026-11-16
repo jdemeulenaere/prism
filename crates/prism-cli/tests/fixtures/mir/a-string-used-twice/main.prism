@@ -1,0 +1,6 @@
+// expect: ok
+fun take(s: String): Int = s.length
+fun f(s: String): Int {
+    val t = s
+    return take(s) + take(t)
+}

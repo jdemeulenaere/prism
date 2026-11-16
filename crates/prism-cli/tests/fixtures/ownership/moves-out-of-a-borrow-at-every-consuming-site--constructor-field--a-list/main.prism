@@ -1,0 +1,7 @@
+// expect: E4017
+struct Tag {
+    val s: List<Int>
+}
+fun f(r: &List<Int>) {
+    val t = Tag(r)
+}

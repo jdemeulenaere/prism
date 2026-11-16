@@ -56,12 +56,12 @@ fn body_dump(file: &MirFile, name: &str) -> String {
     rest[..end].to_string()
 }
 
-const TAKE: &str = "fun take(s: String) {}\n";
+const TAKE_BUFFER: &str = "fun take(s: Buffer) {} struct Buffer : Clone { val inner: Inner } struct Inner : Clone { val n: Int }\n";
 
 /// mir: "A moved value is not dropped".
 #[test]
 fn a_moved_value_is_not_dropped() {
-    let file = elaborate(&format!("{}fun f(s: String) {{ take(s) }}\n", TAKE));
+    let file = elaborate(&format!("{}fun f(s: Buffer) {{ take(s) }}\n", TAKE_BUFFER));
     let f = body_dump(&file, "f");
     assert!(f.contains("call main::take(move _2)"), "{}", f);
     assert!(f.contains("_2 = move _1"), "{}", f);
@@ -74,8 +74,8 @@ fn a_moved_value_is_not_dropped() {
 #[test]
 fn a_conditionally_moved_value_is_dropped_under_a_flag() {
     let file = elaborate(&format!(
-        "{}fun f(c: Bool, s: String) {{ if (c) take(s) }}\n",
-        TAKE
+        "{}fun f(c: Bool, s: Buffer) {{ if (c) take(s) }}\n",
+        TAKE_BUFFER
     ));
     let f = body_dump(&file, "f");
     assert!(f.contains("local _5: Boolean (drop flag)"), "{}", f);
@@ -98,39 +98,39 @@ fn a_conditionally_moved_value_is_dropped_under_a_flag() {
 #[test]
 fn assigning_over_a_possibly_moved_variable() {
     let file = elaborate(&format!(
-        "{}fun f(c: Bool) {{ var s = \"a\"; if (c) take(s); s = \"b\" }}\n",
-        TAKE
+        "{}fun f(c: Bool) {{ var s = Buffer(Inner(1)); if (c) take(s); s = Buffer(Inner(1)) }}\n",
+        TAKE_BUFFER
     ));
     let f = body_dump(&file, "f");
     // The drop of the old value runs under the flag, the drop at the end of the block without.
     assert!(
-        f.contains("switch copy _5 [0 -> bb5, otherwise -> bb7] @2:47"),
+        f.contains("switch copy _8 [0 -> bb5, otherwise -> bb7] @2:60"),
         "{}",
         f
     );
-    assert!(f.contains("bb7:\n    drop _2 -> bb5 @2:47"), "{}", f);
+    assert!(f.contains("bb7:\n    drop _2 -> bb5 @2:60"), "{}", f);
     assert!(
-        f.contains("_2 = const \"b\" @2:47\n    _5 = const true @2:47"),
+        f.contains("_2 = move _6 @2:60\n    _8 = const true @2:60"),
         "{}",
         f
     );
     // At the closing brace of the body.
-    assert!(f.contains("    drop _2 -> bb6 @2:55\n  bb6:"), "{}", f);
-    assert_eq!(f.matches("switch copy _5").count(), 1, "{}", f);
+    assert!(f.contains("    drop _2 -> bb6 @2:81\n  bb6:"), "{}", f);
+    assert_eq!(f.matches("switch copy _8").count(), 1, "{}", f);
 }
 
 /// mir: "Reinitialization after a move drops nothing".
 #[test]
 fn reinitialization_after_a_move_drops_nothing() {
     let file = elaborate(&format!(
-        "{}fun f() {{ var s = \"a\"; take(s); s = \"b\" }}\n",
-        TAKE
+        "{}fun f() {{ var s = Buffer(Inner(1)); take(s); s = Buffer(Inner(1)) }}\n",
+        TAKE_BUFFER
     ));
     let f = body_dump(&file, "f");
     assert!(!f.contains("drop flag"), "{}", f);
     assert_eq!(f.matches("drop _1").count(), 1, "{}", f);
-    // The only drop is at the end of the block, after `"b"` is written.
-    let write = f.find("_1 = const \"b\"").unwrap();
+    // The only drop is at the end of the block, after the second value is written.
+    let write = f.rfind("_1 = move").unwrap();
     assert!(f.find("drop _1").unwrap() > write, "{}", f);
 }
 
@@ -170,8 +170,8 @@ fn drop_of_a_declaration_that_a_continue_skipped() {
 #[test]
 fn a_call_destination_sets_its_flag_where_the_call_returns() {
     let file = elaborate(&format!(
-        "{}fun make(): String = \"a\"\nfun f(c: Bool) {{ var s = make(); if (c) take(s) }}\n",
-        TAKE
+        "{}fun make(): Buffer = Buffer(Inner(1))\nfun f(c: Bool) {{ var s = make(); if (c) take(s) }}\n",
+        TAKE_BUFFER
     ));
     let f = body_dump(&file, "f");
     assert!(f.contains("_2 = call main::make() -> bb1"), "{}", f);
@@ -181,7 +181,7 @@ fn a_call_destination_sets_its_flag_where_the_call_returns() {
 #[test]
 fn verify_reports_a_drop_of_a_moved_local() {
     // The MIR as lowered still drops the moved `s`: marked elaborated, it fails verification.
-    let mut file = lower(&format!("{}fun f(s: String) {{ take(s) }}\n", TAKE));
+    let mut file = lower(&format!("{}fun f(s: Buffer) {{ take(s) }}\n", TAKE_BUFFER));
     file.phase = MirPhase::Elaborated;
     let violations = verify_elaborated(&file).join("\n");
     assert!(
@@ -194,8 +194,8 @@ fn verify_reports_a_drop_of_a_moved_local() {
 #[test]
 fn verify_reports_a_flag_that_is_not_cleared_by_a_move() {
     let mut file = elaborate(&format!(
-        "{}fun f(c: Bool, s: String) {{ if (c) take(s) }}\n",
-        TAKE
+        "{}fun f(c: Bool, s: Buffer) {{ if (c) take(s) }}\n",
+        TAKE_BUFFER
     ));
     let body = file
         .bodies

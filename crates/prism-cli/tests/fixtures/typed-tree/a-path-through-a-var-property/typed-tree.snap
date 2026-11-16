@@ -12,7 +12,7 @@ public fun main::Todo(title: String): Todo @2:1
         deref: Todo @2:12
           local %1 this: Todo @2:12
       value: coerce wrap nullable: String? @2:12
-        move: String @2:12
+        share: String @2:12
           local %0 title: String @2:12
     tail: move: Todo @2:7
       local %1 this: Todo @2:7

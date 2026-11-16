@@ -1,0 +1,9 @@
+// expect: E5001
+struct Button { val onClick: () -> Int }
+fun take(s: List<Int>) {}
+fun greet(s: &List<Int>): Int = 1
+fun f(s: List<Int>): Button {
+    val b = Button({ greet(s) })
+    take(s)
+    return b
+}

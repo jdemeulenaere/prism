@@ -1,9 +1,9 @@
 module main
-fun main::h(_1: String): String @2:1
-  local _0: String (return)
-  local _1 s: String (argument)
+fun main::h(_1: List<Int>): List<Int> @3:1
+  local _0: List<Int> (return)
+  local _1 s: List<Int> (argument)
   bb0:
-    _0 = move _1 @2:28
-    drop _1 -> bb1 @2:1
+    _0 = move _1 @3:34
+    drop _1 -> bb1 @3:1
   bb1:
-    return @2:1
+    return @3:1

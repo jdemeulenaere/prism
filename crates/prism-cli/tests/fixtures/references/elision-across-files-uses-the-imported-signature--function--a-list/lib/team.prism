@@ -1,0 +1,4 @@
+package lib
+public struct Team { var lead: List<Int> }
+public fun Team.captain(o: &List<Int>): &List<Int> = &lead
+public fun first(a: &List<Int>, b: &List<Int>): &List<Int> = a

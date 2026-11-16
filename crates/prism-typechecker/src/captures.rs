@@ -1163,7 +1163,10 @@ impl<'a> Graph<'a> {
         // A whole `val` binding of an `Rc` is shared too; a `var` binding may be re-pointed
         // after the closure is built, which a share would not see, so it is taken by the rules
         // for any `var` (`E4028`).
-        if !local.mutable && (matches!(local.ty, Type::Rc(_)) || local.ty.is_class_value()) {
+        // A whole `val` binding of a class value or a string is shared alike (D10 of
+        // `strings-as-objects`), whoever owns it: a closure around this one, or a default value's
+        // caller.
+        if !local.mutable && (matches!(local.ty, Type::Rc(_)) || local.ty.is_shared_value()) {
             for entry in group.iter_mut() {
                 if entry.projections.is_empty() {
                     entry.mode = CaptureMode::Share;
@@ -1202,10 +1205,15 @@ impl<'a> Graph<'a> {
             entry.needs_whole = true;
             return;
         }
+        // A string path is not copied: it is a pointer when durable and a share otherwise
+        // (D13 of `strings-as-objects`, decided below as for any path that is not `Copy`).
+        let string_path = entry
+            .node
+            .is_some_and(|node| self.body.expressions[node].ty.is_string_value());
         let copyable = if entry.projections.is_empty() {
             self.types.is_copy(&local.ty)
         } else {
-            entry.refusal(false, self.body, self.types).is_none()
+            !string_path && entry.refusal(false, self.body, self.types).is_none()
         };
         let keeper_not_durable = entry.projections.is_empty()
             && local.ty.contains_keeper(self.types)
@@ -1426,7 +1434,16 @@ impl<'a> Graph<'a> {
         };
         if !group[0].projections.is_empty() && widening.is_none() {
             for entry in group.iter_mut() {
-                entry.mode = CaptureMode::Copied;
+                // A string at the end of a path of `val` steps is shared there, as a `Copy`
+                // value is copied (D10 of `strings-as-objects`).
+                let shared = entry
+                    .node
+                    .is_some_and(|node| self.body.expressions[node].ty.is_string_value());
+                entry.mode = if shared {
+                    CaptureMode::Share
+                } else {
+                    CaptureMode::Copied
+                };
             }
             return None;
         }
@@ -1703,7 +1720,9 @@ impl PathEntry {
             Some(WideningReason::VariableBinding)
         } else if self.cut.is_some() {
             Some(WideningReason::VariableField)
-        } else if self.node.is_none() || !types.is_copy(ty) {
+        } else if self.node.is_none() || !(types.is_copy(ty) || ty.is_string_value()) {
+            // A string path is shared where a `Copy` one is copied (D10 of
+            // `strings-as-objects`).
             Some(WideningReason::NotCopy)
         } else if self.mutable_reference {
             Some(WideningReason::MutableReference)
@@ -1905,7 +1924,8 @@ mod tests {
             .collect()
     }
 
-    const PRELUDE: &str = "struct Button { val onClick: () -> Int }\nenum Action { Run(() -> Int), Stop }\nfun greet(s: &String): Int = 1\nfun store(f: escaping () -> Int): Int = 1\nfun run(f: () -> Int): Int = f()\nfun <T> keep(x: T): T = x\n";
+    const PRELUDE: &str = "struct Button { val onClick: () -> Int } struct Buffer : Clone { val inner: Inner } struct Inner : Clone { val n: Int } fun greet(s: &Buffer): Int = 1\nenum Action { Run(() -> Int), Stop }\nfun greet(s: &String): Int = 1\nfun store(f: escaping () -> Int): Int = 1\nfun run(f: () -> Int): Int = f()\nfun <T> keep(x: T): T = x\n";
+    const PRELUDE_BUFFER: &str = "struct Button { val onClick: () -> Int }\nenum Action { Run(() -> Int), Stop }\nfun greet(s: &Buffer): Int = 1\nfun store(f: escaping () -> Int): Int = 1\nfun run(f: () -> Int): Int = f()\nfun <T> keep(x: T): T = x\n";
 
     fn checked(body: &str) -> TypedFile {
         let (file, codes) = check(&format!("{}{}", PRELUDE, body));
@@ -1951,14 +1971,14 @@ mod tests {
     #[test]
     fn every_owning_position_owns() {
         let file = checked(
-            "fun a(s: String): () -> Int = { greet(s) }\n\
-             fun b(s: String): Button = Button({ greet(s) })\n\
-             fun c(s: String): Action = Action.Run({ greet(s) })\n\
-             fun d(s: String): Int { val h = Heap({ greet(s) }); return 1 }\n\
-             fun e(slot: &mut (() -> Int), s: String) { *slot = { greet(s) } }\n\
-             fun f(s: String): Int = store { greet(s) }\n\
-             fun g(s: String): Int = keep({ greet(s) })()\n\
-             fun h(s: String): () -> Int { return { greet(s) } }\n\
+            "fun a(s: Buffer): () -> Int = { greet(s) }\n\
+             fun b(s: Buffer): Button = Button({ greet(s) })\n\
+             fun c(s: Buffer): Action = Action.Run({ greet(s) })\n\
+             fun d(s: Buffer): Int { val h = Heap({ greet(s) }); return 1 }\n\
+             fun e(slot: &mut (() -> Int), s: Buffer) { *slot = { greet(s) } }\n\
+             fun f(s: Buffer): Int = store { greet(s) }\n\
+             fun g(s: Buffer): Int = keep({ greet(s) })()\n\
+             fun h(s: Buffer): () -> Int { return { greet(s) } }\n\
              fun i(n: Int, p: () -> Int = { n }): Int = p()\n",
         );
         for (name, kind) in [
@@ -1989,7 +2009,7 @@ mod tests {
     #[test]
     fn a_closure_reached_through_locals_a_nullable_and_an_elvis() {
         let file = checked(
-            "fun f(s: String): Button { val h = { greet(s) }; val k: (() -> Int)? = h; return Button(k ?: { 0 }) }\n",
+            "fun f(s: Buffer): Button { val h = { greet(s) }; val k: (() -> Int)? = h; return Button(k ?: { 0 }) }\n",
         );
         assert_eq!(modes(&file, "f"), vec![vec![Moved], vec![]]);
         let (_, reason) = &closures(&file, "f")[0];
@@ -1999,7 +2019,7 @@ mod tests {
     #[test]
     fn a_nested_closure_captured_by_an_escaping_one() {
         let file = checked(
-            "fun f(s: String): () -> Int { val inner = { greet(s) }; return { inner() + 1 } }\n",
+            "fun f(s: Buffer): () -> Int { val inner = { greet(s) }; return { inner() + 1 } }\n",
         );
         let found = closures(&file, "f");
         assert_eq!(found[0].0, vec![("s".to_string(), Moved)]);
@@ -2029,7 +2049,7 @@ mod tests {
     #[test]
     fn a_variable_that_may_escape_owns_every_closure_stored_in_it() {
         let file = checked(
-            "fun f(s: String): Int { var h = { greet(s) }; h(); h = { 0 }; store(h); return 1 }\n",
+            "fun f(s: Buffer): Int { var h = { greet(s) }; h(); h = { 0 }; store(h); return 1 }\n",
         );
         assert_eq!(modes(&file, "f"), vec![vec![Moved], vec![]]);
         assert_eq!(
@@ -2041,7 +2061,7 @@ mod tests {
     #[test]
     fn a_closure_kept_past_a_block_owns_only_the_outlived_capture() {
         let file = checked(
-            "fun f(): Int { var count = 0; var h: () -> Int = { 0 }; var i = 0; while (i < 3) { val s = \"a\"; h = { count += 1; greet(s) }; i += 1 }; h(); return count }\n",
+            "fun f(): Int { var count = 0; var h: () -> Int = { 0 }; var i = 0; while (i < 3) { val s = Buffer(Inner(1)); h = { count += 1; greet(s) }; i += 1 }; h(); return count }\n",
         );
         let found = closures(&file, "f");
         assert_eq!(
@@ -2067,7 +2087,7 @@ mod tests {
     #[test]
     fn reassigned_variables_in_a_cycle_share_their_extent() {
         let file = checked(
-            "fun f(c: Bool): Int { var a: () -> Int = { 0 }; if (c) { val s = \"x\"; var b: () -> Int = { greet(s) }; b = a; a = b }; return a() }\n",
+            "fun f(c: Bool): Int { var a: () -> Int = { 0 }; if (c) { val s = Buffer(Inner(1)); var b: () -> Int = { greet(s) }; b = a; a = b }; return a() }\n",
         );
         // `{ greet(s) }` reaches `b`, then `a`, declared outside the block of `s`.
         assert_eq!(modes(&file, "f"), vec![vec![], vec![Moved]]);
@@ -2076,7 +2096,7 @@ mod tests {
     #[test]
     fn a_closure_stored_outside_through_another_closure() {
         let file = checked(
-            "fun f(c: Bool): Int { var h: () -> Int = { 0 }; if (c) { val s = \"x\"; val g = { greet(s) }; h = { g() } }; return h() }\n",
+            "fun f(c: Bool): Int { var h: () -> Int = { 0 }; if (c) { val s = Buffer(Inner(1)); val g = { greet(s) }; h = { g() } }; return h() }\n",
         );
         // The outer closure owns `g`, which outlives its block, so `g` owns `s`.
         assert_eq!(modes(&file, "f"), vec![vec![], vec![Moved], vec![Moved]]);
@@ -2199,7 +2219,12 @@ mod tests {
         // A `var` field may be written through any path, so it is not copied (D7 of
         // `mutable-fields-through-references`).
         assert_eq!(path_list(&paths(&file, "d")[0]), vec![("c", Moved)]);
-        assert_eq!(path_list(&paths(&file, "e")[0]), vec![("u", Moved)]);
+        // A string path of `val` steps is shared, as a `Copy` one is copied (D10 of
+        // `strings-as-objects`).
+        assert_eq!(
+            path_list(&paths(&file, "e")[0]),
+            vec![("u.id", Copied), ("u.title", CaptureMode::Share)]
+        );
         // References are `Copy`: the closure owns the reference itself, which the borrow
         // checker rejects as it escapes.
         assert_eq!(path_list(&paths(&file, "g")[0]), vec![("c", Copied)]);
@@ -2210,7 +2235,7 @@ mod tests {
     fn widened_captures_record_the_path_and_why() {
         use prism_typed_tree::{CaptureProjection, WideningReason};
         let file = checked_paths(
-            "fun e(u: Todo): () -> Int = { u.id + u.title.length }\n\
+            "fun e(u: Bag): () -> Int = { u.items.size }\n\
              fun g(c: &Counter): () -> Int = { c.n }\n\
              fun h(t: &mut Todo): () -> Int = { t.id }\n",
         );
@@ -2229,7 +2254,7 @@ mod tests {
                 .expect("a widened capture")
         };
         let found = widening("e");
-        assert_eq!(found.projections, vec![CaptureProjection::Field(1)]);
+        assert_eq!(found.projections, vec![CaptureProjection::Field(0)]);
         assert_eq!(found.reason, WideningReason::NotCopy);
         assert_eq!(widening("g").reason, WideningReason::VariableField);
         assert_eq!(widening("h").reason, WideningReason::MutableReference);
@@ -2281,17 +2306,17 @@ mod tests {
     fn captures_that_cannot_be_taken_by_value() {
         let (_, codes) = check(&format!(
             "{}fun f(): Button {{ var n = 1; val b = Button({{ n }}); n = 2; return b }}\n",
-            PRELUDE
+            PRELUDE_BUFFER
         ));
         assert_eq!(codes, vec!["E4028"]);
         let (_, codes) = check(&format!(
-            "{}fun f(s: String): Int = run {{ store {{ greet(s) }} }}\n",
-            PRELUDE
+            "{}fun f(s: Buffer): Int = run {{ store {{ greet(s) }} }}\n",
+            PRELUDE_BUFFER
         ));
         assert_eq!(codes, vec!["E4028"]);
         let (_, codes) = check(&format!(
-            "{}fun g(a: String, p: () -> Int = {{ greet(a) }}): Int = p()\n",
-            PRELUDE
+            "{}fun g(a: Buffer, p: () -> Int = {{ greet(a) }}): Int = p()\n",
+            PRELUDE_BUFFER
         ));
         assert_eq!(codes, vec!["E4028"]);
         let file = checked("fun h(n: Int): Int = run { store { n } }\n");

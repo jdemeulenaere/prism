@@ -1,0 +1,6 @@
+// expect: E5001
+fun take(s: List<Int>) {}
+fun f(s: List<Int>) {
+    take(s)
+    take(s)
+}

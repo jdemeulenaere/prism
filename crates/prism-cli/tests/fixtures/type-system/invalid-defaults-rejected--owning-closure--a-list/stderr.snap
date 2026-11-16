@@ -1,0 +1,9 @@
+error[E4028]: cannot move 's' into the closure
+  --> main.prism:3:51
+    3 | struct F { val s: List<Int>, val f: () -> Int = { s.size } }
+      |                                                   ^
+  --> main.prism:3:49
+    3 | struct F { val s: List<Int>, val f: () -> Int = { s.size } }
+      |                                                 ^^^^^^^^^^ the closure owns its captures because it is returned here
+   = note: a default value only borrows the earlier parameters or fields, so it cannot give 's' away
+   = help: give 's' to the closure when it is called, as a parameter, instead of capturing it

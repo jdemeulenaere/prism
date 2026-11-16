@@ -1,0 +1,3 @@
+// expect: E4017
+struct User { val id: Int, val name: List<Int> }
+fun g(u: &mut User): List<Int> = u.name

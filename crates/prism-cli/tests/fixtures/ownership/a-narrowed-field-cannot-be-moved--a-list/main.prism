@@ -1,0 +1,11 @@
+// expect: E4017
+// run: 1
+import /prism/collections/list_of
+struct User { val nick: List<Int>? }
+
+fun f(u: User): List<Int> {
+    if (u.nick == null) return listOf(1)
+    return u.nick
+}
+
+fun main() {}

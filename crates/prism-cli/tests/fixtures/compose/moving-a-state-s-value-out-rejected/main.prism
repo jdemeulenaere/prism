@@ -1,8 +1,12 @@
-// expect: E4017
+// expect: ok
+// run: 0
 import /prism/compose/runtime/state
+import /prism/core
+import /prism/compose/runtime/composition
 
 fun take(t: String) {}
 
 compose fun C(s: &State<String>) {
     take(s.value)
 }
+fun main() { val s = mutableStateOf("a"); val c = composition { C(s) }; println("composed") }

@@ -1,4 +1,4 @@
 // expect: ok
-class Todo(val id: Int, var title: String) {
+class Todo(val id: Int, var title: List<Int>) {
     var done: Boolean = false
 }

@@ -1079,8 +1079,8 @@ fn run_on_source(test_name: &str, args: &[&str], source: &str) -> std::process::
 /// mir: "Dumping elaborated MIR".
 #[test]
 fn test_cli_binary_dump_elaborated_mir() {
-    let take = "fun take(s: String) {}\n";
-    let passing = format!("{}fun f(s: String) {{ take(s) }}\n", take);
+    let take = "fun take(s: Buffer) {} struct Buffer : Clone { val inner: Inner } struct Inner : Clone { val n: Int }\n";
+    let passing = format!("{}fun f(s: Buffer) {{ take(s) }}\n", take);
     let output = run_on_source("dump_elaborated", &["dump-mir", "--elaborated"], &passing);
     let text = String::from_utf8_lossy(&output.stdout);
     assert!(output.status.success(), "{}", text);
@@ -1092,7 +1092,7 @@ fn test_cli_binary_dump_elaborated_mir() {
     let f = &text[text.find("fun main::f").unwrap()..];
     assert!(!f.contains("drop"), "{}", text);
 
-    let failing = format!("{}fun g(s: String) {{ take(s); take(s) }}\n", take);
+    let failing = format!("{}fun g(s: Buffer) {{ take(s); take(s) }}\n", take);
     let output = run_on_source(
         "dump_elaborated_errors",
         &["dump-mir", "--elaborated"],
@@ -1124,7 +1124,7 @@ fn test_cli_binary_check_renders_a_use_after_move() {
     let output = run_on_source(
         "check_use_after_move",
         &["check"],
-        "fun take(s: String) {}\nfun f(s: String) { take(s); take(s) }\n",
+        "fun take(s: Buffer) {} struct Buffer : Clone { val inner: Inner } struct Inner : Clone { val n: Int }\nfun f(s: Buffer) { take(s); take(s) }\n",
     );
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -1144,7 +1144,7 @@ fn test_cli_binary_check_renders_a_use_after_move() {
     assert!(lines[6].ends_with("^ value moved here"), "{}", stderr);
     assert_eq!(
         lines[7],
-        "   = note: 's' has type 'String', which is not 'Copy'"
+        "   = note: 's' has type 'Buffer', which is not 'Copy'"
     );
     assert_eq!(lines[8], "   = help: clone it where it moves: 's.clone()'");
 }

@@ -1165,7 +1165,7 @@ mod tests {
     #[test]
     fn test_cannot_move_out_help_suggests_borrow_and_clone() {
         let out = render_type_errors(
-            "struct User { val name: String, val nick: String? }\nfun f(u: User) {\n    val n = u.name\n    val k = u.nick\n}\n",
+            "struct User { val name: Buffer, val nick: Buffer? } struct Buffer : Clone { val inner: Inner } struct Inner : Clone { val n: Int }\nfun f(u: User) {\n    val n = u.name\n    val k = u.nick\n}\n",
         );
         assert!(
             out.contains("error[E4017]: cannot move out of field 'name' of 'u'"),
@@ -1188,7 +1188,7 @@ mod tests {
     #[test]
     fn test_cannot_move_out_of_a_value_with_a_drop_hook_suggests_no_take_apart() {
         let out = render_type_errors(
-            "struct User { val name: String }\noperator mut fun User.drop() {}\nfun f(u: User) {\n    val n = u.name\n}\n",
+            "struct User { val name: Buffer } struct Buffer : Clone { val inner: Inner } struct Inner : Clone { val n: Int }\noperator mut fun User.drop() {}\nfun f(u: User) {\n    val n = u.name\n}\n",
         );
         assert!(
             out.contains("error[E4017]: cannot move out of field 'name' of 'u'"),
@@ -1258,7 +1258,7 @@ mod tests {
     #[test]
     fn test_moving_an_earlier_parameter_in_a_default_value_help() {
         let out = render_type_errors(
-            "struct User : Clone { val name: String }\nfun f(a: String, b: String = a): Int = 1\nconsuming fun User.g(u: User = this): Int = 1\n",
+            "struct User : Clone { val name: Buffer } struct Buffer : Clone { val inner: Inner } struct Inner : Clone { val n: Int }\nfun f(a: Buffer, b: Buffer = a): Int = 1\nconsuming fun User.g(u: User = this): Int = 1\n",
         );
         assert!(
             out.contains(
@@ -1268,7 +1268,7 @@ mod tests {
         );
         assert!(out.contains("help: clone it: 'a.clone()'"), "{out}");
         assert!(
-            out.contains("help: or take a '&String' where the value is used"),
+            out.contains("help: or take a '&Buffer' where the value is used"),
             "{out}"
         );
         assert!(
@@ -1311,7 +1311,7 @@ mod tests {
     #[test]
     fn test_capturing_what_the_closure_cannot_take_labels() {
         let out = render_type_errors(
-            "fun store(f: escaping () -> Int): Int = 1\nfun run(f: () -> Int): Int = f()\nfun greet(s: &String): Int = 1\nfun f(s: String): Int = run { store { greet(s) } }\nfun g(a: String, p: () -> Int = { greet(a) }): Int = p()\n",
+            "fun store(f: escaping () -> Int): Int = 1 struct Buffer : Clone { val inner: Inner } struct Inner : Clone { val n: Int }\nfun run(f: () -> Int): Int = f()\nfun greet(s: &Buffer): Int = 1\nfun f(s: Buffer): Int = run { store { greet(s) } }\nfun g(a: Buffer, p: () -> Int = { greet(a) }): Int = p()\n",
         );
         assert!(
             out.contains("error[E4028]: cannot move 's' into the closure"),
@@ -1332,11 +1332,11 @@ mod tests {
     #[test]
     fn test_moving_a_captured_variable_inside_a_closure_help() {
         let out = render_type_errors(
-            "fun take(s: String) {}\nfun run(f: () -> Int): Int = f()\nfun f(s: String): Int = run { take(s); 1 }\n",
+            "fun take(s: Buffer) {} struct Buffer : Clone { val inner: Inner } struct Inner : Clone { val n: Int }\nfun run(f: () -> Int): Int = f()\nfun f(s: Buffer): Int = run { take(s); 1 }\n",
         );
         assert!(
             out.contains(
-                "error[E4017]: cannot move out of captured variable 's': its type 'String' is not 'Copy', so it cannot be copied out of the closure"
+                "error[E4017]: cannot move out of captured variable 's': its type 'Buffer' is not 'Copy', so it cannot be copied out of the closure"
             ),
             "{out}"
         );
@@ -1414,16 +1414,16 @@ mod tests {
     #[test]
     fn test_use_after_move_points_at_the_move() {
         let out =
-            render_borrow_errors("fun take(s: String) {}\nfun f(s: String) { take(s); take(s) }\n");
+            render_borrow_errors("fun take(s: Buffer) {} struct Buffer : Clone { val inner: Inner } struct Inner : Clone { val n: Int }\nfun f(s: Buffer) { take(s); take(s) }\n");
         let expected = "\
 error[E5001]: use of moved value 's'
   --> main.prism:2:34
-    2 | fun f(s: String) { take(s); take(s) }
+    2 | fun f(s: Buffer) { take(s); take(s) }
       |                                  ^ value used here after move
   --> main.prism:2:25
-    2 | fun f(s: String) { take(s); take(s) }
+    2 | fun f(s: Buffer) { take(s); take(s) }
       |                         ^ value moved here
-   = note: 's' has type 'String', which is not 'Copy'
+   = note: 's' has type 'Buffer', which is not 'Copy'
    = help: clone it where it moves: 's.clone()'
 ";
         assert_eq!(out, expected);
@@ -1594,7 +1594,7 @@ error[E5007]: the parameter 'p' cannot escape
     #[test]
     fn test_moved_into_closure_labels() {
         let out = render_borrow_errors(
-            "struct Button { val onClick: () -> Int }\nfun take(s: String) {}\nfun greet(s: &String): Int = 1\nfun f(s: String): Button { val b = Button({ greet(s) }); take(s); return b }\n",
+            "struct Button { val onClick: () -> Int } struct Buffer : Clone { val inner: Inner } struct Inner : Clone { val n: Int }\nfun take(s: Buffer) {}\nfun greet(s: &Buffer): Int = 1\nfun f(s: Buffer): Button { val b = Button({ greet(s) }); take(s); return b }\n",
         );
         assert!(
             out.contains("error[E5001]: use of moved value 's'"),
@@ -1620,7 +1620,7 @@ error[E5007]: the parameter 'p' cannot escape
     #[test]
     fn test_moved_into_closure_while_borrowed_help() {
         let out = render_borrow_errors(
-            "struct Button { val onClick: () -> Int }\nfun greet(s: &String): Int = 1\nfun g(s: String): Button { val r = &s; val b = Button({ greet(s) }); greet(r); return b }\n",
+            "struct Button { val onClick: () -> Int } struct Buffer : Clone { val inner: Inner } struct Inner : Clone { val n: Int }\nfun greet(s: &Buffer): Int = 1\nfun g(s: Buffer): Button { val r = &s; val b = Button({ greet(s) }); greet(r); return b }\n",
         );
         assert!(
             out.contains("error[E5005]: cannot move out of 's' because it is borrowed"),
@@ -1655,17 +1655,17 @@ error[E5007]: the parameter 'p' cannot escape
     #[test]
     fn test_possibly_moved_value() {
         let out = render_borrow_errors(
-            "fun take(s: String) {}\nfun f(c: Bool, s: String) { if (c) take(s); take(s) }\n",
+            "fun take(s: Buffer) {} struct Buffer : Clone { val inner: Inner } struct Inner : Clone { val n: Int }\nfun f(c: Bool, s: Buffer) { if (c) take(s); take(s) }\n",
         );
         let expected = "\
 error[E5001]: use of possibly moved value 's'
   --> main.prism:2:50
-    2 | fun f(c: Bool, s: String) { if (c) take(s); take(s) }
+    2 | fun f(c: Bool, s: Buffer) { if (c) take(s); take(s) }
       |                                                  ^ value used here after move
   --> main.prism:2:41
-    2 | fun f(c: Bool, s: String) { if (c) take(s); take(s) }
+    2 | fun f(c: Bool, s: Buffer) { if (c) take(s); take(s) }
       |                                         ^ value moved here
-   = note: 's' has type 'String', which is not 'Copy'
+   = note: 's' has type 'Buffer', which is not 'Copy'
    = help: clone it where it moves: 's.clone()'
 ";
         assert_eq!(out, expected);

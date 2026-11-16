@@ -1,0 +1,10 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun main() {
+    val s = 1234.toString()
+    val t = s.clone()
+    val u = t.clone()
+    println("$s$t$u")
+}

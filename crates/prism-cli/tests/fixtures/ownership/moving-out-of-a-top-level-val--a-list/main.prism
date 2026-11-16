@@ -1,0 +1,4 @@
+// expect: E4017
+import /prism/collections/list_of
+val GREETING = listOf(1)
+fun f(): List<Int> = GREETING

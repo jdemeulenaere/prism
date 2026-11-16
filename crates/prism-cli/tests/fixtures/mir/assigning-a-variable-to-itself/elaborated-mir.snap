@@ -1,18 +1,24 @@
 module main
 phase elaborated
-fun main::f(): Unit @2:1
+fun main::f(): Unit @3:1
   local _0: Unit (return)
-  local _1 s: String (user, var)
-  local _2: String (temporary)
+  local _1 s: List<Int> (user, var)
+  local _2: List<Int> (temporary)
+  local _3: List<Int> (temporary)
   bb0:
-    storage_live _1 @3:5
-    _1 = const "a" @3:13
-    storage_live _2 @4:9
-    _2 = move _1 @4:9
-    _1 = move _2 @4:5
-    storage_dead _2 @4:5
-    _0 = const () @2:9
-    drop _1 -> bb1 @5:1
+    storage_live _1 @4:5
+    storage_live _2 @4:20
+    _2 = call builtin varargList<Int>(const 1) -> bb1 @4:20
   bb1:
-    storage_dead _1 @5:1
-    return @2:1
+    _1 = call prism/collections/list_of::listOf<Int>(move _2) -> bb2 @4:13
+  bb2:
+    storage_dead _2 @4:5
+    storage_live _3 @5:9
+    _3 = move _1 @5:9
+    _1 = move _3 @5:5
+    storage_dead _3 @5:5
+    _0 = const () @3:9
+    drop _1 -> bb3 @6:1
+  bb3:
+    storage_dead _1 @6:1
+    return @3:1

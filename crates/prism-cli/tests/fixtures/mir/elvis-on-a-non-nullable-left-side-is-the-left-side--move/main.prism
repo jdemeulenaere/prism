@@ -1,2 +1,3 @@
 // expect: ok
-fun h(s: String): String = s ?: "anon"
+import /prism/collections/list_of
+fun h(s: List<Int>): List<Int> = s ?: listOf(1)

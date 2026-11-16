@@ -50,7 +50,7 @@ fun main::main(): Int @7:1
       call main::greet: String @10:17
         argument u: borrow (written): &User @10:23
           local %0 u: User @10:24
-        argument greeting: move: String @10:38
+        argument greeting: share: String @10:38
           local %1 text: String @10:38
     let %3 m @11:5
       borrow mut (written): &mut User @11:13

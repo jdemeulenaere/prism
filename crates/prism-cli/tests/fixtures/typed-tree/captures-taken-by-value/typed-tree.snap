@@ -1,13 +1,13 @@
 module main
-fun main::greet(s: &String): Int @2:1
-  local %0 s: &String (parameter)
-  literal 1: Int @2:30
-fun main::f(s: String, n: Int): () -> Int @3:1
-  local %0 s: String (parameter)
+fun main::greet(s: &List<Int>): Int @2:1
+  local %0 s: &List<Int> (parameter)
+  literal 1: Int @2:33
+fun main::f(s: List<Int>, n: Int): () -> Int @3:1
+  local %0 s: List<Int> (parameter)
   local %1 n: Int (parameter)
   local %2 count: Int (var)
   local %3 h: () -> Int (val)
-  block: () -> Int @3:37
+  block: () -> Int @3:40
     let %2 count @4:5
       literal 0: Int @4:17
     let %3 h @5:5
@@ -18,8 +18,8 @@ fun main::f(s: String, n: Int): () -> Int @3:1
             value: literal 1: Int @6:18
           tail: binary +: Int @7:9
             call main::greet: Int @7:9
-              argument s: borrow (argument): &String @7:15
-                local %0 s: String @7:15
+              argument s: borrow (argument): &List<Int> @7:15
+                local %0 s: List<Int> @7:15
             local %1 n: Int @7:20
     expression @9:5
       call value: Int @9:5
@@ -30,6 +30,6 @@ fun main::f(s: String, n: Int): () -> Int @3:1
           block: Int @10:14
             tail: binary +: Int @10:14
               call main::greet: Int @10:14
-                argument s: borrow (argument): &String @10:20
-                  local %0 s: String @10:20
+                argument s: borrow (argument): &List<Int> @10:20
+                  local %0 s: List<Int> @10:20
               local %1 n: Int @10:25

@@ -1,0 +1,13 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun pick(n: Int): String = if (n > 0) "yes" else "no"
+fun main() {
+    var s = ""
+    for (i in 0..<1000) {
+        s = pick(i % 2)
+        val t = s
+    }
+    println(s)
+}

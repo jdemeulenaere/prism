@@ -631,6 +631,33 @@ fn drop_glue_in_the_ir_dump() {
     fs::remove_dir_all(&directory).ok();
 }
 
+/// code-generation: "A share is counted in place" (D10 of `strings-as-objects`): `val t = s`
+/// adds a reference to the count word in place, `t + s` calls the concatenation once, and both
+/// strings are released, with no clone function.
+#[test]
+fn a_share_is_counted_in_place() {
+    let directory = single_file(
+        "string_share",
+        "fun twice(s: String): String { val t = s; return t + s }\n",
+    );
+    let dump = prism(&["dump-clif", "main.prism"], &directory);
+    assert_eq!(dump.status.code(), Some(0), "{}", stderr(&dump));
+    let dump = stdout(&dump);
+    let twice = function_ir(&dump, "main::twice");
+    assert!(twice.contains("iconst.i64 0x0001_0000"), "{}", twice);
+    assert_eq!(
+        calls_of(twice, "prism_rt_string_concatenate").len(),
+        1,
+        "{}",
+        twice
+    );
+    let releases = calls_of(twice, "prism_rt_object_release").len()
+        + calls_of(twice, "prism_rt_object_release_at").len();
+    assert!(releases >= 2, "{}", twice);
+    assert!(!twice.contains("clone"), "{}", twice);
+    fs::remove_dir_all(&directory).ok();
+}
+
 /// code-generation: "Clone glue in the IR dump".
 #[test]
 fn clone_glue_in_the_ir_dump() {

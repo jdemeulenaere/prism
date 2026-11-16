@@ -1,0 +1,21 @@
+// expect: ok
+// run: 0
+import /prism/collections/list
+import /prism/collections/list_of
+import /prism/core
+
+struct User { val name: String, val nick: String? }
+val Greeting: String = "hi " + 1.toString()
+fun pick(u: &User, r: &String, xs: &List<String>): String {
+    val a = u.name
+    val b: String = r
+    val c = xs[0]
+    val d = u.nick ?: "none"
+    return a + b + c + d + Greeting
+}
+fun main() {
+    val u = User("a", null)
+    val xs = listOf("c")
+    println(pick(u, "b", xs))
+    println(u.name)
+}

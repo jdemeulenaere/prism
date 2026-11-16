@@ -1,0 +1,3 @@
+// expect: E4028
+fun greet(s: &List<Int>): Int = 1
+fun g(a: List<Int>, p: () -> Int = { greet(a) }): Int = p()

@@ -22,7 +22,7 @@ public fun main::Todo(id: Int, title: String): Todo @2:1
         deref: Todo @2:25
           local %2 this: Todo @2:25
       value: coerce wrap nullable: String? @2:25
-        move: String @2:25
+        share: String @2:25
           local %1 title: String @2:25
     initialize @3:5
       target: field 2 done: Boolean @3:5

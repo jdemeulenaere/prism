@@ -1,0 +1,6 @@
+// expect: E5007
+import /prism/compose/runtime/state
+
+fun f(s: &MutableState<() -> Int>, r: &List<Int>) {
+    s.value = { r.size + 1 }
+}

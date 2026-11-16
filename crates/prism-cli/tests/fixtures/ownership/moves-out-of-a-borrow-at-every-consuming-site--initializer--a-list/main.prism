@@ -1,0 +1,4 @@
+// expect: E4017
+fun f(r: &List<Int>) {
+    val a: List<Int> = r
+}

@@ -1,4 +1,6 @@
-// expect: E4017
+// expect: ok
+// run: 0
+import /prism/core
 class Model(var name: String)
 
 fun a(m: Model): String = m.name
@@ -6,3 +8,4 @@ fun a(m: Model): String = m.name
 fun b(m: Model) {
     val n = m.name
 }
+fun main() { val m = Model("ada"); println(a(m)); b(m); println(m.name) }

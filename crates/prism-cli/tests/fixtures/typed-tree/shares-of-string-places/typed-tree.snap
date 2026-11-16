@@ -1,0 +1,32 @@
+module main
+struct main::User @2:1
+  field 0 val name: String
+fun main::f(u: &User, r: &String, s: String): String @3:1
+  local %0 u: &User (parameter)
+  local %1 r: &String (parameter)
+  local %2 s: String (parameter)
+  local %3 a: String (val)
+  local %4 b: String (val)
+  local %5 c: String (val)
+  block: String @3:48
+    let %3 a @4:5
+      share: String @4:13
+        field 0 name: String @4:13
+          deref: User @4:13
+            local %0 u: &User @4:13
+    let %4 b @5:5
+      share: String @5:21
+        deref: String @5:21
+          local %1 r: &String @5:21
+    let %5 c @6:5
+      share: String @6:13
+        local %2 s: String @6:13
+    tail: coerce diverge: String @7:5
+      return: Nothing @7:5
+        binary +: String @7:12
+          binary +: String @7:12
+            binary +: String @7:12
+              local %3 a: String @7:12
+              local %4 b: String @7:16
+            local %5 c: String @7:20
+          literal "!": String @7:24
