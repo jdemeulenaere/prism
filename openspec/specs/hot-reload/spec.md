@@ -48,6 +48,10 @@ A reload MUST compile exactly the code units whose code key in the program's bui
 - **WHEN** `lib/pick.prism` declares `public fun <T : Copy> pick(a: T, b: T): T = a`, `app/main.prism` imports it and declares `fun main() { println(pick(1, 2)); println(pick(1, 2)) }`, and `after line 1: edit lib/pick.prism lib/pick.prism.v2` changes the body to `b`
 - **THEN** stdout holds `1` and `2`, and stderr begins with `reload: applied lib/pick.prism (1 instance)`
 
+#### Scenario: A reload links a library unit first used
+- **WHEN** `main.prism` imports `/prism/core` and `/prism/text/get_or_null`, declares `fun value(): Int = 1` and a `main` that loops while `value()` is 1 and then prints it, runs with `prism run --watch`, and `value` is edited to `if ("ab".last() == 'b') 2 else 3`
+- **THEN** the reload, which defines the unit of `prism/text/get_or_null` that nothing linked before (`compilation-and-abi`, "A Library Unit Is Linked When Something of It Is"), prints `reload: applied main.prism`, and the program prints `2`
+
 ### Requirement: Reloads Are Applied on the Program's Thread at Its Next Call
 A reload MUST be compiled while the program keeps running. It MUST be applied on the program's own thread at the next safe point: entry to a compiled body, entry to glue, or a runtime call at which an edit script stops the program. All of a reload's slot changes MUST take effect together, between two operations of the program.
 

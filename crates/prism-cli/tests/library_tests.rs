@@ -1365,6 +1365,7 @@ fn differences_from_sources(image: &prism_pipeline::image::LibraryImage) -> Vec<
                 ("summary", entry.summary == fresh.summary),
                 ("records", entry.records == fresh.records),
                 ("unit", entry.unit == fresh.unit),
+                ("links", entry.links == fresh.links),
             ] {
                 if !same {
                     differences.push(format!("{}: {}", fresh.module, output));

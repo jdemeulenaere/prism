@@ -319,6 +319,9 @@ pub(crate) struct BuildRequest<'a> {
 pub(crate) struct BuiltUnit {
     pub id: UnitId,
     pub artifact: UnitArtifact,
+    /// Whether the precompiled library serves the unit: a reload defines one only when a unit
+    /// it reloads first needs something of it, which reloads nothing.
+    pub precompiled: bool,
 }
 
 /// A program checked, planned, and with the artifacts of the units it needs, ready to define.
@@ -549,7 +552,7 @@ pub(crate) fn build_program(
             InstanceState { planned, key }
         })
         .collect();
-    let plan = BuildPlan {
+    let mut plan = BuildPlan {
         units: files
             .iter()
             .map(|file| PlannedUnit {
@@ -572,18 +575,16 @@ pub(crate) fn build_program(
         running.map(|running| plan.changed_since(running).into_iter().collect());
     let is_needed = |id: UnitId| needed.as_ref().is_none_or(|needed| needed.contains(&id));
 
-    let mut units: Vec<BuiltUnit> = Vec::new();
+    // The file units to define, in check order: an artifact, or `None` for a unit the
+    // precompiled library serves, decoded only once something of it is linked.
+    let mut file_units: Vec<(usize, Option<UnitArtifact>)> = Vec::new();
     let mut value_keys = ValueKeys::new();
     let cached_units: Vec<Option<UnitArtifact>> = files
         .iter()
         .zip(loaded_units)
         .map(|(file, loaded)| match (loaded, cache, file.checked_now) {
             (Some(artifact), _, _) => Some(artifact),
-            (None, _, _) if file.precompiled.is_some() => file
-                .precompiled
-                .as_ref()
-                .filter(|_| is_needed(UnitId::File(file.module.clone())))
-                .and_then(ImageEntry::unit),
+            (None, _, _) if file.precompiled.is_some() => None,
             (None, Some(cache), false) if is_needed(UnitId::File(file.module.clone())) => {
                 read_unit(cache, &file.code_key).map(|(_, artifact)| artifact)
             }
@@ -595,16 +596,19 @@ pub(crate) fn build_program(
     // whatever the order of its units (the library's come first).
     for (file, cached) in files.iter_mut().zip(&cached_units) {
         let needed = is_needed(UnitId::File(file.module.clone()));
-        if needed && cached.is_none() && file.elaborated.is_none() {
+        if needed && cached.is_none() && file.elaborated.is_none() && file.precompiled.is_none() {
             let elaborated = elaborate_and_summarize(graph, &abis, &file.path)?;
             check_file(&elaborated.mir)
                 .map_err(|errors| codegen_error(graph, &file.path, errors))?;
             file.elaborated = Some(Rc::new(elaborated));
         }
     }
-    for (file, cached) in files.iter_mut().zip(cached_units) {
-        let id = UnitId::File(file.module.clone());
-        if !is_needed(id.clone()) {
+    for (position, (file, cached)) in files.iter_mut().zip(cached_units).enumerate() {
+        if !is_needed(UnitId::File(file.module.clone())) {
+            continue;
+        }
+        if file.precompiled.is_some() {
+            file_units.push((position, None));
             continue;
         }
         let node = graph
@@ -627,17 +631,8 @@ pub(crate) fn build_program(
                 artifact
             }
         };
-        match &file.precompiled {
-            Some(entry) => value_keys.extend(
-                entry
-                    .initializer_hashes()
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|(name, hash)| (format!("{}::{}", file.module, name), hash)),
-            ),
-            None => value_keys.extend(initializer_hashes(&file.module, node)),
-        }
-        units.push(BuiltUnit { id, artifact });
+        value_keys.extend(initializer_hashes(&file.module, node));
+        file_units.push((position, Some(artifact)));
     }
     // The library entry of this program, for its next start.
     if let (Some(library), Some(cache)) = (library, cache) {
@@ -667,6 +662,7 @@ pub(crate) fn build_program(
     check_instances(&missed).map_err(|errors| instance_errors(graph, errors))?;
     let mut missed = missed.into_iter();
     let mut instance_outcomes = Vec::new();
+    let mut instance_units: Vec<BuiltUnit> = Vec::new();
     for (instance, cached) in needed_instances.into_iter().zip(cached) {
         let reused = cached.is_some();
         let artifact = match cached {
@@ -684,11 +680,57 @@ pub(crate) fn build_program(
             instance: planned_display(&instance.planned),
             reused,
         });
-        units.push(BuiltUnit {
+        instance_units.push(BuiltUnit {
             id: UnitId::Instance(instance.planned.symbol.clone()),
             artifact,
+            precompiled: false,
         });
     }
+    // The units the precompiled library serves are defined when something of them is linked.
+    let linked = linked_units(&files, &file_units, &instance_units);
+    let mut units: Vec<BuiltUnit> = Vec::new();
+    for ((position, artifact), linked) in file_units.into_iter().zip(linked) {
+        let file = &mut files[position];
+        let id = UnitId::File(file.module.clone());
+        let (artifact, precompiled) = match (artifact, &file.precompiled) {
+            (Some(artifact), _) => (artifact, false),
+            (None, _) if !linked => {
+                plan.units.retain(|unit| unit.module != file.module);
+                continue;
+            }
+            (None, Some(entry)) => {
+                value_keys.extend(
+                    entry
+                        .initializer_hashes()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|(name, hash)| (format!("{}::{}", file.module, name), hash)),
+                );
+                let artifact = match entry.unit() {
+                    Some(artifact) => artifact,
+                    // An entry whose unit does not decode: the file is compiled.
+                    None => {
+                        let elaborated = elaborate_and_summarize(graph, &abis, &file.path)?;
+                        check_file(&elaborated.mir)
+                            .map_err(|errors| codegen_error(graph, &file.path, errors))?;
+                        let artifact = linker
+                            .compile_unit(&elaborated.mir, &elaborated.mir.module)
+                            .map_err(WorkspaceError::Backend)?;
+                        file.elaborated = Some(Rc::new(elaborated));
+                        artifact
+                    }
+                };
+                (artifact, true)
+            }
+            (None, None) => unreachable!("only a precompiled unit is deferred"),
+        };
+        units.push(BuiltUnit {
+            id,
+            artifact,
+            precompiled,
+        });
+    }
+    units.extend(instance_units);
     let code_generation = start.elapsed();
 
     let kept = KeptFiles {
@@ -758,6 +800,97 @@ pub(crate) fn served_library_files<'a>(
             Some((path, (entry, summary)))
         })
         .collect()
+}
+
+/// Which of `file_units`, each a position in `files` and its artifact, are defined: every unit
+/// with an artifact, compiled or read from the cache, and each unit the precompiled library
+/// serves (`None`) that a defined unit needs, transitively (`compilation-and-abi`, "A Library
+/// Unit Is Linked When Something of It Is"). A unit is needed when a defined unit names the
+/// slot of one of its functions, or reads the layout of one of its classes
+/// ([`UnitArtifact::link_requirements`]): units call each other through slots alone, so no
+/// code of a unit nothing names can run, no object of its classes can be made, and none of its
+/// top-level values can be read. A served unit's requirements are read from its entry
+/// without decoding the unit. A name another defined unit gives, an instance's, needs nothing
+/// more; any other names its file's unit by the module its symbol starts with. An entry whose
+/// requirements do not decode makes every unit defined.
+fn linked_units(
+    files: &[FileState],
+    file_units: &[(usize, Option<UnitArtifact>)],
+    instance_units: &[BuiltUnit],
+) -> Vec<bool> {
+    let mut linked: Vec<bool> = file_units
+        .iter()
+        .map(|(_, artifact)| artifact.is_some())
+        .collect();
+    let deferred: HashMap<&str, usize> = file_units
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, artifact))| artifact.is_none())
+        .map(|(index, (position, _))| (files[*position].module.as_str(), index))
+        .collect();
+    if deferred.is_empty() {
+        return linked;
+    }
+    let ready = || {
+        file_units
+            .iter()
+            .filter_map(|(_, artifact)| artifact.as_ref())
+            .chain(instance_units.iter().map(|unit| &unit.artifact))
+    };
+    // The functions the defined units give, asked for only when a name starts with the module
+    // of a served unit not yet needed: an instance of one of its generics.
+    let mut provided: Option<HashSet<&str>> = None;
+    let mut pending: Vec<usize> = Vec::new();
+    // Whether `name`, which starts with the module of a served unit not yet needed, is an
+    // instance's, which a defined unit gives.
+    let mut is_provided = |name: &str| {
+        provided
+            .get_or_insert_with(|| ready().flat_map(UnitArtifact::slotted_functions).collect())
+            .contains(name)
+    };
+    for artifact in ready() {
+        for name in artifact.link_requirements() {
+            let Some(&index) = deferred.get(prism_codegen::requirement_module(name)) else {
+                continue;
+            };
+            if !linked[index] && !is_provided(name) {
+                linked[index] = true;
+                pending.push(index);
+            }
+        }
+    }
+    let modules: HashMap<&[u8], usize> = deferred
+        .iter()
+        .map(|(module, index)| (module.as_bytes(), *index))
+        .collect();
+    while let Some(index) = pending.pop() {
+        let entry = files[file_units[index].0]
+            .precompiled
+            .as_ref()
+            .expect("a deferred unit is served");
+        let Some(groups) = entry.link_requirements() else {
+            return vec![true; file_units.len()];
+        };
+        for group in groups {
+            let Some(&needed) = modules.get(group.module) else {
+                continue;
+            };
+            if linked[needed] {
+                continue;
+            }
+            let Some(names) = group.names() else {
+                return vec![true; file_units.len()];
+            };
+            let any = names
+                .into_iter()
+                .any(|name| std::str::from_utf8(name).map_or(true, |name| !is_provided(name)));
+            if any {
+                linked[needed] = true;
+                pending.push(needed);
+            }
+        }
+    }
+    linked
 }
 
 /// The initializer hash of each top-level value of the file `node` of module `module`, by the
@@ -1346,17 +1479,27 @@ mod tests {
         assert_eq!(warm.compiled_functions, 0, "a warm run compiles nothing");
         assert_eq!(warm.plan, before.plan);
         let before = before.plan.unwrap();
-        // The two files' units, the four member files' that every workspace file reads and
-        // `/prism/core`'s (D3 of `standard-library`, D5 of `explicit-file-imports`, D16 of
-        // `numeric-tower`): neither file names a collection, so neither reads the interfaces'
-        // files (`kotlin-collections`).
-        let workspace_units = before
-            .units
-            .iter()
-            .filter(|unit| !unit.module.starts_with("prism/"))
-            .count();
-        assert_eq!(workspace_units, 2);
-        assert_eq!(before.units.len(), 7);
+        // The two files' units alone: the program also reaches the four member files that every
+        // workspace file reads and `/prism/core` (D3 of `standard-library`, D5 of
+        // `explicit-file-imports`, D16 of `numeric-tower`), whose units it links nothing of
+        // (`compilation-and-abi`, "A Library Unit Is Linked When Something of It Is"); neither
+        // file names a collection, so neither reads the interfaces' files
+        // (`kotlin-collections`).
+        assert_eq!(
+            before
+                .units
+                .iter()
+                .map(|unit| unit.module.as_str())
+                .collect::<Vec<_>>(),
+            ["lib/box", "app/main"]
+        );
+        assert_eq!(
+            warm.files
+                .iter()
+                .filter(|(_, outcome)| *outcome == CacheOutcome::Precompiled)
+                .count(),
+            5
+        );
         assert_eq!(before.instances.len(), 2);
         assert!(before.changed_since(&before).is_empty());
 

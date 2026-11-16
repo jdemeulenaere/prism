@@ -753,9 +753,11 @@ impl WatchSession {
             .iter()
             .map(|unit| (unit.module.as_str(), unit.path.as_path()))
             .collect();
+        // A unit of the precompiled library is defined for the first time, not reloaded.
         let files: Vec<String> = build
             .units
             .iter()
+            .filter(|unit| !unit.precompiled)
             .filter_map(|unit| match &unit.id {
                 UnitId::File(module) => Some(self.shown(paths.get(module.as_str()).copied()?)),
                 UnitId::Instance(_) => None,
@@ -998,7 +1000,9 @@ fn affected_bodies(graph: &DependencyGraph, build: &Build) -> Vec<u64> {
         .collect();
     let mut reloaded = Vec::new();
     let mut generics = Vec::new();
-    for unit in &build.units {
+    // A unit of the precompiled library a reload defines is linked for the first time: it
+    // reloads nothing.
+    for unit in build.units.iter().filter(|unit| !unit.precompiled) {
         match &unit.id {
             UnitId::File(module) => reloaded.extend(paths.get(module.as_str()).copied()),
             UnitId::Instance(symbol) => generics.extend(build.instance_generics.get(symbol)),

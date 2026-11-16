@@ -736,6 +736,13 @@ A program MUST take a library file from the precompiled library only when the fi
 - **WHEN** a Rust test runs the todo app headless with a precompiled library whose recorded target identity differs from the process's
 - **THEN** `--explain-cache` lists every library file as `checked`, and the dump of the app's first frame is the one the shipped library gives
 
+### Requirement: A Library Unit Is Linked When Something of It Is
+A unit the precompiled library serves MUST be decoded and defined only when a unit the program defines needs something of it, transitively: the slot of one of its functions, which is how units call each other, or the layout of one of its classes, which another unit's offset cell, base cell or sized descriptor reads. Each entry MUST record what its unit needs of other units, so that this is decided without decoding a unit. A unit nothing needs runs no code: its top-level values are never read and no object of its classes is made, so its initializers and its type-id claims MUST not happen, and every other unit's MUST happen as they would if every unit were defined. A reload MUST define a served unit that a unit it reloads needs for the first time, which it does not report as reloaded.
+
+#### Scenario: A library unit is linked when something of it is
+- **WHEN** a Rust test compiles a program importing `/prism/core` and `/prism/text/get_or_null` whose `main` prints `"ab"`, and one whose `main` prints `"ab".last()`
+- **THEN** both take `prism/text/get_or_null.prism` from the precompiled library; the first program has no slot for `prism/text/get_or_null::String.last` and prints `ab`, and the second has one and prints `b`
+
 ### Requirement: A Data Class's Members Are Derived From Its Entry
 A data class's ABI entry MUST record that it is a data class, and its generated members' signatures (`copy` with its parameters, defaults and visibility, each `componentK`, and which of `equals`, `hashCode` and `toString` are generated) MUST be derived from that entry and its supertypes' entries alone, by the declaring file and by every importer alike.
 

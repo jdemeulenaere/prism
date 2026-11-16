@@ -2299,6 +2299,28 @@ fn saving_an_edited_body_while_the_program_runs() {
     assert_eq!(stdout, "2\n");
 }
 
+/// hot-reload: "A reload links a library unit first used": the program imports
+/// `/prism/text/get_or_null` and calls nothing of it, so its unit is not linked when the
+/// program starts; an edit that calls `last` links it with the reload, which reloads
+/// `main.prism` alone.
+#[test]
+fn a_reload_links_a_library_unit_first_used() {
+    let program = LOOPING.replace(
+        "import /prism/core\n",
+        "import /prism/core\nimport /prism/text/get_or_null\n",
+    );
+    let directory = single_file("watch_first_use", &program);
+    let mut session = WatchedProgram::start_running(&directory, "main.prism");
+    write(
+        &directory.join("main.prism"),
+        &program.replace("Int = 1\n", "Int = if (\"ab\".last() == 'b') 2 else 3\n"),
+    );
+    session.wait_for(|line| line == "reload: applied main.prism");
+    session.wait_for(|line| line == "watch: main returned with status 0; waiting for changes");
+    let (stdout, _) = session.stop();
+    assert_eq!(stdout, "2\n");
+}
+
 /// hot-reload: "Saving without changes does nothing": writing the same content reloads
 /// nothing, and a real edit afterwards reloads once.
 #[test]

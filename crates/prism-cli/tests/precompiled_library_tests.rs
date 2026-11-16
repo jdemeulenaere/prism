@@ -354,6 +354,49 @@ fn program_stdout(output: &Output) -> String {
     stdout[start..].to_string()
 }
 
+/// compilation-and-abi: "A Library Unit Is Linked When Something of It Is": a program that
+/// imports `/prism/text/get_or_null` and calls nothing of it takes the file from the
+/// precompiled library and defines none of its functions; one that calls `last` defines it,
+/// and prints what it gives.
+#[test]
+fn a_library_unit_is_linked_when_something_of_it_is() {
+    let last = "prism/text/get_or_null::String.last";
+    let unused = "package app\nimport /prism/core\nimport /prism/text/get_or_null\nfun main() { println(\"ab\") }\n";
+    let used = unused.replace("println(\"ab\")", "println(\"ab\".last())");
+    let root = workspace(
+        "linked_when_used",
+        &[("app/unused.prism", unused), ("app/used.prism", &used)],
+    );
+    for (entry, linked, printed) in [("unused", false, "ab\n"), ("used", true, "b\n")] {
+        let path = root.join(format!("app/{}.prism", entry));
+        let program = prism_cli::compile_program_with(&path, &RunOptions::default())
+            .unwrap_or_else(|error| panic!("{}", error.render()));
+        assert_eq!(
+            outcome(&program, "prism/text/get_or_null"),
+            Some(Precompiled)
+        );
+        assert_eq!(
+            program.program.table().get(last).is_some(),
+            linked,
+            "{}",
+            entry
+        );
+        let output = Command::new(env!("CARGO_BIN_EXE_prism"))
+            .current_dir(&root)
+            .env("PRISM_CACHE", "off")
+            .args([
+                "run",
+                "--check-allocations",
+                &format!("app/{}.prism", entry),
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&output.stdout), printed);
+        assert_eq!(output.status.code(), Some(0));
+    }
+    fs::remove_dir_all(&root).ok();
+}
+
 /// standard-library: "A cold start compiles no library file": the todo app and a program that
 /// prints one string, run by `prism` without the build cache, take every library file they
 /// reach from the precompiled library.

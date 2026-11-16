@@ -41,7 +41,7 @@ mod test_support;
 #[cfg(test)]
 mod unwind_tests;
 
-pub use artifact::UnitArtifact;
+pub use artifact::{requirement_module, UnitArtifact};
 pub use dump::{dump_file, dump_instances, DumpError, InstanceDumpError};
 pub use entry::find_main;
 pub use error::{BackendError, CodegenError, CodegenErrorKind};

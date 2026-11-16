@@ -9,7 +9,9 @@
 //! program it serves never parses the file. A program takes a file from it only when the file's
 //! inputs are the entry's ([`LibraryImage::serves`]): its source byte for byte, its imports' ABI
 //! hashes, and the target identity, the compiler being the one that built the image by
-//! construction (D6).
+//! construction (D6). Each entry also lists what linking its unit needs of other units
+//! ([`UnitArtifact::link_requirements`]), so that a program decodes and defines the unit only
+//! when one of its units needs something of it.
 //!
 //! The format, written with `prism_mir::codec`: the magic `PRISMLIB`, the format version, the
 //! target identity, the module count, then an index sorted by module path, each entry its module
@@ -34,8 +36,8 @@ use std::path::{Path, PathBuf};
 const MAGIC: &[u8; 8] = b"PRISMLIB";
 
 /// The version of the image's format: an image of another version is read as no image. Version
-/// 2 added each module's package and Phase 1 (D8).
-pub const IMAGE_FORMAT_VERSION: u32 = 2;
+/// 2 added each module's package and Phase 1 (D8); version 3 each unit's link requirements.
+pub const IMAGE_FORMAT_VERSION: u32 = 3;
 
 /// One library file's outputs, as the builder writes them.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,6 +65,8 @@ pub struct ImageModule {
     pub records: Vec<(ContentHash, Vec<u8>)>,
     /// The encoding of its `UnitArtifact`.
     pub unit: Vec<u8>,
+    /// The encoding of its unit's link requirements, each name's bytes in order.
+    pub links: Vec<u8>,
 }
 
 /// One library file's outputs, read from an image: its bytes are the image's.
@@ -80,6 +84,7 @@ pub struct ImageEntry {
     pub summary: &'static [u8],
     pub records: Vec<(ContentHash, &'static [u8])>,
     pub unit: &'static [u8],
+    pub links: &'static [u8],
     /// The hash of the entry's body: the check and code key a program's plan gives the file,
     /// which no other entry and no cache key shares.
     pub key: ContentHash,
@@ -94,6 +99,22 @@ impl ImageEntry {
     /// The file's unit.
     pub fn unit(&self) -> Option<UnitArtifact> {
         UnitArtifact::decode(self.unit)
+    }
+
+    /// What linking the file's unit needs of other units
+    /// ([`UnitArtifact::link_requirements`]), read without decoding the unit, by the module
+    /// each name starts with, borrowed from the image.
+    pub fn link_requirements(&self) -> Option<Vec<LinkGroup>> {
+        let mut decoder = Decoder::new(self.links);
+        let count = decoder.sequence_length()?;
+        let mut groups = Vec::with_capacity(count);
+        for _ in 0..count {
+            groups.push(LinkGroup {
+                module: decoder.bytes()?,
+                names: decoder.bytes()?,
+            });
+        }
+        decoder.is_finished().then_some(groups)
     }
 
     /// The file's package segments.
@@ -141,6 +162,7 @@ impl ImageEntry {
                 .map(|(hash, bytes)| (*hash, bytes.to_vec()))
                 .collect(),
             unit: self.unit.to_vec(),
+            links: self.links.to_vec(),
         })
     }
 
@@ -148,6 +170,29 @@ impl ImageEntry {
     pub fn record(&self, hash: &ContentHash) -> Option<GenericRecord> {
         let (_, bytes) = self.records.iter().find(|(record, _)| record == hash)?;
         GenericRecord::decode(bytes)
+    }
+}
+
+/// The link requirements of an entry's unit that start with one module
+/// ([`ImageEntry::link_requirements`]): a program reads the names only when the module is one
+/// whose unit it has not linked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LinkGroup {
+    /// The module the names start with, `<module>::`.
+    pub module: &'static [u8],
+    names: &'static [u8],
+}
+
+impl LinkGroup {
+    /// The group's names, each's bytes.
+    pub fn names(&self) -> Option<Vec<&'static [u8]>> {
+        let mut decoder = Decoder::new(self.names);
+        let count = decoder.sequence_length()?;
+        let mut names = Vec::with_capacity(count);
+        for _ in 0..count {
+            names.push(decoder.bytes()?);
+        }
+        decoder.is_finished().then_some(names)
     }
 }
 
@@ -319,6 +364,7 @@ fn decode_entry(module: &'static str, bytes: &'static [u8]) -> Option<ImageEntry
         records.push((hash, decoder.bytes()?));
     }
     let unit = decoder.bytes()?;
+    let links = decoder.bytes()?;
     // The key is not checked against the body here: hashing every reached unit would cost a
     // start more than decoding it, and `the_shipped_library_is_the_library` compares every
     // entry with a fresh compilation.
@@ -339,6 +385,7 @@ fn decode_entry(module: &'static str, bytes: &'static [u8]) -> Option<ImageEntry
         summary,
         records,
         unit,
+        links,
         key,
     })
 }
@@ -389,6 +436,7 @@ fn encode_entry(module: &ImageModule) -> Vec<u8> {
         encoder.bytes(record);
     }
     encoder.bytes(&module.unit);
+    encoder.bytes(&module.links);
     let mut body = encoder.finish();
     let key = ContentHash::of(&body);
     body.extend_from_slice(&prism_mir::codec::encode(&key.0));
@@ -435,6 +483,7 @@ pub fn compile_library_file(
     let artifact = linker
         .compile_unit(&file.mir, &file.mir.module)
         .map_err(WorkspaceError::Backend)?;
+    let links = encode_link_requirements(artifact.link_requirements());
     let unit = artifact.encode().ok_or_else(|| {
         WorkspaceError::Backend(prism_codegen::BackendError::new(format!(
             "the unit of {} names what its encoding cannot",
@@ -466,7 +515,37 @@ pub fn compile_library_file(
             .map(|(generic, encoding)| (ContentHash(generic.record_hash), encoding))
             .collect(),
         unit,
+        links,
     })
+}
+
+/// The encoding of `names`, link requirements, as [`ImageEntry::link_requirements`] reads it:
+/// sorted, each once, grouped by the module each starts with
+/// ([`prism_codegen::requirement_module`]).
+pub fn encode_link_requirements<'a>(names: impl IntoIterator<Item = &'a str>) -> Vec<u8> {
+    let mut names: Vec<&str> = names.into_iter().collect();
+    names.sort_unstable();
+    names.dedup();
+    let mut groups: Vec<(&str, Vec<&str>)> = Vec::new();
+    for name in names {
+        let module = prism_codegen::requirement_module(name);
+        match groups.last_mut() {
+            Some((last, members)) if *last == module => members.push(name),
+            _ => groups.push((module, vec![name])),
+        }
+    }
+    let mut encoder = Encoder::new();
+    encoder.length(groups.len());
+    for (module, members) in groups {
+        encoder.bytes(module.as_bytes());
+        let mut inner = Encoder::new();
+        inner.length(members.len());
+        for name in members {
+            inner.bytes(name.as_bytes());
+        }
+        encoder.bytes(&inner.finish());
+    }
+    encoder.finish()
 }
 
 /// Builds the image of every module of `library` for the target of this process (D4 of
@@ -564,6 +643,7 @@ mod tests {
             summary: vec![1, 2, 3],
             records: vec![(ContentHash::of(b"r"), vec![4, 5])],
             unit: vec![6, 7, 8, 9],
+            links: encode_link_requirements(["prism/a::f", "prism/b::C", "prism/a::C"]),
         }
     }
 
@@ -593,6 +673,21 @@ mod tests {
             assert_eq!(entry.to_module().as_ref(), Some(written));
             assert_eq!(entry.records, [(ContentHash::of(b"r"), &[4u8, 5][..])]);
             assert_eq!(entry.unit, &written.unit[..]);
+            let groups = entry.link_requirements().unwrap();
+            let read: Vec<(&[u8], Vec<&[u8]>)> = groups
+                .iter()
+                .map(|group| (group.module, group.names().unwrap()))
+                .collect();
+            assert_eq!(
+                read,
+                [
+                    (
+                        &b"prism/a"[..],
+                        vec![&b"prism/a::C"[..], &b"prism/a::f"[..]]
+                    ),
+                    (&b"prism/b"[..], vec![&b"prism/b::C"[..]]),
+                ]
+            );
         }
         let (b, z) = (
             image.entry("prism/b").unwrap(),

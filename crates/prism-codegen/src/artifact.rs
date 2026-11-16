@@ -222,6 +222,48 @@ impl UnitArtifact {
     pub fn function_count(&self) -> usize {
         self.functions.len()
     }
+
+    /// What of other units linking the unit needs: the symbol of every function whose slot
+    /// its code or data names (`<symbol>` of `<symbol>#slot`), and the class,
+    /// `<module>::<Class>`, of every layout its offset cells, base cells and sized descriptors
+    /// read, each once (a declaration names a symbol once). Every name starts with the module
+    /// of the file unit that gives it, unless an instance unit gives it; nothing else of
+    /// another unit is linked to, since units call each other through slots alone and keep
+    /// their own descriptors (`compilation-and-abi`, "A Library Unit Is Linked When Something
+    /// of It Is").
+    pub fn link_requirements(&self) -> impl Iterator<Item = &str> {
+        self.declarations
+            .iter()
+            .filter_map(|declaration| match declaration {
+                Declaration::Data {
+                    name,
+                    linkage: Linkage::Import,
+                    ..
+                } => crate::symbols::slot_owner(name),
+                _ => None,
+            })
+            .chain(self.offset_cells.iter().map(|cell| cell.class.as_str()))
+            .chain(self.base_cells.iter().map(|cell| cell.class.as_str()))
+            .chain(
+                self.sized_descriptors
+                    .iter()
+                    .map(|descriptor| descriptor.base.as_str()),
+            )
+    }
+
+    /// The symbols of the functions the unit gives a slot.
+    pub fn slotted_functions(&self) -> impl Iterator<Item = &str> {
+        self.functions
+            .iter()
+            .filter(|function| function.has_slot)
+            .map(|function| function.name.as_str())
+    }
+}
+
+/// The module of the file unit that gives the function or class `name` of
+/// [`UnitArtifact::link_requirements`]: what precedes its first `::`.
+pub fn requirement_module(name: &str) -> &str {
+    name.split_once("::").map_or(name, |(module, _)| module)
 }
 
 // --- Encoding
