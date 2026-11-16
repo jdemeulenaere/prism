@@ -3213,6 +3213,13 @@ fn malformed_groups_rejected() {
             "fun",
             "expected ',' or '}' in an import group",
         ),
+        // The word `as` on the next line is a name missing its comma, not an alias that the
+        // group would accept as one more name.
+        (
+            "import /a/{b\nas}",
+            "as",
+            "expected ',' or '}' in an import group",
+        ),
     ] {
         let error = parse_source(source).expect_err(source);
         assert_eq!(error.code, "E2001", "{}", source);

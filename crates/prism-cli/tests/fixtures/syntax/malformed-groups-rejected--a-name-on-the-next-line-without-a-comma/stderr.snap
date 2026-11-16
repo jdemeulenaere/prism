@@ -1,0 +1,5 @@
+error[E2001]: syntax error
+  --> main.prism:4:1
+    4 | as}
+      | ^
+   = note: expected ',' or '}' in an import group, found 'as'

@@ -589,7 +589,11 @@ impl Parser {
                     self.bump();
                 }
                 TokenKind::RBrace => {}
-                TokenKind::Ident(word) if word == "as" => self.reject_import_alias(span)?,
+                // `as` on the name's line is an alias; on another line it is a name missing its
+                // comma, as any other name would be (below).
+                TokenKind::Ident(word) if word == "as" && self.peek().span.line == span.line => {
+                    self.reject_import_alias(span)?
+                }
                 TokenKind::Slash | TokenKind::Dot | TokenKind::DotDot | TokenKind::LBrace => {
                     return Err(ParseError::new(GROUP_NAME_MESSAGE, self.peek().span));
                 }

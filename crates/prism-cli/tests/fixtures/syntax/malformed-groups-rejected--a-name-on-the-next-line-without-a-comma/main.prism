@@ -1,0 +1,6 @@
+// expect: E2001
+// run: 1
+import /lib/{text
+as}
+
+fun main() {}
