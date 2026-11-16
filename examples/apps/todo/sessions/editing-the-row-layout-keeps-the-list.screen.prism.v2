@@ -77,9 +77,9 @@ package compose fun LeftCount(list: &TodoList) {
 // while `selected` and `onSelect` are the same.
 package compose fun FilterRow(selected: Filter, onSelect: &(Filter) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (filter in Filters) {
+        for (filter in Filter.entries) {
             Button(onClick = { onSelect(filter) }, enabled = filter != selected) {
-                Text(filter.label())
+                Text(filter.label)
             }
         }
     }

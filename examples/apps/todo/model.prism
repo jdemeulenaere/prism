@@ -52,28 +52,18 @@ package fun TodoList.remove(id: Int) {
     }
 }
 
-// Which items the list shows.
-package enum Filter : Copy {
-    All
-    Active
-    Done
-}
+// Which items the list shows, with the label of its button, as todo.kt's `TodoFilter`.
+package enum class Filter(val label: String) {
+    All("All"),
+    Active("Active"),
+    Done("Done");
 
-// Every filter, in the order the filter row shows them.
-package val Filters: List<Filter> = listOf(Filter.All, Filter.Active, Filter.Done)
-
-// The label of this filter's button.
-package fun Filter.label(): String = when (this) {
-    Filter.All -> "All"
-    Filter.Active -> "Active"
-    Filter.Done -> "Done"
-}
-
-// Whether this filter shows `todo`.
-package fun Filter.shows(todo: &Todo): Bool = when (this) {
-    Filter.All -> true
-    Filter.Active -> !todo.done.value
-    Filter.Done -> todo.done.value
+    // Whether this filter shows `todo`.
+    fun shows(todo: &Todo): Bool = when (this) {
+        All -> true
+        Active -> !todo.done.value
+        Done -> todo.done.value
+    }
 }
 
 // How many of `todos` are not done.
