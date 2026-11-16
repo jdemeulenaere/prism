@@ -269,6 +269,10 @@ struct Class {
     /// Whether it declares `var l<i>: Any? = null`, which `main` points at an object made
     /// before, so that objects of other units' classes hold and release each other.
     has_link: bool,
+    /// Private properties that only lay the object out (the translation has none): 0 none, 1
+    /// an `Int` before every other property, 2 a `String` and an `Any?` after `p<i>`. They
+    /// move the own part of every subclass, often another unit's (D13).
+    private_fields: u8,
     /// `init { println("C<i>.init ${m<k>(1)}") }`.
     init_call: Option<usize>,
     text: Option<Text>,
@@ -683,6 +687,7 @@ fn generate(seed: u64) -> Program {
             members: Vec::new(),
             has_string: rng.chance(40),
             has_link: rng.chance(30),
+            private_fields: rng.below(3) as u8,
             init_call: None,
             text: None,
             equality: false,
@@ -1759,7 +1764,24 @@ fn class_declaration(program: &Program, index: usize) -> String {
         format!(" : {}", supertypes.join(", "))
     };
     let mut text = format!("{}class C{}(a: Int){} {{\n", head, index, supertypes);
-    let _ = writeln!(text, "    public val p{}: Int = a * 2 + {}", index, index);
+    match class.private_fields {
+        1 => {
+            let _ = writeln!(text, "    private val h{}: Int = a + 1", index);
+            let _ = writeln!(
+                text,
+                "    public val p{}: Int = a * 2 + {} + h{} - (a + 1)",
+                index, index, index
+            );
+        }
+        2 => {
+            let _ = writeln!(text, "    public val p{}: Int = a * 2 + {}", index, index);
+            let _ = writeln!(text, "    private val hs{}: String = \"h${{a}}\"", index);
+            let _ = writeln!(text, "    private var hl{}: Any? = hs{}.length", index, index);
+        }
+        _ => {
+            let _ = writeln!(text, "    public val p{}: Int = a * 2 + {}", index, index);
+        }
+    }
     if class.has_string {
         let _ = writeln!(text, "    public val s{}: String = \"s${{a}}\"", index);
     }
