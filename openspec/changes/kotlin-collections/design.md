@@ -1,0 +1,472 @@
+# Design: kotlin-collections
+
+## Context
+
+See `proposal.md`. This is the second half of stage 3 of [`memory-model.md`](../../../docs/design/memory-model.md) and the collections part of packet 15 of [`surface.md`](../../../docs/design/surface.md) (`stdlib-core`, its §5 tier 1). It builds on `generic-classes` (implemented, under review; its D20 is the contract), on `strings-as-objects` (archived; the model for a flag day of this kind: the object beside the old value, the switch, the semantics, fixtures converted rather than deleted) and on `error-unwinding` (archived: errors unwind over frame records to a protected call; a runtime operation that calls user code holds nothing across the call). Every decision is the owner's ([D-003](../../../docs/decision-log.md)); those that change what users write are marked **for the owner** and listed in "Open Questions" with a recommendation.
+
+**Baseline.** `main` at `2ffd592c` (2026-11-16): `error-unwinding` archived, `generic-classes` merged and under review (its deltas not yet in the main specs), `strings-as-objects` archived. The probes and measurements below ran on the release `prism` of `30a19322` (the same compiler for everything they touch) on the reference machine (M4 Pro), at load averages 4 to 30 from other agents' builds; figures in ns are medians of interleaved runs and are upper bounds, to be retaken by `collection_timing.rs` (task group 9) on a quiet machine. Kotlin 2.1.10, run offline from the local Maven cache with JDK 21, answered every Kotlin question this design cites ("Kotlin 2.1" below; the program is in this proposal's scratch directory, not committed).
+
+**What exists, where this packet touches it.**
+
+- **The built-in list.** `Type::List(Box<Type>)` (`prism-typed-tree/src/types.rs`, 119 matches of `Type::List` in 48 files), a `PrismList { pointer, size, capacity }` laid out per element type (`prism-codegen/src/layout.rs`), grown and shifted by `prism-runtime/src/list.rs` (363 lines), with per-type drop, clone, equality and index-of glue (`glue.rs`, `equality.rs`); its members are intrinsic extensions of the member file `library/prism/collections/list.prism` (`intrinsics.rs`, `BuiltinFunction::List*`); `for` over it is `ForIteration::List` (`checker/statements.rs`, `mir/build/control_flow.rs` `lower_for`); elements are places (`mir/build/place.rs`); a vararg is a list built before the call (`checker/arguments.rs`, `typed-tree` "Vararg Arguments Are List Constructions"). Eleven helper files (`map`, `filter` (consuming), `for_each`, `any`, `all`, `none`, `count`, `index_of_first`, `fold`, `sum_of`, `join_to_string`) take `(&T) -> R` callbacks.
+- **Generic classes** (`generic-classes`): one body per member over words, declaration-site variance, `@UnsafeVariance` on a whole parameter type only, `Comparable<in T>` and `Comparator<in T>`, operator members `compareTo` and `contains` (D13); `get`, `set` and `iterator` members are `E4035` (probed: `operator fun get` in a class is `E4035` and its use `E4002`). A type argument must have a word form (`E4048`, D4): structs, enums, lists, function types and `Unit` have none. In members' declared types a parameter may not sit inside a list or a function type (`E4044`, D5).
+- **Probed** on today's compiler (programs in the scratch directory): a generic interface with an abstract property, default methods, `@UnsafeVariance E` and an extension `fun <T> Coll<T>.firstOr(...)` run under the allocation check; `x as E` in a generic class is accepted and unchecked; an interface declared inside an interface is `E2001` ("Interfaces declared in a body are not supported yet"); `@UnsafeVariance` on a type argument (`Collection<@UnsafeVariance E>`) is still `E4049`; a member `add(x)` beside an extension `add(index, x)` is `E4010` and the two-argument call `E4004` (members are not overloaded yet); a bare type parameter as a receiver (`fun <A, B> A.to(that: B)`) is `E2001`; boxed `0.0` and `-0.0` are unequal and two boxed NaNs equal, as Kotlin's `Double.equals`.
+- **A crash found while probing, not this packet's**: in a generic class, `other === this` (`override fun equals(other: Any?): Boolean { if (other === this) return true; ... }`) panics the type checker (`checker/expressions.rs:1668`, "only arithmetic, equality and ordering operators are reported by their text"); the same in a non-generic class, or with `this` first stored in an `Any?` local, runs. Every collection's `equals` starts with that line, so it is fixed first (task 1.3) as a plain fix of `generic-classes` with a regression fixture.
+
+## Reconciliation
+
+**At the proposal (2026-11-16, `2ffd592c`).** `error-unwinding` is archived; its requirements are in the main specs and nothing here modifies them. `generic-classes` is merged but not archived: its deltas add requirements this packet builds on ("A Type Argument of a Class or Interface Has a Word Form", "Type Parameters in Members' Declared Types Are Words", "Comparable and Comparator" with its scenario "Numbers are not comparable yet", "Ordering and Membership Operators May Be Members"), which do not exist in the main specs yet, so this packet cannot MODIFY them and ADDs requirements that state what changes instead. When `generic-classes` archives, the first task of the apply turns those ADDED requirements into MODIFIED blocks of its requirements where they contradict one (the scenario "Numbers are not comparable yet" above all), copying the main text of that day. Every MODIFIED block here is copied from the main specs of `2ffd592c`. The diagnostics catalog is a table outside the requirements: its rows are edited in place by the tasks, as `generic-classes` does.
+
+## Goals / Non-Goals
+
+**Goals:**
+- Kotlin's collections with Kotlin's results wherever both compile (D-017's first rule), checked against Kotlin 2.1; where Prism rejects, the error says what to write.
+- A list, set and map are shared objects: no memory syntax around them, no single-owner error naming them.
+- One compiled body per collection class whatever its type arguments; nothing per element type in the backend.
+- The frames of `app_frame_timing` keep their allocations exactly and their instructions within their bounds (D20); the million-adds benchmark keeps its target.
+- Every commit green; three stopping points where the system is consistent (before the switch, after it, after the deletion).
+
+**Non-Goals:**
+- `Sequence`, `Array<T>` and the primitive arrays as user types (`primitive-arrays` follows; D4), `subList` and `listIterator` (views), `groupingBy`, persistent and immutable collections (`kotlinx.collections.immutable`), coroutine flows, `buildList`, `List(n) { }` (needs a function type stored in a generic class, D5 of `generic-classes`), sorting other than the stable sorts of D8.
+- `inline` operators (`inline-functions`), function values in collections (`shared-function-values`), data classes and enum classes as elements (`data-enum-sealed`), `for ((k, v) in map)` (destructuring, `data-enum-sealed`), `SnapshotStateList` as a `MutableList` (stage 4).
+
+## Decisions
+
+### D1. Order, and what this packet needs from others
+
+| Needed | From | If it has not landed |
+|---|---|---|
+| Overloaded member functions (`add(element)` and `add(index, element)`, `addAll` likewise) and secondary constructors (`ArrayList(elements)`, `HashMap(map)`) | `class-constructors-and-overloads` (`ROADMAP.md`, specified, group 9 of `classes`) | **Recommended: land it before group 4.** Otherwise group 4 declares `add(index, element)` as `addAt` internally and the two overloads wait, which leaves `list.add(0, x)`, common in Kotlin, rejected: worse than waiting. |
+| Generic classes archived | `generic-classes` review | Group 1 re-copies its blocks (Reconciliation). |
+| Data classes, enum classes | `data-enum-sealed` | Not needed: D5. If it is being implemented when group 5 starts, the struct models become data classes directly. |
+| Function values as objects | `shared-function-values` | Not needed: function types stay `E4048` as elements (D5). |
+| `inline` | `inline-functions` | Not needed: D8. |
+
+### D2. The interfaces and their names: built-in names declared in member files (for the owner)
+
+The interfaces are Kotlin's, declared in Prism with Kotlin's variance and members (Kotlin's common `kotlin.collections`), one concept per file:
+
+| Member file | Declares |
+|---|---|
+| `/prism/collections/iterator` | `Iterator<out T>` (`operator fun hasNext()`, `operator fun next()`), `MutableIterator<out T>` (`remove()`) |
+| `/prism/collections/iterable` | `Iterable<out T>` (`operator fun iterator()`), `MutableIterable<out T>` |
+| `/prism/collections/collection` | `Collection<out E>` (`size`, `isEmpty()`, `contains`, `containsAll`), `MutableCollection<E>` (`add`, `remove`, `addAll`, `removeAll`, `retainAll`, `clear`) |
+| `/prism/collections/list` | `List<out E>` (`get`, `indexOf`, `lastIndexOf`), `MutableList<E>` (`set`, `add(index, element)`, `addAll(index, elements)`, `removeAt`) |
+| `/prism/collections/set` | `Set<out E>`, `MutableSet<E>` |
+| `/prism/collections/maps` | `Map<K, out V>` with `Map.Entry<out K, out V>` (`size`, `isEmpty()`, `containsKey`, `containsValue`, `get`, `getOrDefault`, `keys`, `values`, `entries`), `MutableMap<K, V>` with `MutableMap.MutableEntry<K, V>` (`put`, `remove`, `putAll`, `clear`, `setValue`; `keys`, `values`, `entries` mutable) |
+
+(`maps`, plural, because `/prism/collections/map` is the `map` operator's file, imported by name today.) As in Kotlin, the interfaces declare their members abstract (`isEmpty()` included; `AbstractCollection` is where Kotlin writes its body) except `Map.getOrDefault`, and the classes implement them, so a member file is declarations only: measured, 80 lines of such interfaces cost 0.5 ms of a cold run (D19).
+
+**The names `Iterator`, `MutableIterator`, `Iterable`, `MutableIterable`, `Collection`, `MutableCollection`, `List`, `MutableList`, `Set`, `MutableSet`, `Map` and `MutableMap` are in scope in every file without an import**, as `List`, `String` and `Any` are today: the compiler reads the six files as member files, the zero-marker invariant's one exception ("the members of the built-in types, which the library's two member files declare for every workspace file"). Nothing else of the collections is: `ArrayList`, `HashMap`, `Pair`, `listOf`, `mapOf` and every operator are imported from their files, as `listOf` and `map` are today (D-013).
+
+Options:
+- **(a) Built-in names in member files (recommended).** `List<Todo>` keeps working without an import line in every file that writes it (about 540 fixture cases, every example); Kotlin imports these names by default too. The exception widens from two files to seven (`primitives`, the six above, and nothing else), all declarations, read by every program: the `system-invariants` spec's wording changes ("the library's member files"), which is why this goes to the owner, though no file gains a dependency it does not name today beyond what `List` already was.
+- (b) Only `List` built in, the others imported: an exception for one interface whose supertypes and subtypes must be imported to be named; `MutableList` would need an import that `List` does not. Inconsistent.
+- (c) Every name imported (`import /prism/collections/list` to write `List<Todo>`): the purest reading of D-013, an import line in about 600 files and every port, for a name that every Kotlin file uses.
+
+**Compile-time cost.** Five more member files (six collection files, `list` rewritten) parsed and their ABIs read by every program: measured 0.5 ms cold for 80 lines of such declarations (D19), and about 3 µs per unit warm (`explicit-file-imports`). Nothing per use.
+
+Rejected: **the interfaces built into the compiler** (as `List` is today): a second description of types the library can declare, and bodies (defaults, `Map.getOrDefault`) the compiler would have to write.
+
+### D3. Representation: Prism classes over one runtime array
+
+**The runtime gives one object kind, the array** (`prism-runtime/src/array.rs`, `prism-object`'s `ArrayContents`): the 16-byte header, a 32-bit length, and the elements inline, of one of two kinds fixed at allocation: **words** (8 bytes; released element by element when the array is freed) or **32-bit integers** (4 bytes; no release). Its descriptor is the runtime's (as the string's is), with drop and trace entries for word arrays. An array never grows: a new one is made and the old released. Static empty arrays of each kind exist (count 2^62, no allocation). It is not a user type: the library sees it as `internal` built-in types `WordArray` and `IntArray` (`Type::WordArray`, `Type::IntArray`), whose members are intrinsics lowered inline: `size`, `get(i)` (a load and a share), `set(i, w)` (store, then release the old word), and runtime calls for `WordArray(n)`, `copyOf(n)`, `copyInto(destination, at, from, to)` and `fill`. Bounds are checked by the classes, which know their own size, so the array's `get` checks against its length only in debug builds.
+
+**The classes are written in Prism** (`library/prism/collections/array_list.prism`, `hash_map.prism`, `hash_set.prism`, `empty.prism`, ...), generic classes compiled once:
+
+```kotlin
+public class ArrayList<E>(initialCapacity: Int = 10) : MutableList<E>, RandomAccess {
+    private var elements: WordArray = ...       // the runtime's empty word array until the first add
+    private var length: Int = 0
+    internal var modifications: Int = 0          // Kotlin's modCount
+    override val size: Int get() = length
+    override operator fun get(index: Int): E { checkIndex(index); return elements.get(index) as E }
+    override fun add(element: E): Boolean { modifications += 1; if (length == elements.size) grow(); elements.set(length, element); length += 1; return true }
+    ...
+}
+```
+
+`HashMap<K, V>` (open; `LinkedHashMap<K, V> : HashMap<K, V>` adds nothing, both keep insertion order, as `surface.md` §5 decided) is an insertion-ordered open-addressing table: entries in insertion order in `hashes: IntArray`, `keys: WordArray`, `values: WordArray`; an index `IntArray` of entry numbers (0 empty) probed linearly at most three quarters full, with backward-shift deletion; a removed entry leaves a hole (its key the runtime's static `REMOVED` word) that iteration skips and growth compacts (when holes pass half the live entries, or at growth). `HashSet<E>` is the same without values (`LinkedHashSet<E> : HashSet<E>`). This is CPython's dictionary and the order Kotlin's `LinkedHashMap` gives; Kotlin 2.1 prints `{a=4, z=3}` after removing `z`, adding it again and replacing `a`, and the scheme gives that.
+
+**Why classes in Prism, and not a runtime in Rust** (the two weighed, as the orchestrator asked):
+
+| | Prism over an array (chosen) | Rust runtime with protected calls |
+|---|---|---|
+| User code (`equals`, `hashCode`, `compareTo`, a comparator, a predicate) | an ordinary call of generated code: an error unwinds over the frame's records like any; a `var` or a local read again after the call sees the map as it is now | a protected call per callback (about 40 instructions, D-018), a re-raise after the Rust frame returns, every Rust borrow and lock released before each call, and an entry per operation in `runtime_calls.rs` |
+| Today's adapters (`prism_rt_word_equals` reaching an override) | not used for user code: D9 calls overrides from generated code | an error in a user `equals` reached through them ends the program (`execution`, "A Runtime Error in a Hook Ends the Program") |
+| The old model | `WordArray` is a counted reference whose operations run no Prism code, so a `var` property of it is unguarded, as a `var` string is (`strings-as-objects` D11) | none |
+| Speed | Cranelift code with records; D6's fast paths for the hot operations; measured models below | Rust's, plus a protected call per callback |
+| Hot reload, `prism dump-*`, the allocation check, ahead-of-time builds | as for any library class | a second implementation the tools do not see |
+
+**The modification count and user code.** A map operation that calls `equals` or `hashCode` of a key reads its arrays and its count again after each call; if the count moved (the callee changed the map), it raises `ConcurrentModificationException`. Kotlin on the JVM leaves that case unspecified (a `HashMap` changed by its key's `equals` can lose or duplicate an entry); a raised error is the safe reading of "unspecified", and no program that Kotlin runs correctly sees it. A local holding the old array keeps it alive by its count, so nothing is read freed.
+
+**Read-only views.** `listOf(a, b)` gives the `ArrayList` its vararg built (D12) as a `List<T>`; `mutableListOf()` a new `ArrayList`; `emptyList()` and `listOf()` the static `EmptyList` object, as `emptySet()`, `emptyMap()` give `EmptySet`, `EmptyMap`. A `List<T>` obtained from a `MutableList<T>` is the same object (Kotlin: yes). A program that casts a `listOf` result to `MutableList` and adds to it succeeds where the JVM throws `UnsupportedOperationException` (an `Arrays.asList`); Kotlin/Native's `listOf` gives an `ArrayList` too, and Kotlin's documentation calls the cast a broken program, so it is a listed difference, not a bug (the guide's §6).
+
+**Memory per element.** `List<Int>`, `Float`, `Char`, `Boolean`, `Byte`, `Short`: 8 bytes (a tagged word; 4 today for `Int`). `List<Long>`, `List<Double>`: 8 bytes and a 32-byte box each (8 today), as on the JVM (D-009). Objects and strings: 8 bytes (today 8 for a share, 32 for a string before `strings-as-objects`). A list itself: a 40-byte object and its array (16 + 8 per slot), two allocations once it holds anything (one today). A map entry: 4 + 8 + 8 bytes and at most 5.3 bytes of index, about 26 bytes, boxes aside.
+
+**Compile-time cost.** None per element type: one body per member for every program. The old list's per-type layouts, glue and helper instances leave (D18).
+
+Rejected:
+- **The classes in Rust** (above).
+- **`ArrayList` with a runtime-defined layout** (the runtime writing its fields): needed only by the toolkit's lists, which D14 builds through runtime entry points that take an `ArrayList` made in Prism.
+- **A buffer that grows in place behind a pointer** (three objects per list) and **elements inline per type** (storage per representation, which D-009 rejected).
+- **Open hashing with chained nodes** (Java's): an allocation per entry; **Swiss tables**: SIMD groups Cranelift does not give us portably, for maps of tens of entries.
+
+### D4. Numbers: words, boxes, and primitive arrays next
+
+A `List<Int>` holds tagged words: no allocation per element, a tag on the way in and a checked untag on the way out (0.01 to 0.18 ns, `generics.md`). A `List<Long>` or `List<Double>` boxes each element (2.3 ns made, D-009), as the JVM does. Measured in the model (D20): an `ArrayList` read and unboxed, 0.66 ns inline after the class test, against 0.30 for Rust's `Vec<i32>`.
+
+**The toolkit does not regress for it**: no file of `library/prism/compose` holds a list of numbers (checked by `rg 'List<(Int|Long|Double|Float)'`: none); its lists are of measurables (D14), and text is strings. The examples hold none either.
+
+**Primitive arrays come next** (`primitive-arrays`, a small packet once the array object exists: `IntArray`, `LongArray`, `DoubleArray`, `FloatArray`, `BooleanArray`, `CharArray`, `ByteArray`, `ShortArray` as public classes over element kinds of the same object, with `toList()`, iteration and `contentEquals`). This packet's `IntArray` stays internal. Nothing measured asks for them now; a port that holds megabytes of `Double` in a list is where they matter, and `androidx.collection`'s `MutableIntList` follows them.
+
+### D5. Element types and the old model (for the owner)
+
+By `generic-classes` D4 an element must have a word form: a number, `Char`, `Boolean`, `String`, a class, an interface, `Any`, `Rc<T>`, a collection (now), a type parameter that is a word, or a nullable of one. A `struct`, an `enum`, a function type and `Unit` are not, so after the switch `List<Point>` of a `struct Point` is `E4048`.
+
+**Counted on `2ffd592c`** (a script over the fixtures' sources, in the scratch directory): 541 fixture cases name `List`, `listOf`, a state list or a `vararg`; **about 90 of them hold a struct as an element** (69 by a written element type; operators 20, references 17, execution 21, collections 9, others 23), **1 an enum**, **5 a function type**, none `Unit`. In `examples/`: **1 line** (`package val Filters: List<Filter> = listOf(Filter.All, ...)`, an enum, in the todo app); the todo app's items are already `Rc<Todo>`, a word. In the library: `List<Measurable>` of a `Copy` struct (the toolkit, D14) and the demo's `List<Placeable>`.
+
+Options:
+- **(a) Models become classes now (recommended).** A struct element is `E4048` with help "declare `Point` as a class; data classes come with `data-enum-sealed`", an enum element likewise ("enum classes come with `data-enum-sealed`"). The 90 struct cases become classes (most of them test the old model's element places and borrows and change anyway, D13); the enum case and the todo app's `Filters` are rewritten (the filter row iterates `Filter.All`, `Active`, `Done` through a `when` over an index, three lines). The Kotlin developer writes `class` or `data class` for models, which Kotlin code already does: `struct` is Prism's and leaves at stage 7.
+
+  The todo model, before and after:
+
+  ```kotlin
+  // before                                              // after
+  package struct Todo {                                  package class Todo(val id: Int, val title: String) {
+      val id: Int                                            val done: MutableState<Bool> = mutableStateOf(false)
+      val title: String                                  }
+      val done: MutableState<Bool> = mutableStateOf(false)
+  }
+  package fun sampleTodos(count: Int): List<Rc<Todo>> {  package fun sampleTodos(count: Int): List<Todo> {
+      var todos: List<Rc<Todo>> = listOf()                   val todos = mutableListOf<Todo>()
+      for (n in 1..count) {                                  for (n in 1..count) {
+          todos.add(Rc(Todo(n, "Item $n", ...)))                 todos.add(Todo(n, "Item $n", ...))
+      }                                                      }
+      return todos                                           return todos
+  }                                                      }
+  ```
+
+  (`Rc<Todo>` keeps working as an element; the example drops it because a class is shared already. The `TodoList` struct holding the state list stays a struct until stage 4.)
+- **(b) The switch waits for `data-enum-sealed`.** Groups 1 to 4 land now (the collections beside the old list, stopping point 1); the flag day follows data classes and enum classes, and struct models become data classes in one step. Costs: stage 3 ends one packet later, and with it stage 6 (which needs every type argument to be a word); the same 90 cases change, later.
+- (c) **A boxed form for structs and enums**, rejected by `generic-classes` D4 and again here: a descriptor per struct per unit with equality, hash and text from struct glue, an unbox that copies, `xs[i].done = true` silently writing a copy (a struct element read from a list is a value now), all deleted one stage later.
+
+**Function values in lists** (`List<() -> Unit>`, calc.kt's `Map<String, (List<Double>) -> Double>`): `E4048` with help "until function values are objects (`shared-function-values`)"; the 5 fixture cases expect it. **`List<Unit>`**: `E4048`, as Kotlin allows it and nobody writes it.
+
+### D6. Iteration: Kotlin's protocol, an index loop for `ArrayList`
+
+`for (x in e)`: `e` evaluated once; if its type has an `operator fun iterator()` (a member, the interface's, or an extension in scope), the loop calls it once and then `hasNext()` before each iteration and `next()` for each element, each found on the iterator's type as an `operator` member or extension, as Kotlin specifies. The variable is a value (a share of an object, a copy of a scalar), fresh per iteration, released at its end. `Range` and `String` loops are unchanged, and so is the cursor protocol (`operators`) for old-model types that declare it (the state list keeps it, D14): a type with both is iterated by Kotlin's protocol.
+
+**The index loop.** When `e`'s static type is `ArrayList<T>`, or an interface `ArrayList` implements (`Iterable`, `Collection`, `List` and their mutable forms), the loop tests the object's class id against `ArrayList`'s (one load and a compare with an immediate, D-019) and, when it matches, runs Java's `ArrayList.Itr` inline, with the same observable answers:
+
+```
+val expected = list.modifications; var cursor = 0
+while (cursor != list.length) {                 // hasNext
+    if (list.modifications != expected) raise ConcurrentModificationException
+    if (cursor >= list.length) raise ConcurrentModificationException
+    val x = list.elements[cursor]; cursor += 1  // next
+    body
+}
+```
+
+So, as Kotlin 2.1 does: an `add` during the loop raises at the next step; removing the second-to-last element ends the loop without an error (`[1, 3]`); removing the last raises; `xs[0] = x` (not structural) raises nothing. Any other class takes the protocol and allocates its iterator (3 ns and a free).
+
+**Gate 3.** A frame that changes nothing runs no loop. The loops the frames run are the measure policies' over `ArrayList`s (D14: index loop, no allocation) and the todo screen's over a `SnapshotStateList` (cursor protocol, unchanged), so no frame gains an allocation; `app_frame_timing` checks it exactly (D20).
+
+**Run-time cost** (model, D20): 0.53 ns an element for the index loop (today's loop: 0.46), against 8.6 ns for `hasNext()` and `next()` through interface calls measured on today's compiler. **Compile-time cost**: the loop's two forms are emitted once per `for` over an interface type: one test, the inline loop and the protocol loop; a `for` over a `Range`, a `String` or a class other than `ArrayList` emits one form.
+
+Rejected: **an index loop for any `List`** (`for (i in 0 until size) get(i)`): a `List` written by a user, or a `SnapshotStateList` later, may iterate otherwise, and a concurrent change would read or skip elements instead of raising. **The protocol everywhere**: 18 times today's cost per element and an allocation per loop in frames. **Escape analysis of the iterator**: not the compiler's kind of analysis (nothing across functions).
+
+### D7. Indexing and membership as operator members
+
+`get`, `set`, `iterator` and `contains` may be `operator` members of classes and interfaces (`generic-classes` D13 kept `get`, `set` and `iterator` out); an override is an operator without writing it. `a[i]` calls `get`, `a[i] = v` calls `set`, `a[i] op= v` calls `get` then `set` with `a` and `i` evaluated once, `x in a` calls `contains`, `for` calls `iterator`. The result of `a[i]` is a value, never a place: `xs[i].done = true` writes the property of the object `get` returned, as in Kotlin. The old conventions (extension `get` returning `&E`, a `mut` `get`) stay for old-model types until stage 7.
+
+**The inline `get`.** As for loops, `xs[i]` and `xs.size` on a receiver whose static type is an interface `ArrayList` implements test the class id and, on `ArrayList`, read the field and the array inline (bounds check against `length`, load, share); otherwise they call through the interface. `set` and `add` call the member (a call to a final class's member is direct when the receiver's type is `ArrayList`). Measured model: 0.66 ns for the inline read against 1.00 ns through a function table in Rust, and 5.0 ns through an interface call with today's records of word results; today's inline list reads in 0.5 ns. **Compile-time cost**: one more block per `get` or `size` site on an interface receiver.
+
+Rejected: **devirtualizing by type alone** (a `List` may be any class); **no inline path** (indexing ten times slower in loops, and `list_timing` over its target).
+
+### D8. Operators without `inline`
+
+The operators are generic extension functions (`fun <T, R> Iterable<T>.map(transform: (T) -> R): List<R>`), one file each, or one per family of overloads (`sum`, `sorted*`, `joinToString`), instantiated per type-argument list until stage 6, as every generic function is. Inside an instance `T` is concrete, so the lambda takes and returns typed values (an `Int` lambda gets a raw `Int`; `generic-classes` D20). The lambda is an ordinary function parameter: it is called, never stored, so under the old model it may borrow its caller's locals (an unmarked function parameter that does not escape, `references`), and needs no `escaping`. The list built is an `ArrayList` sized when the receiver is a `Collection` (`collectionSizeOrDefault`).
+
+**The set**, from the study programs and the examples: `forEach`, `forEachIndexed`, `map`, `mapIndexed`, `mapNotNull`, `flatMap`, `filter`, `filterNot`, `filterNotNull`, `any`, `all`, `none` (with and without a predicate), `count`, `first`, `firstOrNull`, `last`, `lastOrNull`, `find`, `findLast`, `indexOfFirst`, `indexOfLast`, `sumOf` (an `Int` selector; `Long` and `Double` selectors are overloads by the lambda's result, which one-pass checking cannot choose, and wait for `inline-functions`' or an explicit name), `sum` of `Iterable<Int>`, `Iterable<Long>` and `Iterable<Double>`, `min`, `max`, `minOrNull`, `maxOrNull`, `minByOrNull`, `maxByOrNull`, `sorted`, `sortedDescending`, `sortedBy`, `sortedByDescending`, `sortedWith`, `sort`, `sortBy`, `sortWith`, `reversed`, `distinct`, `take`, `drop`, `joinToString` (separator, prefix, postfix, a transform or none), `toList`, `toMutableList`, `toSet`, `toMutableSet`, `toMap` (of pairs), `plus` and `minus` (an element or a collection), `getOrNull`, `getOrElse`, `withIndex`, `associateBy`, `associate`, `groupBy`, `MutableList.removeAll { }` and `retainAll { }`, `MutableMap.getOrPut`, `Map.getValue`, `Map.forEach`, `Map.toList`, `mapValues`, `filterKeys`, `filterValues`, `indices`, `lastIndex`, `isNotEmpty`, `isNullOrEmpty`, `orEmpty`. On strings: `split(vararg delimiters: String)` (Kotlin's results for empty parts and limits), `lines()`, `toList()`, and `Iterable<String>.joinToString` replaces the old helper. Every name the six study programs and the examples use is in it, except `random` (`kotlin.random`, tier 2), `groupingBy().eachCount()` (a `Grouping` holds a function over its type parameter: `generic-classes` D5) and `sumOf` with a `Double` selector.
+
+**Sorting.** `sorted*` copy into a new array and run a stable merge sort (insertion sort below 16 elements, then merges; Kotlin's are stable: `sortedBy` keeps `[c, b, a, d]` in Kotlin 2.1's order), comparing through `compareTo` or the comparator, ordinary calls whose errors unwind. `sort*` on a `MutableList` sort a copy and write it back, then raise `ConcurrentModificationException` if the list changed meanwhile (the JVM's `ArrayList.sort`). Needs `Int`, `String` and the other scalars to be `Comparable` (D17).
+
+**Cost.** An instance per type-argument list (the `inst` stage, 57 to 76% of a cold build in generic-heavy programs, `generics.md`), each instance's loop taking D6's index loop. Measured today: a `map` then `filter` chain over 1,000 `Int`s costs about 2 ns an element per operator; the target after is 6 ns (D20).
+
+**When `inline-functions` lands**, the operators become `inline fun` as Kotlin's are, with nothing to change in programs: their lambdas then run in the caller's frame (non-local `return`, typed accumulators without words), and the instances go. **When `shared-function-values` lands**, nothing here changes: the lambdas are not stored. **Stage 6** deletes the instances of the non-inline ones.
+
+Rejected: **operators as members of the interfaces** (Kotlin's are extensions, and a member's function type over `T` is `E4044`); **compiler intrinsics for `map` and `filter`** (a second implementation that `inline` replaces).
+
+### D9. Equality, hash and text: Kotlin's, from generated code
+
+The classes override `equals`, `hashCode` and `toString` with Kotlin's `AbstractList`, `AbstractSet` and `AbstractMap` rules, checked against Kotlin 2.1:
+
+- `==` of two lists: the other is a `List` (any class), the same size, and elements equal pairwise by `==` (identity first). `listOf(1, 2, 3) == mutableListOf(1, 2, 3)` is `true`; a list is never equal to a set (`false`); two sets are equal when the other is a `Set` of the same size containing every element; two maps when the other is a `Map` of the same size with equal values for every key. `===` is identity: collections are objects.
+- `hashCode()`: a list `31 * h + (e?.hashCode() ?: 0)` from 1 (`[1, 2, 3]` gives 30817), a set the sum of its elements' hashes (`{1, 2, 3}`: 6), a map the sum of `key.hashCode() xor value.hashCode()` (`{a=1}`: 96), an entry `key xor value`, a pair `31 * first + second` (`("a", 1)`: 3008).
+- Text: `[1, 2, 3]`, `[[1], [], [2, 3]]`, `[a, null, b]`, `{a=1, b=2}`, `(a, 1)`, `a=1`, `IndexedValue(index=0, value=a)`; a collection holding itself prints `(this Collection)` and a map `(this Map)`.
+- Elements compare by the word operations of `uniform-words` D15: a boxed `0.0` is not equal to a boxed `-0.0` and two boxed NaNs are equal (probed), so `listOf(Double.NaN) == listOf(Double.NaN)` is `true` and `listOf(0.0) == listOf(-0.0)` `false`, as Kotlin 2.1.
+
+**User overrides are called from generated code.** Today `==` on words calls `prism_rt_word_equals`, a Rust function that reaches a class's `equals` through the descriptor's adapter under a protected call that ends the program on an error. For the collections, and for every `==`, `hashCode()` and `toString()` on a word in generated code, the backend emits the test in line (identical words, immediates, null) and calls the descriptor's entry from generated code when both are objects, so an error in a user's `equals` or `hashCode` unwinds to the program's handler as in Kotlin. The Rust runtime's own calls of those entries (leak reports, printing from Rust) keep the protected call. Cost: a few instructions of code per word `==`; the run-time path is the same.
+
+A recursion through a structure that holds itself other than directly (a list holding a list holding the first) recurses as on the JVM, until the stack check raises its stack overflow.
+
+### D10. Errors: Kotlin's exceptions, raised and recoverable
+
+Three run-time error kinds join the runtime (`panic.rs`, `errors.rs`), raised by the classes through private externals and reported like the others (D-018: an error in a handler does not end the app); `exceptions-surface` makes them Kotlin's classes, catchable:
+
+| Kind | Message (Kotlin 2.1 on the JVM) | Raised by |
+|---|---|---|
+| `IndexOutOfBoundsException` | `Index 3 out of bounds for length 1` | `get`, `set`, `removeAt`, `add(index, e)` (`Index: 3, Size: 1` on the JVM for `add`, Prism uses one form), the inline read |
+| `NoSuchElementException` | `List is empty.`, `Collection contains no element matching the predicate.`, `Key b is missing in the map.`, none for an iterator past its end | `first`, `last`, `min`, `max`, `getValue`, `next()` |
+| `ConcurrentModificationException` | none | an iterator or index loop whose collection changed structurally (`add`, `remove`, `clear`, a new key; not `set`, not replacing a value, not adding an element a set holds), a sort that saw a change, a map operation whose key's `equals` changed the map |
+
+The JVM's messages differ between `listOf` (`Index: 1, Size: 1`), `emptyList()` (`Empty list doesn't contain element at index 0.`) and `ArrayList`; Prism gives the `ArrayList` message for every list, a difference in text only, listed in the guide. The old list's errors (`list index 3 out of range for size 1`, `removeLast() on an empty list`) go.
+
+Each mutation-during-iteration case, as Kotlin 2.1 answers it, is a scenario: `add` in a `for` (raises), `remove` of the second-to-last (ends, `[1, 3]`), `remove` of the last (raises), `set` (no error, `[3, 2, 3]`), `clear` (raises), a new map key over `keys` (raises), an existing key replaced (no error), a set given an element it holds (no error), `forEach` adding (raises).
+
+### D11. The flag day: what `List<T>` becomes
+
+After the switch, `List<T>` is the interface: a word whose class is any `List`. What changes for programs:
+
+| Today | After |
+|---|---|
+| `var xs = listOf(1); xs.add(2)` | `val xs = mutableListOf(1); xs.add(2)` (a `List` has no `add`: `E4006`, help naming `mutableListOf`) |
+| `xs.clone()`, `E4018` for a list of a non-`Clone` type | `xs.toList()` copies; `.clone()` on a collection is `E4006` with help naming `toList()` |
+| `val first = names[0]` is `E4017` | shares the element |
+| `take(xs); println(xs.size)` is `E5001` | shares the list |
+| `for (t in todos)` binds `&Todo`; `for (x in &mut xs) { *x += 1 }` | binds a `Todo`; `for (i in xs.indices) xs[i] += 1` (a written `&mut` iterable is `E4002`, help naming the indices) |
+| `xs.add(3)` in a `for` over `xs` is `E5003` | raises `ConcurrentModificationException` at run time, as Kotlin |
+| `val t: &Todo = &todos[0]`, `E5003` holding it across an `add` | `val t = todos[0]` (a share); `&xs[i]` is `E4002` (no place to borrow) |
+| `insert(i, e)`, `removeLast()`, `reverse()` members | `add(i, e)` (D1), `removeLast()` and `reverse()` as Kotlin's extensions of `MutableList` |
+| `consuming fun filter`, `E5001` after it | `filter` builds a new list; the receiver is unchanged |
+| `(&T) -> R` callbacks | `(T) -> R` |
+| `struct Model { var todos: List<Todo> }` with `m.todos[1].done = true` | the same, the list and its elements shared |
+| `List<Todo>` in a class property, a state, an `Any`, a generic class | allowed (`generic-classes` D4 and D5 lift for `List`) |
+| `List<Point>` of a struct | `E4048` (D5) |
+| `when (xs) { listOf(1) -> ...}` | compared with `==` (`equals`), as any object value |
+
+**What stops naming a list**: `E4017`, `E5001`, `E5003`, `E5004`, `E5005`, `E5006` (element and loop borrows), `E4018` (clone), `E4003` (a list in a `val` cannot change: a `MutableList` in a `val` can), `E4010` and `E4001` (the name `List` reserved: a declaration named `List` now clashes with the member file's interface by the ordinary rule of imported and built-in names), `E4022` (a borrow as an element is `E4048`), `E4023` (a list is an indirection: so is any object). The catalog rows say so (task 5.9).
+
+**The ownership model's rules for a collection value**: those of an interface value (`interfaces-and-inheritance` D3, `generic-classes` D10): `Clone`, never `Copy`, shared at every consuming use, never lent in place, never guarded. One predicate (`Type::is_shared_value`) already covers interface types; nothing is added to the borrow checker, and `Type::List`'s arms in it go.
+
+### D12. `vararg` and spread
+
+A `vararg xs: T` parameter is a `List<T>` (Kotlin: `Array<out T>`, or `IntArray` for `Int`): the caller builds an `ArrayList` of exactly its arguments (one allocation for the object and one for its array; none for no argument, which passes `EmptyList`), and the callee reads it as a `List`. A spread `*ys` accepts any `Collection<T>` and **copies** it into the list being built (Kotlin copies an array spread), so the callee never shares a caller's mutable list: `listOf(*ys)` is a new list where it gave `ys` back. A named vararg argument is a spread, as today.
+
+Rejected: **an array type for varargs** (`Array<out T>`): a user type this packet does not add (Non-Goals), and a `vararg` read as a `List` is what Kotlin code does with it (`size`, `[i]`, `for`, `toList()`, operators); `val a: IntArray = xs` is the rejection that remains, listed. **Passing the spread list itself**: a callee that keeps its vararg would see the caller's later changes, which Kotlin never shows.
+
+### D13. Fixtures, snapshots and scenarios: converted, never deleted
+
+Counted on `2ffd592c` (`count.py` in the scratch directory): **541 cases** name `List`, `listOf`, a state list or a `vararg` (509 without the vararg-only ones), in 24 specs; **204** of them expect errors, by code: `E4017` 45, `E5001` 37, `E4004` 18, `E2001` 10, `E4003` 10, `E4035` 9, `E5005` 7, `E5003` 6, `E4002` 6, `E4006` 6, `E4010` 7, `E4037` 4, `E5007` 4, `E5004` 3, `E4028` 3, `E4029` 3, `E3002` 3, the rest one or two each. **52 dumps** (18 `typed-tree.snap`, 24 `mir.snap`, 8 `elaborated-mir.snap`, 1 `layout.snap`, 1 `instances-mir.snap`) show lists. **347 scenarios** of 22 main specs mention lists or varargs (collections 56, execution 56, references 36, mir 22, vararg-parameters 21, operators 21, standard-library 19, code-generation 15, type-system 15, typed-tree 13, compose 12, the rest under 10). The migration study predicted "up to 69 list cases edited; up to 276 snapshots re-blessed": the cases are more (it counted list-only error cases), the dumps fewer.
+
+- **A case rejected for a list's single ownership becomes an accepted program**, as `strings-as-objects` D23 did: `E4017`, `E5001`, `E5005`, `E5003` to `E5006` about the list or its elements, `E4018` on a list's clone, `E4037` and `E5007` about a list kept: `// expect: ok`, `// run: 0`, a `main` running what it declares, a `stdout.snap`, under the allocation check. A mutation during iteration (`E5003` today) becomes a run that raises `ConcurrentModificationException` with Kotlin's output before it.
+- **A case whose program uses the old list's forms** (`&mut xs` loops, `*x`, `&xs[i]`, `insert`, `consuming filter`, `(&T) -> R` callbacks, `var xs = listOf()` mutated) is rewritten in Kotlin's form with the same intent and the same expected outcome where one exists; where the intent was the old model itself (element borrows overlapping, a list borrowed for its loop), the case is kept as the Kotlin program that does the same thing and pins Kotlin's output.
+- **A case with a struct element** follows D5 (a class, or `E4048` where the struct was the point).
+- **Dumps** are blessed per spec and read: a list type becomes the interface type, a list operation a member call, a list projection a `get` call, a vararg list a call of the `ArrayList` builder. Any other difference is a finding.
+- **Scenarios elsewhere are read, not rewritten**, by one requirement of `collections` ("Scenarios Written Before Lists Were Shared"), as `strings` and `standard-library` do. The delta rewrites the requirements whose own statement is false of the new list (in `collections`, `loops`, `vararg-parameters`, `standard-library`, `ui`, `execution`, `code-generation`, `mir`, `typed-tree`), removing 51 requirements, modifying 6 and adding 40. Requirements elsewhere whose scenarios use the old forms keep their scenarios, read through the note; their fixtures are converted as above.
+
+**Compile-time cost of the change to the tests**: none; `fixture_tests` runs one test per case.
+
+### D14. The toolkit and the compose runtime across the Rust boundary
+
+**Measure policies.** Compose's `Layout` gives its policy `measurables: List<Measurable>`, and `LayoutNode` is its own `Measurable` and `Placeable`: nothing is allocated per measurement. Prism does the same:
+
+- `Measurable` becomes an `interface` (`fun measure(constraints: Constraints): Placeable`, `parentData`), and `Placeable` an `abstract class` with `width` and `height` (Compose's), both implemented by one `internal class NodeMeasurable(node: Long, element: Int)` of `/prism/compose/ui/measurable`, whose `measure` calls the runtime, stores the measured size in its own `width` and `height` and returns itself, so `measurables.map { it.measure(c) }` gives the node objects back, allocating only the list.
+- **Each node keeps its objects**: one for the node (element 0) and one per layout step of its modifier chain, made by the node functions in Prism when the node is created or its chain set (the frames that set no chain make none), handed to the Rust node (`prism_ui_set_measurable(node, element, word)`), which holds a counted reference and releases it when the node or its chain goes.
+- **The list a policy receives** is an `ArrayList<Measurable>` per depth of nested policies, made once by a Prism function the runtime calls at `runApp` (`internal fun newMeasurableList(): MutableList<Measurable>`), kept in the layout state, and refilled before each call through three runtime entries that touch only its words and length (`prism_rt_array_list_clear`, `prism_rt_array_list_push`, both taking the object made in Prism and its layout from `prism-object`'s `ArrayListContents`, checked against the compiler's layout of the class by a test). If the policy kept the list (its count is above the runtime's one after the call), the runtime drops it and makes another, so a kept list never changes under the program; Compose reuses it regardless.
+- So **a layout pass allocates nothing**, as today (`TODO_RESIZE` records 0). Per child, a measure policy pays a word read and a count pair for the loop variable (0.6 ns), and an interface call for `measure` (+0.48 ns) where a struct's was direct: 7,000 children of the resize frame, about +7 µs, +1% of its 17.8 M instructions (bound in D20). **No Prism code runs inside a Rust borrow of the layout state** (`layout-in-prism` D21): the refill happens before the protected call of the policy, as the buffer's does today.
+
+**The state list** (`SnapshotStateList<T>`) stays a library struct of the old model until stage 4 makes it a class implementing `MutableList<T>`. Its `items` becomes an `ArrayList<T>` (so `T` must be a word: `Rc<Todo>` and, after D5, `Todo` are), its `get` returns the element rather than lending it, `toList()` returns a copy as Compose's does (`List<T>`), and it keeps the cursor protocol for `for`, which allocates nothing.
+
+**Compose runtime**: no list crosses it. **Children of nodes** are linked lists in Rust (`first_child`, `next`) and stay so.
+
+**What crosses the boundary** after this packet: a collection is one word, a reference to a library class's object. Rust reads an `ArrayList` through `ArrayListContents` (length, array) and its elements as words, and builds one with the two entries above; it never calls a member. Interop (`interop.md`) maps `Vec<T>` to `List<T>` this way: the shim builds an `ArrayList` of words (an `Int` is tagged, a `String` shared, a `Long` boxed) and reads one element by element.
+
+### D15. Collections in composables: kept by sharing, compared by identity
+
+A parameter of a collection type (any of the interfaces or classes) is keepable, kept by a share, and the composable skips when the new argument is the same object (`===`). Compose's strong skipping does exactly this for a `List` (it is unstable to the Compose compiler: `kotlin.collections.List` may be mutable), and the user-code study's table chose it. A getter that builds a new list on each pass defeats skipping in both (`visibleTodos`), and a `MutableList` changed in place does not recompose in either: that is what `mutableStateListOf` is for. A data class holding a list compares by `==` once data classes exist; its list's `equals` tries identity first.
+
+**Cost**: one compare per kept collection argument per pass; no deep comparison ever. Rejected: **`==`** (a pass over 10,000 posts compares 10,000 elements to skip, and a list changed in place compares equal to itself while its contents changed, so Compose's answer differs).
+
+### D16. Small language pieces the interfaces need
+
+- **Interfaces nested in interfaces and classes** (`Map.Entry`, `MutableMap.MutableEntry`): an `interface` declaration in an interface's or a class's body is a nested type named `Outer.Inner`, which does not see the outer type's parameters (nested, not `inner`, as nested classes are). Today `E2001`.
+- **`@UnsafeVariance` on a type argument** (`fun containsAll(elements: Collection<@UnsafeVariance E>)`, `Kotlin`'s own signature): `generic-classes` exempts a whole parameter type; the variance walk now exempts any occurrence the annotation is written on. Probed: `E4049` today.
+- **The infix word `to`**: after an operand on its line, `to` joins `shl` and the other bit words: `a to b` is the call `a.to(b)` written infix. Kotlin declares `infix fun <A, B> A.to(that: B): Pair<A, B>`, a bare type parameter as receiver, which `generics-surface` brings; until then `/prism/core/pair` declares `public fun <A, B> to(first: A, second: B): Pair<A, B>` and `a to b` is checked as `to(a, b)`, so the file imports `/prism/core/pair` (its help names it). When receivers of a bare type parameter land, the declaration becomes Kotlin's with no program changing. `to` stays an identifier everywhere else (`fun move(from: Int, to: Int)`).
+
+**Compile-time cost**: none measurable: a declaration kind, an annotation position, a word.
+
+### D17. Scalars and strings are `Comparable`
+
+`Int`, `Long`, `Short`, `Byte`, `Char`, `Float`, `Double`, `Boolean` and `String` implement `Comparable<Self>` (Kotlin's), so `sorted()`, `max()` and `sortedBy { it.n }` (`R : Comparable<R>`) accept them; `generic-classes` D13 rejected `larger(1, 2)` for want of this. Their descriptors (the registry's descriptors of immediates and boxes, the string's) get a table for `Comparable` with one slot, filled by a function of the runtime's taking the receiver word and the other word (`compareTo` of `Double` is Kotlin's total order: `-0.0 < 0.0`, NaN last); an interface call on a word that holds an immediate goes through the registry's descriptor of its tag (`generics.md` §3.5). Typed code keeps calling the typed `compareTo` and `<` directly. Cost: one table per descriptor, built once; a `Comparable` call on an `Int` costs an interface call (+0.48 ns) and two untags, which only generic code pays.
+
+### D18. Staging: green at every commit, three stopping points
+
+| Group | What | State after |
+|---|---|---|
+| 1 | Reconcile; record the cold-start and frame figures before; fix the `===` crash | |
+| 2 | The runtime's array and the three error kinds (Rust) | |
+| 3 | The compiler: `WordArray` and `IntArray`, operator members, Kotlin's iteration protocol, nested interfaces, `@UnsafeVariance` on arguments, `to`, `Comparable` scalars, D9's word operations | |
+| 4 | The library beside the old list: every interface but `List` (whose name is still the built-in's: `MutableList` declares `List`'s members itself until group 5), the classes, `mutableListOf` and the other constructors except `listOf`, `Pair`, equality, text, errors, the index loop and inline `get` | **Stopping point 1** (implementer 1): sets, maps and mutable lists of Kotlin work beside the old `List<T>` |
+| 5 | The switch, in commits that each build: 5.1 to 5.3 prepare without changing `List` (the toolkit's measurables and placeables as objects over the old list, the examples' and fixtures' struct elements as classes, the state list over `MutableList`); 5.4 is the flag day itself (`List` is the interface, `listOf`, varargs, the eleven helpers rewritten over `Iterable`, the fixtures converted, dumps blessed); 5.5 to 5.9 frames, specs, catalog | **Stopping point 2** (implementer 2): one list type, the old one unreachable |
+| 6 | The rest of the operators and the string functions | |
+| 7 | The generator and Kotlin's oracle | |
+| 8 | Deletion: the old runtime, layouts, glue, intrinsics, `Type::List`, `ForIteration::List`, the MIR's list operations | **Stopping point 3** (implementer 3) |
+| 9 | Measurements, timing shapes, documents | archive-ready (implementer 3 or 4) |
+
+The flag day's commit (5.4) changes the type of every list at once; everything that can land before it on its own (the toolkit's objects, struct models as classes, the state list's storage) lands first in commits that pass alone, which is what keeps 5.4 to the type, its 11 helper files, the vararg, and the fixtures' mechanical edits. Rollback is by revert down to group 4; from 5.4 the old list is unreachable, and from group 8 deleted, so fixes go forward.
+
+### D19. Compile-time costs and the cold start
+
+| | Cost |
+|---|---|
+| Member files | 6 files of declarations, read by every program: measured 0.5 ms cold for 80 lines of them (a cold `prism run` of a program importing such a file against one not, nine interleaved runs: 23.6 against 23.1 ms) |
+| `ArrayList` and its iterator | measured with a stand-in of 190 lines (the members of D3 over an old list of words): front end +1.9 ms and code generation +3.5 ms cold (`prism run --timings`: 8.1 against 2.5 ms to `main`); the real class drops the stand-in's old-list instances and glue |
+| Per use | nothing per element type; a substitution per member use (`generic-classes`); D6 and D7 emit two forms per loop and per `get` on an interface receiver |
+| Operators | an instance per type-argument list until stage 6 |
+| Removed | the old list's layout per element type, drop, clone, equality and index-of glue per element type, the helper instances per element type |
+
+**The todo app's cold first frame is at its 50 ms target today** (to `main`: 58 to 70 ms measured under load at 4 to 30; the gate is measured on an idle machine). Every UI program will compile `ArrayList` (the toolkit's lists, the state list). Bound: **the compiling thread's instructions of the todo app's cold start (to `main`, `PRISM_CACHE=off`) at most +3% over the record taken by task 1.2**, the old list's glue that leaves counted against the classes that arrive; the gate's 50 ms is judged on the reference machine by `app_frame_timing` as today. If the bound is missed, the remedy is not looser bounds: library member bodies compiled lazily behind their function-table slots (a slot starts at a stub that compiles its body at the first call; D-019's slots make it invisible to code and tables), proposed as `lazy-library-bodies` in `ROADMAP.md` and done before the archive. What a program that uses only `listOf` and `for` pays: the member files, `ArrayList`, `EmptyList` and `list_of`, nothing of maps or sets.
+
+**`compile_timing` shapes** (each stage at most x4.6 per x4 in instructions): `collection-literals` (n `listOf`, `mutableListOf` and `mapOf` calls of 8 elements), `iterable-loops` (n `for` loops over lists, sets and maps: D6's two forms), `index-calls` (n `xs[i]` reads and writes on `List` and `MutableList` receivers: D7's two forms), `collection-operators` (n chains of `map`, `filter` and `sortedBy` at n distinct element classes: the instances), `collection-classes` (n classes implementing `List<E>` and `Iterator<E>`). `word-coercions`, `generic-uses`, `many-instances`, `string-shares` and `moves-and-drops` must not move.
+
+### D20. Run-time costs, measured and bounded
+
+**Measured** (scratch programs; a Rust model of the generated code, `rustc -O`, best of seven; today's compiler, medians of nine interleaved `prism run`s, differences per operation):
+
+| Operation | Today's inline list | Model: words, a function table | Model: inline after the class test | Rust yardstick |
+|---|---|---|---|---|
+| `add` of an `Int`, amortized | 1.05 ns | 1.67 ns | | `Vec<i32>::push` 0.96 ns |
+| `xs[i]` of `List<Int>` | 0.5 ns | 1.00 ns (5.0 ns on today's compiler: interface call, records of a word result) | 0.66 ns | 0.30 ns |
+| `xs[i].id` of a list of objects | 1.1 ns | | | |
+| `for` over 1,000 `Int`s, per element | 0.46 ns | 8.6 ns (`hasNext` and `next` through interface calls, today's compiler) | 0.53 ns (index loop with the count check) | |
+| `map` then `filter` over 1,000 `Int`s, per element per operator | about 2 ns | | | |
+| map `get`, 8-byte `String` keys equal but not identical | none | 11.05 ns | | `HashMap<&str, _>` (SipHash) 8.71 ns |
+| map `get`, `Int` keys | none | 1.74 ns | | `HashMap<i32, _>` 4.71 ns |
+| map `put` of a new key, 1,000 keys from empty (growth included) | none | `String` 50 ns, `Int` 8.8 ns | | 32.6 ns, 22.5 ns |
+
+**Bounds** (`collection_timing.rs`, task group 9, release, on the reference machine; a miss is recorded, not loosened): `add` of an `Int` at most 3 ns amortized; `xs[i]` on an `ArrayList` through `List<Int>` at most 1.2 ns; a `for` over an `ArrayList` at most 1.0 ns an element; through another `List` class at most 10 ns an element plus one allocation per loop; `map` and `filter` at most 6 ns an element each; map `get` at most 25 ns for 8-byte `String` keys and 5 ns for `Int` keys; `put` of a new key at most twice the yardstick's insert; a `Comparable<Int>` call at most 1.5 ns. **`list_timing.rs`** (a million adds and a sum, startup included): 8.1 ms today, at most 12 ms after, against its 20 ms target.
+
+**Frames** (`app_frame_timing`, records of `error-unwinding`'s flip): `COUNTER_CLICK`, `TODO_TOGGLE`, `TODO_TYPING`, `COUNTER_EMPTY_CLICK` and `TODO_EMPTY_CLICK` within 2% of their records (the toggle frame's `count` over 1,000 items reads elements through `get` on an `ArrayList`: +1 to 2 µs, under 0.5%), and allocations equal (3, 3, 3, 0, 0); `TODO_RESIZE` within 3% (D14's interface calls, about +1%) and 0 allocations. A record that moves is rewritten with its reason in the commit that moves it, as the file says. Gate 3's 1 ms of processor time for a sustained frame: toggle 0.29 ms and typing 0.64 ms today; these bounds keep both under 0.66 ms.
+
+### D21. Kotlin fidelity: the generator and its oracle
+
+`crates/prism-cli/tests/collection_programs.rs` writes programs that build lists, sets and maps of `Int`, `Long`, `Double` (NaN and `-0.0` among them), `String`, `Char`, nullable elements, classes with and without `equals` and `hashCode`, and collections of collections; mutate them (every mutator, at every position, out of range included); iterate them, mutating during the loop by each case of D10; run each operator of D8 with lambdas that print what they see; and print `==`, `hashCode()`, `toString()` (self-containing ones included), sizes and the errors raised (kind and message, caught at a handler: until `exceptions-surface`, each case runs as its own program and its error report is compared). The oracle is a second rendering of each program as Kotlin source; under `PRISM_COLLECTIONS_KOTLIN=<dir>` the generator writes them, and the review runs 2,000 of them under Kotlin 2.1.10 offline (as `strings-as-objects` and `numeric-tower` did) and compares outputs line by line: a difference is a bug or a listed difference of the guide (the three messages of D10, the `listOf` cast of D3). The fixed seeds run in the suite; long runs report their counts in this design.
+
+### D22. What the next packets get
+
+- **`data-enum-sealed`**: data classes and enum classes are objects, so they are elements; `Pair`, `IndexedValue` and `Map.Entry`'s implementations become data classes (their `equals`, `hashCode` and `toString` are already Kotlin's), and `componentN` gives `for ((k, v) in map)`, `for ((i, x) in xs.withIndex())` and `{ (a, b) -> }`.
+- **`shared-function-values`**: function values are elements; `groupingBy`, `List(n) { }` and `buildList` become writable (a function over a class's type parameter in a member).
+- **`inline-functions`**: the operators become `inline` with non-local `return` and typed accumulators; `sumOf` gets its `Long` and `Double` overloads chosen by the lambda's type.
+- **`generics-surface`**: `to` becomes Kotlin's extension on a bare type parameter; use-site projections would let `MutableList<out T>` be written.
+- **Stage 4** (`mutableStateListOf`, `State<List<T>>`): `SnapshotStateList<T>` becomes a class implementing `MutableList<T>`, whose iterator checks its own modifications; `State<List<Todo>>` holds a list word.
+- **Stage 6**: the operators lose their instances; nothing in the classes changes.
+- **Rust interop**: `Vec<T>` is `List<T>` through D14's entries; `primitive-arrays` gives `IntArray` for blocks.
+
+### D23. Errors and the catalog
+
+No new compiler code: the new run-time errors are kinds of the runtime (D10). Rows edited in place: `E4048` (help per kind: a struct, an enum, a function type, `Unit`, naming the packet that lifts each), `E4017`, `E5001`, `E4018`, `E4003`, `E4010`, `E4022`, `E4023` (no longer name a list), `E4035` (`get`, `set` and `iterator` members allowed), `E4049` (`@UnsafeVariance` on a type argument), `E2001` (nested interfaces accepted). No message uses the words owner, borrow, move or lifetime.
+
+### D24. Scope cuts, stated
+
+Sequences (`asSequence` dropped by a port gives the same results eagerly, `surface.md` §5); `Array<T>` and the primitive arrays as user types (`primitive-arrays`); `subList` and `listIterator` (views: a copy would give other results after a change, so they are rejected, `E4006`); `groupingBy`, `List(n) { }`, `buildList`, `random`; sorting beyond the stable sorts of D8 (`sortDescending` aside); immutable and persistent collections; flows. Each a rejection with the error naming what to write or what it waits for.
+
+## The study programs' collection lines
+
+Every collection line of the six programs of `docs/design/studies/user-code-samples/*.kt`, and when it becomes writable as Kotlin writes it:
+
+| Lines | What | Writable |
+|---|---|---|
+| todo.kt 60, chat.kt 75 | `val todos: List<TodoItem> get() = _todos` | this packet for `List`; stage 4 for the `SnapshotStateList` behind it |
+| todo.kt 59, chat.kt 74 | `mutableStateListOf<Message>()` | stage 4 |
+| todo.kt 65 | `_todos.filter { filter.shows(it) }` | this packet |
+| todo.kt 66 | `_todos.count { !it.done }` | this packet |
+| todo.kt 73, 81, 85 | `_todos.add(...)`, `_todos.remove(item)`, `_todos.removeAll { it.done }` | this packet on a `MutableList`; on the state list, stage 4 |
+| todo.kt 102, chat.kt 157, feed.kt 191 | `items(viewModel.visibleTodos, key = { it.id })` | `LazyColumn` (phase 3); the list argument is this packet's |
+| todo.kt 145 | `TodoFilter.entries.forEach { ... }` | `forEach` here; `entries` with `data-enum-sealed` |
+| chat.kt 60, feed.kt 73 | `listOf("Sounds good!", ...)` | this packet |
+| chat.kt 68 | `Replies.random()` | `kotlin.random` (tier 2) |
+| chat.kt 81 to 84 | `List<Pair<String, Int>>`, `groupingBy { it.author }.eachCount().toList().sortedByDescending { it.second }` | `Pair`, `toList` and `sortedByDescending` here; `groupingBy` with `shared-function-values` (`groupBy { }.mapValues { it.value.size }` is writable now) |
+| chat.kt 101, 90 | `_messages.add(...)` | as todo.kt 73 |
+| chat.kt 127, 128, 238 | `messages.size`, `isNotEmpty()`, `lastIndex` | this packet |
+| chat.kt 241 | `forEach { (author, count) -> }` | `forEach` here; the destructuring lambda with `data-enum-sealed` |
+| chat.kt 247 | `messages.lastOrNull()` | this packet |
+| feed.kt 70, 79 | `suspend fun loadPosts(): List<Post>` | `List<Post>` here; `suspend` with `coroutines-surface` |
+| feed.kt 83 | `List(30) { index -> }` | `shared-function-values` |
+| feed.kt 87 | `Authors[index % Authors.size]` | this packet |
+| feed.kt 99 | `data class Success(val posts: List<Post>, ...)` | `List<Post>` in a class here; `data` with `data-enum-sealed` |
+| feed.kt 128 | `posts?.firstOrNull { it.id == id }` | this packet |
+| feed.kt 143 | `listOf(navArgument(...) { })` | Navigation (toolkit) |
+| feed.kt 185 | `fun PostList(posts: List<Post>, ...)` | this packet (D15) |
+| calc.kt 14 | `data class Call(val function: String, val args: List<Expr>) : Expr` | `List<Expr>` here (`Expr` a sealed interface: an interface is a word); `data`, `sealed` with `data-enum-sealed` |
+| calc.kt 91, 92, 95 | `List<Expr>`, `mutableListOf<Expr>()`, `args.add(...)` | this packet |
+| calc.kt 119 to 123 | `Map<String, (List<Double>) -> Double> = mapOf("sqrt" to { args -> sqrt(args.first()) }, ...)`, `args.min()`, `args.max()`, `args.sum() / args.size` | `mapOf`, `to`, `first`, `min`, `max`, `sum`, `size` here; a function value as a map value with `shared-function-values`; `sqrt` with tier 2 |
+| calc.kt 126, 128 | `variables: Map<String, Double>`, `variables[expr.name] ?: throw ...` | this packet (`throw` with `exceptions-surface`) |
+| calc.kt 145 | `expr.args.map { evaluate(it, variables) }` | this packet |
+| calc.kt 155 to 160 | `Set<String>`, `emptySet()`, `setOf(expr.name)`, `flatMap { }.toSet()` | this packet |
+| calc.kt 164, 173 | `MutableMap<String, Double>`, `variables[name] = value` | this packet |
+| calc.kt 174 | `variablesOf(expr).sorted().joinToString().ifEmpty { "constants" }` | `sorted`, `joinToString` here; `ifEmpty` with `strings`' nullable-receiver follow-up |
+| calc.kt 185, 186, 196 | `mutableMapOf("pi" to 3.14...)`, `listOf(...)`, `for (line in lines)` | this packet |
+| calc.kt 199 | `variables.keys.sorted().joinToString()` | this packet |
+
+Of the 31 rows, 15 are writable as Kotlin writes them with this packet alone; 8 have their collection part writable and wait for another packet for the rest of the line (the state list of stage 4, `data`, `suspend`, `entries`, `ifEmpty`); 8 wait: stage 4 (1), the toolkit's lazy lists and navigation (2), `kotlin.random` (1), `shared-function-values` (3, `groupingBy` among them), `data-enum-sealed`'s destructuring (1).
+
+## Decisions a Kotlin developer would notice
+
+1. **Structs and enums are not elements** (D5): models are classes, data classes later.
+2. **`a to b` needs `import /prism/core/pair`**, and the collection classes, constructors and operators their imports (D2, D16), as `listOf` and `trim` do today; the interfaces need none.
+3. **A function value is not an element yet** (D5).
+4. **`add(index, element)` waits for overloaded members** if `class-constructors-and-overloads` has not landed (D1).
+5. **A `vararg` is a `List`**, not an array; a spread accepts any collection and copies it (D12).
+6. **Index error messages are one form** for every list (D10).
+7. **`subList`, `listIterator`, `groupingBy`, `List(n) { }`, `buildList`, `random`, sequences are rejected** with what they wait for (D24).
+8. **`sumOf` takes an `Int` selector only** until overloads by a lambda's result exist (D8).
+9. **A cast of a `listOf` result to `MutableList` can add** where the JVM throws (D3).
+10. **`List<Int>` takes 8 bytes an element and `List<Double>` boxes**, as on the JVM (D4): performance only.
+
+## Risks / Trade-offs
+
+- **[A frame gains an allocation or instructions]** → the frame loops are on `ArrayList`s (D6's index loop) or the state list's cursor protocol; `app_frame_timing` checks allocations exactly and instructions within 2 to 3% at 5.5 and again at group 9.
+- **[The cold first frame passes 50 ms]** → member files are declarations only; the old list's glue leaves; the bound is in instructions (D19); lazy library bodies are the named remedy.
+- **[The flag day commit does not build, or hides regressions in blessed dumps]** → everything separable lands before 5.4 in commits that pass alone; dumps blessed per spec and read against D13's kinds of change; the fixture conversion keeps every case directory (`git status` shows no deleted case).
+- **[A word read through a collection reaches typed code unchecked]** → elements cross by `generic-classes` D3's coercions only; the generator mixes element types through `Any` and casts.
+- **[User code changes a map inside `equals` or a comparator]** → arrays read again and the count compared after each call (D3); the generator writes such keys.
+- **[The inline `get` or the index loop and the interface call disagree]** → the generator runs each program twice, once with a `List` written by the program that forwards to an `ArrayList` (no fast path), and compares.
+- **[Two runtimes of lists at once during groups 4 and 5]** → group 4 adds names that do not clash; group 8 removes the old one.
+- **[Errors in user `equals` reached from Rust still end the program]** → only the runtime's own Rust calls keep that path (leak report, Rust printing); generated code calls entries directly (D9), and `runtime_calls.rs` lists the rest.
+
+## What a reviewer should attack
+
+1. **D6, the index loop against Kotlin.** Every mutation during a `for` over an `ArrayList` reached through each interface type and through the class: at the first, middle, second-to-last and last element, `add`, `add(0, x)`, `remove`, `removeAt`, `clear`, `set`, `addAll` of itself; a loop over a list replaced in its `var` during the loop; a loop whose body throws (unwinding releases the loop variable once); `break` and `continue`; nested loops over one list.
+2. **D7's inline `get`** on a receiver that is a `List` written by the program, an `EmptyList`, a list replaced in the `var` it was read from between the class test and the load (the inline path must hold its receiver for the whole read), and an element released by a `set` in the same statement (`xs[0] = xs[0]`).
+3. **D3, maps under user code**: keys whose `hashCode` changes after insertion; an `equals` that raises; an `equals` that puts into the map, removes from it, clears it; a key that is the map itself (Kotlin overflows the stack: Prism must raise its stack overflow, not crash); growth during iteration; holes compacted while an iterator holds an index.
+4. **D9**: `==`, `hashCode()` and `toString()` against Kotlin for nested, self-containing, mixed-class (`ArrayList` against `EmptyList` against a user `List`), nullable, NaN and `-0.0` elements; `equals` overrides that raise, reached through a list's `contains`.
+5. **D14**: a policy that keeps its measurables in a state; a policy at depth 2 iterating a list kept from depth 1; a node removed while its measurable is held by the program; a chain set again while its step objects are kept; the resize session's allocations.
+6. **D12**: a spread of a `MutableList` changed after the call; a vararg kept by the callee; a vararg of nullable elements; an empty vararg (`EmptyList` shared).
+7. **D11**: every row of the table, in both directions; `E4048` for each element kind, inferred and written; a struct holding a `List` of classes (`m.todos[1].done = true`).
+8. **D17**: `compareTo` of `Double` through `Comparable` (`-0.0`, NaN), of `Char` and `String` against Kotlin's order; a `Comparable<Int>` slot reached on a boxed `Long` (must fail its cast, not compare).
+9. **D19, D20**: the cold first frame in instructions; the frames' records; `compile_timing`'s new shapes and `moves-and-drops`.
+
+## The decisions I am least sure of
+
+1. **D5, models as classes before data classes.** It sends 90 fixture cases and every Prism-written model through `class` one packet before `data class` could take them; option (b) does the same work once, later, and delays stage 3's end.
+2. **D2, widening the member files to seven.** It is the cheapest path for every file that writes `List`, and it touches an invariant's wording.
+3. **D6 and D7's fast paths keyed on `ArrayList`'s class id.** They make `ArrayList` special to the compiler; the alternative (an interface call per element) is 10 to 18 times slower in loops. Inline caches or `inline` operators might make them unnecessary later.
+4. **D19, the cold start**: the stand-in suggests about 5 ms of `ArrayList` per cold program before the old list's glue leaves; the bound may need the lazy bodies within this packet.
+5. **D14, the per-node objects**: one object per node and per layout step, made when chains are set. It is Compose's shape, but it adds allocations to the first frame (about 5,000 on the 1,000-item app, 15 µs).
+6. **D10's single message form** for index errors.
+
+## Migration Plan
+
+The task groups of D18, each one commit (group 5 several, each green) with the suite green: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets`, `cargo test --workspace` read from its `test result:` lines, `prism check` on every file under `examples/`, the executable example and the four UI entries headless under the allocation check. Every group that touches a compiler crate runs `PRISM_ASSERT_TIMING=1 cargo test --release -p prism-cli --test compile_timing -- --ignored --nocapture` and lists every shape over a bound in instructions. Rollback by revert down to group 4; forward fixes after 5.4.
+
+## Open Questions
+
+For the owner, each with a recommendation; none blocks groups 1 to 4:
+
+1. **D2, the interfaces as built-in names in member files** (the zero-marker invariant's exception widened from two files to seven, all declarations). Recommended (a).
+2. **D5, struct and enum elements**: (a) models become classes now, the flag day in this packet; (b) the flag day after `data-enum-sealed`. Recommended (a); (b) if `data-enum-sealed` is already being implemented when group 5 starts.
+3. **D1, the order with `class-constructors-and-overloads`**: recommended before group 4, so that `add(index, element)` is Kotlin's from the first day.
+4. **D15, collections compared by identity in composables** (decision-log candidate with D2, D5 and D12).

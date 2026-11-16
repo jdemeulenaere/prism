@@ -1,0 +1,25 @@
+## MODIFIED Requirements
+
+### Requirement: The Layout Primitive
+`/prism/compose/ui` MUST declare `Layout(content: compose () -> Unit, modifier: Modifier = Modifier, measurePolicy: &MeasureScope.(List<Measurable>, Constraints) -> MeasureResult)`. A call MUST make one node of kind `layout`, whose children are those `content` composes, and whose content is measured by calling `measurePolicy` with the node's children as measurables, in order, and the constraints left by its modifier chain.
+
+#### Scenario: A custom layout places its children diagonally
+- **WHEN** a headless app of 400 × 300 composes `Diagonal { Text("a"); Text("bb") }`, where `compose fun Diagonal(content: compose () -> Unit) { Layout(content = content) { measurables, constraints -> val placeables = measurables.map { it.measure(constraints) }; var width = 0; var height = 0; for (p in placeables) { width += p.width; height += p.height }; layout(width, height) { var x = 0; var y = 0; for (p in placeables) { p.place(x, y); x += p.width; y += p.height } } } }`, runs under `--check-allocations`, and its script is `dump`
+- **THEN** stdout is the lines `window 400x300`, `  layout #1 0,0 24x40`, `    text #2 0,0 8x20 "a"` and `    text #3 8,20 16x20 "bb"`, and the exit status is 0
+
+#### Scenario: A grid of two columns
+- **WHEN** a headless app of 400 × 300 composes `Grid(columns = 2) { Text("a"); Text("b"); Text("c") }`, where `Grid`'s policy measures each child with `Constraints(0, constraints.maxWidth / columns, 0, constraints.maxHeight)`, places child `i` at column `i % columns` of that width and below the rows before it, and takes the maximum width and the rows' total height, and its script is `dump`
+- **THEN** stdout is the lines `window 400x300`, `  layout #1 0,0 400x40`, `    text #2 0,0 8x20 "a"`, `    text #3 200,0 8x20 "b"` and `    text #4 0,20 8x20 "c"`
+
+## ADDED Requirements
+
+### Requirement: Measurables and Placeables Are Their Nodes' Objects
+`Measurable` MUST be an interface and `Placeable` an abstract class, as Compose's, implemented by one object per node and per layout step of its chain, made when the node is created or its chain set and kept by the node; `measure` MUST return that object with its new size. A policy's list MUST be kept per depth and refilled, so that a layout pass allocates nothing.
+
+#### Scenario: Resizing lays out without allocating
+- **WHEN** `examples/apps/todo/large.prism` runs headless with the script `frame`, then `resize 801 600`, `frame`, `resize 800 600`, `frame`, under `--frame-stats`
+- **THEN** the frames after the first allocate nothing, and the layouts match those of the same script before this change
+
+#### Scenario: A policy that keeps its list
+- **WHEN** a measure policy stores its `measurables` in a remembered `MutableList` holder and a later frame lays the node out again
+- **THEN** the kept list still holds the measurables it was given, unchanged by the later pass, and the program passes `--check-allocations`
