@@ -1,0 +1,26 @@
+// expect: ok
+// run: 101
+// error-returns: only
+import /prism/core
+
+fun zero(): Int = 0
+class Part(val name: String)
+open class Base(d: Int) {
+    val first: Part = Part("first " + "part")
+    val n: Int = 10 / d
+    val last: Part = Part("last " + "part")
+}
+// The subclass's object is half built when its superclass's initializer raises: it is
+// released whole, with the part written before the error and nothing for the rest.
+class Derived(d: Int) : Base(d) {
+    val own: Part = Part("own " + "part")
+}
+fun make(d: Int): Int = Derived(d).n
+fun main() {
+    var total = 0
+    for (i in 0..<1000) {
+        total = total + make(1)
+    }
+    println(total)
+    println(make(0))
+}

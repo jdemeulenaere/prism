@@ -1,0 +1,45 @@
+// expect: ok
+// run: 101
+// error-returns: only
+// events: events.txt
+import /prism/compose/layout/column
+import /prism/compose/material3/button
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/compose/ui/run_app
+import /prism/core
+
+fun zero(): Int = 0
+interface Source {
+    fun next(): Int
+}
+open class Step {
+    open val size: Int get() = 1
+}
+class Broken : Step() {
+    override val size: Int get() = 10 / zero()
+}
+// An open property's getter is a dispatched call, and the object made by an object nested
+// in another captures by value: what the handler's frames hold is released when the getter
+// raises, and the app goes on.
+fun source(step: Step): Source {
+    val offset = ("source " + "of").length * 0
+    return object : Source {
+        override fun next(): Int {
+            val inner = object : Source {
+                override fun next(): Int = step.size + offset
+            }
+            return inner.next()
+        }
+    }
+}
+compose fun Screen() {
+    val count = remember { mutableStateOf(0) }
+    Column {
+        Text("Count: ${count.value}")
+        Button(onClick = { val s = source(Broken()); count.value = count.value + s.next() }) { Text("boom") }
+        Button(onClick = { val s = source(Step()); count.value = count.value + s.next() }) { Text("+") }
+    }
+}
+fun main() { runApp(width = 400, height = 300) { Screen() } }

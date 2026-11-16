@@ -1,0 +1,34 @@
+// expect: ok
+// run: 101
+// error-returns: only
+// events: events.txt
+import /prism/compose/layout/column
+import /prism/compose/material3/button
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/compose/ui/run_app
+import /prism/core
+
+fun zero(): Int = 0
+open class Step {
+    open fun size(): Int = 1
+}
+class Broken : Step() {
+    override fun size(): Int = 10 / zero()
+}
+// The handler holds a string and the step across the virtual call, whose override raises:
+// both are released, and the app goes on.
+fun advance(step: Step, by: Int): Int {
+    val label = "step " + "of"
+    return label.length * 0 + step.size() + by
+}
+compose fun Screen() {
+    val count = remember { mutableStateOf(0) }
+    Column {
+        Text("Count: ${count.value}")
+        Button(onClick = { val step: Step = Broken(); count.value = advance(step, count.value) }) { Text("boom") }
+        Button(onClick = { val step: Step = Step(); count.value = advance(step, count.value) }) { Text("+") }
+    }
+}
+fun main() { runApp(width = 400, height = 300) { Screen() } }

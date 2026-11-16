@@ -1,0 +1,3 @@
+panic: class cast: main::Circle cannot be cast to main::Square
+  at main.prism:19:18
+  uncaught in an event handler

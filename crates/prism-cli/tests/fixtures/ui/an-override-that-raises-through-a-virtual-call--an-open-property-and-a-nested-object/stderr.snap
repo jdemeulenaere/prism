@@ -1,0 +1,3 @@
+panic: division by zero
+  at main.prism:21:36
+  uncaught in an event handler

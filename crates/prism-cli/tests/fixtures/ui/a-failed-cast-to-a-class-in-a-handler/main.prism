@@ -1,0 +1,30 @@
+// expect: ok
+// run: 101
+// error-returns: only
+// events: events.txt
+import /prism/compose/layout/column
+import /prism/compose/material3/button
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/compose/ui/run_app
+import /prism/core
+
+open class Shape(val sides: Int)
+class Square : Shape(4)
+class Circle : Shape(0)
+// The cast fails while the handler holds a string: it is released, and the app goes on.
+fun sidesOfSquare(shape: Shape): Int {
+    val label = "square " + "sides"
+    val square = shape as Square
+    return square.sides + label.length * 0
+}
+compose fun Screen() {
+    val count = remember { mutableStateOf(0) }
+    Column {
+        Text("Count: ${count.value}")
+        Button(onClick = { val shape: Shape = Circle(); count.value = count.value + sidesOfSquare(shape) }) { Text("boom") }
+        Button(onClick = { val shape: Shape = Square(); count.value = count.value + sidesOfSquare(shape) }) { Text("+") }
+    }
+}
+fun main() { runApp(width = 400, height = 300) { Screen() } }
