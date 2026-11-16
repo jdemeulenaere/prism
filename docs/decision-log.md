@@ -4,6 +4,24 @@ Major decisions by the owner (see [`north-star.md`](north-star.md)): those that 
 
 Newest first.
 
+## D-020 (2026-11-16): Generic classes are compiled once, and what that asks of a Kotlin developer for now
+
+`generic-classes` built D-009 for classes and interfaces: one layout, one descriptor, one set of tables and one body per generic class whatever its arguments; a value of type `T` is a word; an override at a concrete type has a typed body behind a thunk, and every file agrees on which form a member takes because the forms follow from ABI entries. Measured: a `Box<Int>` read +0.03 ns and its construction +0.01 ns over a class holding `Any?`; a call in the generic form +1.3 to +1.5 ns (targets 0.9 and 1.2, missed: each word parameter is recorded, checked and released, which the count optimizer of stage 5 is for).
+
+Decisions that a Kotlin developer meets, each a rejection with an error that says what to write, each lifted by a named later step:
+
+- **A type argument must be an object or a number**: a struct, the built-in list, a function type and `Unit` are rejected until data classes, collections and shared function values make them objects. Structs are not boxed meanwhile, since the box would be thrown away a stage later.
+- **In a generic class's members, `T` appears only as itself, nullable, or inside a class or interface type**: `class Button<T>(val onClick: (T) -> Unit)` waits for shared function values; the error names an extension function or a `fun interface`.
+- **A generic function whose body alone gives its unbounded `T` to a class writes `<T : Any?>`** (valid Kotlin), so that a body edit never changes which calls are accepted; it goes when functions are compiled once (stage 6).
+- **`Comparator<in T>`**, where Kotlin's is invariant: it accepts an assignment Kotlin rejects, harmlessly, instead of use-site projections, which are not supported; nor are type parameters on member functions yet.
+- `is Box<Int>` is rejected as in Kotlin; `as Box<Int>` is silent where Kotlin warns, and a wrong one fails at the first checked read, never at a wild one.
+
+And one rule beyond generics: **a value of word type (`T`, `Any`) is shared where it is read**, as class values and strings are. Reading it holds no guarded access, a write releases the old value after storing the new one, and the move errors no longer name it. It removed a case from the old ownership machinery; it costs a count pair per read of an object (0.6 ns), nothing for a small number.
+
+Checked against Kotlin 2.1.10 run offline: 520 generated programs over one to three files and about 40 probes print the same.
+
+Would reverse the restrictions: nothing; they are scaffolding with named ends. The word rule: nothing foreseen; it is the target model.
+
 ## D-019 (2026-11-16): How classes and interfaces are identified and called
 
 Decided by `interfaces-and-inheritance` and recorded here because ahead-of-time builds will make it a link-time interface.
