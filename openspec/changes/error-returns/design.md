@@ -353,6 +353,33 @@ What the implementation decided where the decisions above left room, and where i
   - A pass that raised after replacing a kept value of an open group (a handler closure that owns its captures, kept by `keep_value`) released the old value at the end of the pass, while the callee the error skipped kept its old handler naming it by address: the next click called freed memory. The open groups now keep the values they replaced in such a pass (`Group::parked`) until they next end in a pass that does not raise, or are removed. Fixture `ui/a-recomposition-that-raises-keeps-the-old-content--a-handler-that-owns-its-captures`. This is the fragility of D13 that "The decisions I am least sure of" names; parking keeps D13 rather than falling back to emptying the scope.
 - **A defect of the field guard** that the allocation check now sees: `references/a-returned-composition-keeps-its-content-s-accesses-in-the-caller` hands an access over with a composition its caller does not bracket, so the access is still held at exit, after an error as after a normal return. The case records it (`// run-returns: 102`); the memory model's migration deletes the guard.
 
+## Measurements
+
+Release build, Apple M-series (aarch64), at `2027c10e` on `main` 9698905a, switch off against on in the same binary, interleaved. The machine was not idle: other agents kept the load average between 12 and 31 and the cores 76% to 96% busy throughout (`top`, `uptime` at each run). The baseline of task 1.2 was not taken before group 1; the switch-off column is that baseline, since the switch off runs the code of before. Instruction counts and code sizes do not depend on the load; times are the fastest or the median of interleaved runs, as each row says.
+
+| Measure | Off | On | Change | Bound | |
+|---|---|---|---|---|---|
+| `fib(40)` (fastest of 16) | 400.4 ms | 399.9 ms | −0.1% | within 2% | met |
+| 500 million small calls | 1,034.1 ms | 1,027.2 ms | −0.7% | within 2% | met |
+| 20 million allocate-and-call iterations | 271.1 ms | 276.5 ms | +2.0% | within 2% | at the bound |
+| 300 million calls of a function value | 606.1 ms | 653.4 ms | +7.8% | at most +12% | met |
+| raise and release through 2 frames; per frame left | | 4.7 ns; 1.2 ns | | at most 60 ns; 5 ns | met |
+| frame instructions, median frame of each session | 75,996; 3,855,514; 6,795,360; 3,879,760; 6,798,087; 9,838; 1,491,826; 17,728,884 | 76,365; 3,859,664; 6,801,632; 3,882,020; 6,841,628; 9,838; 1,492,256; 17,876,698 | +0.5%, +0.1%, +0.1%, +0.1%, +0.6%, 0, +0.0%, +0.8% | at most +3% | met |
+| allocations per frame | | | unchanged in every session | exactly unchanged | met |
+| code, todo app with its library | 157,732 B | 168,108 B | +6.6% | at most +7% | met |
+| code, `kept-callbacks-4096`, `many-functions-4096` | 14,079,360 B; 1,246,552 B | 14,488,528 B; 1,279,372 B | +2.9%, +2.6% | at most +8%, +10% | met |
+| code, `ui-calls-4096` | 6,070,080 B | 8,132,828 B | +34.0% | at most +30% | **missed** |
+| code, `moves-and-drops-4096` | 850,492 B | 1,641,072 B | +93% | none | |
+| todo app to `main`, cold (fastest of 15) | 46.0 ms | 51.2 ms | +5.2 ms: code generation +3.5 ms (+12%), front end +0.8 ms (+5%) | | |
+| todo app's first frame, cold (median of 30) | 48.5 ms | 54.3 ms | +5.8 ms (+4.5 ms between the fastest) | at most +2.0 ms | **missed** |
+| todo app's first frame, warm (median of 30) | 7.6 ms | 7.9 ms | +0.4 ms | | |
+
+**`ui-calls-4096`'s code**, +34% against +30%. Its one body of 53,000 calls is compiled by the single-pass allocator (D10). Without the frame slot of the error word (Implementation notes) the code grows 61%; with it, each call stores its word and branches (8 bytes), and each call's cold entry loads it and joins its chain. The spike's +27% was measured on a library and a backend of before `explicit-file-imports`, `classes` and `uniform-words`. The fix D10 names, a call's result kept in its register up to the branch, is in the allocator.
+
+**The cold first frame**, +5.8 ms against +2.0 ms. Code generation is 12% slower, 3.5 ms of the 5.2 ms to `main`: one more block and branch per call, and the cold blocks of the error paths, which Cranelift compiles like any other (the todo app's code grows 6.6%, its blocks more). The front end's 0.8 ms is drop elaboration's error paths, with the fourth initialization analysis. The bound assumed the spike's cost (49.5 to 51.1 ms); this packet does not meet it. What would: compiling the error paths' cold blocks lazily, or the library precompiled, which takes most of code generation off a cold start.
+
+Still to measure: the `compile_timing` stages of the named shapes, switch off against on, and the suite's growth assertions with the switch on, after `2027c10e`. A run before it showed the two pathologies that commit fixes: `clif` growing ×12 to ×20 per ×4 on `moves-and-drops`, `error-edges`, `live-borrows` and `struct-fields`, and the borrow-checking stage growing ×9.4 per ×4 on `ui-calls`. A probe of the fix: a body of 16,384 strings, each made by a call, ran in 3,616 ms before it and runs in 356 ms after it (×4.7 from 4,096). The borrow-checking stage gains its fourth analysis in every body with an error edge, so the bound of "within 3%" is not expected to hold.
+
 ## Risks / Trade-offs
 
 - **[A count that does not balance on an error path]** is a leak or a use after free → the verifier over every fixture, injection over every executable fixture, and the allocation check now applied to runs that end with an error (D8).
