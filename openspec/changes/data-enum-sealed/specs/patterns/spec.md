@@ -31,6 +31,10 @@ A sealed type MUST be covered by covering each direct subtype: an object by its 
 - **WHEN** `sealed interface Expr { data class Num(val v: Int) : Expr; data class Neg(val e: Expr) : Expr; sealed interface Op : Expr; data class Add(val a: Expr, val b: Expr) : Op; data object Zero : Op }` is declared and `fun f(e: Expr): Int = when (e) { is Expr.Num -> 1; is Expr.Neg -> 2; is Expr.Add -> 3 }` and `fun g(e: Expr): Int = when (e) { is Expr.Num -> 1; is Expr.Neg -> 2; is Expr.Op -> 3 }` are checked
 - **THEN** the type checker emits `E4009` for `f`, stating that `Expr.Zero` is not covered, and accepts `g`
 
+#### Scenario: Objects of a sealed class matched by value
+- **WHEN** `sealed class Expr { data class Num(val value: Int) : Expr(); object Zero : Expr() }` is declared and `fun eval(e: Expr): Int = when (e) { is Expr.Num -> e.value; Expr.Zero -> 0 }` prints `eval(Expr.Num(3))` and `eval(Expr.Zero)`, run with `--check-allocations`
+- **THEN** stdout is `3` and `0`, and no allocation is reported
+
 #### Scenario: A missing entry named
 - **WHEN** `enum class Color { Red, Green, Blue }` is declared and `fun f(c: Color?): Int = when (c) { Color.Red -> 1; Green -> 2; null -> 0 }` is checked
 - **THEN** the type checker emits `E4009`, stating that `Color.Blue` is not covered

@@ -1,0 +1,169 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+sealed class Expr {
+    data class Num(val value: Int) : Expr()
+    object Zero : Expr()
+    data object One : Expr()
+}
+
+sealed interface Shape {
+    object Dot : Shape
+    data object Line : Shape
+    data class Circle(val r: Int) : Shape
+}
+
+open class Base
+
+object Single : Base()
+
+object Other : Base()
+
+enum class Color { Red, Green }
+
+fun show(b: Boolean): String = if (b) "yes" else "no"
+
+fun whenClass(e: Expr): Int = when (e) {
+    is Expr.Num -> e.value
+    Expr.Zero -> 0
+    Expr.One -> 1
+}
+
+fun whenClassStatement(e: Expr) {
+    when (e) {
+        Expr.Zero -> println("zero")
+        Expr.One -> println("one")
+        else -> println("other")
+    }
+}
+
+fun whenNullable(e: Expr?): Int = when (e) {
+    null -> -1
+    Expr.Zero -> 0
+    Expr.One -> 1
+    else -> 2
+}
+
+fun whenInterface(s: Shape): Int = when (s) {
+    Shape.Dot -> 0
+    Shape.Line -> 1
+    is Shape.Circle -> s.r
+}
+
+fun whenAny(a: Any): Int = when (a) {
+    Expr.Zero -> 0
+    Shape.Dot -> 1
+    Single -> 2
+    Color.Red -> 3
+    else -> 9
+}
+
+fun whenAnyNullable(a: Any?): Int = when (a) {
+    null -> -1
+    Expr.Zero -> 0
+    Single -> 2
+    Color.Green -> 4
+    else -> 9
+}
+
+fun whenOpen(b: Base): Int = when (b) {
+    Single -> 1
+    Other -> 2
+    else -> 3
+}
+
+fun whenNoSubject(e: Expr): Int = when {
+    e == Expr.Zero -> 0
+    e != Expr.One -> 5
+    else -> 1
+}
+
+fun ifClass(e: Expr): String {
+    if (e == Expr.Zero) return "zero"
+    if (e != Expr.One) return "not one"
+    return "one"
+}
+
+fun ifReversed(e: Expr): String {
+    if (Expr.Zero == e) return "zero"
+    if (Expr.One != e) return "not one"
+    return "one"
+}
+
+fun returnClass(e: Expr): Boolean {
+    return e == Expr.Zero
+}
+
+fun returnNullable(e: Expr?): Boolean = e == Expr.Zero
+
+fun returnNullableNot(e: Expr?): Boolean = e != Expr.One
+
+fun argClass(e: Expr): String = show(e == Expr.Zero)
+
+fun argInterface(s: Shape): String = show(s == Shape.Dot) + show(Shape.Line != s)
+
+fun argAny(a: Any): String = show(a == Expr.Zero) + show(a != Single) + show(a == Color.Red)
+
+fun argAnyNullable(a: Any?): String =
+    show(a == Expr.Zero) + show(a != Single) + show(a == Color.Red)
+
+fun open(b: Base): String = show(b == Single) + show(Other != b)
+
+fun twoObjects(): String =
+    show(Expr.Zero == Expr.Zero) + show((Single as Base) != Other) + show(Expr.One == Expr.One)
+
+fun main() {
+    println(whenClass(Expr.Num(3)))
+    println(whenClass(Expr.Zero))
+    println(whenClass(Expr.One))
+    whenClassStatement(Expr.Zero)
+    whenClassStatement(Expr.One)
+    whenClassStatement(Expr.Num(1))
+    println(whenNullable(null))
+    println(whenNullable(Expr.Zero))
+    println(whenNullable(Expr.One))
+    println(whenNullable(Expr.Num(1)))
+    println(whenInterface(Shape.Dot))
+    println(whenInterface(Shape.Line))
+    println(whenInterface(Shape.Circle(7)))
+    println(whenAny(Expr.Zero))
+    println(whenAny(Shape.Dot))
+    println(whenAny(Single))
+    println(whenAny(Color.Red))
+    println(whenAny(Color.Green))
+    println(whenAnyNullable(null))
+    println(whenAnyNullable(Expr.Zero))
+    println(whenAnyNullable(Single))
+    println(whenAnyNullable(Color.Green))
+    println(whenAnyNullable("x"))
+    println(whenOpen(Single))
+    println(whenOpen(Other))
+    println(whenOpen(Base()))
+    println(whenNoSubject(Expr.Zero))
+    println(whenNoSubject(Expr.One))
+    println(whenNoSubject(Expr.Num(2)))
+    println(ifClass(Expr.Zero))
+    println(ifClass(Expr.One))
+    println(ifClass(Expr.Num(2)))
+    println(ifReversed(Expr.Zero))
+    println(ifReversed(Expr.One))
+    println(ifReversed(Expr.Num(2)))
+    println(returnClass(Expr.Zero))
+    println(returnClass(Expr.One))
+    println(returnNullable(null))
+    println(returnNullable(Expr.Zero))
+    println(returnNullableNot(null))
+    println(returnNullableNot(Expr.One))
+    println(argClass(Expr.Zero))
+    println(argInterface(Shape.Dot))
+    println(argInterface(Shape.Line))
+    println(argAny(Expr.Zero))
+    println(argAny(Single))
+    println(argAny(Color.Red))
+    println(argAnyNullable(null))
+    println(argAnyNullable(Color.Red))
+    println(open(Single))
+    println(open(Other))
+    println(twoObjects())
+}

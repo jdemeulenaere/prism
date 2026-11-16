@@ -19,7 +19,8 @@ use prism_ast::expr::{Expr, ExprKind, PatternArgument, PatternKind};
 use prism_ast::statement::DestructureEntry;
 use prism_ast::{Literal, Span};
 use prism_typed_tree::{
-    BindingMode, LocalId, LocalKind, Pattern, StatementId, StatementKind as TreeStatementKind,
+    BindingMode, CoercionKind, ExpressionId, ExpressionKind, LocalId, LocalKind, Pattern,
+    StatementId, StatementKind as TreeStatementKind,
 };
 
 /// How the subject of a pattern is held, after the type checker peels its references (D5).
@@ -333,7 +334,45 @@ impl TypeChecker {
             return Pattern::Value(self.with_consuming(true, |c| c.check_expr(value, part)));
         }
 
-        Pattern::Value(self.check_expr(value, part))
+        let checked = self.check_expr(value, part);
+        Pattern::Value(self.share_upcast_place(checked))
+    }
+
+    /// `id`, a value compared with a class subject, with a place it upcasts read as a value:
+    /// an object of a subclass (`Expr.Zero` against a subject of the sealed class `Expr`)
+    /// is upcast, which reads a value, so the comparison takes another reference to it, as
+    /// `==` does (D16 of `classes`). A place of the subject's own class is still compared in
+    /// place.
+    fn share_upcast_place(&mut self, id: ExpressionId) -> ExpressionId {
+        match self.builder.kind(id).clone() {
+            ExpressionKind::Coerce {
+                value,
+                kind: CoercionKind::Upcast,
+            } if self.builder.kind(value).is_place() => {
+                let shared = self.consume(value);
+                if shared != value {
+                    self.builder.expression_mut(id).kind = ExpressionKind::Coerce {
+                        value: shared,
+                        kind: CoercionKind::Upcast,
+                    };
+                }
+                id
+            }
+            ExpressionKind::Coerce {
+                value,
+                kind: CoercionKind::WrapNullable,
+            } => {
+                let inner = self.share_upcast_place(value);
+                if inner != value {
+                    self.builder.expression_mut(id).kind = ExpressionKind::Coerce {
+                        value: inner,
+                        kind: CoercionKind::WrapNullable,
+                    };
+                }
+                id
+            }
+            _ => id,
+        }
     }
 
     /// Whether the bare name `name` resolves to nothing at all, so that a pattern naming it was

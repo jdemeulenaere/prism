@@ -1,0 +1,129 @@
+// expect: ok
+// entry: main.prism
+// run: 0
+import /prism/collections/list_of
+import /prism/core
+import other
+
+sealed class Expr {
+    data class Num(val value: Int) : Expr()
+    object Zero : Expr()
+    data object One : Expr()
+    sealed class Nested : Expr() {
+        object Deep : Nested()
+    }
+}
+
+class Holder(val e: Expr, var n: Expr?)
+
+enum class Color { Red, Green, Blue }
+
+fun zero(): Expr = Expr.Zero
+
+fun deep(): Expr = Expr.Nested.Deep
+
+fun maybe(b: Boolean): Expr? = if (b) Expr.One else null
+
+fun several(e: Expr): String = when (e) {
+    Expr.Zero, Expr.One -> "small"
+    Expr.Nested.Deep -> "deep"
+    is Expr.Num -> "num"
+}
+
+fun guarded(e: Expr, flag: Boolean): String = when (e) {
+    Expr.Zero if flag -> "zero flagged"
+    Expr.Zero -> "zero"
+    else -> "else"
+}
+
+fun field(h: Holder): String = when (h.e) {
+    Expr.Zero -> "zero"
+    else -> "other"
+}
+
+fun varField(h: Holder): String = when (h.n) {
+    Expr.One -> "one"
+    null -> "null"
+    else -> "other"
+}
+
+fun bound(): String = when (val x = zero()) {
+    Expr.Zero -> "zero " + (x == Expr.Zero).toString()
+    else -> "other"
+}
+
+fun nested(e: Expr): String = when (e) {
+    Expr.Nested.Deep -> "deep"
+    is Expr.Nested -> "nested"
+    else -> "other"
+}
+
+fun nestedSubject(e: Expr.Nested): String = when (e) {
+    Expr.Nested.Deep -> "deep"
+}
+
+fun colors(c: Color?): String = when (c) {
+    Color.Red -> "red"
+    Color.Green, Color.Blue -> "gb"
+    null -> "null"
+}
+
+fun colorsAny(a: Any?): String = when (a) {
+    Color.Red -> "red"
+    Expr.Zero -> "zero"
+    Remote -> "remote"
+    else -> "else"
+}
+
+fun remote(b: Base2): String = when (b) {
+    Remote -> "remote"
+    else -> "other"
+}
+
+fun inList(e: Expr): String = when (e) {
+    in listOf(Expr.Zero, Expr.One) -> "listed"
+    else -> "unlisted"
+}
+
+fun objectReturn(b: Boolean): Expr {
+    if (b) return Expr.Zero
+    return Expr.Nested.Deep
+}
+
+fun main() {
+    println(several(Expr.Zero))
+    println(several(Expr.One))
+    println(several(Expr.Nested.Deep))
+    println(several(Expr.Num(1)))
+    println(guarded(Expr.Zero, true))
+    println(guarded(Expr.Zero, false))
+    println(guarded(Expr.One, true))
+    val h = Holder(Expr.Zero, null)
+    println(field(h))
+    println(varField(h))
+    h.n = Expr.One
+    println(varField(h))
+    h.n = Expr.Zero
+    println(varField(h))
+    println(bound())
+    println(nested(deep()))
+    println(nested(Expr.Zero))
+    println(nestedSubject(Expr.Nested.Deep))
+    println(colors(Color.Red))
+    println(colors(Color.Blue))
+    println(colors(null))
+    println(colorsAny(Color.Red))
+    println(colorsAny(Color.Green))
+    println(colorsAny(Expr.Zero))
+    println(colorsAny(Remote))
+    println(colorsAny(null))
+    println(remote(Remote))
+    println(remote(Base2()))
+    println(inList(Expr.Zero))
+    println(inList(Expr.Num(0)))
+    println(objectReturn(true) == Expr.Zero)
+    println(objectReturn(false) == Expr.Nested.Deep)
+    println(maybe(true) == Expr.One)
+    println(maybe(false) == Expr.One)
+    println(maybe(false) != Expr.One)
+}
