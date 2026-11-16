@@ -1,0 +1,18 @@
+// expect: ok
+// run: 0
+// `===` between an object and an object of its superclass's type upcasts one operand, which
+// reads it as a value (review R8 of `generic-classes`: the place was upcast in place, an
+// internal error in the MIR builder).
+import /prism/core
+
+open class Animal(val id: Int)
+class Dog(id: Int) : Animal(id)
+
+fun main() {
+    val dog = Dog(1)
+    val animal: Animal = dog
+    println(dog === animal)
+    println(animal === dog)
+    println(dog == animal)
+    println(Dog(2) === animal)
+}

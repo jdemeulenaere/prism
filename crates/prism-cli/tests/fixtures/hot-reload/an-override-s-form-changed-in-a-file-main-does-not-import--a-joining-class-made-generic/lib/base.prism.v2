@@ -1,0 +1,10 @@
+package lib
+
+import /prism/core
+import /prism/core/comparator
+
+public open class Cmp<T> {
+    public open fun compare(a: T, b: T): Int = 7
+}
+
+public open class Mid(public val t: String) : Cmp<Long>(), Comparator<Long>

@@ -1,0 +1,33 @@
+// expect: ok
+// run: 0
+// Two objects of related classes with other arguments are compared by `equals`, as in Kotlin
+// (D6 of `generic-classes`; review R8: it was `E4002`, "expected 'Box<Int>', found
+// 'Box<Long>'").
+import /prism/core
+
+interface Source<out T> {
+    fun get(): T
+}
+
+class Cell<T>(val value: T) : Source<T> {
+    override fun get(): T = value
+    override fun equals(other: Any?): Boolean = other is Cell<*> && other.value == value
+    override fun hashCode(): Int = 1
+}
+
+class Box<T>(val value: T)
+
+fun main() {
+    println(Cell(2) == Cell(2L))
+    println(Cell(2) == Cell(2))
+    println(Cell("a") != Cell(1))
+    val cell: Cell<Int> = Cell(1)
+    val source: Source<String> = Cell("a")
+    println(cell == source)
+    val missing: Cell<Long>? = null
+    println(cell == missing)
+    val box = Box(1)
+    val any: Box<*> = box
+    println(box === any)
+    println(box === Box("x"))
+}

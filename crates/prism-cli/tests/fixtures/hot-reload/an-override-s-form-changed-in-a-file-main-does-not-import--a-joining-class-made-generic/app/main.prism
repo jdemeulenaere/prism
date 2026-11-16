@@ -1,0 +1,21 @@
+// expect: ok
+// run: 0
+// watch: edits
+// entry: app/main.prism
+// `Low`'s `Comparator` table holds the thunk of `Mid`, a class of another file that joins
+// `Cmp.compare` and `Comparator.compare` in two forms; the edit makes `Cmp` generic, so the
+// two forms meet no more and `Low`'s table holds the member itself (review R4 of
+// `generic-classes`).
+package app
+
+import /prism/core
+import /prism/core/comparator
+import /lib/base
+
+class Low : Mid("x")
+
+fun main() {
+    val c: Comparator<Long> = Low()
+    println(c.compare(5000000000L, 2L))
+    println(c.compare(1L, 5000000000L))
+}

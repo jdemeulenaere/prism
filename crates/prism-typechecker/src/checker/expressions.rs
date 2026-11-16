@@ -1020,7 +1020,9 @@ impl TypeChecker {
                 let as_word = |checker: &mut Self, id: ExpressionId, ty: &Type, other: &Type| {
                     let other_is_word = other.is_word()
                         || matches!(other, Type::Nullable(inner) if inner.is_word());
-                    if ty.is_class_value() && other_is_word {
+                    // An object compared with an object of a supertype is upcast, which reads
+                    // a value: another reference to it, as for a word.
+                    if ty.is_class_value() && (other_is_word || ty != other) {
                         checker.consume(id)
                     } else {
                         id
@@ -1034,6 +1036,16 @@ impl TypeChecker {
                 } else if left_ty.is_assignable_in(&right_ty, &self.types) {
                     let left_id = as_word(self, left_id, &left_ty, &right_ty);
                     let left_id = self.coerce_to(left_id, &right_ty);
+                    binary(self, left_id, right_id, Type::Bool)
+                } else if self.related_objects(&left_ty, &right_ty) {
+                    // Two objects whose classes are related with other arguments (`Box<Int>`
+                    // and `Box<Long>`) are compared as the words they are (D6 of
+                    // `generic-classes`): `equals` decides, as in Kotlin.
+                    let word = Type::Any.nullable();
+                    let left_id = as_word(self, left_id, &left_ty, &word);
+                    let left_id = self.coerce_to(left_id, &word);
+                    let right_id = as_word(self, right_id, &right_ty, &word);
+                    let right_id = self.coerce_to(right_id, &word);
                     binary(self, left_id, right_id, Type::Bool)
                 } else {
                     self.errors.push(TypeError::TypeMismatch {
@@ -1732,5 +1744,31 @@ fn expects_function(expected: &Type) -> bool {
         Type::Fn { .. } => true,
         Type::Nullable(inner) | Type::Reference { inner, .. } => expects_function(inner),
         _ => false,
+    }
+}
+
+impl TypeChecker {
+    /// Whether `left` and `right` are class or interface values, or nullables of them, whose
+    /// classes are related by subtyping when their arguments are ignored (D6 of
+    /// `generic-classes`): `Box<Int>` and `Box<Long>`, `Cell<Int>` and `Source<String>`.
+    fn related_objects(&self, left: &Type, right: &Type) -> bool {
+        use prism_typed_tree::hierarchy::Hierarchy;
+        let nominal = |ty: &Type| -> Option<crate::types::NominalId> {
+            let payload = match ty {
+                Type::Nullable(inner) => inner.as_ref(),
+                other => other,
+            };
+            match payload {
+                Type::Class { id, .. } | Type::Interface { id, .. } => Some(id.clone()),
+                _ => None,
+            }
+        };
+        match (nominal(left), nominal(right)) {
+            (Some(left), Some(right)) => {
+                self.types.is_nominal_subtype(&left, &right)
+                    || self.types.is_nominal_subtype(&right, &left)
+            }
+            _ => false,
+        }
     }
 }
