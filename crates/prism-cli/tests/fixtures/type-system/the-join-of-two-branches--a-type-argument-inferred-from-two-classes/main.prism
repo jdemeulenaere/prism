@@ -1,0 +1,16 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/collections/list_of
+open class P(val x: Int)
+class Q(x: Int) : P(x)
+class R(x: Int) : P(x)
+fun <T> pick(a: T, b: T): T = b
+fun main() {
+    val c = true
+    val y = if (c) Q(1) else R(2)
+    println(y.x)
+    println(pick(Q(3), R(4)).x)
+    val xs = listOf(Q(1), R(2))
+    println(xs[1].x)
+}

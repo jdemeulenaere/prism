@@ -319,7 +319,7 @@ impl TypeChecker {
     ) -> Option<ExpressionId> {
         let declared = state.params[index].clone();
         if !state.unknowns.mentions_inexact(&declared) || self.is_finished(expr) {
-            let ty = declared.substitute(&state.unknowns.partial());
+            let ty = declared.substitute(&state.unknowns.partial_in(&self.types));
             return Some(self.check_argument(expr, &ty, Origin::Argument));
         }
         if matches!(expr.kind, ExprKind::Closure { .. })
@@ -393,7 +393,7 @@ impl TypeChecker {
                 deferred_move: false,
             });
         }
-        let (solution, unsolved, _) = state.unknowns.solve();
+        let (solution, unsolved, _) = state.unknowns.solve_in(&self.types);
         if let Some(unsolved) = unsolved {
             let parameter = &state.type_parameters[unsolved.index];
             // A vararg's element type is most often written as the call's type argument, as in
@@ -492,7 +492,7 @@ impl TypeChecker {
             });
             return self.error_node(Vec::new(), expr.span);
         }
-        let partial = state.unknowns.partial();
+        let partial = state.unknowns.partial_in(&self.types);
         let params: Vec<Type> = params.iter().map(|p| p.substitute(&partial)).collect();
         let infer_return = state.unknowns.mentions_inexact(&ret);
         let expected_return = (!infer_return).then(|| ret.substitute(&partial));

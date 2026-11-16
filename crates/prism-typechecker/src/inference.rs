@@ -250,11 +250,17 @@ impl Unknowns {
     /// The current solution of unknown `index`: its exact solution, else the join of its lower
     /// bounds so far, else `None`.
     pub fn current(&self, index: usize) -> Option<Type> {
+        self.current_in(index, &prism_typed_tree::hierarchy::NoHierarchy)
+    }
+
+    /// [`Self::current`], joining classes and interfaces under `hierarchy` (D2 of
+    /// `interfaces-and-inheritance`: two classes join at their nearest common superclass).
+    pub fn current_in(&self, index: usize, hierarchy: &dyn prism_typed_tree::hierarchy::Hierarchy) -> Option<Type> {
         let slot = self.slots.get(index)?;
         if let Some(exact) = &slot.exact {
             return Some(exact.clone());
         }
-        Self::join_bounds(&slot.lower)
+        Self::join_bounds(&slot.lower, hierarchy)
             .map(|(joined, _)| joined)
             .or_else(|| slot.fallback.clone())
     }
@@ -262,8 +268,13 @@ impl Unknowns {
     /// The current solutions, with `Type::Error` for each unknown not solved yet, for
     /// substituting into a declared type whose solved parts are needed early.
     pub fn partial(&self) -> Vec<Type> {
+        self.partial_in(&prism_typed_tree::hierarchy::NoHierarchy)
+    }
+
+    /// [`Self::partial`], joining under `hierarchy`.
+    pub fn partial_in(&self, hierarchy: &dyn prism_typed_tree::hierarchy::Hierarchy) -> Vec<Type> {
         (0..self.slots.len())
-            .map(|index| self.current(index).unwrap_or(Type::Error))
+            .map(|index| self.current_in(index, hierarchy).unwrap_or(Type::Error))
             .collect()
     }
 
@@ -271,6 +282,14 @@ impl Unknowns {
     /// the lower bounds. Returns the solutions, the first unknown without any, and the lower
     /// bounds that do not join (whose unknown takes the join of the bounds before it).
     pub fn solve(&self) -> (Vec<Type>, Option<Unsolved>, Option<Conflict>) {
+        self.solve_in(&prism_typed_tree::hierarchy::NoHierarchy)
+    }
+
+    /// [`Self::solve`], joining classes and interfaces under `hierarchy`.
+    pub fn solve_in(
+        &self,
+        hierarchy: &dyn prism_typed_tree::hierarchy::Hierarchy,
+    ) -> (Vec<Type>, Option<Unsolved>, Option<Conflict>) {
         let mut solutions = Vec::new();
         let mut unsolved = None;
         let mut conflict = None;
@@ -279,7 +298,7 @@ impl Unknowns {
                 solutions.push(exact.clone());
                 continue;
             }
-            match Self::join_bounds(&slot.lower) {
+            match Self::join_bounds(&slot.lower, hierarchy) {
                 Some((joined, breaking)) => {
                     if conflict.is_none() {
                         conflict = breaking.map(|span| Conflict { span });
@@ -302,13 +321,16 @@ impl Unknowns {
 
     /// The join of `bounds`, and the span of the first bound that does not join the ones before
     /// it, which is left out.
-    fn join_bounds(bounds: &[(Type, Span)]) -> Option<(Type, Option<Span>)> {
+    fn join_bounds(
+        bounds: &[(Type, Span)],
+        hierarchy: &dyn prism_typed_tree::hierarchy::Hierarchy,
+    ) -> Option<(Type, Option<Span>)> {
         let mut bounds = bounds.iter();
         let (first, _) = bounds.next()?;
         let mut joined = first.clone();
         let mut breaking = None;
         for (bound, span) in bounds {
-            match joined.join(bound) {
+            match joined.join_in(bound, hierarchy) {
                 Some(next) => joined = next,
                 None => {
                     breaking.get_or_insert(*span);
