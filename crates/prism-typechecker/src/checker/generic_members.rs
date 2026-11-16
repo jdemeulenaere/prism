@@ -469,6 +469,15 @@ impl TypeChecker {
     /// not the interface's, unless its superclass joined them already. Each thunk takes the
     /// interface's form, converts, and calls the member through the class's table.
     pub(super) fn record_thunks(&mut self, id: &NominalId) {
+        // A class that lists no interface joins nothing its superclass did not: the forms of
+        // its members are its superclass's (one probe, so a chain of classes stays linear).
+        if self
+            .types
+            .class_hierarchy(id)
+            .is_none_or(|hierarchy| hierarchy.interfaces.is_empty())
+        {
+            return;
+        }
         let superclass = self.types.superclass(id).cloned();
         let mut thunks: Vec<(String, NominalId)> = Vec::new();
         for interface in self.types.implemented_interfaces(id) {

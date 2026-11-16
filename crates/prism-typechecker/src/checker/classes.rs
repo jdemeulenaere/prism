@@ -382,8 +382,14 @@ impl TypeChecker {
         }
         // An override takes the form of the member it overrides (D9 of `generic-classes`),
         // bases first so that a chain of overrides carries it down.
+        // Only a generic class or interface declares a member in another form: a file that
+        // knows none skips the walk (one probe per class).
+        let any_generic = self
+            .classes
+            .keys()
+            .any(|id| !self.types.nominal_parameters(id).is_empty());
         for (_, id, _) in &ordered {
-            if self.classes.get(id).is_some_and(|info| info.own) {
+            if any_generic && self.classes.get(id).is_some_and(|info| info.own) {
                 self.apply_override_conventions(id);
             }
         }

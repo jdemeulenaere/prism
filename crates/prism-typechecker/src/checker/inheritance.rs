@@ -153,6 +153,11 @@ impl TypeChecker {
     /// read through the memoized supertype map, so the check costs one lookup per pair of a
     /// supertype and an interface it reaches.
     fn check_one_argument_list(&mut self, id: &NominalId, written: &[(NominalId, Span)]) {
+        // One supertype brings lists that were checked where it is declared: a conflict needs
+        // two, so a chain of classes costs nothing here.
+        if written.len() < 2 {
+            return;
+        }
         let mut reached: std::collections::HashMap<NominalId, Vec<Type>> =
             std::collections::HashMap::new();
         for (supertype, arguments) in self.types.direct_supertypes(id) {
