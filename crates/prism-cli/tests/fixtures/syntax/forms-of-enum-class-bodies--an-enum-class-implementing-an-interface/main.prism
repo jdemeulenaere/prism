@@ -1,0 +1,12 @@
+// expect: E2001
+// run: 1
+interface Labelled {
+    fun label(): String
+}
+
+enum class Size : Labelled {
+    Big,
+    Small;
+
+    override fun label(): String = "size " + ordinal
+}

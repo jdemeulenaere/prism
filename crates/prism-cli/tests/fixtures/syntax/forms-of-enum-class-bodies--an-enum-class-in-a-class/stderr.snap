@@ -1,0 +1,5 @@
+error[E2001]: syntax error
+  --> main.prism:4:5
+    4 |     enum class Suit { Hearts, Spades }
+      |     ^
+   = note: Enum classes declared in a body are not supported yet: declare the enum class at the top level of the file

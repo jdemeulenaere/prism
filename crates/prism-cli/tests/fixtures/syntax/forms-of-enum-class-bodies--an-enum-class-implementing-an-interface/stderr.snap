@@ -1,0 +1,5 @@
+error[E2001]: syntax error
+  --> main.prism:7:19
+    7 | enum class Size : Labelled {
+      |                   ^
+   = note: Enum classes implementing interfaces are not supported yet: declare the members in the enum class without the interface, or pass the entry wrapped in an object that implements it

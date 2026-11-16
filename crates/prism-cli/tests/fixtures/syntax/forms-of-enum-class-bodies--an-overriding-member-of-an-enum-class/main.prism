@@ -1,0 +1,8 @@
+// expect: E2001
+// run: 1
+enum class Tone {
+    Low,
+    High;
+
+    override fun toString(): String = "tone"
+}

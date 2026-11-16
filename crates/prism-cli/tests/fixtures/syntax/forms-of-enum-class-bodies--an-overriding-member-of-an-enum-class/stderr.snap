@@ -1,0 +1,5 @@
+error[E2001]: syntax error
+  --> main.prism:7:5
+    7 |     override fun toString(): String = "tone"
+      |     ^
+   = note: Open, abstract and overriding members of an enum class are not supported yet: declare a final member, with a 'when (this)' over the entries where they differ; an entry's 'toString()' is its name

@@ -1,0 +1,5 @@
+error[E2001]: syntax error
+  --> main.prism:4:10
+    4 |     Plus { override fun apply(a: Int, b: Int): Int = a + b },
+      |          ^
+   = note: Entries with bodies are not supported yet: declare the member once in the enum class's body, with a 'when (this)' over the entries where they differ

@@ -64,6 +64,15 @@ fn not_supported_yet(what: &str, span: Span) -> ParseError {
     ParseError::new(format!("{} are not supported yet", what), span)
 }
 
+/// What to write for an open, abstract or overriding member of an enum class (`enum-class-bodies`
+/// in `ROADMAP.md`).
+const ENUM_MEMBER_INSTEAD: &str = "declare a final member, with a 'when (this)' over the entries where they differ; an entry's 'toString()' is its name";
+
+/// [`not_supported_yet`], followed by what to write instead.
+fn not_supported_yet_instead(what: &str, instead: &str, span: Span) -> ParseError {
+    ParseError::new(format!("{} are not supported yet: {}", what, instead), span)
+}
+
 /// Whether `word` is one of the inheritance modifiers.
 fn is_inheritance_modifier(word: &str) -> bool {
     INHERITANCE_MODIFIERS.contains(&word)
@@ -465,8 +474,9 @@ impl Parser {
                 // interfaces; and what a later packet adds.
                 match &member {
                     ClassMember::Class(nested) => {
-                        return Err(not_supported_yet(
+                        return Err(not_supported_yet_instead(
                             "Classes declared in an enum class",
+                            "declare the class at the top level of the file",
                             nested.name_span,
                         ));
                     }
@@ -475,8 +485,9 @@ impl Parser {
                             || function.modifiers.is_abstract
                             || function.modifiers.is_override =>
                     {
-                        return Err(not_supported_yet(
+                        return Err(not_supported_yet_instead(
                             "Open, abstract and overriding members of an enum class",
+                            ENUM_MEMBER_INSTEAD,
                             function.function.span,
                         ));
                     }
@@ -485,14 +496,19 @@ impl Parser {
                             || property.modifiers.is_abstract
                             || property.modifiers.is_override =>
                     {
-                        return Err(not_supported_yet(
+                        return Err(not_supported_yet_instead(
                             "Open, abstract and overriding members of an enum class",
+                            ENUM_MEMBER_INSTEAD,
                             property.span,
                         ));
                     }
                     ClassMember::Property(property) if property.ty.is_none() => {
-                        return Err(not_supported_yet(
-                            "A property of an enum class without a written type",
+                        return Err(not_supported_yet_instead(
+                            "Properties of an enum class without a written type",
+                            &format!(
+                                "write its type, as in 'val {}: Int = ...'",
+                                property.name
+                            ),
                             property.name_span,
                         ));
                     }
@@ -527,7 +543,11 @@ impl Parser {
         };
         // Entries with bodies come with group 5 of `data-enum-sealed`.
         if self.peek_kind() == &TokenKind::LBrace {
-            return Err(not_supported_yet("Entries with bodies", self.peek().span));
+            return Err(not_supported_yet_instead(
+                "Entries with bodies",
+                "declare the member once in the enum class's body, with a 'when (this)' over the entries where they differ",
+                self.peek().span,
+            ));
         }
         let body: Option<Vec<ClassMember>> = None;
         Ok(EnumEntry {
@@ -744,8 +764,9 @@ impl Parser {
 
         // Enum classes implementing interfaces come with group 5 of `data-enum-sealed`.
         if let (true, Some(supertype)) = (is_enum, supertypes.first()) {
-            return Err(not_supported_yet(
+            return Err(not_supported_yet_instead(
                 "Enum classes implementing interfaces",
+                "declare the members in the enum class without the interface, or pass the entry wrapped in an object that implements it",
                 supertype.span,
             ));
         }
@@ -1048,8 +1069,9 @@ impl Parser {
             ));
         }
         if self.peek_kind() == &TokenKind::Enum {
-            return Err(not_supported_yet(
+            return Err(not_supported_yet_instead(
                 "Enum classes declared in a body",
+                "declare the enum class at the top level of the file",
                 self.peek().span,
             ));
         }

@@ -1,0 +1,5 @@
+error[E2001]: syntax error
+  --> main.prism:7:9
+    7 |     val doubled = w * 2
+      |         ^
+   = note: Properties of an enum class without a written type are not supported yet: write its type, as in 'val doubled: Int = ...'

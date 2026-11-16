@@ -321,7 +321,7 @@ fn class_forms_of_later_packets_are_rejected() {
         ),
         (
             "enum class S { A; val n = 1 }",
-            "A property of an enum class without a written type",
+            "Properties of an enum class without a written type",
         ),
         (
             "class F { fun <T> id(x: T): T = x }",
@@ -394,7 +394,8 @@ fn parsing_the_modifiers() {
     assert!(plain.members.is_empty());
 }
 
-/// syntax: "Parsing the modifiers" (the enum class half) and "Enum Class Bodies" (D9 of
+/// syntax: "Parsing the modifiers" (the enum class half) and "Entries with arguments and a
+/// trailing comma" of "Enum Class Bodies" (D9 of
 /// `data-enum-sealed`): an enum class is its type, a Prism enum of its entries that keeps the
 /// class as written, followed by the declarations it stands for; `enum` alone is a Prism enum.
 #[test]

@@ -1,0 +1,8 @@
+// expect: E2001
+// run: 1
+enum class Size(val w: Int) {
+    Small(1),
+    Big(2);
+
+    val doubled = w * 2
+}

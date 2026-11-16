@@ -8,11 +8,11 @@
 - **THEN** each parses: a data class, a sealed interface holding a nested data class, a sealed class, an enum class with two entries and a member, a Prism enum, and a function whose parameters are named `data` and `sealed`
 
 ### Requirement: Enum Class Bodies
-An enum class's body MUST start with its entries, separated by commas with an optional trailing comma, each a name with an optional argument list and an optional class body; a `;` MUST end the entries when members follow, and MAY end them otherwise. A member before the entries, or members without the `;`, MUST be `E2001`.
+An enum class's body MUST start with its entries, separated by commas with an optional trailing comma, each a name with an optional argument list; a `;` MUST end the entries when members follow, and MAY end them otherwise. A member before the entries, or members without the `;`, MUST be `E2001`.
 
-#### Scenario: Entries with bodies
-- **WHEN** parsing `enum class Op { Plus { override fun apply(a: Int, b: Int): Int = a + b }, Times { override fun apply(a: Int, b: Int): Int = a * b }; abstract fun apply(a: Int, b: Int): Int }` and `enum class E { A, B, }`
-- **THEN** the first has two entries with bodies and one abstract member, and the second two entries
+#### Scenario: Entries with arguments and a trailing comma
+- **WHEN** parsing `enum class Color(val rgb: Int) { Red(0xFF0000), Green(0x00FF00); fun hex(): String = "" }` and `enum class E { A, B, }`
+- **THEN** the first has two entries with arguments and one member, and the second two entries
 
 #### Scenario: Members without the semicolon
 - **WHEN** parsing `enum class E { A, B fun f(): Int = 1 }`
@@ -42,11 +42,15 @@ A lambda's parameter MUST be accepted as a parenthesized list of destructuring e
 ## MODIFIED Requirements
 
 ### Requirement: Class Forms That Are Not Supported Yet Are Rejected
-The parser MUST reject with `E2001`, naming the form as not supported yet: a type parameter list on a member function; the modifiers `value`, `inner`, `annotation`, `lateinit`, `inline`, `infix` and `suspend` on a declaration or a member; a delegate (`by`), also after a supertype; a member with a receiver; a class or an object in a function body; a labelled `this@`; and a top-level `typealias`, which says to write the type it stands for.
+The parser MUST reject with `E2001`, naming the form as not supported yet: a type parameter list on a member function; the modifiers `value`, `inner`, `annotation`, `lateinit`, `inline`, `infix` and `suspend` on a declaration or a member; a delegate (`by`), also after a supertype; a member with a receiver; a class or an object in a function body; a labelled `this@`; a top-level `typealias`, which says to write the type it stands for; and, saying what to write instead, an enum class entry with a body, an enum class with a supertype, an enum class in a class, and an open, abstract or overriding member or an untyped property of an enum class.
 
 #### Scenario: Forms of later packets
 - **WHEN** parsing `class K { fun <T> id(x: T): T = x }`, `value class Dp(val value: Float)`, `class D { val x by lazy { 1 } }`, `class F(l: Listener) : Listener by l`, `class E { fun Int.twice(): Int = this * 2 }`, `fun f() { class Local }`, `fun g() { object Local }` or `typealias Handler = (Int) -> Unit`
 - **THEN** the parser reports `E2001` for each, naming type parameters on a member function, `value`, `by` twice, a member with a receiver, a class in a function body, an object in a function body and type aliases
+
+#### Scenario: Forms of enum class bodies
+- **WHEN** parsing `enum class Op { Plus { override fun apply(a: Int, b: Int): Int = a + b }; abstract fun apply(a: Int, b: Int): Int }`, `enum class Size : Labelled { Big }`, `class Card { enum class Suit { Hearts } }`, `enum class S(val w: Int) { A(1); val doubled = w * 2 }` or `enum class T { A; override fun toString(): String = "t" }`
+- **THEN** the parser reports `E2001` for each, naming the form and saying what to write instead: one member with a `when (this)` over the entries, the members without the interface, the enum class at the top level, the property's type, and a final member
 
 #### Scenario: Forms that are supported now
 - **WHEN** parsing `class Vm : ViewModel()`, `open class A`, `class B : A() { override fun toString(): String = "b" }`, `abstract class S { protected abstract fun f(): Int }`, `class Box<T>(val value: T)`, `interface Source<out T> { fun next(): T }`, `data class P(val x: Int)`, `sealed interface Expr`, `class C { companion object { } }` and `object Registry`
