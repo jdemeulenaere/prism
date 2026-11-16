@@ -19,13 +19,13 @@
 
 ## 4. Two fidelity fixes (D9, D10)
 
-- [ ] 4.1 The function type before a `fun interface` for a lambda argument (`checker/overloads.rs`, the tie-breakers); fixture of "A function type and a fun interface"; the `ROADMAP.md` line ticked.
-- [ ] 4.2 Members of the other known types and of the declared type after a type test (`checker/smart_casts.rs`, `method_calls.rs`); fixtures of "Two unrelated facts" and "A member of the declared type after a test"; the `ROADMAP.md` line ticked. Verify with `cargo test --workspace`.
+- [x] 4.1 The function type before a `fun interface` for a lambda argument (`checker/overloads.rs`, the tie-breakers); fixture of "A function type and a fun interface"; the `ROADMAP.md` line ticked.
+- [x] 4.2 Members of the other known types and of the declared type after a type test (`checker/smart_casts.rs`, `method_calls.rs`); fixtures of "Two unrelated facts" and "A member of the declared type after a test"; the `ROADMAP.md` line ticked. Verify with `cargo test --workspace`.
 
 ## 5. Hot reload and the generator (D8, D12)
 
-- [ ] 5.1 Watch fixtures of "A Member or Constructor That Becomes Overloaded"; the reload's rename line for members and constructors.
-- [ ] 5.2 `crates/prism-cli/tests/hierarchy_programs.rs`: overloaded members (inherited, extended, through interfaces, called through each static type) and secondary constructors (delegating, and calling `super` without a primary constructor), with the oracle's answers; run it for several minutes and against Kotlin where it runs offline.
+- [x] 5.1 Watch fixtures of "A Member or Constructor That Becomes Overloaded"; the reload's rename line for members and constructors.
+- [x] 5.2 `crates/prism-cli/tests/hierarchy_programs.rs`: overloaded members (inherited, extended, through interfaces, called through each static type) and secondary constructors (delegating, and calling `super` without a primary constructor), with the oracle's answers; run it for several minutes and against Kotlin where it runs offline.
 
 ## 6. Measurements and documents
 

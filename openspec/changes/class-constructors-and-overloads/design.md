@@ -84,7 +84,7 @@ An allocating function allocates zeroed because its initializer's entry can rais
 
 ### D8. Hot reload
 
-By D2 and D-015, a member function that becomes overloaded, or stops being, changes its symbol: the reload reports it as for a function (`reload: main::main.C.step is now main::main.C.step(Int); code already running keeps calling its previous version`). When it is not private its key changes too, so the class's tables change and, by D-019, `main` runs again with the line `reload: the supertypes or overridable members of main::C changed; running main again`. A constructor that becomes overloaded changes its symbol and its initializer's, reported the same way; existing objects keep their state (no layout change). A body edit of one overload repoints its slot only.
+By D2 and D-015, a member function that becomes overloaded, or stops being, changes its symbol: the reload reports it as for a function (`reload: main::main.C.step is now main::main.C.step(Int); code already running keeps calling its previous version`). When it is overridable its key, a position of the class's tables, changes too, and by D-019 `main` runs again with the line `reload: the supertypes or overridable members of main::C changed; running main again`; a final member's key is no position, so its reload is applied like a function's (both are fixtures). A constructor that becomes overloaded changes its symbol and its initializer's, reported the same way; existing objects keep their state (no layout change). A body edit of one overload repoints its slot only.
 
 ### D9. A lambda prefers a function type to a `fun interface`
 
@@ -100,7 +100,7 @@ No new code. `E4044` gains the constructor rules of D6; `E4045` the supertype wr
 
 ### D12. Tests, Kotlin and costs
 
-Fixtures for every scenario, executable ones under `--check-allocations`, a raise between two property writes in a constructor body among them. The generator `crates/prism-cli/tests/hierarchy_programs.rs` gains overloaded members (inherited and extended, across an interface, called through each static type), secondary constructors (delegating, and without a primary constructor calling `super`) and its oracle's answers for them, written apart from the compiler; its Kotlin form is run against Kotlin 2.1.10 where the toolchain runs offline. A `compile_timing` shape `overloaded-members`: classes of eight overloads of four names each, and as many call sites, at 256 to 4,096 classes.
+Fixtures for every scenario, executable ones under `--check-allocations`, a raise between two property writes in a constructor body among them. A generator of its own, `crates/prism-cli/tests/overload_programs.rs` (rather than more cases in `hierarchy_programs.rs`, whose translation has no overloads to translate to): an interface and a chain of three classes overloading one name on `Int`, `Long`, `String` and `Boolean`, overriding some inherited overloads and adding others, an extension beside them, secondary constructors (a class without a primary constructor, `super(...)`, `this(...)`), calls through every static type, and an oracle written apart from the compiler; `PRISM_OVERLOAD_KOTLIN` writes each program's Kotlin form, which Kotlin 2.1.10 ran offline with the oracle's output. A `compile_timing` shape `overloaded-members`: classes of eight overloads of four names each, and as many call sites, at 256 to 4,096 classes.
 
 ## For the owner
 

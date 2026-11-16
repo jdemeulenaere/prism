@@ -1,0 +1,26 @@
+// expect: ok
+// run: 0
+// watch: edits
+import /prism/core
+
+class Counter {
+    var count: Int = 0
+
+    fun inc() {
+        step(1)
+    }
+
+    private fun step(n: Int) {
+        count += n
+    }
+}
+
+fun main() {
+    val c = Counter()
+    var i = 0
+    while (i < 3) {
+        c.inc()
+        println(c.count)
+        i += 1
+    }
+}
