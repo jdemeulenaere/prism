@@ -580,14 +580,18 @@ impl TypeChecker {
         } else {
             self.infer_clone_call(narrowed, false, &[], span)
         };
-        self.add(
+        let cast = self.add(
             ExpressionKind::Coerce {
                 value,
                 kind: CoercionKind::Unbox,
             },
             target,
             span,
-        )
+        );
+        // Recorded as a null fact's read is, so that a loop around it or a lambda that assigns
+        // its binding makes it `E4040` (D6, D7 of `smart-casts`), as Kotlin rejects it.
+        self.builder.flow.narrowed(path, cast);
+        cast
     }
 
     /// Records what the test `node`, `operand == null` (`equal`) or `operand != null`, gives.

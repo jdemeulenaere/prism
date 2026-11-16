@@ -1,0 +1,16 @@
+// expect: E4040
+import /prism/core
+
+open class Shape
+
+class Circle(val r: Int) : Shape()
+
+fun f(x: Shape): Int {
+    var y = x
+    val reset = { y = Shape() }
+    if (y is Circle) {
+        reset()
+        return y.r
+    }
+    return 0
+}
