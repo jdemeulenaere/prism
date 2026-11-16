@@ -91,9 +91,9 @@ All your code runs on the UI thread. `Dispatchers.Default`, `IO` and `Main` are 
 ## 6. Generics
 
 - When the compiler asks for a type argument, write it: `buildList<String> { … }`, `emptyList<Post>()`. It asks more often than Kotlin for an argument of an overloaded function, when the overloads give that argument different types.
-- `out` and `in` are for declarations (`interface Source<out T>`). At a use (`MutableList<out T>`), add a type parameter or write `*`.
+- `out` and `in` are for declarations (`interface Source<out T>`). At a use (`MutableList<out T>`), add a type parameter or write `*`. `@UnsafeVariance` is honoured on a whole declared type (`element: @UnsafeVariance E`), not on a part of one (`Box<@UnsafeVariance E>`).
 - Generic classes and interfaces are Kotlin's (`class Box<T>(var value: T)`, `interface Source<out T>`, `Box<*>`, bounds such as `<T : Comparable<T>>`, object expressions and lambdas implementing `Comparator<Money>`), compiled once, so a type argument is something an `Any` holds: a number, a `Boolean`, a `Char`, a `String`, a class, an interface or the nullable of one. A struct, a list, a function type or `Unit` is not one yet: write a class or a `fun interface`.
-- In a member's declared types, a class's type parameter stands as itself, nullable, or inside another class or interface type: `class Button<T>(val onClick: (T) -> Unit)` and a `List<T>` property are not supported yet; declare an extension function, or take a `fun interface` over `T`.
+- In a member's declared types, a class's type parameter stands as itself, nullable, or inside another class or interface type: `class Button<T>(val onClick: (T) -> Unit)`, a `List<T>` property and a `vararg` parameter of `T` are not supported yet; declare an extension function, or take a `fun interface` over `T`.
 - A generic function whose body alone gives an unbounded `T` to a class asks for `<T : Any?>`, which is valid Kotlin.
 - A test checks a class's arguments only when they are `*` or implied by the operand (`x is Box<*>`; `s is Cell<Int>` for `s: Source<Int>`); a cast checks the class only, and a wrong argument fails at the read.
 - Type parameters on member functions (`fun <R> map(...)` inside a class) and `where` clauses are not supported yet: declare an extension function.

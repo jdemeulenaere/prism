@@ -12,6 +12,7 @@ use super::TypeChecker;
 use crate::error::TypeError;
 use crate::types::{NominalId, Type, TypeRelations};
 use prism_ast::Span;
+use prism_typed_tree::{ExpressionId, ExpressionKind};
 
 /// What a type argument without a word form is, for the help of `E4048` (D4): why its values
 /// are not objects yet, and what to write instead.
@@ -203,6 +204,9 @@ struct Declared<'a> {
     position: Option<Position>,
     /// A `vararg` parameter, whose value is a list of the written type.
     vararg: bool,
+    /// For a private member's type, its key and position: not checked, but a violation makes
+    /// the member private to `this`.
+    private: Option<(String, Position)>,
 }
 
 fn is_private(visibility: Option<prism_ast::Visibility>) -> bool {
@@ -237,17 +241,37 @@ impl TypeChecker {
                 Position::Out
             })
         };
+        let private_property = |name: &str, is_var: bool, private: bool| {
+            (variance && private).then(|| {
+                (
+                    name.to_string(),
+                    if is_var {
+                        Position::Both
+                    } else {
+                        Position::Out
+                    },
+                )
+            })
+        };
         let mut declared: Vec<Declared> = Vec::new();
         if let Some(constructor) = &class.constructor {
             for parameter in &constructor.params {
                 let position = parameter.property.and_then(|modifier| {
                     property(modifier.is_var, is_private(modifier.visibility))
                 });
+                let private = parameter.property.and_then(|modifier| {
+                    private_property(
+                        &parameter.param.name,
+                        modifier.is_var,
+                        is_private(modifier.visibility),
+                    )
+                });
                 declared.push(Declared {
                     written: &parameter.param.ty,
                     member: true,
                     position,
                     vararg: parameter.param.is_vararg,
+                    private,
                 });
             }
         }
@@ -260,6 +284,11 @@ impl TypeChecker {
                             member: true,
                             position: property(decl.is_var, is_private(decl.visibility)),
                             vararg: false,
+                            private: private_property(
+                                &decl.name,
+                                decl.is_var,
+                                is_private(decl.visibility),
+                            ),
                         });
                     }
                 }
@@ -267,17 +296,23 @@ impl TypeChecker {
                     let private = member.visibility_written
                         && member.function.visibility == prism_ast::Visibility::Private;
                     let checked = variance && !private;
+                    let key = format!("{}()", member.function.name);
+                    let unchecked = |position: Position| {
+                        (variance && private).then(|| (key.clone(), position))
+                    };
                     declared.extend(member.function.params.iter().map(|param| Declared {
                         written: &param.ty,
                         member: true,
                         position: checked.then_some(Position::In),
                         vararg: param.is_vararg,
+                        private: unchecked(Position::In),
                     }));
                     declared.extend(member.function.return_type.iter().map(|written| Declared {
                         written,
                         member: true,
                         position: checked.then_some(Position::Out),
                         vararg: false,
+                        private: unchecked(Position::Out),
                     }));
                 }
                 _ => {}
@@ -289,6 +324,7 @@ impl TypeChecker {
                 member: false,
                 position: Some(Position::Out),
                 vararg: false,
+                private: None,
             }));
         }
         for Declared {
@@ -296,6 +332,7 @@ impl TypeChecker {
             member,
             position,
             vararg,
+            private,
         } in declared
         {
             let unsafe_variance = written
@@ -307,6 +344,12 @@ impl TypeChecker {
                 continue;
             }
             let lowered = self.lower_type(written);
+            if let Some((key, at)) = private {
+                if !unsafe_variance && self.violates_variance(&lowered, at) {
+                    let id = self.class_id(class);
+                    self.private_to_this.insert((id, key));
+                }
+            }
             // A `vararg` parameter's value is a list of its written type.
             let filled = if vararg {
                 Type::List(Box::new(lowered.clone()))
@@ -330,6 +373,87 @@ impl TypeChecker {
                 self.check_variance_in(&lowered, &lowered, position, written.span);
             }
         }
+    }
+
+    /// Whether an occurrence in `ty`, at `position`, of a class's type parameter contradicts
+    /// its declared variance: what [`Self::check_variance_in`] reports, without reporting it.
+    fn violates_variance(&self, ty: &Type, position: Position) -> bool {
+        match ty {
+            Type::Parameter(parameter) if parameter.is_class_parameter() => matches!(
+                (parameter.variance, position),
+                (prism_ast::Variance::Out, Position::In | Position::Both)
+                    | (prism_ast::Variance::In, Position::Out | Position::Both)
+            ),
+            Type::Nullable(inner) => self.violates_variance(inner, position),
+            Type::Class { id, arguments } | Type::Interface { id, arguments } => {
+                let variances: Vec<prism_ast::Variance> = self
+                    .types
+                    .nominal_parameters(id)
+                    .iter()
+                    .map(|parameter| parameter.variance)
+                    .collect();
+                arguments.iter().enumerate().any(|(index, argument)| {
+                    let inner = match variances.get(index) {
+                        Some(prism_ast::Variance::Out) => position,
+                        Some(prism_ast::Variance::In) => position.flip(),
+                        _ => Position::Both,
+                    };
+                    self.violates_variance(argument, inner)
+                })
+            }
+            Type::Fn { params, ret, .. } => {
+                params
+                    .iter()
+                    .any(|param| self.violates_variance(param, position.flip()))
+                    || self.violates_variance(ret, position)
+            }
+            Type::List(inner)
+            | Type::Heap(inner)
+            | Type::Rc(inner)
+            | Type::Reference { inner, .. } => self.violates_variance(inner, Position::Both),
+            Type::Struct { arguments, .. } | Type::Enum { arguments, .. } => arguments
+                .iter()
+                .any(|argument| self.violates_variance(argument, Position::Both)),
+            _ => false,
+        }
+    }
+
+    /// Reports `E4007` when `receiver`, the receiver of a use at `span` of the member keyed
+    /// `key` of the class `id`, is not `this` and the member is private to `this` (D8): read
+    /// or written through another reference, a value of another argument could reach it.
+    pub(super) fn check_private_to_this(
+        &mut self,
+        id: &NominalId,
+        key: &str,
+        receiver: ExpressionId,
+        span: Span,
+    ) {
+        if self.private_to_this.is_empty()
+            || !self.private_to_this.contains(&(id.clone(), key.to_string()))
+        {
+            return;
+        }
+        let this_local = match self.env.lookup(super::THIS).map(|symbol| &symbol.kind) {
+            Some(crate::scope::SymbolKind::Variable { local, .. }) => *local,
+            _ => None,
+        };
+        let mut node = receiver;
+        loop {
+            match self.builder.kind(node) {
+                ExpressionKind::Local(local) if Some(*local) == this_local => return,
+                ExpressionKind::Share { place } => node = *place,
+                ExpressionKind::Coerce {
+                    value,
+                    kind: prism_typed_tree::CoercionKind::Upcast,
+                } => node = *value,
+                _ => break,
+            }
+        }
+        self.errors.push(TypeError::PrivateToThis {
+            member: key.trim_end_matches("()").to_string(),
+            class: id.name.clone(),
+            span,
+        });
     }
 
     /// Reports `E4049` for each occurrence in `ty`, part of the declared type `whole`, of a

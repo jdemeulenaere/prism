@@ -232,7 +232,7 @@ fn classes_of(file: &SourceFile) -> Vec<&ClassDecl> {
 }
 
 impl TypeChecker {
-    fn class_id(&self, class: &ClassDecl) -> NominalId {
+    pub(super) fn class_id(&self, class: &ClassDecl) -> NominalId {
         NominalId::new(self.module_path.clone(), class.qualified_name.clone())
     }
 
@@ -2747,6 +2747,7 @@ impl TypeChecker {
         span: Span,
         for_write: bool,
     ) -> ExpressionId {
+        self.check_private_to_this(id, member, object, span);
         let Some(index) = self
             .class_property(id, member)
             .and_then(|property| property.field)

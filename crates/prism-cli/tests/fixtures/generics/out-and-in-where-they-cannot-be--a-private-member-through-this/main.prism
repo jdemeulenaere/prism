@@ -1,0 +1,35 @@
+// expect: ok
+// run: 0
+// A member private to `this` is used through `this`, written or implied, and in a lambda of
+// the class; a private member whose type keeps to the variance is used through any reference
+// (review R6 of `generic-classes`).
+import /prism/core
+
+class Pet(val id: Int)
+
+class Holder<out T>(first: T) {
+    private var held: T = first
+    private fun put(value: T) {
+        held = value
+    }
+    fun get(): T = held
+    fun reset(value: @UnsafeVariance T) {
+        put(value)
+        this.put(value)
+        this.held = value
+        val again = { held = value }
+        again()
+    }
+}
+
+class Reader<out T>(first: T) {
+    private val kept: T = first
+    fun keptBy(other: Reader<Any?>): Any? = other.kept
+}
+
+fun main() {
+    val pets = Holder(Pet(1))
+    pets.reset(Pet(2))
+    println(pets.get().id)
+    println(Reader(Pet(3)).keptBy(Reader("kept")) ?: "null")
+}

@@ -369,6 +369,10 @@ pub struct TypeChecker {
     /// The classes and interfaces whose overrides have been given their forms (D9 of
     /// `generic-classes`): each is given them once, after its supertypes.
     pub(crate) override_forms_given: HashSet<NominalId>,
+    /// The private members of this file's classes whose declared types use an `out` or `in`
+    /// parameter against its variance, by class and key (a property's name, a function's
+    /// `name()`): Kotlin's "private to this", used on `this` only (D8 of `generic-classes`).
+    pub(crate) private_to_this: HashSet<(NominalId, String)>,
     /// Whether the file knows a generic class or interface, its own or an import's, decided
     /// the first time the members of a file's classes are registered.
     pub(crate) knows_generic_classes: Option<bool>,
@@ -487,6 +491,7 @@ impl TypeChecker {
             hidden_member_signatures: HashMap::new(),
             hidden_operator_members: HashSet::new(),
             override_forms_given: HashSet::new(),
+            private_to_this: HashSet::new(),
             knows_generic_classes: None,
             imported_conventions_applied: false,
             word_return: false,

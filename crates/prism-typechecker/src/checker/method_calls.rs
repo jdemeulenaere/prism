@@ -669,6 +669,7 @@ impl TypeChecker {
                 if self.class_member(id, member).is_some() =>
             {
                 let id = id.clone();
+                self.check_private_to_this(&id, &format!("{}()", member), receiver, callee.span);
                 if self.classes.get(&id).is_some_and(|info| info.own) {
                     let key = InferenceKey::Extension {
                         receiver: ReceiverKey::Nominal(id.clone()),

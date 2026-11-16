@@ -1,0 +1,22 @@
+// expect: E4007
+// A private member whose type uses an `out` parameter in an in-position is private to `this`,
+// as in Kotlin: written through another reference, a `Holder<Pet>` seen as a `Holder<Any?>`
+// would take a string (review R6 of `generic-classes`: it was accepted, and the read that
+// followed failed a class cast).
+import /prism/core
+
+class Pet(val id: Int)
+
+class Holder<out T>(first: T) {
+    private var held: T = first
+    fun get(): T = held
+    fun replace(other: Holder<Any?>, value: Any?) {
+        other.held = value
+    }
+}
+
+fun main() {
+    val pets = Holder(Pet(1))
+    pets.replace(pets, "not a pet")
+    println(pets.get().id)
+}

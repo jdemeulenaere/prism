@@ -86,6 +86,15 @@ pub enum TypeError {
         span: Span,
     },
 
+    /// E4007: A private member of a class whose declared type uses an `out` or `in` type
+    /// parameter against its variance, used on a receiver other than `this` (Kotlin's
+    /// "private to this", D8 of `generic-classes`).
+    PrivateToThis {
+        member: String,
+        class: String,
+        span: Span,
+    },
+
     /// E4042: A stored property of a class that construction does not initialize on every
     /// path, reported at the property, or, with `read`, a direct read of one in an
     /// initializer or `init` block before it is initialized on every path, reported at the
@@ -927,6 +936,7 @@ impl TypeError {
             TypeError::VisibilityViolation { .. }
             | TypeError::InternalDeclaration { .. }
             | TypeError::HiddenMember { .. }
+            | TypeError::PrivateToThis { .. }
             | TypeError::HiddenField { .. } => "E4007",
             TypeError::InvalidComposeContext { .. } => "E4008",
             TypeError::CompositionInComposable { .. } => "E4030",
@@ -988,6 +998,7 @@ impl TypeError {
             | TypeError::AbstractMemberNotImplemented { span, .. } => *span,
             TypeError::PropertyNotInitialized { span, .. } => *span,
             TypeError::HiddenMember { span, .. } => *span,
+            TypeError::PrivateToThis { span, .. } => *span,
             TypeError::TypeNotWritten { span, .. } => *span,
             TypeError::IncrementMismatch { span, .. } => *span,
             TypeError::UnboundPatternName { span, .. } => *span,
@@ -1092,6 +1103,10 @@ impl TypeError {
             TypeError::TypeNotWritten { member, class, .. } => format!(
                 "'{}' of the class '{}' has no written type, so only its own file, '{}', can use it",
                 member, class.name, class.module
+            ),
+            TypeError::PrivateToThis { member, class, .. } => format!(
+                "'{}' is private to 'this' in the class '{}': its type uses a type parameter against the parameter's variance, so it is reached only through 'this'",
+                member, class
             ),
             TypeError::HiddenMember {
                 member,

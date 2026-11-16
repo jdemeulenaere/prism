@@ -55,11 +55,15 @@ A type parameter of a class or interface MAY be declared `out` or `in`. `C<A>` M
 - **THEN** stdout is `7` and `1`, one per line, and the type checker emits `E4005` in `bad`
 
 ### Requirement: Variance Is Checked Where a Parameter Occurs
-An `out` type parameter MUST NOT occur in an in-position and an `in` one in an out-position: parameter types are in-positions, results, `val` types and supertypes out-positions, `var` types both, and an argument of an `in` parameter flips. A violation MUST be `VarianceConflict` (`E4049`) at the occurrence. Private members and occurrences annotated `@UnsafeVariance` MUST NOT be checked.
+An `out` type parameter MUST NOT occur in an in-position and an `in` one in an out-position: parameter types are in-positions, results, `val` types and supertypes out-positions, `var` types both, and an argument of an `in` parameter flips. A violation MUST be `VarianceConflict` (`E4049`) at the occurrence. Private members and occurrences annotated `@UnsafeVariance` MUST NOT be checked; a private member that would violate MUST be used on `this` only, any other receiver being `E4007`.
 
 #### Scenario: Out and in where they cannot be
 - **WHEN** `class Producer<out T>(var held: T)`, `class Consumer<in T> { fun give(): T? = null }`, `interface In<in T>`, `interface Mixed<out T> : In<T>`, `class Held<out T>(private var held: T) { fun get(): T = held }` and `interface Reader<out E> { fun contains(element: @UnsafeVariance E): Boolean }` are checked
 - **THEN** the type checker emits `E4049` at `T` in `Producer` (an `out` parameter in a `var`), in `Consumer` (an `in` parameter in a result) and in `Mixed` (an `out` parameter given to an `in` one), and accepts `Held` and `Reader`
+
+#### Scenario: A private member through another reference
+- **WHEN** `class Holder<out T>(first: T) { private var held: T = first; fun get(): T = held; fun replace(other: Holder<Any?>, value: Any?) { other.held = value } }` is checked, and then the same class with `replace` writing `this.held` and a lambda writing `held`, and `class Reader<out T>(first: T) { private val kept: T = first; fun keptBy(other: Reader<Any?>): Any? = other.kept }`
+- **THEN** the type checker emits `E4007` at `other.held`, as Kotlin's "private to this", and accepts the second form and `Reader`, whose private member keeps to the variance
 
 ### Requirement: Star Projections
 `C<*>` MUST be a type for every class and interface `C`: every `C<A>` is assignable to it. On a value of type `C<*>`, a member MUST be typed with each `*` parameter read as its bound (or `Any?`) where it occurs in an out-position, and as `Nothing` where it occurs in an in-position.
