@@ -1,0 +1,30 @@
+// expect: ok
+// run: 0
+// The result of a cast to an interface is a word, dropped as one where a call can raise
+// beside it.
+import /prism/core
+
+interface Base {
+    public fun first(x: Int): Int = x + 1
+}
+
+interface Named : Base {
+    public fun second(x: Int): Int
+}
+
+interface Sized {
+    public val size: Int
+}
+
+class Shape(val a: Int) : Named, Sized {
+    override val size: Int = a + 6
+    override fun second(x: Int): Int = x * a
+}
+
+fun main() {
+    val shape = Shape(4)
+    val word: Any = shape
+    println((word as Sized).size)
+    println((word as Named).first(2))
+    println((word as Named).second(3))
+}

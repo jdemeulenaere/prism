@@ -417,6 +417,17 @@ impl<M: Module> UnitContext<'_, M> {
                 return Ok(Some(Glue::Runtime(function)));
             }
         }
+        // A value of interface type, which only the result of a cast keeps after classes are
+        // lowered, is a reference to an object, or null for a nullable one: its drop is a
+        // word's (D16 of `interfaces-and-inheritance`).
+        let interface = match ty {
+            Type::Interface { .. } => true,
+            Type::Nullable(inner) => matches!(inner.as_ref(), Type::Interface { .. }),
+            _ => false,
+        };
+        if interface && kind == GlueKind::Drop {
+            return Ok(Some(Glue::Runtime(crate::word::RELEASE_AT)));
+        }
         Ok(Some(Glue::Generated(self.generated_glue(kind, ty)?)))
     }
 

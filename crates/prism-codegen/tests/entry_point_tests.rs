@@ -45,6 +45,9 @@ fn width_of_rust_type(ty: &str) -> Option<Width> {
         || ty.starts_with("Option<&")
         || ty.contains("fn(")
         || ty == "DropFunction"
+        // The register forms of the protected call return the error and the result in two
+        // registers, of which the table records the first (`unwind::PAIR_RESULT_ENTRIES`).
+        || ty == "ProtectedResult"
     {
         return Some(Width::Bits64);
     }
@@ -108,6 +111,8 @@ fn declared_functions() -> HashMap<String, Declared> {
     let mut declared = HashMap::new();
     for file in files {
         let source = std::fs::read_to_string(&file).unwrap();
+        // The trampoline's entries are declared in an `extern "C"` block, defined in assembly.
+        let source = source.replace("\n    pub fn prism_rt_", "\nextern \"C\" fn prism_rt_");
         let mut rest = source.as_str();
         while let Some(start) = rest.find("extern \"C\" fn ") {
             rest = &rest[start + "extern \"C\" fn ".len()..];
@@ -137,7 +142,7 @@ fn declared_functions() -> HashMap<String, Declared> {
                 })
                 .collect();
             let after = &rest[close + 1..];
-            let body = after.find('{').unwrap_or(after.len());
+            let body = after.find(['{', ';']).unwrap_or(after.len());
             let signature = after[..body].trim();
             let result = signature
                 .strip_prefix("->")
