@@ -21,9 +21,32 @@
 //! - `clif`: Cranelift's compilation of every function and glue function.
 //!
 //! Each shape is measured in a child process of its own (the test binary, run for that shape
-//! alone), so that no shape is slowed by the heap an earlier one left. Each program is
-//! compiled at least five times (fifteen for a shape whose growth is asserted on average), and
-//! a small one more often within a time budget, keeping each stage's fastest time.
+//! alone), so that no shape is slowed by the heap an earlier one left, and the four benchmarks
+//! of this file take turns. Each program is compiled at least five times (fifteen for a shape
+//! whose growth is asserted on average, three for one taking over a second), and a small one
+//! more often within a time budget, keeping each stage's fastest time and, apart,
+//! its fewest instructions: those the measuring thread ran in the stage, user and kernel mode,
+//! from the kernel's per-thread counters (`prism_ui::thread_clock`, macOS outside a virtual
+//! machine). The table prints both, the instructions in millions under each program's times.
+//!
+//! Every growth below is judged on both measures (D-014's method, as the frame benchmark does):
+//!
+//! - **Instructions first**: the compiler's work, which the machine's load hardly moves: over
+//!   three runs at load averages of 13 to 90, the average factors of the compiler's stages
+//!   agreed within 0.03, those of the programs of many files, which count the kernel's
+//!   file-system work, within 0.5 (x4.57 against x4.6 at the highest load). A growth over its
+//!   bound in instructions fails at any load, for a stage running at least
+//!   [`JUDGED_INSTRUCTIONS`] at the larger size (what 5 ms runs).
+//! - **Time second**: instructions do not see cache misses or the allocator's waits, which are
+//!   compile time too. A growth over its bound in time alone, for a stage of at least 5 ms,
+//!   fails only when other processes used at most a third of the cores' time while the shape
+//!   was measured (`support/machine_load.rs`, the frame benchmark's test); on a busier machine
+//!   it is printed as `UNDECIDED`, which means rerun it on a quieter one, not that it passed.
+//!   The stages of [`WORKING_SET_STAGES`], whose instructions are linear and whose time grows
+//!   with their working set, are held to [`WORKING_SET_GROWTH`] in time.
+//!
+//! Where the platform counts no instructions, growth is judged on time alone, and a machine
+//! that does not say how busy it is counts as quiet.
 //!
 //! It is ignored by default, since timings of a debug build or a busy machine vary. Run it with
 //!
@@ -33,8 +56,9 @@
 //!
 //! `PRISM_TIMING_SHAPES=<name>,<name>` runs only the shapes whose names contain one of the
 //! names; `PRISM_TIMING_CRANELIFT=<name>=<value>,...` overrides Cranelift settings for the
-//! `clif` column (`opt_level=speed`, `regalloc_algorithm=single_pass`). It reports each stage's time and the growth of the slowest stage
-//! from one size to the next, skips the larger sizes of a shape once one size takes over 20 s,
+//! `clif` column (`opt_level=speed`, `regalloc_algorithm=single_pass`). It reports each stage's time
+//! and instructions, the growth of the stage that grew most in each from one size to the next,
+//! and each average growth it judges in both, skips the larger sizes of a shape once one size takes over 20 s,
 //! and fails when any stage of at least 5 ms grows more than twice as fast as the size, or when
 //! the `borrow` stage of a shape of [`LINEAR_BORROW`] grows on average faster than x4.6 per x4
 //! (`n^1.1`), or one of [`LINEAR_BORROW_HEAVY`] faster than x4.8 per x4, or when a stage of at
@@ -44,7 +68,11 @@
 //!
 //! `instances_are_collected_in_linear_time` times the `inst` stage alone, warm, on the shapes of
 //! [`LINEAR_INSTANCES`], and fails when one grows on average faster than x4.6 per x4 under
-//! `PRISM_ASSERT_TIMING=1`.
+//! `PRISM_ASSERT_TIMING=1`, judged in instructions and in time whatever its size.
+//! `library_imports_cost_per_file` holds the cost per file of a library import flat, within
+//! x1.2 from 256 files to 4,096, in instructions and in time. Both run on a thread of the test
+//! process, whose own processor time the thread's clock gives, and count the rest of the
+//! cores' busy time, the other benchmarks of the process included, as other work.
 //!
 //! `programs_of_many_files_compile_in_linear_time` times the programs of several files of
 //! [`FILES_SHAPES`] through the driver (`many-imports`, a file with `n` import lines, and
@@ -54,8 +82,14 @@
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{default_libcall_names, Module};
+use prism_ui::thread_clock::{ThreadClock, ThreadUsage};
 use std::fmt::Write;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
+
+#[path = "support/machine_load.rs"]
+mod machine_load;
+use machine_load::ProcessorTime;
 
 /// A generated program: its shape, the size it repeats something to, and its source.
 struct Generated {
@@ -2122,27 +2156,199 @@ fn toolkit_abis() -> &'static [prism_abi::FileAbi] {
     })
 }
 
-/// Runs `f`, returning its result and how long it took.
-fn timed<T>(f: impl FnOnce() -> T) -> (T, Duration) {
-    let start = Instant::now();
-    let result = f();
-    (result, start.elapsed())
+/// The current thread's counters ([`prism_ui::thread_clock`]), found once per process.
+fn clock() -> &'static ThreadClock {
+    static CLOCK: OnceLock<ThreadClock> = OnceLock::new();
+    CLOCK.get_or_init(ThreadClock::new)
 }
 
-/// The time of each stage of `program`, `None` for the stages it does not reach.
-fn compile(program: &Generated, compiled: bool) -> [Option<Duration>; 10] {
-    let mut times = [None; 10];
+/// Whether this platform counts the instructions a thread runs (macOS outside a virtual
+/// machine). Where it does not, every growth is judged on time alone.
+fn counts_instructions() -> bool {
+    clock().capabilities().instructions
+}
+
+/// The current thread's usage so far, where the platform gives one.
+fn usage() -> Option<ThreadUsage> {
+    clock().now()
+}
+
+/// What running something cost: its wall time, and the instructions its thread ran, user and
+/// kernel mode, where the platform counts them.
+#[derive(Debug, Clone, Copy)]
+struct Cost {
+    time: Duration,
+    instructions: Option<u64>,
+}
+
+impl Cost {
+    /// The least of each measure over two runs: the fastest time and the fewest instructions,
+    /// which need not be one run's.
+    fn least(self, other: Cost) -> Cost {
+        Cost {
+            time: self.time.min(other.time),
+            instructions: match (self.instructions, other.instructions) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            },
+        }
+    }
+}
+
+/// Runs `f` on this thread, returning its result and what it cost. No stage of the compiler
+/// starts a thread of its own, so the thread's counters hold all of its work.
+fn timed<T>(f: impl FnOnce() -> T) -> (T, Cost) {
+    let instructions = || {
+        counts_instructions()
+            .then(usage)
+            .flatten()
+            .map(|usage| usage.instructions)
+    };
+    let before = instructions();
+    let start = Instant::now();
+    let result = f();
+    let time = start.elapsed();
+    let after = instructions();
+    let instructions = before
+        .zip(after)
+        .map(|(before, after)| after.saturating_sub(before));
+    (result, Cost { time, instructions })
+}
+
+/// The fewest instructions a stage must run at the larger of two sizes for its growth in
+/// instructions to be judged, as it must take 5 ms for its growth in time to be: what the
+/// stages run in 5 ms on a performance core of the M4 Pro that measures them (from 14 million
+/// a millisecond in MIR lowering to 21 million in the lexer and Cranelift).
+const JUDGED_INSTRUCTIONS: u64 = 75_000_000;
+
+/// How a stage grew from a smaller program to a larger one, per step of the size, by each
+/// measure.
+#[derive(Debug, Clone, Copy)]
+struct Growth {
+    time: f64,
+    instructions: Option<f64>,
+}
+
+impl Growth {
+    /// The growth from `first` to `last` per step, `steps` steps (of x4 of the size, or of x2
+    /// of a depth) lying between them: the geometric mean of each step's.
+    fn between(first: Cost, last: Cost, steps: f64) -> Growth {
+        let per_step = |ratio: f64| ratio.powf(1.0 / steps);
+        Growth {
+            time: per_step(last.time.as_secs_f64() / first.time.as_secs_f64()),
+            instructions: first
+                .instructions
+                .zip(last.instructions)
+                .filter(|(first, _)| *first > 0)
+                .map(|(first, last)| per_step(last as f64 / first as f64)),
+        }
+    }
+
+    /// The growth in words, per `step`: `x4.52 per x4 in time, x4.31 in instructions`.
+    fn describe(&self, step: &str) -> String {
+        let mut text = format!("x{:.2} per {} in time", self.time, step);
+        if let Some(instructions) = self.instructions {
+            write!(text, ", x{:.2} in instructions", instructions).unwrap();
+        }
+        text
+    }
+}
+
+/// The growths over their bounds, by the measure that found them. A growth in instructions is
+/// the compiler's work, the same at any load, and fails the benchmark; a growth in time fails
+/// it only when other processes did not keep the machine busy ([`machine_load::busy`]), and is
+/// undecided otherwise. Instructions do not see cache misses or the allocator's waits, which
+/// are compile time too, so time stays a judge where it can be one.
+#[derive(Debug, Default)]
+struct Misses {
+    instructions: Vec<String>,
+    time: Vec<String>,
+}
+
+impl Misses {
+    /// Judges the `growth` of a stage against `bound` in instructions and `time_bound` in time,
+    /// `last` being its cost at the largest size: in instructions when it ran at least
+    /// [`JUDGED_INSTRUCTIONS`] there, in time when it took at least 5 ms. `what` names the
+    /// growth from its measure and factor.
+    fn judge(
+        &mut self,
+        growth: Growth,
+        last: Cost,
+        (bound, time_bound): (f64, f64),
+        what: impl Fn(&str, f64) -> String,
+    ) {
+        let instructions = growth.instructions.filter(|_| {
+            last.instructions
+                .is_some_and(|count| count >= JUDGED_INSTRUCTIONS)
+        });
+        let time = (milliseconds(last.time) >= 5.0).then_some(growth.time);
+        self.judge_factors(instructions, time, (bound, time_bound), what);
+    }
+
+    /// Judges a growth in instructions against `bound` and one in time against `time_bound`,
+    /// whatever their size.
+    fn judge_factors(
+        &mut self,
+        instructions: Option<f64>,
+        time: Option<f64>,
+        (bound, time_bound): (f64, f64),
+        what: impl Fn(&str, f64) -> String,
+    ) {
+        if let Some(factor) = instructions.filter(|factor| *factor > bound) {
+            self.instructions.push(what("instructions", factor));
+        }
+        if let Some(factor) = time.filter(|factor| *factor > time_bound) {
+            self.time.push(what("time", factor));
+        }
+    }
+}
+
+/// The stages of shapes whose growth in time is their working set leaving the caches, the
+/// same work per item at every size, and whose time is held to [`WORKING_SET_GROWTH`] per x4
+/// instead of their bound, which their instructions stay held to:
+///
+/// - `class-members`'s `mir`: x4.00 and x4.01 per x4 in instructions over four runs, x4.75 to
+///   x4.82 in time over three while other processes used 14 or 15 % of the cores' time, and
+///   x4.19 from 4,096 members to 16,384 (`ROADMAP.md`). Half of the stage is
+///   `TypedFile::lower_classes`, one walk over every type of the typed tree.
+/// - `when-patterns`'s `borrow`: x4.02 in instructions, x4.74 to x4.79 in time over the same
+///   three runs and x4.84 in a fourth, against its bound of x4.8 ([`LINEAR_BORROW_HEAVY`]).
+///
+/// A quadratic step still grows x16 in time, and over its bound in instructions: a scan of the
+/// earlier bodies planted in MIR lowering took `class-members`'s `mir` to x5.70 in time and
+/// x4.53 in instructions at its weakest, x7.78 and x5.75 four times as strong.
+const WORKING_SET_STAGES: [(&str, &str); 2] =
+    [("class-members", "mir"), ("when-patterns", "borrow")];
+const WORKING_SET_GROWTH: f64 = 5.0;
+
+/// The bounds of a growth of `stage` of `shape`, in instructions and in time: `bound` for both,
+/// but [`WORKING_SET_GROWTH`] in time for one of [`WORKING_SET_STAGES`].
+fn bounds(shape: &str, stage: &str, bound: f64) -> (f64, f64) {
+    let working_set = WORKING_SET_STAGES.contains(&(shape, stage));
+    (
+        bound,
+        if working_set {
+            WORKING_SET_GROWTH
+        } else {
+            bound
+        },
+    )
+}
+
+/// The cost of each stage of `program`, `None` for the stages it does not reach.
+fn compile(program: &Generated, compiled: bool) -> [Option<Cost>; 10] {
+    let mut costs = [None; 10];
     let source = program.source.as_str();
-    let (tokens, time) = timed(|| prism_lexer::Lexer::new(source).tokenize_all());
-    times[0] = Some(time);
-    let (file, time) = timed(|| prism_parser::Parser::new(tokens).parse_source_file());
-    times[1] = Some(time);
+    let (tokens, cost) = timed(|| prism_lexer::Lexer::new(source).tokenize_all());
+    costs[0] = Some(cost);
+    let (file, cost) = timed(|| prism_parser::Parser::new(tokens).parse_source_file());
+    costs[1] = Some(cost);
     let file = file.unwrap_or_else(|error| panic!("parse error: {:?}", error));
-    let (abi, time) = timed(|| prism_abi::FileAbi::extract(&file, "bench", &|_| None));
-    times[2] = Some(time);
+    let (abi, cost) = timed(|| prism_abi::FileAbi::extract(&file, "bench", &|_| None));
+    costs[2] = Some(cost);
     abi.unwrap_or_else(|error| panic!("ABI error: {:?}", error));
     let package = file.package.as_ref().map(|p| p.package_string());
-    let ((tree, errors), time) = timed(|| {
+    let ((tree, errors), cost) = timed(|| {
         let mut checker =
             prism_typechecker::TypeChecker::new(package, "bench").with_library_imports();
         // A UI program sees the toolkit modules' ABIs, which a cached build loads.
@@ -2154,31 +2360,31 @@ fn compile(program: &Generated, compiled: bool) -> [Option<Duration>; 10] {
         let tree = checker.check_module(&file);
         (tree, checker.errors)
     });
-    times[3] = Some(time);
+    costs[3] = Some(cost);
     assert!(errors.is_empty(), "type errors: {:?}", errors);
-    let (mir, time) = timed(|| prism_mir::lower_owned_file(tree));
-    times[4] = Some(time);
-    let (elaborated, time) = timed(|| prism_borrowck::check_file(&mir));
-    times[5] = Some(time);
+    let (mir, cost) = timed(|| prism_mir::lower_owned_file(tree));
+    costs[4] = Some(cost);
+    let (elaborated, cost) = timed(|| prism_borrowck::check_file(&mir));
+    costs[5] = Some(cost);
     let elaborated = elaborated.unwrap_or_else(|errors| panic!("borrow errors: {:?}", errors));
-    let (composed, time) = timed(|| prism_cli::compose_file(elaborated));
-    times[6] = Some(time);
+    let (composed, cost) = timed(|| prism_cli::compose_file(elaborated));
+    costs[6] = Some(cost);
     if !compiled {
-        return times;
+        return costs;
     }
     let files = [composed];
-    let (instances, time) = timed(|| {
+    let (instances, cost) = timed(|| {
         let instances = prism_codegen::collect_instances(&[&files[0]])
             .unwrap_or_else(|errors| panic!("instances rejected: {:?}", errors));
         prism_codegen::check_instances(&instances)
             .unwrap_or_else(|errors| panic!("unsupported instances: {:?}", errors));
         instances
     });
-    times[7] = Some(time);
+    costs[7] = Some(cost);
     let mut module = JITModule::new(JITBuilder::with_isa(isa(&[]), default_libcall_names()));
     // The ISA the backend compiles large functions with (`prism_codegen::isa::is_large`).
     let large = isa(&[("regalloc_algorithm", "single_pass")]);
-    let (units, time) = timed(|| {
+    let (units, cost) = timed(|| {
         prism_codegen::check_file(&files[0])
             .unwrap_or_else(|errors| panic!("unsupported: {:?}", errors));
         let mut units = vec![prism_codegen::CodeUnit::lower(&files[0], &mut module).unwrap()];
@@ -2190,8 +2396,8 @@ fn compile(program: &Generated, compiled: bool) -> [Option<Duration>; 10] {
         }
         units
     });
-    times[8] = Some(time);
-    let ((), time) = timed(|| {
+    costs[8] = Some(cost);
+    let ((), cost) = timed(|| {
         let mut context = module.make_context();
         for unit in units {
             for function in unit.functions.into_iter().chain(unit.glue) {
@@ -2207,8 +2413,8 @@ fn compile(program: &Generated, compiled: bool) -> [Option<Duration>; 10] {
             }
         }
     });
-    times[9] = Some(time);
-    times
+    costs[9] = Some(cost);
+    costs
 }
 
 /// The fewest runs [`best_of`] takes of a program faster than a second.
@@ -2225,30 +2431,111 @@ const MAX_RUNS: usize = 25;
 /// How long [`best_of`] keeps running a program once it has run it the fewest times.
 const RUN_BUDGET: Duration = Duration::from_millis(1500);
 
-/// The fastest time of each stage over at least `min_runs` runs, more while they take less
-/// than [`RUN_BUDGET`] in all (at most [`MAX_RUNS`]), or of one run when it takes over a
-/// second. The smallest size of a shape is the denominator of every growth factor and takes a
-/// few milliseconds, so a single interrupted or frequency-scaled run of it would skew the
-/// growth most: it gets the most runs, for little time.
-fn best_of(program: &Generated, compiled: bool, min_runs: usize) -> [Option<Duration>; 10] {
+/// The runs of a program that takes over a second. The kernel's work on the thread's account
+/// (the page faults of fresh memory) is counted with its instructions and grows with the
+/// machine's memory pressure: a single run of `ui-calls` at 4,096 calls read 20 % more
+/// instructions in `compose` on a loaded machine than on a quiet one. The fewest of three
+/// leaves most of that out.
+const LONG_RUNS: usize = 3;
+
+/// The least cost of each stage over at least `min_runs` runs (its fastest time and its fewest
+/// instructions), more while they take less than [`RUN_BUDGET`] in all (at most
+/// [`MAX_RUNS`]), or over [`LONG_RUNS`] runs when one takes over a second. The smallest size
+/// of a shape is the denominator of every growth factor and takes a few milliseconds, so a
+/// single interrupted or frequency-scaled run of it would skew the growth in time most: it
+/// gets the most runs, for little time.
+fn best_of(program: &Generated, compiled: bool, min_runs: usize) -> [Option<Cost>; 10] {
     let start = Instant::now();
     let mut best = compile(program, compiled);
-    let total: Duration = best.iter().flatten().sum();
-    if total < Duration::from_secs(1) {
-        let mut runs = 1;
-        while runs < min_runs || (runs < MAX_RUNS && start.elapsed() < RUN_BUDGET) {
-            let times = compile(program, compiled);
-            for (best, time) in best.iter_mut().zip(times) {
-                *best = best.zip(time).map(|(a, b)| a.min(b));
-            }
-            runs += 1;
+    let total: Duration = best.iter().flatten().map(|cost| cost.time).sum();
+    let long = total >= Duration::from_secs(1);
+    let more = |runs: usize| {
+        if long {
+            runs < LONG_RUNS
+        } else {
+            runs < min_runs || (runs < MAX_RUNS && start.elapsed() < RUN_BUDGET)
         }
+    };
+    let mut runs = 1;
+    while more(runs) {
+        let costs = compile(program, compiled);
+        for (best, cost) in best.iter_mut().zip(costs) {
+            *best = best.zip(cost).map(|(a, b)| a.least(b));
+        }
+        runs += 1;
     }
     best
 }
 
+/// Holds the benchmarks of this file to one at a time: libtest runs them on threads of one
+/// process, where each would load the cores, the allocator and the kernel the others measure
+/// on. The guard is the turn of the benchmark that holds it.
+fn one_benchmark_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 fn milliseconds(duration: Duration) -> f64 {
     duration.as_secs_f64() * 1000.0
+}
+
+/// Says which measures judge the growths on this machine.
+fn print_judges() {
+    if counts_instructions() {
+        println!(
+            "growth judged on the instructions each stage's thread ran, at any load, then on time \
+             while other processes use at most {:.0} % of the cores' time",
+            machine_load::BUSY * 100.0
+        );
+    } else {
+        println!("this machine counts no instructions per thread: growth judged on time alone");
+    }
+}
+
+/// The growths in time of `name` over their bounds that are misses: all of them unless other
+/// processes used more than [`machine_load::BUSY`] of the cores' time (`others`) while they
+/// were measured, when each is printed as undecided instead. Either way the line says how
+/// busy the machine was.
+fn judge_time(name: &str, time: Vec<String>, others: Option<f64>) -> Vec<String> {
+    let busy = machine_load::busy(others);
+    let load = others.map_or("an unknown share".to_string(), |share| {
+        format!("{:.0} %", share * 100.0)
+    });
+    for growth in &time {
+        if busy {
+            println!(
+                "  {:<28} UNDECIDED: {} over its bound in time alone, while other processes used \
+                 {} of the cores' time: rerun on a quieter machine",
+                name, growth, load
+            );
+        } else {
+            println!(
+                "  {:<28} MISSED: {} over its bound in time, while other processes used {} of \
+                 the cores' time",
+                name, growth, load
+            );
+        }
+    }
+    if busy {
+        Vec::new()
+    } else {
+        time
+    }
+}
+
+/// The share of the cores' time that work other than this thread's used since `started`, the
+/// thread having used `own_started` then: for a benchmark that runs on a thread of this
+/// process, whose processor time the thread's clock gives.
+fn others_besides_this_thread(
+    started: Option<ProcessorTime>,
+    own_started: Option<ThreadUsage>,
+) -> Option<f64> {
+    let own = usage()
+        .zip(own_started)
+        .map_or(0.0, |(now, started)| now.since(started).cpu as f64 / 1e9);
+    started
+        .zip(ProcessorTime::now())
+        .and_then(|(started, ended)| ended.others_besides(&started, own))
 }
 
 fn run_benchmark() {
@@ -2260,21 +2547,43 @@ fn run_benchmark() {
     } else {
         "release"
     };
-    println!("compile time of each stage in ms, {} build:", build);
+    print_judges();
+    machine_load::print_load("at the start");
+    println!(
+        "compile time of each stage in ms, {} build, and under it the millions of instructions \
+         the stage ran:",
+        build
+    );
     let mut header = format!("  {:<28}", "program");
     for stage in STAGES {
         write!(header, " {:>9}", stage).unwrap();
     }
     println!("{}   growth", header);
     let mut too_fast_growth = Vec::new();
+    let (mut shapes_measured, mut shapes_busy) = (0, 0);
     for shape in shapes() {
         if let Some(names) = &filter {
             if !names.iter().any(|name| shape.name.contains(name.as_str())) {
                 continue;
             }
         }
-        too_fast_growth.extend(measure_in_child(shape.name));
+        let started = ProcessorTime::now();
+        let misses = measure_in_child(shape.name);
+        // The child's processor time is the runs'; the rest of the cores' busy time is other
+        // processes', and the other benchmarks of this process.
+        let others = started
+            .zip(ProcessorTime::now())
+            .and_then(|(started, ended)| ended.others_since(&started));
+        shapes_measured += 1;
+        shapes_busy += machine_load::busy(others) as usize;
+        too_fast_growth.extend(misses.instructions);
+        too_fast_growth.extend(judge_time(shape.name, misses.time, others));
     }
+    machine_load::print_load("at the end");
+    println!(
+        "other processes kept the machine busy while {} of the {} shapes were measured",
+        shapes_busy, shapes_measured
+    );
     if std::env::var_os("PRISM_ASSERT_TIMING").is_some_and(|value| value == "1") {
         assert!(
             too_fast_growth.is_empty(),
@@ -2287,14 +2596,16 @@ fn run_benchmark() {
 /// The environment variable naming the one shape a child process of [`run_benchmark`]
 /// measures.
 const CHILD_SHAPE: &str = "PRISM_TIMING_CHILD_SHAPE";
-/// The prefix of a child's lines that report a growth too fast.
+/// The prefix of a child's lines that report a growth too fast in instructions.
 const TOO_FAST: &str = "too fast: ";
+/// The prefix of a child's lines that report a growth too fast in time.
+const TOO_FAST_IN_TIME: &str = "too fast in time: ";
 
 /// Measures the shape `name` in a child process running this benchmark for it alone,
 /// forwarding its table lines, and returns the growths it found too fast. Each shape starts
 /// from a fresh process, so its times depend neither on the heap the shapes measured before it
 /// left nor on which shapes a `PRISM_TIMING_SHAPES` filter keeps.
-fn measure_in_child(name: &str) -> Vec<String> {
+fn measure_in_child(name: &str) -> Misses {
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "every_stage_compiles_in_linear_time",
@@ -2308,10 +2619,12 @@ fn measure_in_child(name: &str) -> Vec<String> {
         .output()
         .unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let mut too_fast = Vec::new();
+    let mut misses = Misses::default();
     for line in stdout.lines() {
         if let Some(growth) = line.strip_prefix(TOO_FAST) {
-            too_fast.push(growth.to_string());
+            misses.instructions.push(growth.to_string());
+        } else if let Some(growth) = line.strip_prefix(TOO_FAST_IN_TIME) {
+            misses.time.push(growth.to_string());
         } else if line.starts_with("  ") {
             println!("{}", line);
         }
@@ -2323,18 +2636,18 @@ fn measure_in_child(name: &str) -> Vec<String> {
         stdout,
         String::from_utf8_lossy(&output.stderr)
     );
-    too_fast
+    misses
 }
 
 /// Measures `shape` in this process, printing its table lines, and returns the growths it
 /// finds too fast.
-fn measure_shape(shape: &Shape) -> Vec<String> {
-    let mut too_fast_growth = Vec::new();
-    let mut previous: Option<(usize, [Option<Duration>; 10])> = None;
-    // The size and `borrow` time of each program.
-    let mut borrow_times: Vec<(usize, Duration)> = Vec::new();
-    // The size and stage times of each program.
-    let mut all_times: Vec<(usize, [Option<Duration>; 10])> = Vec::new();
+fn measure_shape(shape: &Shape) -> Misses {
+    let mut misses = Misses::default();
+    let mut previous: Option<(usize, [Option<Cost>; 10])> = None;
+    // The size and `borrow` cost of each program.
+    let mut borrow_costs: Vec<(usize, Cost)> = Vec::new();
+    // The size and stage costs of each program.
+    let mut all_costs: Vec<(usize, [Option<Cost>; 10])> = Vec::new();
     for &size in shape.sizes {
         let program = Generated {
             size,
@@ -2347,38 +2660,74 @@ fn measure_shape(shape: &Shape) -> Vec<String> {
             || LINEAR_STAGES.contains(&shape.name)
             || LINEAR_TYPE.contains(&shape.name);
         let min_runs = if asserted { ASSERTED_RUNS } else { MIN_RUNS };
-        let times = best_of(&program, shape.compiled, min_runs);
+        let costs = best_of(&program, shape.compiled, min_runs);
         let mut line = format!("  {:<28}", format!("{}-{}", shape.name, size));
-        for time in times {
-            match time {
-                Some(time) => write!(line, " {:>9.1}", milliseconds(time)).unwrap(),
+        let mut instructions_line = format!("  {:<28}", "");
+        for cost in costs {
+            match cost {
+                Some(cost) => write!(line, " {:>9.1}", milliseconds(cost.time)).unwrap(),
                 None => write!(line, " {:>9}", "-").unwrap(),
             }
+            match cost.and_then(|cost| cost.instructions) {
+                Some(count) => write!(instructions_line, " {:>9.2}", count as f64 / 1e6).unwrap(),
+                None => write!(instructions_line, " {:>9}", "-").unwrap(),
+            }
         }
-        if let Some((previous_size, previous_times)) = previous {
+        if let Some((previous_size, previous_costs)) = previous {
             let size_factor = program.size as f64 / previous_size as f64;
-            // The growth of the stage that grew the most, among those taking at least 5 ms.
-            let worst = STAGES
-                .iter()
-                .zip(times.iter().zip(previous_times))
-                .filter_map(|(stage, (time, previous))| {
-                    let (time, previous) = (time.as_ref()?, previous?);
-                    (milliseconds(*time) >= 5.0)
-                        .then(|| (stage, time.as_secs_f64() / previous.as_secs_f64()))
+            let stages = || {
+                STAGES
+                    .iter()
+                    .zip(costs.iter().zip(previous_costs))
+                    .filter_map(|(stage, (cost, previous))| Some((*stage, (*cost)?, previous?)))
+            };
+            // The stage that grew the most in time, among those taking at least 5 ms, and the
+            // one that grew the most in instructions, among those running at least
+            // `JUDGED_INSTRUCTIONS`.
+            let worst_time = stages()
+                .filter(|(_, cost, _)| milliseconds(cost.time) >= 5.0)
+                .map(|(stage, cost, previous)| {
+                    (stage, cost.time.as_secs_f64() / previous.time.as_secs_f64())
                 })
                 .max_by(|a, b| a.1.total_cmp(&b.1));
-            if let Some((stage, factor)) = worst {
+            let worst_instructions = stages()
+                .filter_map(|(stage, cost, previous)| {
+                    let (count, previous) = (cost.instructions?, previous.instructions?);
+                    (count >= JUDGED_INSTRUCTIONS && previous > 0)
+                        .then(|| (stage, count as f64 / previous as f64))
+                })
+                .max_by(|a, b| a.1.total_cmp(&b.1));
+            if let Some((stage, factor)) = worst_time {
                 write!(line, "   {} x{:.1} for x{:.1}", stage, factor, size_factor).unwrap();
                 if factor > 2.0 * size_factor {
-                    too_fast_growth.push(format!("{}-{} ({})", shape.name, size, stage));
+                    misses
+                        .time
+                        .push(format!("{}-{} ({} in time)", shape.name, size, stage));
+                }
+            }
+            if let Some((stage, factor)) = worst_instructions {
+                write!(
+                    instructions_line,
+                    "   {} x{:.1} for x{:.1}",
+                    stage, factor, size_factor
+                )
+                .unwrap();
+                if factor > 2.0 * size_factor {
+                    misses.instructions.push(format!(
+                        "{}-{} ({} in instructions)",
+                        shape.name, size, stage
+                    ));
                 }
             }
         }
         println!("{}", line);
-        borrow_times.extend(times[5].map(|time| (program.size, time)));
-        all_times.push((program.size, times));
-        let total: Duration = times.iter().flatten().sum();
-        previous = Some((program.size, times));
+        if counts_instructions() {
+            println!("{}", instructions_line);
+        }
+        borrow_costs.extend(costs[5].map(|cost| (program.size, cost)));
+        all_costs.push((program.size, costs));
+        let total: Duration = costs.iter().flatten().map(|cost| cost.time).sum();
+        previous = Some((program.size, costs));
         if total > Duration::from_secs(20) {
             println!("  {:<28} larger sizes skipped", shape.name);
             break;
@@ -2391,18 +2740,27 @@ fn measure_shape(shape: &Shape) -> Vec<String> {
     } else {
         None
     };
-    if let (Some(bound), [(first_size, first), .., (last_size, last)]) = (bound, &borrow_times[..])
+    if let (Some(bound), [(first_size, first), .., (last_size, last)]) = (bound, &borrow_costs[..])
     {
         // The average growth per x4 of the size: the geometric mean of each step's.
         let steps = (*last_size as f64 / *first_size as f64).log(4.0);
-        let growth = (last.as_secs_f64() / first.as_secs_f64()).powf(1.0 / steps);
+        let growth = Growth::between(*first, *last, steps);
         println!(
-            "  {:<28} borrow x{:.2} per x4 on average",
-            shape.name, growth
+            "  {:<28} borrow {} on average",
+            shape.name,
+            growth.describe("x4")
         );
-        if growth > bound && milliseconds(*last) >= 5.0 {
-            too_fast_growth.push(format!("{} (borrow x{:.2} per x4)", shape.name, growth));
-        }
+        misses.judge(
+            growth,
+            *last,
+            bounds(shape.name, "borrow", bound),
+            |measure, factor| {
+                format!(
+                    "{} (borrow x{:.2} per x4 in {})",
+                    shape.name, factor, measure
+                )
+            },
+        );
     }
     // The stages held to near-linear growth: the backend's two, and for a shape of
     // `LINEAR_STAGES` the type checker, MIR lowering and the borrow checker too.
@@ -2416,7 +2774,7 @@ fn measure_shape(shape: &Shape) -> Vec<String> {
         &[]
     };
     if let (false, [(first_size, first), .., (last_size, last)]) =
-        (linear_stages.is_empty(), &all_times[..])
+        (linear_stages.is_empty(), &all_costs[..])
     {
         // The average growth per x4 of the size of each of these stages.
         let steps = (*last_size as f64 / *first_size as f64).log(4.0);
@@ -2424,21 +2782,24 @@ fn measure_shape(shape: &Shape) -> Vec<String> {
             let (Some(first), Some(last)) = (first[index], last[index]) else {
                 continue;
             };
-            let growth = (last.as_secs_f64() / first.as_secs_f64()).powf(1.0 / steps);
+            let growth = Growth::between(first, last, steps);
             println!(
-                "  {:<28} {} x{:.2} per x4 on average",
-                shape.name, STAGES[index], growth
+                "  {:<28} {} {} on average",
+                shape.name,
+                STAGES[index],
+                growth.describe("x4")
             );
-            if growth > BACKEND_GROWTH && milliseconds(last) >= 5.0 {
-                too_fast_growth.push(format!(
-                    "{} ({} x{:.2} per x4)",
-                    shape.name, STAGES[index], growth
-                ));
-            }
+            let bounds = bounds(shape.name, STAGES[index], BACKEND_GROWTH);
+            misses.judge(growth, last, bounds, |measure, factor| {
+                format!(
+                    "{} ({} x{:.2} per x4 in {})",
+                    shape.name, STAGES[index], factor, measure
+                )
+            });
         }
     }
     if let (true, [(first_size, first), .., (last_size, last)]) =
-        (LINEAR_DEPTH.contains(&shape.name), &all_times[..])
+        (LINEAR_DEPTH.contains(&shape.name), &all_costs[..])
     {
         // The average growth per doubling of the depth of each stage: the geometric mean
         // of each step's.
@@ -2447,20 +2808,28 @@ fn measure_shape(shape: &Shape) -> Vec<String> {
             let (Some(first), Some(last)) = (first, last) else {
                 continue;
             };
-            let growth = (last.as_secs_f64() / first.as_secs_f64()).powf(1.0 / steps);
-            if milliseconds(*last) >= 5.0 {
+            let growth = Growth::between(*first, *last, steps);
+            let judged_in_instructions = last
+                .instructions
+                .is_some_and(|count| count >= JUDGED_INSTRUCTIONS);
+            if milliseconds(last.time) >= 5.0 || judged_in_instructions {
                 println!(
-                    "  {:<28} {} x{:.2} per x2 on average",
-                    shape.name, stage, growth
+                    "  {:<28} {} {} on average",
+                    shape.name,
+                    stage,
+                    growth.describe("x2")
                 );
-                if growth > DEPTH_GROWTH {
-                    too_fast_growth
-                        .push(format!("{} ({} x{:.2} per x2)", shape.name, stage, growth));
-                }
+                let bounds = bounds(shape.name, stage, DEPTH_GROWTH);
+                misses.judge(growth, *last, bounds, |measure, factor| {
+                    format!(
+                        "{} ({} x{:.2} per x2 in {})",
+                        shape.name, stage, factor, measure
+                    )
+                });
             }
         }
     }
-    too_fast_growth
+    misses
 }
 
 #[test]
@@ -2474,13 +2843,18 @@ fn every_stage_compiles_in_linear_time() {
                 .unwrap_or_else(|| panic!("no shape {}", name));
             // Ends the line libtest's `test ... ` starts, so that every table line is whole.
             println!();
-            for growth in measure_shape(&shape) {
+            let misses = measure_shape(&shape);
+            for growth in misses.instructions {
                 println!("{}{}", TOO_FAST, growth);
+            }
+            for growth in misses.time {
+                println!("{}{}", TOO_FAST_IN_TIME, growth);
             }
         }
         Err(_) => run_benchmark(),
     };
     // The stack of `prism`'s main thread, which the recursive passes run on.
+    let _turn = one_benchmark_at_a_time();
     std::thread::Builder::new()
         .stack_size(8 << 20)
         .spawn(run)
@@ -2511,20 +2885,22 @@ fn library_imports_benchmark() {
         "prism/core",
     ]);
     let member_abis = abis(prism_library::MEMBER_MODULES);
-    let (members, build_time) = timed(|| {
+    let (members, build) = timed(|| {
         std::sync::Arc::new(prism_typechecker::MemberScope::from_abis(
             &member_abis.iter().collect::<Vec<_>>(),
         ))
     });
     println!(
         "member scope built once in {:.3} ms",
-        milliseconds(build_time)
+        milliseconds(build.time)
     );
     println!(
-        "  {:<12} {:>14} {:>14} {:>18}",
-        "files", "imports ms", "us per file", "members only us"
+        "  {:<12} {:>14} {:>14} {:>18} {:>22}",
+        "files", "imports ms", "us per file", "members only us", "instructions per file"
     );
-    let mut per_file = Vec::new();
+    let started = (ProcessorTime::now(), usage());
+    // The time and the instructions per file of each size, with the imports.
+    let mut per_file: Vec<(f64, Option<f64>)> = Vec::new();
     for files in [256, 1024, 4096] {
         let parsed: Vec<_> = (0..files)
             .map(|i| prism_parser::parse_source(&library_file(i)).unwrap())
@@ -2538,49 +2914,66 @@ fn library_imports_benchmark() {
             })
             .collect();
         let check_all = |files: &[prism_ast::SourceFile], import: bool| {
-            let start = Instant::now();
-            for (i, file) in files.iter().enumerate() {
-                let mut checker = prism_typechecker::TypeChecker::new(None, format!("f{}", i))
-                    .with_members(std::sync::Arc::clone(&members));
-                if import {
-                    for abi in &imported {
-                        checker.ingest_file_abi(abi);
+            timed(|| {
+                for (i, file) in files.iter().enumerate() {
+                    let mut checker = prism_typechecker::TypeChecker::new(None, format!("f{}", i))
+                        .with_members(std::sync::Arc::clone(&members));
+                    if import {
+                        for abi in &imported {
+                            checker.ingest_file_abi(abi);
+                        }
                     }
+                    checker.check_module(file);
+                    assert!(checker.errors.is_empty(), "{:?}", checker.errors);
                 }
-                checker.check_module(file);
-                assert!(checker.errors.is_empty(), "{:?}", checker.errors);
-            }
-            start.elapsed()
+            })
+            .1
         };
-        let with_imports = (0..5).map(|_| check_all(&parsed, true)).min().unwrap();
-        let alone = (0..5)
-            .map(|_| check_all(&members_only, false))
-            .min()
-            .unwrap();
-        let micros = with_imports.as_secs_f64() * 1e6 / files as f64;
+        let least = |costs: Vec<Cost>| costs.into_iter().reduce(Cost::least).unwrap();
+        let with_imports = least((0..5).map(|_| check_all(&parsed, true)).collect());
+        let alone = least((0..5).map(|_| check_all(&members_only, false)).collect());
+        let micros = with_imports.time.as_secs_f64() * 1e6 / files as f64;
+        let instructions = with_imports
+            .instructions
+            .map(|count| count as f64 / files as f64);
         println!(
-            "  {:<12} {:>14.1} {:>14.2} {:>18.2}",
+            "  {:<12} {:>14.1} {:>14.2} {:>18.2} {:>22}",
             files,
-            milliseconds(with_imports),
+            milliseconds(with_imports.time),
             micros,
-            alone.as_secs_f64() * 1e6 / files as f64
+            alone.time.as_secs_f64() * 1e6 / files as f64,
+            instructions.map_or("-".to_string(), |count| format!("{:.0}", count))
         );
-        per_file.push(micros);
+        per_file.push((micros, instructions));
     }
+    let others = others_besides_this_thread(started.0, started.1);
+    let ((first_time, first_instructions), (last_time, last_instructions)) =
+        (per_file[0], per_file[per_file.len() - 1]);
+    let mut misses = Misses::default();
+    misses.judge_factors(
+        first_instructions
+            .zip(last_instructions)
+            .map(|(first, last)| last / first),
+        Some(last_time / first_time),
+        (1.2, 1.2),
+        |measure, factor| {
+            format!(
+                "the cost of library imports per file grows x{:.2} in {} from 256 files to 4096",
+                factor, measure
+            )
+        },
+    );
+    let mut missed = misses.instructions;
+    missed.extend(judge_time("library imports", misses.time, others));
     if std::env::var_os("PRISM_ASSERT_TIMING").is_some_and(|value| value == "1") {
-        let (first, last) = (per_file[0], per_file[per_file.len() - 1]);
-        assert!(
-            last <= 1.2 * first,
-            "the cost of library imports per file grows: {:.2} us at 256 files, {:.2} us at 4096",
-            first,
-            last
-        );
+        assert!(missed.is_empty(), "{:?}", missed);
     }
 }
 
 #[test]
 #[ignore = "a benchmark: run it with --ignored --nocapture"]
 fn library_imports_cost_per_file() {
+    let _turn = one_benchmark_at_a_time();
     std::thread::Builder::new()
         .stack_size(8 << 20)
         .spawn(library_imports_benchmark)
@@ -2624,37 +3017,49 @@ const INSTANCE_GROWTH: f64 = 4.6;
 type Generator = fn(usize) -> String;
 
 fn instance_benchmark() {
-    println!("instance collection in us, warm, best of 20 runs:");
-    let mut too_fast_growth = Vec::new();
+    println!("instance collection in us and thousands of instructions, warm, best of 20 runs:");
+    let started = (ProcessorTime::now(), usage());
+    let mut misses = Misses::default();
     for (name, generate) in LINEAR_INSTANCES {
-        let mut times = Vec::new();
+        let mut costs = Vec::new();
         for size in SIZES {
             let file = composed_file(&generate(*size));
             let collect = || {
-                let start = Instant::now();
-                let instances = prism_codegen::collect_instances(&[&file])
-                    .unwrap_or_else(|errors| panic!("instances rejected: {:?}", errors));
-                prism_codegen::check_instances(&instances)
-                    .unwrap_or_else(|errors| panic!("unsupported instances: {:?}", errors));
-                start.elapsed()
+                timed(|| {
+                    let instances = prism_codegen::collect_instances(&[&file])
+                        .unwrap_or_else(|errors| panic!("instances rejected: {:?}", errors));
+                    prism_codegen::check_instances(&instances)
+                        .unwrap_or_else(|errors| panic!("unsupported instances: {:?}", errors));
+                })
+                .1
             };
             collect();
-            let best = (0..20).map(|_| collect()).min().unwrap();
+            let best = (0..20).map(|_| collect()).reduce(Cost::least).unwrap();
             println!(
-                "  {:<28} {:>10.1}",
+                "  {:<28} {:>10.1} {:>10}",
                 format!("{}-{}", name, size),
-                best.as_secs_f64() * 1e6
+                best.time.as_secs_f64() * 1e6,
+                best.instructions.map_or("-".to_string(), |count| format!(
+                    "{:.1}",
+                    count as f64 / 1e3
+                ))
             );
-            times.push((*size, best));
+            costs.push((*size, best));
         }
-        let ((first_size, first), (last_size, last)) = (times[0], times[times.len() - 1]);
+        let ((first_size, first), (last_size, last)) = (costs[0], costs[costs.len() - 1]);
         let steps = (last_size as f64 / first_size as f64).log(4.0);
-        let growth = (last.as_secs_f64() / first.as_secs_f64()).powf(1.0 / steps);
-        println!("  {:<28} inst x{:.2} per x4 on average", name, growth);
-        if growth > INSTANCE_GROWTH {
-            too_fast_growth.push(format!("{} (inst x{:.2} per x4)", name, growth));
-        }
+        let growth = Growth::between(first, last, steps);
+        println!("  {:<28} inst {} on average", name, growth.describe("x4"));
+        misses.judge_factors(
+            growth.instructions,
+            Some(growth.time),
+            (INSTANCE_GROWTH, INSTANCE_GROWTH),
+            |measure, factor| format!("{} (inst x{:.2} per x4 in {})", name, factor, measure),
+        );
     }
+    let others = others_besides_this_thread(started.0, started.1);
+    let mut too_fast_growth = misses.instructions;
+    too_fast_growth.extend(judge_time("instances", misses.time, others));
     if std::env::var_os("PRISM_ASSERT_TIMING").is_some_and(|value| value == "1") {
         assert!(
             too_fast_growth.is_empty(),
@@ -2667,6 +3072,7 @@ fn instance_benchmark() {
 #[test]
 #[ignore = "a benchmark: run it with --ignored --nocapture"]
 fn instances_are_collected_in_linear_time() {
+    let _turn = one_benchmark_at_a_time();
     std::thread::Builder::new()
         .stack_size(8 << 20)
         .spawn(instance_benchmark)
@@ -2776,10 +3182,11 @@ fn files_benchmark() {
         .map(|names| names.split(',').map(str::to_string).collect());
     let base = std::env::temp_dir().join(format!("prism_files_timing_{}", std::process::id()));
     println!(
-        "  {:<20} {:>6} {:>12} {:>12} {:>14} {:>16}",
+        "  {:<20} {:>6} {:>12} {:>12} {:>14} {:>16}   millions of instructions",
         "shape", "files", "resolve", "check", "cached check", "us per file"
     );
-    let mut too_fast_growth = Vec::new();
+    let started = (ProcessorTime::now(), usage());
+    let mut misses = Misses::default();
     for (name, generate) in FILES_SHAPES {
         if filter
             .as_ref()
@@ -2787,8 +3194,8 @@ fn files_benchmark() {
         {
             continue;
         }
-        // The times of each size: resolution, the check, the cached check.
-        let mut times: Vec<[Duration; 3]> = Vec::new();
+        // The costs of each size: resolution, the check, the cached check.
+        let mut costs: Vec<[Cost; 3]> = Vec::new();
         for size in SIZES {
             let workspace = generate(*size);
             let root = base.join(format!("{}-{}", name, size));
@@ -2801,19 +3208,19 @@ fn files_benchmark() {
             // One resolution of the program, as a new process does it: every file the entry
             // reaches read and parsed once.
             let resolve = || {
-                let start = Instant::now();
-                let graph = prism_resolver::DependencyGraph::from_entries_with_library(
-                    &[&entry],
-                    prism_library::Library::bundled(),
-                )
-                .unwrap_or_else(|error| panic!("{:?}", error));
-                let time = start.elapsed();
+                let (graph, cost) = timed(|| {
+                    prism_resolver::DependencyGraph::from_entries_with_library(
+                        &[&entry],
+                        prism_library::Library::bundled(),
+                    )
+                    .unwrap_or_else(|error| panic!("{:?}", error))
+                });
                 let reached = graph
                     .nodes
                     .values()
                     .filter(|node| !node.is_library())
                     .count();
-                (time, reached)
+                (cost, reached)
             };
             let (_, reached) = resolve();
             assert_eq!(
@@ -2823,16 +3230,18 @@ fn files_benchmark() {
                 name,
                 size
             );
-            let resolved = (0..5).map(|_| resolve().0).min().unwrap();
+            let least = |costs: Vec<Cost>| costs.into_iter().reduce(Cost::least).unwrap();
+            let resolved = least((0..5).map(|_| resolve().0).collect());
             let check = |options: &prism_cli::CheckOptions| {
-                let start = Instant::now();
-                let report = prism_cli::check_path_with(&entry, options)
-                    .unwrap_or_else(|error| panic!("{}", error.render()));
+                let (report, cost) = timed(|| {
+                    prism_cli::check_path_with(&entry, options)
+                        .unwrap_or_else(|error| panic!("{}", error.render()))
+                });
                 assert_eq!(report.total_files, workspace.files.len());
-                start.elapsed()
+                cost
             };
             let uncached = prism_cli::CheckOptions::default();
-            let checked = (0..3).map(|_| check(&uncached)).min().unwrap();
+            let checked = least((0..3).map(|_| check(&uncached)).collect());
             let cached = prism_cli::CheckOptions {
                 cache: Some(prism_cli::cache::BuildCache::open(
                     root.join(".cache"),
@@ -2842,30 +3251,51 @@ fn files_benchmark() {
             };
             // The first check with the cache writes the entries.
             check(&cached);
-            let reused = (0..3).map(|_| check(&cached)).min().unwrap();
+            let reused = least((0..3).map(|_| check(&cached)).collect());
+            let mut instructions = String::new();
+            for cost in [resolved, checked, reused] {
+                match cost.instructions {
+                    Some(count) => write!(instructions, " {:>9.2}", count as f64 / 1e6).unwrap(),
+                    None => write!(instructions, " {:>9}", "-").unwrap(),
+                }
+            }
             println!(
-                "  {:<20} {:>6} {:>9.3} ms {:>9.1} ms {:>11.1} ms {:>16.1}",
+                "  {:<20} {:>6} {:>9.3} ms {:>9.1} ms {:>11.1} ms {:>16.1} {}",
                 format!("{}-{}", name, size),
                 workspace.files.len(),
-                milliseconds(resolved),
-                milliseconds(checked),
-                milliseconds(reused),
-                checked.as_secs_f64() * 1e6 / workspace.files.len() as f64
+                milliseconds(resolved.time),
+                milliseconds(checked.time),
+                milliseconds(reused.time),
+                checked.time.as_secs_f64() * 1e6 / workspace.files.len() as f64,
+                instructions
             );
-            times.push([resolved, checked, reused]);
+            costs.push([resolved, checked, reused]);
             std::fs::remove_dir_all(&root).ok();
         }
         let steps = (SIZES[SIZES.len() - 1] as f64 / SIZES[0] as f64).log(4.0);
         for (stage, label) in ["resolve", "check", "cached check"].iter().enumerate() {
-            let (first, last) = (times[0][stage], times[times.len() - 1][stage]);
-            let growth = (last.as_secs_f64() / first.as_secs_f64()).powf(1.0 / steps);
-            println!("  {:<20} {} x{:.2} per x4 on average", name, label, growth);
-            if growth > FILES_GROWTH && last >= Duration::from_millis(5) {
-                too_fast_growth.push(format!("{} ({} x{:.2} per x4)", name, label, growth));
-            }
+            let (first, last) = (costs[0][stage], costs[costs.len() - 1][stage]);
+            let growth = Growth::between(first, last, steps);
+            println!(
+                "  {:<20} {} {} on average",
+                name,
+                label,
+                growth.describe("x4")
+            );
+            misses.judge(
+                growth,
+                last,
+                (FILES_GROWTH, FILES_GROWTH),
+                |measure, factor| {
+                    format!("{} ({} x{:.2} per x4 in {})", name, label, factor, measure)
+                },
+            );
         }
     }
     std::fs::remove_dir_all(&base).ok();
+    let others = others_besides_this_thread(started.0, started.1);
+    let mut too_fast_growth = misses.instructions;
+    too_fast_growth.extend(judge_time("programs of many files", misses.time, others));
     if std::env::var_os("PRISM_ASSERT_TIMING").is_some_and(|value| value == "1") {
         assert!(
             too_fast_growth.is_empty(),
@@ -2880,6 +3310,7 @@ fn files_benchmark() {
 #[test]
 #[ignore = "a benchmark: run it with --ignored --nocapture"]
 fn programs_of_many_files_compile_in_linear_time() {
+    let _turn = one_benchmark_at_a_time();
     std::thread::Builder::new()
         .stack_size(8 << 20)
         .spawn(files_benchmark)

@@ -220,6 +220,9 @@ impl Parser {
     /// function parameter, optionally preceded by a visibility and `val` or `var`.
     fn parse_constructor_params(&mut self) -> Result<Vec<ConstructorParam>, ParseError> {
         let mut params: Vec<ConstructorParam> = Vec::new();
+        // Kept as the list grows, as in `parse_params`: asking the list for each parameter
+        // costs `n^2`.
+        let mut has_vararg = false;
         while self.peek_kind() != &TokenKind::RParen && !self.is_eof() {
             let start = self.peek().span;
             // Annotations of a property parameter stand before its modifiers.
@@ -251,8 +254,8 @@ impl Parser {
             if property.is_some() && self.at_vararg_modifier() {
                 return Err(not_supported_yet("'vararg' properties", self.peek().span));
             }
-            let has_vararg = params.iter().any(|p| p.param.is_vararg);
             let mut param = self.parse_param(has_vararg)?;
+            has_vararg |= param.is_vararg;
             // A `val` or `var` parameter is stored in the object, which may outlive what a
             // borrow refers to; a plain parameter lives for the construction only.
             if property.is_some() {
