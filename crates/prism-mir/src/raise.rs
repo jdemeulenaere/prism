@@ -132,6 +132,22 @@ pub fn call_has_error_edge(callee: &Callee) -> bool {
     )
 }
 
+/// Whether a call of `callee` can raise in its callee (D3 of `error-unwinding`): a function, a
+/// function value, a default generator, a member found in the receiver's tables, and `remember`
+/// and `key`, whose calculation and content the compose transform calls. An external raises
+/// when the runtime's table says so, which only the backend reads: here none does. Glue,
+/// composer operations and the other built-ins raise nothing.
+pub fn call_raises(callee: &Callee) -> bool {
+    matches!(
+        callee,
+        Callee::Function(_)
+            | Callee::Value(..)
+            | Callee::Default { .. }
+            | Callee::Dispatched(_)
+            | Callee::Builtin(BuiltinFunction::Remember | BuiltinFunction::Key)
+    )
+}
+
 /// Whether `terminator` can raise an inline check's error: in evaluating its operands or its
 /// callee's place, in the drop of an element, or in a built-in that checks. A call's own error
 /// word is not one ([`call_has_error_edge`]).
@@ -154,5 +170,30 @@ pub fn terminator_raises(terminator: &Terminator) -> bool {
         | TerminatorKind::Return
         | TerminatorKind::ReturnError
         | TerminatorKind::Unreachable => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use prism_typed_tree::{DeclarationPath, Dispatch, DispatchKind, NominalId};
+
+    #[test]
+    fn a_dispatched_call_raises() {
+        let path = DeclarationPath::new("main", "f");
+        assert!(call_raises(&Callee::Function(path.clone())));
+        assert!(!call_raises(&Callee::External(path.clone())));
+        assert!(!call_raises(&Callee::Builtin(BuiltinFunction::Print)));
+        let dispatch = Dispatch {
+            member: path,
+            kind: DispatchKind::Virtual {
+                class: NominalId {
+                    module: "main".to_string(),
+                    name: "Shape".to_string(),
+                },
+            },
+            position: 3,
+        };
+        assert!(call_raises(&Callee::Dispatched(Box::new(dispatch))));
     }
 }

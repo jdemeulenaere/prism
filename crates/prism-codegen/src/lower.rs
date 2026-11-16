@@ -221,6 +221,36 @@ pub(crate) struct BodyLowering<'a, 'm, M: Module> {
     deferred_raises: Vec<DeferredRaise>,
     /// The budget over which long-lived scalars live in the frame ([`crate::variables`]).
     frame_budget: usize,
+    /// Whether the body keeps a shadow frame for what it holds: with errors raised (D2 of
+    /// `error-unwinding`).
+    recording: bool,
+    /// Each local's record in the shadow frame, if it has one ([`crate::shadow`]).
+    records: Vec<Option<usize>>,
+    /// The body's shadow frame, once planned.
+    shadow: Option<ShadowSlot>,
+    /// The block every `Return` of a body that links its frame at entry jumps to, which
+    /// unlinks it and returns (D6 and D18 of `error-unwinding`).
+    epilogue: Option<Block>,
+    /// The destination of the call being lowered, whose record is set when it returns (D4 of
+    /// `error-unwinding`).
+    pending_destination: Option<Place>,
+    /// The MIR block being lowered.
+    current_block: prism_mir::BlockId,
+    /// Whether the frame is being linked, the one place a frame linked only on the entry
+    /// check's failing path is written.
+    linking: bool,
+}
+
+/// A body's shadow frame (D2 and D6 of `error-unwinding`): its stack slot, holding the previous
+/// frame, the table's address and the records, its static table, its number of records, and
+/// whether it is linked only on the failing path of the entry check, for a body whose records
+/// are its arguments and that has no raise site past its entry.
+#[derive(Debug, Clone, Copy)]
+struct ShadowSlot {
+    slot: ir::StackSlot,
+    table: DataId,
+    count: usize,
+    cold_only: bool,
 }
 
 /// A cold block that raises an inline check's error, filled after the body.
@@ -279,6 +309,13 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             error_slot: None,
             deferred_raises: Vec::new(),
             frame_budget: frame_budget(),
+            recording: crate::errors::enabled(),
+            records: Vec::new(),
+            shadow: None,
+            epilogue: None,
+            pending_destination: None,
+            current_block: prism_mir::BlockId(0),
+            linking: false,
         };
         lowering.framed = lowering.framed_closures();
         lowering.lower_body()?;
@@ -466,6 +503,20 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 self.assign(&place, &rvalue, span)?;
             }
         }
+        // The shadow frame is linked, with the owned arguments recorded, before the entry
+        // check, which may raise (D6 of `error-unwinding`).
+        if self.recording {
+            self.plan_shadow()?;
+            if matches!(
+                self.shadow,
+                Some(ShadowSlot {
+                    cold_only: false,
+                    ..
+                })
+            ) {
+                self.link_shadow()?;
+            }
+        }
         self.check_stack()?;
         self.on_error = None;
         self.builder.ins().jump(self.blocks[0], &[]);
@@ -482,7 +533,8 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 self.lower_block(next, &self.body.blocks[next])?;
             }
         }
-        self.finish_error_blocks()
+        self.finish_error_blocks()?;
+        self.finish_epilogue()
     }
 
     /// Ends the current block by going to `target`: a jump, or nothing when `target` is
@@ -599,6 +651,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         block: &BasicBlock,
     ) -> Result<(), BackendError> {
         let skipped = self.replaced.remove(&id).unwrap_or(0);
+        self.current_block = id;
         self.on_error = None;
         for statement in &block.statements[..skipped] {
             if let StatementKind::OnError(target) = statement.kind {
@@ -609,7 +662,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             self.span = statement.span;
             match &statement.kind {
                 StatementKind::Assign(place, rvalue) => {
-                    self.assign(place, rvalue, statement.span)?
+                    self.assign_recorded(place, rvalue, statement.span)?
                 }
                 // Storage markers and reads only matter to the borrow checker, and composed MIR
                 // keeps shares through composer operations.
@@ -646,6 +699,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 StatementKind::AccessDepth { record, .. } => {
                     let depth = self.call_runtime("prism_rt_access_depth", &[])?[0];
                     self.write_place(&Place::local(*record), Lowered::Scalar(depth), false)?;
+                    self.set_record(&Place::local(*record))?;
                 }
                 StatementKind::EndAccesses {
                     start,
@@ -703,7 +757,10 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                         let part = Place::local(*source).project(projection);
                         let rvalue = Rvalue::Use(Operand::Move(part, statement.span));
                         self.assign(&Place::local(*target), &rvalue, statement.span)?;
+                        self.set_record(&Place::local(*target))?;
                     }
+                    // The parts are the targets' now.
+                    self.clear_record(*source)?;
                 }
             }
         }
@@ -741,7 +798,8 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             .ins()
             .icmp_imm_s(IntCC::SignedLessThan, position, 0);
         self.check(failed, PanicKind::FieldAccessedWhileBorrowed, "", span)?;
-        self.write_place(&Place::local(record), Lowered::Scalar(position), false)
+        self.write_place(&Place::local(record), Lowered::Scalar(position), false)?;
+        self.set_record(&Place::local(record))
     }
 
     /// Lowers the drop of `place`, of type `ty`, that the write of a new value at the start of
@@ -791,7 +849,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         // A replaced share is one reference, kept in a variable and given up after the write.
         if let (Type::Rc(_), Lowered::Scalar(shared)) = (ty, old) {
             self.span = statement.span;
-            self.assign(written, rvalue, statement.span)?;
+            self.assign_recorded(written, rvalue, statement.span)?;
             self.call_runtime(crate::glue::RELEASE, &[shared])?;
             self.replaced.insert(target, skipped);
             return Ok(true);
@@ -799,7 +857,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         // A replaced word is kept in a variable and released after the write, like a share.
         if let (true, Lowered::Scalar(word)) = (ty.is_word(), old) {
             self.span = statement.span;
-            self.assign(written, rvalue, statement.span)?;
+            self.assign_recorded(written, rvalue, statement.span)?;
             self.release_word(word)?;
             self.replaced.insert(target, skipped);
             return Ok(true);
@@ -807,10 +865,279 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         let temporary = self.temporary(ty)?;
         self.write_location(Location::Memory(temporary), ty, old, false)?;
         self.span = statement.span;
-        self.assign(written, rvalue, statement.span)?;
+        self.assign_recorded(written, rvalue, statement.span)?;
         self.call_glue(GlueKind::Drop, ty, &[temporary])?;
         self.replaced.insert(target, skipped);
         Ok(true)
+    }
+
+    // Shadow frames (D2 to D6 of `error-unwinding`).
+
+    /// Plans the body's records ([`crate::shadow`]): an owned argument whose type has drop
+    /// glue; a user local, a temporary or the result whose type has drop glue and that crosses
+    /// a raise site, unless the composition keeps it in place (a framed closure) or it is a
+    /// capture; an access record in a body with a raise site. The table lists them by
+    /// descending scope rank, the order a `return` drops them (D5).
+    fn plan_shadow(&mut self) -> Result<(), BackendError> {
+        let file = self.context.file;
+        let external_raises = |path: &DeclarationPath| {
+            crate::externals::entry_point(&path.name).is_some_and(|entry| entry.raises)
+        };
+        let raises = crate::shadow::body_raises(self.body, &file.types, &external_raises);
+        let crossing = if raises {
+            crate::shadow::crossing_locals(
+                self.body,
+                &file.types,
+                &self.continued,
+                &external_raises,
+            )
+        } else {
+            vec![false; self.body.locals.len()]
+        };
+        let mut planned: Vec<(u32, LocalId, crate::shadow::TableEntry)> = Vec::new();
+        for (local, declaration) in self.body.locals.iter() {
+            let storage = self.locals[local.0 as usize];
+            if declaration.kind == LocalKind::AccessRecord {
+                if raises && matches!(storage, Storage::Slot(_)) {
+                    planned.push((
+                        declaration.scope_rank,
+                        local,
+                        crate::shadow::TableEntry {
+                            glue: None,
+                            kind: crate::shadow::RecordKind::Access,
+                        },
+                    ));
+                }
+                continue;
+            }
+            let wanted = match declaration.kind {
+                LocalKind::Argument => true,
+                LocalKind::Return | LocalKind::User | LocalKind::Temporary => {
+                    crossing[local.0 as usize]
+                }
+                _ => false,
+            };
+            if !wanted || self.framed.contains(&local) {
+                continue;
+            }
+            let kind = match storage {
+                Storage::Variable(_) | Storage::Value(_) => crate::shadow::RecordKind::Inline,
+                Storage::Slot(_) | Storage::Address(_) => crate::shadow::RecordKind::Address,
+                Storage::Empty | Storage::Capture(_) => continue,
+            };
+            let Some(glue) = self.context.record_glue(&declaration.ty)? else {
+                continue;
+            };
+            planned.push((
+                declaration.scope_rank,
+                local,
+                crate::shadow::TableEntry {
+                    glue: Some(glue),
+                    kind,
+                },
+            ));
+        }
+        if planned.is_empty() {
+            return Ok(());
+        }
+        // Newest first: descending rank, and descending number among locals of one rank.
+        planned.sort_by_key(|(rank, local, _)| std::cmp::Reverse((*rank, local.0)));
+        self.records = vec![None; self.body.locals.len()];
+        for (index, (_, local, _)) in planned.iter().enumerate() {
+            self.records[local.0 as usize] = Some(index);
+        }
+        let entries: Vec<crate::shadow::TableEntry> =
+            planned.iter().map(|(_, _, entry)| *entry).collect();
+        let table = self.context.shadow_table(&entries)?;
+        let pointer = self.pointer();
+        let slot = self.builder.create_sized_stack_slot(StackSlotData::new(
+            StackSlotKind::ExplicitSlot,
+            pointer.bytes() * (2 + entries.len() as u32),
+            pointer.bytes().trailing_zeros() as u8,
+        ));
+        self.shadow = Some(ShadowSlot {
+            slot,
+            table,
+            count: entries.len(),
+            cold_only: !raises,
+        });
+        Ok(())
+    }
+
+    /// Links the shadow frame: the previous head and the table, the records cleared, those of
+    /// the owned arguments set, then the frame as the head.
+    fn link_shadow(&mut self) -> Result<(), BackendError> {
+        let Some(shadow) = self.shadow else {
+            return Ok(());
+        };
+        let pointer = self.pointer();
+        let word = pointer.bytes() as i32;
+        let head = self.context.shadow_head()?;
+        let head = self.data(head);
+        let previous = self.builder.ins().load(pointer, aligned(), head, 0);
+        self.builder
+            .ins()
+            .stack_store(pointer, previous, shadow.slot, 0);
+        let table = self.data(shadow.table);
+        self.builder
+            .ins()
+            .stack_store(pointer, table, shadow.slot, word);
+        let zero = self.builder.ins().iconst(pointer, 0);
+        for index in 0..shadow.count {
+            self.builder
+                .ins()
+                .stack_store(pointer, zero, shadow.slot, word * (2 + index as i32));
+        }
+        let arguments: Vec<LocalId> = self.body.arguments().collect();
+        self.linking = true;
+        for local in arguments {
+            self.set_record(&Place::local(local))?;
+        }
+        self.linking = false;
+        let frame = self.builder.ins().stack_addr(pointer, shadow.slot, 0);
+        self.builder.ins().store(aligned(), frame, head, 0);
+        Ok(())
+    }
+
+    /// Makes the frame's previous head the head again.
+    fn unlink_shadow(&mut self) -> Result<(), BackendError> {
+        let Some(shadow) = self.shadow else {
+            return Ok(());
+        };
+        let pointer = self.pointer();
+        let previous = self
+            .builder
+            .ins()
+            .stack_load(pointer, pointer, shadow.slot, 0);
+        let head = self.context.shadow_head()?;
+        let head = self.data(head);
+        self.builder.ins().store(aligned(), previous, head, 0);
+        Ok(())
+    }
+
+    /// The unlinking epilogue, which every `Return` of a frame linked at entry jumps to with
+    /// the values it returns.
+    fn finish_epilogue(&mut self) -> Result<(), BackendError> {
+        let Some(epilogue) = self.epilogue else {
+            return Ok(());
+        };
+        self.builder.switch_to_block(epilogue);
+        self.unlink_shadow()?;
+        let values = self.builder.block_params(epilogue).to_vec();
+        self.builder.ins().return_(&values);
+        Ok(())
+    }
+
+    /// The offset of the record of `local` in the frame, when it has one.
+    fn record_offset(&self, local: LocalId) -> Option<(ir::StackSlot, i32)> {
+        let shadow = self.shadow?;
+        // A frame linked on the entry check's failing path only is written there alone: its
+        // records hold nothing anywhere else.
+        if shadow.cold_only && !self.linking {
+            return None;
+        }
+        let index = self.records.get(local.0 as usize).copied().flatten()?;
+        Some((
+            shadow.slot,
+            (self.pointer().bytes() as usize * (2 + index)) as i32,
+        ))
+    }
+
+    /// Sets the record of the local `place` wrote whole: its address, or its value for a
+    /// scalar. A write of a part, or through a reference, sets nothing (D4).
+    fn set_record(&mut self, place: &Place) -> Result<(), BackendError> {
+        if !place.projections.is_empty() {
+            return Ok(());
+        }
+        let Some((slot, offset)) = self.record_offset(place.local) else {
+            return Ok(());
+        };
+        let pointer = self.pointer();
+        let value = match self.locals[place.local.0 as usize] {
+            Storage::Variable(variable) => self.builder.use_var(variable),
+            Storage::Value(local) => match self.values[local.0 as usize] {
+                Some(value) => value,
+                None => return Ok(()),
+            },
+            Storage::Slot(local_slot) => self.builder.ins().stack_addr(pointer, local_slot, 0),
+            Storage::Address(address) => address,
+            Storage::Empty | Storage::Capture(_) => return Ok(()),
+        };
+        let value = match self.builder.func.dfg.value_type(value) {
+            ty if ty.is_int() && ty.bits() < pointer.bits() => {
+                self.builder.ins().uextend(pointer, value)
+            }
+            _ => value,
+        };
+        self.builder.ins().stack_store(pointer, value, slot, offset);
+        Ok(())
+    }
+
+    /// Clears the record of `local`, moved out of, taken apart or dropped.
+    fn clear_record(&mut self, local: LocalId) -> Result<(), BackendError> {
+        let Some((slot, offset)) = self.record_offset(local) else {
+            return Ok(());
+        };
+        let pointer = self.pointer();
+        let zero = self.builder.ins().iconst(pointer, 0);
+        self.builder.ins().stack_store(pointer, zero, slot, offset);
+        Ok(())
+    }
+
+    /// Clears the records of what the operands move out of: a move of a whole local, or of a
+    /// part of one reached without a reference, which leaves the rest to leak on an error
+    /// rather than be released twice.
+    fn clear_moved_operands(&mut self, operands: &[Operand]) -> Result<(), BackendError> {
+        if self.shadow.is_none() {
+            return Ok(());
+        }
+        for operand in operands {
+            if let Operand::Move(place, _) = operand {
+                if let Some(local) = crate::shadow::owned_local(place) {
+                    self.clear_record(local)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// An assignment, then the records it changes: those of the locals its rvalue moves out of
+    /// are cleared, so that an error while it evaluates finds them still recorded, and the one
+    /// of the local it writes whole is set (D4).
+    fn assign_recorded(
+        &mut self,
+        place: &Place,
+        rvalue: &Rvalue,
+        span: Span,
+    ) -> Result<(), BackendError> {
+        self.assign(place, rvalue, span)?;
+        if self.shadow.is_some() {
+            for moved in crate::shadow::moved_places(rvalue) {
+                if let Some(local) = crate::shadow::owned_local(moved) {
+                    self.clear_record(local)?;
+                }
+            }
+            if crate::shadow::owned_local(place).is_some() {
+                self.set_record(place)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the drop of `place`, a part of a local, is followed by the write that replaces
+    /// it, with nothing between them: the record of the local stays set across the two, since
+    /// the part holds a value again once the write is done (D4).
+    fn replacement_follows(&self, place: &Place, target: prism_mir::BlockId) -> bool {
+        if !self.continued[target.0 as usize] {
+            return false;
+        }
+        self.body.blocks[target]
+            .statements
+            .iter()
+            .find(|statement| !matches!(statement.kind, StatementKind::OnError(_)))
+            .is_some_and(|statement| {
+                matches!(&statement.kind, StatementKind::Assign(written, _) if written == place)
+            })
     }
 
     // Places.
@@ -2246,6 +2573,34 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             // block the body's entry names, which releases its owned arguments (D17 and D19 of
             // `error-returns`).
             let overflowed = self.defer_raise(None, "", self.body.span, true);
+            // A frame of argument records only is linked on this path alone (D6 of
+            // `error-unwinding`).
+            if matches!(
+                self.shadow,
+                Some(ShadowSlot {
+                    cold_only: true,
+                    ..
+                })
+            ) {
+                let linking = self.builder.create_block();
+                self.builder.set_cold_block(linking);
+                self.builder.append_block_param(linking, types::I8);
+                self.builder.ins().brif(
+                    overflow,
+                    linking,
+                    &[ir::BlockArg::Value(overflow)],
+                    resume,
+                    &[],
+                );
+                self.builder.switch_to_block(linking);
+                let answer = self.builder.block_params(linking)[0];
+                self.link_shadow()?;
+                self.builder
+                    .ins()
+                    .jump(overflowed, &[ir::BlockArg::Value(answer)]);
+                self.builder.switch_to_block(resume);
+                return Ok(());
+            }
             self.builder.ins().brif(
                 overflow,
                 overflowed,
@@ -2472,6 +2827,8 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
     /// the error (D7 to D9 of `error-returns`).
     fn return_error(&mut self) -> Result<(), BackendError> {
         self.truncate_accesses()?;
+        // The heads stay exact while both mechanisms are in the code.
+        self.unlink_shadow()?;
         let variable = self.error_variable();
         let word = self.builder.use_var(variable);
         let mut values = Vec::new();
@@ -2700,6 +3057,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                             }
                             None => None,
                         };
+                        self.clear_moved_operands(arguments)?;
                         let call = self.builder.ins().call(function, &values);
                         let word = self.builder.inst_results(call)[0];
                         self.branch_on_error(word, error)?;
@@ -2713,6 +3071,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                         }
                         return self.finish_call(target);
                     }
+                    self.clear_moved_operands(arguments)?;
                     let call = self.builder.ins().call(function, &values);
                     if let Some(result) = self.builder.inst_results(call).first().copied() {
                         self.write_place(destination, Lowered::Scalar(result), false)?;
@@ -2768,6 +3127,9 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     }
                 };
                 let signature = self.builder.import_signature(signature);
+                // The callee owns what the call moves from here on, after every operand was
+                // evaluated (D4 of `error-unwinding`).
+                self.clear_moved_operands(arguments)?;
                 let call = self.builder.ins().call_indirect(signature, target, &values);
                 let mut results = self.builder.inst_results(call).to_vec();
                 // The error word comes last and is tested before the result is read (D9 of
@@ -3041,6 +3403,9 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 self.composer_call(operation, arguments, parameters, destination, span)?
             }
         }
+        // A built-in's or a composer operation's moved operands are its own once its checks
+        // passed (D4 of `error-unwinding`).
+        self.clear_moved_operands(arguments)?;
         self.finish_call(target)
     }
 
@@ -3255,6 +3620,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             let value = self.read_location(Location::Memory(address), slot_type)?;
             self.write_place(destination, value, false)?;
         }
+        self.set_record(destination)?;
         self.builder.ins().jump(self.blocks[found.0 as usize], &[]);
         Ok(())
     }
@@ -3262,6 +3628,11 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
     /// Ends the block of a call: a jump to `target`, or a trap after a callee that returns
     /// `Nothing`.
     fn finish_call(&mut self, target: Option<prism_mir::BlockId>) -> Result<(), BackendError> {
+        // The destination holds the result once the call returned, never before: a callee that
+        // raised after writing part of it leaves no record here (D4 of `error-unwinding`).
+        if let (Some(destination), Some(_)) = (self.pending_destination.take(), target) {
+            self.set_record(&destination)?;
+        }
         match target {
             Some(target) => self.go_to(target),
             // The callee returns `Nothing`.
@@ -3759,15 +4130,21 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 target,
                 error,
                 ..
-            } => self.call(
-                callee,
-                arguments,
-                parameters,
-                type_arguments,
-                destination,
-                (*target, *error),
-                span,
-            )?,
+            } => {
+                if self.shadow.is_some() {
+                    self.pending_destination = Some(destination.clone());
+                }
+                self.call(
+                    callee,
+                    arguments,
+                    parameters,
+                    type_arguments,
+                    destination,
+                    (*target, *error),
+                    span,
+                )?;
+                self.pending_destination = None;
+            }
             TerminatorKind::Return => {
                 // A result in memory is already in the caller's memory.
                 let mut values = Vec::new();
@@ -3779,6 +4156,31 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 // No error (D2 of `error-returns`).
                 if self.error_returns {
                     values.push(self.builder.ins().iconst(crate::errors::ERROR_WORD, 0));
+                }
+                // A frame linked at entry is unlinked by the one epilogue.
+                if matches!(
+                    self.shadow,
+                    Some(ShadowSlot {
+                        cold_only: false,
+                        ..
+                    })
+                ) {
+                    let epilogue = match self.epilogue {
+                        Some(epilogue) => epilogue,
+                        None => {
+                            let epilogue = self.builder.create_block();
+                            for value in &values {
+                                let ty = self.builder.func.dfg.value_type(*value);
+                                self.builder.append_block_param(epilogue, ty);
+                            }
+                            self.epilogue = Some(epilogue);
+                            epilogue
+                        }
+                    };
+                    let arguments: Vec<ir::BlockArg> =
+                        values.into_iter().map(ir::BlockArg::Value).collect();
+                    self.builder.ins().jump(epilogue, &arguments);
+                    return Ok(());
                 }
                 self.builder.ins().return_(&values);
             }
@@ -3794,6 +4196,24 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             // A value that owns storage runs its drop glue; any other drop does nothing (D14 of
             // `codegen-aggregates`). Drop flags are tested before the drop, in the MIR.
             TerminatorKind::Drop { place, target } => {
+                if self.shadow.is_some() {
+                    match crate::shadow::owned_local(place) {
+                        Some(local) if place.projections.is_empty() => self.clear_record(local)?,
+                        // A part of a recorded local is dropped only before the write that
+                        // replaces it, with nothing between that could raise (D4).
+                        Some(local)
+                            if self.record_offset(local).is_some()
+                                && !self.error_blocks[self.current_block.0 as usize]
+                                && !self.replacement_follows(place, *target) =>
+                        {
+                            return Err(BackendError::new(format!(
+                                "a part of the recorded local _{} is dropped without the write that replaces it",
+                                local.0
+                            )));
+                        }
+                        _ => {}
+                    }
+                }
                 let ty = place.ty(self.body, self.types());
                 if self.replace(place, &ty, *target)? {
                     self.go_to(*target);
@@ -3902,7 +4322,7 @@ fn error_blocks(body: &Body) -> Vec<bool> {
 /// predecessor, through a `Goto`, a `Call` that returns or a `Drop`: those the lowering continues
 /// into from their predecessor's Cranelift block. Each continued block's chain starts at a block
 /// that is not continued, since a cycle of them would be unreachable.
-fn continued_blocks(body: &Body) -> Vec<bool> {
+pub(crate) fn continued_blocks(body: &Body) -> Vec<bool> {
     let count = body.blocks.len();
     // Every block's predecessors, reached or not, once per edge.
     let mut predecessors: Vec<Vec<usize>> = vec![Vec::new(); count];

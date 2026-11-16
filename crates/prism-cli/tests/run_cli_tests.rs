@@ -66,6 +66,63 @@ fn two_files(test_name: &str, math: &str, main: &str) -> PathBuf {
 }
 
 /// The IR of function `symbol` in the `prism dump-clif` output `dump`.
+/// `ir` without the instructions of its shadow frame (D2 of `error-unwinding`): the loads and
+/// stores of the shadow head, and every instruction that addresses the frame's slot, so that a
+/// test of what a body computes is not about what it records.
+fn without_shadow_frame(ir: &str) -> String {
+    let value = |line: &str| line.trim().split(" = ").next().unwrap_or("").to_string();
+    let Some(head) = ir
+        .lines()
+        .find(|line| line.contains("symbol %\"prism_rt_shadow_head\""))
+        .map(value)
+    else {
+        return ir.to_string();
+    };
+    let heads: Vec<String> = ir
+        .lines()
+        .filter(|line| line.trim().ends_with(&format!("symbol_value.i64 {}", head)))
+        .map(value)
+        .collect();
+    // The frame's slot: the one whose address is stored to the head.
+    let frame = ir.lines().find_map(|line| {
+        let rest = line.trim().strip_prefix("store notrap aligned ")?;
+        let (stored, address) = rest.split_once(", ")?;
+        heads.iter().any(|head| head == address).then(|| stored.to_string())
+    });
+    let slot = frame.and_then(|frame| {
+        ir.lines().find_map(|line| {
+            let rest = line.trim().strip_prefix(&format!("{} = stack_addr.i64 ", frame))?;
+            Some(rest.split('+').next().unwrap_or(rest).to_string())
+        })
+    });
+    let addresses: Vec<String> = match &slot {
+        Some(slot) => ir
+            .lines()
+            .filter(|line| {
+                let line = line.trim();
+                line.ends_with(&format!("stack_addr.i64 {}", slot))
+                    || line.contains(&format!("stack_addr.i64 {}+", slot))
+            })
+            .map(value)
+            .collect(),
+        None => Vec::new(),
+    };
+    let mentions = |line: &str, values: &[String]| {
+        line.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .any(|word| values.iter().any(|value| value == word))
+    };
+    ir.lines()
+        .filter(|line| {
+            let trimmed = line.trim();
+            !(trimmed.contains("prism_rt_shadow_head")
+                || trimmed.contains("#shadow")
+                || mentions(trimmed, &heads)
+                || mentions(trimmed, &addresses))
+        })
+        .map(|line| format!("{}\n", line))
+        .collect()
+}
+
 fn function_ir<'a>(dump: &'a str, symbol: &str) -> &'a str {
     let header = format!("function {}\n", symbol);
     let start = dump
@@ -516,6 +573,7 @@ fn calls_directly(ir: &str, symbol: &str) -> bool {
 /// blocks and the drops of what a frame holds when an error leaves it (D9 of
 /// `error-returns`). What a test counts on the path that does not fail.
 fn hot(ir: &str) -> &'static str {
+    let ir = &without_shadow_frame(ir);
     if !error_returns() {
         return Box::leak(ir.to_string().into_boxed_str());
     }
@@ -3664,8 +3722,8 @@ fn casting_to_a_share_in_the_ir_dump() {
     assert!(f.find("icmp eq").unwrap() < f.find(&test).unwrap());
     // The parameter is returned, and no count word is written, on the path that does not
     // fail.
-    assert!(!hot(f).contains("0x0001_0000"), "{}", f);
-    assert!(!hot(f).contains("store"), "{}", f);
+    assert!(!hot(f_ir).contains("0x0001_0000"), "{}", f);
+    assert!(!hot(f_ir).contains("store"), "{}", f);
     assert!(
         calls_of(hot(f_ir), "prism_rt_object_release").is_empty(),
         "{}",
@@ -3832,7 +3890,7 @@ fn equality_in_the_ir_dump() {
     let dump = prism(&["dump-clif", "main.prism"], &directory);
     assert_eq!(dump.status.code(), Some(0), "{}", stderr(&dump));
     let dump = stdout(&dump);
-    let f = function_ir(&dump, "main::f");
+    let f = &without_shadow_frame(function_ir(&dump, "main::f"));
     assert_eq!(
         f.matches("+32").count(),
         1,

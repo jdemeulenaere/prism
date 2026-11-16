@@ -1209,6 +1209,7 @@ impl Codec for LocalDeclaration {
             binding,
             parameter_kind,
             span,
+            scope_rank,
         } = self;
         ty.encode(encoder);
         kind.encode(encoder);
@@ -1217,6 +1218,7 @@ impl Codec for LocalDeclaration {
         binding.encode(encoder);
         parameter_kind.encode(encoder);
         span.encode(encoder);
+        scope_rank.encode(encoder);
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
         Some(LocalDeclaration {
@@ -1227,6 +1229,7 @@ impl Codec for LocalDeclaration {
             binding: decoder.decode()?,
             parameter_kind: decoder.decode()?,
             span: decoder.decode()?,
+            scope_rank: decoder.decode()?,
         })
     }
 }

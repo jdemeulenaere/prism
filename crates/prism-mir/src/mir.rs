@@ -370,6 +370,11 @@ pub struct LocalDeclaration {
     /// caller's (D4 of `escaping-closures`), else plain. Always plain for other locals.
     pub parameter_kind: ParameterKind,
     pub span: Span,
+    /// The order in which the builder put the local into its scope, from 1, or 0 for a local
+    /// no scope owns (a drop flag, a local the compose transform adds): a `return` drops the
+    /// locals it drops in descending rank, so a raise releases records in that order (D5 of
+    /// `error-unwinding`). Not printed by dumps.
+    pub scope_rank: u32,
 }
 
 /// What a local is.

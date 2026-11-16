@@ -464,3 +464,80 @@ fn a_narrowed_move_moves_the_payload() {
     let dump = narrowed_mir(&tree);
     assert!(dump.contains("_0 = copy (_1 as payload)"), "{}", dump);
 }
+
+/// Every run of drops the builder emits where control leaves scopes (a `return`, a jump, the
+/// end of a block) drops in descending scope rank, which is the order a raise releases records
+/// in (D5 of `error-unwinding`): also for the temporaries a `?.` chain moves to the enclosing
+/// scope and for the locals of `when` branches.
+#[test]
+fn descending_scope_rank_is_the_order_of_the_drops_at_a_return() {
+    let file = lowered(
+        "\
+struct Box2 { val s: String }
+fun String.bang(): String = this + \"!\"
+fun name(b: &Box2?): String? = b?.s?.bang()
+fun pick(n: Int): String? = if (n > 0) \"a\" + \"b\" else null
+fun f(n: Int, b: Box2?): Int {
+    val a = \"x\" + \"y\"
+    val c = pick(n)?.bang()
+    when (n) {
+        1 -> {
+            val d = \"d\" + \"e\"
+            val e = name(&b)
+            if (n > 0) return d.length
+            println(e ?: \"none\")
+        }
+        else -> {
+            val g = \"g\" + \"h\"
+            return g.length
+        }
+    }
+    println(a)
+    println(c ?: \"none\")
+    return 0
+}
+",
+    );
+    let mut runs = 0;
+    for (_, body) in file.bodies.iter() {
+        for (_, block) in body.blocks.iter() {
+            let mut ranks = Vec::new();
+            let mut current = block;
+            while let prism_mir::TerminatorKind::Drop { place, target } = &current.terminator.kind {
+                if place.projections.is_empty() {
+                    ranks.push((body.locals[place.local].scope_rank, place.local));
+                }
+                current = &body.blocks[*target];
+            }
+            if ranks.len() < 2 {
+                continue;
+            }
+            runs += 1;
+            for pair in ranks.windows(2) {
+                assert!(
+                    pair[0].0 > pair[1].0,
+                    "drops out of rank order: {:?} in\n{}",
+                    ranks,
+                    file.dump()
+                );
+            }
+        }
+    }
+    assert!(runs > 3, "the body has runs of drops: {}", runs);
+    // Every local a scope owns has a rank.
+    let body = file
+        .bodies
+        .iter()
+        .map(|(_, body)| body)
+        .find(|body| {
+            body.locals
+                .iter()
+                .any(|(_, local)| local.name.as_deref() == Some("g"))
+        })
+        .expect("the body of f");
+    for (local, declaration) in body.locals.iter() {
+        if local != prism_mir::LocalId::RETURN {
+            assert!(declaration.scope_rank > 0, "{:?} has no rank", local);
+        }
+    }
+}

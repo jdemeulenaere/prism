@@ -183,6 +183,7 @@ mod tests {
                 binding: None,
                 parameter_kind: prism_typed_tree::ParameterKind::Plain,
                 span: Span::dummy(),
+                scope_rank: 0,
             });
         }
         Body {

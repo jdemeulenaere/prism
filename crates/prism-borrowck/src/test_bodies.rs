@@ -19,6 +19,7 @@ pub(crate) fn body_with_edges(successors: &[&[u32]]) -> Body {
         binding: None,
         parameter_kind: prism_typed_tree::ParameterKind::Plain,
         span: Span::dummy(),
+        scope_rank: 0,
     });
     let mut blocks = Arena::new();
     for targets in successors {

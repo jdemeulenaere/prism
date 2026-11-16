@@ -371,6 +371,12 @@ pub(crate) struct UnitContext<'m, M: Module> {
     /// The symbol of each body of the file, by id, built once ([`symbols_of`]).
     symbols: Vec<String>,
     stack_limit: Option<DataId>,
+    /// The imported head of the shadow frames (D2 of `error-unwinding`).
+    pub(crate) shadow_head: Option<DataId>,
+    /// The number of shadow tables the unit defined so far.
+    pub(crate) shadow_tables: usize,
+    /// The drop glue of each type a record was planned for ([`crate::shadow`]).
+    pub(crate) record_glue: HashMap<Type, Option<crate::glue::Glue>>,
     /// The runtime's data the unit imports by symbol: the descriptors of boxes (D3 of
     /// `uniform-words`).
     runtime_data: HashMap<&'static str, DataId>,
@@ -416,6 +422,9 @@ impl<'m, M: Module> UnitContext<'m, M> {
             access_holes: HashMap::new(),
             symbols: symbols_of(file),
             stack_limit: None,
+            shadow_head: None,
+            shadow_tables: 0,
+            record_glue: HashMap::new(),
             runtime_data: HashMap::new(),
             fingerprints: TypeFingerprints::new(&file.types),
             values: Vec::new(),

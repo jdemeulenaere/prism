@@ -190,6 +190,14 @@ impl Builder<'_> {
         self.current = Some(target);
     }
 
+    /// Gives `local`, just put into a scope, the next scope rank: a `return` drops the locals of
+    /// the scopes it leaves innermost scope first and each scope's in reverse order of entry,
+    /// which is descending rank (D5 of `error-unwinding`).
+    pub(super) fn rank(&mut self, local: LocalId) {
+        self.locals[local].scope_rank = self.next_scope_rank;
+        self.next_scope_rank += 1;
+    }
+
     /// Adds `local` to the innermost scope and marks it live.
     pub(super) fn schedule(&mut self, local: LocalId, span: Span) {
         let scope = self.scopes.last_mut().expect("a scope is open");
@@ -199,6 +207,7 @@ impl Builder<'_> {
             marked: true,
             access: None,
         });
+        self.rank(local);
         self.push_statement(StatementKind::StorageLive(local), span);
     }
 
@@ -230,6 +239,7 @@ impl Builder<'_> {
             marked: false,
             access: Some(access),
         });
+        self.rank(local);
         local
     }
 
@@ -243,6 +253,7 @@ impl Builder<'_> {
             binding: None,
             parameter_kind: ParameterKind::Plain,
             span,
+            scope_rank: 0,
         });
         self.access_records.push(local);
         local
@@ -285,6 +296,7 @@ impl Builder<'_> {
             marked: true,
             access: None,
         });
+        self.rank(local);
     }
 
     /// A new temporary of type `ty` in the innermost scope, marked live. After a diverging
@@ -301,6 +313,7 @@ impl Builder<'_> {
             binding: None,
             parameter_kind: ParameterKind::Plain,
             span,
+            scope_rank: 0,
         });
         self.schedule(local, span);
         local
@@ -399,6 +412,7 @@ impl Builder<'_> {
         self.scopes[index].positions.clear();
         for scoped in locals {
             self.scopes[index - 1].push(scoped.clone());
+            self.rank(scoped.local);
         }
     }
 }

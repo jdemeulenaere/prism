@@ -1027,6 +1027,7 @@ impl Builder<'_> {
             binding: Some(binding),
             parameter_kind: ParameterKind::Plain,
             span: local.span,
+            scope_rank: 0,
         });
         self.schedule(id, span);
         self.bindings.insert(binding, Place::local(id));

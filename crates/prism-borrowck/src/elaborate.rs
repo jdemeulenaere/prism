@@ -75,6 +75,7 @@ pub(crate) fn elaborate_body(
             binding: None,
             parameter_kind: prism_typed_tree::ParameterKind::Plain,
             span: body.locals[*local].span,
+            scope_rank: 0,
         });
     }
     // The flag of each guarded local's root path, which is the local's alone.

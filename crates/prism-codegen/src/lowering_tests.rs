@@ -1910,3 +1910,187 @@ fn a_body_on_each_side_of_the_budget() {
     crate::set_frame_budget(None);
     assert_eq!(crate::frame_locals(), before, "no scalar in the frame");
 }
+
+/// The stack slot of `ir`'s shadow frame: the one whose address is stored to the shadow head.
+fn shadow_slot(ir: &str) -> Option<String> {
+    let head = ir
+        .lines()
+        .find(|line| line.contains("symbol %\"prism_rt_shadow_head\""))?
+        .trim()
+        .split(" = ")
+        .next()?
+        .to_string();
+    // `vN = symbol_value.i64 gvH`, then `store notrap aligned vF, vN` with `vF = stack_addr ssK`.
+    let head_value = ir
+        .lines()
+        .find(|line| line.trim().ends_with(&format!("symbol_value.i64 {}", head)))?
+        .trim()
+        .split(" = ")
+        .next()?
+        .to_string();
+    let frame = ir.lines().find_map(|line| {
+        let line = line.trim();
+        let rest = line.strip_prefix("store notrap aligned ")?;
+        let (value, address) = rest.split_once(", ")?;
+        (address == head_value).then(|| value.to_string())
+    })?;
+    let slot = ir.lines().find_map(|line| {
+        let line = line.trim();
+        let rest = line.strip_prefix(&format!("{} = stack_addr.i64 ", frame))?;
+        Some(rest.to_string())
+    })?;
+    Some(slot)
+}
+
+/// code-generation: "A frame and its records in the IR dump" (D2 to D6 of `error-unwinding`):
+/// `f` links a frame recording `t` and `s`, sets the record of `t` after the concatenation and
+/// clears it before `t`'s drop, and unlinks before it returns.
+#[test]
+fn a_frame_and_its_records_in_the_ir_dump() {
+    if !crate::errors::enabled() {
+        return;
+    }
+    let file =
+        lower_source("fun g() {}\nfun f(s: String) { val t = s + \"!\"; g(); println(t) }\n");
+    let dump = crate::dump::dump_file(&file).expect("it lowers");
+    let ir = function_ir(&dump, "main::f");
+    let slot = shadow_slot(ir).unwrap_or_else(|| panic!("no frame linked in\n{}", ir));
+    assert!(ir.contains("symbol %\"main#shadow"), "{}", ir);
+    // Two records after the link and the table: words 2 and 3, `t` first (descending rank).
+    let record = |index: usize| format!("stack_addr.i64 {}+{}", slot, 8 * (2 + index));
+    assert!(ir.contains(&record(0)) && ir.contains(&record(1)), "{}", ir);
+    assert!(!ir.contains(&record(2)), "{}", ir);
+    // The record of `t` is set once the concatenation wrote it.
+    let lines: Vec<&str> = ir.lines().map(str::trim).collect();
+    let concatenate = lines
+        .iter()
+        .find(|line| line.contains("= %\"prism_rt_string_concatenate\""))
+        .and_then(|line| line.split(" = ").next())
+        .expect("the concatenation's import");
+    let concatenation = lines
+        .iter()
+        .position(|line| line.starts_with(&format!("call {}(", concatenate)))
+        .expect("the concatenation");
+    assert!(
+        lines[concatenation..]
+            .iter()
+            .take(4)
+            .any(|line| line.ends_with(&record(0))),
+        "the record of t is not set after the concatenation:\n{}",
+        ir
+    );
+    // The frame is unlinked before every return.
+    let returns: Vec<usize> = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| line.starts_with("return"))
+        .map(|(index, _)| index)
+        .collect();
+    assert!(!returns.is_empty());
+    for index in returns {
+        assert!(
+            lines[index.saturating_sub(4)..index]
+                .iter()
+                .any(|line| line.starts_with("store notrap aligned")),
+            "a return without the unlink before it:\n{}",
+            ir
+        );
+    }
+}
+
+/// code-generation: "No frame without a value to release".
+#[test]
+fn no_frame_without_a_value_to_release() {
+    if !crate::errors::enabled() {
+        return;
+    }
+    let file =
+        lower_source("fun half(n: Int): Int = n / 2\nfun first(xs: &List<Int>): Int = xs[0]\n");
+    let dump = crate::dump::dump_file(&file).expect("it lowers");
+    for function in ["main::half", "main::first"] {
+        let ir = function_ir(&dump, function);
+        assert!(!ir.contains("prism_rt_shadow_head"), "{}", ir);
+        assert!(!ir.contains("#shadow"), "{}", ir);
+    }
+}
+
+/// code-generation: "A temporary moved before anything can raise": `f` keeps no record for
+/// the concatenation, which `take` owns from the call on, so it links no frame.
+#[test]
+fn a_temporary_moved_before_anything_can_raise() {
+    if !crate::errors::enabled() {
+        return;
+    }
+    let file =
+        lower_source("fun take(s: String): Int = s.length\nfun f(): Int = take(\"a\" + \"b\")\n");
+    let dump = crate::dump::dump_file(&file).expect("it lowers");
+    let ir = function_ir(&dump, "main::f");
+    let Some(frame) = shadow_slot(ir) else {
+        return;
+    };
+    // The concatenation's destination, `call fnC(vD, ...)` with `vD = stack_addr.i64 ssN`.
+    let lines: Vec<&str> = ir.lines().map(str::trim).collect();
+    let concatenate = lines
+        .iter()
+        .find(|line| line.contains("= %\"prism_rt_string_concatenate\""))
+        .and_then(|line| line.split(" = ").next())
+        .expect("the concatenation's import");
+    let destination = lines
+        .iter()
+        .find_map(|line| line.strip_prefix(&format!("call {}(", concatenate)))
+        .and_then(|arguments| arguments.split(',').next())
+        .expect("the concatenation");
+    let slot = lines
+        .iter()
+        .find_map(|line| line.strip_prefix(&format!("{} = stack_addr.i64 ", destination)))
+        .expect("the destination's slot");
+    // No value addressing that slot is stored into the frame.
+    let addresses: Vec<&str> = lines
+        .iter()
+        .filter(|line| line.ends_with(&format!("stack_addr.i64 {}", slot)))
+        .filter_map(|line| line.split(" = ").next())
+        .collect();
+    let records: Vec<&str> = lines
+        .iter()
+        .filter(|line| line.contains(&format!("stack_addr.i64 {}+", frame)))
+        .filter_map(|line| line.split(" = ").next())
+        .collect();
+    for line in &lines {
+        let Some(rest) = line.strip_prefix("store notrap ") else {
+            continue;
+        };
+        let Some((value, address)) = rest.split_once(", ") else {
+            continue;
+        };
+        assert!(
+            !(addresses.contains(&value) && records.contains(&address)),
+            "the concatenation's temporary is recorded:\n{}",
+            ir
+        );
+    }
+}
+
+/// code-generation: "An argument released by an error at the entry": `name` links its frame
+/// only in the cold block where its stack check fails, and its other path stores nothing for
+/// it.
+#[test]
+fn an_argument_released_by_an_error_at_the_entry() {
+    if !crate::errors::enabled() {
+        return;
+    }
+    let file = lower_source("fun name(s: String): String = s\n");
+    let dump = crate::dump::dump_file(&file).expect("it lowers");
+    let ir = function_ir(&dump, "main::name");
+    let slot = shadow_slot(ir).unwrap_or_else(|| panic!("no frame linked in\n{}", ir));
+    // Every use of the frame's slot is in cold blocks.
+    let mut cold = false;
+    for line in ir.lines() {
+        if line.starts_with("block") {
+            cold = line.contains(" cold");
+            continue;
+        }
+        if line.contains(&format!("stack_addr.i64 {}", slot)) {
+            assert!(cold, "the frame is written on the normal path:\n{}", ir);
+        }
+    }
+}

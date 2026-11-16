@@ -405,6 +405,8 @@ pub(crate) struct Builder<'a> {
     call_access_scope: Option<usize>,
     /// The locals recording field accesses, each `-1` from the body's entry.
     access_records: Vec<LocalId>,
+    /// The scope rank the next local put into a scope gets (D5 of `error-unwinding`).
+    next_scope_rank: u32,
     /// The capture locals whose path dereferences a shared reference: a write through one is a
     /// write through a shared layer (D4 of `mutable-fields-through-references`).
     shared_captures: HashSet<LocalId>,
@@ -473,6 +475,7 @@ impl<'a> Builder<'a> {
             pending_access_scope: None,
             call_access_scope: None,
             access_records: Vec::new(),
+            next_scope_rank: 1,
             shared_captures: HashSet::new(),
             returns_borrow: false,
             returning: false,
@@ -522,6 +525,7 @@ impl<'a> Builder<'a> {
             binding: None,
             parameter_kind: ParameterKind::Plain,
             span,
+            scope_rank: 0,
         });
     }
 
@@ -560,9 +564,11 @@ impl<'a> Builder<'a> {
             binding,
             parameter_kind: ParameterKind::Plain,
             span,
+            scope_rank: 0,
         });
         self.argument_count += 1;
         self.scopes[0].add_unmarked(id);
+        self.rank(id);
         id
     }
 

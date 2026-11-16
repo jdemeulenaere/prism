@@ -670,6 +670,7 @@ pub(crate) mod tests {
             binding: None,
             parameter_kind: ParameterKind::Plain,
             span: span(1, 1),
+            scope_rank: 0,
         }
     }
 

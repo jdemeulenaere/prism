@@ -198,6 +198,7 @@ impl<'a> Rewriter<'a> {
             binding: None,
             parameter_kind: ParameterKind::Plain,
             span: self.span,
+            scope_rank: 0,
         };
         self.composer = Some(locals.alloc(argument("$composer".to_string())));
         for word in 0..words {
@@ -375,6 +376,7 @@ impl<'a> Rewriter<'a> {
             binding: None,
             parameter_kind: ParameterKind::Plain,
             span: self.span,
+            scope_rank: 0,
         });
         self.temporaries.push(local);
         local

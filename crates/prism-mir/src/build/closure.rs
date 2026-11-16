@@ -101,6 +101,7 @@ impl Builder<'_> {
                 binding: Some(capture.local),
                 parameter_kind: ParameterKind::Plain,
                 span: capture.span,
+                scope_rank: 0,
             });
             closure.capture_count += 1;
             closure.capture_widenings.push(capture.widened.clone());

@@ -79,6 +79,7 @@ impl Builder<'_> {
                     binding: Some(binding),
                     parameter_kind: ParameterKind::Plain,
                     span: tree_local.span,
+                    scope_rank: 0,
                 });
                 self.schedule_unstarted(id);
                 self.bindings.insert(binding, Place::local(id));
@@ -101,6 +102,7 @@ impl Builder<'_> {
                     binding: None,
                     parameter_kind: ParameterKind::Plain,
                     span: self.span,
+                    scope_rank: 0,
                 });
                 self.schedule_unstarted(id);
                 locals.all.push(id);
@@ -138,6 +140,7 @@ impl Builder<'_> {
                 binding: None,
                 parameter_kind: ParameterKind::Plain,
                 span: self.span,
+                scope_rank: 0,
             });
             self.schedule_unstarted(id);
             locals.all.push(id);

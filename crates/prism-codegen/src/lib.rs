@@ -20,6 +20,7 @@ mod lower;
 pub mod program;
 pub mod reload;
 pub mod representation;
+mod shadow;
 pub mod supported;
 pub mod symbols;
 pub mod tables;

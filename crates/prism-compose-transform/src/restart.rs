@@ -24,6 +24,7 @@ fn local(ty: Type, kind: LocalKind, name: Option<String>, span: Span) -> LocalDe
         binding: None,
         parameter_kind: ParameterKind::Plain,
         span,
+        scope_rank: 0,
     }
 }
 

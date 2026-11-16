@@ -450,6 +450,12 @@ impl Linker {
                         STACK_LIMIT_SYMBOL,
                         std::ptr::addr_of!(STACK_LIMIT).cast::<u8>(),
                     ),
+                    // The head of the shadow frames (D2 of `error-unwinding`).
+                    (
+                        prism_runtime::unwind::SHADOW_HEAD_SYMBOL,
+                        std::ptr::addr_of!(prism_runtime::unwind::prism_rt_shadow_head)
+                            .cast::<u8>(),
+                    ),
                     // The descriptors of boxes, whose addresses tests compare with (D3 of
                     // `uniform-words`).
                     (
