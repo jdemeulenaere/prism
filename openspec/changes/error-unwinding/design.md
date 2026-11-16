@@ -401,6 +401,21 @@ Decisions the implementation took within the design, with their costs.
 
   **The one allocation more** (the counter's and the todo app's live allocations, 129 → 130 and 93,278 → 93,279, from the first click or toggle on): it is the buffer of the compose runtime's `replaced_slots` (`thread.rs`), the list of slots a pass replaced, which a group's end parks if the pass raises (ER-D13). With errors fatal nothing was pushed to it; now the first pass that replaces a slot holding a value with a drop entry allocates its buffer, and `clear()` at each pass's end keeps it. It is one Rust allocation of the program's composition thread for the program's life (reallocated only if a pass replaces more slots than it holds), not one per frame or per object: the sessions whose passes replace no such slot (typing, the empty clicks, resize) count none more, and every frame after the first allocates exactly what it did.
 
+- **Group 10, compile time and code after the flip**, in instructions, release builds, against `main` before the flip (`f9a21c90`, after the fix of the quadratic `lower`) with errors fatal and with them raised (millions at 4,096; the flip's figures from the full `compile_timing` run):
+
+  | Shape | Pipeline: fatal → raised → flip | Backend: fatal → flip | Code: fatal → flip |
+  |---|---|---|---|
+  | `kept-callbacks` | 45,147 → 42,444 → 42,498 (−5.87%) | −8.24% | −12.92% |
+  | `many-functions` | 2,769 → 2,335 → 2,333 (−15.74%) | −22.24% | −30.77% |
+  | `ui-calls` | 16,484 → 16,144 → 16,188 (−1.79%) | −3.97% | −4.18% |
+  | `moves-and-drops` | 1,623 → 1,712 → 1,717 (+5.76%) | +15.60% | +28.93% |
+  | `arguments-clone` | 1,024 → 1,067 → 1,068 (+4.31%) | +9.50% | +23.84% |
+  | `struct-fields` | 1,433 → 1,521 → 1,523 (+6.33%) | +10.80% | +18.53% |
+  | `live-borrows` | 1,916 → 2,017 → 2,016 (+5.21%) | +16.48% | +25.83% |
+  | `error-edges` | 2,045 → 2,139 → 2,140 (+4.63%) | +13.19% | +22.54% |
+
+  The flipped compiler does what the switch-on compiler did (pipelines within 0.3%, code identical but `object-expressions`, 48 bytes less from the cast raise of an interface call), so removing the fatal paths cost nothing. Every D17 row holds against the fatal mode of the day, `moves-and-drops` included now that the quadratic `lower` is fixed (+5.76% against 10%, backend +15.60% against 25%, code +28.93% against 32%). The borrow-checking stage, which no code of this change touches since group 4, read −0.25% to +1.29% between runs, the larger figures under a load average near the cores' count. The whole suite with `PRISM_ASSERT_TIMING=1`: every shape keeps its growth assertion in instructions, `moves-and-drops` (lower x3.96 per x4) and `arguments-clone` (x4.01) included, but one: `object-expressions`, whose `type` stage grows x10.18 per x4 in instructions, the same on `main` before the flip in both modes (x10.18), so it came with `generic-classes`' type checking, not with this change; many rows are `UNDECIDED` in time at a load of 76% to 99%.
+
 ## Measurements
 
 Group 7, rebased on `main` at `58a36f02` (`strings-as-objects` merged), release build, errors fatal (off) against raised (on) in one binary. Instructions decide; the machine was loaded (load averages 10 to 48), so times are given and wall-clock rows that the load decides are undecided.

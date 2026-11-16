@@ -122,6 +122,15 @@ val store = TodoStore.open("todos.db")     // throws StoreError
 - **Accepted where Kotlin 2 rejects:** an integer literal compared with a `Long` (`x == 0`), the literal `-9223372036854775808`, and a call `f(3)` between `f(Short)` and `f(Long)`, which takes the `Long`.
 - **`==` of structures and lists compares `Float` and `Double` parts as numbers**, so NaN differs from itself and `0.0` equals `-0.0` inside a `List<Double>` (`contains`, `indexOf`) or a struct, where Kotlin's `equals` says the opposite. Through `Any` the two languages agree.
 
+## 9. Run-time errors
+
+A run-time error (a division by zero, an index out of range, a failed `as`, a stack overflow, a property read before it is initialized, a state written during composition) is raised like a Kotlin exception: it leaves every function between the error and the nearest boundary, and each one releases what it held, as a `return` would. Nothing in your code catches it yet: `throw`, `try`, `catch`, `finally` and the exception classes come with the next language packet. The boundaries are:
+
+- **`main`.** The error is reported as `panic: <message>` and `  at <file>:<line>:<column>`, and the program ends with status 101.
+- **An event handler, a composable, a side effect or a measure policy under `runApp`.** The error is reported the same way, with a third line naming where it was caught (`  uncaught in an event handler`, `a composable`, `a side effect`, `a measurement`), and the app keeps running. What the handler did before the error stays done. A composable that raised keeps what it showed before, and is recomposed when a state it read changes. When the app's `main` returns, the run exits with status 101, so a scripted headless run still fails.
+
+Some errors still end the program where they happen, with the same report and status 101 and no cleanup: one escaping a drop hook, a clone hook, an `equals` operator, or an override of `equals`, `hashCode` or `toString` that the runtime calls (comparing lists, printing an `Any`); a stack overflow inside such code or while the frames of an earlier overflow are released; running out of memory; a misuse of the composition protocol; and internal errors. Under `--watch`, a run that ends with an error waits for the next change.
+
 ## The same as Kotlin, in case you wonder
 
 - `Int` has 32 bits and wraps; `Long`, `Float` and `Double` exist, with `1L` and `1f`.
@@ -130,7 +139,7 @@ val store = TodoStore.open("todos.db")     // throws StoreError
 - Functions, extensions and constructors overload on their parameter types, and the most specific one is called, as in Kotlin; a lambda's parameters may write their types (`{ x: Int -> x + 1 }`).
 - Strings, generics and constructors behave as in Kotlin, except that a property read before it is initialized throws `UninitializedPropertyAccessException` where Kotlin would give `null`.
 - `==` compares contents and `===` identity, except that `===` means `==` on strings and for a data class whose properties are all `val`.
-- Errors are Kotlin's exceptions. One that nothing catches in an event handler or a composable is reported, and the app keeps running.
+- Errors are Kotlin's exceptions. One that nothing catches in an event handler or a composable is reported, and the app keeps running (section 9).
 - There are no finalizers: close resources with `use { }`, `onDispose` and `onCleared`.
 
 ## Porting a Kotlin file
