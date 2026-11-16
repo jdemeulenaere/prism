@@ -43,7 +43,9 @@ pub enum TokenKind {
     /// A literal ending in `f` or `F`, a `Float`, parsed from its text.
     Float(f32),
     String(String),
-    Char(char),
+    /// A character literal: one UTF-16 unit, which may be a surrogate (D9 of
+    /// `strings-as-objects`).
+    Char(u16),
     True,
     False,
     Null,
@@ -200,7 +202,7 @@ impl fmt::Display for TokenKind {
             TokenKind::Double(v) => write!(f, "{}", v),
             TokenKind::Float(v) => write!(f, "{}f", v),
             TokenKind::String(v) => write!(f, "\"{}\"", v),
-            TokenKind::Char(v) => write!(f, "'{}'", v),
+            TokenKind::Char(v) => write!(f, "'{}'", char_text(*v)),
             TokenKind::True => write!(f, "true"),
             TokenKind::False => write!(f, "false"),
             TokenKind::Null => write!(f, "null"),
@@ -315,4 +317,13 @@ pub enum CommentKind {
 pub struct Comment {
     pub kind: CommentKind,
     pub span: Span,
+}
+
+/// The text of the character literal of the unit `unit`: the character itself, or `\uXXXX` for
+/// a surrogate.
+pub fn char_text(unit: u16) -> String {
+    match char::from_u32(u32::from(unit)) {
+        Some(c) => c.to_string(),
+        None => format!("\\u{:04X}", unit),
+    }
 }

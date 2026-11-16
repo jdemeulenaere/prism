@@ -211,7 +211,7 @@ impl TypeChecker {
                 let shared = match &iteration {
                     ForIteration::List { mutable } => !mutable,
                     ForIteration::Cursor(protocol) => !protocol.mutable,
-                    ForIteration::Range => false,
+                    ForIteration::Range | ForIteration::String => false,
                 };
                 if shared {
                     self.shared_loop_variables
@@ -278,6 +278,10 @@ impl TypeChecker {
                 };
                 (borrow, ForIteration::List { mutable }, variable_ty)
             }
+            // The loop holds a reference to the string, a share of a place, so that a body that
+            // assigns the place goes on over the string it started with (D16 of
+            // `strings-as-objects`).
+            Type::String => (self.consume(peeled), ForIteration::String, Type::Char),
             ty if ty.is_assignable_in(&range, &self.types) => (
                 self.coerce_to(peeled, &range),
                 ForIteration::Range,
@@ -290,7 +294,7 @@ impl TypeChecker {
                 if let Some(iteration) = self.cursor_iteration(iterable, peeled, &iterable_ty) {
                     return iteration;
                 }
-                let mut help = "a 'for' loop iterates a 'Range', a 'List<T>' or a type with the operators 'iterator', 'hasNext' and 'next'".to_string();
+                let mut help = "a 'for' loop iterates a 'Range', a 'List<T>', a 'String' or a type with the operators 'iterator', 'hasNext' and 'next'".to_string();
                 if let Some(import) = self.unimported_module_help(&ty) {
                     help = format!("{}; {} if it declares them", help, import);
                 }

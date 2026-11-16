@@ -354,7 +354,7 @@ fn dollar_sign_escape() {
         kinds(r#""\$count costs \$5" '\$'"#),
         vec![
             TokenKind::String("$count costs $5".to_string()),
-            TokenKind::Char('$'),
+            TokenKind::Char('$' as u16),
             TokenKind::Eof
         ]
     );
@@ -487,7 +487,7 @@ fn braces_and_strings_inside_an_expression_part() {
             TokenKind::TemplateExpressionStart,
             ident("f"),
             TokenKind::LParen,
-            TokenKind::Char('}'),
+            TokenKind::Char('}' as u16),
             TokenKind::RParen,
             TokenKind::TemplateExpressionEnd,
             TokenKind::TemplateEnd,

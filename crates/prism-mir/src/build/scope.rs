@@ -331,6 +331,7 @@ impl Builder<'_> {
             binding: None,
             parameter_kind: ParameterKind::Plain,
             span,
+            scope_rank: 0,
         });
         self.scopes[scope_index].push(ScopedLocal {
             local,
@@ -338,6 +339,7 @@ impl Builder<'_> {
             marked: true,
             access: None,
         });
+        self.rank(local);
         self.push_statement(StatementKind::StorageLive(local), span);
         local
     }

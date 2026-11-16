@@ -1,2 +1,4 @@
-// expect: E4002
+// expect: ok
+// Two strings compare by `compareTo`, a member of `String` (`strings`, "Strings Are Ordered by
+// Unit").
 fun f(a: String, b: String): Bool = a >= b

@@ -1,0 +1,2 @@
+panic: string index 2 out of range for length 2
+  at main.prism:5:62

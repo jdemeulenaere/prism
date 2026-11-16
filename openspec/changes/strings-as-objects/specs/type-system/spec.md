@@ -90,3 +90,71 @@ A struct, an enum, a `List<T>`, a `Heap<T>`, a function type, `Unit`, a referenc
 #### Scenario: A string takes any text form
 - **WHEN** `fun main() { var s = "n="; s += 1; s += 'c'; s += 2.5; println(s) }` runs with `--check-allocations`
 - **THEN** it prints `n=1c2.5`, and the exit status is 0
+
+### Requirement: Static Type Inference and Assignment Compatibility
+The type checker MUST infer types for unannotated `val` and `var` bindings, enforce strict numeric typing without implicit coercion, and verify assignment compatibility for references, nullable types, and struct fields. `Float` and `Double` are two types, each named as it is written.
+
+#### Scenario: Primitive type inference
+- **WHEN** `val x = 42`, `val c = 'a'`, or `val b = true` is declared without an explicit type annotation
+- **THEN** the type checker infers `Int`, `Char`, and `Boolean` respectively
+
+#### Scenario: Mismatched type assignment rejected
+- **WHEN** a variable declared as `Int` is assigned an expression of type `String`
+- **THEN** the type checker rejects the assignment with a type mismatch error (`E4002`)
+
+#### Scenario: Implicit numeric widening prohibited
+- **WHEN** a number of one type is given where another is expected (`val x: Float = 1`, `val y: Float = 1 + 2.0`, `val z: Long = n` for `n: Int`)
+- **THEN** the type checker rejects it with a type mismatch error (`E4002`), while the mixed operations themselves (`2.0 + 1`, `1 < 2.0`) typecheck ("Arithmetic on Number Types")
+
+#### Scenario: Diagnostics name the floating-point type Double
+- **WHEN** `fun f(x: Float, y: Double) { x(1); y(2) }` is checked
+- **THEN** the type checker emits `E4004` twice, saying `type 'Float' cannot be called as a function` and `type 'Double' cannot be called as a function`: each type is named as it is written
+
+#### Scenario: Ordering comparison needs Int, Double or Char
+- **WHEN** `<`, `<=`, `>` or `>=` compares two numbers, of one type or of two (`1 < 2.0`), or two `Char`s, it has type `Boolean`; when it compares two `Boolean`s (`false < true`), a number with a `Char` (`1 < 'a'`), or any other type, and no `compareTo` operator function of the left operand's type applies (`operators`)
+(two `String`s compare by the member `compareTo`, `strings`)
+- **THEN** the type checker rejects it with `E4002` through `OperatorMismatch`, whose message names the operator and both operand types (`operator '<' cannot be applied to 'Boolean' and 'Boolean'`) and whose help names the accepted types, rather than a mismatch between two identical types
+
+#### Scenario: Reassignment to immutable val rejected
+- **WHEN** code attempts to reassign to a variable declared with `val`
+- **THEN** the type checker emits an immutability violation error (`E4003`)
+
+#### Scenario: Struct field mutability validation
+- **WHEN** code attempts to assign to a struct field declared with `val`, through any path, or assigns a `var` field of a value held by a `val` binding or reached through a shared `&` borrow
+- **THEN** the type checker emits an immutability violation error (`E4003`) for the `val` field, and accepts the `var` field (references, "Var Fields Are Writable Through Any Path")
+
+#### Scenario: Mutability of nested field places
+- **WHEN** code assigns to a field path such as `o.user.name = "x"` or takes `&mut o.user.name`
+- **THEN** the last field must be `var`, whatever the root and the hops before it (a `val` field, a shared `&` borrow, a list element or a box), and the type checker emits `E4003` when it is a `val` field; replacing the root itself (`*r = v`) still needs every reference layer to be `&mut`
+
+#### Scenario: Reference and borrow compatibility
+- **WHEN** passing an argument to a parameter expecting `&T` or `&mut T`
+- **THEN** a `&T` parameter accepts a matching borrow (with `&mut T` coercible to `&T`) or a `T`, which is borrowed implicitly; a `&mut T` parameter requires a `&mut` borrow, written explicitly unless the argument already is one; and taking `&mut` on an immutable `val` binding is rejected
+
+#### Scenario: Borrowed constructor values match annotated references
+- **WHEN** a value built by a constructor (`val u = User("a")` or `val c = Color.Red`) is borrowed and passed to a parameter `&User`, `&mut User` or `&Color`
+- **THEN** the borrow matches: `&T` accepts `&U` and `&mut T` accepts `&mut U` only when `U` and `T` are the same type, since a reference cannot change the representation of the value it points at
+
+#### Scenario: Error types absorb borrows and safe navigation
+- **WHEN** the operand of `&`, `&mut` or a safe navigation `?.` already has an error
+- **THEN** the result has the error type, and no follow-on mismatch such as `found '&mut <error>'` is reported
+
+#### Scenario: Nullable type compatibility
+- **WHEN** `null` is assigned to a variable of type `T?`
+- **THEN** the assignment succeeds; whereas assigning `null` to non-nullable `T` emits `E4002`
+
+#### Scenario: Safe navigation and Elvis operator evaluation
+- **WHEN** accessing a field via safe navigation `opt?.field` on `T?` or coalescing via `opt ?: default`
+- **THEN** `opt?.field` evaluates to `FieldType?` and `opt ?: default` evaluates to `T` when `default` is of type `T`
+
+#### Scenario: Elvis right side is always checked
+- **WHEN** `left ?: right` is evaluated and `left` is not nullable
+- **THEN** `right` is still typechecked (an unresolved name emits `E4001`, an incompatible type emits `E4002`), and the expression has the type of `left`
+
+#### Scenario: Nullable types never nest
+- **WHEN** a safe navigation reads a nullable field through a nullable value (`b?.a` where `a: A?`), so the chain `b?.a?.name` continues
+- **THEN** the result is `A?`, not `A??`, and the chain resolves `name` against `A` to give `String?`
+
+#### Scenario: Indexing expression evaluation
+- **WHEN** indexing into a `List` or a `String`, `target[index]`
+- **THEN** `index` must evaluate to `Int` and the expression produces the element type (or emits `E4002` if incompatible); indexing any other type calls its `get` operator function, whose parameters type the indices (`operators`)

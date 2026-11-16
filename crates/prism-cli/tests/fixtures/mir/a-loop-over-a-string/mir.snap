@@ -1,0 +1,69 @@
+module main
+fun main::f(_1: &String): Int @2:1
+  local _0: Int (return)
+  local _1 s: &String (argument)
+  local _2 n: Int (user, var)
+  local _3: String (temporary)
+  local _4: Int (temporary)
+  local _5: Int (temporary)
+  local _6: Boolean (temporary)
+  local _7: &String (temporary)
+  local _8 c: Char (user)
+  local _9: &String (temporary)
+  local _10: Boolean (temporary)
+  bb0:
+    storage_live _2 @2:26
+    _2 = const 0 @2:34
+    storage_live _3 @2:37
+    _3 = share (*_1) @2:47
+    storage_live _4 @2:37
+    storage_live _5 @2:37
+    storage_live _6 @2:37
+    storage_live _7 @2:37
+    _7 = &_3 (receiver) @2:37
+    _4 = call builtin length(move _7) -> bb1 @2:37
+  bb1:
+    _5 = const 0 @2:37
+    _6 = copy _4 == const 0 @2:37
+    switch copy _6 [0 -> bb3, otherwise -> bb2] @2:37
+  bb2:
+    goto -> bb4 @2:37
+  bb3:
+    goto -> bb5 @2:37
+  bb4:
+    storage_dead _7 @2:37
+    storage_dead _6 @2:37
+    storage_dead _5 @2:37
+    storage_dead _4 @2:37
+    drop _3 -> bb12 @2:37
+  bb5:
+    storage_live _8 @2:37
+    storage_live _9 @2:37
+    _9 = &_3 (receiver) @2:37
+    _8 = call builtin get(move _9, copy _5) -> bb6 @2:37
+  bb6:
+    storage_live _10 @2:56
+    _10 = copy _8 == const 'a' @2:56
+    switch move _10 [0 -> bb8, otherwise -> bb7] @2:56
+  bb7:
+    storage_dead _10 @2:56
+    _2 = copy _2 + const 1 @2:68
+    goto -> bb9 @2:52
+  bb8:
+    storage_dead _10 @2:56
+    goto -> bb9 @2:52
+  bb9:
+    storage_dead _9 @2:77
+    storage_dead _8 @2:77
+    _5 = copy _5 + const 1 @2:37
+    _6 = copy _5 == copy _4 @2:37
+    switch copy _6 [0 -> bb11, otherwise -> bb10] @2:37
+  bb10:
+    goto -> bb4 @2:37
+  bb11:
+    goto -> bb5 @2:37
+  bb12:
+    storage_dead _3 @2:37
+    _0 = copy _2 @2:87
+    storage_dead _2 @2:80
+    return @2:1

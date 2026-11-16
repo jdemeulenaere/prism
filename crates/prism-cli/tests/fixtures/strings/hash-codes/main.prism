@@ -1,0 +1,5 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun main() { println("".hashCode()); println("a".hashCode()); println("hello".hashCode()); println("Hello, World!".hashCode()); println("🚀".hashCode()); println(("hel" + "lo").hashCode() == "hello".toString().hashCode()) }

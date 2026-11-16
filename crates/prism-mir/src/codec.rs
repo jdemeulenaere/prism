@@ -1339,7 +1339,7 @@ impl Codec for Constant {
             0 => Constant::Int(decoder.i64()?),
             1 => Constant::Double(decoder.f64()?),
             2 => Constant::Bool(decoder.decode()?),
-            3 => Constant::Char(char::from_u32(decoder.u32()?)?),
+            3 => Constant::Char(u16::try_from(decoder.u32()?).ok()?),
             4 => Constant::String(decoder.decode()?),
             5 => Constant::Unit,
             6 => Constant::Null(decoder.decode()?),

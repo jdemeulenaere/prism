@@ -58,8 +58,24 @@ public fun Any.hashCode(): Int = prism_rt_word_hash(this)
 // boolean, and for a shared value its type's name, `@` and its hash in hexadecimal.
 public fun Any.toString(): String = prism_rt_word_to_string(this)
 
-// The number of characters of this `String`.
+// The number of UTF-16 units of this `String`.
 public intrinsic val String.length: Int
+
+// Kotlin's order of strings, unit by unit: the difference of the first two units that differ,
+// else of the lengths. `<`, `<=`, `>` and `>=` on two strings call it.
+public operator fun String.compareTo(other: &String): Int = prism_rt_string_compare(this, other)
+
+// Kotlin's hash code of a string: `31 * h + unit` over its UTF-16 units, wrapping at 32 bits.
+public fun String.hashCode(): Int = prism_rt_string_hash(this)
+
+// A string is its own text.
+public fun String.toString(): String = this
+
+// The runtime's order of two strings.
+private external fun prism_rt_string_compare(left: &String, right: &String): Int
+
+// The runtime's hash code of a string.
+private external fun prism_rt_string_hash(text: &String): Int
 
 // The runtime's entry that writes the decimal text of `value` to the result.
 private external fun prism_rt_int_to_string(value: Int): String

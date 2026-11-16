@@ -43,7 +43,7 @@ fn words_of_a_boolean_and_a_char() {
     start(true);
     let program = compile(
         "fun yes(): Any = true\nfun no(): Any = false\nfun letter(): Any = 'a'\n\
-         fun last(): Any = '\\u{10FFFF}'\n",
+         fun last(): Any = '\\uFFFF'\n",
     );
     // SAFETY: each function takes nothing and returns a word.
     let call = |name: &str| unsafe {
@@ -55,7 +55,7 @@ fn words_of_a_boolean_and_a_char() {
     assert_eq!(call("yes"), narrow(BOOLEAN, 1));
     assert_eq!(call("letter"), narrow(CHAR, 97));
     // The largest character: its 21 bits in the high half.
-    assert_eq!(call("last"), 0x0010_FFFF_0000_0011);
+    assert_eq!(call("last"), 0x0000_FFFF_0000_0011);
     // An immediate allocates nothing.
     assert_eq!(allocation_statistics().allocations_made, 0);
     assert_eq!(prism_runtime::finish(), 0);

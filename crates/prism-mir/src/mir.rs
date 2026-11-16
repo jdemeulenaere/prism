@@ -686,7 +686,8 @@ pub enum Constant {
     Float(f32),
     Double(f64),
     Bool(bool),
-    Char(char),
+    /// One UTF-16 unit (D8 of `strings-as-objects`).
+    Char(u16),
     /// A string literal, which evaluates to a fresh owned `String`.
     String(String),
     Unit,

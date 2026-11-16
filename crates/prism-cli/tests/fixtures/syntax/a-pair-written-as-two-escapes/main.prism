@@ -1,0 +1,5 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun main() { val s = "\uD83D\uDE80"; println(s); println(s == "🚀"); println(s.length) }

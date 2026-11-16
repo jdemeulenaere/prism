@@ -17,7 +17,7 @@ error[E4002]: type mismatch: expected 'Range', found 'Vector2'
   --> app/main.prism:14:15
    14 |     for (c in make()) {}
       |               ^
-   = help: a 'for' loop iterates a 'Range', a 'List<T>' or a type with the operators 'iterator', 'hasNext' and 'next'; 'Vector2' is defined in module 'geometry/vector', which this file does not import: add 'import /geometry/vector' if it declares them
+   = help: a 'for' loop iterates a 'Range', a 'List<T>', a 'String' or a type with the operators 'iterator', 'hasNext' and 'next'; 'Vector2' is defined in module 'geometry/vector', which this file does not import: add 'import /geometry/vector' if it declares them
 error[E4002]: operator '+=' cannot be applied to 'Vector2' and 'Vector2'
   --> app/main.prism:16:5
    16 |     t += make()

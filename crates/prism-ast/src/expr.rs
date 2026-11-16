@@ -20,7 +20,8 @@ pub enum Literal {
     /// A literal ending in `f` or `F`.
     Float(f32),
     String(String),
-    Char(char),
+    /// One UTF-16 unit (D9 of `strings-as-objects`).
+    Char(u16),
     Bool(bool),
     Null,
 }
@@ -537,7 +538,7 @@ impl fmt::Display for Expr {
             ExprKind::Literal(Literal::Double(v)) => write!(f, "{}", v),
             ExprKind::Literal(Literal::Float(v)) => write!(f, "{}f", v),
             ExprKind::Literal(Literal::String(v)) => write!(f, "\"{}\"", v),
-            ExprKind::Literal(Literal::Char(v)) => write!(f, "'{}'", v),
+            ExprKind::Literal(Literal::Char(v)) => write!(f, "'{}'", char_text(*v)),
             ExprKind::Literal(Literal::Bool(v)) => write!(f, "{}", v),
             ExprKind::Literal(Literal::Null) => write!(f, "null"),
             ExprKind::Ident(id) => write!(f, "{}", id),
@@ -682,5 +683,22 @@ impl fmt::Display for Expr {
                 }
             }
         }
+    }
+}
+
+/// The text of a character literal's unit: the character, or `\uXXXX` for a surrogate.
+pub fn char_text(unit: u16) -> String {
+    match char::from_u32(u32::from(unit)) {
+        Some(c) => c.to_string(),
+        None => format!("\\u{:04X}", unit),
+    }
+}
+
+/// The debug form of a character literal's unit, as dumps print it: `'a'`, or `'\u{d83d}'` for
+/// a surrogate, as Rust prints a character.
+pub fn char_debug(unit: u16) -> String {
+    match char::from_u32(u32::from(unit)) {
+        Some(c) => format!("{:?}", c),
+        None => format!("'\\u{{{:x}}}'", unit),
     }
 }

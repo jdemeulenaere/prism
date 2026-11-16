@@ -1,6 +1,6 @@
 // expect: ok
 operator fun String.times(count: Int): String = this.clone()
-operator fun String.compareTo(other: &String): Int = length - other.length
+operator fun Bool.compareTo(other: Bool): Int = (if (this) 1 else 0) - (if (other) 1 else 0)
 
 fun f(): String = "a" * 3
-fun g(): Bool = "a" < "bc"
+fun g(): Bool = false < true

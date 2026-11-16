@@ -990,6 +990,9 @@ impl Builder<'_> {
                 self.open_loop_region(id, span);
                 match iteration {
                     ForIteration::Range => self.lower_for(id, *variable, *iterable, *body, span),
+                    ForIteration::String => {
+                        self.lower_string_for(id, *variable, *iterable, *body, span)
+                    }
                     ForIteration::List { mutable } => {
                         self.lower_list_for(id, *variable, *iterable, *mutable, *body, span)
                     }

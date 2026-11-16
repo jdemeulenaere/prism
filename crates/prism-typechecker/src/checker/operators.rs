@@ -309,6 +309,30 @@ impl TypeChecker {
                 } else {
                     super::expressions::arithmetic_result(op, &left_ty, &right_ty).is_some()
                 };
+            // `String + x` for any `x` with a text form is the template `"$a$b"` (D15 of
+            // `strings-as-objects`), Kotlin's `String.plus(Any?)`, a member that no extension
+            // overrides.
+            if !builtin && op == BinaryOp::Add && left_ty == Type::String && right_ty != Type::Error
+            {
+                use super::templates::TextFormUse;
+                let left_part = self.check_text_form(
+                    left,
+                    left_raw,
+                    left_in_place,
+                    TextFormUse::Template { following: "" },
+                );
+                let right_part = self.check_text_form(
+                    right,
+                    right_raw,
+                    right_in_place,
+                    TextFormUse::Template { following: "" },
+                );
+                let parts = vec![
+                    prism_typed_tree::TemplatePart::Value(left_part),
+                    prism_typed_tree::TemplatePart::Value(right_part),
+                ];
+                return self.add(ExpressionKind::Template { parts }, Type::String, span);
+            }
             if !builtin {
                 // An operator function of a built-in type for other operand types
                 // (`Int.times(Dp)`), with the right operand already inferred.

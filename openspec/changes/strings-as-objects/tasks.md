@@ -50,11 +50,11 @@ Each group ends with `cargo fmt --all -- --check`, `cargo clippy --workspace --a
 
 ## 6. Kotlin's text semantics
 
-- [ ] 6.1 Lexer (`crates/prism-lexer/src/lexer.rs`: `lex_char`, `lex_escape`, `lex_unicode_escape`, `lex_string`): a character literal is one unit, surrogate escapes, pairs in strings, the two `E2001` cases with their help; `TokenKind::Char`, `Literal::Char` and `Constant::Char` carry a `u16`; the formatter prints literals as written; the `syntax` scenarios as cases and lexer tests
-- [ ] 6.2 `compareTo`, `hashCode()` and `toString()` of `String` in `library/prism/core/primitives.prism` over private externals; `<`, `<=`, `>`, `>=` on strings through the operator convention; the `strings` scenarios for units, `Char`, lone surrogates, joined halves, order, hash and members as cases; restate the case that declares its own `String.compareTo`
-- [ ] 6.3 `for (c in s)`: `ForIteration::String` in the typed tree, the checker's `for` statement (`checker/statements.rs`), `lower_for` in `crates/prism-mir/src/build/control_flow.rs`, the durability walk's match on `ForIteration`; the `loops`, `mir` and `typed-tree` scenarios as cases
-- [ ] 6.4 `String + Any?` and `+=`: `arithmetic_result` and `infer_binary_op` (`checker/expressions.rs`), compound assignment, lowered as a template by `lower_template` (`crates/prism-mir/src/build/comparison.rs`); the `type-system` scenarios as cases
-- [ ] 6.5 The diagnostics catalog rows of D21, edited in place; verify `fixture_codes_match_the_diagnostics_catalog` passes
+- [x] 6.1 Lexer (`crates/prism-lexer/src/lexer.rs`: `lex_char`, `lex_escape`, `lex_unicode_escape`, `lex_string`): a character literal is one unit, surrogate escapes, pairs in strings, the two `E2001` cases with their help; `TokenKind::Char`, `Literal::Char` and `Constant::Char` carry a `u16`; the formatter prints literals as written; the `syntax` scenarios as cases and lexer tests
+- [x] 6.2 `compareTo`, `hashCode()` and `toString()` of `String` in `library/prism/core/primitives.prism` over private externals; `<`, `<=`, `>`, `>=` on strings through the operator convention; the `strings` scenarios for units, `Char`, lone surrogates, joined halves, order, hash and members as cases; restate the case that declares its own `String.compareTo`
+- [x] 6.3 `for (c in s)`: `ForIteration::String` in the typed tree, the checker's `for` statement (`checker/statements.rs`), `lower_for` in `crates/prism-mir/src/build/control_flow.rs`, the durability walk's match on `ForIteration`; the `loops`, `mir` and `typed-tree` scenarios as cases
+- [x] 6.4 `String + Any?` and `+=`: `arithmetic_result` and `infer_binary_op` (`checker/expressions.rs`), compound assignment, lowered as a template by `lower_template` (`crates/prism-mir/src/build/comparison.rs`); the `type-system` scenarios as cases
+- [x] 6.5 The diagnostics catalog rows of D21, edited in place; verify `fixture_codes_match_the_diagnostics_catalog` passes
 
 ## 7. Strings in Any, lists and states
 

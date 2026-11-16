@@ -1,0 +1,2 @@
+// expect: ok
+fun f(s: String, r: &String): Int { var n = 0; for (c in s) { if (c == 'a') { n += 1 } }; for (c in r) { n += 1 }; return n }

@@ -71,10 +71,35 @@ pub unsafe extern "C" fn prism_rt_string_equals_at(left: *const u8, right: *cons
     prism_rt_string_equals(*(left as *const *const u8), *(right as *const *const u8))
 }
 
-/// `string[index]`: the unit at `index`, read in O(1) from ASCII text and through the index
-/// otherwise (D4). An index outside `0..<length` is the runtime error "string index <i> out of
-/// range for length <n>" at the location record `location`, the indexing expression's: raised
-/// as the entry's last action with errors raised (D9 of `error-unwinding`), fatal otherwise.
+/// `left.compareTo(right)` of the strings two places hold (the library's `&String` parameters,
+/// D17): the difference of the first two units that differ, else of the lengths.
+///
+/// # Safety
+///
+/// `left` and `right` must hold references to live strings.
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_string_compare(
+    left: *const *const u8,
+    right: *const *const u8,
+) -> i32 {
+    super::compare::compare(StringView::of(*left), StringView::of(*right))
+}
+
+/// `text.hashCode()` of the string a place holds: Kotlin's hash over the units.
+///
+/// # Safety
+///
+/// `text` must hold a reference to a live string.
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_string_hash(text: *const *const u8) -> i32 {
+    super::compare::hash(StringView::of(*text))
+}
+
+/// `string[index]`: the UTF-16 unit at `index`, read in O(1) from ASCII text and through the
+/// index otherwise (D4). An index outside `0..<length` is the runtime error "string index <i>
+/// out of range for length <n>" at the location record `location`, the indexing expression's:
+/// raised as the entry's last action with errors raised (D9 of `error-unwinding`), fatal
+/// otherwise.
 ///
 /// # Safety
 ///

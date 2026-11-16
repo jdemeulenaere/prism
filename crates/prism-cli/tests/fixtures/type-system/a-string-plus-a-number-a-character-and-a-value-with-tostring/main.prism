@@ -1,0 +1,7 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+struct P { val x: Int }
+fun P.toString(): String = "P($x)"
+fun main() { val p = P(2); println("n = " + 3 + '!' + 1.5 + true + p) }

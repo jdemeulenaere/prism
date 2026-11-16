@@ -1,0 +1,2 @@
+// expect: E4010
+operator fun String.compareTo(other: String): Int = 0

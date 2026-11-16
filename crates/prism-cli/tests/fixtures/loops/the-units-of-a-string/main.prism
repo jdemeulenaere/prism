@@ -1,0 +1,5 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun main() { var n = 0; for (c in "a🚀b") { n += 1; if (c == 'b') { println(n) } }; var s = "xy"; for (c in s) { s = s + c.toString() }; println(s); for (c in "") { println("never") } }

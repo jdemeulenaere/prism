@@ -523,6 +523,36 @@ impl TypeChecker {
                 span,
             );
         }
+        // `s += x` appends the text form of any `x`, as `s + x` does (D15 of
+        // `strings-as-objects`): the value is its text form, a template part.
+        if target_ty == Type::String
+            && operator == BinaryOp::Add
+            && value_peeled != Type::String
+            && value_peeled != Type::Error
+        {
+            if !is_mutable {
+                if let Some(name) = binding_name(target) {
+                    self.errors.push(TypeError::ImmutabilityViolation {
+                        message: format!("cannot reassign to immutable 'val' binding '{}'", name),
+                        span,
+                        help: None,
+                    });
+                }
+            }
+            let value_id = self.check_text_form(
+                value,
+                value_raw,
+                value_in_place,
+                super::templates::TextFormUse::Template { following: "" },
+            );
+            let kind = TreeStatementKind::CompoundAssign {
+                operator: binary_operator(operator),
+                target: target_id,
+                value: value_id,
+                function: None,
+            };
+            return self.builder.add_statement(kind, span);
+        }
         let value_id = self.peel_indirection_nodes(value_raw);
         let value_ty = self.ty(value_id);
         let checked = target_ty != Type::Error && value_ty != Type::Error;

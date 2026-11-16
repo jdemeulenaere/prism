@@ -83,6 +83,14 @@ Applied on `main` at `f1983cf7`, where `numeric-tower`, `classes` and `explicit-
 - **Class properties** (5.4): `class_programs` gains `keep_i(a, c, k)`, which takes `a.name` out, renames `c` (which may be `a`) and reads both; with `lend_i`, which already lent `name` while a callee renamed it, the two forms agreed on 6,584 programs in a 150-second run at load 25.
 - **`string-fields`** (5.5): `n` `var` string fields read, lent and written in one body, x4.0 to x5.0 per x4 by stage at a load of 25, under every bound.
 
+**What the apply changed (group 6).**
+
+- **The lexer's errors carry their help in their message.** An error token has a message and no help, so `E2001` for `'🚀'` says "a character literal holds one UTF-16 unit, and '🚀' takes two: write the string \"🚀\" instead", and for a lone surrogate escape "the escape '\uD83D' is a lone surrogate, which a string literal cannot hold: write '\uD83D'.toString() for a string of that one unit". A pair of escapes is joined only when the low one follows the high one directly, in one literal or one text run of a template.
+- **`compareTo` takes `other: &String`**, Kotlin's `compareTo(other: String)` without a count pair per comparison; a `String` argument is lent to it. `hashCode()` and `toString()` are members beside it in `/prism/core/primitives`, over `prism_rt_string_compare` and `prism_rt_string_hash`, which read the places their `&String` parameters name.
+- **`a + b` with a `String` on the left and anything else on the right** is built by the type checker as the two-part template `"$a$b"` (each operand's text form, by the rule of template parts), so a `toString()` of a struct, a nullable's `E4026` and the runtime's formatting of scalars are the template's; `String + String` stays the concatenation. `s += x` for `x` not a `String` keeps its `CompoundAssign` statement with the value's text form, which MIR lowers as the template of the target's borrow and the value; the typed tree's validator accepts that value.
+- **A string loop** holds a share of a place (or the temporary) in a hidden local of the `for` statement's scope, and reads `builtin length` once and `builtin get` per unit, so a body that assigns the variable goes on over the string it started with.
+- **Scenarios restated**: `operators`, "Operand types the built-in operator rejects", declares `Bool.compareTo` where it declared `String.compareTo`, which is `E4010` now (the case `strings/an-extension-named-as-a-member`); `type-system`, "Ordering comparison needs Int, Double or Char", no longer lists two `String`s among the rejected operands, and its `--string` case is accepted.
+
 ## Goals / Non-Goals
 
 **Goals:**

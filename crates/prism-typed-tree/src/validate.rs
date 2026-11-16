@@ -375,7 +375,11 @@ impl Validator<'_> {
                         self.expect_type(*value, &parameter, "compound assignment argument")
                     }
                     None => {
-                        if let Some(ty) = self.type_of(*target).cloned() {
+                        // `s += x` appends the text form of any `x` to a string (D15 of
+                        // `strings-as-objects`): the value is a template part.
+                        let appended = self.type_of(*target) == Some(&Type::String)
+                            && self.type_of(*value).is_some_and(|ty| *ty != Type::String);
+                        if let Some(ty) = self.type_of(*target).cloned().filter(|_| !appended) {
                             self.expect_type(*value, &ty, "compound assignment value");
                         }
                     }
@@ -438,6 +442,14 @@ impl Validator<'_> {
                         );
                         if self.error_free && variable_ty.is_some_and(|ty| ty != Type::Int) {
                             self.report(format!("range loop {} binds a non-Int variable", id.0));
+                        }
+                    }
+                    // D16 of `strings-as-objects`: the loop holds the string, binding each
+                    // unit.
+                    ForIteration::String => {
+                        self.expect_type(*iterable, &Type::String, "loop string");
+                        if self.error_free && variable_ty.is_some_and(|ty| ty != Type::Char) {
+                            self.report(format!("string loop {} binds a non-Char variable", id.0));
                         }
                     }
                     // D10 of `collections`: a borrow of the list by the loop, and a variable

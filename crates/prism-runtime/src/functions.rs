@@ -426,6 +426,22 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         raises: true,
     },
     RuntimeFunction {
+        name: "prism_rt_string_compare",
+        address: RuntimeAddress(crate::string::prism_rt_string_compare as *const u8),
+        parameters: &[Pointer, Pointer],
+        result: Some(I32),
+        never_returns: false,
+        raises: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_string_hash",
+        address: RuntimeAddress(crate::string::prism_rt_string_hash as *const u8),
+        parameters: &[Pointer],
+        result: Some(I32),
+        never_returns: false,
+        raises: false,
+    },
+    RuntimeFunction {
         name: "prism_rt_string_equals_at",
         address: RuntimeAddress(prism_rt_string_equals_at as *const u8),
         parameters: &[Pointer, Pointer],

@@ -107,7 +107,7 @@ fn test_mixed_numeric_operations_take_the_higher_rank() {
 #[test]
 fn test_char_literal_and_indexing() {
     let mut checker = TypeChecker::new(None, "<test>");
-    let char_expr = expr(ExprKind::Literal(Literal::Char('z')));
+    let char_expr = expr(ExprKind::Literal(Literal::Char('z' as u16)));
     assert_eq!(infer(&mut checker, &char_expr), Type::Char);
 
     let index_expr = expr(ExprKind::Index {

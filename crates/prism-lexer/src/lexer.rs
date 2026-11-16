@@ -647,9 +647,14 @@ impl<'a> Lexer<'a> {
         self.bump(); // consume opening '"'
         let after_quote = (self.cursor, self.line, self.column);
         let mut result = String::new();
+        // A high surrogate escape waiting for the low one that must follow it.
+        let mut pending: Option<u32> = None;
 
         while !self.is_eof() {
             let b = self.peek_byte();
+            if let Some(high) = pending.filter(|_| b != b'\\') {
+                return TokenKind::Error(lone_surrogate_escape(high));
+            }
             if b == b'"' {
                 self.bump();
                 return TokenKind::String(result);
@@ -663,10 +668,12 @@ impl<'a> Lexer<'a> {
                 if self.is_eof() {
                     return TokenKind::Error("Unterminated string escape".to_string());
                 }
-                match self.lex_escape(b'"') {
-                    Ok(c) => result.push(c),
+                match self.lex_string_escape(&mut pending) {
+                    Ok(Some(c)) => result.push(c),
+                    Ok(None) => {}
                     Err(msg) => return TokenKind::Error(msg),
                 }
+                continue;
             } else if b == b'$' && self.starts_template_part() {
                 (self.cursor, self.line, self.column) = after_quote;
                 self.modes.push(Mode::Template { start: quote });
@@ -771,7 +778,11 @@ impl<'a> Lexer<'a> {
     /// escape, consuming the escape. The run is never empty, since the cursor is at none of those.
     fn lex_template_text_run(&mut self) -> TokenKind {
         let mut text = String::new();
+        let mut pending: Option<u32> = None;
         while !self.is_eof() {
+            if let Some(high) = pending.filter(|_| self.peek_byte() != b'\\') {
+                return TokenKind::Error(lone_surrogate_escape(high));
+            }
             match self.peek_byte() {
                 b'"' | b'\n' => break,
                 b'$' if self.starts_template_part() => break,
@@ -780,8 +791,9 @@ impl<'a> Lexer<'a> {
                     if self.is_eof() {
                         return TokenKind::Error("Unterminated string escape".to_string());
                     }
-                    match self.lex_escape(b'"') {
-                        Ok(c) => text.push(c),
+                    match self.lex_string_escape(&mut pending) {
+                        Ok(Some(c)) => text.push(c),
+                        Ok(None) => {}
                         Err(message) => return TokenKind::Error(message),
                     }
                 }
@@ -790,6 +802,9 @@ impl<'a> Lexer<'a> {
                     None => break,
                 },
             }
+        }
+        if let Some(high) = pending {
+            return TokenKind::Error(lone_surrogate_escape(high));
         }
         TokenKind::TemplateText(text)
     }
@@ -807,13 +822,13 @@ impl<'a> Lexer<'a> {
             return TokenKind::Error("Empty char literal".to_string());
         }
 
-        let ch = if self.peek_byte() == b'\\' {
+        let code = if self.peek_byte() == b'\\' {
             self.bump();
             if self.is_eof() {
                 return TokenKind::Error("Unterminated char escape".to_string());
             }
             match self.lex_escape(b'\'') {
-                Ok(c) => c,
+                Ok(code) => code,
                 Err(msg) => return TokenKind::Error(msg),
             }
         } else {
@@ -821,7 +836,7 @@ impl<'a> Lexer<'a> {
                 return TokenKind::Error("Unescaped newline in char literal".to_string());
             }
             match self.bump_char() {
-                Some(c) => c,
+                Some(c) => u32::from(c),
                 None => return TokenKind::Error("Unterminated char literal".to_string()),
             }
         };
@@ -830,12 +845,43 @@ impl<'a> Lexer<'a> {
             return TokenKind::Error("Expected closing single quote for char literal".to_string());
         }
         self.bump(); // consume closing '\''
-        TokenKind::Char(ch)
+                     // A `Char` is one UTF-16 unit (D9 of `strings-as-objects`).
+        match u16::try_from(code) {
+            Ok(unit) => TokenKind::Char(unit),
+            Err(_) => {
+                let text = char::from_u32(code).map_or(String::new(), |c| c.to_string());
+                TokenKind::Error(format!(
+                    "a character literal holds one UTF-16 unit, and '{}' takes two: write the string \"{}\" instead",
+                    text, text
+                ))
+            }
+        }
     }
 
     /// Decodes the escape sequence after a consumed `\`. `quote` is the
     /// literal's closing delimiter, which ends a braced unicode escape early.
-    fn lex_escape(&mut self, quote: u8) -> Result<char, String> {
+    /// An escape of a string or a template's text after a consumed `\\`, which is not the end
+    /// of the file: the character it writes, or `None` for a high surrogate escape, kept in
+    /// `pending` until the low surrogate escape that must follow it makes the pair's character
+    /// (D9 of `strings-as-objects`).
+    fn lex_string_escape(&mut self, pending: &mut Option<u32>) -> Result<Option<char>, String> {
+        let code = self.lex_escape(b'"')?;
+        match (pending.take(), code) {
+            (None, 0xD800..=0xDBFF) => {
+                *pending = Some(code);
+                Ok(None)
+            }
+            (Some(high), 0xDC00..=0xDFFF) => {
+                let scalar = 0x10000 + ((high - 0xD800) << 10) + (code - 0xDC00);
+                Ok(char::from_u32(scalar))
+            }
+            (Some(high), _) => Err(lone_surrogate_escape(high)),
+            (None, 0xDC00..=0xDFFF) => Err(lone_surrogate_escape(code)),
+            (None, code) => Ok(char::from_u32(code)),
+        }
+    }
+
+    fn lex_escape(&mut self, quote: u8) -> Result<u32, String> {
         // Read a whole character: a byte-wise read would stop inside a
         // multi-byte UTF-8 sequence such as `\é`.
         let esc = match self.bump_char() {
@@ -843,14 +889,14 @@ impl<'a> Lexer<'a> {
             None => return Err("Unterminated escape sequence".to_string()),
         };
         match esc {
-            'n' => Ok('\n'),
-            'r' => Ok('\r'),
-            't' => Ok('\t'),
-            '\\' => Ok('\\'),
-            '"' => Ok('"'),
-            '\'' => Ok('\''),
-            '0' => Ok('\0'),
-            '$' => Ok('$'),
+            'n' => Ok(u32::from('\n')),
+            'r' => Ok(u32::from('\r')),
+            't' => Ok(u32::from('\t')),
+            '\\' => Ok(u32::from('\\')),
+            '"' => Ok(u32::from('"')),
+            '\'' => Ok(u32::from('\'')),
+            '0' => Ok(0),
+            '$' => Ok(u32::from('$')),
             'u' => self.lex_unicode_escape(quote),
             other => Err(format!(
                 "Unknown escape sequence '\\{}'",
@@ -859,8 +905,9 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    /// Decodes `{1F680}` or `0041` after a consumed `\u`.
-    fn lex_unicode_escape(&mut self, quote: u8) -> Result<char, String> {
+    /// Decodes `{1F680}` or `0041` after a consumed `\u`: a scalar value, or for `\uXXXX` also
+    /// a surrogate (D9 of `strings-as-objects`).
+    fn lex_unicode_escape(&mut self, quote: u8) -> Result<u32, String> {
         if self.peek_byte() == b'{' {
             self.bump();
             let mut hex = String::new();
@@ -881,6 +928,7 @@ impl<'a> Lexer<'a> {
                 u32::from_str_radix(&hex, 16)
                     .ok()
                     .and_then(char::from_u32)
+                    .map(u32::from)
                     .ok_or_else(|| format!("Invalid unicode escape \\u{{{}}}", hex))
             } else {
                 Err("Unterminated unicode escape".to_string())
@@ -897,7 +945,6 @@ impl<'a> Lexer<'a> {
             if hex.len() == 4 {
                 u32::from_str_radix(&hex, 16)
                     .ok()
-                    .and_then(char::from_u32)
                     .ok_or_else(|| format!("Invalid unicode escape \\u{}", hex))
             } else {
                 Err(format!(
@@ -1067,4 +1114,14 @@ impl<'a> Lexer<'a> {
     fn is_eof(&self) -> bool {
         self.cursor >= self.bytes.len()
     }
+}
+
+/// The error of a surrogate escape in a string that is not half of a pair (D9 of
+/// `strings-as-objects`).
+fn lone_surrogate_escape(unit: u32) -> String {
+    format!(
+        "the escape '\\u{0:04X}' is a lone surrogate, which a string literal cannot hold: write \
+         '\\u{0:04X}'.toString() for a string of that one unit",
+        unit
+    )
 }

@@ -365,7 +365,7 @@ impl Printer<'_> {
             Constant::Float(v) => format!("{:?}f", v),
             Constant::Double(v) => format!("{:?}", v),
             Constant::Bool(v) => v.to_string(),
-            Constant::Char(v) => format!("{:?}", v),
+            Constant::Char(v) => prism_ast::expr::char_debug(*v),
             Constant::String(v) => format!("{:?}", v),
             Constant::Unit => "()".to_string(),
             Constant::Null(_) => "null".to_string(),

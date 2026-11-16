@@ -187,7 +187,15 @@ impl Builder<'_> {
             };
             self.assign(Place::local(borrow), rvalue, target_span);
             let left = Operand::Move(Place::local(borrow), target_span);
-            (left, self.comparison_operand(value))
+            // A value appended to a string by its text form is a template part, read as a
+            // template reads it.
+            let appended = ty == Type::String
+                && !matches!(peel_reference(&self.expression(value).ty), Type::String);
+            if appended {
+                (left, self.operand(value))
+            } else {
+                (left, self.comparison_operand(value))
+            }
         };
         if self.current.is_none() {
             if isolated {
@@ -195,7 +203,14 @@ impl Builder<'_> {
             }
             return;
         }
-        let rvalue = Rvalue::Binary(operator, left, right);
+        // A string with another value appends its text form: the template `"$s$v"` (D15 of
+        // `strings-as-objects`).
+        let value_ty = self.expression(value).ty.clone();
+        let rvalue = if ty == Type::String && !matches!(peel_reference(&value_ty), Type::String) {
+            Rvalue::Template(vec![TemplatePart::Value(left), TemplatePart::Value(right)])
+        } else {
+            Rvalue::Binary(operator, left, right)
+        };
         if self.needs_drop(&ty) {
             let result = match result {
                 Some(result) => {
@@ -662,5 +677,13 @@ impl Builder<'_> {
             Rvalue::Binary(BinaryOperator::Equal, left, right),
             span,
         );
+    }
+}
+
+/// The type a value of `ty` reaches through its reference layers.
+fn peel_reference(ty: &Type) -> &Type {
+    match ty {
+        Type::Reference { inner, .. } => peel_reference(inner),
+        other => other,
     }
 }

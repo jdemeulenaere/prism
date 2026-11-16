@@ -1,0 +1,5 @@
+// expect: E2001
+val a = 'é'
+val b = '\uD83D'
+val c = '\u{20AC}'
+val d = '🚀'

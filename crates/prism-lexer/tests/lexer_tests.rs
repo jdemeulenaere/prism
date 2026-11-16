@@ -68,8 +68,8 @@ mod tests {
             kinds,
             vec![
                 TokenKind::String("hello\nworld".to_string()),
-                TokenKind::Char('x'),
-                TokenKind::Char('\n'),
+                TokenKind::Char('x' as u16),
+                TokenKind::Char('\n' as u16),
                 TokenKind::Eof,
             ]
         );
@@ -167,8 +167,13 @@ mod tests {
         let tokens = Lexer::new(input).tokenize_all();
 
         assert_eq!(tokens[3].kind, TokenKind::String("café 🚀".to_string()));
-        assert_eq!(tokens[7].kind, TokenKind::Char('é'));
-        assert_eq!(tokens[11].kind, TokenKind::Char('🚀'));
+        assert_eq!(tokens[7].kind, TokenKind::Char('é' as u16));
+        // A `Char` is one UTF-16 unit, and U+1F680 is two (D9 of `strings-as-objects`).
+        assert!(
+            matches!(&tokens[11].kind, TokenKind::Error(message) if message.contains("one UTF-16 unit")),
+            "{:?}",
+            tokens[11].kind
+        );
         assert_eq!(tokens[15].kind, TokenKind::String("A".to_string()));
 
         // Raw newline in single-line string rejected without consuming next line
@@ -347,6 +352,52 @@ mod tests {
             let tokens = Lexer::new(src).tokenize_all();
             let fun = tokens.iter().find(|t| t.kind == TokenKind::Fun).unwrap();
             assert_eq!(fun.span.column, column, "{}", src);
+        }
+    }
+}
+
+use prism_lexer::{Lexer, TokenKind};
+
+/// syntax: "Characters of one and of two units".
+#[test]
+fn characters_of_one_and_of_two_units() {
+    let kinds = |input: &str| -> Vec<TokenKind> {
+        Lexer::new(input)
+            .tokenize_all()
+            .into_iter()
+            .map(|token| token.kind)
+            .collect()
+    };
+    assert_eq!(kinds("'é'")[0], TokenKind::Char(0xE9));
+    assert_eq!(kinds("'\\uD83D'")[0], TokenKind::Char(0xD83D));
+    assert_eq!(kinds("'\\u{20AC}'")[0], TokenKind::Char(0x20AC));
+    for input in ["'🚀'", "'\\u{1F680}'"] {
+        match &kinds(input)[0] {
+            TokenKind::Error(message) => assert!(message.contains("\"🚀\""), "{}", message),
+            other => panic!("{:?} for {}", other, input),
+        }
+    }
+}
+
+/// syntax: "A pair written as two escapes" and "A lone surrogate escape in a string rejected".
+#[test]
+fn surrogate_escapes_in_strings() {
+    let first = |input: &str| Lexer::new(input).tokenize_all().remove(0).kind;
+    assert_eq!(
+        first("\"\\uD83D\\uDE80\""),
+        TokenKind::String("🚀".to_string())
+    );
+    for input in [
+        "\"a\\uD83D\"",
+        "\"\\uDE80\\uD83D\"",
+        "\"\\uD83Dx\"",
+        "\"\\uD83D\\n\"",
+    ] {
+        match first(input) {
+            TokenKind::Error(message) => {
+                assert!(message.contains("'.toString()"), "{}", message)
+            }
+            other => panic!("{:?} for {}", other, input),
         }
     }
 }

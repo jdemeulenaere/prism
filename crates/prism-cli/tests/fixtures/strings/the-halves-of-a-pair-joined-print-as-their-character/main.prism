@@ -1,0 +1,5 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun main() { val s = "🚀"; println(s[0].toString() + s[1].toString()); println("${s[0]}${s[1]}" == s) }

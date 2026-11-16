@@ -1348,6 +1348,136 @@ impl Builder<'_> {
         self.close_loop();
     }
 
+    /// A `for` loop over a string (D16 of `strings-as-objects`): the iterable, a share of a
+    /// string place or a temporary, is evaluated once into a hidden local `_s` of the `for`
+    /// statement's scope, which drops it on every exit; `_n = builtin length(&_s)` is read once
+    /// and the loop is skipped when it is 0. Each iteration binds the variable, in a fresh
+    /// scope, to `builtin get(&_s, _i)`, the unit at `_i`; the latch increments `_i` and exits
+    /// once it equals `_n`.
+    pub(super) fn lower_string_for(
+        &mut self,
+        id: StatementId,
+        variable: TreeLocalId,
+        iterable: ExpressionId,
+        body: ExpressionId,
+        span: Span,
+    ) {
+        let string = self.new_temporary(Type::String, span);
+        self.expression_into(Some(&Place::local(string)), iterable);
+        if self.current.is_none() {
+            return;
+        }
+        let length = self.new_temporary(Type::Int, span);
+        let counter = self.new_temporary(Type::Int, span);
+        let test = self.new_temporary(Type::Bool, span);
+        let depth = self.scope_depth();
+        self.loops.push(LoopContext {
+            statement: id,
+            break_depth: depth,
+            continue_depth: depth,
+            exit: None,
+            next: None,
+            body_scope: None,
+            continues: Vec::new(),
+        });
+        let index = self.loops.len() - 1;
+        let shared = Type::Reference {
+            mutable: false,
+            inner: Box::new(Type::String),
+        };
+        let borrow = |builder: &mut Self| {
+            let receiver = builder.new_temporary(shared.clone(), span);
+            builder.assign(
+                Place::local(receiver),
+                Rvalue::Borrow {
+                    mutable: false,
+                    origin: BorrowOrigin::Receiver,
+                    place: Place::local(string),
+                },
+                span,
+            );
+            receiver
+        };
+        let receiver = borrow(self);
+        self.emit_call(
+            Callee::Builtin(BuiltinFunction::StringLength),
+            vec![Operand::Move(Place::local(receiver), span)],
+            vec![shared.clone()],
+            vec![ParameterKind::Plain],
+            Vec::new(),
+            Place::local(length),
+            false,
+            true,
+            span,
+        );
+        self.assign(
+            Place::local(counter),
+            Rvalue::Use(Operand::Constant(Constant::Int(0))),
+            span,
+        );
+        let empty = Rvalue::Binary(
+            BinaryOperator::Equal,
+            Operand::Copy(Place::local(length), span),
+            Operand::Constant(Constant::Int(0)),
+        );
+        self.assign(Place::local(test), empty, span);
+        let (skipped, entered) = self.switch_on_bool(Operand::Copy(Place::local(test), span), span);
+        self.current = Some(skipped);
+        let exit = self.loop_exit(index);
+        self.goto(exit, span);
+        self.current = Some(entered);
+        let iteration = self.new_block();
+        self.goto(iteration, span);
+        self.current = Some(iteration);
+        let body_exit = self.block_exit_span(body);
+        self.push_block_scope(body_exit);
+        let variable_local = self.declare_binding(variable, span);
+        let receiver = borrow(self);
+        self.emit_call(
+            Callee::Builtin(BuiltinFunction::StringCharacter),
+            vec![
+                Operand::Move(Place::local(receiver), span),
+                Operand::Copy(Place::local(counter), span),
+            ],
+            vec![shared.clone(), Type::Int],
+            vec![ParameterKind::Plain, ParameterKind::Plain],
+            Vec::new(),
+            Place::local(variable_local),
+            false,
+            true,
+            span,
+        );
+        self.expression_into(None, body);
+        self.pop_scope();
+        if self.current.is_some() {
+            let latch = self.loop_next(index);
+            self.goto(latch, span);
+        }
+        if let Some(latch) = self.loops[index].next {
+            self.current = Some(latch);
+            let next = Rvalue::Binary(
+                BinaryOperator::Add,
+                Operand::Copy(Place::local(counter), span),
+                Operand::Constant(Constant::Int(1)),
+            );
+            self.assign(Place::local(counter), next, span);
+            let done = Rvalue::Binary(
+                BinaryOperator::Equal,
+                Operand::Copy(Place::local(counter), span),
+                Operand::Copy(Place::local(length), span),
+            );
+            self.assign(Place::local(test), done, span);
+            let (finished, more) =
+                self.switch_on_bool(Operand::Copy(Place::local(test), span), span);
+            self.current = Some(finished);
+            let exit = self.loop_exit(index);
+            self.goto(exit, span);
+            self.current = Some(more);
+            self.goto(iteration, span);
+        }
+        self.close_loop();
+    }
+
     /// `for (x in y)` over a type with the cursor protocol (D11 of `operator-conventions`):
     /// the iterable's borrow is held for the whole loop; the cursor is `iterator()`'s result;
     /// the header, `continue`'s target, calls `hasNext` with a shared reborrow and `&cursor`

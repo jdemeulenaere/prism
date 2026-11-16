@@ -1,2 +1,2 @@
 // expect: E4002
-fun f(s: String) { for (c in s) { } }
+fun f(n: Int) { for (c in n) { } }

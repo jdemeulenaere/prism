@@ -1,0 +1,5 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun main() { val s = "日本語"; println(s.length); println(s[2]); println("naïve".length) }

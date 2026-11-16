@@ -858,6 +858,7 @@ impl Printer<'_> {
                 self.line(depth, "", &text);
                 match iteration {
                     ForIteration::Range => self.expression(*iterable, depth + 1, "range"),
+                    ForIteration::String => self.expression(*iterable, depth + 1, "string"),
                     ForIteration::List { mutable: false } => {
                         self.expression(*iterable, depth + 1, "list")
                     }
@@ -924,7 +925,7 @@ fn literal_text(literal: &Literal) -> String {
         Literal::Double(v) => format!("{:?}", v),
         Literal::Float(v) => format!("{:?}f", v),
         Literal::String(v) => format!("{:?}", v),
-        Literal::Char(v) => format!("{:?}", v),
+        Literal::Char(v) => prism_ast::expr::char_debug(*v),
         Literal::Bool(v) => v.to_string(),
         Literal::Null => "null".to_string(),
     }

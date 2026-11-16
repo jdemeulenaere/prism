@@ -1,0 +1,9 @@
+module main
+fun main::f(s: String): Unit @2:1
+  local %0 s: String (parameter)
+  local %1 c: Char (for)
+  block: Unit @2:18
+    for #0 %1 c @2:20
+      string: share: String @2:30
+        local %0 s: String @2:30
+      body: block: Unit @2:33

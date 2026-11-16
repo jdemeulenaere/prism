@@ -1265,6 +1265,9 @@ pub enum ForIteration {
     /// Over a type with the cursor protocol (D11 of `operator-conventions`), held as a borrow
     /// of origin [`BorrowOrigin::Iteration`]: the variable is what `next` returns each time.
     Cursor(Box<CursorProtocol>),
+    /// Over a `String`, held by the loop as a share of it (D16 of `strings-as-objects`): the
+    /// variable is each UTF-16 unit, a `Char`, in turn.
+    String,
 }
 
 /// The functions of the cursor protocol a `for` loop calls (D11 of `operator-conventions`):
