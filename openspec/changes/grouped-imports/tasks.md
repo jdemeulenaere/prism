@@ -20,8 +20,8 @@ The formatter comes before resolution because every fixture that parses is forma
 
 ## 4. Measurements and the cache
 
-- [ ] 4.1 Add the shape `grouped-imports` (an entry with one group of `n` names) beside `many-imports` in `compile_timing.rs`; verify its growth with `PRISM_TIMING_SHAPES=imports`, and that `many-imports` and `small-files` are unchanged in instructions.
-- [ ] 4.2 Add a cache test of "Grouping imports changes only the key": the file re-checked alone, its importers and imports reused, its ABI hash unchanged; verify `cargo test -p prism-cli --test cache_tests`.
+- [x] 4.1 Add the shape `grouped-imports` (an entry with one group of `n` names) beside `many-imports` in `compile_timing.rs`; verify its growth with `PRISM_TIMING_SHAPES=imports`, and that `many-imports` and `small-files` are unchanged in instructions.
+- [x] 4.2 Add a cache test of "Grouping imports changes only the key": the file re-checked alone, its importers and imports reused, its ABI hash unchanged; verify `cargo test -p prism-cli --test cache_tests`.
 
 ## 5. Documents, examples and the library
 

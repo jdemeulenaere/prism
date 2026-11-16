@@ -1498,6 +1498,76 @@ fn reordering_imports_changes_only_the_key() {
     fs::remove_dir_all(&base).ok();
 }
 
+/// build-cache: "Grouping imports changes only the key" (D2 of `grouped-imports`): rewriting a
+/// file's three import lines as one group checks that file again, reuses its importer and the
+/// three files it imports, and keeps its diagnostics and ABI hash.
+#[test]
+fn grouping_imports_changes_only_the_key() {
+    let base = unique_temp_dir("grouped_imports");
+    fs::create_dir_all(base.join("lib")).unwrap();
+    for (name, value) in [("a", 1), ("b", 2), ("c", 3)] {
+        fs::write(
+            base.join(format!("lib/{}.prism", name)),
+            format!("package lib\n\npublic fun {}(): Int = {}\n", name, value),
+        )
+        .unwrap();
+    }
+    let user = |imports: &str| {
+        format!(
+            "package lib\n\n{}\n\npublic fun total(): Int = a() + b() + c()\n",
+            imports
+        )
+    };
+    fs::write(
+        base.join("lib/user.prism"),
+        user("import /lib/a\nimport /lib/b\nimport /lib/c"),
+    )
+    .unwrap();
+    fs::write(
+        base.join("main.prism"),
+        "import /lib/user\n\nfun main() { val n = total() }\n",
+    )
+    .unwrap();
+    let check = || {
+        Command::new(env!("CARGO_BIN_EXE_prism"))
+            .current_dir(&base)
+            .env("PRISM_CACHE", base.join("cache"))
+            .args(["check", "--explain-cache", "main.prism"])
+            .output()
+            .unwrap()
+    };
+    let abi_of = |output: &Output| -> String {
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .find(|line| line.contains("lib/user.prism (package"))
+            .unwrap_or_else(|| panic!("{:?}", output))
+            .to_string()
+    };
+    let first = check();
+    assert_success(&first);
+    fs::write(base.join("lib/user.prism"), user("import /lib/{a, b, c}")).unwrap();
+    let second = check();
+    assert_success(&second);
+    let lines_of = all_explanation_lines(&second);
+    for expected in [
+        "checked lib/user.prism",
+        "reused main.prism",
+        "reused lib/a.prism",
+        "reused lib/b.prism",
+        "reused lib/c.prism",
+    ] {
+        assert!(
+            lines_of.contains(&expected.to_string()),
+            "{}: {:?}",
+            expected,
+            lines_of
+        );
+    }
+    assert_eq!(abi_of(&first), abi_of(&second));
+    assert_eq!(String::from_utf8_lossy(&second.stderr), "");
+    fs::remove_dir_all(&base).ok();
+}
+
 /// standard-library: "The composer module is not in the prelude" (`compose-runtime`): a file
 /// without imports never reaches `/prism/composer`, and one importing it does.
 #[test]

@@ -75,8 +75,9 @@
 //! cores' busy time, the other benchmarks of the process included, as other work.
 //!
 //! `programs_of_many_files_compile_in_linear_time` times the programs of several files of
-//! [`FILES_SHAPES`] through the driver (`many-imports`, a file with `n` import lines, and
-//! `small-files`, a program of `n` small files): their resolution, their check and their check
+//! [`FILES_SHAPES`] through the driver (`many-imports`, a file with `n` import lines,
+//! `grouped-imports`, the same lines as one group, and `small-files`, a program of `n` small
+//! files): their resolution, their check and their check
 //! with every verdict cached, each held to x4.6 per x4 under `PRISM_ASSERT_TIMING=1`.
 //!
 //! `the_precompiled_library_loads_in_linear_time` times `library-reach`, an entry importing 6,
@@ -4102,6 +4103,25 @@ fn many_imports(n: usize) -> GeneratedWorkspace {
     }
 }
 
+/// `grouped-imports`: `many-imports` with its `n` import lines written as one group,
+/// `import /lib/{file0, file1, ...}`, one name per line. The parser expands the group into the
+/// same imports (D2 of `grouped-imports`), so it should cost what `many-imports` costs.
+fn grouped_imports(n: usize) -> GeneratedWorkspace {
+    let mut workspace = many_imports(n);
+    let (_, main) = workspace
+        .files
+        .last_mut()
+        .expect("the entry is the last file");
+    let lines = join(n, "", |i| format!("import /lib/file{i}\n"));
+    let group = format!(
+        "import /lib/{{\n{}}}\n",
+        join(n, "", |i| format!("    file{i},\n"))
+    );
+    *main = main.replacen(&lines, &group, 1);
+    assert!(main.contains("import /lib/{"), "the imports are grouped");
+    workspace
+}
+
 /// `small-files`: a program of `n` small files in a chain of directories of sixteen. Each file
 /// imports the next file of its directory by its name and calls its function, and the first
 /// file of a directory also imports the first file of the next directory by its path. The
@@ -4148,8 +4168,11 @@ type WorkspaceGenerator = fn(usize) -> GeneratedWorkspace;
 /// check without a cache and of its check with every verdict cached: at most `FILES_GROWTH`
 /// per x4 on average from the smallest size to the largest, for a time of at least 5 ms at the
 /// largest.
-const FILES_SHAPES: [(&str, WorkspaceGenerator); 2] =
-    [("many-imports", many_imports), ("small-files", small_files)];
+const FILES_SHAPES: [(&str, WorkspaceGenerator); 3] = [
+    ("many-imports", many_imports),
+    ("grouped-imports", grouped_imports),
+    ("small-files", small_files),
+];
 const FILES_GROWTH: f64 = 4.6;
 
 fn files_benchmark() {
