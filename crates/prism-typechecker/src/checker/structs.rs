@@ -888,7 +888,12 @@ impl TypeChecker {
         } else {
             self.infer_read(target)
         };
-        let target_ty = self.ty(target_id);
+        // A member of another type known of a narrowed path (D10 of
+        // `class-constructors-and-overloads`).
+        let target_ty = match self.read_as_type_with_member(target_id, member) {
+            Some(retyped) => retyped,
+            None => self.ty(target_id),
+        };
         if !self.has_member(&target_ty, member) && self.extension_named(&target_ty, member) {
             // An extension is not a value: only a call reaches it.
             self.errors.push(TypeError::UnknownField {

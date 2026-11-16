@@ -1152,6 +1152,43 @@ impl TypeChecker {
                 .expect("a tied candidate is alive")
                 .1
         };
+        // A candidate that takes the lambda as a function type is more specific than one that
+        // converts it to a `fun interface`, as in Kotlin (D9 of
+        // `class-constructors-and-overloads`).
+        let narrowed: Vec<usize> = {
+            let candidates = self.candidates(source);
+            let lambda_slot = |index: usize| {
+                let candidate = &candidates[index];
+                slot_type(candidate.parts().0, slots_of(index)[position]).clone()
+            };
+            let is_fun_interface = |ty: &Type| match ty {
+                Type::Interface { id, .. } => self
+                    .types
+                    .interface(id)
+                    .is_some_and(|interface| interface.is_fun),
+                Type::Nullable(inner) => matches!(inner.as_ref(), Type::Interface { id, .. }
+                    if self.types.interface(id).is_some_and(|interface| interface.is_fun)),
+                _ => false,
+            };
+            let functions: Vec<usize> = tied
+                .iter()
+                .copied()
+                .filter(|index| function_type_of(&lambda_slot(*index)).is_some())
+                .collect();
+            let all_others_convert = tied
+                .iter()
+                .filter(|index| !functions.contains(index))
+                .all(|index| is_fun_interface(&lambda_slot(*index)));
+            if !functions.is_empty() && functions.len() < tied.len() && all_others_convert {
+                functions
+            } else {
+                tied.to_vec()
+            }
+        };
+        if let [only] = narrowed.as_slice() {
+            return Ok(*only);
+        }
+        let tied: &[usize] = &narrowed;
         // The lambda's function type in each candidate, its type parameters replaced by what
         // the receiver fixes.
         let signature = {

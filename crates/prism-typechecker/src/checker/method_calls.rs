@@ -169,6 +169,12 @@ impl TypeChecker {
             expected,
         } = call;
         let mut receiver_ty = self.ty(receiver);
+        // A member the narrowed type does not have is looked up in the other types known of
+        // the path, then its declared type, as Kotlin's intersection types do (D10 of
+        // `class-constructors-and-overloads`).
+        if let Some(retyped) = self.read_as_type_with_member(receiver, member) {
+            receiver_ty = retyped;
+        }
         if receiver_ty == Type::Error {
             return self.give_up_call(receiver, args, span);
         }

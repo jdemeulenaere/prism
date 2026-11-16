@@ -338,8 +338,7 @@ pub struct TypeChecker {
     /// The member functions of a name on a type, by type and name: what it declares and what
     /// it inherits, each key once (D1 of `class-constructors-and-overloads`), each with the
     /// type that declares it.
-    member_sets:
-        std::cell::RefCell<HashMap<(NominalId, String), MemberSet>>,
+    member_sets: std::cell::RefCell<HashMap<(NominalId, String), MemberSet>>,
     /// Whether the records of the types the imports give were given their keys (D2 of
     /// `class-constructors-and-overloads`).
     pub(crate) imported_keys_given: bool,
