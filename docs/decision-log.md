@@ -4,6 +4,22 @@ Major decisions by the owner (see [`north-star.md`](north-star.md)): those that 
 
 Newest first.
 
+## D-018 (2026-11-16): Errors unwind to a protected call, over frames that record what they hold (replaces D-010's mechanism)
+
+D-010 stands for what errors are: Kotlin's exceptions, run-time errors thrown the same way, an error escaping a handler or a composable caught by the runtime at that boundary, and "may throw" in no signature and no ABI hash. Its mechanism, an error word returned by every function and tested after every call, is replaced.
+
+**The mechanism.** Calls are untouched: no error word, no test, no error edge in the MIR or the backend. A function that holds a value needing cleanup across a call that can raise keeps a *shadow frame* in its stack frame: a link, a static table, and one record per such value, set when the value is initialized and cleared when it is moved or dropped. A raise walks the shadow frames down to the nearest *protected call*, releases what the records hold, and returns from that call with the error. The protected call is a small assembly trampoline that saves the callee-saved registers. Every call from the Rust runtime into generated code is a protected call, and a runtime entry that fails raises as its last action, so no Rust frame that holds anything is ever jumped over. A `try` body is outlined into a local function called through a protected call; `catch` and `finally` are ordinary code after it.
+
+**Why.** `error-returns` implemented D-010 and met its run-time bounds, but every call ended a block and every body got error paths: the pipeline of the stress shapes cost +10% to +20% in instructions (+50% with thousands of live strings), the borrow-checking stage +21% to +56%, code +34% on a body of 53,000 calls, the todo app's cold first frame +4.4 ms. A spike measured this mechanism beside it in one binary ([study](design/studies/errors-unwinding.md)): +0.6% to +0.8% (+7.9%), the borrow-checking stage unchanged, code +1.8%, the cold first frame +1.7 ms, with all 94 timing shapes within their growth bounds. Under injection, 57,309 raised errors over 871 cases and sessions left memory balanced, with the outputs error returns gave. Compile speed is a primary criterion; D-010's own list of what would reverse it did not include compile time, and should have.
+
+**What it costs, said plainly.** Frames run +1.0% to +2.1% more instructions, where error returns cost 0% to +0.8%. Of that, +1.2% to +1.4% is records for the field guard's accesses, which stage 7 deletes; +1.6% of the resize frame is 7,000 protected calls, one per measure policy called from Rust (about 40 instructions each). A loop that keeps a droppable value across calls costs +4.6%. The trampoline is assembly per target (aarch64 is measured; x86-64 System V and Windows are to be written and tested), hardware shadow stacks (Intel CET, Arm GCS) need the resume to pop them, and the list heads are statics while one thread runs generated code.
+
+Kept from `error-returns`: the error object and its reports, the raise entries, the boundaries and what a composition does when a pass raises, the injection harness. Dropped: the error word, error edges, cleanup chains and the analysis they needed.
+
+Rejected: making error returns unconditional with looser bounds (the cost is the block per call, which no tuning removes); Cranelift's `try_call` (an edge per call again); error returns at the Rust boundary only with shadow frames inside (not measured; a second convention for function values; kept in view if protected calls come to dominate a frame).
+
+Would reverse it: x86-64 or a mandatory hardware shadow stack making the resume unworkable or slow; a toolkit that crosses from Rust into Prism tens of thousands of times a frame while layout stays in Rust; a kind of cleanup that records cannot express.
+
 ## D-017 (2026-11-16): Numbers are Kotlin's; where Prism differs it rejects, it never computes something else
 
 `Byte`, `Short`, `Int`, `Long`, `Float` and `Double` with Kotlin's widths, wrapping integer arithmetic, literal typing, conversions, operand ranks, shifts and text (`numeric-tower`). `Int` is 32 bits: a port's hash functions, colors and bit tricks mean what they meant, an `Int` fits in a tagged word without a box, and the overflow checks that went with the 64-bit `Int` were most of the code of an arithmetic body (the Cranelift stage of 4,096 arithmetic statements fell from 8.8 to 3.0 ms). Integer division by zero is a located run-time error, as in Kotlin. A list holds at most 2^31 - 1 elements and a string as many bytes, since sizes and indices are `Int`.
@@ -82,7 +98,7 @@ Rejected: Cranelift's `try_call` with an unwinder (no run-time test, but the sam
 
 Would reverse it: the per-call test costing more than 3% on real app frames under the decided memory model, or x86-64 behaving much worse than arm64 (not measured yet).
 
-**Reopened on 2026-11-16.** The implementation (`error-returns`, behind `PRISM_ERROR_RETURNS=1`) meets every run-time bound and misses the compile-time ones by two to three times this entry's figures: pipeline +13% to +27% on ordinary stress shapes, code generation +11% to +30%, the cold first frame +5.8 ms. Compile time was not among the reasons to reverse above; it should have been. The mechanism stays off by default while a spike measures unwinding to a protected call with frames that record what they hold, which has no edge per call. The next entry on errors replaces or confirms this one.
+**Reopened on 2026-11-16.** The implementation (`error-returns`, behind `PRISM_ERROR_RETURNS=1`) meets every run-time bound and misses the compile-time ones by two to three times this entry's figures: pipeline +13% to +27% on ordinary stress shapes, code generation +11% to +30%, the cold first frame +5.8 ms. Compile time was not among the reasons to reverse above; it should have been. The mechanism stays off by default while a spike measures unwinding to a protected call with frames that record what they hold, which has no edge per call. D-018 replaces the mechanism; the rest of this entry stands.
 
 ## D-009 (2026-11-14): Generic code is compiled once, over a uniform word
 
