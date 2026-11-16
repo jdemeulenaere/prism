@@ -1,0 +1,32 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Printer {
+    var log: String = ""
+
+    fun add(n: Int) {
+        log += "i"
+    }
+
+    fun add(s: String) {
+        log += "s"
+    }
+
+    fun add(n: Int, s: String) {
+        log += "b"
+    }
+
+    fun add(n: Long) {
+        log += "l"
+    }
+}
+
+fun main() {
+    val p = Printer()
+    p.add(1)
+    p.add("a")
+    p.add(2, "b")
+    p.add(3L)
+    println(p.log)
+}

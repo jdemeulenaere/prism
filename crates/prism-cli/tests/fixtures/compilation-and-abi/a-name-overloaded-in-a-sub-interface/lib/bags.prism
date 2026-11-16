@@ -1,0 +1,9 @@
+package lib
+
+public interface Bag<E> {
+    fun add(element: E): Boolean
+}
+
+public interface Line<E> : Bag<E> {
+    fun add(index: Int, element: E)
+}

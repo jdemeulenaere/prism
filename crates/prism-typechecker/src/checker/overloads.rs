@@ -48,20 +48,30 @@ pub(super) enum Source<'a> {
         name: &'a str,
         operators: bool,
     },
+    /// The constructors of a class named `name`, for `C(...)`, `this(...)`, a supertype call
+    /// and `super(...)` (D5 of `class-constructors-and-overloads`), with `arguments` given for
+    /// its type parameters when they are written: those a call may name where it is.
+    Constructors {
+        class: &'a crate::types::NominalId,
+        name: &'a str,
+        arguments: &'a [Type],
+    },
 }
 
 impl Source<'_> {
     /// The name errors give the set: `area`, or `User.tag` as `E4012` writes an extension.
     fn display(&self) -> String {
         match self {
-            Source::Name(name) => name.to_string(),
+            Source::Name(name) | Source::Constructors { name, .. } => name.to_string(),
             Source::Extension { reached, name, .. } => format!("{}.{}", reached, name),
         }
     }
 
     fn name(&self) -> &str {
         match self {
-            Source::Name(name) | Source::Extension { name, .. } => name,
+            Source::Name(name)
+            | Source::Extension { name, .. }
+            | Source::Constructors { name, .. } => name,
         }
     }
 }
@@ -427,24 +437,76 @@ impl TypeChecker {
                     })
                 })
                 .collect(),
+            Source::Constructors {
+                class, arguments, ..
+            } => self
+                .visible_constructors(class)
+                .into_iter()
+                .map(|constructor| Candidate {
+                    level: 0,
+                    module: class.module.as_str(),
+                    symbol: if arguments.is_empty() {
+                        Cow::Borrowed(&constructor.symbol)
+                    } else {
+                        Cow::Owned(constructor.symbol.clone().with_class_arguments(arguments))
+                    },
+                    constructor: None,
+                    extension: None,
+                    other_receiver: false,
+                })
+                .collect(),
             Source::Extension {
                 reached,
                 name,
                 operators,
             } => {
+                // The member functions of a class or an interface are the first level, the
+                // extensions the next ones (D3 of `class-constructors-and-overloads`).
+                let mut candidates: Vec<Candidate<'a>> = Vec::new();
+                if let Type::Class { id, .. } | Type::Interface { id, .. } = reached {
+                    for (owner, key) in self.visible_member_functions(id, name) {
+                        let Some(function) = self.member_function_with_key(&owner, &key) else {
+                            continue;
+                        };
+                        if *operators && !function.extension.is_operator {
+                            continue;
+                        }
+                        let symbol = match self.member_arguments(reached, &owner) {
+                            Some(arguments) => Cow::Owned(
+                                function
+                                    .extension
+                                    .symbol
+                                    .clone()
+                                    .with_class_arguments(&arguments),
+                            ),
+                            None => Cow::Borrowed(&function.extension.symbol),
+                        };
+                        candidates.push(Candidate {
+                            level: 0,
+                            module: function.extension.module.as_str(),
+                            symbol,
+                            constructor: None,
+                            extension: Some((&function.extension, false)),
+                            other_receiver: false,
+                        });
+                    }
+                }
+                let shift = u8::from(!candidates.is_empty());
                 let key = (ReceiverKey::of(reached), name.to_string());
-                self.extension_candidates(&key)
-                    .into_iter()
-                    .filter(|(_, _, extension, _)| !*operators || extension.is_operator)
-                    .map(|(level, module, extension, own)| Candidate {
-                        level,
-                        module,
-                        symbol: Cow::Borrowed(&extension.symbol),
-                        constructor: None,
-                        extension: Some((extension, own)),
-                        other_receiver: !self.receiver_matches(extension, reached),
-                    })
-                    .collect()
+                candidates.extend(
+                    self.extension_candidates(&key)
+                        .into_iter()
+                        .filter(|(_, _, extension, _)| !*operators || extension.is_operator)
+                        .map(|(level, module, extension, own)| Candidate {
+                            level: level + shift,
+                            module,
+                            symbol: Cow::Borrowed(&extension.symbol),
+                            constructor: None,
+                            extension: Some((extension, own)),
+                            other_receiver: !self.receiver_matches(extension, reached),
+                        }),
+                );
+                candidates
             }
         }
     }

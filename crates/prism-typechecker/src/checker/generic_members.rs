@@ -516,7 +516,7 @@ impl TypeChecker {
             let Some(convention) = convention_of(&base_ty, &written) else {
                 continue;
             };
-            let member = name.trim_end_matches("()").to_string();
+            let member = prism_typed_tree::hierarchy::member_symbol(&name).to_string();
             let path = function.extension.path(&member);
             self.written_views.insert(path, written);
             if let Some(super::classes::Member::Function(function)) = self
@@ -610,13 +610,8 @@ fn written_type(ty: &Type, span: Span) -> prism_ast::types::Type {
 impl TypeChecker {
     /// The signature, in its machine form, with which the class or interface `owner`
     /// declares the member function named `name`.
-    fn member_form(&self, owner: &NominalId, name: &str) -> Option<Type> {
-        match self
-            .classes
-            .get(owner)?
-            .members
-            .get(&super::classes::function_key(name))?
-        {
+    fn member_form(&self, owner: &NominalId, key: &str) -> Option<Type> {
+        match self.classes.get(owner)?.members.get(key)? {
             super::classes::Member::Function(function) => {
                 Some(machine_form(&function.extension.symbol.ty()))
             }
@@ -644,7 +639,6 @@ impl TypeChecker {
     /// Whether the class `id` implements the member keyed `key` of its interface `introducer`
     /// by a class's member whose form differs from the introducer's.
     fn forms_differ(&self, id: &NominalId, key: &str, introducer: &NominalId) -> bool {
-        let name = key.trim_end_matches("()");
         let prism_typed_tree::hierarchy::Implementation::Declared(owner) =
             self.types.implementation(id, key)
         else {
@@ -654,8 +648,8 @@ impl TypeChecker {
             return false;
         }
         match (
-            self.known_member_form(&owner, key, name),
-            self.known_member_form(introducer, key, name),
+            self.known_member_form(&owner, key),
+            self.known_member_form(introducer, key),
         ) {
             (Some(implemented), Some(introduced)) => implemented != introduced,
             _ => false,
@@ -664,8 +658,8 @@ impl TypeChecker {
 
     /// The machine form of the member function keyed `key` (named `name`) of `owner`, whether
     /// this file registered its members or knows it for its contents alone.
-    fn known_member_form(&self, owner: &NominalId, key: &str, name: &str) -> Option<Type> {
-        self.member_form(owner, name).or_else(|| {
+    fn known_member_form(&self, owner: &NominalId, key: &str) -> Option<Type> {
+        self.member_form(owner, key).or_else(|| {
             let (ty, _) = self.hidden_member_signatures.get(owner)?.get(key)?;
             Some(machine_form(ty))
         })
@@ -762,12 +756,9 @@ impl TypeChecker {
         index: usize,
     ) -> Option<prism_ast::FunctionDecl> {
         use prism_ast::expr::{CallArg, Expr, ExprKind};
-        let name = key.trim_end_matches("()");
-        let super::classes::Member::Function(declared) = self
-            .classes
-            .get(introducer)?
-            .members
-            .get(&super::classes::function_key(name))?
+        let name = prism_typed_tree::hierarchy::member_symbol(key);
+        let super::classes::Member::Function(declared) =
+            self.classes.get(introducer)?.members.get(key)?
         else {
             return None;
         };

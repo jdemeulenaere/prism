@@ -1,0 +1,14 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class A {
+    fun f(x: Int): String = "member"
+}
+
+fun A.f(x: String): String = "extension"
+
+fun main() {
+    println(A().f(1))
+    println(A().f("s"))
+}

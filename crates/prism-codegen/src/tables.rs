@@ -44,7 +44,16 @@ pub fn implementation_symbol(types: &TypeTable, owner: &NominalId, key: &str) ->
     } else {
         Type::plain_class(owner.clone())
     };
-    let path = DeclarationPath::extension(owner.module.clone(), receiver, member_symbol(key));
+    let name = member_symbol(key);
+    // A key that carries parameter types names an overload, whose symbol carries them too (D2
+    // of `class-constructors-and-overloads`).
+    let signature = types
+        .declared_functions(owner, name)
+        .iter()
+        .find(|member| member.key == key)
+        .and_then(|member| member.signature.clone());
+    let path =
+        DeclarationPath::extension(owner.module.clone(), receiver, name).with_signature(signature);
     function_symbol(&path)
 }
 
@@ -55,7 +64,10 @@ pub fn thunk_symbol(class: &NominalId, key: &str, interface: &NominalId) -> Stri
     let path = DeclarationPath::extension(
         class.module.clone(),
         Type::plain_class(class.clone()),
-        thunk_name(member_symbol(key), interface),
+        thunk_name(
+            prism_typed_tree::hierarchy::thunk_member_name(key),
+            interface,
+        ),
     );
     function_symbol(&path)
 }
@@ -278,6 +290,11 @@ mod tests {
             has_body: true,
             is_open: true,
             is_override: false,
+            parameters: prism_typed_tree::Signature {
+                parameters: Vec::new(),
+                vararg: None,
+            },
+            signature: None,
         };
         let overriding = |key: &str| TableMember {
             is_override: true,

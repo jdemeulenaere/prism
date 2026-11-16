@@ -1,0 +1,14 @@
+// expect: E4010 E4041
+class A {
+    fun f(x: Int): Int = 1
+
+    fun f(y: Int): String = "a"
+}
+
+class B {
+    fun mix(a: Int, b: Int?): Int = 1
+
+    fun mix(a: Int?, b: Int): Int = 2
+}
+
+fun g(b: B): Int = b.mix(1, 2)

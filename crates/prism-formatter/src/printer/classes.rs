@@ -245,10 +245,16 @@ impl<'a> Printer<'a> {
         ));
         if let Some((arguments, span)) = &constructor.delegation {
             // `this(arguments)` is printed as the call it is written as.
-            let this_span = Span::new(span.start, span.start + 4, span.line, span.column);
+            let width = if constructor.super_call { 5 } else { 4 };
+            let this_span = Span::new(span.start, span.start + width, span.line, span.column);
+            let callee = if constructor.super_call {
+                ExprKind::Super { qualifier: None }
+            } else {
+                ExprKind::This
+            };
             let call = Expr::new(
                 ExprKind::Call {
-                    callee: Box::new(Expr::new(ExprKind::This, this_span)),
+                    callee: Box::new(Expr::new(callee, this_span)),
                     type_arguments: Vec::new(),
                     args: arguments.clone(),
                 },

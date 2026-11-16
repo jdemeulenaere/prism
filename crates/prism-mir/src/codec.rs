@@ -832,6 +832,8 @@ impl Codec for prism_typed_tree::TableMember {
         encoder.u8(u8::from(self.has_body)
             | u8::from(self.is_open) << 1
             | u8::from(self.is_override) << 2);
+        self.parameters.encode(encoder);
+        self.signature.encode(encoder);
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
         let key = decoder.decode()?;
@@ -844,6 +846,8 @@ impl Codec for prism_typed_tree::TableMember {
             has_body: bits & 1 != 0,
             is_open: bits & 2 != 0,
             is_override: bits & 4 != 0,
+            parameters: decoder.decode()?,
+            signature: decoder.decode()?,
         })
     }
 }

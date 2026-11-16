@@ -138,6 +138,9 @@ pub fn program_types(definitions: &ProgramDefinitions) -> TypeTable {
         types.insert_marker(id.clone(), marker.marker, marker.parameters);
         types.insert_definition(id, definition);
     }
+    // The keys of overloaded members follow from the hierarchy, as every importer gives them
+    // (D2 of `class-constructors-and-overloads`).
+    types.assign_all_member_keys();
     prism_mir::mir_type_table(&types)
 }
 

@@ -49,6 +49,9 @@ pub(crate) struct ClassInfo {
     pub(crate) outer: Option<NominalId>,
     /// The members this file may know of, by name.
     pub(crate) members: HashMap<String, Member>,
+    /// The keys of the member functions of each name that has one whose key carries its
+    /// parameter types, sorted (D2 of `class-constructors-and-overloads`).
+    pub(crate) overloads: HashMap<String, Vec<String>>,
     pub(crate) constructors: Vec<Constructor>,
     /// The classes nested in it, by their own names.
     pub(crate) nested: HashMap<String, NominalId>,
@@ -89,6 +92,7 @@ impl ClassInfo {
             own,
             outer,
             members: HashMap::new(),
+            overloads: HashMap::new(),
             constructors: Vec::new(),
             nested: HashMap::new(),
             plain_parameters: Vec::new(),
@@ -180,7 +184,40 @@ pub(crate) struct MemberFunction {
     pub(crate) extension: Extension,
     /// Whether its declaration gives its result type (D14 of `classes`).
     pub(crate) written: bool,
+    /// Its parameter types as written, which tell it from the other members of its name and
+    /// match it with what it overrides (D1 and D2 of `class-constructors-and-overloads`).
+    pub(crate) parameters: prism_typed_tree::Signature,
     pub(crate) span: Span,
+}
+
+/// The key a member function of an entry has before the hierarchy's keys are given: its name,
+/// or with its parameter types when the entry has several functions of its name.
+fn abi_function_key(
+    class: &prism_abi::AbiClass,
+    member: &prism_abi::AbiMember,
+    parameters: &prism_typed_tree::Signature,
+) -> String {
+    let several = class
+        .functions
+        .iter()
+        .filter(|other| other.name == member.name)
+        .nth(1)
+        .is_some();
+    if several {
+        prism_typed_tree::hierarchy::function_key_of(&member.name, Some(parameters))
+    } else {
+        function_key(&member.name)
+    }
+}
+
+/// The parameter types of the function symbol `symbol` as its declaration writes them.
+pub(crate) fn written_parameters(symbol: &Symbol) -> prism_typed_tree::Signature {
+    symbol
+        .parameter_signature()
+        .unwrap_or(prism_typed_tree::Signature {
+            parameters: Vec::new(),
+            vararg: None,
+        })
 }
 
 /// A property of this file whose type comes from its initializer, waiting to be inferred.
@@ -364,6 +401,14 @@ impl TypeChecker {
             self.register_members_of(class, &id);
             self.class_scope = saved;
         }
+        // The keys of overloaded member functions follow from the hierarchy (D2 of
+        // `class-constructors-and-overloads`).
+        let own: Vec<NominalId> = classes_of(file)
+            .into_iter()
+            .map(|class| self.class_id(class))
+            .filter(|id| self.classes.get(id).is_some_and(|info| info.own))
+            .collect();
+        self.finish_member_keys(&own);
         // An override that writes no visibility takes its overridden member's, bases first so
         // that a chain of them carries it down.
         let mut ordered: Vec<(&ClassDecl, NominalId, usize)> = classes_of(file)
@@ -719,6 +764,14 @@ impl TypeChecker {
             self.track_caller.insert(constructor_path);
         }
 
+        let mut function_counts: HashMap<&str, usize> = HashMap::new();
+        for member in &class.members {
+            if let ClassMember::Function(function) = member {
+                *function_counts
+                    .entry(function.function.name.as_str())
+                    .or_default() += 1;
+            }
+        }
         for member in &class.members {
             match member {
                 ClassMember::Property(property) => {
@@ -787,12 +840,24 @@ impl TypeChecker {
                         duplicate(self, &members, &declaration.name, declaration.span);
                         continue;
                     }
-                    if duplicate(
-                        self,
-                        &members,
-                        &function_key(&declaration.name),
-                        declaration.span,
-                    ) {
+                    // Functions of one name are overloads, keyed by their parameter types; two
+                    // with equal ones are one declaration (D1 of
+                    // `class-constructors-and-overloads`). The keys of inherited names are
+                    // given once the hierarchy is known (`finish_member_keys`).
+                    let extension = self.member_extension(&declaration, &class_ty, false);
+                    let parameters = written_parameters(&extension.symbol);
+                    let key = if function_counts
+                        .get(declaration.name.as_str())
+                        .is_some_and(|count| *count > 1)
+                    {
+                        prism_typed_tree::hierarchy::function_key_of(
+                            &declaration.name,
+                            Some(&parameters),
+                        )
+                    } else {
+                        function_key(&declaration.name)
+                    };
+                    if duplicate(self, &members, &key, declaration.span) {
                         continue;
                     }
                     if declaration.is_operator {
@@ -830,7 +895,6 @@ impl TypeChecker {
                     }
                     let written = declaration.return_type.is_some()
                         || !matches!(declaration.body, Some(FunctionBody::Expr(_)));
-                    let extension = self.member_extension(&declaration, &class_ty, false);
                     if !written {
                         let key = InferenceKey::Extension {
                             receiver: ReceiverKey::Nominal(id.clone()),
@@ -847,7 +911,7 @@ impl TypeChecker {
                     }
                     self.note_receiver_name(&declaration.name);
                     members.insert(
-                        function_key(&declaration.name),
+                        key,
                         Member::Function(Box::new(MemberFunction {
                             visibility: declaration.visibility,
                             modifiers: AbiModifiers {
@@ -859,6 +923,7 @@ impl TypeChecker {
                             },
                             extension,
                             written,
+                            parameters,
                             span: declaration.span,
                         })),
                     );
@@ -885,7 +950,7 @@ impl TypeChecker {
         // so (D10): the members' names are such names.
         let names: Vec<String> = members
             .keys()
-            .map(|name| name.strip_suffix("()").unwrap_or(name).to_string())
+            .map(|name| prism_typed_tree::hierarchy::member_symbol(name).to_string())
             .collect();
         for name in &names {
             self.note_receiver_name(name);
@@ -1098,6 +1163,7 @@ impl TypeChecker {
             self.types.insert_class(id.clone(), record);
         }
         self.member_owners.borrow_mut().clear();
+        self.member_sets.borrow_mut().clear();
         self.table_positions.borrow_mut().clear();
         let known = self.seen_nominals.entry(id.name.clone()).or_default();
         if !known.contains(id) {
@@ -1219,8 +1285,12 @@ impl TypeChecker {
             }
             for member in &class.functions {
                 self.note_receiver_name(&member.name);
+                let parameters = crate::types::abi_signature(member, &class_parameters);
+                // Keyed as the record keys it until the hierarchy's keys are given
+                // (`finish_member_keys`).
+                let key = abi_function_key(class, member, &parameters);
                 info.members.insert(
-                    function_key(&member.name),
+                    key,
                     Member::Function(Box::new(MemberFunction {
                         visibility: member.visibility,
                         modifiers: member.modifiers,
@@ -1230,6 +1300,7 @@ impl TypeChecker {
                             member.is_operator,
                         ),
                         written: member.return_type.is_some(),
+                        parameters,
                         span: Span::dummy(),
                     })),
                 );
@@ -1334,8 +1405,9 @@ impl TypeChecker {
                         .return_type
                         .as_ref()
                         .map_or(Type::Error, |ty| type_from_abi(ty, &class_parameters));
+                    let parameters = crate::types::abi_signature(member, &class_parameters);
                     (
-                        function_key(&member.name),
+                        abi_function_key(class, member, &parameters),
                         (
                             Type::function(false, params, ret),
                             member.modifiers.is_override,
@@ -1345,8 +1417,9 @@ impl TypeChecker {
                 .collect();
             self.hidden_member_signatures.insert(id.clone(), signatures);
             for member in class.functions.iter().filter(|member| member.is_operator) {
+                let parameters = crate::types::abi_signature(member, &class_parameters);
                 self.hidden_operator_members
-                    .insert((id.clone(), function_key(&member.name)));
+                    .insert((id.clone(), abi_function_key(class, member, &parameters)));
             }
         }
         self.classes.insert(id.clone(), info);
@@ -1387,7 +1460,140 @@ impl TypeChecker {
     /// function, which a call names, or else its property.
     pub(super) fn class_member(&self, id: &NominalId, name: &str) -> Option<&Member> {
         self.visible_member(id, &function_key(name))
+            .or_else(|| {
+                // An overloaded name: the first of its functions the class declares.
+                let set = self.member_functions(id, name);
+                let (_, key) = set
+                    .iter()
+                    .find(|(owner, key)| owner == id && self.visible_member(id, key).is_some())?;
+                self.visible_member(id, key)
+            })
             .or_else(|| self.visible_member(id, name))
+    }
+
+    /// The member functions named `name` of the class or interface `id`, each key once, with
+    /// the type that declares it: what `id` declares, then what it inherits, its superclasses
+    /// nearest first, then its interfaces, a key that a nearer type declares hiding the
+    /// inherited one (D1 of `class-constructors-and-overloads`). Visible or not; computed once
+    /// per type and name.
+    pub(super) fn member_functions(
+        &self,
+        id: &NominalId,
+        name: &str,
+    ) -> std::rc::Rc<Vec<(NominalId, String)>> {
+        let cache_key = (id.clone(), name.to_string());
+        if let Some(found) = self.member_sets.borrow().get(&cache_key) {
+            return found.clone();
+        }
+        let mut found: Vec<(NominalId, String)> = Vec::new();
+        let mut owners: Vec<NominalId> = vec![id.clone()];
+        owners.extend(self.types.ancestors(id));
+        for owner in owners {
+            let Some(info) = self.classes.get(&owner) else {
+                continue;
+            };
+            let single = function_key(name);
+            let keys: Vec<&String> = match info.overloads.get(name) {
+                Some(keys) => keys.iter().collect(),
+                None => match info.members.get_key_value(&single) {
+                    Some((key, Member::Function(_))) => vec![key],
+                    _ => Vec::new(),
+                },
+            };
+            for key in keys {
+                match found.iter().position(|(_, known)| known == key) {
+                    // An interface declaring a key again below another: the nearer one.
+                    Some(index) => {
+                        if self.types.is_interface(&owner)
+                            && self
+                                .types
+                                .implemented_interfaces(&owner)
+                                .contains(&found[index].0)
+                        {
+                            found[index].0 = owner.clone();
+                        }
+                    }
+                    None => found.push((owner.clone(), key.clone())),
+                }
+            }
+        }
+        let found = std::rc::Rc::new(found);
+        self.member_sets
+            .borrow_mut()
+            .insert(cache_key, found.clone());
+        found
+    }
+
+    /// The member functions named `name` of the class or interface `id` that are visible where
+    /// the checker is, each with the type that declares it and its key.
+    pub(super) fn visible_member_functions(
+        &self,
+        id: &NominalId,
+        name: &str,
+    ) -> Vec<(NominalId, String)> {
+        self.member_functions(id, name)
+            .iter()
+            .filter(|(owner, key)| self.visible_member(owner, key).is_some())
+            .cloned()
+            .collect()
+    }
+
+    /// The member function named `name` that the class or interface `id` itself declares with
+    /// the parameter types of `extension`: the overload a call chose.
+    pub(super) fn member_function_like(
+        &self,
+        id: &NominalId,
+        name: &str,
+        extension: &Extension,
+    ) -> Option<&MemberFunction> {
+        let wanted = extension.symbol.parameter_signature();
+        let set = self.member_functions(id, name);
+        set.iter()
+            .filter(|(owner, _)| owner == id)
+            .find_map(|(_, key)| {
+                let function = self.member_function_with_key(id, key)?;
+                (function.extension.symbol.parameter_signature() == wanted).then_some(function)
+            })
+    }
+
+    /// The member function the class or interface `id` of this file declares at `span`.
+    pub(super) fn member_function_at(
+        &self,
+        id: &NominalId,
+        name: &str,
+        span: Span,
+    ) -> Option<&MemberFunction> {
+        let info = self.classes.get(id).filter(|info| info.own)?;
+        let at = |key: &String| match info.members.get(key) {
+            Some(Member::Function(function)) if function.span == span => Some(&**function),
+            _ => None,
+        };
+        at(&function_key(name)).or_else(|| info.overloads.get(name)?.iter().find_map(at))
+    }
+
+    /// The constructors of the class `id` visible where the checker is, in declaration order:
+    /// the candidates of a construction (D5 of `class-constructors-and-overloads`).
+    pub(super) fn visible_constructors(&self, id: &NominalId) -> Vec<&Constructor> {
+        match self.classes.get(id) {
+            Some(info) => info
+                .constructors
+                .iter()
+                .filter(|constructor| self.class_member_visible(id, constructor.visibility))
+                .collect(),
+            None => Vec::new(),
+        }
+    }
+
+    /// The member function keyed `key` of the class or interface `owner`.
+    pub(super) fn member_function_with_key(
+        &self,
+        owner: &NominalId,
+        key: &str,
+    ) -> Option<&MemberFunction> {
+        match self.classes.get(owner)?.members.get(key)? {
+            Member::Function(function) => Some(function),
+            Member::Property(_) => None,
+        }
     }
 
     /// The visibility of the member `name` of the class `id` when it exists and no member of
@@ -1572,7 +1778,21 @@ impl TypeChecker {
         let own = self.classes.get(id).is_some_and(|info| info.own);
         // A member the class inherits hides the extension too (D6 of
         // `interfaces-and-inheritance`).
-        if own && self.has_object_member(id, &f.name) {
+        // Only a member with the extension's parameter types hides it: an extension of other
+        // parameter types is reached when no member accepts a call (D3 of
+        // `class-constructors-and-overloads`).
+        let shadowed = own && self.has_object_member(id, &f.name) && {
+            let functions = self.member_functions(id, &f.name);
+            functions.is_empty() || {
+                let parameters: Vec<Type> =
+                    f.params.iter().map(|p| self.parameter_type(p)).collect();
+                functions.iter().any(|(owner, key)| {
+                    self.member_function_with_key(owner, key)
+                        .is_some_and(|function| function.parameters.parameters == parameters)
+                })
+            }
+        };
+        if shadowed {
             self.errors.push(TypeError::DuplicateSymbol {
                 name: format!(
                     "{}.{}: the class declares a member of this name, which a call or a read always means",
@@ -1706,9 +1926,14 @@ impl TypeChecker {
         }
         let chain = self.class_chain(&id);
         let saved = std::mem::replace(&mut self.class_scope, chain);
+        // Two members of one key and different parameter types, which no thunk joins (D4 of
+        // `class-constructors-and-overloads`).
+        let joined = self.check_member_joins(&id, class.name_span);
         // The thunks the class defines, bodies of its own (D9 of `generic-classes`).
         for thunk in self.pending_thunks.remove(&id).unwrap_or_default() {
-            self.check_function_body(&thunk);
+            if joined {
+                self.check_function_body(&thunk);
+            }
         }
         self.check_overrides(class, &id);
         if !class.kind.is_interface() {
@@ -1719,12 +1944,10 @@ impl TypeChecker {
                 // An abstract member has no body to check.
                 ClassMember::Function(member) if member.function.body.is_none() => {}
                 ClassMember::Function(member) => {
-                    if !matches!(
-                        self.classes
-                            .get(&id)
-                            .and_then(|info| info.members.get(&function_key(&member.function.name))),
-                        Some(Member::Function(function)) if function.span == member.function.span
-                    ) {
+                    if self
+                        .member_function_at(&id, &member.function.name, member.function.span)
+                        .is_none()
+                    {
                         continue;
                     }
                     let declaration = class.member_function(member);

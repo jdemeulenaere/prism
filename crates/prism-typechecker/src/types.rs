@@ -641,13 +641,18 @@ fn table_members_from_abi(class: &prism_abi::AbiClass) -> Vec<prism_typed_tree::
                 && !modifiers.is_final
                 && (class.is_open || class.is_abstract))
     };
+    let parameters = class_type_parameters_from_abi(&class.type_parameters);
     let mut members = Vec::new();
+    // Keyed by name here; the keys of overloads are given once the supertypes' records are
+    // in (`TypeTable::assign_member_keys`, D2 of `class-constructors-and-overloads`).
     for function in &class.functions {
         members.push(prism_typed_tree::TableMember {
             key: format!("{}()", function.name),
             has_body: function.modifiers.has_body,
             is_open: open(&function.modifiers),
             is_override: function.modifiers.is_override,
+            parameters: abi_signature(function, &parameters),
+            signature: None,
         });
     }
     for property in &class.properties {
@@ -665,11 +670,33 @@ fn table_members_from_abi(class: &prism_abi::AbiClass) -> Vec<prism_typed_tree::
                 has_body: property.modifiers.has_body,
                 is_open: open(&property.modifiers),
                 is_override: property.modifiers.is_override,
+                parameters: prism_typed_tree::Signature {
+                    parameters: Vec::new(),
+                    vararg: None,
+                },
+                signature: None,
             });
         }
     }
     members.sort_by(|a, b| a.key.cmp(&b.key));
     members
+}
+
+/// The parameter types of the member `function` of an entry, as its declaration writes them,
+/// in the entry's type parameters `parameters`.
+pub fn abi_signature(
+    function: &prism_abi::AbiMember,
+    parameters: &[TypeParameter],
+) -> prism_typed_tree::Signature {
+    let vararg = function.params.iter().position(|p| p.is_vararg);
+    prism_typed_tree::Signature {
+        parameters: function
+            .params
+            .iter()
+            .map(|parameter| type_from_abi(&parameter.ty, parameters))
+            .collect(),
+        vararg,
+    }
 }
 
 /// Where the class of the entry `class` sits in its hierarchy.

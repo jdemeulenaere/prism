@@ -1,0 +1,10 @@
+// expect: E4046
+open class B {
+    open fun f(x: Int): Int = 1
+
+    open fun f(x: String): Int = 2
+}
+
+class S : B() {
+    override fun f(x: Double): Int = 3
+}
