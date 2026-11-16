@@ -78,6 +78,11 @@
 //! [`FILES_SHAPES`] through the driver (`many-imports`, a file with `n` import lines, and
 //! `small-files`, a program of `n` small files): their resolution, their check and their check
 //! with every verdict cached, each held to x4.6 per x4 under `PRISM_ASSERT_TIMING=1`.
+//!
+//! `the_precompiled_library_loads_in_linear_time` times `library-reach`, an entry importing 6,
+//! 24 and 96 library files with an empty `main`, compiled whole with the precompiled library
+//! (stage `load`: the image's lookups, source comparisons, decoding and the units' definition),
+//! held to x4.6 per x4 in instructions at any count, and in time from 5 ms.
 
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_jit::{JITBuilder, JITModule};
@@ -4172,6 +4177,133 @@ fn programs_of_many_files_compile_in_linear_time() {
     std::thread::Builder::new()
         .stack_size(8 << 20)
         .spawn(files_benchmark)
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+// --- The precompiled library's load (D14 of `precompiled-library`)
+
+/// The numbers of library files `library-reach`'s entry imports.
+const REACH_SIZES: [usize; 3] = [6, 24, 96];
+
+/// The growth of `library-reach`'s `load` per x4 of its imports.
+const REACH_GROWTH: f64 = 4.6;
+
+/// `library-reach`: an entry file importing `n` library modules, spread evenly over the
+/// bundled library's sorted module paths, with an empty `main`. Every library file it reaches
+/// is served by the precompiled library: the shape measures what a reached library file costs
+/// a start, its lookup in the image's index, the comparison of its source, the decoding of its
+/// Phase 1, summary and unit, and its definition in the JIT module.
+fn library_reach(n: usize) -> String {
+    let mut modules: Vec<&str> = prism_library::Library::bundled()
+        .modules()
+        .iter()
+        .map(|module| module.path.as_str())
+        .collect();
+    modules.sort();
+    let step = modules.len() as f64 / n as f64;
+    let imports = join(n, "", |i| {
+        format!("import /{}\n", modules[(i as f64 * step) as usize])
+    });
+    format!("package app\n\n{imports}\nfun main() {{}}\n")
+}
+
+fn library_reach_benchmark() {
+    let root = std::env::temp_dir().join(format!("prism_reach_timing_{}", std::process::id()));
+    let started = (ProcessorTime::now(), usage());
+    let options = prism_cli::RunOptions::default();
+    assert!(
+        options.library_image.is_some(),
+        "the benchmark measures the precompiled library"
+    );
+    println!(
+        "  {:<20} {:>8} {:>8} {:>12} {:>16}",
+        "shape", "imports", "reached", "load", "M instructions"
+    );
+    let mut costs = Vec::new();
+    for size in REACH_SIZES {
+        let entry = root.join(format!("{size}/app/main.prism"));
+        std::fs::create_dir_all(entry.parent().unwrap()).unwrap();
+        std::fs::write(&entry, library_reach(size)).unwrap();
+        let load = || {
+            timed(|| {
+                prism_cli::compile_program_with(&entry, &options)
+                    .unwrap_or_else(|error| panic!("{}", error.render()))
+            })
+        };
+        let (program, _) = load();
+        let reached: Vec<&prism_cli::CacheOutcome> = program
+            .files
+            .iter()
+            .filter(|(path, _)| path.is_relative())
+            .map(|(_, outcome)| outcome)
+            .collect();
+        assert!(
+            reached
+                .iter()
+                .all(|outcome| **outcome == prism_cli::CacheOutcome::Precompiled),
+            "every library file is served"
+        );
+        let cost = (0..5)
+            .map(|_| load().1)
+            .reduce(Cost::least)
+            .expect("five loads");
+        println!(
+            "  {:<20} {:>8} {:>8} {:>9.3} ms {:>16}",
+            format!("library-reach-{size}"),
+            size,
+            reached.len(),
+            milliseconds(cost.time),
+            cost.instructions.map_or("-".to_string(), |count| format!(
+                "{:.2}",
+                count as f64 / 1e6
+            ))
+        );
+        costs.push(cost);
+    }
+    std::fs::remove_dir_all(&root).ok();
+    let steps = (REACH_SIZES[2] as f64 / REACH_SIZES[0] as f64).log(4.0);
+    let growth = Growth::between(costs[0], costs[2], steps);
+    println!(
+        "  {:<20} load {} on average",
+        "library-reach",
+        growth.describe("x4")
+    );
+    // Its instructions are judged at any count: a load is a few tens of millions, below what
+    // the other shapes need, and counts do not move with the machine's load.
+    let mut misses = Misses::default();
+    misses.judge_factors(
+        growth.instructions,
+        (milliseconds(costs[2].time) >= 5.0).then_some(growth.time),
+        (REACH_GROWTH, REACH_GROWTH),
+        |measure, factor| format!("library-reach (load x{:.2} per x4 in {})", factor, measure),
+    );
+    let others = others_besides_this_thread(started.0, started.1);
+    let mut over = misses.instructions;
+    over.extend(judge_time(
+        "the precompiled library's load",
+        misses.time,
+        others,
+    ));
+    if std::env::var_os("PRISM_ASSERT_TIMING").is_some_and(|value| value == "1") {
+        assert!(
+            over.is_empty(),
+            "the precompiled library's load grows super-linearly: {:?}",
+            over
+        );
+    }
+}
+
+/// D14 of `precompiled-library`: a start loads the library files it reaches from the
+/// precompiled library in time near-linear in their number (`library-reach`, stage `load`).
+#[test]
+#[ignore = "a benchmark: run it with --ignored --nocapture"]
+fn the_precompiled_library_loads_in_linear_time() {
+    let _turn = one_benchmark_at_a_time();
+    std::thread::Builder::new()
+        .stack_size(8 << 20)
+        .spawn(library_reach_benchmark)
         .unwrap()
         .join()
         .unwrap();

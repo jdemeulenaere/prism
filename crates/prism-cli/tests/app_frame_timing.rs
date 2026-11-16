@@ -100,7 +100,7 @@
 //! | both, with `pause 100` after each frame | `frame` p99 | under 8 ms |
 //! | both apps, a click on empty space then `frame` | allocations of those frames | zero |
 //! | counter clicks and todo toggles | live allocations after each frame | constant |
-//! | todo app, `main.prism` | first frame after start, cold and warm | under 50 ms, under 20 ms |
+//! | todo app, `main.prism` | first frame after start, cold and warm | under 25 ms, under 20 ms |
 //! | `large.prism`, a first `frame`, then `resize 801 600`, `frame`, `resize 800 600`, `frame` | `frame cpu on performance cores` p99 | under 4 ms |
 //! | the same | allocations of the frames after the first | zero |
 //!
@@ -825,7 +825,9 @@ fn targets(
             "todo resize frames after the first allocate nothing, in every run",
             resizing.frames_after_the_first_allocate_nothing(),
         ),
-        timed("first frame cold", cold, 50.0),
+        // 25 ms since the library is precompiled (`precompiled-library` D14); gate 3 of
+        // `docs/north-star.md` stays at 50 ms.
+        timed("first frame cold", cold, 25.0),
         timed("first frame warm", warm, 20.0),
     ]);
     targets

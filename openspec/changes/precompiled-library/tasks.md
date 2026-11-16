@@ -38,9 +38,9 @@ One implementer for groups 1 to 3 (stopping point 1, which unblocks `kotlin-coll
 
 ## 5. Timing shape, targets and documents
 
-- [ ] 5.1 `compile_timing`: the shape `library-reach` (an entry importing 6, 24 and 96 library files, empty `main`) with a stage `load` timing the image's lookup, source comparison, decoding and definition; held to x4.6 per x4 like every stage; verify the full suite with `PRISM_ASSERT_TIMING=1` and list every shape over a bound in `design.md`
-- [ ] 5.2 `crates/prism-cli/tests/app_frame_timing.rs`: the cold first frame's target 25 ms (`example-apps`, "The Apps Start Quickly"); verify it with `PRISM_ASSERT_TIMING=1` on an idle machine, or report it undecided with the load
-- [ ] 5.3 `design.md`: "What the apply changed" (each decision that moved, with its figure); verify `openspec validate precompiled-library --strict` and the checks of the group header once more on the final head
+- [x] 5.1 `compile_timing`: the shape `library-reach` (an entry importing 6, 24 and 96 library files, empty `main`) with a stage `load` timing the image's lookup, source comparison, decoding and definition; held to x4.6 per x4 like every stage; verify the full suite with `PRISM_ASSERT_TIMING=1` and list every shape over a bound in `design.md`
+- [x] 5.2 `crates/prism-cli/tests/app_frame_timing.rs`: the cold first frame's target 25 ms (`example-apps`, "The Apps Start Quickly"); verify it with `PRISM_ASSERT_TIMING=1` on an idle machine, or report it undecided with the load
+- [x] 5.3 `design.md`: "What the apply changed" (each decision that moved, with its figure); verify `openspec validate precompiled-library --strict` and the checks of the group header once more on the final head
 
 ## Workflow follow-up
 

@@ -10,8 +10,8 @@ The benchmark MUST report when the todo app's first frame is ready after `prism 
 ## ADDED Requirements
 
 ### Requirement: Cold Starts Are Bounded in Instructions
-An ignored benchmark MUST run, on a release build without the build cache (`PRISM_CACHE=off`), `prism run --timings --headless` with `PRISM_INSTRUCTION_STATS=1` five times on each of: the todo app; the todo app whose `main` first builds a `mutableListOf`, a `mutableMapOf` and a `mutableSetOf`; and a file whose `main` prints one string. It MUST report the fewest instructions to `main` of each, and with `PRISM_ASSERT_TIMING=1` fail above 205 M, 248 M and 44 M. It MUST also report, not bounded, the todo app's warm start from a build cache of its own that one run filled.
+An ignored benchmark MUST run, on a release build without the build cache (`PRISM_CACHE=off`), `prism run --timings --headless` with `PRISM_INSTRUCTION_STATS=1` five times on each of: the todo app; the todo app whose `main` first builds a `mutableListOf`, a `mutableMapOf` and a `mutableSetOf`; and a file whose `main` prints one string. It MUST report the fewest instructions to `main` of each, and with `PRISM_ASSERT_TIMING=1` fail above 205 M, 248 M and 44 M.
 
 #### Scenario: Timing the cold starts
 - **WHEN** `PRISM_ASSERT_TIMING=1 cargo test --release -p prism-cli --test cold_start_timing -- --ignored --nocapture` runs
-- **THEN** it prints the three programs' fewest instructions to `main` with their time to `main`, and fails naming each program over its bound, whatever the machine's load
+- **THEN** it prints the three programs' fewest instructions to `main` with their time to `main`, and the todo app's warm start from a build cache of its own that one run filled, not bounded, and fails naming each program over its bound, whatever the machine's load
