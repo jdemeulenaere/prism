@@ -1,0 +1,229 @@
+# Design: precompiled-library
+
+## Context
+
+Measured on `main` at `a92dc0e0` (2026-11-16), release build, on the machine the agents share, while other agents' builds ran (load averages 7 to 15): every figure in instructions is the compiling thread's (`PRISM_INSTRUCTION_STATS=1`), which load does not move; times are given beside them for scale and were not taken on an idle machine. `kotlin-collections` (groups 3 and 4) and `data-enum-sealed` (groups 1 to 3) are on that commit; both add library files while this packet is applied.
+
+How a run starts today (`crates/prism-cli/src/run.rs`, `build_program`): the resolver builds the graph and parses every reached file (library modules once per process, `parse_library_module`); `extract_abis` runs Phase 1 for every node; then each file's code comes from its unit entry, from the program's library entry, or from Phase 2 (type check, MIR, borrow check, compose transform, summary), the backend's support check and code generation (lowering, Cranelift); instances are planned from summaries and built from records; everything is defined in one JIT module and linked.
+
+Two facts make this change possible now:
+
+- **A library file's outputs do not depend on the program.** Its check key is its module path, its source, its imports' ABI hashes and the compiler; its unit key adds the target (`build-cache`). Since D-016 no unit holds another file's layout, and since D-020 a generic class is compiled once in its own unit. The cache already shares library units between workspaces; the precompiled library is that sharing moved to the compiler's build.
+- **The library requests no instance at a concrete type.** A program importing all 104 library files with an empty `main` plans no instance. Every instance is requested by a program's own code, at its own type arguments.
+
+The probes (scratch, not committed; task 1.2 turns them into `cold_start_timing.rs`): the todo app as it is (`todo`); the todo app whose `main` first builds `mutableListOf(1, 2, 3)` (`list`), the probe of `kotlin-collections` 4.7; the same with `mutableMapOf(Pair("a", 1))`, `put`, `mutableSetOf("x")` and `add` (`map-set`); a file whose `main` prints one string (`println`); a file importing every library file with an empty `main` (`everything`).
+
+## Goals / Non-Goals
+
+**Goals:** a cold start (no cache entry) parses, checks and compiles no library file it can take from the compiler; the todo app's cold first frame well inside gate 3's 50 ms, with bounds in instructions that a test holds; `cargo build` alone builds it; a precompiled library that does not match `library/` can never be used.
+
+**Non-Goals (scope cuts):** no compiling of bodies at their first call (`lazy-library-bodies` is withdrawn, D2); no stage 6 (`generic-functions-once`) and no precompiled instances (D7); no `prism build` (D13 only checks that this work is not redone for it); no distribution or packaging beyond what this repository's own `cargo build` needs: a `prism` copied to a machine with other CPU features compiles its library as today (D6); no cross-compiled `prism` (the build script runs on the build machine and builds for it); the backend's support check's own cost (a finding, below) is not addressed here.
+
+## Decisions
+
+### D1. Where a cold start goes (measured)
+
+An instrumented build (throwaway) counted the instructions of each stage per kind of code, fewest of five runs (`PRISM_CACHE=off`); the instrumentation adds about 2% (632 M against 619 M uninstrumented for the todo app). M instructions:
+
+| todo app (632 M, 46 to 53 ms) | library units | library generics' instances | app files (3) | program |
+|---|---|---|---|---|
+| process start before Rust's `main` (dynamic loader, frameworks) | | | | 39.8 |
+| parse (resolve) | 11.1 | | 1.0 | 6.4 resolve |
+| Phase 1 (ABIs, headers, definitions) | 10.9 | | 0.5 | 1.7 member scope |
+| type check | 57.5 | | 7.2 | |
+| MIR | 15.2 | | 3.1 | |
+| borrow check | 42.4 | | 9.2 | |
+| compose transform | 3.6 | | 1.9 | |
+| summary and records | 2.1 | | 1.2 | |
+| backend support check | 73.4 | | 7.6 | |
+| instance building | | 2.4 | | |
+| lowering | 57.6 | 7.3 | 13.1 | |
+| Cranelift | 149.3 | 19.1 | 47.1 | |
+| artifacts | 3.0 | 0.6 | 0.9 | |
+| keys, link, the JIT module | | | | 14.3 |
+| **total** | **426.1 (67%)** | **29.4 (5%)** | **93.3 (15%), instance planning included** | **62.2 (10%)** |
+
+Unattributed: 21.3 M (3%). In time, the library's units were 31 to 36 ms of 46 to 53 ms.
+
+| | total | library units | instances | app | program | library units reached |
+|---|---|---|---|---|---|---|
+| `list` | 789 M | 570 (72%) | 32 (4%) | 96 | 67 | 61 |
+| `map-set` | 1,141 M | 893 (78%) | 40 (3.5%) | 102 | 75 | 72 |
+| `println` | 67 M | 19 (28%) | 0 | 0.6 | 44 (40 before `main`) | 5 |
+| `everything` | 1,108 M (88 ms; 5.9 G and 450 ms in a debug build) | all | 0 | 0 | | 104 |
+
+So **a precompiled library removes at most two thirds of the todo app's cold start today, three quarters of a program that uses maps and sets, and less for small programs**, whose floor is the 40 M instructions (about 2 ms) the process spends before Rust's `main`. Instances are 3.5 to 5%. After `kotlin-collections`' operators exist, each use of an operator at a new element type is an instance of about 1.2 M instructions (0.08 ms, the measured mean); a screen with twenty such uses adds about 25 M, so the share removable falls to about 65% for such a todo app, the rest being the app's own code and its instances, all cached after its first run.
+
+**Finding, out of scope:** the backend's support check (`prism_codegen::check_file`) is 13% of the todo app's cold start (81 M), 11.5 M of it for `compose/layout/size.prism`, a file of 39 lines; app files pay it too (7.6 M of the app's 93 M). It classifies types per body without sharing across bodies. With the library precompiled, only the app's part remains; it is a follow-up for `ROADMAP.md` at archive, not this packet.
+
+### D2. The owner's direction holds; stage 6 is not needed first
+
+The direction: build the library's units once per compiler build and ship them, so that a program links the units it imports. The measurements support it and need nothing beside it to bring the cold start within bounds (D5): no lazy bodies, no stage 6. They contradict an older premise, D-011's and `ROADMAP.md`'s ("once generic code is compiled once"): precompiling waits for nothing, because a library unit holds no instance and generic functions are compiled per program from their records, which can be shipped too.
+
+Rejected: **bodies compiled at their first call** (`lazy-library-bodies`): it moves the same compiling into frames (jitter on first interactions, the first click on each kind of widget paying its code), needs a JIT re-entrant under the program role and unwinding (D-018), and leaves the front end of every library file in each cold start (73 M of the support check and 129 M of type, MIR and borrow stages for the todo app); **the first run filling the user's cache** is what exists today (D4).
+
+### D3. What is built: one image of the library for the build's target
+
+For each library file, in check order, the image holds: its module path; the exact source it was built from; its direct imports' module paths and the ABI hash of each, as its check key saw them; its own ABI hash; its summary (`FileSummary` encoding); its generic records (`GenericRecord` encodings, by Monomorphization Hash); its unit (`UnitArtifact` encoding, the bytes the cache stores); and, from group 4, its `FileAbi`, the headers of the types it exports, the definitions of every struct and enum it declares (private ones included, as Phase 1a reads them) and its top-level values' initializer hashes (`initializer_hashes`). A header records the image format version, the target identity it was built for (`prism_codegen::isa::target_identity()`, which covers CPU features), and an index from module path to offset, so that a program decodes only the files it reaches, from the executable's read-only pages, and pages in nothing else.
+
+Not built: instances (D7); a second image for another target identity (D13).
+
+Sizes, from the cache entries of `everything`: units 1.00 MB, records 0.10 MB, summaries 0.03 MB, sources 0.15 MB; ABIs, headers and definitions are not serialized today (estimate 0.2 to 0.3 MB). About 1.5 MB, on a 16.4 MB `prism`. **Uncompressed**: gzip would make the units 0.16 MB, but decompressing 1 MB costs about 2 ms, more than everything else the image costs a start, and adds a dependency.
+
+### D4. When it is built and how it reaches a program: a build script, embedded
+
+`crates/prism-library-image/build.rs` builds the image when `cargo build` builds `prism` and writes it to `OUT_DIR`; `crates/prism-library-image/src/lib.rs` holds `pub static IMAGE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/library.image"))`; `prism-cli` depends on it, and `RunOptions` and `CheckOptions` take it by default. The build script build-depends on `prism-pipeline` (D12), so it runs the compiler's own code, built from the same sources in the same `cargo` invocation, over `prism_library::Library::bundled()`, the same embedded sources the executable carries: no network, no other tool, no step after `cargo build`, and the precompiled library of a checkout is always its own.
+
+What today's cache already gives, and why it is not enough. Library unit entries are keyed by inputs that do not name the program, so a library file compiled for one program is reused by every program and workspace on the machine **for the same compiler executable** (the "floor" of D5 is exactly that second program's start). The cold cost is paid: after every build of the compiler (its identity is its executable's hash), so on every edit-build-run of a contributor or an agent; by every test case, since each runs on a cache of its own (1,649 executable fixture cases; a todo-sized UI case in debug spends about 240 ms to `main`, 80 ms with its library cached); on CI, a fresh machine and a new version; with `PRISM_CACHE=off` or an unwritable cache; and gate 3 is defined on a cold start. "The first run fills a shared library entry" is today's behaviour, and it is not enough.
+
+Rejected:
+- **A second stage**: the built `prism` compiles its library and writes the result beside itself or into a second build. Not `cargo build`, so `cargo test`, `cargo install` and every agent's worktree would need the step, and a forgotten step gives a stale or missing library.
+- **At install, or at first run into the user's cache**: not hermetic, the first run of every new build still cold, CI and tests unchanged.
+- **An image checked into the repository**: a 1.5 MB binary rewritten by every commit that touches code generation, merge conflicts between worktrees, and nothing at run time could tell it was built by another compiler.
+- **Files beside the executable**: `standard-library` says `prism` is one self-contained file that never reads its library from disk; a file beside it can be swapped or go stale.
+- **The build script in `prism-cli`**: it cannot build-depend on its own package; the pipeline must be in a crate below it (D12), and a leaf crate keeps the `include_bytes!` out of `prism-cli`'s sources.
+
+**Sharing the compiler's build.** A build dependency is compiled once with the normal one when profiles and features match. Measured with a two-crate probe on cargo 1.99: the dev profile shares by default; release compiles the crate twice unless `[profile.release.build-override] opt-level = 3`, and once with it. The workspace sets it (task 2.3), so the compiler crates (Cranelift included, which the existing `profile.dev.package` overrides already optimize in both) are compiled once, and the build script runs exactly the code `prism` runs. Cost per build that reruns it (any compiler crate or library file changed): a link of the build script (about one more link of `prism`'s size) and the library's compilation, 0.09 s in release and 0.45 s in debug (measured: `everything`). Task 2.3 measures clean and incremental builds before and after and records them.
+
+**A contributor who edits a library file** runs `cargo build` or `cargo test` as today: cargo reruns the build script (`cargo:rerun-if-changed` on `library/`, and `prism-library`, a build dependency, changes), then rebuilds what depends on `prism-library` as it does today. A running `prism` keeps the library it was built with (D10).
+
+### D5. The floor, measured: what a cold start costs with the library precompiled
+
+Simulated with today's cache: the program is run once to fill a cache, then a copy of it whose every file ends with one more comment (so each of its files is cold) runs against that cache made read-only, so that library units are read from unit entries one by one, as a new program reads them, and nothing is written. Variant A deletes the instance entries first (instances cold, as they will be); variant B keeps them. Fewest instructions of five runs; first frames are medians of nine interleaved runs.
+
+| | cold today | floor A (instances cold) | floor B (instances cached) | projected with the image (A, less reading entries one by one, less the library's parse and Phase 1) |
+|---|---|---|---|---|
+| todo | 618.7 M, 41.8 ms to `main` | 254.6 M, 18.2 ms | 213.1 M, 14.9 ms | about 218 M |
+| `list` | 773.8 M (+25%) | 276.1 M | 230.1 M | about 231 M |
+| `map-set` | 1,124.0 M (+82%) | 325.7 M | 268.2 M | about 265 M |
+| `println` | 63.4 M | 51.6 M | 51.4 M | about 47 M |
+| todo, first frame after start | 45.2 ms (42.2 to 48.0) | 18.3 ms (17.1 to 19.6) | 14.8 ms | about 16 ms |
+| todo, debug build, to `main` | 241 ms | 80 ms | | |
+
+Warm (everything cached), for comparison: the todo app 105 M and 5.1 to 5.4 ms; first frame 5.6 ms.
+
+**Per-unit cost of a precompiled file** (warm run of `everything`, 104 library units): decoding its unit 0.07 M, defining it in the JIT module and linking 0.16 M, its check key 0.07 M (not computed for a precompiled file); parse and Phase 1 0.47 M (removed by group 4). So about 0.25 M instructions, 15 to 20 µs, per library file a program reaches, against 8 M (0.6 ms) compiled today; the todo app reaches 51 files, the toolkit tour 69, all of them `everything`, about 26 M (2 ms). `explicit-file-imports`' "3 µs per unit warm" counted the read of the library entry only. Reading 72 unit entries one by one from disk cost 27 M in the `map-set` floor (0.38 M each, file reads and checksums), which the image does not pay.
+
+So the precompiled library alone takes every probe within bounds; instances are 12 to 16% of the floor (D7); the library's parse and Phase 1 are 9 to 12% of it (group 4).
+
+### D6. Keys and correctness
+
+Invariant 3: a file's artifact depends only on its content, its direct imports' ABI hashes, the compiler version and the target. An image entry is used for a library file of a program only when (`compilation-and-abi`, "A Precompiled Library File Serves Only Its Own Inputs"):
+
+1. **the source is the same**: the program's source of that module equals the source the entry holds, compared byte for byte (a `memcmp`, about 0.02 M instructions for the todo app's 51 files; hashing them would cost 30 times more);
+2. **the imports' ABI hashes are the same**: each direct import's ABI hash in this program equals the one the entry recorded, which holds when the import is itself served (its hash comes from the image) and is checked when it was compiled; files are visited in check order, so this is one pass;
+3. **the target identity is the same** as the image header's, compared once per process;
+4. **the compiler is the same**: by construction, since the build script runs the same compiled crates in the same build (D4), with no identity to compare at run time. The test of "The Precompiled Library Matches Its Sources" compiles every library file from its source in the test process and compares byte for byte, so a divergence (a non-deterministic encoding, a build that did not share its units) fails the suite.
+
+So a stale image is impossible three ways: cargo reruns the build script on any change of `library/` or of a compiler crate; a module whose source differs is not served; and the suite compares the image with a fresh compilation. A file not served is compiled and cached exactly as today (`build-cache`'s keys, the program's library entry), which is also how a test library (`Library::with_modules`) runs.
+
+**Names, `internal` and the member files.** Image entries are looked up only for nodes whose origin is the library; no workspace file can be a library module (`E1008`), and module paths are unique. `internal` is visible within the library root, and an image entry's ABI is the one its file's Phase 1 gives (`in_library`), so visibility is unchanged. The member files' ABIs come from the image like any other; the member scope (`MemberScope::from_abis`, 1.7 M for the todo app) is still built per run (a follow-up could ship it).
+
+**Compile-time cost of the checks**: the source comparison, a binary search in the index per reached file, and decoding; about 0.25 M instructions per reached file in all (D5). Nothing grows with the size of the library beyond the index's logarithm.
+
+### D7. Generic functions' instances: none precompiled
+
+| option | what it serves | cost | verdict |
+|---|---|---|---|
+| (a) none | nothing; instances are compiled per program and cached in the user's cache | todo 25 instances, 29.4 M cold (11.5% of floor A); `map-set` 31, 39.9 M | **chosen** |
+| (b) the instances the library itself requests | nothing: the library requests none at a concrete type | none | empty today |
+| (c) every generic function at a fixed list of element types (`Int`, `Long`, `Double`, `Boolean`, `Char`, `String`, `Any?`) | the todo app: 10 of its 25 instances (states of `String` and `Boolean`); `map-set` 16 of 31; nothing at app types (`Rc<Todo>`, `Filter`) | about 60 generic functions today (more after the operators) times 7 types: 420 instances, about 500 M instructions in every build and 1.5 MB of binary, most never used; two-parameter generics (`K`, `V`) multiply | at best 12 M, 5% of the floor, for twice the image |
+| (d) the instances the examples need | what the examples need | a list kept by hand, overfitted to the examples | rejected |
+
+The bounds hold without them (D14). Stage 6 compiles each generic function once over words, which makes every instance disappear and the whole library precompilable as it is; until then instances are cached after a program's first run.
+
+### D8. The front end without library sources (group 4)
+
+After group 3 a cold start still parses each reached library file and runs its Phase 1 (todo: 22 M, 9% of the floor; `map-set` 39 M; every warm start pays it too: 22 of the todo app's 66 M after process start). The review of `explicit-file-imports` found why lazily parsed library nodes alone do not help: a workspace file's Phase 1 binds its signatures from its imports' exported type headers, Phase 1a needs every struct and enum definition, private ones included, and nothing serializes `FileAbi`. Group 4 does:
+
+- a codec for `FileAbi`, `ExportedSymbol`, `AbiTypeDefinition`, `NominalHeader`, `AbiClass` and the types they hold, in `prism-mir`'s codec style (exhaustive matches, canonical bytes; `prism-mir` already depends on `prism-abi`), with a test that the decoded ABI equals the extracted one and hashes the same for every library file;
+- library nodes whose image entry is valid get their direct imports from the image and no syntax tree: `SourceNode::source_file` becomes lazily parsed for library nodes (parsed on first use: a dump command, the quote of `E4043`), and `extract_abis` and `initializer_hashes` take a served file's ABI, headers, definitions and initializer hashes from the image;
+- a test counts the parses of library modules (a counter in `parse_library_module`) and holds a cold start of the todo app to zero.
+
+What `prism check` reads: for a served library file, its ABI and summary from the image, nothing from the cache. Error messages that quote library source (a type error in a library file, which only a test library or an unserved file can have; `E4043`'s quote) parse it from the embedded source on that path only. Runtime error locations in library code are compiled into the units, as today.
+
+### D9. The cache around it
+
+A served file reads and writes no cache entry, and its records are not written as record entries (`build-cache`, "Precompiled Library Files Bypass the Cache"); a program whose library files are all served neither reads nor writes a library entry. Instances of library generics are keyed and cached as today, their records found in the image first (`record_of`), then in the cache, then by checking the generic's file again. The library entry (`LibraryBundle`) stays for unserved files (a test library, another target); deleting it is possible once nothing needs it, and is not done here. `--explain-cache` prints `  precompiled <path>`: the library lines stay, since they show which library files a program reaches (`standard-library`'s scenarios rely on them).
+
+### D10. Hot reload
+
+Library files are not on disk for a program; a session never watches or reloads one, served or not (`hot-reload`, "Library Files Are Never Reloaded"). In a development checkout, editing `library/` during a session changes nothing: the session runs the library of the `prism` it was started with, and the edit takes effect when `prism` is rebuilt and the session restarted, as today. A reload's build plan keeps the library units' keys from the session's start; their units are never rebuilt.
+
+### D11. A library that does not compile still builds the compiler
+
+If a library file fails its checks or code generation in the build script, the image leaves it out with every file that imports it, directly or not, and the build script prints a `cargo:warning` naming each; the build does not fail. A program reaching such a file compiles it and reports its errors as today, and the library's tests fail (`check_library`, and "The Shipped Library Is the Library": a missing entry). A failing build would stop a contributor from building the compiler to see the error in context; a library entirely absent (the build script cannot create a JIT module, say) is the same fallback for every file.
+
+### D12. The pipeline moves to `prism-pipeline`
+
+The build script must call the per-file pipeline, which lives in `prism-cli`'s library, and a package cannot build-depend on itself. Moved, unchanged in behaviour, to `crates/prism-pipeline`: from `workspace.rs` `extract_abis`, `typecheck_file`, `elaborate_file`, `elaborate_and_summarize`, `ElaboratedFile`, `ProgramAbis`, `module_path`, `source_of`, `check_library` and `WorkspaceError` with its conversions; `library_index.rs`; `unwritten_members.rs`; `plan.rs`'s `ProgramDefinitions` and `program_types`; and the new `image.rs` (format, encoder, decoder, `build_library_image`, a sibling of `check_library` that also summarizes, keeps records and encodes). `prism-cli` keeps the command line, the cache, runs, watch sessions, explanations, diagnostics and windows, and re-exports what moved under its old paths (`prism_cli::workspace::WorkspaceError`, `prism_cli::check_library`), so its tests do not change. `prism-pipeline` has no `window` feature, so the build dependency and the normal one share their units.
+
+Rejected: the whole of `prism-cli`'s library moved (`run.rs` and `watch.rs` hold window hooks behind a feature, which would make the build dependency's features differ from the binary's and compile the crate twice); a build script that includes `prism-cli`'s files by `#[path]` (two copies of the code compiled differently).
+
+### D13. Ahead-of-time builds
+
+`prism build` (gate 6) is not designed here. What this change fixes for it: an image entry is the relocatable artifact the cache stores, with relocations by symbol name and the link-time cells and ids of D-016 and D-019, which an object writer can emit as it would a cached unit; the front-end half (ABIs, summaries, records) is backend-independent. An AOT target identity (other settings, position-independent code) would not match the JIT's image: `prism build` then compiles the library at its own settings (a release build is not the cold-start path) or the build script writes a second image for that identity, which the format allows (one image per identity, chosen by its header). Neither is decided here, and nothing here has to be redone for either.
+
+### D14. Bounds and tests
+
+Bounds in instructions to `main` (`PRISM_CACHE=off`, release, fewest of five; held by `cold_start_timing.rs`, which the spec names):
+
+| program | today | after group 3 (stopping point 1) | after group 4 (in the spec) |
+|---|---|---|---|
+| todo app | 618.7 M | at most 255 M | at most 230 M |
+| `map-set` | 1,124.0 M | at most 325 M | at most 280 M |
+| `println` | 63.4 M | at most 55 M | at most 50 M |
+
+Group 3's bounds are floor A's figures, which include reading entries from disk that the image does not do; group 4's are the projection plus about 5%. The todo app's cold first frame: target 25 ms (`example-apps`, from 50 ms; simulated 18.3 ms), warm target 20 ms unchanged; gate 3's 50 ms is unchanged.
+
+Tests:
+- `a_cold_start_compiles_no_library_file` (`cache_tests.rs`, default suite): the todo app and the `println` program with `PRISM_CACHE=off --explain-cache`: every library line `precompiled`; with group 4, no library parse (the counter).
+- `the_shipped_library_is_the_library` (`library_tests.rs`, default suite): every bundled file compiled from source with the image disabled, compared byte for byte with its entry (ABI hash, summary, records, unit; from group 4 the ABI, headers, definitions and initializer hashes too). It costs about 0.45 s in a debug test process, about what `check_library`'s test costs today.
+- The scenarios of `compilation-and-abi` (a replaced module with and without a new ABI, another target) with `Library::with_modules` and an image whose header names another identity.
+- `compile_timing` shape `library-reach`: an entry file importing 6, 24 and 96 library files with an empty `main`; the stage `load` (index lookup, source comparison, decode, define) is judged like every stage, at most x4.6 per x4.
+
+### D15. What it frees
+
+- `lazy-library-bodies` is withdrawn (`ROADMAP.md`), and with it the re-entrant JIT it needed.
+- A library file costs a program about 0.25 M instructions when reached, whatever its size or how much code its bodies hold (D5). So the rules that existed to keep library files cheap to compile can relax: `kotlin-collections` D19's "member files are declarations only" (a member file with bodies, as Kotlin's `AbstractCollection` has, costs a program its decoding, not its compiling); keeping data classes and generated members out of collection files; writing a helper as a Rust intrinsic to spare its compile time. The library's compile time still counts in `compile_timing` and in every `cargo build` (the build script), not per program. The 200-line limit stays: it is about files a reader and a reviewer can hold, and about hot reload of user files, not about the cold start.
+- The owner's question 1 to the user (which collection names every file sees): option (a)'s cost, six member files that every program loads, was measured at 0.5 ms cold; served from the image it is about 1.5 M instructions (0.1 ms). The figure should be updated when the question is next put.
+- `kotlin-collections` group 5 may assume: a library file it adds costs a program about 0.25 M when reached; instances of generic functions are still compiled per program and per type argument (about 1.2 M each, cached after the first run); D19's bound, the todo app at most +3% over 617.7 M, becomes: the todo app after the flag day at most +5% over this change's final record.
+
+### D16. Invariants
+
+None of `AGENTS.md` §2 changes, and nothing here is for the user:
+
+- **Zero build files, zero marker files** is about Prism programs: a program still names every file it depends on, and a file it does not reach is not read (its image entry is not decoded; its pages are not touched). The repository's first `build.rs` is Rust's, built by `cargo build`.
+- **Deterministic hermetic builds**: an image entry is the artifact of its file's content, its imports' ABI hashes, the compiler and the target, and is used only when those match (D6).
+- **The one input a file does not name** (the member files) is unchanged.
+
+## Risks / Trade-offs
+
+- [The build script's link and run lengthen every incremental build of a compiler crate] → measured in task 2.3 (expected: one link and 0.45 s in debug); if it is more than a few seconds, the build script can be gated to skip the code half when `PRISM_LIBRARY_IMAGE=off` is set, which the brief's workflow would then name. Not added unless measured.
+- [Cargo stops sharing units between the build script and `prism` (a feature added to one side, a profile setting)] → the compiler crates compile twice, and the image could be built by different code; task 2.3 asserts the count of `rustc` invocations of `prism-codegen` in `cargo build --release -v`, and the byte-for-byte test catches a divergence.
+- [Non-deterministic encodings] → the cache already depends on deterministic encodings; the byte-for-byte test runs in the default suite.
+- [The image is built for the build machine's CPU features; a `prism` copied elsewhere compiles its library] → stated scope; the fallback is today's behaviour.
+- [Test binaries grow] → each test binary that links `prism-cli` carries the image (1.5 MB, about 40 binaries, 60 MB of `target/`).
+- [`cache_tests.rs` is rewritten in 26 places and its library-entry tests move to a test library] → the delta's scenarios say how; the tests keep exercising the library entry for unserved files.
+- [A served file's errors] → a served file passed its checks by construction; a library file that fails is not served (D11).
+
+## Migration Plan
+
+No user-visible migration: programs, their sources and their caches stay valid (entries of library files are simply no longer read; old ones age out). The cache format version is bumped only if an entry's layout changes (it does not here). Rollback: revert the commits; the cache is unaffected.
+
+## What a reviewer should attack
+
+1. **The floor's simulation** (D5): library units read from a read-only cache stand for the image. Does decoding from the executable cost what decoding from a read entry costs, and does nothing else (the cache's executable identity, failed writes) bias it? Group 3's measured figures settle it; the bounds of group 3 are the simulation's own figures.
+2. **Sharing units between the build script and `prism`** (D4): the probe was two crates; the workspace has optional features, per-package profile overrides and `blake3`'s settings. Count the compilations in a real build.
+3. **The validity rule** (D6): source equality plus imports' ABI hashes plus target, and the compiler by construction. Is there an input of a library unit that is not among them (a runtime table the code generator reads, an environment variable, `cfg(debug_assertions)` in the build script's compiled code)? The byte-for-byte test is the backstop; attack whether it runs in the configuration that ships (a release `prism`).
+4. **The instrumented split** (D1): the support check's 81 M is large enough to doubt; it is measured per file and reproduced (11.5 M for `size.prism`).
+5. **`prism check` and watch sessions** take served files from the image: is any path left that reads a library file's syntax tree after group 4 (dumps, `E4043`, the formatter, the language server to come)?
+6. **D12's move** is mechanical but wide; check that no behaviour moves with the code (every test of `prism-cli` passes unchanged before the image exists, task 2.2).
+
+## The decisions I am least sure of
+
+1. **Group 4 inside this change.** It is 9 to 12% of the floor and of every warm start, and costs a codec of the ABI types (several hundred lines) and lazily parsed library nodes. It could be its own packet; it is here because it removes the last per-program cost of library files and the bounds in the spec assume it.
+2. **D7, no precompiled instances.** A fixed list of element types would take 5% off the todo app's floor; rejected for build time and size, and because stage 6 removes the need. If stage 6 slips by months, option (c) restricted to `String`, `Boolean` and `Int` states is the cheap middle.
+3. **The bounds** (D14) are projections for group 4, from a simulation, with 5% headroom.
+4. **D11, warning instead of failing the build.** A contributor sees a warning, not an error, when the library is broken; the suite fails. The alternative, failing `cargo build`, is stricter and stops anyone from building the compiler while the library is broken.
+5. **The first-frame target from 50 to 25 ms** in `example-apps`: gate 3 stays at 50 ms; the tighter target catches regressions of this change, but a toolkit that grows its first frame's own work (layout, text) could miss it for reasons that have nothing to do with the library.
