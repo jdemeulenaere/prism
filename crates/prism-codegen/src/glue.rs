@@ -1755,9 +1755,36 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
     ) -> Result<(), BackendError> {
         self.superclass_glue(GlueKind::Drop, ty, &[address])?;
         let own = self.own_part(ty, address)?;
+        // With errors raised, an object whose construction raised may be destroyed with
+        // properties never written, which a zeroed object holds as zero: a share, a word or a
+        // function value that is zero releases nothing (D13 of `error-unwinding`). Strings,
+        // lists and nullables already release nothing at zero.
+        let unwritten = crate::errors::enabled()
+            && matches!(ty, Type::Struct { id, .. } if self.context.file.types.is_class_contents(ty) || self.context.file.types.superclass(id).is_some());
         self.for_owning_parts(GlueKind::Drop, ty, layout, address, |lowering, member| {
             let part = lowering.add(member_base(member, address, own), member.offset);
-            lowering.call_glue(GlueKind::Drop, &member.ty, &[part])
+            let tested = unwritten
+                && matches!(
+                    member.ty,
+                    Type::Rc(_) | Type::Fn { .. } | Type::Any | Type::Heap(_)
+                )
+                || unwritten && member.ty.is_word();
+            if !tested {
+                return lowering.call_glue(GlueKind::Drop, &member.ty, &[part]);
+            }
+            let pointer = lowering.context.pointer;
+            let first = lowering
+                .builder
+                .ins()
+                .load(pointer, MemFlagsData::trusted(), part, 0);
+            let written = lowering.builder.create_block();
+            let done = lowering.builder.create_block();
+            lowering.builder.ins().brif(first, written, &[], done, &[]);
+            lowering.builder.switch_to_block(written);
+            lowering.call_glue(GlueKind::Drop, &member.ty, &[part])?;
+            lowering.builder.ins().jump(done, &[]);
+            lowering.builder.switch_to_block(done);
+            Ok(())
         })
     }
 

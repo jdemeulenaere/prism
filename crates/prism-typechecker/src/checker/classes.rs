@@ -1712,7 +1712,12 @@ impl TypeChecker {
             self.builder.body_mut().parameters.push(this);
             self.builder.body_mut().defaults.push(None);
         } else {
-            let zeroed = body == ConstructorBody::Whole || self.initializer_zeroed;
+            // The allocating constructor of an open class calls its initializer, whose entry
+            // can raise before any property is written: the object is zeroed, so that the error
+            // releases nothing it holds (D13 of `error-unwinding`).
+            let zeroed = body == ConstructorBody::Whole
+                || self.initializer_zeroed
+                || crate::class_initialization::errors_raised();
             let allocation = self.add(
                 ExpressionKind::Call(Call {
                     callee: Callee::Builtin(BuiltinFunction::ObjectAllocate { zeroed }),

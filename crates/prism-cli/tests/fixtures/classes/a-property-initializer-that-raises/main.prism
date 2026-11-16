@@ -1,0 +1,25 @@
+// expect: ok
+// run: 101
+// error-returns: only
+import /prism/core
+
+class Child(val k: Int)
+
+fun compute(d: Int): Int = 10 / d
+
+class Holder(d: Int) {
+    val c: Child = Child(d)
+    val n: Int = compute(d)
+    val s: String = "a" + "b"
+    val t: Child = Child(d)
+}
+
+fun make(d: Int): Int = Holder(d).n
+
+fun main() {
+    var total = 0
+    for (i in 0..<1000) {
+        total = total + make(1)
+    }
+    println(make(0))
+}

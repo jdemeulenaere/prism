@@ -11,7 +11,9 @@
 //! - the first write of each property, where it is provably the first, which drops no old
 //!   value;
 //! - whether the object must be zeroed: it need not be when `this` is used for nothing but
-//!   such reads and writes until every property is initialized.
+//!   such reads and writes until every property is initialized, and nothing that can raise
+//!   runs before then, since an error releases the object half constructed (D13 of
+//!   `error-unwinding`).
 //!
 //! A direct access is the field of the constructor's own `this`, outside any closure. Every
 //! other use of `this` (a member call, an argument, a capture) lets code the pass does not
@@ -28,6 +30,15 @@ use prism_typed_tree::{
     StatementKind,
 };
 use std::collections::HashMap;
+
+/// Whether errors are raised (`PRISM_ERROR_RETURNS=1`), read once per process: until the switch
+/// goes, an object is zeroed for an error only with it on, so that nothing changes with it off
+/// (D13 and D16 of `error-unwinding`).
+pub(crate) fn errors_raised() -> bool {
+    static RAISED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *RAISED
+        .get_or_init(|| std::env::var_os("PRISM_ERROR_RETURNS").is_some_and(|value| value == "1"))
+}
 
 /// A stored property of the class, by the index of its field.
 pub(crate) struct StoredProperty {
@@ -529,7 +540,47 @@ impl<'a> Pass<'a> {
                     self.expression(*tail);
                 }
             }
-            _ => self.children(id),
+            _ => {
+                self.children(id);
+                if self.raises(id) {
+                    self.raise_site();
+                }
+            }
+        }
+    }
+
+    /// Whether evaluating `id` itself, once its children are evaluated, can raise (D13 of
+    /// `error-unwinding`): a call of anything but a built-in that cannot fail, integer `/`
+    /// and `%`, an element read or write, a cast, a top-level value's read and a checked
+    /// property read. A conservative reading of MIR's raise sites, which the checker cannot
+    /// see.
+    fn raises(&self, id: ExpressionId) -> bool {
+        use prism_typed_tree::{BinaryOperator, CoercionKind};
+        match self.kind(id) {
+            ExpressionKind::Call(call) => !matches!(
+                call.callee,
+                Callee::Builtin(
+                    BuiltinFunction::ObjectAllocate { .. }
+                        | BuiltinFunction::Print
+                        | BuiltinFunction::PrintLine
+                )
+            ),
+            ExpressionKind::Binary { operator, .. } => {
+                matches!(operator, BinaryOperator::Divide | BinaryOperator::Remainder)
+            }
+            ExpressionKind::Index { .. } | ExpressionKind::TopLevelValue(_) => true,
+            ExpressionKind::Coerce { kind, .. } => {
+                matches!(kind, CoercionKind::Unbox | CoercionKind::UnboxOrNull)
+            }
+            ExpressionKind::PropertyPayload { checked, .. } => *checked,
+            _ => false,
+        }
+    }
+
+    /// A point that can raise: the object must be zeroed unless every property is written.
+    fn raise_site(&mut self) {
+        if errors_raised() && self.state.reachable && !self.all_definite() {
+            self.result.zeroed = true;
         }
     }
 
