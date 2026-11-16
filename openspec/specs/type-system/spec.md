@@ -1294,6 +1294,10 @@ A test, or a cast that is not a plain conversion, MUST be `InvalidTypeTest` (`E4
 - **WHEN** `fun f(x: Any, y: Any?): Boolean = x == y || x == 1.5 || 'c' != y || y == null` is checked, and then `fun g(x: Any, y: Any): Boolean = x < y`
 - **THEN** the first typechecks, `1.5` and `'c'` being converted to words, and the second is rejected with `E4002`
 
+#### Scenario: A nullable compared with a value of its payload's supertype
+- **WHEN** `enum class Tone { Low, Mid }`, `open class Base` and `class Sub : Base()` are declared and a `main` prints `a == b`, `b != a`, `s == sa`, `i == ia` and `sub == base` for `val a: Tone? = Tone.Mid`, `val b: Any = Tone.Mid`, `val s: String? = "x"`, `val sa: Any = "x"`, `val i: Int? = 3`, `val ia: Any = 3`, and `sub: Sub?` and `base: Base` holding one object, run with `--check-allocations`
+- **THEN** stdout is `true`, `false`, `true`, `true` and `true`: one operand is a nullable, the other a value of its payload's supertype, and both are compared at that supertype's nullable, as Kotlin compares them
+
 ### Requirement: Stable Paths
 A fact MUST attach only to a stable path: `this`, a parameter, a `val` local, a top-level `val`, a `var` local ("Facts About Var Locals"), or `a.p` where `a` is a stable path and `p` a `val` field, read through the references (to values that are not `Copy`), boxes and shares around `a`. A `var` field, a property with a getter, a list element, a call's result, and a binding whose own type is a reference to or a box of a nullable MUST NOT be narrowed.
 

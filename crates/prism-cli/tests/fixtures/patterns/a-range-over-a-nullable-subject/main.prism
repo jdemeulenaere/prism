@@ -1,0 +1,23 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun g(x: Int?): String = when (x) {
+    in 10..11 -> "in"
+    null -> "null"
+    else -> "out"
+}
+
+fun h(x: Int?): String = when (x) {
+    in 10..<12, null -> "in or null"
+    else -> "out"
+}
+
+fun main() {
+    println(g(10))
+    println(g(null))
+    println(g(3))
+    println(h(11))
+    println(h(null))
+    println(h(12))
+}

@@ -1126,6 +1126,24 @@ impl TypeChecker {
                     let left_id = as_word(self, left_id, &left_ty, &right_ty);
                     let left_id = self.coerce_to(left_id, &right_ty);
                     binary(self, left_id, right_id, Type::Bool)
+                } else if let Some(common) = self.nullable_common_type(&left_ty, &right_ty) {
+                    // A nullable compared with a value of its payload's supertype, or the other
+                    // way round (`Tone? == Any`, `Shape.Circle? == Shape`): both are compared at
+                    // the supertype's nullable, as Kotlin compares them. An operand converted
+                    // to it is read as a value: another reference to an object, a string or a
+                    // word, or a copy.
+                    let read = |checker: &mut Self, id: ExpressionId, ty: &Type| {
+                        if *ty != common && (ty.is_shared_value() || checker.is_copy(ty)) {
+                            checker.consume(id)
+                        } else {
+                            id
+                        }
+                    };
+                    let left_id = read(self, left_id, &left_ty);
+                    let left_id = self.coerce_to(left_id, &common);
+                    let right_id = read(self, right_id, &right_ty);
+                    let right_id = self.coerce_to(right_id, &common);
+                    binary(self, left_id, right_id, Type::Bool)
                 } else if self.related_objects(&left_ty, &right_ty) {
                     // Two objects whose classes are related with other arguments (`Box<Int>`
                     // and `Box<Long>`) are compared as the words they are (D6 of
@@ -1848,6 +1866,27 @@ fn expects_function(expected: &Type) -> bool {
 }
 
 impl TypeChecker {
+    /// The type `==` compares `left` and `right` at when exactly one is a nullable and its
+    /// payload and the other are related by assignability: the nullable of the supertype
+    /// (`Tone?` and `Any` at `Any?`), as Kotlin's equality applies to them.
+    fn nullable_common_type(&self, left: &Type, right: &Type) -> Option<Type> {
+        let (payload, other) = match (left, right) {
+            (Type::Nullable(inner), other) | (other, Type::Nullable(inner))
+                if !matches!(other, Type::Nullable(_)) =>
+            {
+                (inner.as_ref(), other)
+            }
+            _ => return None,
+        };
+        if other.is_assignable_in(payload, &self.types) {
+            Some(payload.clone().nullable())
+        } else if payload.is_assignable_in(other, &self.types) {
+            Some(other.clone().nullable())
+        } else {
+            None
+        }
+    }
+
     /// Whether `left` and `right` are class or interface values, or nullables of them, whose
     /// classes are related by subtyping when their arguments are ignored (D6 of
     /// `generic-classes`): `Box<Int>` and `Box<Long>`, `Cell<Int>` and `Source<String>`.

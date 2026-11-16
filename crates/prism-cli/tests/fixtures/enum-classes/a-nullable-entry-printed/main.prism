@@ -1,0 +1,20 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+enum class Tone { Low, Mid, High }
+
+enum class Size(val w: Int) {
+    Small(1),
+    Big(2)
+}
+
+fun main() {
+    val a: Tone? = null
+    val b: Tone? = Tone.Mid
+    val c: Size? = Size.Big
+    println(a)
+    println(b)
+    println(c)
+    println("$a $b $c")
+}

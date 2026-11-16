@@ -165,7 +165,7 @@ impl TypeChecker {
                 Some(NoTextFormReason::NoToString)
             }
             ty if ty.is_scalar() || *ty == Type::String => None,
-            Type::Class { .. } | Type::Interface { .. } | Type::Any => None,
+            Type::Class { .. } | Type::Interface { .. } | Type::Any | Type::EnumClass(_) => None,
             _ => self.template_to_string_problem(inner, span),
         };
         if let Some(reason) = reason {
@@ -181,9 +181,11 @@ impl TypeChecker {
         }
         // An object, or a word, is read as the word it is: `Any`'s `toString()` gives `null` for
         // the null word and calls the object's own otherwise, as a word type parameter's does.
+        // A nullable entry of an enum class is a word too, whose text is the entry's name (D9
+        // of `data-enum-sealed`).
         if matches!(
             inner,
-            Type::Class { .. } | Type::Interface { .. } | Type::Any
+            Type::Class { .. } | Type::Interface { .. } | Type::Any | Type::EnumClass(_)
         ) {
             let object = self.peel_indirection_nodes(id);
             let object = self.consume(object);

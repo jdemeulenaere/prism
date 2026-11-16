@@ -22,6 +22,10 @@ An enum class MUST have `entries`, a `List` of its entries in order, and `valueO
 - **WHEN** a file of `package probe` declares `enum class Plain { A, B, C }` and a `main` prints each of `Plain.entries` with `print`, `Plain.entries.size`, `Plain.valueOf("B")`, `Plain.A < Plain.C`, `Plain.A.compareTo(Plain.C)` and `Plain.valueOf("A") == Plain.A`, then calls `Plain.valueOf("D")`
 - **THEN** stdout is `ABC3`, `B`, `true`, `-2` and `true`, and the program then reports `No enum constant probe.Plain.D` as an uncaught `IllegalArgumentException` (a list prints `[A, B, C]` from the collections' flag day, when `entries` becomes Kotlin's `List`)
 
+#### Scenario: A nullable entry printed
+- **WHEN** `enum class Tone { Low, Mid }` and `enum class Size(val w: Int) { Small(1), Big(2) }` are declared and a `main` prints `a`, `b` and `c` declared `val a: Tone? = null`, `val b: Tone? = Tone.Mid` and `val c: Size? = Size.Big`, then `"$a $b $c"`
+- **THEN** stdout is `null`, `Mid`, `Big` and `null Mid Big`
+
 ### Requirement: Equality and Hash of Entries
 Two enum values MUST be equal, by `==` and by `===`, exactly when they are the same entry; `equals` and `hashCode` MUST NOT be overridden (`E4046`). An entry's hash MUST be the hash of the text of its package, its enum class's qualified name and its own name, joined by dots, the same in every run.
 

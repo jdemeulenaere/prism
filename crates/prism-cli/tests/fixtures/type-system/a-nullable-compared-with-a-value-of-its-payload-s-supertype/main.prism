@@ -1,0 +1,43 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+enum class Tone { Low, Mid }
+
+sealed interface R {
+    data class D(val n: Int) : R
+
+    data object Q : R
+}
+
+open class Base
+
+class Sub : Base()
+
+fun main() {
+    val a: Tone? = Tone.Mid
+    val b: Any = Tone.Mid
+    val s: String? = "x"
+    val sa: Any = "x"
+    val i: Int? = 3
+    val ia: Any = 3
+    val sb = Sub()
+    val sub: Sub? = sb
+    val base: Base = sb
+    println(a == b)
+    println(b != a)
+    println(s == sa)
+    println(i == ia)
+    println(sub == base)
+    val d: R.D? = R.D(1)
+    val any: Any = R.D(1)
+    val r: R = R.D(1)
+    val q: R.Q? = R.Q
+    val none: Tone? = null
+    println(d == any)
+    println(any == d)
+    println(r != d)
+    println(q == r)
+    println(none == b)
+    println(base == sub)
+}

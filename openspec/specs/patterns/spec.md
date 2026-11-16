@@ -226,6 +226,10 @@ For a subject of type `T?`, `null` MUST match `null`, and a constructor pattern,
 - **WHEN** `struct Tree { var value: Int, var left: Heap<Tree>? }` and `enum Color { Red, Blue(Int) }` are declared and `fun depth(t: (&Tree)?): Int = when (t) { null -> 0; Tree(_, val l) -> 1 + depth(l) }`, `fun bump(t: (&mut Tree)?) { when (t) { null -> {}; Tree(val v, val l) -> { *v += 1; bump(l) } } }` and `fun code(c: (&Color)?): Int = when (c) { null -> 0; Red -> 1; Color.Blue(val n) -> n }` are run
 - **THEN** each typechecks and is exhaustive, `l` having type `&Heap<Tree>?` in `depth` and `&mut Heap<Tree>?` in `bump`, and the program runs, reading and writing the trees through the borrows
 
+#### Scenario: A range over a nullable subject
+- **WHEN** `fun g(x: Int?): String = when (x) { in 10..11 -> "in"; null -> "null"; else -> "out" }` prints `g(10)`, `g(null)` and `g(3)`
+- **THEN** stdout is `in`, `null` and `out`: a range matches the payload of a non-null subject, as Kotlin's `x in 10..11` is false for a null `x`
+
 #### Scenario: Nullable payload
 - **WHEN** `enum Slot { Of(Int?) }` is declared and `fun f(s: Slot): Int = when (s) { Slot.Of(null) -> 0; Slot.Of(1) -> 1; Slot.Of(val n) -> 2 }` is checked
 - **THEN** the file typechecks and is exhaustive, `n` having type `Int?`

@@ -156,12 +156,23 @@ impl TypeChecker {
                 end,
                 end_inclusive,
             } => {
-                let start = self.check_expr(start, part);
-                let end = self.check_expr(end, part);
-                Pattern::Range {
+                // A range tests the payload of a nullable subject, which `null` is not in, as
+                // Kotlin's `x in a..b` is false for a null `x`.
+                let (bound, nullable) = match part {
+                    Type::Nullable(inner) => (inner.as_ref(), true),
+                    other => (other, false),
+                };
+                let start = self.check_expr(start, bound);
+                let end = self.check_expr(end, bound);
+                let range = Pattern::Range {
                     start,
                     end,
                     end_inclusive: *end_inclusive,
+                };
+                if nullable {
+                    Pattern::NonNull(Box::new(range))
+                } else {
+                    range
                 }
             }
             PatternKind::Value(value) => self.value_pattern(value, part),
