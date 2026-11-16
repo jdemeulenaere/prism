@@ -32,8 +32,8 @@ The formatter comes before resolution because every fixture that parses is forma
 ## 6. The owner's answer: long groups are filled
 
 - [x] 6.1 Fill a group that does not fit one line, keeping "Breaking Lists" for a group with a trailing comma or a comment inside its braces (D9); verify golden files for "A group too long for a line is filled", "A group written one name per line is filled" and "A group whose first name does not fit starts its names on the next line", each formatting to itself.
-- [ ] 6.2 After rebasing on `main`, remove the trailing commas the previous formatter added to long groups in `examples/` and `library/` and run `prism fmt` on both, in one commit; verify `prism fmt --check`, the examples' checks and `the_shipped_library_is_the_library`.
+- [x] 6.2 After rebasing on `main`, remove the trailing commas the previous formatter added to long groups in `examples/` and `library/` and run `prism fmt` on both, in one commit; verify `prism fmt --check`, the examples' checks and `the_shipped_library_is_the_library`.
 
 ## Workflow follow-up
 
-- A fresh reviewer reviews and archives the change: promote D1, D2 and D6 to the `syntax`, `package-resolution` and `formatting` rationales.
+- [x] A fresh reviewer reviews and archives the change: promote D1, D2 and D6 (and D3, D4, D5, D9) to the `syntax`, `package-resolution` and `formatting` rationales.

@@ -51,6 +51,10 @@ A file's check key MUST be a BLAKE3 hash of the cache format version, the compil
 - **WHEN** a file's two imports are swapped and the workspace is checked again
 - **THEN** that file is checked again, its importers are reused, and its diagnostics and ABI hash are unchanged
 
+#### Scenario: Grouping imports changes only the key
+- **WHEN** a file imported by another declares `import /lib/a`, `import /lib/b` and `import /lib/c`, the workspace is checked with a cache, the three lines are rewritten as `import /lib/{a, b, c}`, and the workspace is checked again
+- **THEN** that file is checked again, because its source text changed, its importers and the three imported files are reused, and its diagnostics and ABI hash are unchanged
+
 ### Requirement: The Executable's Hash Is Recorded by Its Metadata
 The compiler MAY read the hash of its executable's content from an entry under the cache's `executables` directory, keyed by the executable's path, size, modification and status-change times and file identity. It MUST write such an entry only for an executable whose metadata did not change while it was hashed and that is at least two seconds old, and MUST NOT count these entries among the entries a check or run writes.
 
