@@ -866,6 +866,8 @@ impl Codec for BinaryOperator {
             BinaryOperator::LessOrEqual => 8,
             BinaryOperator::Greater => 9,
             BinaryOperator::GreaterOrEqual => 10,
+            BinaryOperator::Identical => 11,
+            BinaryOperator::NotIdentical => 12,
         });
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -881,6 +883,8 @@ impl Codec for BinaryOperator {
             8 => BinaryOperator::LessOrEqual,
             9 => BinaryOperator::Greater,
             10 => BinaryOperator::GreaterOrEqual,
+            11 => BinaryOperator::Identical,
+            12 => BinaryOperator::NotIdentical,
             _ => return None,
         })
     }

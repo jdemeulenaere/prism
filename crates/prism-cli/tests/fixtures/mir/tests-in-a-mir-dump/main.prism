@@ -1,0 +1,8 @@
+// expect: ok
+interface Named
+
+open class Shape
+
+class Circle : Shape(), Named
+
+fun f(s: Shape, a: Any): Boolean = s is Circle && a is Named

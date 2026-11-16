@@ -457,9 +457,29 @@ impl Validator<'_> {
         self.expect(found, &Type::Long, &format!("{} access record", at));
     }
 
+    /// Whether values of `ty` are the word of an object, which a test or a cast reads like
+    /// any word (D16 of `interfaces-and-inheritance`): an interface value, a class value, or
+    /// the nullable of one.
+    fn is_object_word(&self, ty: &Type) -> bool {
+        let inner = match ty {
+            Type::Nullable(inner) => inner.as_ref(),
+            other => other,
+        };
+        matches!(inner, Type::Interface { .. }) || self.types.is_object_reference(inner)
+    }
+
     fn expect(&mut self, found: Option<Type>, expected: &Type, what: &str) {
         if let Some(found) = found {
-            if &found != expected {
+            // An interface value is a word: it moves into an `Any` as it is (D2 of
+            // `interfaces-and-inheritance`).
+            let interface_word = match (&found, expected) {
+                (Type::Interface { .. }, Type::Any) => true,
+                (Type::Nullable(inner), Type::Nullable(word)) => {
+                    matches!(inner.as_ref(), Type::Interface { .. }) && word.as_ref() == &Type::Any
+                }
+                _ => false,
+            };
+            if &found != expected && !interface_word {
                 self.report(format!(
                     "{} has type {}, expected {}",
                     what, found, expected
@@ -682,7 +702,10 @@ impl Validator<'_> {
                             }
                             _ => false,
                         },
-                        (prism_typed_tree::DispatchKind::Interface { .. }, Some(Type::Any)) => true,
+                        (
+                            prism_typed_tree::DispatchKind::Interface { .. },
+                            Some(Type::Any | Type::Interface { .. }),
+                        ) => true,
                         (_, None) => true,
                         _ => false,
                     };
@@ -1173,7 +1196,9 @@ impl Validator<'_> {
             // `Copy`, and consumes the word otherwise (D7 of `uniform-words`).
             Rvalue::Unbox(operand) | Rvalue::UnboxOrNull(operand) => {
                 let safe = matches!(rvalue, Rvalue::UnboxOrNull(_));
-                if !ty.has_word_form() || (safe && !matches!(ty, Type::Nullable(_))) {
+                if !(ty.has_word_form() || self.is_object_word(ty))
+                    || (safe && !matches!(ty, Type::Nullable(_)))
+                {
                     self.report(format!("{} unboxes into a {}", at, ty));
                 }
                 if let Some(found) = self.operand_type(operand, at) {
@@ -1181,8 +1206,14 @@ impl Validator<'_> {
                         Type::Reference {
                             mutable: false,
                             inner,
-                        } => inner.is_word() && self.types.is_copy(ty),
-                        other => other.is_word() && !self.types.is_copy(ty),
+                        } => {
+                            (inner.is_word() || self.is_object_word(inner))
+                                && self.types.is_copy(ty)
+                        }
+                        other => {
+                            (other.is_word() || self.is_object_word(other))
+                                && !self.types.is_copy(ty)
+                        }
                     };
                     if !fits {
                         self.report(format!("{} unboxes a {} into a {}", at, found, ty));
@@ -1190,14 +1221,14 @@ impl Validator<'_> {
                 }
             }
             Rvalue::IsType(operand, tested) => {
-                if !tested.has_word_form() {
+                if !tested.has_word_form() && !self.is_object_word(tested) {
                     self.report(format!("{} tests for a {}", at, tested));
                 }
                 match self.operand_type(operand, at) {
                     Some(Type::Reference {
                         mutable: false,
                         inner,
-                    }) if inner.is_word() => {}
+                    }) if inner.is_word() || self.is_object_word(&inner) => {}
                     Some(found) => self.report(format!("{} tests a {} for a type", at, found)),
                     None => {}
                 }

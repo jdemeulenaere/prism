@@ -1,0 +1,17 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+open class Node {
+    override fun toString(): String = "node"
+}
+
+class Leaf : Node() {
+    override fun toString(): String = super.toString() + "/leaf"
+}
+
+fun main() {
+    val n: Node = Leaf()
+    println(n)
+    println(Node() == Node())
+}

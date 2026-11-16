@@ -1786,9 +1786,29 @@ pub enum BinaryOperator {
     LessOrEqual,
     Greater,
     GreaterOrEqual,
+    /// `===` and `!==`: one object, whatever `equals` says (D15 of
+    /// `interfaces-and-inheritance`).
+    Identical,
+    NotIdentical,
 }
 
 impl BinaryOperator {
+    /// Whether it is `==`, `!=`, `===` or `!==`.
+    pub fn is_equality(self) -> bool {
+        matches!(
+            self,
+            BinaryOperator::Equal
+                | BinaryOperator::NotEqual
+                | BinaryOperator::Identical
+                | BinaryOperator::NotIdentical
+        )
+    }
+
+    /// Whether it holds when its operands are equal: `==` or `===`.
+    pub fn is_positive_equality(self) -> bool {
+        matches!(self, BinaryOperator::Equal | BinaryOperator::Identical)
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             BinaryOperator::Add => "+",
@@ -1802,6 +1822,8 @@ impl BinaryOperator {
             BinaryOperator::LessOrEqual => "<=",
             BinaryOperator::Greater => ">",
             BinaryOperator::GreaterOrEqual => ">=",
+            BinaryOperator::Identical => "===",
+            BinaryOperator::NotIdentical => "!==",
         }
     }
 

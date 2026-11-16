@@ -1697,6 +1697,16 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                         let equal = self.equality(&ty, left, right)?;
                         Ok(Lowered::Scalar(self.builder.ins().bxor_imm_s(equal, 1)))
                     }
+                    // One object, whatever `equals` says: the references of class values, and
+                    // the runtime's identity of words (D15 of `interfaces-and-inheritance`).
+                    BinaryOperator::Identical | BinaryOperator::NotIdentical => {
+                        let identical = self.identity(&ty, left, right)?;
+                        Ok(Lowered::Scalar(if *operator == BinaryOperator::Identical {
+                            identical
+                        } else {
+                            self.builder.ins().bxor_imm_s(identical, 1)
+                        }))
+                    }
                     _ => self.binary(*operator, &ty, left, right, span),
                 }
             }
@@ -1791,6 +1801,31 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             &mut self.compared_functions,
         );
         comparison.equality(ty, left.compared(), right.compared())
+    }
+
+    /// `left === right` over values of `ty`, as a `Bool`: the references of class values, `null`
+    /// being 0, and the runtime's identity of words (D15 of `interfaces-and-inheritance`).
+    fn identity(
+        &mut self,
+        ty: &Type,
+        left: Lowered,
+        right: Lowered,
+    ) -> Result<Value, BackendError> {
+        let (mut left, mut right) = (left.scalar()?, right.scalar()?);
+        // The operands may be borrows of the values compared: read through them.
+        let mut ty = ty;
+        while let Type::Reference { inner, .. } = ty {
+            left = self.builder.ins().load(types::I64, aligned(), left, 0);
+            right = self.builder.ins().load(types::I64, aligned(), right, 0);
+            ty = inner;
+        }
+        let word = ty.is_word() || matches!(ty, Type::Nullable(inner) if inner.is_word());
+        if word {
+            let function = self.runtime_function("prism_rt_word_identical")?;
+            let call = self.builder.ins().call(function, &[left, right]);
+            return Ok(self.builder.inst_results(call)[0]);
+        }
+        Ok(self.builder.ins().icmp(IntCC::Equal, left, right))
     }
 
     fn binary(

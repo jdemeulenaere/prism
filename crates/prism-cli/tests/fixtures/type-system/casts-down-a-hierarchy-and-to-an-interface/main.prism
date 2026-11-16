@@ -1,0 +1,14 @@
+// expect: ok
+interface Named
+
+open class Shape
+
+class Circle(val r: Int) : Shape(), Named
+
+fun f(s: Shape, n: Named, a: Any): Int {
+    val c: Circle = s as Circle
+    val d: Circle? = n as? Circle
+    val e: Named = a as Named
+    val up: Shape = c as Shape
+    return c.r
+}

@@ -87,6 +87,32 @@ impl<M: Module> BodyLowering<'_, '_, M> {
         self.builder.ins().jump(found, &[descriptor.into()]);
         self.builder.switch_to_block(found);
         let descriptor = self.builder.block_params(found)[0];
+        let fail = self.builder.create_block();
+        let hit = self.builder.create_block();
+        let entry = self.directory_probe(descriptor, id, hit, fail);
+        self.builder.switch_to_block(fail);
+        self.builder.set_cold_block(fail);
+        self.class_cast_failed_named(word, name, span)?;
+        self.builder.switch_to_block(hit);
+        Ok(self.builder.ins().load(
+            pointer,
+            MemFlagsData::trusted(),
+            entry,
+            -(DIRECTORY_ENTRY_SIZE as i32) + 8,
+        ))
+    }
+
+    /// Ends the current block with the probe of the directory of `descriptor` for the
+    /// interface of id `id` (D8): a branch to `hit` when its entry names the interface, and to
+    /// `fail` when the descriptor has no tables or the entry names another. Gives the address
+    /// just past the entry, valid in `hit`: its id is 16 bytes before, its table 8 before.
+    pub(super) fn directory_probe(
+        &mut self,
+        descriptor: Value,
+        id: u64,
+        hit: cranelift_codegen::ir::Block,
+        fail: cranelift_codegen::ir::Block,
+    ) -> Value {
         // The directory word; 0 for a type without tables.
         let directory = self.builder.ins().load(
             types::I64,
@@ -94,7 +120,6 @@ impl<M: Module> BodyLowering<'_, '_, M> {
             descriptor,
             DIRECTORY_WORD_OFFSET,
         );
-        let fail = self.builder.create_block();
         let probe = self.builder.create_block();
         self.builder.ins().brif(directory, probe, &[], fail, &[]);
         self.builder.switch_to_block(probe);
@@ -122,17 +147,118 @@ impl<M: Module> BodyLowering<'_, '_, M> {
             .builder
             .ins()
             .icmp_imm_u(IntCC::Equal, entry_id, id as i64);
-        let hit = self.builder.create_block();
         self.builder.ins().brif(matches, hit, &[], fail, &[]);
-        self.builder.switch_to_block(fail);
-        self.builder.set_cold_block(fail);
-        self.class_cast_failed_named(word, name, span)?;
-        self.builder.switch_to_block(hit);
-        Ok(self.builder.ins().load(
-            pointer,
+        entry
+    }
+
+    /// Ends the current block with the test of `word` for the class `class` or the interface
+    /// `interface` (D16): a branch to `pass` when it holds an object of it or of a subtype, and
+    /// to `fail` otherwise. A class at depth `k` below 8 is found at entry `k` of the
+    /// descriptor's display, a deeper one by the runtime; an interface by the directory's
+    /// probe. Nothing is loaded through the word before it is known to be a reference, and a
+    /// descriptor without tables (a box's, a struct share's) fails.
+    pub(super) fn hierarchy_check(
+        &mut self,
+        word: Value,
+        target: &prism_typed_tree::NominalId,
+        pass: cranelift_codegen::ir::Block,
+        fail: cranelift_codegen::ir::Block,
+    ) -> Result<(), BackendError> {
+        let pointer = self.pointer();
+        let id = self.context.claimed_type_id(target);
+        let load = self.builder.create_block();
+        let reference = crate::word::is_reference(&mut self.builder, word);
+        self.builder.ins().brif(reference, load, &[], fail, &[]);
+        self.builder.switch_to_block(load);
+        let descriptor = crate::word::descriptor_word(&mut self.builder, pointer, word);
+        if self.context.file.types.is_interface(target) {
+            self.directory_probe(descriptor, id, pass, fail);
+            return Ok(());
+        }
+        let tables = self.builder.create_block();
+        let directory = self.builder.ins().load(
+            types::I64,
             MemFlagsData::trusted(),
-            entry,
-            -(DIRECTORY_ENTRY_SIZE as i32) + 8,
-        ))
+            descriptor,
+            DIRECTORY_WORD_OFFSET,
+        );
+        self.builder.ins().brif(directory, tables, &[], fail, &[]);
+        self.builder.switch_to_block(tables);
+        self.display_check(word, descriptor, target, pass, fail)
+    }
+
+    /// [`Self::hierarchy_check`] of a word that refers to an object of a class, which has
+    /// tables: an interface is probed for directly, a class read from the display directly.
+    pub(super) fn object_hierarchy_check(
+        &mut self,
+        word: Value,
+        target: &prism_typed_tree::NominalId,
+        pass: cranelift_codegen::ir::Block,
+        fail: cranelift_codegen::ir::Block,
+    ) -> Result<(), BackendError> {
+        let pointer = self.pointer();
+        let descriptor = crate::word::descriptor_word(&mut self.builder, pointer, word);
+        if self.context.file.types.is_interface(target) {
+            let id = self.context.claimed_type_id(target);
+            self.directory_probe(descriptor, id, pass, fail);
+            return Ok(());
+        }
+        self.display_check(word, descriptor, target, pass, fail)
+    }
+
+    /// Ends the current block with the test of the descriptor `descriptor` of the object
+    /// `word`, which has tables, for the class `target`: entry `k` of the display for a class
+    /// at depth `k` below 8, the runtime for a deeper one.
+    fn display_check(
+        &mut self,
+        word: Value,
+        descriptor: Value,
+        target: &prism_typed_tree::NominalId,
+        pass: cranelift_codegen::ir::Block,
+        fail: cranelift_codegen::ir::Block,
+    ) -> Result<(), BackendError> {
+        let id = self.context.claimed_type_id(target);
+        let depth = self.context.file.types.superclass_chain(target).len() - 1;
+        if depth < prism_object::DISPLAY_LENGTH {
+            let found = self.builder.ins().load(
+                types::I64,
+                MemFlagsData::trusted(),
+                descriptor,
+                (prism_object::DISPLAY_OFFSET + 8 * depth) as i32,
+            );
+            let matches = self
+                .builder
+                .ins()
+                .icmp_imm_u(IntCC::Equal, found, id as i64);
+            self.builder.ins().brif(matches, pass, &[], fail, &[]);
+        } else {
+            let id = self.builder.ins().iconst(types::I64, id as i64);
+            let depth = self.builder.ins().iconst(types::I32, depth as i64);
+            let function = self.runtime_function("prism_rt_class_is")?;
+            let call = self.builder.ins().call(function, &[word, id, depth]);
+            let matches = self.builder.inst_results(call)[0];
+            self.builder.ins().brif(matches, pass, &[], fail, &[]);
+        }
+        Ok(())
+    }
+
+    /// The class or interface a test or cast for `ty`, which is not nullable, checks with
+    /// [`Self::hierarchy_check`]: an interface, or a class, which is a share of its contents
+    /// from MIR on.
+    pub(super) fn hierarchy_target(
+        &self,
+        ty: &prism_typed_tree::Type,
+    ) -> Option<prism_typed_tree::NominalId> {
+        let types_table = &self.context.file.types;
+        match ty {
+            prism_typed_tree::Type::Interface { id, .. } => Some(id.clone()),
+            prism_typed_tree::Type::Rc(contents) => match contents.as_ref() {
+                prism_typed_tree::Type::Struct { id, .. } if types_table.is_class(id) => {
+                    Some(id.clone())
+                }
+                _ => None,
+            },
+            _ => None,
+        }
     }
 }

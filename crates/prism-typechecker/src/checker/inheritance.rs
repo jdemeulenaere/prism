@@ -1157,6 +1157,31 @@ impl TypeChecker {
 
     // --- `super` (D5).
 
+    /// Makes the call `id` of a member of `Any` through `super`, where no supertype overrides
+    /// the member, a call of its inherited body, which does not dispatch (D15): `Any.toString`
+    /// would reach the object's own override again.
+    pub(super) fn redirect_to_any_default(
+        &mut self,
+        id: prism_typed_tree::ExpressionId,
+        member: &str,
+    ) {
+        let Some(default) = prism_typed_tree::hierarchy::any_default(&function_key(member)) else {
+            return;
+        };
+        if let prism_typed_tree::ExpressionKind::Call(call) =
+            &mut self.builder.body_mut().expressions[id].kind
+        {
+            if let prism_typed_tree::Callee::Function(path) = &mut call.callee {
+                if path.module == default.module
+                    && path.receiver == Some(Type::Any)
+                    && path.name == member
+                {
+                    *path = default;
+                }
+            }
+        }
+    }
+
     /// The supertype a `super` or `super<T>` in the body of the class `id` names for the
     /// member `name`: the superclass or the one interface that implements it, or `T`. Reports
     /// `E4046` for a `super<T>` that names no direct supertype, an ambiguous `super`, and a

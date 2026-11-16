@@ -77,10 +77,12 @@ All your code runs on the UI thread. `Dispatchers.Default`, `IO` and `Main` are 
 
 ## 5. Classes
 
-- **A class is Kotlin's.** `class Todo(val id: Int, var title: String, done: Boolean = false) { ... }` with properties, initializers, `init` blocks, member functions, getters and setters, `private set`, nested classes. An object is shared by every variable, property, list and lambda that holds it, and `==` on two objects is identity until `equals` can be overridden.
+- **A class is Kotlin's.** `class Todo(val id: Int, var title: String, done: Boolean = false) { ... }` with properties, initializers, `init` blocks, member functions, getters and setters, `private set`, nested classes. An object is shared by every variable, property, list and lambda that holds it, and `==` calls `equals`, which is identity unless the class overrides it.
 - **Write the type of a member another file uses.** `val items = mutableStateListOf<Todo>()` is fine inside its file; another file reading `model.items` asks for `val items: SnapshotStateList<Todo> = ...`, and the error quotes that line. A literal's type counts as written (`var count = 0`).
 - **Strings and lists in an object, until they are objects themselves.** Read them in place (`todo.title.length`, `for (x in model.items)`, `println(todo.title)`); to take one out, write `.clone()` (`val t = todo.title.clone()`), and declare a list that changes as a `var` property. The compiler says so where it matters.
-- **Not yet.** Secondary constructors, two member functions of one name, supertypes, `override`, `by`, `data class`, `enum class`, `object`, generic classes.
+- **Inheritance is Kotlin's.** `open` and `abstract` classes, `interface` with default methods and `fun interface`, `override`, `final override`, `protected`, `super.f()` and `super<I>.f()`, and the members of `Any` (`equals`, `hashCode`, `toString`) overridden like any other. An override called while the superclass is constructed sees the subclass's properties unset, as in Kotlin: a number reads 0, an object property throws `UninitializedPropertyAccessException`.
+- **`is`, `as` and smart casts work on objects.** `if (s is Circle) s.radius`, `x as Named`, `x as? Shape`, through `&&`, `return` and casts, as in Kotlin. An `open` property, an `override` that is still open, and a property of an interface are not smart cast, since a subclass may give them a getter: read the property into a `val` first.
+- **Not yet.** Secondary constructors, two member functions of one name, `by`, `data class`, `enum class`, `sealed`, `object` declarations, `when` with `is` branches, generic classes, a subclass of a class of another file.
 - **Sealed types.** Declare the subclasses in the same file as the sealed class or interface.
 - **Not supported.** Class delegation (`class A(b: B) : I by b`): write the forwarding methods. A named class inside a function: declare it `private` in the file. Also `contract { }`, `provideDelegate` and `expect`/`actual`.
 

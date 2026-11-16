@@ -1,0 +1,17 @@
+// expect: ok
+open class Shape {
+    fun area(): Int = 1
+}
+
+open class Round : Shape()
+
+class Circle : Round()
+
+fun f(x: Any, flag: Boolean): Int {
+    if (flag) {
+        if (x !is Circle) return 0
+    } else {
+        if (x !is Round) return 0
+    }
+    return x.area()
+}

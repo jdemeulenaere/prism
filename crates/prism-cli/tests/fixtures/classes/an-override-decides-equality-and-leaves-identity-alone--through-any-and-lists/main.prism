@@ -1,0 +1,25 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/collections/list_of
+
+class Point(val x: Int) {
+    override fun equals(other: Any?): Boolean = other is Point && other.x == x
+}
+
+class Plain(val x: Int)
+
+fun main() {
+    val a = Point(1)
+    val b = Point(1)
+    println(a == b)
+    println((a as Any) == (b as Any))
+    println(listOf(a) == listOf(b))
+    println(a === b)
+    val p = Plain(1)
+    val q = Plain(1)
+    println(p == q)
+    println((p as Any) == (q as Any))
+    println(listOf(p) == listOf(q))
+    println(listOf(p) == listOf(p))
+}

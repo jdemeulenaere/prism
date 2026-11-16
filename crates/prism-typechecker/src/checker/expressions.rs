@@ -545,7 +545,7 @@ impl TypeChecker {
                     {
                         id
                     }
-                    _ => self.narrowed(id),
+                    _ => self.narrowed_read(id),
                 }
             }
 
@@ -1494,7 +1494,11 @@ impl TypeChecker {
                 };
                 let (node, is_var) =
                     self.build_member_access(base, member, *is_safe_nav, expr.span);
-                let node = if narrow { self.narrowed(node) } else { node };
+                let node = if narrow {
+                    self.narrowed_read(node)
+                } else {
+                    node
+                };
                 // An enum variant is a fresh temporary rather than a field.
                 let writable = match is_var {
                     // A property read is a temporary, writable unless reached through a shared
@@ -1583,8 +1587,8 @@ pub(super) fn binary_operator(op: BinaryOp) -> BinaryOperator {
         BinaryOp::LtEq => BinaryOperator::LessOrEqual,
         BinaryOp::Gt => BinaryOperator::Greater,
         BinaryOp::GtEq => BinaryOperator::GreaterOrEqual,
-        BinaryOp::Identical => BinaryOperator::Equal,
-        BinaryOp::NotIdentical => BinaryOperator::NotEqual,
+        BinaryOp::Identical => BinaryOperator::Identical,
+        BinaryOp::NotIdentical => BinaryOperator::NotIdentical,
         BinaryOp::And
         | BinaryOp::Or
         | BinaryOp::Elvis

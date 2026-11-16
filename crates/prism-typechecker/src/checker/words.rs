@@ -38,7 +38,7 @@ impl TypeChecker {
         let operator = if negated { "!is" } else { "is" };
         self.check_annotation_names(ty);
         let target = self.lower_type(ty);
-        let value = self.with_origin(Origin::Value, |c| c.infer_read(operand));
+        let value = self.with_origin(Origin::Value, |c| c.infer_declared_read(operand));
         let value = self.peel_reference_nodes(value);
         let found = self.ty(value);
         if found == Type::Error || target == Type::Error {
@@ -49,10 +49,13 @@ impl TypeChecker {
         }
         let kind = ExpressionKind::TypeTest {
             value,
-            target,
+            target: target.clone(),
             negated,
         };
-        self.add(kind, Type::Bool, span)
+        let node = self.add(kind, Type::Bool, span);
+        // An object's test gives its path the type (D17 of `interfaces-and-inheritance`).
+        self.record_type_test(node, value, &target, negated);
+        node
     }
 
     /// `operand as ty`, or `operand as? ty` when `safe` (D7): the plain conversion when the
@@ -98,6 +101,11 @@ impl TypeChecker {
         if !self.is_checkable(operator, &word, &target, operand.span, ty.span) {
             return self.error_node(vec![value], span);
         }
+        // The code after `p as T` knows that `p` is a `T` (D17 of
+        // `interfaces-and-inheritance`).
+        if !safe {
+            self.record_cast(value, &target);
+        }
         let (kind, result) = if safe {
             (CoercionKind::UnboxOrNull, target.nullable())
         } else {
@@ -133,7 +141,16 @@ impl TypeChecker {
         operand_span: Span,
         target_span: Span,
     ) -> bool {
-        if !found.is_word() {
+        // An object of a class or an interface type is tested as the word that refers to it
+        // (D16 of `interfaces-and-inheritance`).
+        let object = |ty: &Type| {
+            let inner = match ty {
+                Type::Nullable(inner) => inner.as_ref(),
+                other => other,
+            };
+            matches!(inner, Type::Class { .. } | Type::Interface { .. })
+        };
+        if !found.is_word() && !object(found) {
             self.errors.push(TypeError::InvalidTypeTest {
                 operator,
                 reason: InvalidTypeTestReason::OperandNotAWord(found.clone()),
@@ -147,6 +164,7 @@ impl TypeChecker {
         };
         let reason = match payload {
             _ if self.types.has_word_form(target) => return true,
+            Type::Class { .. } | Type::Interface { .. } => return true,
             // A type parameter does not exist when the program runs.
             Type::Parameter(parameter) => {
                 InvalidTypeTestReason::TypeParameter(parameter.name.clone())

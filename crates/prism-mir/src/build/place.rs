@@ -816,12 +816,31 @@ impl Builder<'_> {
                 } else {
                     self.operand(value)
                 };
-                let destination = self.destination_or_temporary(destination, ty, span);
                 let rvalue = match kind {
                     CoercionKind::Unbox => Rvalue::Unbox(operand),
                     _ => Rvalue::UnboxOrNull(operand),
                 };
-                self.assign(destination, rvalue, span);
+                // A cast to an interface tests for the interface, which its destination's
+                // type, a word, no longer names: it unboxes into a temporary of the
+                // interface type first (D16 of `interfaces-and-inheritance`).
+                let interface = match ty {
+                    Type::Interface { .. } => true,
+                    Type::Nullable(inner) => matches!(inner.as_ref(), Type::Interface { .. }),
+                    _ => false,
+                };
+                if let (true, Some(destination)) = (interface, destination) {
+                    let temporary = self.new_temporary(ty.clone(), span);
+                    self.assign(Place::local(temporary), rvalue, span);
+                    let destination = destination.clone();
+                    self.assign(
+                        destination,
+                        Rvalue::Use(Operand::Move(Place::local(temporary), span)),
+                        span,
+                    );
+                } else {
+                    let destination = self.destination_or_temporary(destination, ty, span);
+                    self.assign(destination, rvalue, span);
+                }
             }
         }
     }

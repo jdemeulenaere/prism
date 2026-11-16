@@ -1,0 +1,15 @@
+// expect: ok
+open class Shape
+
+class Circle(val r: Int) : Shape()
+
+open class Holder(val fixed: Shape) {
+    open val loose: Shape = fixed
+}
+
+fun f(h: Holder): Int {
+    if (h.fixed is Circle) {
+        return h.fixed.r
+    }
+    return 0
+}

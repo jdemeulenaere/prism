@@ -1,2 +1,7 @@
 // expect: E4005
 fun f(x: Any): Double = if (x is Double) x else 0.0
+
+fun g(x: Any): Double {
+    val t = x is Double
+    return x
+}

@@ -1,0 +1,13 @@
+// expect: ok
+interface Named
+
+open class Shape : Named
+
+class Circle : Shape()
+
+class Square : Shape()
+
+fun g(flag: Boolean): Shape {
+    val s = if (flag) Circle() else Square()
+    return s
+}

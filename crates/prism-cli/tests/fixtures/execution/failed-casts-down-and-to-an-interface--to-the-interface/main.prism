@@ -1,0 +1,12 @@
+// expect: ok
+// run: 101
+interface Named
+
+open class Shape
+
+class Circle : Shape()
+
+fun main() {
+    val s: Shape = Shape()
+    val n = s as Named
+}

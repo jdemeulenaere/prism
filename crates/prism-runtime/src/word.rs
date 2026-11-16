@@ -33,7 +33,10 @@ use prism_object::word::{
     id_of, is_narrow, is_reference, payload, tag, tag_of, BOOLEAN, BYTE, CHAR, FIRST_ASSIGNED_ID,
     FLOAT, INT, SHORT,
 };
-use prism_object::{Location, ObjectHeader, TypeDescriptor, BOX_FLAG, NO_CYCLE_FLAG};
+use prism_object::{
+    Location, ObjectHeader, TypeDescriptor, BOX_FLAG, CLASS_FLAG, EQUALS_TAKES_WORD_FLAG,
+    NO_CYCLE_FLAG,
+};
 use std::cell::Cell;
 
 /// The fingerprint of a type the runtime defines: the text `prism-runtime:` and the type's
@@ -401,6 +404,8 @@ pub unsafe extern "C" fn prism_rt_word_clone_at(destination: *mut u64, source: *
 ///    with every NaN one value; a share compares its contents. So a box never equals a share,
 ///    nor a box of the other number type.
 /// 4. An object whose descriptor has no equality entry equals only itself.
+/// 5. An object of a class that overrides `equals` (bit 2 of its flags) is equal to what its
+///    override says, whatever the right word holds (D15 of `interfaces-and-inheritance`).
 ///
 /// # Safety
 ///
@@ -413,8 +418,37 @@ pub unsafe extern "C" fn prism_rt_word_equals(left: u64, right: u64) -> u8 {
     u8::from(different_words_equal(left, right))
 }
 
+/// `===` on two words (D16 of `classes`, D15 of `interfaces-and-inheritance`): 1 when they
+/// hold one object, else 0. Two boxes of one number are one value, as for `==`; an object of
+/// a class is only itself, whatever its `equals` says.
+///
+/// # Safety
+///
+/// As for [`prism_rt_word_equals`].
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_word_identical(left: u64, right: u64) -> u8 {
+    if left == right {
+        return 1;
+    }
+    if is_reference(left) {
+        let descriptor = &*(*ObjectHeader::of(left as *mut u8)).descriptor;
+        if descriptor.flags & CLASS_FLAG != 0 {
+            return 0;
+        }
+    }
+    u8::from(different_words_equal(left, right))
+}
+
 /// [`prism_rt_word_equals`] of two words that are not identical.
 unsafe fn different_words_equal(left: u64, right: u64) -> bool {
+    if is_reference(left) {
+        let descriptor = &*(*ObjectHeader::of(left as *mut u8)).descriptor;
+        if descriptor.flags & EQUALS_TAKES_WORD_FLAG != 0 {
+            if let Some(equals) = descriptor.equals {
+                return equals(left as *const u8, right as *const u8) != 0;
+            }
+        }
+    }
     if is_reference(left) && is_reference(right) {
         let left_descriptor = &*(*ObjectHeader::of(left as *mut u8)).descriptor;
         let right_descriptor = &*(*ObjectHeader::of(right as *mut u8)).descriptor;
@@ -485,6 +519,9 @@ unsafe fn hash_of(word: u64) -> i32 {
         let descriptor = &*(*ObjectHeader::of(word as *mut u8)).descriptor;
         return match descriptor.hash {
             Some(hash) => hash(word as *const u8),
+            // A class's default is the identity hash, as Kotlin's, even when it overrides
+            // `equals` alone.
+            None if descriptor.flags & CLASS_FLAG != 0 => fold(word),
             None if descriptor.equals.is_some() => hash_of_fingerprint(&descriptor.fingerprint),
             None => fold(word),
         };
@@ -568,6 +605,41 @@ pub unsafe extern "C" fn prism_rt_word_to_string(result: *mut PrismString, value
             None => result.write(default_text("?", value as i32)),
         },
     }
+}
+
+/// The identity hash of the word at `value`: for an object, a hash of its address, whatever
+/// its class overrides, the inherited body of `hashCode()` (D15 of
+/// `interfaces-and-inheritance`); for anything else, its hash.
+///
+/// # Safety
+///
+/// As for [`prism_rt_word_hash`].
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_word_identity_hash(value: *const u64) -> i32 {
+    let word = *value;
+    if is_reference(word) {
+        fold(word)
+    } else {
+        hash_of(word)
+    }
+}
+
+/// Writes to `result` the default text of the word at `value`, the inherited body of
+/// `toString()` (D15 of `interfaces-and-inheritance`): for an object, its type's name, `@` and
+/// its `hashCode()` in hexadecimal, whatever its class's `toString()` says; for anything else,
+/// its text.
+///
+/// # Safety
+///
+/// As for [`prism_rt_word_to_string`].
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_word_default_text(result: *mut PrismString, value: *const u64) {
+    let word = *value;
+    if is_reference(word) {
+        let descriptor = &*(*ObjectHeader::of(word as *mut u8)).descriptor;
+        return result.write(default_text(descriptor.name(), hash_of(word)));
+    }
+    prism_rt_word_to_string(result, value)
 }
 
 /// Kotlin's default `toString()`: the type's name, `@` and the hash in hexadecimal.

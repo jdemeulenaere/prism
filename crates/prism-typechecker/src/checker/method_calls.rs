@@ -112,6 +112,7 @@ impl TypeChecker {
             };
             let id = self.method_call_on(call, receiver, false, false, span);
             self.super_call = saved;
+            self.redirect_to_any_default(id, member);
             return id;
         }
         let is_place = self.is_place(target) || self.is_optional_place(target);

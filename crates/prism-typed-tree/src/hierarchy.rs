@@ -20,6 +20,26 @@ pub const FUNCTION_KEY_SUFFIX: &str = "()";
 /// The three members of `Any` every class table starts with (D15), at positions 0, 1 and 2.
 pub const ANY_MEMBERS: [&str; 3] = ["equals()", "hashCode()", "toString()"];
 
+/// The module of `Any`'s members and of their inherited bodies (D15).
+pub const ANY_MEMBER_MODULE: &str = "prism/core/primitives";
+
+/// The extension of [`ANY_MEMBER_MODULE`] that is the inherited body of the member of `Any`
+/// keyed `key`, which never dispatches: what positions 0 to 2 of a class that does not
+/// override the member hold, and what `super` reaches at the root (D15).
+pub fn any_default(key: &str) -> Option<crate::DeclarationPath> {
+    let name = match key {
+        "equals()" => "identityEquals",
+        "hashCode()" => "identityHashCode",
+        "toString()" => "defaultToString",
+        _ => return None,
+    };
+    Some(crate::DeclarationPath::extension(
+        ANY_MEMBER_MODULE,
+        crate::Type::Any,
+        name,
+    ))
+}
+
 /// A member a class or an interface declares, as its tables see it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TableMember {
@@ -272,6 +292,20 @@ impl TypeTable {
     /// declaration with a body in its superclass chain, `id` first; else the one body the
     /// interfaces it implements give, a body that overrides another counting alone; else the
     /// inherited body of a member of `Any`.
+    /// Whether an object that a value of the class `id` refers to may override `equals`
+    /// (D15): its class or a superclass does, or a subclass, which may be another file's, may.
+    pub fn may_override_equals(&self, id: &NominalId) -> bool {
+        let Some(hierarchy) = self.class_hierarchy(id) else {
+            return false;
+        };
+        hierarchy.is_open
+            || hierarchy.is_abstract
+            || matches!(
+                self.implementation(id, ANY_MEMBERS[0]),
+                Implementation::Declared(_)
+            )
+    }
+
     pub fn implementation(&self, id: &NominalId, key: &str) -> Implementation {
         let chain = if self.is_interface(id) {
             vec![id.clone()]

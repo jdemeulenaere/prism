@@ -788,8 +788,19 @@ impl Validator<'_> {
                     CoercionKind::Unbox | CoercionKind::UnboxOrNull => {
                         if self.error_free {
                             let safe = *kind == CoercionKind::UnboxOrNull;
-                            if !value_ty.as_ref().is_some_and(Type::is_word)
-                                || !self.types.has_word_form(&ty)
+                            // An object of a class or an interface is unboxed as the word
+                            // that refers to it (D16 of `interfaces-and-inheritance`).
+                            let object = |ty: &Type| {
+                                let inner = match ty {
+                                    Type::Nullable(inner) => inner.as_ref(),
+                                    other => other,
+                                };
+                                matches!(inner, Type::Class { .. } | Type::Interface { .. })
+                            };
+                            if !value_ty
+                                .as_ref()
+                                .is_some_and(|value| value.is_word() || object(value))
+                                || !(self.types.has_word_form(&ty) || object(&ty))
                                 || (safe && !matches!(ty, Type::Nullable(_)))
                             {
                                 let message = format!(
@@ -824,10 +835,29 @@ impl Validator<'_> {
                 self.expression(*value);
                 self.expect_type_of_node(id, &Type::Bool, "type test");
                 if self.error_free {
-                    if !self.type_of(*value).is_some_and(Type::is_word) {
+                    // An object of a class or an interface is tested as the word that
+                    // refers to it (D16 of `interfaces-and-inheritance`).
+                    let object = |ty: &Type| {
+                        let mut inner = ty;
+                        while let Type::Reference {
+                            inner: referent, ..
+                        } = inner
+                        {
+                            inner = referent;
+                        }
+                        let inner = match inner {
+                            Type::Nullable(inner) => inner.as_ref(),
+                            other => other,
+                        };
+                        matches!(inner, Type::Class { .. } | Type::Interface { .. })
+                    };
+                    if !self
+                        .type_of(*value)
+                        .is_some_and(|ty| ty.is_word() || object(ty))
+                    {
                         self.report(format!("type test {} of a value that is no word", id.0));
                     }
-                    if !self.types.has_word_form(target) {
+                    if !self.types.has_word_form(target) && !object(target) {
                         self.report(format!("type test {} for {}", id.0, target));
                     }
                     // The operand is read in place: never moved.

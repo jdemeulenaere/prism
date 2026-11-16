@@ -53,7 +53,7 @@ pub fn representation(ty: &Type, pointer: MachineType) -> Option<Representation>
 pub fn is_pointer(ty: &Type) -> bool {
     matches!(
         ty,
-        Type::Reference { .. } | Type::Heap(_) | Type::Rc(_) | Type::Any
+        Type::Reference { .. } | Type::Heap(_) | Type::Rc(_) | Type::Any | Type::Interface { .. }
     )
 }
 
@@ -73,7 +73,11 @@ pub fn machine_type(ty: &Type, pointer: MachineType) -> Option<MachineType> {
         Type::Double => Some(types::F64),
         Type::Bool => Some(types::I8),
         Type::Char => Some(types::I32),
-        Type::Reference { .. } | Type::Heap(_) | Type::Rc(_) | Type::Any => Some(pointer),
+        Type::Reference { .. }
+        | Type::Heap(_)
+        | Type::Rc(_)
+        | Type::Any
+        | Type::Interface { .. } => Some(pointer),
         Type::Nullable(inner) if is_pointer(inner) => Some(pointer),
         _ => None,
     }

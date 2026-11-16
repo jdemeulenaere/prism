@@ -10,7 +10,7 @@
 use super::TypeChecker;
 use crate::error::{SmartCastObstacle, TypeError};
 use crate::flow::{Fact, FactList, Implications, Impossible, PathId};
-use crate::types::Type;
+use crate::types::{Type, TypeRelations};
 use prism_ast::decl::Declaration;
 use prism_ast::types::TypeKind;
 use prism_ast::Span;
@@ -188,6 +188,12 @@ impl TypeChecker {
             ExpressionKind::NonNullPayload { nullable } if in_chain => {
                 let nullable = *nullable;
                 self.path_of(nullable, intern, in_chain)
+            }
+            // A stored property of a class whose storage is checked: the property's path, as
+            // a field (D17 of `interfaces-and-inheritance`).
+            ExpressionKind::PropertyPayload { storage, .. } => {
+                let storage = *storage;
+                self.path_of(storage, intern, in_chain)
             }
             ExpressionKind::Local(local) => {
                 let local = *local;
@@ -450,6 +456,129 @@ impl TypeChecker {
                 _ => return receivers,
             };
         }
+    }
+
+    /// Records what the test `node`, `operand is target` (or `!is` when `negated`), gives: the
+    /// operand's stable path has the type `target` where the test holds (D17 of
+    /// `interfaces-and-inheritance`), and is not `null` when the type is not nullable.
+    pub(super) fn record_type_test(
+        &mut self,
+        node: ExpressionId,
+        operand: ExpressionId,
+        target: &Type,
+        negated: bool,
+    ) {
+        let Some(facts) = self.type_facts(operand, target) else {
+            return;
+        };
+        let implications = if negated {
+            Implications {
+                when_true: FactList::default(),
+                when_false: facts,
+            }
+        } else {
+            Implications {
+                when_true: facts,
+                when_false: FactList::default(),
+            }
+        };
+        self.builder.flow.set_condition(node, implications);
+    }
+
+    /// What `operand` having the type `target` says: its stable path is a `target`, and a value
+    /// of each superclass of it, so that two branches that tested two subclasses meet as their
+    /// common superclass (D17 of `interfaces-and-inheritance`); and it is not `null`. `None`
+    /// when the operand is no stable path or the type is nullable.
+    fn type_facts(&mut self, operand: ExpressionId, target: &Type) -> Option<FactList> {
+        let mut operand = operand;
+        loop {
+            match self.builder.kind(operand) {
+                ExpressionKind::Move { place } | ExpressionKind::Copy { place } => {
+                    operand = *place;
+                }
+                ExpressionKind::Borrow { place, .. } => operand = *place,
+                _ => break,
+            }
+        }
+        let path = self.path_of(operand, true, false)?;
+        let mut types = vec![target.clone()];
+        match target {
+            Type::Nullable(_) => return None,
+            Type::Class { id, arguments } if arguments.is_empty() => {
+                types.extend(
+                    self.types
+                        .superclass_chain(id)
+                        .into_iter()
+                        .skip(1)
+                        .map(Type::plain_class),
+                );
+            }
+            _ => {}
+        }
+        let fact = Fact {
+            not_null: true,
+            types,
+        };
+        Some(self.builder.flow.list_of(path, fact))
+    }
+
+    /// Learns, for the code after the cast, that `operand` has the type `target`: `p as T`
+    /// (D17 of `interfaces-and-inheritance`).
+    pub(super) fn record_cast(&mut self, operand: ExpressionId, target: &Type) {
+        if let Some(facts) = self.type_facts(operand, target) {
+            self.builder.flow.assume(&facts);
+        }
+    }
+
+    /// The node `id`, a place just built for a read, narrowed by what the facts say: to its
+    /// payload when it is not `null` ([`Self::narrowed`]), then to the type an `is` test gave
+    /// it (D17 of `interfaces-and-inheritance`). A type narrows a read to the cast that cannot
+    /// fail there: the checked unbox of D16, which reads the same word.
+    pub(super) fn narrowed_read(&mut self, id: ExpressionId) -> ExpressionId {
+        if self.builder.flow.is_idle() {
+            return id;
+        }
+        let narrowed = self.narrowed(id);
+        let Some(path) = self.path_of(id, false, false) else {
+            return narrowed;
+        };
+        let Some(fact) = self.builder.flow.read(path) else {
+            return narrowed;
+        };
+        let declared = self.builder.type_of(narrowed).clone();
+        // The type the facts give that says the most: one that each other one, and the
+        // declared type, is a supertype of; else the one tested last.
+        let Some(target) = fact
+            .types
+            .iter()
+            .rev()
+            .find(|ty| {
+                fact.types
+                    .iter()
+                    .all(|other| ty.is_assignable_in(other, &self.types))
+            })
+            .or(fact.types.last())
+            .cloned()
+        else {
+            return narrowed;
+        };
+        if declared.is_assignable_in(&target, &self.types) || declared == Type::Error {
+            return narrowed;
+        }
+        let span = self.builder.span_of(id);
+        let value = if self.is_copy(&target) {
+            self.peel_reference_nodes(narrowed)
+        } else {
+            self.infer_clone_call(narrowed, false, &[], span)
+        };
+        self.add(
+            ExpressionKind::Coerce {
+                value,
+                kind: CoercionKind::Unbox,
+            },
+            target,
+            span,
+        )
     }
 
     /// Records what the test `node`, `operand == null` (`equal`) or `operand != null`, gives.

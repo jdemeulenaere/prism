@@ -116,7 +116,9 @@ pub(crate) fn word_form(ty: &Type, machine: Option<MachineType>) -> Option<WordF
             number_form(machine?)
         }
         Type::Rc(_) => Some(WordForm::Share),
-        Type::Any => Some(WordForm::Word),
+        // An interface value is a word (D2 of `interfaces-and-inheritance`); a test for an
+        // interface is the directory's (D16).
+        Type::Any | Type::Interface { .. } => Some(WordForm::Word),
         _ => None,
     }
 }

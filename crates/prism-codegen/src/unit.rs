@@ -284,6 +284,8 @@ const DESCRIPTOR_FLAGS_OFFSET: usize = std::mem::offset_of!(prism_runtime::TypeD
 const DESCRIPTOR_DROP_OFFSET: usize = std::mem::offset_of!(prism_runtime::TypeDescriptor, drop);
 const DESCRIPTOR_TRACE_OFFSET: usize = std::mem::offset_of!(prism_runtime::TypeDescriptor, trace);
 const DESCRIPTOR_EQUALS_OFFSET: usize = std::mem::offset_of!(prism_runtime::TypeDescriptor, equals);
+const DESCRIPTOR_HASH_OFFSET: usize = std::mem::offset_of!(prism_runtime::TypeDescriptor, hash);
+const DESCRIPTOR_TEXT_OFFSET: usize = std::mem::offset_of!(prism_runtime::TypeDescriptor, text);
 const DESCRIPTOR_NAME_OFFSET: usize = std::mem::offset_of!(prism_runtime::TypeDescriptor, name);
 const DESCRIPTOR_NAME_LENGTH_OFFSET: usize =
     std::mem::offset_of!(prism_runtime::TypeDescriptor, name_length);
@@ -948,6 +950,23 @@ impl<'m, M: Module> UnitContext<'m, M> {
         if class.is_some() {
             flags |= prism_runtime::CLASS_FLAG;
         }
+        // The adapters of a class that overrides a member of `Any` (D15 of
+        // `interfaces-and-inheritance`); bit 2: its equality entry takes any word.
+        let mut adapters = Vec::new();
+        if let (Some(_), false, Type::Struct { id, .. }) = (&class, imported_class, ty) {
+            for member in crate::adapters::AnyMember::ALL {
+                let key = prism_typed_tree::hierarchy::ANY_MEMBERS[member.position()];
+                if matches!(
+                    self.file.types.implementation(id, key),
+                    prism_typed_tree::hierarchy::Implementation::Declared(_)
+                ) {
+                    adapters.push((member, self.adapter(member)?));
+                    if member == crate::adapters::AnyMember::Equals {
+                        flags |= prism_object::EQUALS_TAKES_WORD_FLAG;
+                    }
+                }
+            }
+        }
         let word = self.pointer.bytes() as usize;
         debug_assert_eq!(word, 8, "type descriptors are laid out for 64-bit targets");
         // A class's tables around its descriptor (D8 of `interfaces-and-inheritance`).
@@ -1029,6 +1048,15 @@ impl<'m, M: Module> UnitContext<'m, M> {
         if let Some(equals) = equals {
             let equals = self.module.declare_func_in_data(equals, &mut description);
             description.write_function_addr(at(DESCRIPTOR_EQUALS_OFFSET), equals);
+        }
+        for (member, adapter) in adapters {
+            let offset = match member {
+                crate::adapters::AnyMember::Equals => DESCRIPTOR_EQUALS_OFFSET,
+                crate::adapters::AnyMember::HashCode => DESCRIPTOR_HASH_OFFSET,
+                crate::adapters::AnyMember::ToString => DESCRIPTOR_TEXT_OFFSET,
+            };
+            let adapter = self.module.declare_func_in_data(adapter, &mut description);
+            description.write_function_addr(at(offset), adapter);
         }
         let text = self.module.declare_data_in_data(text, &mut description);
         description.write_data_addr(at(DESCRIPTOR_NAME_OFFSET), text, 0);

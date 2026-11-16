@@ -56,8 +56,14 @@ impl Builder<'_> {
         span: Span,
     ) {
         let destination = self.destination_or_temporary(destination, ty, span);
-        let is_equality = matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual);
+        let is_equality = operator.is_equality();
         if is_equality && (self.is_null(left) || self.is_null(right)) {
+            // Against `null`, identity and equality are one test: the tag.
+            let operator = if operator.is_positive_equality() {
+                BinaryOperator::Equal
+            } else {
+                BinaryOperator::NotEqual
+            };
             let other = if self.is_null(right) { left } else { right };
             let other_span = self.expression(other).span;
             // A `?.` chain ending in a nullable place that is not `Copy` (`u?.nick` with

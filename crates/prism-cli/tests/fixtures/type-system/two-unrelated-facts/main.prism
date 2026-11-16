@@ -1,0 +1,10 @@
+// expect: E4006
+interface Named {
+    fun id(): Int
+}
+
+open class Shape {
+    fun area(): Int = 1
+}
+
+fun f(x: Any): Int = if (x is Shape && x is Named) x.id() + x.area() else 0

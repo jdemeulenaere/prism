@@ -2,17 +2,17 @@ class main::Shape (size 8, align 8, reference)
 contents of main::Shape (size 0, align 1)
   tables of main::Shape
     display main::Shape
-    0 equals() -> <Any>
-    1 hashCode() -> <Any>
-    2 toString() -> <Any>
+    0 equals() -> prism/core/primitives::Any.identityEquals
+    1 hashCode() -> prism/core/primitives::Any.identityHashCode
+    2 toString() -> prism/core/primitives::Any.defaultToString
     3 area() -> main::main.Shape.area
 class main::Circle (size 8, align 8, reference)
 contents of main::Circle (size 0, align 1)
   tables of main::Circle
     display main::Shape, main::Circle
-    0 equals() -> <Any>
-    1 hashCode() -> <Any>
-    2 toString() -> <Any>
+    0 equals() -> prism/core/primitives::Any.identityEquals
+    1 hashCode() -> prism/core/primitives::Any.identityHashCode
+    2 toString() -> prism/core/primitives::Any.defaultToString
     3 area() -> main::main.Shape.area
     as main::Named
     0 id() -> main::main.Circle.id

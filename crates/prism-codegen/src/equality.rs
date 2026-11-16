@@ -473,6 +473,82 @@ impl<'r, 'b, 'm, M: Module> Comparison<'r, 'b, 'm, M> {
         }
     }
 
+    /// Whether the objects values of the class reference type `ty` refer to may override
+    /// `equals` (D15 of `interfaces-and-inheritance`).
+    fn may_override_equals(&self, ty: &Type) -> bool {
+        let shared = match ty {
+            Type::Nullable(inner) => inner.as_ref(),
+            other => other,
+        };
+        match shared {
+            Type::Rc(contents) => match contents.as_ref() {
+                Type::Struct { id, .. } => self.context.file.types.may_override_equals(id),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// Joins what the object `left` says of `right`, a class value or `null`, by D15 of
+    /// `interfaces-and-inheritance`: not equal when its descriptor's equality entry is null,
+    /// which means that its class does not override `equals`; otherwise the call of position 0
+    /// of its class table, the override, which takes its receiver and its argument as owned
+    /// values: one more reference to each.
+    fn call_equality_entry(&mut self, left: Value, right: Value) -> Result<(), BackendError> {
+        self.flush();
+        let pointer = self.context.pointer;
+        let flags = MemFlagsData::trusted();
+        let descriptor = self.builder.ins().load(pointer, flags, left, -8);
+        let entry = self.builder.ins().load(
+            pointer,
+            flags,
+            descriptor,
+            std::mem::offset_of!(prism_runtime::TypeDescriptor, equals) as i32,
+        );
+        let has_entry = self.builder.ins().icmp_imm_s(IntCC::NotEqual, entry, 0);
+        let unequal = self.builder.ins().iconst(types::I8, 0);
+        let signature = crate::representation::signature(
+            &[Type::Any, Type::Any.nullable()],
+            &Type::Bool,
+            self.context.call_conv,
+            pointer,
+        );
+        self.if_both_present(has_entry, unequal, |comparison| {
+            comparison.flush();
+            crate::glue::retain_share(comparison.builder, left);
+            let retain = comparison.builder.create_block();
+            let retained = comparison.builder.create_block();
+            comparison
+                .builder
+                .ins()
+                .brif(right, retain, &[], retained, &[]);
+            comparison.builder.switch_to_block(retain);
+            crate::glue::retain_share(comparison.builder, right);
+            comparison.builder.ins().jump(retained, &[]);
+            comparison.builder.switch_to_block(retained);
+            let slot = comparison.builder.ins().load(
+                pointer,
+                flags,
+                descriptor,
+                prism_object::CLASS_TABLE_OFFSET as i32,
+            );
+            let code = comparison.builder.ins().load(pointer, flags, slot, 0);
+            let signature = comparison.builder.import_signature(signature);
+            let call = comparison
+                .builder
+                .ins()
+                .call_indirect(signature, code, &[left, right]);
+            let results = comparison.builder.inst_results(call).to_vec();
+            // An error escaping an `equals` override that `==` runs ends the program, as for
+            // an `equals` operator (D15 of `error-returns`).
+            if let [_, word] = results[..] {
+                crate::errors::fatal_if_error(comparison.builder, comparison.context, word)?;
+            }
+            comparison.join(results[0]);
+            Ok(())
+        })
+    }
+
     /// Whether `ty` is a struct or enum with an `equals` operator.
     fn has_equality_operator(&self, ty: &Type) -> bool {
         self.context.file.types.has_equality_operator(ty)
@@ -671,11 +747,22 @@ impl<'r, 'b, 'm, M: Module> Comparison<'r, 'b, 'm, M> {
             // Two objects of a class are equal when they are one object: the references
             // compare, `null` being the reference 0 (D16 of `classes`).
             ty if self.is_object_reference(ty) => {
-                let equal = self
-                    .builder
-                    .ins()
-                    .icmp(IntCC::Equal, left.scalar()?, right.scalar()?);
-                self.join(equal);
+                let (left, right) = (left.scalar()?, right.scalar()?);
+                let identical = self.builder.ins().icmp(IntCC::Equal, left, right);
+                if self.may_override_equals(ty) {
+                    // Kotlin's `left?.equals(right) ?: (right === null)` (D15 of
+                    // `interfaces-and-inheritance`): one object, or both `null`, is equal; else
+                    // a present left object answers through its equality entry, which is null
+                    // when its class does not override `equals`.
+                    let present = self.builder.ins().icmp_imm_s(IntCC::NotEqual, left, 0);
+                    let different = self.builder.ins().bxor_imm_s(identical, 1);
+                    let ask = self.builder.ins().band(present, different);
+                    self.if_both_present(ask, identical, |comparison| {
+                        comparison.call_equality_entry(left, right)
+                    })?;
+                } else {
+                    self.join(identical);
+                }
             }
             // The contents of boxes that may reach themselves compare in equality glue, which
             // ends the expansion (D13 of `heap-boxes`).

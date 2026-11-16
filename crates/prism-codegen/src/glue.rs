@@ -302,6 +302,9 @@ pub struct GlueTable {
     /// `compose-transform`), by closure and kind.
     environment_functions: HashMap<(BodyId, EnvironmentFunction), FuncId>,
     queued_environment_functions: Vec<(BodyId, EnvironmentFunction, String, FuncId)>,
+    /// The unit's adapters to the members of `Any` (D15 of `interfaces-and-inheritance`).
+    pub(crate) adapters: HashMap<crate::adapters::AnyMember, FuncId>,
+    pub(crate) queued_adapters: Vec<(crate::adapters::AnyMember, String, FuncId)>,
 }
 
 /// A function of a keepable closure's environment (D9 of `compose-transform`).
@@ -591,6 +594,14 @@ impl<M: Module> UnitContext<'_, M> {
                     symbol,
                     id,
                     function: function_ir,
+                    contract: None,
+                });
+            } else if let Some((member, symbol, id)) = self.glue.queued_adapters.pop() {
+                let function = self.lower_adapter(member, id, builder_context)?;
+                lowered.push(LoweredFunction {
+                    symbol,
+                    id,
+                    function,
                     contract: None,
                 });
             } else if let Some((body, symbol, id)) = self.glue.queued_environment_drops.pop() {

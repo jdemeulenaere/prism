@@ -3789,6 +3789,66 @@ fn a_virtual_call_in_the_ir_dump() {
     assert!(!f.contains("main.Shape.area#slot"), "{}", f);
 }
 
+/// code-generation: "Tests in the IR dump" (D16 of `interfaces-and-inheritance`): a class
+/// value's test reads its display, a word's tests the word first, and none calls the runtime.
+#[test]
+fn tests_in_the_ir_dump() {
+    let directory = single_file(
+        "tests-ir",
+        "interface Named\nopen class Shape\nclass Circle : Shape(), Named\nfun f(s: Shape, a: Any?): Boolean = s is Circle || a is Shape || a is Named\n",
+    );
+    let dump = prism(&["dump-clif", "main.prism"], &directory);
+    assert_eq!(dump.status.code(), Some(0), "{}", stderr(&dump));
+    let dump = stdout(&dump);
+    let f = function_ir(&dump, "main::f");
+    let lines: Vec<&str> = f.lines().map(str::trim).collect();
+    // The test of `s`: its descriptor, entry 1 of the display, one comparison.
+    let header = lines
+        .iter()
+        .position(|line| line.ends_with("-8") && line.contains("load.i64"))
+        .unwrap_or_else(|| panic!("no load of a descriptor in\n{}", f));
+    assert!(lines[header + 1].ends_with("+136"), "{}", f);
+    assert!(lines[header + 2].contains("iconst.i64"), "{}", f);
+    assert!(lines[header + 3].contains("icmp eq"), "{}", f);
+    // The tests of `a` test the word before loading through it.
+    assert!(f.contains("rotr"), "no test of bit 0 in\n{}", f);
+    assert!(
+        !f.contains("call fn") || !f.contains("prism_rt_class_is"),
+        "{}",
+        f
+    );
+    assert!(!dump.contains("prism_rt_word_is"), "{}", f);
+}
+
+/// code-generation: "Equality in the IR dump" (D15 of `interfaces-and-inheritance`): `==` on
+/// a final class without an override compares words; on an open class it reads the equality
+/// entry and calls position 0 where it is set.
+#[test]
+fn equality_in_the_ir_dump() {
+    let directory = single_file(
+        "equality-ir",
+        "class Leaf(val id: Int)\npublic open class Node(val id: Int)\nfun f(a: Leaf, b: Leaf, c: Node, d: Node): Boolean = a == b || c == d\n",
+    );
+    let dump = prism(&["dump-clif", "main.prism"], &directory);
+    assert_eq!(dump.status.code(), Some(0), "{}", stderr(&dump));
+    let dump = stdout(&dump);
+    let f = function_ir(&dump, "main::f");
+    assert_eq!(
+        f.matches("+32").count(),
+        1,
+        "one load of an equality entry in\n{}",
+        f
+    );
+    assert_eq!(
+        f.matches("+192").count(),
+        1,
+        "one load of position 0 in\n{}",
+        f
+    );
+    assert_eq!(f.matches("call_indirect").count(), 1, "{}", f);
+    assert!(f.contains("icmp eq"), "{}", f);
+}
+
 /// code-generation: "An interface call in the IR dump" (D9 of `interfaces-and-inheritance`).
 #[test]
 fn an_interface_call_in_the_ir_dump() {

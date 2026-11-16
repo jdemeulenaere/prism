@@ -1,0 +1,6 @@
+// expect: E4002
+class A
+
+class B
+
+fun f(a: A, b: B): Boolean = a == b

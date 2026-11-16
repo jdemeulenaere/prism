@@ -1,0 +1,10 @@
+// expect: ok
+interface Named
+
+open class Shape
+
+class Circle : Shape(), Named
+
+class Other
+
+fun f(s: Shape, n: Named?, c: Circle): Boolean = s is Circle || s is Named || n is Shape || n !is Named? || c is Shape || s is Other

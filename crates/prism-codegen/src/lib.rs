@@ -2,6 +2,7 @@
 //! code in memory with Cranelift and links the files of a program through a function table (the
 //! `code-generation` spec; D1 of `codegen-core`).
 
+mod adapters;
 pub mod artifact;
 pub mod contract;
 pub mod dump;

@@ -1,0 +1,15 @@
+// expect: E4006
+import /prism/collections/list
+
+open class Shape
+
+class Circle(val r: Int) : Shape()
+
+fun e(shapes: List<Shape>): Int {
+    var s = shapes[0]
+    if (s is Circle) {
+        s = shapes[1]
+        return s.r
+    }
+    return 0
+}

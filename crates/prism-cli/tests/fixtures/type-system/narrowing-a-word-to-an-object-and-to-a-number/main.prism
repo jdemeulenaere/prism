@@ -1,0 +1,20 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+interface Named {
+    fun id(): Int
+}
+
+class Todo(val n: Int) : Named {
+    override fun id(): Int = n
+}
+
+fun show(x: Any?): Int = if (x is Todo) x.n else if (x is Named) x.id() else if (x is Int) x + 1 else if (x is Double) x.toInt() else 0
+
+fun main() {
+    println(show(Todo(4)))
+    println(show(41))
+    println(show(2.5))
+    println(show(null))
+}

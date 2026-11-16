@@ -21,6 +21,20 @@ fn lower(ty: &mut Type) {
     }
 }
 
+/// Lowers the type a test or a cast checks for: an interface, or the nullable of one, stays
+/// itself, since the test reads the interface's id (D16 of `interfaces-and-inheritance`);
+/// everything else is lowered.
+fn lower_tested(ty: &mut Type) {
+    let interface = match ty {
+        Type::Interface { .. } => true,
+        Type::Nullable(inner) => matches!(inner.as_ref(), Type::Interface { .. }),
+        _ => false,
+    };
+    if !interface {
+        lower(ty);
+    }
+}
+
 fn lower_all(types: &mut [Type]) {
     for ty in types {
         lower(ty);
@@ -76,9 +90,15 @@ fn lower_body(body: &mut Body) {
         lower(&mut local.ty);
     }
     for (_, expression) in body.expressions.iter_mut() {
-        lower(&mut expression.ty);
+        match &expression.kind {
+            ExpressionKind::Coerce {
+                kind: crate::tree::CoercionKind::Unbox | crate::tree::CoercionKind::UnboxOrNull,
+                ..
+            } => lower_tested(&mut expression.ty),
+            _ => lower(&mut expression.ty),
+        }
         match &mut expression.kind {
-            ExpressionKind::TypeTest { target, .. } => lower(target),
+            ExpressionKind::TypeTest { target, .. } => lower_tested(target),
             ExpressionKind::Call(call) => lower_call(call),
             ExpressionKind::Construct { fields, .. } => {
                 for field in fields {

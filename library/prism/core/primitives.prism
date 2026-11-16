@@ -33,6 +33,22 @@ public fun Bool.toString(): String = prism_rt_bool_to_string(this)
 // The one-character text of this `Char`.
 public fun Char.toString(): String = prism_rt_char_to_string(this)
 
+// Kotlin's `equals`: whether this value equals `other`, as `==` says. An object of a class
+// that overrides `equals` answers through its override.
+public fun Any.equals(other: Any?): Boolean = prism_rt_word_equals_at(this, other)
+
+// The inherited body of `equals` for an object, identity, which never dispatches: what a
+// class that does not override `equals` holds in its table, and what `super.equals` reaches
+// at the root.
+internal fun Any.identityEquals(other: Any?): Boolean = this === other
+
+// The inherited body of `hashCode` for an object, the identity hash, which never dispatches.
+internal fun Any.identityHashCode(): Int = prism_rt_word_identity_hash(this)
+
+// The inherited body of `toString` for an object: its class's qualified name, `@` and its
+// `hashCode()` in hexadecimal, whatever its own `toString` says.
+internal fun Any.defaultToString(): String = prism_rt_word_default_text(this)
+
 // Kotlin's hash code of the value this `Any` holds: 1231 or 1237 for a `Boolean`, the code of
 // a `Char`, a number's value or bits folded to 32 bits, and for a shared value a hash that
 // two equal values have in common.
@@ -62,6 +78,15 @@ private external fun prism_rt_bool_to_string(value: Bool): String
 
 // The runtime's entry that writes the one-character text of `value` to the result.
 private external fun prism_rt_char_to_string(value: Char): String
+
+// The runtime's entry that compares two words as `==` does.
+private external fun prism_rt_word_equals_at(left: &Any, right: &Any?): Bool
+
+// The runtime's entry that gives the identity hash of the object a word holds.
+private external fun prism_rt_word_identity_hash(value: &Any): Int
+
+// The runtime's entry that writes the default text of the object a word holds to the result.
+private external fun prism_rt_word_default_text(value: &Any): String
 
 // The runtime's entry that gives the hash code of the value a word holds.
 private external fun prism_rt_word_hash(value: &Any): Int

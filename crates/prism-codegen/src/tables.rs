@@ -89,9 +89,17 @@ impl ClassTables {
 fn filler(types: &TypeTable, class: &NominalId, key: &str) -> Filler {
     match types.implementation(class, key) {
         Implementation::Declared(owner) => Filler::Slot(implementation_symbol(types, &owner, key)),
-        Implementation::Any | Implementation::Abstract | Implementation::Ambiguous(_) => {
-            Filler::Empty
-        }
+        Implementation::Any => any_filler(key),
+        Implementation::Abstract | Implementation::Ambiguous(_) => Filler::Empty,
+    }
+}
+
+/// The filler of a member of `Any` a class does not override: the slot of its inherited body
+/// in the library (D15).
+fn any_filler(key: &str) -> Filler {
+    match prism_typed_tree::hierarchy::any_default(key) {
+        Some(path) => Filler::Slot(function_symbol(&path)),
+        None => Filler::Empty,
     }
 }
 
@@ -131,6 +139,7 @@ pub fn class_tables(types: &TypeTable, id: &NominalId) -> ClassTables {
                 Implementation::Declared(owner) => {
                     Filler::Slot(implementation_symbol(types, &owner, &position.key))
                 }
+                Implementation::Any => any_filler(&position.key),
                 _ => Filler::Empty,
             };
             (position.key, filler)

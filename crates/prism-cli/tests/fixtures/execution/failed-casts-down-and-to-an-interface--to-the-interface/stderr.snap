@@ -1,0 +1,2 @@
+panic: class cast: main::Shape cannot be cast to main::Named
+  at main.prism:11:13

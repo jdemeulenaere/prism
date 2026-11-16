@@ -1,0 +1,22 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+open class Money(val cents: Int) {
+    override fun equals(other: Any?): Boolean = other is Money && other.cents == cents
+
+    override fun hashCode(): Int = cents
+}
+
+class Price(cents: Int) : Money(cents)
+
+fun main() {
+    val a: Money = Price(5)
+    val b = Money(5)
+    val n: Money? = null
+    println(a == b)
+    println(a != b)
+    println(a === b)
+    println(n == a)
+    println(a == n)
+}

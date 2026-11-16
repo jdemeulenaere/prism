@@ -1399,6 +1399,100 @@ fn emitted_descriptor(artifact: &crate::UnitArtifact, symbol: &str) -> Option<Em
     })
 }
 
+/// code-generation: "Entries of a class with and without overrides" (D15 of
+/// `interfaces-and-inheritance`): a class that overrides none of `Any`'s members has null
+/// equality, hash and text entries; one that does has the unit's adapters for those it
+/// overrides, inherited overrides included, and bit 2 when it overrides `equals`. The unit
+/// defines each adapter once.
+#[test]
+fn entries_of_a_class_with_and_without_overrides() {
+    use crate::artifact::{DataContents, RelocationTarget};
+    use prism_runtime::TypeDescriptor;
+    use std::mem::offset_of;
+    let file = lower_source(
+        "class Plain(val x: Int)\n\
+         open class Point(val x: Int) {\n\
+             override fun equals(other: Any?): Boolean = other is Point && other.x == x\n\
+             override fun hashCode(): Int = x\n\
+         }\n\
+         class Named : Point(0) { override fun toString(): String = \"n\" }\n\
+         fun make(): Plain = Plain(1)\n\
+         fun other(): Named = Named()\n",
+    );
+    let artifact = unit_artifact(&file);
+    // The descriptor starts after its class's directory: where the name's relocation, at 64
+    // of the descriptor, says.
+    let descriptor = |class: &str| {
+        let symbol = format!("main#type(main::{})", class);
+        let object = artifact
+            .data
+            .iter()
+            .find(|object| object.name == symbol)
+            .unwrap_or_else(|| panic!("no {}", symbol));
+        let bytes = match &object.contents {
+            DataContents::Bytes(bytes) => bytes.clone(),
+            DataContents::Zeros(length) => vec![0; *length],
+        };
+        let targets: Vec<(usize, String)> = object
+            .relocations
+            .iter()
+            .filter_map(|relocation| match &relocation.target {
+                RelocationTarget::Function(name) | RelocationTarget::Data(name) => {
+                    Some((relocation.offset as usize, name.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        let name = offset_of!(TypeDescriptor, name);
+        let start = targets
+            .iter()
+            .find(|(_, target)| target.contains("#text"))
+            .map(|(offset, _)| offset - name)
+            .expect("a name");
+        let flags_at = start + offset_of!(TypeDescriptor, flags);
+        let flags = u32::from_le_bytes(bytes[flags_at..flags_at + 4].try_into().unwrap());
+        let entry = |offset: usize| {
+            targets
+                .iter()
+                .find(|(at, _)| *at == start + offset)
+                .map(|(_, target)| target.clone())
+        };
+        (
+            flags,
+            entry(offset_of!(TypeDescriptor, equals)),
+            entry(offset_of!(TypeDescriptor, hash)),
+            entry(offset_of!(TypeDescriptor, text)),
+        )
+    };
+    let (flags, equals, hash, text) = descriptor("Plain");
+    assert_eq!(flags, 9);
+    assert_eq!((equals, hash, text), (None, None, None));
+    let (flags, equals, hash, text) = descriptor("Point");
+    assert_eq!(flags & 4, 4);
+    assert_eq!(equals.as_deref(), Some("main#adapter(equals)"));
+    assert_eq!(hash.as_deref(), Some("main#adapter(hashCode)"));
+    assert_eq!(text, None);
+    let (flags, equals, hash, text) = descriptor("Named");
+    assert_eq!(flags & 4, 4);
+    assert_eq!(equals.as_deref(), Some("main#adapter(equals)"));
+    assert_eq!(hash.as_deref(), Some("main#adapter(hashCode)"));
+    assert_eq!(text.as_deref(), Some("main#adapter(toString)"));
+    let adapters: Vec<&str> = artifact
+        .functions
+        .iter()
+        .map(|function| function.name.as_str())
+        .filter(|name| name.contains("#adapter("))
+        .collect();
+    assert_eq!(
+        adapters,
+        [
+            "main#adapter(equals)",
+            "main#adapter(hashCode)",
+            "main#adapter(toString)"
+        ]
+    );
+}
+
 /// code-generation: "The record matches the runtime's" (D3 and D4 of `object-headers`, D12 of
 /// `uniform-words`): the bytes and relocations a unit emits for a type are the runtime's
 /// `TypeDescriptor`, field by field. Here the record of the contents of a share the unit

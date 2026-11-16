@@ -1,0 +1,17 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+open class Shape
+
+class Circle(val r: Int) : Shape()
+
+class Square : Shape()
+
+fun main() {
+    val a: Any = Circle(2)
+    println(a is Shape)
+    println(a is Circle)
+    println(a is Square)
+    println((a as Shape) === a)
+}

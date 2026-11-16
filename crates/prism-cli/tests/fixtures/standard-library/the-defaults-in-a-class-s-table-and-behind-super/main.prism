@@ -1,0 +1,20 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+open class Node
+
+class Leaf : Node() {
+    override fun toString(): String = "leaf of " + super.toString()
+
+    override fun hashCode(): Int = super.hashCode() + 1
+}
+
+fun main() {
+    val l = Leaf()
+    val n = Node()
+    println(l.toString().length > 16)
+    println(l.hashCode() - 1 == (l as Node).hashCode() - 1)
+    println(n.equals(n))
+    println(n.equals(l))
+}

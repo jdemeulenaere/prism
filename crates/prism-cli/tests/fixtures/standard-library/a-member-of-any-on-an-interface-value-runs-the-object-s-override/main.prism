@@ -1,0 +1,22 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+interface Named
+
+class Tag(val n: Int) : Named {
+    override fun toString(): String = "tag $n"
+
+    override fun equals(other: Any?): Boolean = other is Tag && other.n == n
+
+    override fun hashCode(): Int = n
+}
+
+fun main() {
+    val a: Named = Tag(1)
+    val b: Named = Tag(1)
+    println(a.toString())
+    println(a.equals(b))
+    println(a == b)
+    println(a.hashCode())
+}

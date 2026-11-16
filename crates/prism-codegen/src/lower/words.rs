@@ -119,6 +119,11 @@ impl<M: Module> BodyLowering<'_, '_, M> {
         fail: Block,
     ) -> Result<(), BackendError> {
         let pointer = self.pointer();
+        // A class or an interface: its id in the object's tables (D16 of
+        // `interfaces-and-inheritance`).
+        if let Some(target) = self.hierarchy_target(ty) {
+            return self.hierarchy_check(word, &target, pass, fail);
+        }
         match self.word_form(ty)? {
             // The low half of the word is the tag.
             WordForm::Immediate { id, .. } => {
@@ -167,6 +172,49 @@ impl<M: Module> BodyLowering<'_, '_, M> {
         Ok(())
     }
 
+    /// Whether `operand` is a class value that is not nullable, or a borrow of one: a word
+    /// that refers to an object with tables, which a test reads without testing it first
+    /// (D16 of `interfaces-and-inheritance`).
+    fn is_class_object(&self, operand: &Operand) -> bool {
+        let mut ty = match self.operand_type(operand) {
+            Some(ty) => ty,
+            None => return false,
+        };
+        while let Type::Reference { inner, .. } = ty {
+            ty = *inner;
+        }
+        matches!(ty, Type::Rc(_)) && self.context.file.types.is_object_reference(&ty)
+    }
+
+    /// [`Self::word_check`], but for a class target over a word known to be an object
+    /// (`object`), which is tested by its display alone.
+    fn checked_word(
+        &mut self,
+        word: Value,
+        ty: &Type,
+        object: bool,
+        pass: Block,
+        fail: Block,
+    ) -> Result<(), BackendError> {
+        if object {
+            if let Some(target) = self.hierarchy_target(ty) {
+                return self.object_hierarchy_check(word, &target, pass, fail);
+            }
+        }
+        self.word_check(word, ty, pass, fail)
+    }
+
+    /// Whether values of `ty` are the word of an object: a class value, an interface value, or
+    /// the nullable of one.
+    fn is_object_word(&self, ty: &Type) -> bool {
+        let inner = match ty {
+            Type::Nullable(inner) => inner.as_ref(),
+            other => other,
+        };
+        matches!(inner, Type::Interface { .. })
+            || self.context.file.types.is_object_reference(inner)
+    }
+
     /// The address of the unit's descriptor of `ty`, after the directory of a class's tables
     /// (D8 of `interfaces-and-inheritance`).
     pub(super) fn descriptor_address(
@@ -189,6 +237,9 @@ impl<M: Module> BodyLowering<'_, '_, M> {
     /// runtime's of a box, and null for a type tested without one.
     fn tested_descriptor(&mut self, ty: &Type) -> Result<Value, BackendError> {
         let pointer = self.pointer();
+        if self.hierarchy_target(ty).is_some() {
+            return Ok(self.builder.ins().iconst(pointer, 0));
+        }
         match (self.word_form(ty)?, ty) {
             (WordForm::Share, Type::Rc(contents)) => {
                 self.descriptor_address(contents, DescriptorEntries::NONE)
@@ -230,6 +281,13 @@ impl<M: Module> BodyLowering<'_, '_, M> {
                 false,
             )),
             ty if ty.is_word() => Ok((value, true)),
+            // A class or an interface value is the word of its object (D16 of
+            // `interfaces-and-inheritance`), and so is the nullable of one.
+            ty if self.is_object_word(&ty) => Ok((value, true)),
+            Type::Reference { inner, .. } if self.is_object_word(&inner) => Ok((
+                self.builder.ins().load(types::I64, aligned(), value, 0),
+                false,
+            )),
             other => Err(BackendError::new(format!(
                 "a test of a {}, which is not a word",
                 other
@@ -283,7 +341,8 @@ impl<M: Module> BodyLowering<'_, '_, M> {
             self.builder.ins().brif(word, test, &[], null, &[]);
             self.builder.switch_to_block(test);
         }
-        self.word_check(word, &target, pass, fail)?;
+        let object = self.is_class_object(operand);
+        self.checked_word(word, &target, object, pass, fail)?;
 
         self.builder.switch_to_block(pass);
         let contents = self.word_contents(word, &target)?;
@@ -397,6 +456,7 @@ impl<M: Module> BodyLowering<'_, '_, M> {
         let types = &self.context.file.types;
         let name = match ty {
             Type::Rc(contents) if types.is_class_contents(contents) => contents.qualified(),
+            Type::Interface { id, .. } => format!("{}::{}", id.module, id.name),
             Type::Nullable(inner) => match inner.as_ref() {
                 Type::Rc(contents) if types.is_class_contents(contents) => {
                     format!("{}?", contents.qualified())
@@ -451,7 +511,7 @@ impl<M: Module> BodyLowering<'_, '_, M> {
             other => (other, false),
         };
         let form = self.word_form(target)?;
-        if word::tests_in_place(form) {
+        if word::tests_in_place(form) && self.hierarchy_target(target).is_none() {
             let holds = match form {
                 WordForm::Immediate { id, .. } => word::has_tag(&mut self.builder, word, id),
                 // Every word is an `Any?`, and every word but 0 an `Any`.
@@ -474,7 +534,8 @@ impl<M: Module> BodyLowering<'_, '_, M> {
             self.builder.ins().brif(word, test, &[], pass, &[]);
             self.builder.switch_to_block(test);
         }
-        self.word_check(word, target, pass, fail)?;
+        let object = self.is_class_object(operand);
+        self.checked_word(word, target, object, pass, fail)?;
         self.builder.switch_to_block(pass);
         let yes = self.builder.ins().iconst(types::I8, 1);
         self.builder.ins().jump(done, &[yes.into()]);

@@ -1076,7 +1076,7 @@ impl TypeError {
                 operator, reason, ..
             } => match reason {
                 InvalidTypeTestReason::OperandNotAWord(found) => format!(
-                    "'{}' cannot test or cast a '{}': only an 'Any' or an 'Any?' is tested or cast",
+                    "'{}' cannot test or cast a '{}': only an 'Any', an object or the nullable of one is tested or cast",
                     operator, found
                 ),
                 InvalidTypeTestReason::NoWordForm(target) => format!(

@@ -1,0 +1,20 @@
+// expect: ok
+open class Shape
+
+class Circle(val r: Int) : Shape()
+
+class Square(val side: Int) : Shape()
+
+fun a(s: Shape): Int = if (s is Circle) s.r else 0
+
+fun b(s: Shape?): Int {
+    if (s !is Square) return 0
+    return s.side
+}
+
+fun c(x: Any): Int {
+    x as Circle
+    return x.r
+}
+
+fun d(s: Shape, t: Shape): Int = if (s is Circle && t is Square) s.r + t.side else 0
