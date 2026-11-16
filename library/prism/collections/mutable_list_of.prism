@@ -4,6 +4,7 @@ package prism.collections
 import /prism/core
 import /prism/core/primitives
 import array_list
+import collection
 import list
 
 // A new list of the elements.

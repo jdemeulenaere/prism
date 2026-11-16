@@ -4,11 +4,11 @@
 // Until the flag day of `kotlin-collections` (task 5.4) the name `List` is still the built-in
 // list, whose members are the extensions below: they belong to the type, and they always take
 // precedence over extensions. Each is a member whether it is an intrinsic, which the compiler
-// types and lowers itself, or written in Prism. `MutableList` declares `List`'s members itself
-// and extends `MutableCollection` directly until then.
+// types and lowers itself, or written in Prism. Until then `MutableList` is declared in
+// `collection.prism`, so that this file, which every workspace file reads for the built-in
+// list's members, imports nothing, and a program that names no collection reads none of the
+// interfaces' files (the owner's decision of 2026-11-17 in `kotlin-collections`).
 package prism.collections
-
-import collection
 
 // The number of elements.
 public intrinsic val <T> List<T>.size: Int
@@ -45,24 +45,3 @@ public intrinsic mut fun <T> List<T>.reverse(): Unit
 
 // Drops every element, keeping the list's buffer.
 public intrinsic mut fun <T> List<T>.clear(): Unit
-
-// Elements in an order, read and written by their index from 0, which may be added and removed
-// anywhere. An index outside `0..<size` raises `IndexOutOfBoundsException`.
-public interface MutableList<E> : MutableCollection<E> {
-    public operator fun get(index: Int): E
-
-    public fun indexOf(element: @UnsafeVariance E): Int
-
-    public fun lastIndexOf(element: @UnsafeVariance E): Int
-
-    // Replaces the element at `index` and gives the element it replaced.
-    public operator fun set(index: Int, element: E): E
-
-    // Inserts `element` at `index`, moving the elements from `index` on one place up.
-    public fun add(index: Int, element: E): Unit
-
-    public fun addAll(index: Int, elements: Collection<E>): Boolean
-
-    // Removes the element at `index` and gives it.
-    public fun removeAt(index: Int): E
-}

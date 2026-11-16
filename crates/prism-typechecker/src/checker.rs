@@ -551,33 +551,30 @@ impl TypeChecker {
     /// collection interfaces below its imports (D-021): the six declaration files' ABIs are
     /// ingested, the rest of the scope is a pointer.
     pub fn with_members(self, members: std::sync::Arc<crate::members::MemberScope>) -> Self {
-        self.with_members_for(members, None)
+        self.with_members_for(members, true)
     }
 
-    /// [`Self::with_members`] for a file whose source is `source`: the declaration files' names
-    /// are ingested only when the source can name one of them, that is when it holds `Iter`,
-    /// `Collection`, `List`, `Set` or `Map`, one of which each of the twelve names contains
-    /// (a file that names none, such as a program that only prints, ingests nothing). Either
-    /// way the six files count as imported, so the members of an interface that an import's
-    /// signature reaches are the file's to use (`m.keys.size`). This is no analysis of the
-    /// build graph: the six files are inputs of every workspace file whatever it names.
+    /// [`Self::with_members`] for a file that reads the declaration files of the collection
+    /// interfaces when `names` (the driver's `prism_library::names_a_collection` of its
+    /// source, which also decides whether the file's inputs hold those files): their names are
+    /// ingested only then, so a file that names none, such as a program that only prints,
+    /// ingests nothing. Either way the six files count as imported, so the members of an
+    /// interface that an import's signature reaches are the file's to use (`m.keys.size`):
+    /// that import's ABI gives the interface's definition.
     pub fn with_members_for(
         mut self,
         members: std::sync::Arc<crate::members::MemberScope>,
-        source: Option<&str>,
+        names: bool,
     ) -> Self {
-        let names = source.is_none_or(|source| {
-            ["Iter", "Collection", "List", "Set", "Map"]
-                .iter()
-                .any(|part| source.contains(part))
-        });
         // The collection interfaces' names, below the file's imports (D-021).
-        for abi in members.name_abis() {
-            if names {
+        if names {
+            for abi in members.name_abis() {
                 self.ingest_built_in_abi(abi);
-            } else {
-                self.direct_imports.insert(abi.module.clone());
-                self.library_modules.insert(abi.module.clone());
+            }
+        } else {
+            for module in crate::intrinsics::NAME_MODULES {
+                self.direct_imports.insert(module.to_string());
+                self.library_modules.insert(module.to_string());
             }
         }
         self.member_scope = Some(members);

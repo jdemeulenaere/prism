@@ -286,27 +286,24 @@ pub fn extract_abis_with(
         }
     };
     // Below the direct imports, a workspace file's built-in names: the collection interfaces
-    // of the declaration member files (D-021), which `member_imports` holds for every workspace
-    // file and no library file.
-    let name_modules: Vec<PathBuf> = graph
-        .nodes
-        .values()
-        .find(|node| !node.is_library())
-        .map(|node| {
-            node.member_imports
-                .iter()
-                .filter(|module| {
-                    graph.get_node(module).is_some_and(|member| {
-                        prism_library::NAME_MODULES.contains(&module_path(member).as_str())
-                    })
-                })
-                .cloned()
-                .collect()
+    // of the declaration member files (D-021), which `member_imports` holds for a workspace
+    // file that can name one (`Library::member_modules_for`) and for no library file.
+    let is_name_module = |module: &PathBuf| {
+        graph.get_node(module).is_some_and(|member| {
+            prism_library::NAME_MODULES.contains(&module_path(member).as_str())
         })
-        .unwrap_or_default();
+    };
     let bind_import = |node: &SourceNode, name: &str| match bind_from(&node.direct_imports, name) {
         Some(binding) => binding.ok(),
-        None if !node.is_library() => bind_from(&name_modules, name).and_then(Result::ok),
+        None if !node.is_library() => {
+            let name_modules: Vec<PathBuf> = node
+                .member_imports
+                .iter()
+                .filter(|module| is_name_module(module))
+                .cloned()
+                .collect();
+            bind_from(&name_modules, name).and_then(Result::ok)
+        }
         None => None,
     };
 
@@ -361,16 +358,18 @@ pub fn extract_abis_with(
         abis.insert(file_path.clone(), abi);
     }
     // The member scope, built once from the member modules' ABIs for every workspace file (D2
-    // of `explicit-library`).
+    // of `explicit-library`): those every workspace file reads, and the collection interfaces'
+    // declaration files when a workspace file reads them, which only such a file ingests.
     let members = graph
         .nodes
         .values()
-        .find(|node| !node.is_library())
-        .map(|node| {
-            let modules: Vec<&FileAbi> = node
-                .member_imports
+        .any(|node| !node.is_library())
+        .then(|| {
+            let modules: Vec<&FileAbi> = graph
+                .library
+                .member_modules()
                 .iter()
-                .filter_map(|module| abis.get(module))
+                .filter_map(|module| abis.get(&prism_resolver::library_key(module)))
                 .collect();
             Arc::new(MemberScope::from_abis(&modules))
         });
@@ -404,7 +403,10 @@ pub fn typecheck_file(
     // file imports what it uses (D2 and D7 of `explicit-library`).
     if !node.is_library() {
         if let Some(members) = &abis.members {
-            checker = checker.with_members_for(Arc::clone(members), Some(&node.source));
+            checker = checker.with_members_for(
+                Arc::clone(members),
+                prism_library::names_a_collection(&node.source),
+            );
         }
     }
 

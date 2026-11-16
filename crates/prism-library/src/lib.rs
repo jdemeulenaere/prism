@@ -486,6 +486,33 @@ pub const NAME_MODULES: &[&str] = &[
     "prism/collections/maps",
 ];
 
+/// The member modules that every workspace file reads: those that declare members of the
+/// built-in types (`42.toString()`, `s.length`, and until the flag day of `kotlin-collections`
+/// the built-in list's `xs.size`), which any expression of the file may reach. The other member
+/// modules, the declaration files of the collection interfaces, are read by a workspace file
+/// only when it can name one of their interfaces ([`names_a_collection`]): a program that names
+/// no collection pays nothing for them (the owner's decision of 2026-11-17 in
+/// `kotlin-collections`). A value of an interface type that a file reaches through an import
+/// brings its members with that import's signature, so it needs no member file.
+pub const MEMBERS_OF_BUILT_IN_TYPES: &[&str] = &[
+    "prism/core/primitives",
+    "prism/core/conversions",
+    "prism/core/bits",
+    "prism/collections/list",
+];
+
+/// Whether `source` can name one of the twelve collection interfaces of [`NAME_MODULES`]: each
+/// of `Iterator`, `MutableIterator`, `Iterable`, `MutableIterable`, `Collection`,
+/// `MutableCollection`, `List`, `MutableList`, `Set`, `MutableSet`, `Map` and `MutableMap`
+/// contains `Iter`, `Collection`, `List`, `Set` or `Map`. A text that holds one of them
+/// elsewhere (a comment, `MapView`) reads the files too, which is only work. A function of the
+/// file's text, so a file's inputs are still read from the file itself.
+pub fn names_a_collection(source: &str) -> bool {
+    ["Iter", "Collection", "List", "Set", "Map"]
+        .iter()
+        .any(|part| source.contains(part))
+}
+
 /// The root package that names the library, which no workspace file may declare (D2).
 pub const ROOT_PACKAGE: &str = "prism";
 
@@ -556,6 +583,17 @@ impl Library {
     /// The member modules' paths, in the order check keys hash them.
     pub fn member_modules(&self) -> &[String] {
         &self.member_modules
+    }
+
+    /// The member modules a workspace file whose source is `source` reads, in the order of
+    /// [`Self::member_modules`]: those of [`MEMBERS_OF_BUILT_IN_TYPES`], and the declaration
+    /// files of the collection interfaces when the source can name one
+    /// ([`names_a_collection`]).
+    pub fn member_modules_for<'a>(&'a self, source: &str) -> impl Iterator<Item = &'a String> {
+        let names = names_a_collection(source);
+        self.member_modules
+            .iter()
+            .filter(move |module| names || MEMBERS_OF_BUILT_IN_TYPES.contains(&module.as_str()))
     }
 }
 

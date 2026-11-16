@@ -355,6 +355,34 @@ fn the_member_modules_declare_members_of_built_in_types() {
     assert!(NAME_MODULES
         .iter()
         .all(|module| MEMBER_MODULES.contains(module)));
+    // Every workspace file reads the members of the built-in types; the interfaces' files only
+    // a file that can name one of them (the owner's decision of 2026-11-17 in
+    // `kotlin-collections`: a program that names no collection pays nothing for them).
+    assert_eq!(
+        prism_library::MEMBERS_OF_BUILT_IN_TYPES,
+        [
+            "prism/core/primitives",
+            "prism/core/conversions",
+            "prism/core/bits",
+            "prism/collections/list",
+        ]
+    );
+    for (source, names) in [
+        ("fun main() { println(1) }", false),
+        ("val xs: List<Int> = listOf()", true),
+        ("fun f(m: MutableMap<Int, Int>) {}", true),
+        ("fun f(s: Set<Int>) {}", true),
+        ("fun f(i: Iterator<Int>) {}", true),
+        ("fun f(c: Collection<Int>) {}", true),
+        ("fun f(c: MutableIterable<Int>) {}", true),
+    ] {
+        assert_eq!(
+            prism_library::names_a_collection(source),
+            names,
+            "{}",
+            source
+        );
+    }
     assert_eq!(
         prism_typechecker::intrinsics::MEMBER_MODULES,
         MEMBER_MODULES,

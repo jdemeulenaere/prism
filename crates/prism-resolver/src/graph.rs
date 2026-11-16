@@ -277,12 +277,11 @@ impl DependencyGraph {
 
         worklist.extend(entries);
 
-        let member_modules: Vec<PathBuf> = library
+        let mut library_keys: HashSet<PathBuf> = library
             .member_modules()
             .iter()
             .map(|module| library_key(module))
             .collect();
-        let mut library_keys: HashSet<PathBuf> = member_modules.iter().cloned().collect();
 
         while let Some(current_path) = worklist.pop_front() {
             if visited.contains(&current_path) {
@@ -377,8 +376,13 @@ impl DependencyGraph {
                 .unwrap_or_default();
 
             // Every workspace file sees the members of the member modules (D2 of
-            // `explicit-library`).
-            for module in &member_modules {
+            // `explicit-library`), and the collection interfaces' declaration files when it
+            // can name one (D-021; `Library::member_modules_for`).
+            let member_imports: Vec<PathBuf> = library
+                .member_modules_for(&content)
+                .map(|module| library_key(module))
+                .collect();
+            for module in &member_imports {
                 if !visited.contains(module) {
                     worklist.push_back(module.clone());
                 }
@@ -392,7 +396,7 @@ impl DependencyGraph {
                 source: content,
                 syntax: OnceLock::from(source_file),
                 direct_imports,
-                member_imports: member_modules.clone(),
+                member_imports,
             };
 
             nodes.insert(current_path, node);

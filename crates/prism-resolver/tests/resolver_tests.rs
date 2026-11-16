@@ -768,9 +768,10 @@ fn a_file_without_imports_has_the_member_module_nodes_first() {
     let node = graph.get_node(&main).unwrap();
     assert!(node.direct_imports.is_empty());
     // The member files declare the members of the built-in types (D5 of
-    // `explicit-file-imports`, D16 of `numeric-tower`) and the collection interfaces (D-021),
-    // so a file without imports reaches no other library file: `/prism/core`, which holds
-    // `println`, is not one of them.
+    // `explicit-file-imports`, D16 of `numeric-tower`), so a file without imports reaches no
+    // other library file: `/prism/core`, which holds `println`, is not one of them, and nor are
+    // the collection interfaces' files (D-021), which a file reads only when it can name one of
+    // them (`kotlin-collections`).
     assert_eq!(
         node.member_imports,
         vec![
@@ -778,14 +779,9 @@ fn a_file_without_imports_has_the_member_module_nodes_first() {
             PathBuf::from("prism/core/conversions.prism"),
             PathBuf::from("prism/core/bits.prism"),
             PathBuf::from("prism/collections/list.prism"),
-            PathBuf::from("prism/collections/iterator.prism"),
-            PathBuf::from("prism/collections/iterable.prism"),
-            PathBuf::from("prism/collections/collection.prism"),
-            PathBuf::from("prism/collections/set.prism"),
-            PathBuf::from("prism/collections/maps.prism"),
         ]
     );
-    assert_eq!(graph.len(), 10);
+    assert_eq!(graph.len(), 5);
     assert!(graph.get_node(Path::new("prism/core.prism")).is_none());
     let order: Vec<PathBuf> = graph.sccs().iter().flat_map(|c| c.files.clone()).collect();
     assert_eq!(order.last(), Some(&main), "library nodes come first");

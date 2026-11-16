@@ -1113,19 +1113,41 @@ mod tests {
             )])
         };
         // A new public member changes the ABI hash of its member file, and so the key of
-        // every workspace file and of the file itself.
+        // every workspace file that reads it and of the file itself: every workspace file
+        // reads the members of the built-in types, and the collection interfaces' files only
+        // when it can name one of them.
+        let naming = temp.join("naming.prism");
+        fs::write(&naming, "fun main() {}\nfun f(xs: MutableList<Int>) {}\n").unwrap();
+        let key_of_naming = |library: &Library| {
+            let graph = DependencyGraph::from_entries_with_library(&[&naming], library).unwrap();
+            let (abis, _) = extract_abis(&graph).unwrap();
+            file_check_key(&keys, &graph, &abis, &naming)
+        };
         for member in prism_library::MEMBER_MODULES {
             let grown_member = grown(member, "// Nothing.\npublic fun Int.nothing(): Unit {}\n");
+            let read_by_every_file = prism_library::MEMBERS_OF_BUILT_IN_TYPES.contains(member);
+            assert_eq!(
+                key_of(bundled, &main) != key_of(&grown_member, &main),
+                read_by_every_file,
+                "{}",
+                member
+            );
             assert_ne!(
-                key_of(bundled, &main),
-                key_of(&grown_member, &main),
+                key_of_naming(bundled),
+                key_of_naming(&grown_member),
                 "{}",
                 member
             );
             let file = PathBuf::from(format!("{}.prism", member));
+            let key_of_file = |library: &Library| {
+                let graph =
+                    DependencyGraph::from_entries_with_library(&[&naming], library).unwrap();
+                let (abis, _) = extract_abis(&graph).unwrap();
+                file_check_key(&keys, &graph, &abis, &file)
+            };
             assert_ne!(
-                key_of(bundled, &file),
-                key_of(&grown_member, &file),
+                key_of_file(bundled),
+                key_of_file(&grown_member),
                 "{}",
                 member
             );
@@ -1139,6 +1161,43 @@ mod tests {
                 key_of(&grown_file, &main),
                 "{}",
                 module
+            );
+        }
+        fs::remove_dir_all(&temp).ok();
+    }
+
+    /// system-invariants: "Zero Mandatory Build Files and Zero Marker Files": a program that
+    /// names no collection reads none of the collection interfaces' declaration files (the
+    /// owner's decision of 2026-11-17 in `kotlin-collections`), and one whose text names one
+    /// reads all six.
+    #[test]
+    fn the_collection_files_are_read_by_a_file_that_names_one() {
+        let temp = create_temp_dir("collection_files");
+        let printing = temp.join("printing.prism");
+        fs::write(&printing, "import /prism/core\nfun main() { println(1) }\n").unwrap();
+        let naming = temp.join("naming.prism");
+        fs::write(&naming, "fun main() {}\nfun f(s: Set<Int>): Int = s.size\n").unwrap();
+        let library = Library::bundled();
+        let read = |entry: &Path| -> Vec<String> {
+            let graph = DependencyGraph::from_entries_with_library(&[entry], library).unwrap();
+            let mut modules: Vec<String> = graph
+                .nodes
+                .values()
+                .filter(|node| node.is_library())
+                .map(|node| node.path.to_string_lossy().to_string())
+                .filter(|path| path.contains("collections/"))
+                .collect();
+            modules.sort();
+            modules
+        };
+        assert_eq!(read(&printing), ["prism/collections/list.prism"]);
+        let named = read(&naming);
+        for module in prism_library::NAME_MODULES {
+            assert!(
+                named.contains(&format!("{}.prism", module)),
+                "{} in {:?}",
+                module,
+                named
             );
         }
         fs::remove_dir_all(&temp).ok();
