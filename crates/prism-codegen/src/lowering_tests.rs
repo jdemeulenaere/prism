@@ -1629,14 +1629,57 @@ fn the_record_of_a_remembered_value() {
         Some("main#equals(main::Point)")
     );
     assert_eq!(point.relocations.len(), 2, "{:?}", point.relocations);
-    // The record of the `Int` the composable keeps, beside it.
+    // The record of the `Int` the composable keeps, beside it, whose equality glue is the
+    // runtime's glue of 4-byte values: the unit generates none.
     let int = emitted_descriptor(&artifact, "main#type(Int)").expect("a descriptor");
     assert_eq!((int.record.size, int.record.alignment), (4, 4));
     assert_eq!(int.name, b"Int");
     assert_eq!(
         int.entry(offset_of!(TypeDescriptor, equals)),
-        Some("main#equals(Int)")
+        Some("prism_rt_equals_32")
     );
+    assert!(artifact
+        .functions
+        .iter()
+        .all(|function| !function.name.starts_with("main#equals(Int")));
+}
+
+/// code-generation: "A kept callback is compared by its address": the record of a kept
+/// reference compares the two words with the runtime's glue of 8-byte values, and the record
+/// of a kept function value compares two values with the runtime's glue of every function
+/// type; the unit generates neither.
+#[test]
+fn kept_references_and_function_values_compare_in_the_runtime() {
+    use prism_runtime::TypeDescriptor;
+    use std::mem::offset_of;
+    let file = file_named(
+        lower_files(&with_library(
+            &["prism/core", "prism/compose/material3/button"],
+            &[(
+                "main",
+                "import /prism/core\n\
+                 import /prism/compose/material3/button\n\
+                 compose fun Plus(onClick: &() -> Unit) {}\n\
+                 compose fun Screen(n: Int) { Button(onClick = { println(n) }) {} }\n",
+            )],
+        )),
+        "main",
+    );
+    let artifact = unit_artifact(&file);
+    let kept = emitted_descriptor(&artifact, "main#type(&() -> Unit)").expect("a descriptor");
+    assert_eq!(kept.entry(offset_of!(TypeDescriptor, drop)), None);
+    assert_eq!(
+        kept.entry(offset_of!(TypeDescriptor, equals)),
+        Some("prism_rt_equals_64")
+    );
+    let function = emitted_descriptor(&artifact, "main#type(() -> Unit)").expect("a descriptor");
+    assert_eq!(
+        function.entry(offset_of!(TypeDescriptor, equals)),
+        Some("prism_rt_function_value_equals_at")
+    );
+    assert!(artifact.functions.iter().all(|function| {
+        !function.name.contains("#identity(") && !function.name.contains("#equals(")
+    }));
 }
 
 /// A unit that both constructs shares of a type and remembers values of it has one record of

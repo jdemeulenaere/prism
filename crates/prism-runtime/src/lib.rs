@@ -48,6 +48,7 @@ mod pending;
 pub mod pool;
 mod process;
 pub mod reload;
+mod scalar_glue;
 pub mod stack;
 mod string;
 pub use string::{

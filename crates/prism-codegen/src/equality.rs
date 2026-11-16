@@ -904,10 +904,12 @@ impl<'r, 'b, 'm, M: Module> Comparison<'r, 'b, 'm, M> {
                 }
             }
             Type::Enum { .. } => self.enum_equality(ty, left, right)?,
-            // Function values compare by descriptor and environment, in their equality glue
-            // (D9 of `compose-transform`).
+            // Function values compare by descriptor and environment, in the runtime's equality
+            // glue of every function type (D9 of `compose-transform`).
             Type::Fn { .. } => {
-                let id = self.context.equality_glue(ty)?;
+                let id = self
+                    .context
+                    .runtime_function(crate::glue::FUNCTION_VALUE_EQUALS)?;
                 let (left, right) = (self.address(left)?, self.address(right)?);
                 self.call(id, &[left, right])?;
             }

@@ -275,6 +275,22 @@ impl FunctionValue {
     }
 }
 
+/// The equality glue of every function type (`code-generation`, "Kept Values and References
+/// Are Compared by Equality Glue"), which type descriptors and comparisons name rather than
+/// each unit generating its own: the function values at `left` and `right` are equal when
+/// [`FunctionValue::equals`] finds them so.
+///
+/// # Safety
+///
+/// `left` and `right` must hold live function values.
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_function_value_equals_at(
+    left: *const FunctionValue,
+    right: *const FunctionValue,
+) -> u8 {
+    u8::from((*left).equals(&*right))
+}
+
 /// The environment equality entry of every closure that captures nothing (D9 of
 /// `compose-transform`): two such environments are always equal.
 #[no_mangle]

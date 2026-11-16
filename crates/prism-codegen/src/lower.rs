@@ -3424,10 +3424,8 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 })?;
                 let a = self.argument_value(arguments, 0, span)?.scalar()?;
                 let b = self.argument_value(arguments, 1, span)?.scalar()?;
-                let id = self.context.equality_glue(ty)?;
-                let reference = self
-                    .context
-                    .glue_reference(Glue::Generated(id), self.builder.func)?;
+                let glue = self.context.equality(ty)?;
+                let reference = self.context.glue_reference(glue, self.builder.func)?;
                 let call = self.builder.ins().call(reference, &[a, b]);
                 let equal = self.builder.inst_results(call)[0];
                 self.write_place(destination, Lowered::Scalar(equal), false)?;

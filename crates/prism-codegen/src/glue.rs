@@ -255,7 +255,7 @@ pub fn needs_glue(kind: GlueKind, ty: &Type, types: &TypeTable) -> bool {
         || match kind {
             GlueKind::Drop => types.reaches_drop_hook(ty),
             GlueKind::Clone => types.reaches_clone_hook(ty),
-            GlueKind::Equals | GlueKind::IndexOf | GlueKind::Identity | GlueKind::Trace => false,
+            GlueKind::Equals | GlueKind::IndexOf | GlueKind::Trace => false,
         }
 }
 
@@ -267,9 +267,6 @@ pub enum GlueKind {
     Equals,
     /// The search of a list for an element (D15 of `collections`).
     IndexOf,
-    /// The comparison of two kept references by their addresses (D8 of
-    /// `composable-arguments-outlive`): never the referents.
-    Identity,
     /// The enumeration of the shares a value holds (D8 of `object-headers`): the trace entry of
     /// a type descriptor, which the leak report walks and the cycle collector will.
     Trace,
@@ -282,7 +279,6 @@ impl GlueKind {
             GlueKind::Clone => "clone",
             GlueKind::Equals => "equals",
             GlueKind::IndexOf => "indexOf",
-            GlueKind::Identity => "identity",
             GlueKind::Trace => "trace",
         }
     }
@@ -294,7 +290,7 @@ impl GlueKind {
         match self {
             GlueKind::Drop => Some(RELEASE_AT),
             GlueKind::Equals => Some("prism_rt_string_equals_at"),
-            GlueKind::Clone | GlueKind::IndexOf | GlueKind::Identity | GlueKind::Trace => None,
+            GlueKind::Clone | GlueKind::IndexOf | GlueKind::Trace => None,
         }
     }
 }
@@ -333,6 +329,32 @@ pub enum EnvironmentFunction {
     /// `<closure>#duplicate-environment(environment word) -> environment word`.
     Duplicate,
 }
+
+/// The runtime's equality glue of a kept reference, and of a share compared by identity: it
+/// compares the two words (`prism-runtime`'s `scalar_glue`).
+pub(crate) const IDENTITY_EQUALS: &str = "prism_rt_equals_64";
+
+/// The runtime's equality glue of `ty` when its values are one scalar that `==` compares by
+/// itself: an integer, a `Boolean` or a `Char` by its bits, an entry of an enum class by its
+/// ordinal, a `Float` or a `Double` as an IEEE number. A type descriptor names it rather than
+/// the unit generating glue of its own, which every unit keeping such a value, each instance
+/// of a generic over one included, would compile again.
+pub(crate) fn scalar_equality(ty: &Type) -> Option<&'static str> {
+    Some(match ty {
+        Type::Bool | Type::Byte => "prism_rt_equals_8",
+        Type::Short => "prism_rt_equals_16",
+        Type::Int | Type::Char | Type::EnumClass(_) => "prism_rt_equals_32",
+        Type::Long => IDENTITY_EQUALS,
+        Type::Float => "prism_rt_equals_float",
+        Type::Double => "prism_rt_equals_double",
+        _ => return None,
+    })
+}
+
+/// The runtime's equality glue of every function type: two values are equal when they share
+/// a descriptor whose environment equality entry finds their environments equal (D9 of
+/// `compose-transform`), the same code whatever the type.
+pub(crate) const FUNCTION_VALUE_EQUALS: &str = "prism_rt_function_value_equals_at";
 
 /// The symbol of the glue of `kind` for `ty` in the unit named `module` (a file's module or an
 /// instance's symbol): `<module>#drop(<type>)`,
@@ -448,16 +470,27 @@ impl<M: Module> UnitContext<'_, M> {
         self.generated_glue(GlueKind::IndexOf, ty)
     }
 
+    /// The equality glue of `ty`, taking the two values' addresses: the runtime's for a
+    /// scalar ([`scalar_equality`]), a function type ([`FUNCTION_VALUE_EQUALS`]), a `String`
+    /// and a word, which no unit generates again, and otherwise the unit's own
+    /// ([`Self::equality_glue`]).
+    pub fn equality(&mut self, ty: &Type) -> Result<Glue, BackendError> {
+        if let Some(function) = scalar_equality(ty) {
+            return Ok(Glue::Runtime(function));
+        }
+        if matches!(ty, Type::Fn { .. }) {
+            return Ok(Glue::Runtime(FUNCTION_VALUE_EQUALS));
+        }
+        Ok(match self.glue(GlueKind::Equals, ty)? {
+            Some(runtime @ Glue::Runtime(_)) => runtime,
+            _ => Glue::Generated(self.equality_glue(ty)?),
+        })
+    }
+
     /// The equality glue of `ty`, a struct, an enum or a nullable in memory, declared and queued
     /// the first time it is asked for (D13 of `heap-boxes`).
     pub fn equality_glue(&mut self, ty: &Type) -> Result<FuncId, BackendError> {
         self.generated_glue(GlueKind::Equals, ty)
-    }
-
-    /// The glue comparing two kept references of type `ty`, `<unit module>#identity(<type>)`:
-    /// equal when their addresses are (D8 of `composable-arguments-outlive`).
-    pub fn identity_glue(&mut self, ty: &Type) -> Result<FuncId, BackendError> {
-        self.generated_glue(GlueKind::Identity, ty)
     }
 
     /// The generated glue function of `kind` for `ty`, declared and queued once.
@@ -555,16 +588,14 @@ impl<M: Module> UnitContext<'_, M> {
         let mut signature = ir::Signature::new(self.call_conv);
         let parameters = match kind {
             GlueKind::Drop => 1,
-            GlueKind::Clone | GlueKind::Equals | GlueKind::IndexOf | GlueKind::Identity => 2,
+            GlueKind::Clone | GlueKind::Equals | GlueKind::IndexOf => 2,
             GlueKind::Trace => 3,
         };
         for _ in 0..parameters {
             signature.params.push(AbiParam::new(self.pointer));
         }
         match kind {
-            GlueKind::Equals | GlueKind::Identity => {
-                signature.returns.push(AbiParam::new(types::I8))
-            }
+            GlueKind::Equals => signature.returns.push(AbiParam::new(types::I8)),
             GlueKind::IndexOf => signature.returns.push(AbiParam::new(types::I64)),
             GlueKind::Drop | GlueKind::Clone | GlueKind::Trace => {}
         }
@@ -729,19 +760,6 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
         lowering.check_stack()?;
         let layout = lowering.layout(ty)?;
         match (kind, ty) {
-            (GlueKind::Identity, _) => {
-                let flags = MemFlagsData::trusted();
-                let left = lowering
-                    .builder
-                    .ins()
-                    .load(types::I64, flags, parameters[0], 0);
-                let right = lowering
-                    .builder
-                    .ins()
-                    .load(types::I64, flags, parameters[1], 0);
-                let equal = lowering.builder.ins().icmp(IntCC::Equal, left, right);
-                lowering.builder.ins().return_(&[equal]);
-            }
             // The shares the value holds, each given to the visitor with its context word.
             (GlueKind::Trace, _) => {
                 let visitor = Visitor {
@@ -782,10 +800,13 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
                 )))
             }
             (GlueKind::Drop, Type::Fn { .. }) => lowering.drop_function_value(parameters[0])?,
-            // Two function values are equal when they have one descriptor whose environment
-            // equality entry finds their environments equal (D9 of `compose-transform`).
+            // Function values compare in the runtime's glue of every function type
+            // ([`FUNCTION_VALUE_EQUALS`]): no unit generates its own.
             (GlueKind::Equals, Type::Fn { .. }) => {
-                lowering.function_equality(parameters[0], parameters[1])?
+                return Err(BackendError::new(format!(
+                    "equality glue for the function type {}, which is the runtime's",
+                    ty
+                )))
             }
             // A scalar's equality glue, which slot type records name, loads both values.
             (GlueKind::Equals, _)
@@ -943,51 +964,6 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
         let config = lowering.context.module.target_config();
         lowering.builder.seal_all_blocks();
         lowering.builder.finalize(config);
-        Ok(())
-    }
-
-    /// The equality glue of a function type, over the values at `left` and `right`: the same
-    /// descriptor, a non-null environment equality entry, and that entry finding the two
-    /// environments equal (D9 of `compose-transform`). Returns from every path.
-    fn function_equality(&mut self, left: Value, right: Value) -> Result<(), BackendError> {
-        let pointer = self.context.pointer;
-        let flags = MemFlagsData::trusted();
-        let descriptor = FunctionField::Descriptor.offset(pointer) as i32;
-        let environment = FunctionField::Environment.offset(pointer) as i32;
-        let left_descriptor = self.builder.ins().load(pointer, flags, left, descriptor);
-        let right_descriptor = self.builder.ins().load(pointer, flags, right, descriptor);
-        let same = self
-            .builder
-            .ins()
-            .icmp(IntCC::Equal, left_descriptor, right_descriptor);
-        let compare = self.builder.create_block();
-        let call = self.builder.create_block();
-        let unequal = self.builder.create_block();
-        self.builder.ins().brif(same, compare, &[], unequal, &[]);
-        self.builder.switch_to_block(compare);
-        let entry =
-            self.builder
-                .ins()
-                .load(pointer, flags, left_descriptor, 2 * pointer.bytes() as i32);
-        self.builder.ins().brif(entry, call, &[], unequal, &[]);
-        self.builder.switch_to_block(call);
-        let left_environment = self.builder.ins().load(pointer, flags, left, environment);
-        let right_environment = self.builder.ins().load(pointer, flags, right, environment);
-        let mut signature = ir::Signature::new(self.context.call_conv);
-        signature.params.push(AbiParam::new(pointer));
-        signature.params.push(AbiParam::new(pointer));
-        signature.returns.push(AbiParam::new(types::I8));
-        let signature = self.builder.import_signature(signature);
-        let result = self.builder.ins().call_indirect(
-            signature,
-            entry,
-            &[left_environment, right_environment],
-        );
-        let equal = self.builder.inst_results(result)[0];
-        self.builder.ins().return_(&[equal]);
-        self.builder.switch_to_block(unequal);
-        let no = self.builder.ins().iconst(types::I8, 0);
-        self.builder.ins().return_(&[no]);
         Ok(())
     }
 

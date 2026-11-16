@@ -1719,9 +1719,16 @@ fn a_kept_callback_is_compared_by_its_address() {
         plus
     );
     assert!(!plus.contains("equals-environment"), "{}", plus);
-    let equals = function_ir(&dump, "main#identity(&() -> Unit)");
-    assert!(equals.contains("icmp eq"), "{}", equals);
-    assert!(!equals.contains("call_indirect"), "{}", equals);
+    // The record compares the two words with the runtime's glue (`prism_rt_equals_64`, which
+    // `kept_references_and_function_values_compare_in_the_runtime` of `prism-codegen` reads
+    // in the record): the unit generates no glue for it.
+    assert!(
+        !function_headers(&dump).iter().any(
+            |header| header.starts_with("main#identity(") || header.starts_with("main#equals(")
+        ),
+        "{}",
+        dump
+    );
     assert!(
         !function_headers(&dump)
             .iter()
@@ -2486,14 +2493,10 @@ fn the_record_of_a_kept_borrow() {
     let dump = stdout(&output);
     let show = function_ir(&dump, "main::Show");
     assert!(show.contains("symbol %\"main#type(&String)\""), "{}", show);
-    let identity = function_ir(&dump, "main#identity(&String)");
-    // Each value's one word, the kept address, and nothing else but the stack check every
-    // glue starts with.
-    for word in ["aligned v0\n", "aligned v1\n"] {
-        assert!(identity.contains(word), "{} in\n{}", word, identity);
-    }
-    assert!(!identity.contains("+8\n"), "{}", identity);
-    assert!(!identity.contains("equals"), "{}", identity);
+    // The record compares the kept addresses with the runtime's glue of 8-byte values
+    // (`prism_rt_equals_64`): no glue of the unit, and never the strings.
+    assert!(!dump.contains("main#identity("), "{}", dump);
+    assert!(!dump.contains("main#equals("), "{}", dump);
     assert!(!dump.contains("main#drop(&String)"), "{}", dump);
     assert!(!dump.contains("prism_rt_string_equals"), "{}", dump);
 }

@@ -17,7 +17,7 @@ use crate::errors::{
     prism_rt_raise_index_out_of_bounds, prism_rt_raise_list_empty, prism_rt_raise_list_index,
     prism_rt_raise_no_such_element, prism_rt_raise_unsupported_operation,
 };
-use crate::function_value::prism_rt_empty_environments_equal;
+use crate::function_value::{prism_rt_empty_environments_equal, prism_rt_function_value_equals_at};
 use crate::list::{
     prism_rt_list_close_gap, prism_rt_list_free, prism_rt_list_grow, prism_rt_list_open_gap,
     prism_rt_list_reverse, prism_rt_list_with_capacity,
@@ -35,6 +35,10 @@ use crate::panic::{
     prism_rt_panic_without_location, prism_rt_unlinked_function,
 };
 use crate::process::prism_rt_exit;
+use crate::scalar_glue::{
+    prism_rt_equals_16, prism_rt_equals_32, prism_rt_equals_64, prism_rt_equals_8,
+    prism_rt_equals_double, prism_rt_equals_float,
+};
 use crate::stack::{prism_rt_stack_check_failed, prism_rt_stack_check_raise};
 use crate::string::{
     prism_rt_bool_to_string, prism_rt_char_to_string, prism_rt_double_to_string,
@@ -487,6 +491,64 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
     RuntimeFunction {
         name: "prism_rt_empty_environments_equal",
         address: RuntimeAddress(prism_rt_empty_environments_equal as *const u8),
+        parameters: &[Pointer, Pointer],
+        result: Some(I8),
+        never_returns: false,
+        raises: false,
+    },
+    // The equality glue of every function type (`function_value`).
+    RuntimeFunction {
+        name: "prism_rt_function_value_equals_at",
+        address: RuntimeAddress(prism_rt_function_value_equals_at as *const u8),
+        parameters: &[Pointer, Pointer],
+        result: Some(I8),
+        never_returns: false,
+        raises: false,
+    },
+    // The equality glue of the scalars and of kept references (`scalar_glue`).
+    RuntimeFunction {
+        name: "prism_rt_equals_8",
+        address: RuntimeAddress(prism_rt_equals_8 as *const u8),
+        parameters: &[Pointer, Pointer],
+        result: Some(I8),
+        never_returns: false,
+        raises: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_equals_16",
+        address: RuntimeAddress(prism_rt_equals_16 as *const u8),
+        parameters: &[Pointer, Pointer],
+        result: Some(I8),
+        never_returns: false,
+        raises: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_equals_32",
+        address: RuntimeAddress(prism_rt_equals_32 as *const u8),
+        parameters: &[Pointer, Pointer],
+        result: Some(I8),
+        never_returns: false,
+        raises: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_equals_64",
+        address: RuntimeAddress(prism_rt_equals_64 as *const u8),
+        parameters: &[Pointer, Pointer],
+        result: Some(I8),
+        never_returns: false,
+        raises: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_equals_float",
+        address: RuntimeAddress(prism_rt_equals_float as *const u8),
+        parameters: &[Pointer, Pointer],
+        result: Some(I8),
+        never_returns: false,
+        raises: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_equals_double",
+        address: RuntimeAddress(prism_rt_equals_double as *const u8),
         parameters: &[Pointer, Pointer],
         result: Some(I8),
         never_returns: false,
@@ -1077,6 +1139,7 @@ mod tests {
             include_str!("pending.rs"),
             include_str!("errors.rs"),
             include_str!("unwind.rs"),
+            include_str!("scalar_glue.rs"),
         ];
         // The trampoline's entries, defined in assembly and declared in an `extern` block.
         let mut names: HashSet<String> = [

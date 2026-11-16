@@ -73,7 +73,7 @@ pub(crate) fn glue_function(kind: GlueKind) -> Option<&'static str> {
         GlueKind::Drop => Some(RELEASE_AT),
         GlueKind::Clone => Some(CLONE_AT),
         GlueKind::Equals => Some(EQUALS_AT),
-        GlueKind::IndexOf | GlueKind::Identity | GlueKind::Trace => None,
+        GlueKind::IndexOf | GlueKind::Trace => None,
     }
 }
 

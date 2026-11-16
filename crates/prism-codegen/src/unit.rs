@@ -1180,16 +1180,16 @@ impl<'m, M: Module> UnitContext<'m, M> {
         let equals = if !entries.equals {
             None
         } else if identity || kept_by_identity {
-            Some(self.identity_glue(ty)?)
+            // A kept reference, and a share compared by identity, compare their word: the
+            // runtime's glue of 8-byte values, which no unit generates again.
+            Some(self.runtime_function(crate::glue::IDENTITY_EQUALS)?)
         } else {
-            // The runtime's own equality where the type has one (a `String`'s, a word's: no
-            // unit generates glue for them), and otherwise the unit's equality glue, which
-            // every type has.
-            match self.glue(GlueKind::Equals, ty)? {
-                Some(crate::glue::Glue::Runtime(function)) => {
-                    Some(self.runtime_function(function)?)
-                }
-                _ => Some(self.equality_glue(ty)?),
+            // The runtime's own equality where the type has one (a scalar's, a function
+            // type's, a `String`'s, a word's: no unit generates glue for them), and otherwise
+            // the unit's equality glue, which every type has.
+            match self.equality(ty)? {
+                crate::glue::Glue::Runtime(function) => Some(self.runtime_function(function)?),
+                crate::glue::Glue::Generated(id) => Some(id),
             }
         };
         // Bit 0: no value of the type can be part of a reference cycle (D3). Bit 3: a class.
