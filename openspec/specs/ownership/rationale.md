@@ -97,3 +97,7 @@ Decisions from `classes` (packet 8 of `docs/design/surface.md` and the core of s
 - **A class type is `Clone` and never `Copy`, and a consuming use of a place of class type takes a share** (D3, D4): `E5001` and `E4017` cannot name a class value, since no place of class type is ever moved; a struct or a list that holds objects is still a single-owner value until stage 3. Rejected: a `Copy` type whose copies count, where a missed site is a missing count.
 - **Owning closures share the first class value on each path they read** (D4), before any `var` property, and never copy a path through an object, so a closure built in an initializer sees later initializations. A captured `var` local stays `E4028` whatever its type, until captured variables are cells.
 - **No drop or clone hook for a class** (D23): no destructors in app code (D-004).
+
+Decisions from `strings-as-objects` (2026-11-16):
+
+- **A string is shared wherever a class value is** (D10): `Type::is_shared_value()` (a class, `String`, or the nullable of either) answers at the sites that asked `is_class_value()`, so `E5001`, `E4017`, `E5005`, and `E4028` and `E5007` for a string a closure captures, cannot name a string; `.clone()` on a string is accepted and is a share. A string stays `Clone` and never `Copy`: a missed `is_copy` site would be a missing count, a use after free, where a missed share site is only a spurious error. Rejected for now: the last use of a local moving (stage 5, for every shared type), borrowed `String` parameters (stage 5's convention).

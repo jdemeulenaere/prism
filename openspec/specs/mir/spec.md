@@ -28,7 +28,7 @@ Every place MUST be a local followed by projections: dereferences, fields by ind
 - **THEN** the return place is assigned a copy of field `id` of the place reached by two dereferences of the argument `u`
 
 #### Scenario: Moves, copies and borrows
-- **WHEN** `fun greet(n: &String): Int = 1` is declared and `fun f(s: String, n: Int): Int { val a = n; val b = s; return greet(b) }` is lowered
+- **WHEN** `fun greet(n: &List<Int>): Int = 1` is declared and `fun f(s: List<Int>, n: Int): Int { val a = n; val b = s; return greet(b) }` is lowered
 - **THEN** `a` is assigned a copy of `n`, `b` a move of `s`, and `greet` is called with a shared argument borrow of `b`
 
 ### Requirement: Storage Is Marked
@@ -46,7 +46,7 @@ A local or temporary whose type needs a drop (any type except `Copy` types, muta
 - **THEN** at the end of the block `b` is dropped, then `a`
 
 #### Scenario: A moved value keeps its drop
-- **WHEN** `fun take(s: String) {}` is declared and `fun f(s: String) { take(s) }` is lowered
+- **WHEN** `fun take(s: List<Int>) {}` is declared and `fun f(s: List<Int>) { take(s) }` is lowered
 - **THEN** `take` is called with a move of the argument `s`, and `s` is still dropped when `f` returns in the MIR as lowered
 
 #### Scenario: Early return drops the live locals
@@ -65,7 +65,7 @@ An assignment to a place whose type needs a drop MUST evaluate the new value fir
 - **THEN** the dereference of `r` is dropped and then assigned the string `"b"`
 
 #### Scenario: Assigning a variable to itself
-- **WHEN** `fun f() { var s = "a"; s = s }` is lowered
+- **WHEN** `fun f() { var s = listOf(1); s = s }` is lowered
 - **THEN** `s` is moved into a temporary before its old value is dropped, and the temporary is then moved into `s`; in the elaborated MIR that drop is removed, because `s` has moved
 
 ### Requirement: Scope Exits Are Located Where Control Leaves the Scope
@@ -79,20 +79,20 @@ The drops and storage ends that a braced block runs when control reaches its end
 When a file passes the borrow checker, each drop of its MIR MUST be elaborated: removed where the value was moved on every path reaching it, kept where it holds a value on every path, and otherwise guarded by a drop flag: a `Bool` local without storage markers, found only in elaborated MIR, that is true exactly when the value is present. A drop flag MUST be set where its value is assigned and cleared where the value moves and where its storage starts or ends.
 
 #### Scenario: A moved value is not dropped
-- **WHEN** `fun take(s: String) {}` is declared and `fun f(s: String) { take(s) }` passes the borrow checker
+- **WHEN** `fun take(s: List<Int>) {}` is declared and `fun f(s: List<Int>) { take(s) }` passes the borrow checker
 - **THEN** the elaborated MIR of `f` calls `take` with a move of `s` and has no drop
 
 #### Scenario: A conditionally moved value is dropped under a flag
-- **WHEN** `fun take(s: String) {}` is declared and `fun f(c: Bool, s: String) { if (c) take(s) }` passes the borrow checker
+- **WHEN** `fun take(s: List<Int>) {}` is declared and `fun f(c: Bool, s: List<Int>) { if (c) take(s) }` passes the borrow checker
 - **THEN** the elaborated MIR of `f` has a drop flag for `s`, set on entry and cleared where `s` moves into `take`, and the drop of `s` before the return runs only when the flag is set
 
 #### Scenario: Assigning over a possibly moved variable
-- **WHEN** `fun take(s: String) {}` is declared and `fun f(c: Bool) { var s = "a"; if (c) take(s); s = "b" }` passes the borrow checker
-- **THEN** in the elaborated MIR the drop of the old value of `s` before `"b"` is written runs only when the flag of `s` is set, and the drop of `s` at the end of the block has no flag
+- **WHEN** `fun take(s: List<Int>) {}` is declared and `fun f(c: Bool) { var s = listOf(1); if (c) take(s); s = listOf(1) }` passes the borrow checker
+- **THEN** in the elaborated MIR the drop of the old value of `s` before the second list is written runs only when the flag of `s` is set, and the drop of `s` at the end of the block has no flag
 
 #### Scenario: Reinitialization after a move drops nothing
-- **WHEN** `fun take(s: String) {}` is declared and `fun f() { var s = "a"; take(s); s = "b" }` passes the borrow checker
-- **THEN** in the elaborated MIR the assignment of `"b"` drops nothing, and `s` is dropped at the end of the block without a flag
+- **WHEN** `fun take(s: List<Int>) {}` is declared and `fun f() { var s = listOf(1); take(s); s = listOf(1) }` passes the borrow checker
+- **THEN** in the elaborated MIR the second assignment drops nothing, and `s` is dropped at the end of the block without a flag
 
 #### Scenario: Deterministic scope exit cleanup
 - **WHEN** `fun g() {}` is declared and a body of `fun f(c: Bool)` declares `val a = "a"`, then runs `if (c) { val b = "b" }`, then `g()`
@@ -147,12 +147,12 @@ When the initializer of a `val` or `var` is a written borrow of a place rooted a
 - **THEN** the body branches on `a`, calls `g` only on the edge where `a` is true, and gives `false` on the other edge
 
 #### Scenario: Elvis branches on the tag
-- **WHEN** `fun f(n: String?): String = n ?: "anon"` is lowered
-- **THEN** `n` is moved into a temporary whose discriminant is read; where it is present its payload is moved into the return place, and where it is `null` the string `"anon"` is
+- **WHEN** `fun f(n: List<Int>?): List<Int> = n ?: listOf(1)` is lowered
+- **THEN** `n` is moved into a temporary whose discriminant is read; where it is present its payload is moved into the return place, and where it is `null` the list `listOf(1)` is
 
 #### Scenario: Elvis on a non-nullable left side is the left side
-- **WHEN** `fun g(): Int = 2` is declared and `fun f(a: Int): Int = a ?: g()` and `fun h(s: String): String = s ?: "anon"` are lowered
-- **THEN** `a` is copied and `s` moved into the return place, no discriminant is read, and neither `g` nor the string `"anon"` is evaluated
+- **WHEN** `fun g(): Int = 2` is declared and `fun f(a: Int): Int = a ?: g()` and `fun h(s: List<Int>): List<Int> = s ?: listOf(1)` are lowered
+- **THEN** `a` is copied and `s` moved into the return place, no discriminant is read, and neither `g` nor the list `listOf(1)` is evaluated
 
 #### Scenario: Elvis on a type parameter wraps its left side
 - **WHEN** `fun <T> orElse(a: T, c: T): T = a ?: c` is lowered
@@ -321,7 +321,7 @@ Each closure MUST be lowered to its own body with a capture local per captured p
 - **THEN** the elaborated MIR of `f` builds the closure value from a mutable borrow of `u.name` and a shared borrow of `n`, while the MIR as lowered records no mode
 
 #### Scenario: Mixed capture modes in elaborated MIR
-- **WHEN** `fun greet(s: &String): Int = 1` is declared and `fun f(): Int { var count = 0; var h: () -> Int = { 0 }; if (count == 0) { val s = "a"; h = { count += 1; greet(s) } }; h(); return count }` passes the borrow checker
+- **WHEN** `fun greet(s: &List<Int>): Int = 1` is declared and `fun f(): Int { var count = 0; var h: () -> Int = { 0 }; if (count == 0) { val s = listOf(1); h = { count += 1; greet(s) } }; h(); return count }` passes the borrow checker
 - **THEN** the elaborated MIR of `f` builds the closure `{ count += 1; greet(s) }` from a mutable borrow of `count` and a move of `s`, and its body records the modes mutable and owned
 
 #### Scenario: Captured paths are capture locals
@@ -377,8 +377,8 @@ A generic declaration's body, and its default values and closures, MUST be lower
 - **THEN** the body of `discard` records the type parameter `T` and drops its argument when it returns, and the body of `keep` has no drop
 
 #### Scenario: A call with type arguments
-- **WHEN** `fun <T> id(x: T): T = x` is declared and `fun f(s: String): String = id(s)` is lowered
-- **THEN** the MIR of `f` calls `main::id` with the type argument `String`, the declared parameter type `T` and a move of `s`, and `prism dump-mir` prints the callee as `main::id<String>`
+- **WHEN** `fun <T> id(x: T): T = x` is declared and `fun f(s: List<Int>): List<Int> = id(s)` is lowered
+- **THEN** the MIR of `f` calls `main::id` with the type argument `List<Int>`, the declared parameter type `T` and a move of `s`, and `prism dump-mir` prints the callee as `main::id<List<Int>>`
 
 #### Scenario: A default value of a generic function
 - **WHEN** `fun <T : Copy> f(x: T, y: T = x): T = y` is declared and `fun g(): Int = f(1)` is lowered
@@ -533,7 +533,7 @@ An instance of a generic body MUST include every closure lowered inside that bod
 A closure value MUST be built from a move of each non-`Copy` capture it owns and a copy of each `Copy` capture it owns, a copied path read from its place, as the typed tree records them, already in MIR as lowered, and, in elaborated MIR, a borrow of each capture it borrows, in capture order. The enclosing body MUST NOT drop a binding a closure moved, and `prism dump-mir` MUST print owned captures as operands (`[move _1, copy _2, _3]` as lowered, `[move _1, copy _2, &_3]` elaborated).
 
 #### Scenario: Owned captures in elaborated MIR
-- **WHEN** `fun greet(s: &String): Int = 1` is declared and `fun f(s: String, n: Int): () -> Int = { greet(s) + n }` passes the borrow checker
+- **WHEN** `fun greet(s: &List<Int>): Int = 1` is declared and `fun f(s: List<Int>, n: Int): () -> Int = { greet(s) + n }` passes the borrow checker
 - **THEN** the MIR of `f`, as lowered and elaborated, builds the closure value from a move of `s` and a copy of `n`, and the elaborated MIR has no drop of `s`
 
 #### Scenario: Copied paths in MIR
@@ -721,7 +721,7 @@ In composed MIR, a call of a composable MUST be preceded, for each argument move
 
 #### Scenario: A template and a closure kept for a call
 - **WHEN** `compose fun Button(label: &String, onClick: &() -> Unit) { }` is declared and `prism dump-mir --composed` runs on `compose fun Screen(n: Int) { Button("count $n") { println(n) } }`
-- **THEN** `main::Screen` builds the template into a temporary and keeps it with `composer keep_value<String>`, builds the closure and keeps it with `composer keep_value<() -> Unit>`, and calls `main::Button` with the two kept addresses, the bits of the template saying different (a `String` is never compared) and those of the closure uncertain (its callee compares the kept address)
+- **THEN** `main::Screen` builds the template into a temporary and keeps it with `composer keep_value<String>`, builds the closure and keeps it with `composer keep_value<() -> Unit>`, and calls `main::Button` with the two kept addresses and the bits of both uncertain: a kept `String` that equals the new one keeps its address, as a closure with equal captures does
 
 ### Requirement: Boxes Are Rvalues Over a Consumed Operand
 A box coercion MUST lower to one assignment of a box rvalue, printed `box <operand>`, whose operand is the converted value, copied or moved, and whose result has the type of the assigned place, `Any` or `Any?`. It MUST end no block. The operand is evaluated where the coerced expression is, in the order of its statement's operands.
@@ -767,7 +767,7 @@ A smart cast of a nullable place MUST lower to that place projected by its paylo
 - **THEN** the body tests the tag of `s` once, for the `if`, and the call of `length` borrows `(s as payload)` in the block after it
 
 #### Scenario: A narrowed value moved
-- **WHEN** `prism dump-mir` runs on `fun f(s: String?): String { if (s == null) return ""; return s }`
+- **WHEN** `prism dump-mir` runs on `fun f(s: List<Int>?): List<Int> { if (s == null) return listOf(1); return s }`
 - **THEN** the returned value is a move of `(s as payload)`, which the borrow checker records as a move of `s`, so `s` is not dropped on that path
 
 #### Scenario: A narrowed capture
@@ -799,7 +799,7 @@ A constructor's body MUST start with a call of the built-in that makes an object
 A write the initialization pass marked as initializing MUST be an assignment that drops nothing; every other write of a property MUST be an ordinary assignment, which drops the replaced value after the write. A checked property MUST be written as its value wrapped in its nullable.
 
 #### Scenario: A constructor without early uses
-- **WHEN** `prism dump-mir` runs on `class Todo(val id: Int, var title: String) { var done: Boolean = false }`
+- **WHEN** `prism dump-mir` runs on `class Todo(val id: Int, var title: List<Int>) { var done: Boolean = false }`
 - **THEN** the body `main::Todo` assigns its `this` local from `call builtin object(Todo)`, then assigns `(*this).id`, `(*this).title` with the wrapped parameter moved in, and `(*this).done`, with no drop of a replaced value, and assigns the return place `move` of `this`
 
 ### Requirement: Checked Property Reads Test Their Storage
@@ -814,7 +814,7 @@ Where the typed tree holds a temporary share for a path through a `var` property
 
 #### Scenario: A borrow through a var property
 - **WHEN** `class Todo(var title: String)`, `class Holder(var current: Todo)` and `fun show(s: &String) {}` are declared and `prism dump-mir` runs on `fun f(h: Holder) { show(h.current.title) }`
-- **THEN** a temporary is assigned `share (*_1).current`, the argument borrows the payload of the temporary's `title`, and the temporary is dropped after the call
+- **THEN** a temporary is assigned `share (*_1).current`, a second one a `share` of that temporary's `title`, a `var` string property lending a share (`references`, "A Shared Borrow of a Var String Field Lends a Share"), the argument borrows the second's payload, and both are dropped after the call
 
 ### Requirement: Number Constants Carry Their Type
 A number constant MUST have one of the six number types. The dump MUST print an `Int` and a `Double` constant as before (`const 1`, `const 1.5`), a `Long` as `const 1L`, a `Float` as `const 1.5f`, and a `Byte` or a `Short` with its type (`const 1 as Byte`).
@@ -871,3 +871,24 @@ A constructor of an `open` or `abstract` class MUST have an initializer body, `<
 #### Scenario: Construction of a subclass in a MIR dump
 - **WHEN** `open class Shape(val sides: Int)` and `class Square(val side: Int) : Shape(4)` are declared and `prism dump-mir` runs
 - **THEN** it holds the bodies `main::Shape`, `main::Shape#init` and `main::Square`; `main::Shape` assigns `object(Shape)` and calls `main::Shape#init` with it; and `main::Square` assigns `object(Square, zeroed)` and calls `main::Shape#init` with the object and `4` before it writes `side`
+
+### Requirement: Sharing a String Is One Statement
+A consuming use of a place of type `String` or `String?` MUST lower to one share rvalue of that place, printed `share <place>`, which ends no block and leaves the place initialized; a temporary of string type MUST be moved. A binding of string type MUST be dropped where its scope ends on every path, with no drop flag: no path moves out of it.
+
+#### Scenario: A string used twice
+- **WHEN** `fun take(s: String): Int = s.length` and `fun f(s: String): Int { val t = s; return take(s) + take(t) }` are declared and `prism dump-mir --elaborated main.prism` runs
+- **THEN** the body of `f` assigns `t` from `share s`, passes `share s` and `share t` to the two calls, and drops `t` and `s` once each before it returns, with no drop flag
+
+### Requirement: A Borrow of a Var String Field Borrows a Temporary Share
+A shared borrow of a place whose last field is a `var` field of string type MUST lower to a share of that place into a temporary and a borrow of the temporary, with no access statement; the temporary MUST be dropped where the access of a guarded field would end. A write of such a field MUST be a plain assignment followed by the drop of the old value, with no access statement.
+
+#### Scenario: A var string field lent and written
+- **WHEN** `struct Holder { var name: String }` and `fun show(text: &String) {}` are declared and `fun f(h: &Holder) { show(h.name); h.name = "new" }` is dumped with `prism dump-mir main.prism`
+- **THEN** the body shares `(*h).name` into a temporary, passes a borrow of the temporary to `show`, drops the temporary after the call, and assigns `(*h).name` with no `access begin` or `access end` statement
+
+### Requirement: A For Loop Over a String Walks Its Units by Index
+A `for` loop over a string MUST lower to a share of the string into a temporary, a read of its length, and a loop over the indices from 0 to the length that reads each unit with the built-in string-character call on the temporary, which is dropped after the loop on every exit.
+
+#### Scenario: A loop over a string
+- **WHEN** `fun f(s: &String): Int { var n = 0; for (c in s) { if (c == 'a') { n += 1 } }; return n }` is dumped with `prism dump-mir main.prism`
+- **THEN** the body shares `*s` into a temporary before the loop, reads the temporary's length once, calls the string-character function with the temporary and the index in the loop, and drops the temporary after it

@@ -403,7 +403,7 @@ Each call of a composable MUST run its body in one group of the current composit
 
 #### Scenario: Calls of one composable match in order
 - **WHEN** `compose fun Leaf() { }`, `compose fun Tree(s: String) { Leaf(); Leaf() }` and `fun main() { val c = composition { Tree("a") }; print(c.dump()) }` run
-- **THEN** the dump shows, below the content lambda's group, a `replaceable` group for `Tree` holding two `restart` groups with the same key
+- **THEN** the dump shows, below the content lambda's group, a `restart` group for `Tree`, which is skippable, holding the slot `slot String` of its kept argument and two `restart` groups with the same key
 
 ### Requirement: Composables With Explicit Groups
 A composable annotated `@ExplicitGroupsComposable` MUST start no group of its own, keep no parameter, never skip and be no restart scope: its body runs in its caller's group, at the call's position. Outside closures, its body MUST make no composable call inside a branch, a loop, the right operand of `&&` or `||`, the fallback of `?:`, a safe call or a `when` with composable tests, or after a `return` taken in one of those, and MUST NOT call `remember` or `key` (`E4029`).
@@ -461,7 +461,7 @@ In a loop that a `continue` targets, each composable call and each `remember` ma
 
 #### Scenario: A changed key recomputes
 - **WHEN** `compose fun K(n: Int, label: String) { val v = remember(n) { println("calc $n"); n * 10 }; println(v) }`, `fun screen(n: Int): compose () -> Unit = { K(n, "x") }` and `fun main() { val c = composition(screen(1)); c.setContent(screen(1)); c.setContent(screen(2)); print(c.dump()) }` run
-- **THEN** stdout starts with `calc 1`, `10`, `10`, `calc 2` and `20`, and the dump shows `K`'s group holding exactly the slots `slot Int` for the key and `slot Int` for the value
+- **THEN** stdout starts with `calc 1`, `10`, `calc 2` and `20`: the second content gives `K` equal arguments, and it skips; and the dump shows `K`'s restart group holding the slots `slot Int` and `slot String` of its kept arguments, then exactly `slot Int` for the key and `slot Int` for the value
 
 #### Scenario: Keys that cannot be kept rejected
 - **WHEN** `compose fun K(s: String, r: (&Int)?) { val a = remember(s) { 1 }; val b = remember(r) { 2 } }` is checked
@@ -483,19 +483,23 @@ In a loop that a `continue` targets, each composable call and each `remember` ma
 - **THEN** the type checker reports an argument type mismatch (`E4004`)
 
 ### Requirement: Parameters That Can Be Kept
-A parameter, receiver and context ones included, MUST be keepable when its type is `Copy` without borrows by declared markers (a type parameter only if bounded by `Copy`), or a shared reference `&T` to any type, a function type included, each also nullable. A by-value parameter of any other type (a `String`, an owned function value, composable content) and a `&mut` reference MUST NOT be keepable.
+A parameter, receiver and context ones included, MUST be keepable when its type is `Copy` without borrows by declared markers (a type parameter only if bounded by `Copy`), or a `String`, kept as a reference to it, or a shared reference `&T` to any type, a function type included, each also nullable. A by-value parameter of any other type (an owned function value, composable content) and a `&mut` reference MUST NOT be keepable.
 
 #### Scenario: Which composables are skippable
 - **WHEN** `prism dump-mir --composed` runs on a file declaring `struct Point : Copy { val x: Int }` and the composables `A(n: Int, p: Point)`, `B(s: String)`, `C(r: &Int)`, `D(content: compose () -> Unit)`, `<T> E(x: T)`, `<T : Copy> F(x: T)`, `G(onClick: escaping () -> Unit)`, `H(): Int`, `I(s: &State<Int>, m: &MutableState<String>)`, `J(onClick: &() -> Unit)`, `K(s: MutableState<Int>)`, `L(s: (&String)?, p: &Point)` and `M(r: &mut Int)`
-- **THEN** the headers of `A`, `C`, `F`, `I`, `J` and `L` are marked `skippable`, and those of the others are not
+- **THEN** the headers of `A`, `B`, `C`, `F`, `I`, `J` and `L` are marked `skippable`, and those of the others are not
 
 #### Scenario: A handler owning a String kept by its handle
 - **WHEN** `compose fun Plus(onClick: &() -> Unit) { println("plus") }` and `compose fun Screen(tick: &State<Int>) { println("screen ${tick.value}"); val s = "a" + "b"; Plus(onClick = { println(s) }) }` are declared and `fun main() { val tick = mutableStateOf(0); val c = composition { Screen(tick) }; tick.value = 1; println(c.recompose()) }` runs with `--check-allocations`
-- **THEN** stdout is `screen 0`, `plus`, `screen 1`, `plus` and `true`, one per line, and the exit status is 0: the rebuilt closure owns the moved `String`, so it is never equal to the kept one and replaces it, and `Plus` keeps the new address
+- **THEN** stdout is `screen 0`, `plus`, `screen 1` and `true`, one per line, and the exit status is 0: the rebuilt closure holds a string equal to the kept one's, so it is equal to the kept closure, which stays, and `Plus` is skipped
 
 #### Scenario: A plain function parameter makes a composable skippable
 - **WHEN** `prism dump-mir --composed` runs on a file declaring the composables `N(f: &() -> Int)`, `O(f: (&() -> Int)?)`, `P(f: compose () -> Int)`, `Q(n: Int, f: &(Int) -> Bool)` and `R(f: () -> Int)`
 - **THEN** the headers of `N`, `O` and `Q` are marked `skippable`, since a function reference is kept by its address, and those of `P` and `R`, whose function values are owned by the call, are not
+
+#### Scenario: A string parameter is kept and compared with ==
+- **WHEN** `compose fun Label(text: String) { println("label $text") }` and `compose fun Screen(n: &MutableState<Int>) { println("screen"); Label("n is ${n.value / 10}") }` are declared and `fun main() { val n = mutableStateOf(1); val c = composition { Screen(n) }; n.value = 2; c.recompose(); n.value = 10; c.recompose() }` runs with `--check-allocations`
+- **THEN** stdout is `screen`, `label n is 0`, `screen`, `screen` and `label n is 1`, one per line, and the exit status is 0: the second pass gives an equal string and `Label` is skipped
 
 ### Requirement: Callers Say What They Know of Each Argument
 A call of a composable MUST tell the callee, for each argument, that it is static (a constant, a top-level `val`'s value, or a borrow of one or of its `val` fields), that it forwards a caller's parameter (or a borrow of a borrowed parameter's whole referent) with what the caller knows of it, that it is different (a temporary or owned local moved into the composition and not kept), or that it is uncertain. A callee MUST trust static and same arguments without comparing them.
@@ -516,7 +520,7 @@ A local that is borrowed mutably, by a borrow or a closure, or assigned anything
 - **THEN** stdout is `inner 1` and `inner 2`: a local borrowed mutably is no longer known as a copy of `n`, so its argument is uncertain and compared
 
 ### Requirement: Every Restartable Composable Can Skip
-A composable returning `Unit` with only keepable parameters MUST be skippable. It MUST keep its arguments in its group's slots (`Copy` values by copy, references by address) and skip its body when each is the same as the kept one (by `==`, by address, or by its caller's bits) and its scope is valid, cloning and comparing no contents.
+A composable returning `Unit` with only keepable parameters MUST be skippable. It MUST keep its arguments in its group's slots (`Copy` values by copy, strings by reference, references by address) and skip its body when each is the same as the kept one (by `==`, by address, or by its caller's bits) and its scope is valid, cloning no contents and comparing none but the text of two distinct strings.
 
 #### Scenario: Equal arguments skip the body
 - **WHEN** `compose fun Badge(n: Int) { println("badge") }`, `fun screen(): compose () -> Unit = { Badge(1) }` and `fun main() { val c = composition(screen()); c.setContent(screen()) }` run
@@ -536,11 +540,11 @@ A composable returning `Unit` with only keepable parameters MUST be skippable. I
 
 #### Scenario: A handler owning a String is never kept
 - **WHEN** `compose fun Plus(onClick: &() -> Unit) { println("plus") }`, `fun screen(): compose () -> Unit = { val s = "a" + "b"; Plus(onClick = { println(s) }) }` and `fun main() { val c = composition(screen()); c.setContent(screen()) }` run with `--check-allocations`
-- **THEN** `plus` is printed twice, and the exit status is 0
+- **THEN** `plus` is printed once, and the exit status is 0: the second pass builds a closure whose captured string equals the kept one's, so the closures are equal and `Plus` is skipped
 
 #### Scenario: String parameters are always changed
 - **WHEN** `compose fun Title(s: String) { println("title") }`, `fun screen(): compose () -> Unit = { Title("a") }` and `fun main() { val c = composition(screen()); c.setContent(screen()) }` run
-- **THEN** `title` is printed twice
+- **THEN** `title` is printed once: a `String` parameter is kept and the second pass gives an equal string
 
 #### Scenario: A handler copying a field of a borrowed parameter is stable
 - **WHEN** `struct Item { val id: Int, val title: String }`, `compose fun Plus(onClick: &() -> Unit) { println("plus") }` and `compose fun ItemRow(item: &Item, tick: &State<Int>) { println("row ${tick.value}"); Plus(onClick = { println(item.id) }) }` are declared and `fun main() { val item = Item(1, "a" + "b"); val tick = mutableStateOf(0); val c = composition { ItemRow(item, tick) }; tick.value = 1; println(c.recompose()) }` runs with `--check-allocations`
@@ -562,7 +566,7 @@ A skippable composable MUST be a restart scope, except in a call that runs it in
 - **THEN** stdout is `parent`, `child 1`, `child 2`, `child 1`, `true` and `false`, one per line
 
 #### Scenario: A composable that is not skippable recomposes its caller
-- **WHEN** `compose fun Label(t: String) { val s = currentRecomposeScope(); val first = remember { s.invalidate(); 0 }; println(t) }`, `compose fun Screen() { println("screen"); Label("a") }` and `fun main() { val c = composition { Screen() }; println(c.recompose()) }` run
+- **WHEN** `struct Title { val text: String }`, `compose fun Label(t: Title) { val s = currentRecomposeScope(); val first = remember { s.invalidate(); 0 }; println(t.text) }`, `compose fun Screen() { println("screen"); Label(Title("a")) }` and `fun main() { val c = composition { Screen() }; println(c.recompose()) }` run
 - **THEN** stdout is `screen`, `a`, `screen`, `a` and `true`
 
 ### Requirement: The Current Recompose Scope
@@ -761,7 +765,7 @@ When a reload changes the parameter types of a skippable composable, the restart
 - **THEN** the first dump shows `n = 30` and the second `n = 40`: the scope restarted by the click runs the new `Label` with its new arguments
 
 #### Scenario: A scope whose signature changed during a pass is reset
-- **WHEN** a plain composition's root reads a state and calls `Wrapper("w")`, a non-skippable composable that calls `Label(5)`, where `compose fun Label(n: Int)` remembers `1` and `2` and prints them, and the program, run under `--watch` with `after line 4: edit main.prism main.prism.v2`, writes the state and recomposes twice; the edit makes `Label(n: Int, times: Int)` remember `10` and `20` and print `label 2: $n $times $a $b`, and `Wrapper` call `Label(5, 2)`; line 4 is printed by the root during the first recompose
+- **WHEN** a plain composition's root reads a state and calls `Wrapper(Name("w"))`, where `struct Name { val text: String }` makes `compose fun Wrapper(s: Name)` a non-skippable composable, which calls `Label(5)`, where `compose fun Label(n: Int)` remembers `1` and `2` and prints them, and the program, run under `--watch` with `after line 4: edit main.prism main.prism.v2`, writes the state and recomposes twice; the edit makes `Label(n: Int, times: Int)` remember `10` and `20` and print `label 2: $n $times $a $b`, and `Wrapper` call `Label(5, 2)`; line 4 is printed by the root during the first recompose
 - **THEN** that recompose prints `label 2: 5 2 10 20`: the new `Label` started the old scope's group during the pass in which the reload was applied, reset its slots, and read no slot the old code wrote
 
 ### Requirement: A Reload During a Pass Is Handled When the Pass Ends
@@ -782,11 +786,11 @@ Finding the scopes a reload invalidates MUST take time linear in the live groups
 `remember(calculation)` MUST be a composable that runs `calculation` the first time its position in its group is composed and keeps the result in a slot. On every later pass it MUST give, without running `calculation`, a copy of the kept value when its type is `Copy`, and otherwise a shared borrow of it. The slot MUST drop the value when it is released. The type MUST hold no borrow, and `calculation` MUST NOT be a composable context.
 
 #### Scenario: Remembered value survives recomposition
-- **WHEN** `compose fun C(label: String) { val id = remember { println("computed"); 7 }; println(label + id.toString()) }`, `fun screen(): compose () -> Unit = { C("x") }` and `fun main() { val c = composition(screen()); c.setContent(screen()); c.setContent(screen()) }` run
-- **THEN** stdout is `computed` followed by `x7` three times, one per line
+- **WHEN** `compose fun C(label: String) { val id = remember { println("computed"); 7 }; println(label + id.toString()) }`, `fun screen(label: String): compose () -> Unit = { C(label) }` and `fun main() { val c = composition(screen("x")); c.setContent(screen("y")); c.setContent(screen("z")) }` run
+- **THEN** stdout is `computed`, `x7`, `y7` and `z7`, one per line: each content gives `C` another string, so it runs again, and keeps its remembered value
 
 #### Scenario: Remembering a non-Copy value
-- **WHEN** `compose fun Leaf() { }`, `compose fun C(label: String) { val s = remember { println("computed"); "a" + "b" }; Leaf(); println(s.length) }`, `fun screen(): compose () -> Unit = { C("x") }` and `fun main() { val c = composition(screen()); c.setContent(screen()) }` run with `--check-allocations`
+- **WHEN** `compose fun Leaf() { }`, `compose fun C(label: String) { val s = remember { println("computed"); "a" + "b" }; Leaf(); println(s.length) }`, `fun screen(label: String): compose () -> Unit = { C(label) }` and `fun main() { val c = composition(screen("x")); c.setContent(screen("y")) }` run with `--check-allocations`
 - **THEN** stdout is `computed`, `2` and `2`, one per line, and the exit status is 0: `s` borrows the kept `String`, past the call of `Leaf`, and the slot frees it when the composition is disposed
 
 #### Scenario: Remembering a value that holds a borrow rejected
@@ -854,7 +858,7 @@ A hook that runs while a pass runs, for a value dropped in a composable body or 
 - **THEN** stderr is `panic: state written during composition` and the location of `Count.value += n` in the hook, and the exit status is 101
 
 ### Requirement: Kept Arguments Are Compared by Address
-A skippable composable MUST keep each reference argument as its address, with no version, and each `Copy` argument by value, and a call MUST skip when each argument is the same as the kept one: equal by `==` for a `Copy` value, equal by address for a reference unless the caller says it is different, which it MUST say for a temporary or owned local it moved into the composition and did not keep.
+A skippable composable MUST keep each reference argument as its address, with no version, and each `Copy` or `String` argument by value, and a call MUST skip when each argument is the same as the kept one: equal by `==` for a `Copy` value or a string, and equal by address for a reference unless the caller says it is different, which it MUST say for a temporary or owned local, other than a string, that it moved into the composition and did not keep.
 
 #### Scenario: A forwarded callback skips
 - **WHEN** `compose fun Plus(onClick: &() -> Unit) { println("plus") }` and `compose fun Screen(tick: &MutableState<Int>, onClick: &() -> Unit) { println("screen ${tick.value}"); Plus(onClick) }` are declared and `fun main() { val tick = mutableStateOf(0); val c = composition { Screen(tick) { println("x") } }; tick.value = 1; println(c.recompose()) }` runs with `--check-allocations`
@@ -865,11 +869,15 @@ A skippable composable MUST keep each reference argument as its address, with no
 - **THEN** stdout is `screen 0`, `plus`, `screen 1`, `true`, `screen 10`, `plus` and `true`, one per line, and the exit status is 0: the equal closure keeps its kept place, and the one with another capture replaces it
 
 #### Scenario: A moved temporary always reruns its callee
+- **WHEN** `struct Tag { val n: Int }`, `compose fun Label(t: &Tag) { println("label ${t.n}") }` and `compose fun Screen(tick: &MutableState<Int>) { println("screen ${tick.value}"); Label(Tag(1)) }` are declared and `fun main() { val tick = mutableStateOf(0); val c = composition { Screen(tick) }; tick.value = 1; println(c.recompose()) }` runs with `--check-allocations`
+- **THEN** stdout is `screen 0`, `label 1`, `screen 1`, `label 1` and `true`, one per line, and the exit status is 0
+
+#### Scenario: An equal string temporary skips its callee
 - **WHEN** `compose fun Label(s: &String) { println("label $s") }` and `compose fun Screen(tick: &MutableState<Int>) { println("screen ${tick.value}"); Label("a" + "b") }` are declared and `fun main() { val tick = mutableStateOf(0); val c = composition { Screen(tick) }; tick.value = 1; println(c.recompose()) }` runs with `--check-allocations`
-- **THEN** stdout is `screen 0`, `label ab`, `screen 1`, `label ab` and `true`, one per line, and the exit status is 0
+- **THEN** stdout is `screen 0`, `label ab`, `screen 1` and `true`, one per line, and the exit status is 0: the new string equals the kept one, which keeps its place, and the new one is released
 
 ### Requirement: The Group of a Call Keeps What the Call Is Given
-What a call moves into the composition, and the shares kept for it, MUST belong to the group open at the call, matched by position with the group's previous run. A matched closure with the same code and equal captures (pointers by address, `Copy` values by `==`, shares by allocation), or a matched `Copy` temporary equal by `==`, MUST stay kept and the new value be dropped. A replaced or unmatched value MUST be released at the end of the pass; a kept value MUST NOT move while kept.
+What a call moves into the composition, and the shares kept for it, MUST belong to the group open at the call, matched by position with the group's previous run. A matched closure with the same code and equal captures (pointers by address, `Copy` values and strings by `==`, shares by allocation), or a matched `Copy` or string temporary equal by `==`, MUST stay kept and the new value be dropped. A replaced or unmatched value MUST be released at the end of the pass; a kept value MUST NOT move while kept.
 
 #### Scenario: A removed branch releases what it was given
 - **WHEN** `struct Note(val text: String)`, `operator mut fun Note.drop() { println("drop ${text}") }`, `compose fun Plus(onClick: &() -> Unit) { println("plus") }` and `compose fun Screen(show: &MutableState<Bool>) { if (show.value) { val n = Note("a" + "b"); Plus(onClick = { println(n.text) }) } }` are declared and `fun main() { val show = mutableStateOf(true); val c = composition { Screen(show) }; show.value = false; println(c.recompose()); println("after") }` runs with `--check-allocations`

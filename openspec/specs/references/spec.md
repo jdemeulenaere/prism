@@ -245,7 +245,7 @@ While a borrow of a place is live, the borrow checker MUST reject an assignment 
 
 #### Scenario: Assigning a borrowed value
 - **WHEN** `struct User { var name: String }`, `fun print(n: &Int) {}` and `fun greet(s: &String): Int = 1` are declared, and a body runs `var x = 1; val r = &x; x = 2; print(r)`, or `var u = User("a"); val n = &u.name; u.name = "b"; greet(n)`, or `var w = User("a"); val v = &w; w.name = "b"; greet(v.name)`
-- **THEN** the borrow checker emits `E5004` at `x` in `x = 2`, at `u.name` in the assignment, and at `w.name` in the assignment
+- **THEN** the borrow checker emits `E5004` at `x` in `x = 2` and at `w.name` in the assignment, and accepts `u.name = "b"`: a borrow of a `var` string field lends a share of the string, which `n` still reads (D11 of `strings-as-objects`)
 
 #### Scenario: Moving a borrowed value
 - **WHEN** `fun take(s: String) {}` and `fun greet(s: &String): Int = 1` are declared and `fun f(s: String) { val r = &s; take(s); greet(r) }` is checked
@@ -294,8 +294,8 @@ A reference copied into another local, wrapped as a `(&T)?`, borrowed itself, re
 - **THEN** the borrow checker emits `E5004` at `a` in `a = 3`, because `r` now refers to `a`
 
 #### Scenario: An optional borrow keeps the borrow
-- **WHEN** `struct Profile { var nick: String? }` and `fun show(n: (&String)?) {}` are declared and a body runs `var p = Profile(null); val a: (&String)? = &p.nick; p.nick = null; show(a)`
-- **THEN** the borrow checker emits `E5004` at `p.nick` in `p.nick = null`
+- **WHEN** `struct Profile { var tags: List<Int>? }` and `fun show(n: (&List<Int>)?) {}` are declared and a body runs `var p = Profile(null); val a: (&List<Int>)? = &p.tags; p.tags = null; show(a)`
+- **THEN** the borrow checker emits `E5004` at `p.tags` in `p.tags = null`
 
 ### Requirement: Values Hold Only the Borrows Their Type Can Reach
 A value MUST hold a borrow of a reference itself only when its type can refer to a reference (`&&T`, `&(&T)?`) or is a function type. A reference copied out through another, a call's result and a value written through a `&mut &T` MUST hold the borrows of what the reference refers to, not a borrow of the reference.
@@ -676,7 +676,7 @@ A box MUST own its contents: a borrow of a box's contents, or of a part of them,
 - **THEN** the borrow checker emits `E5008` for `f`, a borrow of the parameter `h`, and accepts `g`, whose result borrows what `h` refers to
 
 ### Requirement: Template Parts Are Borrowed Until the Template Is Built
-A template MUST read each `String` part in place, through a shared borrow that lasts until the template's result is built, and MUST NOT move it; a computed part is a temporary living until the end of the enclosing statement. A part whose evaluation needs a mutable borrow of a string that an earlier part of the same template borrows MUST be rejected as a borrow conflict (`E5003`), as for the operands of `+`.
+A template MUST read each `String` part in place, through a shared borrow that lasts until the template's result is built, and MUST NOT move it; a `var` string field lends a share instead, and a computed part is a temporary living until the end of the enclosing statement. A part whose evaluation needs a mutable borrow of a string that an earlier part of the same template borrows MUST be rejected as a borrow conflict (`E5003`), as for the operands of `+`.
 
 #### Scenario: Borrowed parts stay usable
 - **WHEN** `fun f(s: String, r: &mut String): String { val t = "$s and $r"; *r = t; return s }` is checked
@@ -861,7 +861,7 @@ A `var` field MUST be a mutable place wherever it is reached: through a shared `
 - **THEN** stdout is `2`
 
 ### Requirement: Borrows of Guarded Fields Hold an Access
-A `var` field whose type is not `Copy` (a type parameter unless bounded by `Copy`) MUST be guarded. A borrow of a guarded field, or of a place reached through one, MUST hold an access to the guarded fields its path crosses (the innermost of each run with no dereference or element between), exclusive for a mutable borrow or `mut fun` receiver ending at that field and shared otherwise, until its statement ends, or the block of the `val` or `var` it initializes.
+A `var` field whose type is neither `Copy` (a type parameter unless bounded by `Copy`) nor a string MUST be guarded. A borrow of a guarded field, or of a place reached through one, MUST hold an access to the guarded fields its path crosses (the innermost of each run with no dereference or element between), exclusive for a mutable borrow or `mut fun` receiver ending at that field and shared otherwise, until its statement ends, or the block of the `val` or `var` it initializes.
 
 #### Scenario: Iterating a field while replacing it through an alias
 - **WHEN** `struct Bag { var items: List<String> }` is declared and `fun clear(a: &Bag, b: &Bag) { for (s in a.items) { b.items = listOf() } }` and `fun main() { val bag = Bag(listOf("x")); clear(bag, bag) }` run
@@ -898,8 +898,8 @@ A shared access to a value MUST NOT conflict with an exclusive access lying with
 - **THEN** stderr is `panic: field accessed while borrowed` located at `m.sub` in `swap`, and the exit status is 101: `id` lies outside every guarded field of `Sub`; a write of `s.name` while the caller lends `m.sub.name` too, and `s.tags.add("q")` while the caller lends `m.sub.tags[0]`, fail the same way
 
 #### Scenario: A mutable receiver past a guarded field holds it exclusively
-- **WHEN** `struct Sub { var name: String }`, `struct Model { var sub: Sub }`, `mut fun Sub.shout() { name = name + "!" }` and `fun f(m: &Model) { m.sub.shout() }` are declared and `fun main() { val m = Model(Sub("a")); m.sub.shout(); println(m.sub.name); f(m) }` runs
-- **THEN** stdout is `a!`, then stderr is `panic: field accessed while borrowed` located at the read of `name` in `shout`, and the exit status is 101: the receiver, a mutable borrow through a shared reference, holds `sub` exclusively, and the `mut fun`'s own reads of its fields are not told apart from another reference's; a method with a shared receiver writes the same fields
+- **WHEN** `struct Sub { var items: List<Int> }`, `struct Model { var sub: Sub }`, `mut fun Sub.shout() { items = listOf(items.size + 1) }` and `fun f(m: &Model) { m.sub.shout() }` are declared and `fun main() { val m = Model(Sub(listOf())); m.sub.shout(); println(m.sub.items[0]); f(m) }` runs
+- **THEN** stdout is `1`, then stderr is `panic: field accessed while borrowed` located at the read of `items` in `shout`, and the exit status is 101: the receiver, a mutable borrow through a shared reference, holds `sub` exclusively, and the `mut fun`'s own reads of its fields are not told apart from another reference's; a method with a shared receiver writes the same fields
 
 ### Requirement: Replacing an Element Takes Its Guarded Field
 A write of an element or of a box's contents that owns memory, reached through a shared reference past a guarded field, and a mutable borrow of such a place that is not `Copy`, MUST take an exclusive access to the last guarded field before it: a borrow reaching into that element through the field's value in another body holds an access to the field only. A `Copy` place past the field owns nothing and MUST take an exclusive access to its own memory only.
@@ -1049,8 +1049,8 @@ In the content of a composition (a closure given to `composition`, `setContent` 
 - **THEN** stdout is `ab 0`, `ab 1` and `true`, one per line, and the exit status is 0
 
 #### Scenario: A composable's own local captured by a composition's content is still moved
-- **WHEN** `compose fun Show(s: &String) { }` and `compose fun Hook(onCall: &() -> Unit) { }` are declared and `compose fun A(n: Int) { val s = "number $n"; Show(s); Hook(onCall = { val c = composition { println(s) } }) }` is checked
-- **THEN** the borrow checker emits `E5001` at `s` in the content: `s` is durable inside the content only, so `Show(s)` moves it into the composition
+- **WHEN** `compose fun Show(s: &String) { println(s) }` and `compose fun Hook(onCall: &() -> Unit) { }` are declared and `compose fun A(n: Int) { val s = "number $n"; Show(s); Hook(onCall = { val c = composition { println(s) } }) }` is composed by `fun main() { val c = composition { A(3) } }` under `--check-allocations`
+- **THEN** stdout is `number 3` and the exit status is 0: `Show` is given a reference to the string, which stays usable; with `val s = listOf(n)`, `Show(s: &List<Int>)` and the content printing `s.size`, the borrow checker emits `E5001` at `s` in the content: `s` is durable inside the content only, so `Show(s)` moves it into the composition
 
 ### Requirement: Arguments Reached Through an Rc Keep a Share
 A reference argument that is not durable, but whose path dereferences an `Rc` after its last step that is not durable and is durable from there on, MUST be passed as the contents of a share the composition keeps for the call: the group open at the call MUST keep a share of that `Rc` until the call runs again with another one, released at the end of that pass, and keep the same share when the call runs again with a share of the same allocation.
@@ -1060,30 +1060,30 @@ A reference argument that is not durable, but whose path dereferences an `Rc` af
 - **THEN** stdout is `row a`, `row b`, `row c` and `true`, one per line, and the exit status is 0: the first two rows keep their shares and skip, and only the new one runs
 
 ### Requirement: Temporaries and Owned Locals Are Moved Into the Composition
-A reference argument of a composable call that is not a place, or that is a whole owned local or by-value parameter of the caller, MUST be moved into the composition at the call (copied when `Copy`) and kept by the group open at the call until the call runs again, the replaced value released at the end of that pass. A later use of a moved local MUST be `E5001`, with a note that a composable keeps what it is given and help suggesting `remember` or `.clone()`.
+A reference argument of a composable call that is not a place, or that is a whole owned local or by-value parameter of the caller, MUST be moved into the composition at the call (copied when `Copy`, and given another reference when a string, which leaves the local usable) and kept by the group open at the call until the call runs again, the replaced value released at the end of that pass. A later use of a moved local, which is never a string, MUST be `E5001`, with a note that a composable keeps what it is given and help suggesting `remember` or `.clone()`.
 
 #### Scenario: A template and a local given to a composable
 - **WHEN** `compose fun Label(s: &String) { println(s) }` is declared and `fun main() { val c = composition { val n = 2; Label("count $n"); val label = "x" + "y"; Label(label) } }` runs with `--check-allocations`
 - **THEN** stdout is `count 2` and `xy`, one per line, and the exit status is 0
 
 #### Scenario: A local used after a composable kept it
-- **WHEN** `compose fun Label(s: &String) { }` is declared and `compose fun Two() { val label = "x" + "y"; Label(label); Label(label) }` is checked
-- **THEN** the borrow checker emits `E5001` at the second `label`, with a note that a composable keeps what it is given and help suggesting `remember { ... }`
+- **WHEN** `compose fun Label(s: &String) { println(s) }` is declared and `compose fun Two() { val label = "x" + "y"; Label(label); Label(label) }` is composed by `fun main() { val c = composition { Two() } }` under `--check-allocations`
+- **THEN** stdout is `xy` and `xy`, one per line, and the exit status is 0; with `val label = listOf(1, 2)` and `Label(s: &List<Int>)`, the borrow checker emits `E5001` at the second `label`, with a note that a composable keeps what it is given and help suggesting `remember { ... }`
 
 ### Requirement: Arguments That Do Not Outlive a Composable Are Rejected
-A reference argument of a composable call that is not durable, not reached through an `Rc` after its last step that is not durable, and not moved MUST be rejected with `E4037`, naming the parameter and the composable, labelling the step that is not durable, with help naming the fixes that apply (for a `var` field, first a `val` field holding a `MutableState`; then an `Rc`, the containing object, a copy or a clone, or `remember`), in one snippet when that step starts at the argument.
+A reference argument of a composable call that is not a string ("Strings Given to Composables Are Never Rejected"), is not durable, not reached through an `Rc` after its last step that is not durable, and not moved MUST be rejected with `E4037`, naming the parameter and the composable, labelling the step that is not durable, with help naming the fixes that apply (for a `var` field, first a `val` field holding a `MutableState`; then an `Rc`, the containing object, a copy or a clone, or `remember`), in one snippet when that step starts at the argument.
 
 #### Scenario: An element of a state's list rejected
 - **WHEN** `struct Todo { val id: Int, val title: String }` and `compose fun Row(t: &Todo) { }` are declared and `compose fun Rows(items: &SnapshotStateList<Todo>) { for (t in items) { Row(t) } }` is checked
 - **THEN** the type checker emits `E4037` at `t` in `Row(t)`, saying that the argument for `t` may not outlive `Row`, labelling the borrow returned by `next`, with help suggesting `List<Rc<T>>` or passing the object that holds it, and no clone, since `Todo` is not `Clone`: a state list changes in place
 
 #### Scenario: A var field and a field of a local rejected
-- **WHEN** `struct Box { var title: String, val name: String }` and `compose fun Label(s: &String) { }` are declared and `compose fun A(b: &Box) { Label(b.title) }` and `compose fun B() { val b = Box("a", "b"); Label(b.name) }` are checked
-- **THEN** the type checker emits `E4037` in `A`, labelling the `var` field `title`, and in `B`, labelling the owned local `b`, each with help suggesting a clone (`b.title.clone()`) or remembering the value
+- **WHEN** `struct Box { var title: String, val name: String }` and `compose fun Label(s: &String) { println(s) }` are declared, `compose fun A(b: &Box) { Label(b.title) }` and `compose fun B() { val b = Box("a", "b"); Label(b.name) }` are composed by `fun main() { val box = Box("a", "b"); val c = composition { A(box); B() } }` under `--check-allocations`
+- **THEN** stdout is `a` and `b`, one per line, and the exit status is 0: a string is never rejected; with `List<Int>` in place of `String` (`Label(s: &List<Int>)`, `Box(listOf(1), listOf(2))`), the type checker emits `E4037` in `A`, labelling the `var` field `title`, and in `B`, labelling the owned local `b`, each with help suggesting a clone (`b.title.clone()`) or remembering the value
 
 #### Scenario: A model's var field shown in a Text
-- **WHEN** `struct Profile { var name: String = "Ada" }` is declared and `compose fun Screen() { val profile = remember { Profile() }; Text(profile.name) }` is checked
-- **THEN** the type checker emits `E4037` with one snippet, labelling `profile.name` as a `var` field, and help naming first a `val` field holding a `MutableState`, then a clone (`profile.name.clone()`) and remembering the value
+- **WHEN** `struct Profile { var name: String = "Ada" }` is declared and `compose fun Screen() { val profile = remember { Profile() }; Text(profile.name) }` is shown by `runApp(width = 200, height = 100) { Screen() }` in a headless run whose script dumps
+- **THEN** the dump shows the text `"Ada"`, and the exit status is 0: the composition keeps a reference to the string the `var` field holds
 
 ### Requirement: Closures Kept by the Composition Capture What Outlives Them
 A function value given to a function-reference parameter of a composable, and a closure literal in a composable body given to one of any callee, MUST be kept by the composition, capturing each path by the first rule that applies: a `Copy` path of `val` fields by copy, a durable place by pointer, a path reaching an `Rc` after its last non-durable step by share, an owned local by move; a `var` local MUST be `E4028`, anything else `E4037`.
@@ -1152,8 +1152,8 @@ A closure given to a by-value function parameter of a `@DrivesComposition` funct
 The result of a call of a function or getter annotated `@ObservableRead` (standard-library, "Observable Reads") MUST be a durable root for composable arguments and the captures of kept closures, whatever its receiver, with the steps below it classified as for any durable place. A borrow returned by any other call MUST stay not durable (`E4037`).
 
 #### Scenario: A getter without the annotation rejected
-- **WHEN** `struct Box { var title: String }`, `fun Box.name(): &String = &title` and `compose fun Label(s: &String) { }` are declared and `compose fun A(b: &Box, s: &MutableState<String>) { Label(s.value); Label(b.name()) }` is checked
-- **THEN** the type checker accepts `Label(s.value)` and emits `E4037` at `b.name()`, labelling a borrow returned by `name`
+- **WHEN** `struct Box { var title: String }`, `fun Box.name(): &String = &title` and `compose fun Label(s: &String) { println(s) }` are declared and `compose fun A(b: &Box, s: &MutableState<String>) { Label(s.value); Label(b.name()) }` is composed by `fun main() { val b = Box("t"); val s = mutableStateOf("v"); val c = composition { A(b, s) } }` under `--check-allocations`
+- **THEN** stdout is `v` and `t`, one per line, and the exit status is 0: a string returned by a getter is kept by the composition; with `List<Int>` in place of `String`, the type checker accepts `Label(s.value)` and emits `E4037` at `b.name()`, labelling a borrow returned by `name`
 
 #### Scenario: An element of a state's value given to a composable
 - **WHEN** `struct Todo { val id: Int, var done: Bool }`, `compose fun Row(t: &Todo) { }` and `compose fun Button(onClick: &() -> Unit) { }` are declared and `compose fun Rows(items: &MutableState<List<Todo>>) { for (t in items.value) { Row(t); Button(onClick = { t.done = true }) } }` is checked
@@ -1241,3 +1241,47 @@ A closure the composition keeps ("Closures Kept by the Composition Capture What 
 #### Scenario: A row's callbacks capture their item
 - **WHEN** `class Todo(val id: Int) { var done: Boolean = false; fun toggle() { done = !done } }`, `class TodoList { var removed: Int = 0; fun remove(todo: Todo) { removed = todo.id } }`, `@Composable fun Button(onClick: &() -> Unit) { onClick() }` and `@Composable fun Row(todo: Todo, list: TodoList) { Button(onClick = { todo.toggle() }); Button(onClick = { list.remove(todo) }) }` are declared and `fun main() { val t = Todo(3); val l = TodoList(); val c = composition { Row(t, l) }; println(t.done); println(l.removed) }` runs with `--check-allocations`
 - **THEN** stdout is `true` and `3`, one per line, and the exit status is 0: each closure holds references to the objects it names
+
+### Requirement: A Var String Field Is Not Guarded
+A `var` field or property whose declared type is `String` or `String?` MUST NOT be guarded: reading, borrowing or writing it MUST take no access and MUST never raise `field accessed while borrowed`. A write MUST compute the new value first and run no program code between releasing the old reference and storing it. A field of another type that is not `Copy` MUST stay guarded, one whose declared type is a type parameter included, whatever it is instantiated with.
+
+#### Scenario: A callee assigns the field it was lent
+- **WHEN** `struct Holder { var name: String }` and `fun show(text: &String, h: &Holder) { h.name = "new"; println(text) }` are declared and `fun main() { val h = Holder("old"); show(h.name, h); println(h.name) }` runs with `--check-allocations`
+- **THEN** stdout is `old` and `new`, one per line, and the exit status is 0
+
+#### Scenario: A class's var string property
+- **WHEN** `class Profile(var name: String)`, `fun rename(p: Profile): Int { p.name = p.name + "!"; return p.name.length }` and `fun show(text: &String, n: Int) { println(text); println(n) }` are declared and `fun main() { val p = Profile("Ada"); show(p.name, rename(p)); val t = p.name; println(t) }` runs with `--check-allocations`
+- **THEN** stdout is `Ada`, `4` and `Ada!`, one per line, and the exit status is 0
+
+#### Scenario: A state's string stays guarded
+- **WHEN** `fun clear(s: &MutableState<String>) { s.value = "" }` and `fun show(text: &String, s: &MutableState<String>) { clear(s); println(text) }` are declared and `fun main() { val s = mutableStateOf("old"); show(s.value, s) }` runs
+- **THEN** stderr holds `panic: field accessed while borrowed`, and the exit status is 101: the state's field has the type of a type parameter
+
+### Requirement: A Shared Borrow of a Var String Field Lends a Share
+A shared borrow of a place whose last field is a `var` field of type `String` or `String?`, written with `&` or implicit (an argument, a receiver, an operand, a template part, a printed argument), MUST borrow a temporary holding a reference to the string read at that point, living until the statement ends, or the block of the `val` or `var` it initializes. A later write of the field MUST NOT change what the borrow reads. A `&mut` borrow MUST be the field's own address.
+
+#### Scenario: An earlier operand keeps its value
+- **WHEN** `struct Holder { var name: String }` and `fun rename(h: &Holder): String { h.name = "new"; return "!" }` are declared and `fun main() { val h = Holder("old"); println("${h.name}${rename(h)}"); h.name = "old"; println(h.name + rename(h)); h.name = "old"; println(h.name == rename(h)); println(h.name) }` runs with `--check-allocations`
+- **THEN** stdout is `old!`, `old!`, `false` and `new`, one per line, and the exit status is 0
+
+#### Scenario: A written borrow keeps the string it read
+- **WHEN** `struct Holder { var name: String }` and `fun grow(s: &mut String) { *s = s + "!" }` are declared and `fun main() { val h = Holder("old"); val r = &h.name; h.name = "later"; println(r); grow(&mut h.name); println(h.name) }` runs with `--check-allocations`
+- **THEN** stdout is `old` and `later!`, one per line, and the exit status is 0
+
+### Requirement: Strings Given to Composables Are Never Rejected
+A string given to a reference parameter of a composable MUST be passed as its address when its place is durable. Any other string MUST be kept by the group open at the call: a reference to it, or the temporary itself, kept while it equals the one kept there by `==` and replaced otherwise, the old one released at the end of the pass. Such an argument MUST NOT be rejected with `E4037`, and a local given this way MUST NOT be moved: it stays usable.
+
+#### Scenario: A var field, a local and a getter's result shown in a label
+- **WHEN** `struct Box { var title: String, val name: String }`, `fun Box.label(): &String = &name` and `compose fun Label(s: &String) { println(s) }` are declared, and `compose fun Screen(b: &Box, local: String) { Label(b.title); Label(local); Label(b.label()); println(local.length) }` is composed by `fun main() { val b = Box("t", "n"); val c = composition { Screen(b, "loc") } }` under `--check-allocations`
+- **THEN** stdout is `t`, `loc`, `n` and `3`, one per line, and the exit status is 0: nothing is `E4037` or `E5001`, and the composition releases what it kept when it is dropped
+
+#### Scenario: An equal string keeps its slot
+- **WHEN** `compose fun Label(s: &String) { println("label") }` and `compose fun Screen(n: &MutableState<Int>) { Label("n is ${n.value / 10}") }` are declared and `fun main() { val n = mutableStateOf(1); val c = composition { Screen(n) }; n.value = 2; c.recompose(); n.value = 10; c.recompose() }` runs with `--check-allocations`
+- **THEN** stdout is `label` and `label`: the second pass makes an equal string, which leaves `Label` skipped, and the third makes another one
+
+### Requirement: Closures the Composition Keeps Capture Strings by Pointer or by Share
+A closure the composition keeps (`references`, "Kept Closures") MUST capture a string by pointer when its place is durable and by a reference to the string otherwise, never `E4037` or `E4028` for being a string. Two such closures with the same code MUST be equal when each string capture equals the other's by `==`.
+
+#### Scenario: A handler that captures a local string
+- **WHEN** `compose fun Row(onClick: &() -> Unit) { println("row") }` and `compose fun Screen(n: &MutableState<Int>) { val label = "item ${n.value / 10}"; Row(onClick = { println(label) }) }` are declared and `fun main() { val n = mutableStateOf(1); val c = composition { Screen(n) }; n.value = 2; c.recompose() }` runs with `--check-allocations`
+- **THEN** stdout is `row`, once: the second pass builds a handler whose captured string equals the kept one's, so `Row` is skipped

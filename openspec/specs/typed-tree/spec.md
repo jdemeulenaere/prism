@@ -65,7 +65,7 @@ Where a value fits its position only through assignability, as a `T` given for a
 Bindings, top-level values, field paths, dereferences, indices, payloads of nullables and temporaries MUST be place nodes. A place whose value is consumed (the `ownership` spec, "Consuming Positions") MUST be wrapped in a move, or in a copy when its type is `Copy`. A place used anywhere else MUST appear unwrapped, which means it is read in place.
 
 #### Scenario: Move and copy of locals
-- **WHEN** `fun f(s: String, n: Int) { val a = s; val b = n }` is checked
+- **WHEN** `fun f(s: List<Int>, n: Int) { val a = s; val b = n }` is checked
 - **THEN** the initializer of `a` is a move of the binding `s`, and the initializer of `b` is a copy of the binding `n`
 
 #### Scenario: Operands are read in place
@@ -130,7 +130,7 @@ Every call MUST name its callee: a declaration path, a built-in function, or a f
 - **THEN** the call of `Label` in `Screen` is marked composable, and the call of `log` is not
 
 #### Scenario: Constructor fields in declaration order
-- **WHEN** `struct User { val id: Int, val name: String }` is declared and `fun f(n: String): User = User(name = n, id = 1)` is checked
+- **WHEN** `struct User { val id: Int, val name: List<Int> }` is declared and `fun f(n: List<Int>): User = User(name = n, id = 1)` is checked
 - **THEN** the body's value is a construction of `User` whose fields are the literal `1` and a move of `n`, in that order, with the evaluation order `name` then `id`
 
 ### Requirement: Receivers Are Explicit First Arguments
@@ -238,7 +238,7 @@ A closure MUST record its parameters as bindings, whether it is composable, and 
 - **THEN** both closures capture `a`
 
 #### Scenario: Captures taken by value
-- **WHEN** `fun greet(s: &String): Int = 1` is declared and `prism dump-typed-tree` runs on `fun f(s: String, n: Int): () -> Int { var count = 0; val h = { count += 1; greet(s) + n }; h(); return { greet(s) + n } }`
+- **WHEN** `fun greet(s: &List<Int>): Int = 1` is declared and `prism dump-typed-tree` runs on `fun f(s: List<Int>, n: Int): () -> Int { var count = 0; val h = { count += 1; greet(s) + n }; h(); return { greet(s) + n } }`
 - **THEN** the closure `h` captures `count`, `s` and `n` borrowed, and the returned closure captures `s` moved and `n` copied, with the reason "returned here"
 
 #### Scenario: Captured paths
@@ -253,7 +253,7 @@ A closure MUST record its parameters as bindings, whether it is composable, and 
 An owned capture of a whole binding that the closure uses only through paths it cannot copy (see `ownership`, "Owning Closures Copy the Paths They Can") MUST record the first such path and why it was not copied: its type is not `Copy`, its binding is a `var`, it dereferences a `&mut` reference, or it reads a `var` field through a reference. `prism dump-typed-tree` MUST print it after the capture.
 
 #### Scenario: A capture widened for a non-Copy field
-- **WHEN** `struct User { val id: Int, val name: String }` is declared and `prism dump-typed-tree` runs on `fun f(u: User): () -> Int = { u.name.length + u.id }`
+- **WHEN** `struct User { val id: Int, val name: List<Int> }` is declared and `prism dump-typed-tree` runs on `fun f(u: User): () -> Int = { u.name.size + u.id }`
 - **THEN** the closure captures `u` moved, widened from the path `u.name`, whose type is not `Copy`, with the reason "returned here"
 
 ### Requirement: The Typed Tree Records Its File's Types
@@ -535,7 +535,7 @@ A read that a fact narrows MUST be a smart cast node over the place it reads, wi
 - **THEN** the operand of the second `==` is field 0 of a smart cast of the binding `u`, of type `User`, and the receiver of `length` is a smart cast, of type `String`, of field 0 of a smart cast of `u`
 
 #### Scenario: A narrowed value consumed and lent
-- **WHEN** `prism dump-typed-tree` runs on `fun size(s: &String): Int = s.length` and `fun f(s: String?): String { if (s == null) return ""; val n = size(s); return s }`
+- **WHEN** `prism dump-typed-tree` runs on `fun size(s: &List<Int>): Int = s.size` and `fun f(s: List<Int>?): List<Int> { if (s == null) return listOf(1); val n = size(s); return s }`
 - **THEN** the argument of `size` is a shared borrow of a smart cast of the binding `s`, and the returned value is a move of a smart cast of `s`
 
 #### Scenario: An assignment target is not a smart cast
@@ -644,3 +644,17 @@ An object expression MUST be recorded as a final class named `<enclosing body's 
 #### Scenario: Dumping an object expression
 - **WHEN** `interface Listener { fun fire(): Int }`, `class Counter { var n: Int = 0 }` and `fun make(c: Counter, step: Int): Listener = object : Listener { override fun fire(): Int { c.n += step; return c.n } }` are declared and `prism dump-typed-tree` runs
 - **THEN** the dump holds `class main::make#object0 : main::Listener` with `capture 0 c: Counter shared` and `capture 1 step: Int copied`, the body `main::make#object0.fire`, and in `make` a construction of that class boxed to `Listener`
+
+### Requirement: Shared Strings Are Explicit
+A place of type `String` or `String?` whose value is consumed ("Consumed Places Are Explicit Moves or Copies") MUST be wrapped in a share node, never in a move or a copy, and the dump MUST print it as `share`. A string read through a reference where a `String` is expected MUST be a share of the dereferenced place. A consumed string that is not a place MUST appear unwrapped.
+
+#### Scenario: Shares of string places
+- **WHEN** `struct User { val name: String }` and `fun f(u: &User, r: &String, s: String): String { val a = u.name; val b: String = r; val c = s; return a + b + c + "!" }` are dumped with `prism dump-typed-tree main.prism`
+- **THEN** the initializers of `a`, `b` and `c` are `share` nodes over `(*u).name`, `*r` and `s`, the operands of `+` are places read in place, and no node is a `move` of a string
+
+### Requirement: A For Loop Over a String Is Marked
+A `for` statement over a string MUST record that it iterates a string, as it records a range, a list or a cursor, with its loop variable a local of type `Char`; the dump MUST print the kind.
+
+#### Scenario: The iteration kind of a string loop
+- **WHEN** `fun f(s: String) { for (c in s) { } }` is dumped with `prism dump-typed-tree main.prism`
+- **THEN** the `for` statement is printed as iterating a string, and `c` has type `Char`

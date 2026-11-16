@@ -50,8 +50,8 @@ An operator function the built-in operator always serves could never be called a
 - **THEN** the type checker emits `E4010` for each, saying that the built-in operator always takes precedence
 
 #### Scenario: Operand types the built-in operator rejects
-- **WHEN** a file declares `operator fun String.times(count: Int): String = this.clone()` and `operator fun String.compareTo(other: &String): Int = length - other.length`
-- **THEN** the file typechecks, and `"a" * 3` and `"a" < "bc"` call them
+- **WHEN** a file declares `operator fun String.times(count: Int): String = this.clone()` and `operator fun Bool.compareTo(other: Bool): Int = (if (this) 1 else 0) - (if (other) 1 else 0)`
+- **THEN** the file typechecks, and `"a" * 3` and `false < true` call them (a `compareTo` of `String` is the member of `String`, `strings`)
 
 ### Requirement: Operator Functions Resolve Like Extensions
 An operator use MUST find its function as a call of that name on the receiver finds an extension: members, then the file's own extensions, then its imports' (`extension-functions`), so another module's operator function is used only where that module is imported. Several imported matches MUST be `E4012`. None MUST be `E4002`, with help naming the function to declare (`operator fun Vector2.plus(other: Vector2)`), and first the import of the receiver type's module if missing.

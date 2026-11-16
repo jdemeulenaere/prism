@@ -44,7 +44,8 @@ The type checker MUST infer types for unannotated `val` and `var` bindings, enfo
 - **THEN** the type checker emits `E4004` twice, saying `type 'Float' cannot be called as a function` and `type 'Double' cannot be called as a function`: each type is named as it is written
 
 #### Scenario: Ordering comparison needs Int, Double or Char
-- **WHEN** `<`, `<=`, `>` or `>=` compares two numbers, of one type or of two (`1 < 2.0`), or two `Char`s, it has type `Boolean`; when it compares two `Boolean`s (`false < true`), two `String`s, a number with a `Char` (`1 < 'a'`), or any other type, and no `compareTo` operator function of the left operand's type applies (`operators`)
+- **WHEN** `<`, `<=`, `>` or `>=` compares two numbers, of one type or of two (`1 < 2.0`), or two `Char`s, it has type `Boolean`; when it compares two `Boolean`s (`false < true`), a number with a `Char` (`1 < 'a'`), or any other type, and no `compareTo` operator function of the left operand's type applies (`operators`)
+(two `String`s compare by the member `compareTo`, `strings`)
 - **THEN** the type checker rejects it with `E4002` through `OperatorMismatch`, whose message names the operator and both operand types (`operator '<' cannot be applied to 'Boolean' and 'Boolean'`) and whose help names the accepted types, rather than a mismatch between two identical types
 
 #### Scenario: Reassignment to immutable val rejected
@@ -586,7 +587,7 @@ A half-open range `a..<b` MUST be typed exactly like a closed range `a..b`: both
 - **THEN** the program typechecks without errors
 
 ### Requirement: Compound Assignment Typing
-`t op= v` MUST typecheck as `t = t op v` with `t` written once. The target MUST be writable under the rules for `=` (`E4003` otherwise). The operator MUST apply to the target's type and the value's type: built in for two numbers whose operator's result has the target's type, and for `String` with `String` for `+=` only, else through an operator function (`operators`). Otherwise the type checker MUST report `E4002`, with help naming the operand types the operator accepts.
+`t op= v` MUST typecheck as `t = t op v` with `t` written once. The target MUST be writable under the rules for `=` (`E4003` otherwise). The operator MUST apply to the target's type and the value's type: built in for two numbers whose operator's result has the target's type, and for a `String` with any text form for `+=` only, else through an operator function (`operators`). Otherwise the type checker MUST report `E4002`, with help naming the operand types the operator accepts.
 
 #### Scenario: Compound assignment of numbers and strings
 - **WHEN** a body runs `var n = 1; n += 2; n -= 1; n *= 3; n /= 2; n %= 2`, `var d = 1.5; d += 0.5; d %= 1.0` and `var s = "a"; s += "b"`
@@ -611,6 +612,10 @@ A half-open range `a..<b` MUST be typed exactly like a closed range `a..b`: both
 #### Scenario: Compound assignment across number types
 - **WHEN** a body runs `var l = 0L; l += 1; var d = 0.5; d *= 2; var x = 1f; x -= l`, and another runs `var b: Byte = 1; b += 1` or `var i = 0; i += 1L`
 - **THEN** the first typechecks, and the type checker emits `E4002` for `b += 1`, whose sum is an `Int`, and for `i += 1L`, whose sum is a `Long`
+
+#### Scenario: A string takes any text form
+- **WHEN** `fun main() { var s = "n="; s += 1; s += 'c'; s += 2.5; println(s) }` runs with `--check-allocations`
+- **THEN** it prints `n=1c2.5`, and the exit status is 0
 
 ### Requirement: Compound Assignment to a Reference Binding
 A compound assignment whose target is a binding of reference type MUST be rejected, because it would re-point the binding to a number or a string: with `E4002` for a `var` binding and `E4003` alone for a `val`, with help suggesting `*r op= v` when the reference is `&mut`, or saying that a shared borrow cannot be written through.
@@ -1152,7 +1157,7 @@ When the value of an increment is used, its target MUST be a variable, a field p
 - **THEN** the type checker emits `E4010`, saying that the declaration would hide the built-in `Any`
 
 ### Requirement: Values With a Word Form Convert to Any
-`Boolean`, `Char`, every number type and `Rc<T>` MUST be assignable to `Any`, and they, their nullables and `Any` to `Any?`, wherever a value is checked against an expected type. No other conversion involving `Any` is implicit: an `Any` MUST NOT be assignable to any other type, nor an `Any?` to `Any`, and generic types stay invariant (`List<Double>` is not a `List<Any>`).
+`Boolean`, `Char`, every number type, `String` and `Rc<T>` MUST be assignable to `Any`, and they, their nullables and `Any` to `Any?`, wherever a value is checked against an expected type. No other conversion involving `Any` is implicit: an `Any` MUST NOT be assignable to any other type, nor an `Any?` to `Any`, and generic types stay invariant (`List<Double>` is not a `List<Any>`).
 
 #### Scenario: Scalars and shares given for Any
 - **WHEN** `struct Todo { val id: Int }` and `fun show(x: Any) {}` are declared and `fun f(t: Rc<Todo>, n: Int?, s: String): Any? { val a: Any = true; val b: Any = 'c'; val c: Any = 1.5; val d: Any = 7; show(t); val e: Any? = n; val g: Any = Rc(s); return a }` is checked
@@ -1166,12 +1171,16 @@ When the value of an increment is used, its target MUST be a variable, a field p
 - **WHEN** `fun f(c: Boolean, x: Any): Any = if (c) x else 1.5` and `fun g(c: Boolean, x: Any?) { val y = if (c) 'a' else x }` are checked
 - **THEN** both typecheck, the binding `y` has the type `Any?`, and the branches `1.5` and `'a'` are converted
 
+#### Scenario: A string given for Any
+- **WHEN** `fun show(x: Any): String = x.toString()` is declared and `fun main() { val s = 12.toString(); val a: Any = s; val b: Any? = "lit"; println(show(s) + a.toString() + s); println(a == b) }` runs with `--check-allocations`
+- **THEN** it prints `121212` and `false`, and the exit status is 0: `s` is shared into each word and stays usable
+
 ### Requirement: Types Without a Word Form Do Not Convert to Any
-A `String`, a struct, an enum, a `List<T>`, a `Heap<T>`, a function type, `Unit`, a reference or a type parameter MUST NOT be assignable to `Any` or `Any?`: the mismatch code of its site (`E4002`, `E4004`, `E4005`) MUST be reported, with help saying that a value of the type is not an object yet and can be shared with `Rc(...)`, or, for a reference or a type parameter, that it has no such form.
+A struct, an enum, a `List<T>`, a `Heap<T>`, a function type, `Unit`, a reference or a type parameter MUST NOT be assignable to `Any` or `Any?`: the mismatch code of its site (`E4002`, `E4004`, `E4005`) MUST be reported, with help saying that a value of the type is not an object yet and can be shared with `Rc(...)`, or, for a reference or a type parameter, that it has no such form.
 
 #### Scenario: A string given for Any rejected
 - **WHEN** `struct P { val x: Int }` and `fun show(x: Any) {}` are declared and `fun f(s: String, p: P) { val a: Any = s; show(p) }` is checked
-- **THEN** the type checker emits `E4002` at `s`, with help saying that a `String` is not an object yet and suggesting `Rc(s)`, and `E4004` at `p`, with help suggesting `Rc(p)`
+- **THEN** the type checker accepts `val a: Any = s`, a string being an object, and emits `E4004` at `p`, with help saying that a `P` is not an object yet and suggesting `Rc(p)`
 
 #### Scenario: A type parameter given for Any rejected
 - **WHEN** `fun <T> f(x: T): Any = x` is checked
@@ -1218,7 +1227,7 @@ A function value MUST NOT convert to a function type whose parameters or result 
 - **THEN** the first call typechecks, and the type checker emits `E4004` at `g` in the second, with help suggesting `{ x -> g(x) }`
 
 ### Requirement: Type Tests Have Type Boolean
-`e is T` and `e !is T` MUST have the type `Boolean`. `e` MUST be an `Any`, a value of a class or interface type, the nullable of one, or a shared reference to one, and is read in place, never moved. `T` MUST be `Boolean`, `Char`, a number type, an `Rc` type, a class, an interface or `Any`, or the nullable of one, for which `null` passes. What a test proves about `e` afterwards is in "Type Tests Give Facts".
+`e is T` and `e !is T` MUST have the type `Boolean`. `e` MUST be an `Any`, a value of a class or interface type, the nullable of one, or a shared reference to one, and is read in place, never moved. `T` MUST be `Boolean`, `Char`, a number type, `String`, an `Rc` type, a class, an interface or `Any`, or the nullable of one, for which `null` passes. What a test proves about `e` afterwards is in "Type Tests Give Facts".
 
 #### Scenario: Type tests typecheck
 - **WHEN** `struct Todo { val id: Int }` is declared and `fun f(x: Any, y: &Any?): Boolean = x is Double || x !is Rc<Todo> || y is Char? || y is Any` is checked
@@ -1231,6 +1240,10 @@ A function value MUST NOT convert to a function type whose parameters or result 
 #### Scenario: Tests between classes and interfaces
 - **WHEN** `interface Named`, `open class Shape`, `class Circle : Shape(), Named` and `class Other` are declared and `fun f(s: Shape, n: Named?, c: Circle): Boolean = s is Circle || s is Named || n is Shape || n !is Named? || c is Shape || s is Other` is checked
 - **THEN** the file typechecks: `c is Shape` is always true and `s is Other` always false, and neither is an error
+
+#### Scenario: Testing and casting a string
+- **WHEN** `fun text(x: &Any): String = if (x is String) x as String else "other"` is declared and `fun main() { val a: Any = "abc"; val n: Any = 7; println(text(a).length); println(text(n)); println((n as? String) == null); println(a as String) }` runs with `--check-allocations`
+- **THEN** it prints `3`, `other`, `true` and `abc`, and the exit status is 0
 
 ### Requirement: Casts Convert a Word to a Type With a Word Form
 `e as T` MUST have the type `T` and `e as? T` the type `T?`. When `e` is assignable to `T`, `e as T` MUST be that conversion and nothing more, and `e as? T` that conversion as a `T?`. Otherwise `e` MUST be an operand a type test accepts, and `T` a type that a type test accepts. Whether the cast succeeds is decided when the program runs (`execution`).
@@ -1933,3 +1946,14 @@ A `val` property MUST be a step of a stable path only when it is final and has i
 #### Scenario: A final and an open property
 - **WHEN** `open class Shape`, `class Circle(val r: Int) : Shape()`, `open class Holder(val fixed: Shape) { open val loose: Shape = fixed }` and `fun f(h: Holder): Int { if (h.fixed is Circle) { return h.fixed.r }; if (h.loose is Circle) { return h.loose.r }; return 0 }` are checked
 - **THEN** the type checker accepts `h.fixed.r` and emits `E4006` for `h.loose.r`, with help saying that `loose` is open and suggesting to read it into a `val` first
+
+### Requirement: String Concatenation Accepts Any Text Form
+`a + b` with a `String` left operand MUST accept a right operand of any type that has a text form as a template part does ("Built-In Text Forms of Template Parts", "Other Template Parts Call toString"), and MUST have type `String`: the text of `a` followed by the text form of `b`. A right operand without a text form MUST be `E4026`, with a template part's help. A `String` right operand of a left operand of another type MUST stay `E4002`.
+
+#### Scenario: A string plus a number, a character and a value with toString
+- **WHEN** `struct P { val x: Int }` and `fun P.toString(): String = "P($x)"` are declared and `fun main() { val p = P(2); println("n = " + 3 + '!' + 1.5 + true + p) }` runs with `--check-allocations`
+- **THEN** it prints `n = 3!1.5trueP(2)`, and the exit status is 0
+
+#### Scenario: Operands that do not concatenate
+- **WHEN** `fun f(n: Int?): String = "a" + n` and `fun g(): String = 1 + "a"` are checked
+- **THEN** the type checker emits `E4026` for `n` in `f`, with the help of a template part, and `E4002` in `g`

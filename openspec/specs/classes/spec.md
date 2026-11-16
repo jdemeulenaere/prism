@@ -255,7 +255,7 @@ A class type MUST be usable wherever a type is: as a struct field, an enum paylo
 - **THEN** the type checker emits `E4016` for the field `model`: a class value is not `Copy`
 
 ### Requirement: Properties of Single-Owner Types Are Lent
-Until strings and collections are objects, a property whose type is a `String`, a `List`, a struct or enum that is not `Copy`, or a function type MUST behave as a field of a struct held in an `Rc` does: readable in place, lent for its statement or loop, called in place. Taking its value where a value is expected MUST be `E4017`, with help naming `.clone()` where the type is `Clone`.
+Until collections are objects, a property whose type is a `List`, a struct or enum that is not `Copy`, or a function type MUST behave as a field of a struct held in an `Rc` does: readable in place, lent for its statement or loop, called in place. Taking its value where a value is expected MUST be `E4017`, with help naming `.clone()` where the type is `Clone`. A `String` or `String?` property MUST be shared out instead, as any string place (`ownership`, "Consuming a String Takes a Share").
 
 #### Scenario: Reading, cloning and changing a string and a list property
 - **WHEN** `class Model(var name: String) { var items: List<Int> = listOf(1) }` is declared and `fun main() { val m = Model("ada"); println(m.name.length); val copy = m.name.clone(); m.name = "grace"; m.items.add(2); println("$copy ${m.name} ${m.items.size}") }` runs with `--check-allocations`
@@ -263,7 +263,7 @@ Until strings and collections are objects, a property whose type is a `String`, 
 
 #### Scenario: Taking a string out of an object
 - **WHEN** `class Model(var name: String)` is declared and `fun a(m: Model): String = m.name` and `fun b(m: Model) { val n = m.name }` are checked
-- **THEN** the type checker emits `E4017` in `a` and in `b`, each with help suggesting `m.name.clone()`
+- **THEN** the file passes `prism check`: `m.name` is shared out in `a` and in `b`, and `m` keeps its property
 
 ### Requirement: Mutable Properties of Single-Owner Types Keep the Field Guard
 A `mut fun` of a `List` MUST be callable on a `var` property and MUST be `E4003` on a `val` one. A `var` property of a single-owner type that is assigned or changed while a borrow of it is live MUST end the program with `field accessed while borrowed`.

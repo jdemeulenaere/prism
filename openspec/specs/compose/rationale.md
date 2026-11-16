@@ -154,3 +154,7 @@ Decisions from `kotlin-spellings` (packet 1 of `docs/design/surface.md`, D-005 o
 Decisions from `object-headers` (stage 1 of the memory-model migration, D-004 of `docs/decision-log.md`; decided by the owner on 2026-11-14 and refined while implementing and reviewing the change):
 
 - **A slot's type is the runtime's type descriptor, and kept shares are counted through the runtime's entry points** (D11). `SlotType` is `prism_runtime::TypeDescriptor`, so a slot's type and an object's type are one concept with one matching rule, and `keep_share` calls `prism_rt_object_retain` instead of writing the word before the contents: the layout of objects is known to generated code and to `prism-runtime` alone.
+
+Decisions from `strings-as-objects` (2026-11-16):
+
+- **Composables keep strings by sharing and compare them with `==`** (D13): a `String` parameter is keepable, its slot owns a share, a restart reads it as another share, and an equal string skips its callee whatever object it is; a kept closure captures a string by pointer when its place is durable and by share otherwise, its environments compared with `==` on string captures. So no string argument is `E4037`, and a text node shares its text instead of copying it (one allocation fewer per typing frame).

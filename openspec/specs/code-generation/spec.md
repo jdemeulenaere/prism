@@ -80,7 +80,7 @@ Code MUST name a slot only by its symbol, and the linker MUST resolve each slot 
 - **THEN** the table maps `main::value` to the same slot address, and the slot holds the reload's code
 
 ### Requirement: Scalar Values Are Represented Natively
-A `Byte`, a `Short`, an `Int` and a `Long` MUST be integers of 8, 16, 32 and 64 bits, a `Float` and a `Double` IEEE 754 floats of 32 and 64 bits, a `Boolean` a byte holding 0 or 1, a `Char` a 32-bit Unicode scalar value, and a reference a pointer. `Unit` and `Nothing` MUST have no representation: a `Unit` parameter or result is left out of a function's signature, and a function returning `Nothing` has no result. Functions MUST use the host platform's C calling convention.
+A `Byte`, a `Short`, an `Int` and a `Long` MUST be integers of 8, 16, 32 and 64 bits, a `Float` and a `Double` IEEE 754 floats of 32 and 64 bits, a `Boolean` a byte holding 0 or 1, a `Char` a 32-bit integer holding one UTF-16 unit, zero-extended, and a reference a pointer. `Unit` and `Nothing` MUST have no representation: a `Unit` parameter or result is left out of a function's signature, and a function returning `Nothing` has no result. Functions MUST use the host platform's C calling convention.
 
 #### Scenario: Signatures of scalar functions
 - **WHEN** `fun f(n: Int, b: Bool, c: Char, d: Double, r: &Int): Double = d` and `fun g(n: Int) {}` are declared and `prism dump-clif main.prism` runs
@@ -180,7 +180,7 @@ A file MUST lay out every value it can hold, including values of private types a
 - **THEN** `prism run app/main.prism` prints `2`
 
 ### Requirement: Aggregates Are Passed by Address
-A parameter whose type is a `String`, a struct, an enum or a nullable laid out with a tag MUST be passed as the address of memory the caller owns for the duration of the call, and such a result MUST be written to memory whose address the caller passes before the other arguments. A function's machine signature MUST NOT depend on the layout of any type.
+A parameter whose type is a struct, an enum or a nullable laid out with a tag MUST be passed as the address of memory the caller owns for the duration of the call, and such a result MUST be written to memory whose address the caller passes before the other arguments. A `String` and a `String?` MUST be passed and returned as one pointer. A function's machine signature MUST NOT depend on the layout of any type.
 
 #### Scenario: Signature of a function over structs
 - **WHEN** `struct Point : Copy { val x: Int, val y: Int }` and `fun f(p: Point, n: Int): Point = p` are declared and `prism dump-clif main.prism` runs
@@ -192,7 +192,7 @@ A parameter whose type is a `String`, a struct, an enum or a nullable laid out w
 
 #### Scenario: Signature of a function over strings
 - **WHEN** `fun greet(name: String, n: Int): String = name` is declared and `prism dump-clif main.prism` runs
-- **THEN** `greet` takes three machine values, the result's address, the address of `name` and the 32-bit `n`, and returns nothing
+- **THEN** `greet` takes two machine values, the reference `name` and the 32-bit `n`, and returns a pointer
 
 ### Requirement: Top-Level Values Have Storage and an Accessor
 Each top-level `val` MUST have storage and an initialization state that belong to the program ("Top-Level Storage Belongs to the Program"), and an accessor, compiled in its file's code unit, that initializes the storage on its first call, as the `execution` spec defines, and returns its address. A read of a top-level `val`, in its own file or another, MUST call the accessor through the function table.
@@ -234,30 +234,38 @@ The linker MUST allocate the storage and initialization state of each top-level 
 - **WHEN** `prism dump-layout main.prism` runs on `struct P { val x: Int }` and `fun f(): Int = nope`
 - **THEN** it reports `E4001`, prints no layout, and exits with a failure status
 
-### Requirement: Strings Are a Pointer, Two Lengths and a Capacity
-A `String` value MUST be 32 bytes with the alignment of a pointer: a pointer to its UTF-8 text at offset 0, the length of the text in bytes at 8, its length in characters (Unicode scalar values) at 16 and the capacity of its buffer in bytes at 24. The pointer MUST never be null. Structs, enums and nullables MUST lay out a `String` like any field of that size and alignment.
+### Requirement: A String Is One Word
+A `String` value MUST be one pointer, never null: the address of the contents of a string object, which hold the text's byte length as 32 bits at offset 0, with bit 31 set when the text holds a lone surrogate, its length in UTF-16 units as 32 bits at offset 4, and its bytes from offset 8. A `String?` MUST be the same pointer, 0 for `null`. Structs, enums and nullables MUST lay out a `String` as a pointer.
 
 #### Scenario: A struct holding a string
 - **WHEN** `struct User { val name: String, val age: Int }` is declared and used in `fun main() { val u = User("Ada", 36); println(u.age) }`
-- **THEN** `prism dump-layout main.prism` shows `User` with size 40 and alignment 8, `name` at offset 0 and `age` at 32, and `prism run main.prism` prints `36`
+- **THEN** `prism dump-layout main.prism` shows `User` with size 16 and alignment 8, `name` at offset 0 and `age` at 8, and `prism run main.prism` prints `36`
 
 #### Scenario: A nullable string
 - **WHEN** a body holds a value of type `String?`
-- **THEN** `prism dump-layout` shows `String?` with size 40, its tag at offset 0 and its payload at 8
+- **THEN** `prism dump-layout` shows `String?` with size 8, as a nullable pointer with no tag
 
-### Requirement: A String Owns a Buffer Exactly When Its Capacity Is Positive
-A `String` whose capacity is 0 MUST own no memory: its text is static data or empty. A `String` whose capacity is positive MUST alone own a buffer of that many bytes, allocated through the runtime, that holds its text.
+### Requirement: Results That Need No Object Allocate Nothing
+A string operation whose result is empty MUST give the runtime's static empty string, and one whose result is one of its operands MUST give that operand, shared: neither allocates. Any other result MUST be one object, allocated once, whose size follows from its two lengths.
 
 #### Scenario: An empty concatenation owns nothing
 - **WHEN** `fun main() { val s = "" + ""; println(s.length) }` runs
 - **THEN** it prints `0` and makes no allocation
 
-### Requirement: String Literals Are Static Data
-The bytes of a string literal MUST be stored in its file's code unit, and evaluating the literal MUST build a value that points at them and owns no buffer, without allocating. Dropping such a value MUST free nothing, and cloning it MUST copy the value without allocating.
+#### Scenario: A concatenation with an empty operand shares the other
+- **WHEN** `fun main() { val a = 77.toString(); val b = a + ""; val c = "" + b; println(c) }` runs under the allocation check
+- **THEN** it prints `77` and makes one allocation, the text of `a`, which is not live afterwards
+
+### Requirement: String Literals Are Static Objects
+Each distinct string literal of a file MUST be one static object of its code unit: a header whose count word has the static bit, the two lengths, the bytes and, for text that is not ASCII and over 64 units, its index. Evaluating the literal MUST give that object's reference without allocating, and cloning it MUST allocate nothing. Counting MUST NOT destroy it: its text stays readable whatever references are released.
 
 #### Scenario: Literals do not allocate
 - **WHEN** `fun main() { val s = "hi"; val t = s.clone(); println(s); println(t) }` runs
 - **THEN** it prints `hi` twice and makes no allocation
+
+#### Scenario: A literal survives unbalanced releases
+- **WHEN** a Rust test of the backend compiles `fun text(): String = "static text"`, calls it once, and releases the reference it got 100,000 times
+- **THEN** a further call gives the same reference, whose text is `static text`, and the allocation check reports no free
 
 ### Requirement: The Runtime Allocates and Frees
 Every allocation and every free of a running program MUST go through the runtime's allocation functions, which take the size and the alignment of the memory, both when allocating and when freeing; the object entry points go through them with the size and alignment of the object's type descriptor. Generated code MUST NOT call an allocator of the platform directly. String operations other than building a literal and reading `length` MUST be calls of runtime functions.
@@ -282,7 +290,7 @@ Each drop that the elaborated MIR keeps, guarded by a drop flag or not, MUST run
 - **THEN** it prints `4`: `Pair` owns no storage but reaches a drop hook, so its drops run glue
 
 ### Requirement: Drop Glue Drops Each Owned Part
-Dropping a `String` MUST free its buffer when it owns one. Dropping a struct or enum with a drop hook MUST first call the hook with the value's address. Dropping a struct MUST then drop its fields in declaration order, dropping an enum the payloads of its current variant in order, and dropping a nullable its payload when it is not `null`. A field or payload whose type owns no storage and reaches no drop hook MUST be skipped.
+Dropping a `String` MUST release its reference, which frees the string object when it was the last. Dropping a struct or enum with a drop hook MUST first call the hook with the value's address. Dropping a struct MUST then drop its fields in declaration order, dropping an enum the payloads of its current variant in order, and dropping a nullable its payload when it is not `null`. A field or payload whose type owns no storage and reaches no drop hook MUST be skipped.
 
 #### Scenario: Dropping an enum drops its current variant
 - **WHEN** `enum Message { Text(String, Int), Empty }` is declared and `fun main() { val a = Message.Text(1.toString(), 2); val b = Message.Empty; println(1) }` runs with `--check-allocations`
@@ -293,7 +301,7 @@ Dropping a `String` MUST free its buffer when it owns one. Dropping a struct or 
 - **THEN** it prints `outer 1` and `inner`, reports no live allocation and exits with status 0
 
 ### Requirement: Clone Glue Builds Independent Values
-The built-in `clone()` of a value whose type owns storage or reaches a clone hook MUST run its type's clone glue: a `String` with a buffer gets a new buffer holding exactly its text, one without a copy; a type with a clone hook the hook's result, called on the source; any other struct a clone of each field in declaration order, an enum of its current variant's payloads, a nullable `null` or a clone of its payload. Parts owning no storage and reaching no clone hook MUST be copied bitwise.
+The built-in `clone()` of a value whose type owns storage or reaches a clone hook MUST run its type's clone glue: a `String` is shared, one more reference to the same object and no allocation; a type with a clone hook gets the hook's result, called on the source; any other struct a clone of each field in declaration order, an enum of its current variant's payloads, a nullable `null` or a clone of its payload. Parts owning no storage and reaching no clone hook MUST be copied bitwise.
 
 #### Scenario: Cloning a struct of strings
 - **WHEN** `struct User : Clone { val name: String, val id: Int }` is declared and `fun main() { val a = User(7.toString(), 7); val b = a.clone(); println(b.name); println(a.name) }` runs with `--check-allocations`
@@ -433,20 +441,24 @@ Before generating any code, the backend MUST check every body it compiles and re
 - **THEN** `prism run` reports exactly two `E6001`, one at the declaration of `f`, naming `Widget`, and one at the declaration of `g`
 
 ### Requirement: A Template Is One Runtime Call
-The backend MUST lower a template rvalue to one call of a runtime function receiving the destination and a table of the parts in order: text parts as the address, byte length and character count of the code unit's literal data, string parts as the address of the borrowed string, and scalar parts as their values. A template MUST NOT call any other string or conversion function of the runtime, and MUST NOT be rejected with `E6001`.
+The backend MUST lower a template rvalue to one call of a runtime function receiving a table of the parts in order and returning the result's reference: text parts as the address, byte length and UTF-16 length of the code unit's literal data, string parts as their references, and scalar parts as their values, a `Char` as its unit. A template MUST NOT call any other string or conversion function of the runtime, and MUST NOT be rejected with `E6001`.
 
 #### Scenario: A template calls the runtime once
 - **WHEN** `fun label(n: Int, d: Double, s: &String): String = "Count: $n of $s at $d"` is declared and `prism dump-clif main.prism` runs
 - **THEN** the body of `label` calls the runtime's template function once and calls no runtime concatenation or `toString()` function
 
 ### Requirement: A Template Allocates Its Result Once
-The runtime MUST format a template's scalar parts itself, with the text their built-in `toString()` gives, and MUST build the result with exactly one allocation, of exactly its length in bytes, or with none when the result is empty.
+The runtime MUST format a template's scalar parts itself, with the text their built-in `toString()` gives, and MUST build the result with exactly one allocation, the string object, sized exactly for its text; with none when the result is empty, and none when one string part is the whole result, which is then that string, shared.
 
 #### Scenario: A template allocates its result once
 - **WHEN** `fun label(n: Int, s: &String): String = "Count: $n, ${n * 2} of $s"` is compiled and called with `7` and a borrowed literal `"x"`, then its result is dropped, under the allocation check
 - **THEN** the result is `Count: 7, 14 of x`, exactly one allocation is made, and none is live afterwards
 - **WHEN** `fun empty(s: &String): String = "$s$s"` is called with a borrowed empty literal
 - **THEN** the result is empty and no allocation is made
+
+#### Scenario: A template of one string shares it
+- **WHEN** `fun same(s: &String, e: &String): String = "$e$s$e"` is compiled and called with a string made at run time and a borrowed empty literal, under the allocation check
+- **THEN** the result is the string it was given, the same object, and no allocation is made by the call
 
 ### Requirement: Instances Are Code Units of Their Own
 Each instance of a generic body that a program needs MUST be compiled exactly once per program, into a code unit of its own, built from the instance's MIR alone, and MUST have its own slot in the function table. Every call of an instance, from any file or from another instance, MUST go through that slot, so that no other unit's code depends on a generic body.
@@ -557,8 +569,8 @@ The closures lowered inside a generic body MUST be compiled as part of each inst
 A closure that owns at least one capture, unless its environment is held inline, MUST allocate its environment once where it is built, with exactly the size and alignment of the environment's layout: each owned capture by value and each borrowed capture as a pointer, laid out like a struct's fields. Calling the closure MUST NOT allocate.
 
 #### Scenario: An owning closure allocates once
-- **WHEN** `fun make(s: String): () -> Int = { s.length }` is declared and `prism dump-clif main.prism` runs on a file holding it and `fun main() { val g = make("abc"); println(g() + g()) }`
-- **THEN** the body of `make` calls the runtime's allocation function once and `main::make#closure0` calls none, and `prism run --check-allocations main.prism` prints `6`, reports no live allocation and exits with status 0
+- **WHEN** `fun make(s: String, n: Int): () -> Int = { s.length + n }` is declared and `prism dump-clif main.prism` runs on a file holding it and `fun main() { val g = make("abc", 1); println(g() + g()) }`
+- **THEN** the body of `make` calls the runtime's allocation function once and `main::make#closure0` calls none, and `prism run --check-allocations main.prism` prints `8`, reports no live allocation and exits with status 0: a string is one word, so the string and the `Int` take two words, which are not held inline
 
 ### Requirement: Owned Environments Are Freed by Their Drop Function
 Each closure with an environment that is allocated, or held inline with a capture needing a drop, MUST have a function `<closure symbol>#drop-environment` in its code unit, named by its descriptor's drop entry, that drops each owned capture needing a drop, in capture order, and then frees the environment when it is allocated. Dropping the function value MUST run it exactly once.
@@ -702,11 +714,11 @@ Each code unit MUST define one type descriptor per type that its composed MIR ke
 - **THEN** the drop glue of `Screen` calls that of `prism/compose/runtime::Composition`, which calls the hook `prism/compose/runtime::Composition.drop` through its slot, and nothing in the unit calls `prism_compose_dispose` directly
 
 ### Requirement: Keepable Closures Compare and Duplicate Their Environments
-A closure that captures nothing or owns only `Copy` captures MUST have an environment equality entry, comparing two environments' captures with `==` in capture order. When such a closure's environment is allocated, it MUST also have an environment duplicate entry returning a new allocation holding a copy of the captures. Every other closure MUST have neither.
+A closure that captures nothing, or whose captures are pointers, shares, owned `Copy` values and owned strings, MUST have an environment equality entry, comparing two environments' captures in capture order: a pointer by its address, a share by its allocation, and a `Copy` value or a string with `==`. When such a closure's environment is allocated and needs no drop (it owns no share and no string), it MUST also have an environment duplicate entry returning a new allocation holding a copy of the captures. Every other closure MUST have neither.
 
 #### Scenario: Entries of closures
 - **WHEN** `fun keep(f: escaping () -> Unit) {}` and `fun main() { val a = 1L; val b = 2L; keep { println(a + b) }; val s = "x" + "y"; keep { println(s) } }` are declared and `prism dump-clif main.prism` runs
-- **THEN** it prints `main::main#closure0#equals-environment` and `main::main#closure0#duplicate-environment`, and neither for `main::main#closure1`
+- **THEN** it prints `main::main#closure0#equals-environment` and `main::main#closure0#duplicate-environment`, and for `main::main#closure1`, which owns a string, `main::main#closure1#equals-environment` and no duplicate entry
 
 ### Requirement: Top-Level Initializers Run as Program Code
 The initializer of a top-level value MUST run between a call that marks program code and a call that ends it, so it may create states even when it first runs during a pass.
@@ -1107,11 +1119,11 @@ Cloning an `Any` held in a local MUST, when the word is a reference, add one ref
 - **THEN** the id is 16 or more, the entry is called once with the address of four bytes holding 3, and the result is the text the entry wrote
 
 ### Requirement: Hash and Text Entries
-A descriptor's hash entry MUST take a value's address and return the hash in the low 32 bits of its result. Its text entry MUST take the address of a result and a value's address, and write the value's text there as an owned `String`. Without a hash entry, an object's hash MUST depend on its type alone when its descriptor has an equality entry and on its identity otherwise. Without a text entry, its text MUST be its descriptor's name, `@` and its hash in hexadecimal.
+A descriptor's hash entry MUST take a value's address and return the hash in the low 32 bits of its result. Its text entry MUST take a value's address and return a reference to a string, which the caller owns. Without a hash entry, an object's hash MUST depend on its type alone when its descriptor has an equality entry and on its identity otherwise. Without a text entry, its text MUST be its descriptor's name, `@` and its hash in hexadecimal.
 
 #### Scenario: Entries of a descriptor defined in Rust
 - **WHEN** a Rust test of the runtime defines a descriptor with recording equality, hash and text entries, allocates two objects of it, and calls `prism_rt_word_equals` with both, then `prism_rt_word_hash` and `prism_rt_word_to_string` with the first
-- **THEN** the equality entry is called once with the two references, the hash is the low 32 bits of what the hash entry returned, and the text is what the text entry wrote
+- **THEN** the equality entry is called once with the two references, the hash is the low 32 bits of what the hash entry returned, and the text is the string the text entry returned
 
 #### Scenario: An object without entries
 - **WHEN** a Rust test of the runtime allocates two objects of a descriptor named `demo::Handle` with no equality, hash or text entry
@@ -1376,3 +1388,24 @@ An object expression MUST compile to a class of its file's unit named `<enclosin
 #### Scenario: Dumping the tables of a class
 - **WHEN** `prism dump-layout` runs on a file declaring `interface Named { fun id(): Int }`, `open class Shape { open fun area(): Int = 0 }` and `class Circle : Shape(), Named { override fun id(): Int = 1 }`
 - **THEN** under `tables of main::Circle` it prints the display `main::Shape, main::Circle`, the positions `0 equals(Any?)`, `1 hashCode()`, `2 toString()` with the defaults' symbols and `3 area() -> main::Shape.area`, and under `as main::Named` the position `0 id() -> main::Circle.id`
+
+### Requirement: Every String Has the Runtime's Descriptor
+The header of every string object, a literal or one made at run time, in any module, MUST hold the address of the runtime's one `String` descriptor. That descriptor MUST have no drop and no trace entry and be flagged as never part of a cycle and as a value without identity; its equality, hash and text entries MUST be the string's `==`, its `hashCode()` and the string itself.
+
+#### Scenario: A string behaves the same in a word
+- **WHEN** `fun main() { val s = "ab" + 1.toString(); val a: Any = s; val b: Any = "ab1"; println(a == b); println(a.hashCode() == s.hashCode()); println(a.toString()); println(a is String) }` runs with `--check-allocations`
+- **THEN** it prints `true`, `true`, `ab1` and `true`, and the exit status is 0
+
+### Requirement: Sharing and Releasing a String
+A share of a string place MUST load the reference and add one reference to its object's count word in place, with no call, after a test for `null` when the place is a `String?`. A drop of a string MUST call `prism_rt_object_release`, or `prism_rt_object_release_at` as drop glue. No unit MUST generate drop, clone or equality glue for `String` itself.
+
+#### Scenario: A share is counted in place
+- **WHEN** `fun twice(s: String): String { val t = s; return t + s }` is declared and `prism dump-clif main.prism` runs
+- **THEN** the body of `twice` adds to a count word in place where `t` is initialized, calls the runtime's concatenation once and its object release for `t` and `s`, and calls no clone function
+
+### Requirement: Variable-Size Objects Are Freed by Their Contents
+A descriptor flagged as variable-size MUST describe objects whose allocation the runtime computes from their contents: for a string, the header, the two length words, the bytes padded to a multiple of 4, and 4 bytes for every 64 units after the first 64 when the text is not ASCII. Freeing such an object MUST give the allocator the size and alignment it was allocated with. Only the runtime defines such descriptors.
+
+#### Scenario: Strings of every size are freed with their size
+- **WHEN** a Rust test of the runtime makes and releases, under the allocation check with its quarantine, strings of every byte length from 0 to 300, ASCII and not, with and without a lone surrogate, by each creation path
+- **THEN** no invalid free is reported, no allocation is live, and each string's block has the size class of the size its lengths give
