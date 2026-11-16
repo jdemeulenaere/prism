@@ -4,6 +4,16 @@ Major decisions by the owner (see [`north-star.md`](north-star.md)): those that 
 
 Newest first.
 
+## D-021 (2026-11-17): Kotlin's collection names are in scope in every file (the user's decision)
+
+Asked which collection names should be in scope without an import once `List`, `MutableList`, `Set`, `Map` and their relatives become library interfaces, with three options (all twelve names as Kotlin has them; only `List`, as today; every name imported), the user chose: "All, as Kotlin".
+
+So `Iterator`, `MutableIterator`, `Iterable`, `MutableIterable`, `Collection`, `MutableCollection`, `List`, `MutableList`, `Set`, `MutableSet`, `Map` and `MutableMap`, and their members, are available in every file with no import line, read from six small declaration files of the bundled library that the compiler treats as member files, beside `/prism/core/primitives`. This widens the one exception to "a file's dependencies are its import lines" (D-013) from two files to seven; the user decided it, since the invariant is theirs.
+
+What does not change: nothing else of the library is in scope without an import. `ArrayList`, `HashMap`, `Pair`, `listOf`, `mutableListOf`, `mapOf`, `to` and every operator (`map`, `filter`, ...) are imported from their files, and the seven files are declarations only (interfaces without bodies but `Map.getOrDefault`), so no program pays for code it does not call. Cost: the seven files are part of the precompiled library image; about 3 µs per unit on a start.
+
+Would reverse it: only the user. A request to widen it further (default imports of functions such as `listOf`) is a new question for the user, not a consequence of this one.
+
 ## D-020 (2026-11-16): Generic classes are compiled once, and what that asks of a Kotlin developer for now
 
 `generic-classes` built D-009 for classes and interfaces: one layout, one descriptor, one set of tables and one body per generic class whatever its arguments; a value of type `T` is a word; an override at a concrete type has a typed body behind a thunk, and every file agrees on which form a member takes because the forms follow from ABI entries. Measured: a `Box<Int>` read +0.03 ns and its construction +0.01 ns over a class holding `Any?`; a call in the generic form +1.3 to +1.5 ns (targets 0.9 and 1.2, missed: each word parameter is recorded, checked and released, which the count optimizer of stage 5 is for).
