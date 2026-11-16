@@ -1,0 +1,29 @@
+// expect: ok
+// run: 0
+// An override whose written parameter is the class's own type parameter binds it to the word it
+// is given, moved out of the hidden parameter: the body stores it and still reads it after, and
+// the last reference to the third name is the one the call was given.
+import /prism/core
+
+interface Sink<T> {
+    fun put(item: T): Int
+}
+
+class Keeper<T>(var kept: T) : Sink<T> {
+    override fun put(item: T): Int {
+        val old = kept
+        kept = item
+        return if (old === item) 1 else 0
+    }
+}
+
+class Name(val text: String)
+
+fun main() {
+    val sink: Sink<Name> = Keeper(Name("a"))
+    val b = Name("b")
+    println(sink.put(b))
+    println(sink.put(b))
+    println(sink.put(Name("c" + "d")))
+    println(b.text)
+}

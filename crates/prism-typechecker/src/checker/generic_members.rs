@@ -49,7 +49,7 @@ pub(super) fn nullable_any() -> Type {
 
 /// Whether `ty` is a word as a class's or an interface's type parameter is: the parameter or
 /// its nullable, which is `Any?` in the bodies compiled once (D11).
-fn is_class_word(ty: &Type) -> bool {
+pub(super) fn is_class_word(ty: &Type) -> bool {
     match ty {
         Type::Parameter(parameter) => parameter.is_class_parameter(),
         Type::Nullable(inner) => is_class_word(inner),

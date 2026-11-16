@@ -1,0 +1,116 @@
+module main
+interface <T> main::Sink @8:1
+  member put(T): Int
+class <T> main::Keeper : main::Sink @12:1
+  property 0 var kept: T
+public fun main::Keeper(kept: T): Keeper @12:1
+  local %0 kept: T (parameter)
+  local %1 this: Keeper (val)
+  block: Keeper @12:1
+    let %1 this @12:7
+      call builtin object: Keeper @12:7
+    initialize @12:17
+      target: field 0 kept: T @12:17
+        deref: Keeper @12:17
+          local %1 this: Keeper @12:17
+      value: share: T @12:17
+        local %0 kept: T @12:17
+    tail: move: Keeper @12:7
+      local %1 this: Keeper @12:7
+public fun main::Keeper.put(this: Keeper<T>, item: Any?): Int @13:5
+  local %0 this: Keeper<T> (receiver)
+  local %1 item#word: Any? (parameter)
+  local %2 item: T (val)
+  local %3 old: T (val)
+  block: Int @13:5
+    let %2 item @13:22
+      coerce upcast: T @13:22
+        move: Any? @13:22
+          local %1 item#word: Any? @13:22
+    tail: block: Int @13:36
+      let %3 old @14:9
+        share: T @14:19
+          field 0 kept: T @14:19
+            deref: Keeper<T> @14:19
+              local %0 this: Keeper<T> @14:19
+      assign @15:9
+        target: field 0 kept: T @15:9
+          deref: Keeper<T> @15:9
+            local %0 this: Keeper<T> @15:9
+        value: share: T @15:16
+          local %2 item: T @15:16
+      tail: coerce diverge: Int @16:9
+        return: Nothing @16:9
+          if: Int @16:16
+            condition: binary ===: Boolean @16:20
+              coerce upcast: Any? @16:20
+                share: T @16:20
+                  local %3 old: T @16:20
+              coerce upcast: Any? @16:28
+                share: T @16:28
+                  local %2 item: T @16:28
+            then: literal 1: Int @16:34
+            else: literal 0: Int @16:41
+class main::Name @20:1
+  property 0 val text: String checked
+public fun main::Name(text: String): Name @20:1
+  local %0 text: String (parameter)
+  local %1 this: Name (val)
+  block: Name @20:1
+    let %1 this @20:7
+      call builtin object: Name @20:7
+    initialize @20:12
+      target: field 0 text: String? @20:12
+        deref: Name @20:12
+          local %1 this: Name @20:12
+      value: coerce wrap nullable: String? @20:12
+        share: String @20:12
+          local %0 text: String @20:12
+    tail: move: Name @20:7
+      local %1 this: Name @20:7
+fun main::main(): Unit @22:1
+  local %0 sink: Sink<Name> (val)
+  local %1 b: Name (val)
+  block: Unit @22:12
+    let %0 sink @23:5
+      coerce box: Sink<Name> @23:28
+        call main::Keeper: Keeper<Name> @23:28
+          argument kept: coerce box: Any? @23:35
+            call main::Name: Name @23:35
+              argument text: literal "a": String @23:40
+    let %1 b @24:5
+      call main::Name: Name @24:13
+        argument text: literal "b": String @24:18
+    expression @25:5
+      call builtin println: Unit @25:5
+        argument 0: call interface main::Sink.put: Int @25:13
+          receiver: share: Sink<Name> @25:13
+            local %0 sink: Sink<Name> @25:13
+          argument item: coerce box: Any? @25:22
+            share: Name @25:22
+              local %1 b: Name @25:22
+    expression @26:5
+      call builtin println: Unit @26:5
+        argument 0: call interface main::Sink.put: Int @26:13
+          receiver: share: Sink<Name> @26:13
+            local %0 sink: Sink<Name> @26:13
+          argument item: coerce box: Any? @26:22
+            share: Name @26:22
+              local %1 b: Name @26:22
+    expression @27:5
+      call builtin println: Unit @27:5
+        argument 0: call interface main::Sink.put: Int @27:13
+          receiver: share: Sink<Name> @27:13
+            local %0 sink: Sink<Name> @27:13
+          argument item: coerce box: Any? @27:22
+            call main::Name: Name @27:22
+              argument text: binary +: String @27:27
+                literal "c": String @27:27
+                literal "d": String @27:33
+    expression @28:5
+      call builtin println: Unit @28:5
+        argument 0: borrow (argument): &String @28:13
+          checked property: String @28:13
+            field 0 text: String? @28:13
+              deref: Name @28:13
+                local %1 b: Name @28:13

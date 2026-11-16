@@ -910,7 +910,22 @@ impl TypeChecker {
                 super::generic_members::nullable_any(),
                 span,
             );
-            let value = self.read_word(read, &written, true, span);
+            // A word of the class's own parameter is the word itself: moved out of the hidden
+            // parameter, which nothing reads again, rather than shared and dropped with it.
+            let value = if super::generic_members::is_class_word(&written) {
+                let moved = self.add(
+                    prism_typed_tree::ExpressionKind::Move { place: read },
+                    super::generic_members::nullable_any(),
+                    span,
+                );
+                let kind = prism_typed_tree::ExpressionKind::Coerce {
+                    value: moved,
+                    kind: prism_typed_tree::CoercionKind::Upcast,
+                };
+                self.add(kind, written.clone(), span)
+            } else {
+                self.read_word(read, &written, true, span)
+            };
             let sym = self.bind_local(&name, written, Mutability::Val, LocalKind::Let, span);
             let local = Self::local_of(&sym).expect("a bound local");
             self.define_local(sym);
