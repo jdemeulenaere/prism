@@ -1,0 +1,13 @@
+// expect: ok
+
+// The read of `child` shares it into a temporary with no `access begin` or `access end`
+// (`count-optimizer`, D8); the write keeps its exclusive access.
+class Child(val id: Int)
+
+class Holder(var child: Child)
+
+fun f(h: Holder): Int = h.child.id
+
+fun write(h: Holder) {
+    h.child = Child(9)
+}

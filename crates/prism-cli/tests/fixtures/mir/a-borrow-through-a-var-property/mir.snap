@@ -61,27 +61,22 @@ fun main::f(_1: Rc<Holder>): Unit @8:1
   local _2: Unit (temporary)
   local _3: &String (temporary)
   local _4: Rc<Todo> (temporary)
-  local _5: Long (access record)
-  local _6: String? (temporary)
+  local _5: String? (temporary)
   bb0:
-    _5 = const -1L @8:1
     storage_live _2 @9:5
     storage_live _3 @9:10
     storage_live _4 @9:10
     check initialized (*_1).current /* current of main::Holder */ @9:10
-    _5 = access begin shared (*_1).current @9:10
     _4 = share ((*_1).current as payload) @9:10
-    access end _5 @9:10
-    _5 = const -1L @9:10
     check initialized (*_4).title /* title of main::Todo */ @9:10
-    storage_live _6 @9:10
-    _6 = share (*_4).title @9:10
-    _3 = &(_6 as payload) (argument) @9:10
+    storage_live _5 @9:10
+    _5 = share (*_4).title @9:10
+    _3 = &(_5 as payload) (argument) @9:10
     _2 = call main::show(move _3) -> bb1 @9:5
   bb1:
-    drop _6 -> bb2 @9:5
+    drop _5 -> bb2 @9:5
   bb2:
-    storage_dead _6 @9:5
+    storage_dead _5 @9:5
     drop _4 -> bb3 @9:5
   bb3:
     storage_dead _4 @9:5

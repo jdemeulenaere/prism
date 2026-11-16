@@ -16,8 +16,8 @@ Each group is one commit or a few, green on its own (`cargo test --workspace`, r
 
 ## 2. A read that shares out a class value takes no access (plain fix, design D8)
 
-- [ ] 2.1 `crates/prism-mir/src/build/access.rs`: a read that shares out a value of class type, or its nullable, from a `var` property takes no run-time access; writes, borrows (`&h.child`) and `mut fun` receivers through such a property keep theirs. Fixtures `classes/a-read-during-a-write-elsewhere` (run) and `classes/no-access-in-the-mir-of-a-read` (MIR snapshot), named after their scenarios as `fixture_names_match_spec_scenarios` requires; the existing `field accessed while borrowed` fixtures through a `&` of a class place stay as they are. Verify: `cargo test --workspace`; `count_timing`'s `var` read row from about 175 to at most 25.
-- [ ] 2.2 Re-bless the MIR and CLIF snapshots that showed those accesses and their records, each listed in the commit message. Verify: `fixture_tests` green; `app_frame_timing` records within 2% (rewrite with the reason if they move).
+- [x] 2.1 `crates/prism-mir/src/build/access.rs`: a read that shares out a value of class type, or its nullable, from a `var` property takes no run-time access; writes, borrows (`&h.child`) and `mut fun` receivers through such a property keep theirs. Fixtures `classes/a-read-during-a-write-elsewhere` (run) and `classes/no-access-in-the-mir-of-a-read` (MIR snapshot), named after their scenarios as `fixture_names_match_spec_scenarios` requires; the existing `field accessed while borrowed` fixtures through a `&` of a class place stay as they are. Verify: `cargo test --workspace`; `count_timing`'s `var` read row from about 175 to at most 25.
+- [x] 2.2 Re-bless the MIR and CLIF snapshots that showed those accesses and their records, each listed in the commit message. Verify: `fixture_tests` green; `app_frame_timing` records within 2% (rewrite with the reason if they move).
 
 ## 3. Fusion, immediates and lent results (design D6, R2)
 

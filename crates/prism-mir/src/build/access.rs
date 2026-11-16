@@ -309,8 +309,21 @@ impl Builder<'_> {
     /// `classes`), under the shared accesses a borrow of `place` would take, held for the read
     /// alone (D4): a write of a guarded field the place crosses, whose old value is being
     /// dropped, is then a located error and never a read of freed memory.
+    ///
+    /// A share of a class value, or of its nullable, takes none (D8 of `count-optimizer`, the
+    /// `classes` requirement "Reading a Var Property of Class Type Holds No Access"): the
+    /// share is its own count, which no later write invalidates, and it reads the field in one
+    /// step in which no code runs. A write of a property of class type releases the old value
+    /// only after the new one is stored, while a share of the old one holds it, so a read can
+    /// never see a freed object. Writes, borrows and receivers through the property keep
+    /// their accesses, which are not taken here.
     pub(super) fn share_into(&mut self, destination: Place, place: Place, span: Span) {
-        let accesses = self.place_accesses(&place, Use::Borrow { mutable: false });
+        let ty = self.place_type(&place);
+        let accesses = if self.is_object_reference(&ty) {
+            Vec::new()
+        } else {
+            self.place_accesses(&place, Use::Borrow { mutable: false })
+        };
         let mut records = Vec::with_capacity(accesses.len());
         for (accessed, _) in accesses {
             let record = self.new_record_local(span);

@@ -1,0 +1,20 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+// A closure holding a value read from a `var` property of class type, and one reading the
+// property when it runs, after the property was written (`count-optimizer`, D8).
+class Child(val id: Int)
+
+class Holder(var child: Child)
+
+fun main() {
+    val h = Holder(Child(1))
+    val c = h.child
+    val kept = { c.id }
+    val late = { h.child.id }
+    h.child = Child(2)
+    println(kept() * 10 + late())
+    h.child = Child(3)
+    println(kept() * 10 + late())
+}

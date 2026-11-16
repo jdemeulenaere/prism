@@ -1,0 +1,29 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+// The value of `h.child` given to a callee that assigns `h.child` stays alive for the call:
+// the read shares it out, so the write releases only the property's own reference, and the
+// callee prints the old child (`count-optimizer`, D8). Read through a nullable property too.
+class Child(val id: Int)
+
+class Holder(var child: Child, var maybe: Child?)
+
+fun replace(h: Holder, c: Child): Int {
+    h.child = Child(9)
+    return c.id
+}
+
+fun replaceMaybe(h: Holder, c: Child?): Int {
+    h.maybe = null
+    return c?.id ?: 0
+}
+
+fun main() {
+    val h = Holder(Child(1), Child(2))
+    println(replace(h, h.child))
+    println(h.child.id)
+    h.maybe = Child(3)
+    println(replaceMaybe(h, h.maybe))
+    println(h.maybe?.id ?: 0)
+}

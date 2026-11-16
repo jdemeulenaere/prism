@@ -1,0 +1,24 @@
+// expect: ok
+// run: 101
+import /prism/collections/mutable_list_of
+import /prism/core
+
+// A value read from a `var` property of class type is held across a call that raises: the
+// raise releases it once, through the frame's record, and the allocation check finds nothing
+// leaked or freed twice (`count-optimizer`, D8).
+class Child(val id: Int)
+
+class Holder(var child: Child)
+
+fun pick(xs: MutableList<Int>, i: Int): Int = xs[i]
+
+fun main() {
+    val h = Holder(Child(1))
+    val xs = mutableListOf(1, 2)
+    val c = h.child
+    h.child = Child(2)
+    println(c.id + pick(xs, 1))
+    val d = h.child
+    h.child = Child(3)
+    println(d.id + pick(xs, 5))
+}

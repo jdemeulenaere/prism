@@ -1,0 +1,29 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+// A value read from a `var` property of class type and then overwritten in the property
+// before it is used: the read's own reference keeps the old object (`count-optimizer`, D8).
+// The path continues through a second `var` property whose holder is replaced in between.
+class Child(val id: Int)
+
+class Holder(var child: Child)
+
+class Outer(var holder: Holder)
+
+fun main() {
+    val h = Holder(Child(1))
+    val c = h.child
+    h.child = Child(5)
+    println(c.id * 10 + h.child.id)
+    val o = Outer(Holder(Child(7)))
+    val deep = o.holder.child
+    o.holder = Holder(Child(8))
+    println(deep.id * 10 + o.holder.child.id)
+    var total = 0
+    for (i in 0..<4) {
+        h.child = Child(i)
+        total += h.child.id + o.holder.child.id
+    }
+    println(total)
+}
