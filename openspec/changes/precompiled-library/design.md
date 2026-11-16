@@ -229,3 +229,27 @@ No user-visible migration: programs, their sources and their caches stay valid (
 5. **The first-frame target from 50 to 25 ms** in `example-apps`: gate 3 stays at 50 ms; the tighter target catches regressions of this change, but a toolkit that grows its first frame's own work (layout, text) could miss it for reasons that have nothing to do with the library.
 
 **Owner's answers, 2026-11-16.** All five stand as proposed. (1) Group 4 stays in this change, after stopping point 1; if the implementer of groups 1 to 3 runs out of room, group 4 is another implementer's, not another packet. (2) No instance is precompiled; stage 6 is the answer, and the middle option is kept in `ROADMAP.md` in case it slips. (3) The bounds are projections: after group 3 and again after group 4 the implementer records what is measured and sets each bound at the measured figure plus 5%, saying so; a bound is never loosened to pass without the reason beside it. (4) A library that does not compile is a build warning and a failing suite, so that the compiler can still be built to see why. (5) The benchmark's first-frame target becomes 25 ms; gate 3 in `docs/north-star.md` stays at 50 ms until the figure is taken on a quiet machine. The finding that the backend's support check is 13% of the todo app's cold start (11.5 M instructions for one 39-line file) goes to `ROADMAP.md` as its own item (task in group 5).
+
+## What the apply changed
+
+### Group 1: the record before the change (`eafaff71`, 2026-11-16)
+
+Task 1.1: the main specs this delta modifies have not moved since `a92dc0e0`; nothing to re-copy. `openspec validate precompiled-library --strict` passes.
+
+Task 1.2, `cold_start_timing` (release, `PRISM_CACHE=off`, fewest of five, instructions of the compiling thread; times at load averages 13 to 18, for scale only):
+
+| program | instructions to `main` | ms to `main` | D5's "cold today" |
+|---|---|---|---|
+| todo | 615.0 M | 43.9 | 618.7 M |
+| `list` (reported) | 769.9 M | 55.8 | 773.8 M |
+| `map-set` | 1,120.7 M | 83.7 | 1,124.0 M |
+| `println` | 59.2 M | 2.7 | 63.4 M |
+
+Within 1% of D5 but for `println` (-6.6%: this probe's file imports `/prism/core` alone). The map and set program also imports `/prism/collections/maps`, `set` and `collection`, which `put` and `add` need (`E4014`). Its bounds, until 3.9 sets group 3's: each figure plus 5% (646 M, 1,177 M, 62 M).
+
+Task 1.3, build times of `prism-cli` (clean: after `cargo clean -p` of the workspace's crates only; then after touching `crates/prism-codegen/src/lower.rs`, then `library/prism/core.prism`), at load averages 13 to 16 (other agents' builds), so a few tenths of a second are noise:
+
+| | clean | touch `lower.rs` | touch `core.prism` |
+|---|---|---|---|
+| debug | 6.0 s | 1.0 s | 0.8 s |
+| release | 20.5 s | 6.2 s | 4.0 s |
