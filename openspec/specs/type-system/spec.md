@@ -566,6 +566,10 @@ A file MUST be able to receive and pass along a value of a nominal type whose mo
 - **WHEN** `lib/todo.prism` exports `public class Todo(val id: Int) { var done: Boolean = false; fun label(): Int = id * 2 }`, `lib/make.prism` imports it and exports `public fun make(): Todo = Todo(7)` and `public fun show(t: Todo): Int = t.label()`, and a file importing only `/lib/make` and `/prism/core` holds `val t = make()`, prints `show(t)`, then reads `t.id`, calls `t.label()`, writes `t.done = true` and constructs `Todo(1)`
 - **THEN** the type checker emits `E4014` for the read, the call, the write and the construction, each naming `lib/todo` with the help `add 'import /lib/todo'`, and none for holding the object and passing it on; with `import /lib/todo` the file runs
 
+#### Scenario: An inherited member needs its supertype's import
+- **WHEN** `lib/base.prism` exports `public open class Base { public fun base(): Int = 1 }` and `public interface Named { public fun named(): Int = 2 }`, `lib/model.prism` imports it and exports `public class Model : Base(), Named { public fun own(): Int = 3 }`, and a file importing only `/lib/model` and `/prism/core` calls `own()`, `base()` and `named()` on a `Model()`
+- **THEN** the type checker emits `E4014` for the calls of `base` and `named`, each naming `Base` or `Named` and `lib/base` with the help `add 'import /lib/base'`, and none for `own`; with `import /lib/base` the file runs
+
 ### Requirement: Half-Open Ranges
 A half-open range `a..<b` MUST be typed exactly like a closed range `a..b`: both operands are checked as `Int`, and the result has the built-in `Range` type. An `in a..<b` pattern in a `when` MUST be checked like `in a..b`, with both bounds checked against the subject's type.
 

@@ -224,6 +224,10 @@ pub struct TypeChecker {
     /// Every struct and enum named by an ingested ABI, by bare name. Some are defined in modules
     /// the file does not import, which can be named in an `E4014` hint.
     seen_nominals: HashMap<String, Vec<NominalId>>,
+    /// The names of the members of each class and interface known for its contents alone (a
+    /// supertype an import's entry reaches, of a module the file does not import): a member a
+    /// subclass inherits from it is then `E4014` naming that module, not an unknown member.
+    unimported_member_names: HashMap<NominalId, HashSet<String>>,
     /// Every struct and enum an ingested ABI exports as a symbol. A definition an ABI records
     /// only because its exports reach the type (a private type of the import, or a type of a
     /// module it imports) is in the type table for layout only, and its members stay hidden
@@ -406,6 +410,7 @@ impl TypeChecker {
             in_library: false,
             library_modules: HashSet::new(),
             seen_nominals: HashMap::new(),
+            unimported_member_names: HashMap::new(),
             exported_nominals: HashSet::new(),
             field_visibilities: HashMap::new(),
             field_defaults: HashMap::new(),

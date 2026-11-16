@@ -963,6 +963,19 @@ impl TypeChecker {
         let hierarchy = crate::types::class_hierarchy_from_abi(class);
         info.superclass = hierarchy.superclass;
         info.interfaces = hierarchy.interfaces;
+        if visibility == Visibility::Private {
+            self.unimported_member_names.insert(
+                id.clone(),
+                class
+                    .functions
+                    .iter()
+                    .map(|function| function.name.clone())
+                    .chain(class.properties.iter().map(|property| property.name.clone()))
+                    .collect(),
+            );
+        } else {
+            self.unimported_member_names.remove(id);
+        }
         if visible {
             self.exported_nominals.insert(id.clone());
             let package = Some(package.to_string()).filter(|package| !package.is_empty());

@@ -1,0 +1,11 @@
+package lib
+
+import /prism/core
+
+public open class Base {
+    public fun base(): Int = 1
+}
+
+public interface Named {
+    public fun named(): Int = 2
+}

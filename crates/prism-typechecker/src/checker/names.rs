@@ -430,6 +430,37 @@ impl TypeChecker {
         }
     }
 
+    /// The nearest supertype of the class or interface `id` that declares a member `member`
+    /// and is known for its contents alone, its module not imported: what makes an inherited
+    /// member unusable here (`E4014`).
+    pub(super) fn unimported_ancestor_with(
+        &self,
+        id: &NominalId,
+        member: &str,
+    ) -> Option<NominalId> {
+        if self.unimported_member_names.is_empty() {
+            return None;
+        }
+        let declares = |ancestor: &NominalId| {
+            ancestor != id
+                && self.is_unimported(ancestor)
+                && self
+                    .unimported_member_names
+                    .get(ancestor)
+                    .is_some_and(|names| names.contains(member))
+        };
+        self.types
+            .superclass_chain(id)
+            .into_iter()
+            .find(declares)
+            .or_else(|| {
+                self.types
+                    .implemented_interfaces(id)
+                    .into_iter()
+                    .find(declares)
+            })
+    }
+
     /// Reports `E4014` and returns `true` if `ty` is a struct, enum or class whose defining
     /// module is not a direct import, so its members cannot be used.
     pub(super) fn reject_unimported_members(&mut self, ty: &Type, span: Span) -> bool {

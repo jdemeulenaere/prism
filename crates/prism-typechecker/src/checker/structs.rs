@@ -1090,13 +1090,23 @@ impl TypeChecker {
                                 let error = self.hidden_member_error(id, member, visibility, span);
                                 self.errors.push(error);
                             }
-                            None => self.errors.push(TypeError::UnknownField {
-                                target_type: peeled_ty.clone(),
-                                field_name: member.to_string(),
-                                span,
-                                help: None,
-                                import_suggestions: Vec::new(),
-                            }),
+                            None => match self.unimported_ancestor_with(id, member) {
+                                // Inherited from a supertype whose module is not imported.
+                                Some(ancestor) => {
+                                    self.errors.push(TypeError::MemberOfUnimportedType {
+                                        type_name: ancestor.name.clone(),
+                                        module: ancestor.module.clone(),
+                                        span,
+                                    })
+                                }
+                                None => self.errors.push(TypeError::UnknownField {
+                                    target_type: peeled_ty.clone(),
+                                    field_name: member.to_string(),
+                                    span,
+                                    help: None,
+                                    import_suggestions: Vec::new(),
+                                }),
+                            },
                         }
                         (Type::Error, None)
                     }
@@ -1184,6 +1194,19 @@ impl TypeChecker {
                     other => other.clone(),
                 };
                 (wrap(property_ty), Some(false))
+            }
+            Type::Interface { id, .. }
+                if self.unimported_ancestor_with(id, member).is_some() =>
+            {
+                let ancestor = self
+                    .unimported_ancestor_with(id, member)
+                    .expect("tested by the guard");
+                self.errors.push(TypeError::MemberOfUnimportedType {
+                    type_name: ancestor.name,
+                    module: ancestor.module,
+                    span,
+                });
+                (Type::Error, None)
             }
             other => {
                 let help = matches!(other, Type::Parameter(_)).then(|| {
