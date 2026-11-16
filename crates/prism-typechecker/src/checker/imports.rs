@@ -66,6 +66,45 @@ fn reached_origin(module: &str) -> (String, bool) {
 }
 
 impl TypeChecker {
+    /// Records as known by name alone ([`prism_typed_tree::ClassDef::opaque`]) each class in
+    /// `ty` that this file knows nothing else of. A class whose entry
+    /// a later import gives replaces the record ([`Self::ingest_class`]).
+    fn note_opaque_classes(&mut self, ty: &AbiType) {
+        match ty {
+            AbiType::Nominal {
+                kind: prism_abi::NominalKind::Class,
+                module,
+                name,
+                ..
+            } => {
+                let id = NominalId::new(module.clone(), name.clone());
+                if !self.types.is_class(&id) && !self.classes.contains_key(&id) {
+                    self.types
+                        .insert_class(id, prism_typed_tree::ClassDef::opaque());
+                }
+            }
+            AbiType::Nominal { args, .. } | AbiType::Unbound { args, .. } => {
+                args.iter().for_each(|arg| self.note_opaque_classes(arg))
+            }
+            AbiType::Nullable(inner)
+            | AbiType::Heap(inner)
+            | AbiType::Rc(inner)
+            | AbiType::List(inner)
+            | AbiType::Ref { inner, .. } => self.note_opaque_classes(inner),
+            AbiType::Fn { params, ret, .. } => {
+                params
+                    .iter()
+                    .for_each(|param| self.note_opaque_classes(param));
+                self.note_opaque_classes(ret);
+            }
+            AbiType::Prim(_)
+            | AbiType::Unit
+            | AbiType::Range
+            | AbiType::Star
+            | AbiType::Parameter { .. } => {}
+        }
+    }
+
     // Also ownership (markers, receiver modes) and structs (field visibility and defaults).
     /// Ingests exported symbols from an imported file's Phase 1 FileAbi.
     ///
@@ -134,6 +173,25 @@ impl TypeChecker {
         }
         for ty in abi.symbols.iter().flat_map(abi_symbol_types) {
             self.record_nominals(ty);
+        }
+        // The classes that only a field no code of this file reads holds, which the import's
+        // ABI names without their entries (`reachable_definitions` of `prism-abi`): known by
+        // name, so that their values lay out and drop as references to objects.
+        let laid_out =
+            abi.type_definitions
+                .iter()
+                .filter_map(|definition| match &definition.members {
+                    prism_abi::AbiTypeMembers::Class(_) => None,
+                    _ => Some(definition.member_types()),
+                });
+        for ty in abi
+            .symbols
+            .iter()
+            .filter(|symbol| matches!(symbol, ExportedSymbol::Struct { .. }))
+            .flat_map(abi_symbol_types)
+            .chain(laid_out.flatten())
+        {
+            self.note_opaque_classes(ty);
         }
         for sym in &abi.symbols {
             if let ExportedSymbol::Struct {

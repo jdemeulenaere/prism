@@ -1222,6 +1222,67 @@ fn nominal_types_in<'t>(ty: &'t AbiType, out: &mut Vec<(&'t str, &'t str)>) {
     }
 }
 
+/// [`nominal_types_in`] for a type that no importer's code reads, only lays out: a private
+/// field of an exported struct, or a field or payload of a definition an importer knows for
+/// layout alone ("Reachable Definitions Serve Layout Alone"). A class or interface value is
+/// one word whatever the type's members (D-016: no unit compiles in another file's class
+/// layout), so such a type is named, by the field's own type, and nothing of it is followed:
+/// neither its entry nor its type arguments.
+fn laid_out_types_in<'t>(ty: &'t AbiType, out: &mut Vec<(&'t str, &'t str)>) {
+    match ty {
+        AbiType::Nominal {
+            kind: NominalKind::Class | NominalKind::Interface,
+            ..
+        } => {}
+        AbiType::Nominal {
+            module, name, args, ..
+        } => {
+            out.push((module, name));
+            args.iter().for_each(|arg| laid_out_types_in(arg, out));
+        }
+        AbiType::Unbound { args, .. } => args.iter().for_each(|arg| laid_out_types_in(arg, out)),
+        AbiType::Nullable(inner)
+        | AbiType::Heap(inner)
+        | AbiType::Rc(inner)
+        | AbiType::List(inner)
+        | AbiType::Ref { inner, .. } => laid_out_types_in(inner, out),
+        AbiType::Fn { params, ret, .. } => {
+            params
+                .iter()
+                .for_each(|param| laid_out_types_in(param, out));
+            laid_out_types_in(ret, out);
+        }
+        AbiType::Prim(_)
+        | AbiType::Unit
+        | AbiType::Range
+        | AbiType::Star
+        | AbiType::Parameter { .. } => {}
+    }
+}
+
+/// Feeds into `out` the nominal types of `symbol` that its importers need the definitions of:
+/// every type of its signature, but of a private field of an exported struct, which no
+/// importer reads, only what laying it out needs ([`laid_out_types_in`]).
+fn symbol_reach<'t>(symbol: &'t ExportedSymbol, out: &mut Vec<(&'t str, &'t str)>) {
+    if let ExportedSymbol::Struct {
+        fields,
+        field_visibilities,
+        ..
+    } = symbol
+    {
+        for (index, (_, _, ty)) in fields.iter().enumerate() {
+            match field_visibilities.get(index) {
+                Some(Visibility::Private) => laid_out_types_in(ty, out),
+                _ => nominal_types_in(ty, out),
+            }
+        }
+        return;
+    }
+    for ty in symbol_types(symbol) {
+        nominal_types_in(ty, out);
+    }
+}
+
 /// Every type an exported symbol shows: parameter, receiver, return and value types, and the
 /// fields and payloads of exported structs and enums.
 fn symbol_types(symbol: &ExportedSymbol) -> Vec<&AbiType> {
@@ -1254,6 +1315,11 @@ fn symbol_types(symbol: &ExportedSymbol) -> Vec<&AbiType> {
 /// show, following each reached definition's fields and payloads, without the file's own
 /// exported structs and enums (recorded as symbols). Sorted by module and name. A type
 /// `definition` does not know ends the walk there.
+///
+/// A class or interface that only a private field of an exported struct, or a field or payload
+/// of a reached struct or enum, holds is not followed: its importers lay the field out as a
+/// word and no code of theirs reads it, so they need its name, which the field's type gives,
+/// and not its entry, and a member it gains changes no importer's key.
 fn reachable_definitions(
     module: &str,
     symbols: &[ExportedSymbol],
@@ -1270,8 +1336,8 @@ fn reachable_definitions(
         .collect();
     let mut pending: Vec<(String, String)> = Vec::new();
     let mut roots = Vec::new();
-    for ty in symbols.iter().flat_map(symbol_types) {
-        nominal_types_in(ty, &mut roots);
+    for symbol in symbols {
+        symbol_reach(symbol, &mut roots);
     }
     pending.extend(
         roots
@@ -1291,8 +1357,14 @@ fn reachable_definitions(
             continue;
         };
         let mut members = Vec::new();
+        // A reached struct's fields and enum's payloads serve layout alone; a class's or an
+        // interface's entry is what its importers call.
+        let follow = match reached.members {
+            AbiTypeMembers::Class(_) => nominal_types_in,
+            AbiTypeMembers::Fields(_) | AbiTypeMembers::Variants(_) => laid_out_types_in,
+        };
         for ty in reached.member_types() {
-            nominal_types_in(ty, &mut members);
+            follow(ty, &mut members);
         }
         pending.extend(
             members

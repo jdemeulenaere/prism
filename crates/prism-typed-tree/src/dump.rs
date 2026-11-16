@@ -276,6 +276,10 @@ impl TypedFile {
                     writeln!(out, "import enum {}{}{}", nominal(id), parameters, marker).unwrap();
                     dump_variants(out, variants);
                 }
+                // A class only a field no code of the file reads holds: known by name alone.
+                None if self.types.class(id).is_some_and(|class| class.opaque) => {
+                    writeln!(out, "import class {} (by name)", nominal(id)).unwrap()
+                }
                 None => writeln!(out, "import type {}{}", nominal(id), marker).unwrap(),
             }
         }

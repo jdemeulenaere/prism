@@ -607,6 +607,7 @@ pub fn class_contents_from_abi(
         imported: true,
         hierarchy: class_hierarchy_from_abi(class),
         data,
+        opaque: false,
     };
     (fields, class)
 }

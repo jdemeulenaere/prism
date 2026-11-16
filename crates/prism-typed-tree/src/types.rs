@@ -208,6 +208,23 @@ pub struct ClassDef {
     pub hierarchy: crate::hierarchy::ClassHierarchy,
     /// What a data class adds (D2 of `data-enum-sealed`); `None` for any other class.
     pub data: Option<DataClassDef>,
+    /// Whether the file knows the class by name alone: another file's class that only a field
+    /// no code of this file reads holds (a private field of an imported struct, or a field of a
+    /// type it knows for layout alone), whose entry its import's ABI does not carry. Its values
+    /// are words; nothing is known of its members or its hierarchy, so its objects may
+    /// override `equals`, which their descriptors answer.
+    pub opaque: bool,
+}
+
+impl ClassDef {
+    /// The record of another file's class known by name alone ([`Self::opaque`]).
+    pub fn opaque() -> Self {
+        ClassDef {
+            imported: true,
+            opaque: true,
+            ..Default::default()
+        }
+    }
 }
 
 /// The record of a data class (D2 and D5 of `data-enum-sealed`).

@@ -767,6 +767,7 @@ impl Codec for TypeTable {
             class.imported.encode(encoder);
             class.hierarchy.encode(encoder);
             class.data.encode(encoder);
+            class.opaque.encode(encoder);
         }
         // The interfaces (D2 of `interfaces-and-inheritance`), each with its record.
         let interfaces: Vec<&NominalId> = self.interface_ids().collect();
@@ -837,6 +838,7 @@ impl Codec for TypeTable {
                 imported: decoder.decode()?,
                 hierarchy: decoder.decode()?,
                 data: decoder.decode()?,
+                opaque: decoder.decode()?,
             };
             table.insert_class(id, class);
         }

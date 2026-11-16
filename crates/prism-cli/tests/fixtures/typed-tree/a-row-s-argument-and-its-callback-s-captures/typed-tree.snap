@@ -1,8 +1,5 @@
 module main
-import class prism/collections/array_list::ArrayList
-  property 0 var length: Int
-  property 1 var modifications: Int
-  property 2 var storage: WordArray checked
+import class prism/collections/array_list::ArrayList (by name)
 import struct prism/compose/runtime/observer::Observer
   field 0 val word: Long
 import struct prism/compose/runtime/snapshot_state_list::SnapshotStateList<T>

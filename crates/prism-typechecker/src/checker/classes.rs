@@ -1092,6 +1092,7 @@ impl TypeChecker {
                     imported: false,
                     hierarchy,
                     data: Self::data_class_record(class),
+                    opaque: false,
                 },
             );
         }

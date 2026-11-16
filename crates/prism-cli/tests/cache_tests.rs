@@ -3723,3 +3723,91 @@ fn a_mode_does_not_reuse_another_mode_s_code() {
     run("all");
     assert_eq!(workspace.entries(), both, "the default mode compiled again");
 }
+
+/// The files of "A class a private field holds is named, not recorded" (`compilation-and-abi`):
+/// a class with an `equals` override, a struct exporting it as a private field, and an
+/// importer of the struct alone that compares two of its values.
+const HELD_ITEMS: &str = "package lib
+public open class Items(public val n: Int) {
+    override fun equals(other: Any?): Boolean = other is Items && other.n == n
+    override fun hashCode(): Int = n
+}
+";
+const HELD_HOLDER: &str = "package lib
+import items
+public struct Holder {
+    private val items: Items
+    public val size: Int
+}
+public fun holderOf(n: Int): Holder = Holder(Items(n), n)
+";
+const HELD_MAIN: &str = "package app
+import /lib/holder
+import /prism/core
+fun main() {
+    val a = holderOf(2)
+    println(a.size)
+    println(a == holderOf(2))
+}
+";
+
+/// compilation-and-abi: "A class a private field holds is named, not recorded". An importer
+/// of a struct whose private field holds a class lays the field out as a word and compares it
+/// through the object's descriptor, so the class's members are not in the struct file's ABI
+/// hash: an edit of them, the `equals` override removed included, checks the class's file and
+/// the struct's again and reuses the importer, which prints what an uncached run prints. Once
+/// the field is public, the importer can read it and the class's entry is in the hash again:
+/// the same kind of edit checks the importer.
+#[test]
+fn a_class_a_private_field_holds_is_named_not_recorded() {
+    let workspace = Workspace::new(
+        "private-class-field",
+        &[
+            ("lib/items.prism", HELD_ITEMS),
+            ("lib/holder.prism", HELD_HOLDER),
+            ("app/main.prism", HELD_MAIN),
+        ],
+    );
+    run_checking_main(&workspace, "2\ntrue\n", CHECKED_MAIN, "first run");
+    // A member added to the class: nothing the importer can observe.
+    let grown = HELD_ITEMS.replace(
+        "    override fun hashCode(): Int = n\n",
+        "    override fun hashCode(): Int = n\n    public fun twice(): Int = n * 2\n",
+    );
+    workspace.write("lib/items.prism", &grown);
+    run_checking_main(
+        &workspace,
+        "2\ntrue\n",
+        "reused app/main.prism",
+        "a member added",
+    );
+    // The override removed: the descriptor answers, and the importer's code is unchanged.
+    let identity = "package lib\npublic open class Items(public val n: Int) {\n    public fun twice(): Int = n * 2\n}\n";
+    workspace.write("lib/items.prism", identity);
+    run_checking_main(
+        &workspace,
+        "2\nfalse\n",
+        "reused app/main.prism",
+        "the override removed",
+    );
+    // The field made public: the importer may read it, and the class's entry is reached.
+    let public = HELD_HOLDER.replace("private val items", "public val items");
+    workspace.write("lib/holder.prism", &public);
+    run_checking_main(
+        &workspace,
+        "2\nfalse\n",
+        CHECKED_MAIN,
+        "the field made public",
+    );
+    // A member added now changes the importer's key.
+    workspace.write(
+        "lib/items.prism",
+        &identity.replace("n * 2\n", "n * 2\n    public fun thrice(): Int = n * 3\n"),
+    );
+    run_checking_main(
+        &workspace,
+        "2\nfalse\n",
+        CHECKED_MAIN,
+        "a member added to a public field's class",
+    );
+}

@@ -830,11 +830,14 @@ impl TypeTable {
     /// inherited body of a member of `Any`.
     /// Whether an object that a value of the class `id` refers to may override `equals`
     /// (D15): its class or a superclass does, or a subclass, which may be another file's, may.
+    /// A class known by name alone may (its descriptor answers).
     pub fn may_override_equals(&self, id: &NominalId) -> bool {
-        let Some(hierarchy) = self.class_hierarchy(id) else {
+        let Some(class) = self.class(id) else {
             return false;
         };
-        hierarchy.is_open
+        let hierarchy = &class.hierarchy;
+        class.opaque
+            || hierarchy.is_open
             || hierarchy.is_abstract
             || matches!(
                 self.implementation(id, ANY_MEMBERS[0]),
