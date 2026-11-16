@@ -557,3 +557,150 @@ fn the_abi_of_a_library_file() {
     assert!(stdout.contains("Package: prism.core"), "{}", stdout);
     assert!(stdout.contains("Pair"), "{}", stdout);
 }
+
+/// The deterministic-builds invariant for the image: a library file's entry is what compiling
+/// it in a program gives, not only what compiling the library alone gives
+/// (`the_shipped_library_is_the_library`). Each program below is compiled whole from its
+/// sources, without the image, in its own check order and with one linker for its workspace
+/// and library files, as `prism run` compiles it without the image; each library file's ABI,
+/// summary, records and unit equal its entry's, byte for byte. A unit that depended on the
+/// program around it (the linker's state, the files of the graph, their order) would differ.
+#[test]
+fn each_library_file_compiles_in_a_program_to_its_entry() {
+    let image = prism_cli::shipped_library_image().expect("the shipped image");
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    let collections = workspace(
+        "in_a_program",
+        &[
+            ("app/main.prism", MAP_MAIN),
+            (
+                "app/list.prism",
+                "package app\nimport /prism/collections/mutable_list_of\nimport /prism/collections/mutable_list\nimport /prism/core\nfun main() {\n    val list = mutableListOf(1, 2, 3)\n    println(list.size)\n}\n",
+            ),
+        ],
+    );
+    let entries = [
+        examples.join("run/main.prism"),
+        examples.join("apps/todo/main.prism"),
+        examples.join("apps/counter/main.prism"),
+        collections.join("app/main.prism"),
+        collections.join("app/list.prism"),
+    ];
+    let mut compared = 0;
+    for entry in &entries {
+        let graph = prism_resolver::DependencyGraph::from_entries_with_library(
+            &[entry],
+            Library::bundled(),
+        )
+        .unwrap_or_else(|error| panic!("{}: {:?}", entry.display(), error));
+        let (abis, _) = prism_pipeline::extract_abis(&graph)
+            .unwrap_or_else(|error| panic!("{}", error.render()));
+        let mut linker = prism_codegen::Linker::new().unwrap();
+        for cluster in graph.topological_order() {
+            for path in &cluster.files {
+                let node = graph.get_node(path).unwrap();
+                let file = prism_pipeline::elaborate_and_summarize(&graph, &abis, path)
+                    .unwrap_or_else(|error| panic!("{}", error.render()));
+                prism_codegen::check_file(&file.mir).unwrap();
+                let unit = linker.compile_unit(&file.mir, &file.mir.module).unwrap();
+                if !node.is_library() {
+                    continue;
+                }
+                let module = prism_pipeline::module_path(node);
+                let found = image
+                    .entry(&module)
+                    .expect("an entry for every library file");
+                let place = format!("{} in {}", module, entry.display());
+                assert_eq!(found.source, node.source.as_bytes(), "{}", place);
+                assert_eq!(found.abi_hash, abis[path].abi_hash, "{}", place);
+                let abi = prism_mir::codec::encode(&abis[path]);
+                assert_eq!(found.abi, &abi[..], "{}", place);
+                assert_eq!(found.summary, &file.summary.encode()[..], "{}", place);
+                let records: Vec<(prism_abi::ContentHash, &[u8])> = file
+                    .summary
+                    .generics
+                    .iter()
+                    .zip(&file.encodings)
+                    .map(|(generic, encoding)| {
+                        (prism_abi::ContentHash(generic.record_hash), &encoding[..])
+                    })
+                    .collect();
+                assert_eq!(found.records, records, "{}", place);
+                assert_eq!(found.unit, &unit.encode().unwrap()[..], "{}", place);
+                compared += 1;
+            }
+        }
+    }
+    assert!(compared > 100, "{} library files compared", compared);
+    fs::remove_dir_all(&collections).ok();
+}
+
+/// Three library files of a test library: `near` returns a `Mid`, defined in `mid`, which
+/// holds a `Far`, defined in `far`; `near` imports `mid` alone, so `far` is two files away from
+/// it. `far` is `far_source`.
+fn far_library(far_source: &str) -> Arc<Library> {
+    Arc::new(Library::with_modules(vec![
+        ("prism/probe/far".to_string(), far_source.to_string()),
+        (
+            "prism/probe/mid".to_string(),
+            "package prism.probe\n\nimport far\n\npublic struct Mid : Copy { val far: Far, val c: Int }\n\npublic fun makeMid(): Mid = Mid(makeFar(), 3)\n".to_string(),
+        ),
+        (
+            "prism/probe/near".to_string(),
+            "package prism.probe\n\nimport mid\n\npublic fun makeNear(): Mid = makeMid()\n".to_string(),
+        ),
+    ]))
+}
+
+const FAR_BEFORE: &str = "package prism.probe\n\npublic struct Far : Copy { val a: Int, val b: Int }\n\npublic fun makeFar(): Far = Far(1, 2)\n";
+const FAR_AFTER: &str = "package prism.probe\n\npublic struct Far : Copy { val z: Long, val a: Int, val b: Int }\n\npublic fun makeFar(): Far = Far(7L, 1, 2)\n";
+
+/// compilation-and-abi: "A Precompiled Library File Serves Only Its Own Inputs", for a type
+/// two files away: with an image built from a library whose `far` declared another layout of
+/// `Far`, the file that returns a `Mid` holding a `Far` (whose ABI reaches `Far`'s definition)
+/// is compiled again, as are `mid` and `far`, and the program reads the new layout.
+#[test]
+fn a_type_changed_two_files_away_recompiles_what_reaches_it() {
+    let root = workspace(
+        "far_type",
+        &[(
+            "app/main.prism",
+            "package app\nimport /prism/probe/near\nimport /prism/probe/mid\nimport /prism/probe/far\nimport /prism/core\nfun main() {\n    val m = makeNear()\n    println(m.far.b + m.c)\n}\n",
+        )],
+    );
+    let entry = root.join("app/main.prism");
+    let options = || {
+        let (bytes, left_out) =
+            prism_pipeline::image::build_library_image(&far_library(FAR_BEFORE)).unwrap();
+        assert!(left_out.is_empty(), "{:?}", left_out);
+        let image: &'static LibraryImage = Box::leak(Box::new(
+            LibraryImage::parse(Box::leak(bytes.into_boxed_slice())).unwrap(),
+        ));
+        RunOptions {
+            library: far_library(FAR_AFTER),
+            library_image: Some(image),
+            ..RunOptions::default()
+        }
+    };
+    if std::env::var_os(CHILD).is_some() {
+        run_in_child(&entry, options());
+    }
+    let program = prism_cli::compile_program_with(&entry, &options())
+        .unwrap_or_else(|error| panic!("{}", error.render()));
+    let outcomes = library_outcomes(&program);
+    for module in ["prism/probe/far", "prism/probe/mid", "prism/probe/near"] {
+        assert!(
+            outcomes.contains(&(module.to_string(), Checked)),
+            "{}: {:?}",
+            module,
+            outcomes
+        );
+    }
+    assert!(outcomes.contains(&("prism/core".to_string(), Precompiled)));
+    let output = child_output(
+        "a_type_changed_two_files_away_recompiles_what_reaches_it",
+        "",
+    );
+    assert_eq!(program_stdout(&output), "5\n");
+    fs::remove_dir_all(&root).ok();
+}

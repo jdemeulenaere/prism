@@ -818,6 +818,10 @@ impl Codec for FileAbi {
 }
 
 #[cfg(test)]
+#[path = "abi_codec_fuzz.rs"]
+mod fuzz;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::codec::{decode, encode};
