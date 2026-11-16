@@ -45,7 +45,7 @@ pub(crate) struct Initialization {
     /// The assignments that are provably the first write of their property.
     first_writes: Vec<StatementId>,
     /// Whether the object's contents must be zero before construction starts.
-    zeroed: bool,
+    pub(crate) zeroed: bool,
 }
 
 /// A set of stored properties.

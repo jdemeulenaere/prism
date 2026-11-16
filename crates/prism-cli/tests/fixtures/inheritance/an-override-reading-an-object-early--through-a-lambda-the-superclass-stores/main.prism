@@ -1,0 +1,22 @@
+// expect: ok
+// run: 101
+import /prism/core
+
+class Pet(val id: Int)
+
+open class Base {
+    val read: () -> Int = { pet().id }
+    val first: Int = read()
+
+    open fun pet(): Pet = Pet(1)
+}
+
+class Derived : Base() {
+    val own: Pet = Pet(2)
+
+    override fun pet(): Pet = own
+}
+
+fun main() {
+    println(Derived().first)
+}

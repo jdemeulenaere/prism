@@ -1,0 +1,30 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Pet(val name: String)
+
+interface Owner {
+    fun pet(): Pet
+}
+
+open class Person(val name: String) {
+    var friend: Person? = null
+}
+
+class Keeper(name: String, val kept: Pet) : Person(name), Owner {
+    override fun pet(): Pet = kept
+}
+
+fun describe(o: Owner, p: Person): Int = o.pet().name.length + p.name.length
+
+fun main() {
+    val k = Keeper("ann" + "a", Pet("re" + "x"))
+    val o: Owner = k
+    val p: Person = k
+    val any: Any = o
+    val other = Person("b" + "ob")
+    other.friend = p
+    println(describe(o, p))
+    println(other.friend?.name?.length ?: 0)
+}

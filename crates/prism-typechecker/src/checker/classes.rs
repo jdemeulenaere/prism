@@ -1585,13 +1585,43 @@ impl TypeChecker {
         )
     }
 
-    /// Checks the primary constructor of `class`, the function named like it (D12 of
-    /// `classes`): its body makes the object and binds `this` to it, stores each `val` or
-    /// `var` parameter in its property, runs the property initializers and `init` blocks in
-    /// the order they are written, and gives `this`.
+    /// Checks the constructor of `class` (D12 of `classes`, D14 of
+    /// `interfaces-and-inheritance`): for a final class one function named like it; for an open
+    /// or abstract class an initializer `<class>#init`, which runs the construction steps on an
+    /// object it is given, and, unless the class is abstract, the function named like it, which
+    /// makes the object and calls the initializer.
     fn check_constructor(&mut self, class: &ClassDecl, id: &NominalId) {
+        let Some(info) = self.classes.get(id) else {
+            return;
+        };
+        if info.is_extensible() {
+            let is_abstract = info.is_abstract;
+            self.check_constructor_body(class, id, ConstructorBody::Initializer);
+            if !is_abstract {
+                self.check_constructor_body(class, id, ConstructorBody::Allocating);
+            }
+        } else {
+            self.check_constructor_body(class, id, ConstructorBody::Whole);
+        }
+    }
+
+    /// Checks one body of the constructor of `class`, as `body` says: its body makes the object
+    /// (or takes it, for an initializer) and binds `this` to it, runs the superclass's
+    /// initializer, stores each `val` or `var` parameter in its property, runs the property
+    /// initializers and `init` blocks in the order they are written, and gives `this`. An
+    /// allocating body calls the initializer instead of the steps.
+    fn check_constructor_body(&mut self, class: &ClassDecl, id: &NominalId, body: ConstructorBody) {
         let class_ty = Type::plain_class(id.clone());
-        let path = DeclarationPath::new(self.module_path.clone(), &class.qualified_name);
+        let path = match body {
+            ConstructorBody::Initializer => DeclarationPath::new(
+                self.module_path.clone(),
+                initializer_name(&class.qualified_name),
+            ),
+            _ => DeclarationPath::new(self.module_path.clone(), &class.qualified_name),
+        };
+        if body == ConstructorBody::Initializer {
+            self.initializer_zeroed = true;
+        }
         let previous = self.start_body(path.clone());
         let errors_before = self.errors.len();
         let previous_in_function = std::mem::replace(&mut self.in_function, true);
@@ -1643,6 +1673,100 @@ impl TypeChecker {
             bound.push((symbol, local, parameter.property.is_some()));
             declared.push((p.name.clone(), ty));
         }
+
+        // `this`: the object made here, or, in an initializer, the one given last.
+        let mut statements = Vec::new();
+        let span = class.name_span;
+        let this_symbol = self.bind_local(
+            THIS,
+            class_ty.clone(),
+            Mutability::Val,
+            if body == ConstructorBody::Initializer {
+                LocalKind::Parameter
+            } else {
+                LocalKind::Let
+            },
+            span,
+        );
+        let this = Self::local_of(&this_symbol).expect("a bound local");
+        if body == ConstructorBody::Initializer {
+            self.builder.body_mut().parameters.push(this);
+            self.builder.body_mut().defaults.push(None);
+        } else {
+            let zeroed = body == ConstructorBody::Whole || self.initializer_zeroed;
+            let allocation = self.add(
+                ExpressionKind::Call(Call {
+                    callee: Callee::Builtin(BuiltinFunction::ObjectAllocate { zeroed }),
+                    arguments: Vec::new(),
+                    parameters: Vec::new(),
+                    parameter_kinds: Vec::new(),
+                    type_arguments: Vec::new(),
+                    evaluation_order: Vec::new(),
+                    has_receiver: false,
+                    has_context: false,
+                    is_compose: false,
+                    operator: None,
+                    keeps: Vec::new(),
+                }),
+                class_ty.clone(),
+                span,
+            );
+            statements.push(self.builder.add_statement(
+                TreeStatementKind::Let {
+                    local: this,
+                    initializer: allocation,
+                },
+                span,
+            ));
+        }
+        // The allocating body of an open class calls its initializer with every parameter.
+        if body == ConstructorBody::Allocating {
+            let arguments: Vec<ExpressionId> = bound
+                .iter()
+                .map(|(_, local, _)| {
+                    let ty = self.builder.body().locals[*local].ty.clone();
+                    self.builder.use_local(*local, span);
+                    let read = self.add(ExpressionKind::Local(*local), ty, span);
+                    self.consume(read)
+                })
+                .collect();
+            let statement = self.initializer_call(id, &declared, arguments, this, span);
+            statements.push(statement);
+        }
+        // The superclass's construction, with every parameter in scope and no `this` (D4
+        // and D14 of `interfaces-and-inheritance`).
+        if body != ConstructorBody::Allocating {
+            if let Some(statement) = self.super_construction(class, id, this, &bound) {
+                statements.push(statement);
+            }
+        }
+        if body == ConstructorBody::Allocating {
+            self.builder.use_local(this, span);
+            let object = self.add(ExpressionKind::Local(this), class_ty.clone(), span);
+            let result = self.add(
+                ExpressionKind::Move { place: object },
+                class_ty.clone(),
+                span,
+            );
+            let value = self.add(
+                ExpressionKind::Block {
+                    statements,
+                    tail: Some(result),
+                    close_brace: class.span,
+                },
+                class_ty.clone(),
+                class.span,
+            );
+            self.builder.body_mut().value = Some(value);
+            self.env.exit_scope();
+            self.pop_compose_context();
+            self.current_expected_return = previous_return;
+            self.context_candidates = outer_candidates;
+            self.in_function = previous_in_function;
+            self.finish_constructor(class, &parameters, declared, path, previous, class_ty);
+            return;
+        }
+
         // In initializers and `init` blocks only the plain parameters are in scope: the name
         // of a `val` or `var` parameter is its property there.
         self.env.exit_scope();
@@ -1654,42 +1778,7 @@ impl TypeChecker {
         }
         // A `return` belongs to no function here.
         self.in_function = false;
-
-        let mut statements = Vec::new();
-        let span = class.name_span;
-        let this_symbol = self.bind_local(
-            THIS,
-            class_ty.clone(),
-            Mutability::Val,
-            LocalKind::Let,
-            span,
-        );
-        let this = Self::local_of(&this_symbol).expect("a bound local");
         self.define_local(this_symbol);
-        let allocation = self.add(
-            ExpressionKind::Call(Call {
-                callee: Callee::Builtin(BuiltinFunction::ObjectAllocate { zeroed: true }),
-                arguments: Vec::new(),
-                parameters: Vec::new(),
-                parameter_kinds: Vec::new(),
-                type_arguments: Vec::new(),
-                evaluation_order: Vec::new(),
-                has_receiver: false,
-                has_context: false,
-                is_compose: false,
-                operator: None,
-                keeps: Vec::new(),
-            }),
-            class_ty.clone(),
-            span,
-        );
-        statements.push(self.builder.add_statement(
-            TreeStatementKind::Let {
-                local: this,
-                initializer: allocation,
-            },
-            span,
-        ));
         let saved_constructing = self
             .constructing
             .replace((id.clone(), self.builder.closure_depth()));
@@ -1790,24 +1879,34 @@ impl TypeChecker {
         }
         self.constructing = saved_constructing;
 
-        // The object is given to the caller: the one move of a class value out of a place.
-        self.builder.use_local(this, span);
-        let object = self.add(ExpressionKind::Local(this), class_ty.clone(), span);
-        let result = self.add(
-            ExpressionKind::Move { place: object },
-            class_ty.clone(),
-            span,
-        );
-        let body = self.add(
+        // The object is given to the caller: the one move of a class value out of a place. An
+        // initializer gives nothing: its caller holds the object.
+        let tail = if body == ConstructorBody::Initializer {
+            None
+        } else {
+            self.builder.use_local(this, span);
+            let object = self.add(ExpressionKind::Local(this), class_ty.clone(), span);
+            Some(self.add(
+                ExpressionKind::Move { place: object },
+                class_ty.clone(),
+                span,
+            ))
+        };
+        let block_ty = if tail.is_some() {
+            class_ty.clone()
+        } else {
+            Type::Unit
+        };
+        let value = self.add(
             ExpressionKind::Block {
                 statements,
-                tail: Some(result),
+                tail,
                 close_brace: class.span,
             },
-            class_ty.clone(),
+            block_ty,
             class.span,
         );
-        self.builder.body_mut().value = Some(body);
+        self.builder.body_mut().value = Some(value);
 
         // The initialization pass (D13): what construction leaves uninitialized, the reads
         // that need no check, the first writes and whether the object is zeroed. A body with
@@ -1838,12 +1937,25 @@ impl TypeChecker {
                 }
             }
             if let Some(properties) = properties.into_iter().collect::<Option<Vec<_>>>() {
-                let found = crate::class_initialization::check(
+                let mut found = crate::class_initialization::check(
                     self.builder.body(),
                     this,
                     &class.name,
                     &properties,
                 );
+                // The superclass's construction runs code that may call an override before
+                // this class's properties are written: what it reads is zero (D13 of
+                // `interfaces-and-inheritance`).
+                if self
+                    .classes
+                    .get(id)
+                    .is_some_and(|info| info.superclass.is_some())
+                {
+                    found.zeroed = true;
+                }
+                if body == ConstructorBody::Initializer {
+                    self.initializer_zeroed = found.zeroed;
+                }
                 found.apply(self.builder.body_mut(), this);
                 self.errors.extend(found.errors);
             }
@@ -1854,8 +1966,29 @@ impl TypeChecker {
         self.current_expected_return = previous_return;
         self.context_candidates = outer_candidates;
         self.in_function = previous_in_function;
-        let names: Vec<String> = declared.iter().map(|(name, _)| name.clone()).collect();
-        let default_inputs = parameters
+        if body == ConstructorBody::Initializer {
+            declared.push((THIS.to_string(), class_ty));
+            self.finish_constructor(class, &parameters, declared, path, previous, Type::Unit);
+        } else {
+            self.finish_constructor(class, &parameters, declared, path, previous, class_ty);
+        }
+    }
+
+    /// Finishes a body of the constructor of `class`, the function `path` of the parameters
+    /// `declared` and the result `return_type`. An initializer is kept under the class's span,
+    /// the function named like the class under its name's.
+    #[allow(clippy::too_many_arguments)]
+    fn finish_constructor(
+        &mut self,
+        class: &ClassDecl,
+        parameters: &[&prism_ast::ConstructorParam],
+        declared: Vec<(String, Type)>,
+        path: DeclarationPath,
+        previous: crate::builder::BodyBuilder,
+        return_type: Type,
+    ) {
+        let names: Vec<String> = parameters.iter().map(|p| p.param.name.clone()).collect();
+        let mut default_inputs: Vec<prism_ast::DefaultInputs> = parameters
             .iter()
             .enumerate()
             .map(|(index, parameter)| {
@@ -1868,33 +2001,260 @@ impl TypeChecker {
                     })
             })
             .collect();
+        if declared.len() > parameters.len() {
+            default_inputs.push(prism_ast::DefaultInputs::ALL);
+        }
         let visibility = class
             .constructor
             .as_ref()
             .and_then(|constructor| constructor.visibility)
             .unwrap_or(Visibility::Public);
-        self.finish_body(
-            previous,
-            BodyKind::Function,
-            false,
-            class.name_span,
-            |body| {
-                Item::Function(FunctionItem {
-                    path,
-                    visibility,
-                    is_compose: false,
-                    explicit_groups: false,
-                    type_parameters: Vec::new(),
-                    receiver: None,
-                    context: None,
-                    parameters: declared,
-                    default_inputs,
-                    return_type: class_ty,
-                    body,
-                    span: class.span,
-                })
-            },
+        let key = if return_type == Type::Unit {
+            class.span
+        } else {
+            class.name_span
+        };
+        self.finish_body(previous, BodyKind::Function, false, key, |body| {
+            Item::Function(FunctionItem {
+                path,
+                visibility,
+                is_compose: false,
+                explicit_groups: false,
+                type_parameters: Vec::new(),
+                receiver: None,
+                context: None,
+                parameters: declared,
+                default_inputs,
+                return_type,
+                body,
+                span: class.span,
+            })
+        });
+    }
+
+    /// The call of the initializer of the open class `id` on `this` with `arguments`, the
+    /// parameters `declared` of its constructor, in the class's allocating constructor.
+    fn initializer_call(
+        &mut self,
+        id: &NominalId,
+        declared: &[(String, Type)],
+        arguments: Vec<ExpressionId>,
+        this: prism_typed_tree::LocalId,
+        span: Span,
+    ) -> StatementId {
+        let class_ty = Type::plain_class(id.clone());
+        self.builder.use_local(this, span);
+        let object = self.add(ExpressionKind::Local(this), class_ty.clone(), span);
+        let object = self.consume(object);
+        let mut all: Vec<prism_typed_tree::Argument> = arguments
+            .into_iter()
+            .map(prism_typed_tree::Argument::Written)
+            .collect();
+        all.push(prism_typed_tree::Argument::Written(object));
+        let mut parameters: Vec<(Option<String>, Type)> = declared
+            .iter()
+            .map(|(name, ty)| (Some(name.clone()), ty.clone()))
+            .collect();
+        parameters.push((Some(THIS.to_string()), class_ty));
+        let count = parameters.len();
+        let call = Call {
+            callee: Callee::Function(DeclarationPath::new(
+                id.module.clone(),
+                initializer_name(&id.name),
+            )),
+            arguments: all,
+            parameters,
+            parameter_kinds: vec![prism_ast::ParameterKind::Plain; count],
+            type_arguments: Vec::new(),
+            evaluation_order: (0..count).collect(),
+            has_receiver: false,
+            has_context: false,
+            is_compose: false,
+            operator: None,
+            keeps: Vec::new(),
+        };
+        let call = self.add(ExpressionKind::Call(call), Type::Unit, span);
+        self.builder
+            .add_statement(TreeStatementKind::Expression { value: call }, span)
+    }
+
+    /// The construction of the superclass of the class `id` on `this` (D14 of
+    /// `interfaces-and-inheritance`): its constructor's arguments, as `class` writes them in its
+    /// supertype list, checked with the constructor's parameters `bound` in scope and without
+    /// `this`, then a call of the superclass's initializer. `None` for a class without a
+    /// superclass.
+    fn super_construction(
+        &mut self,
+        class: &ClassDecl,
+        id: &NominalId,
+        this: prism_typed_tree::LocalId,
+        bound: &[(Symbol, prism_typed_tree::LocalId, bool)],
+    ) -> Option<StatementId> {
+        let superclass = self.classes.get(id)?.superclass.clone()?;
+        let supertype = class
+            .supertypes
+            .iter()
+            .find(|supertype| supertype.arguments.is_some())?;
+        let args = supertype.arguments.clone().unwrap_or_default();
+        let span = supertype.span;
+        // The object is not initialized yet: no argument reads it (D4).
+        let parameters: Vec<&str> = bound
+            .iter()
+            .map(|(symbol, _, _)| symbol.name.as_str())
+            .collect();
+        let errors_before = self.errors.len();
+        for arg in &args {
+            self.reject_object_reads(&arg.value, id, &parameters);
+        }
+        // An argument that reads the object is not checked further: its names would only be
+        // unresolved.
+        if self.errors.len() > errors_before {
+            return None;
+        }
+        let constructor = self
+            .classes
+            .get(&superclass)
+            .and_then(|info| info.constructors.first())
+            .cloned()?;
+        if !self.class_member_visible(&superclass, constructor.visibility) {
+            self.errors.push(TypeError::HiddenMember {
+                member: None,
+                class: superclass.name.clone(),
+                visibility: constructor.visibility,
+                span,
+            });
+        }
+        let SymbolKind::Function {
+            fn_type: Type::Fn { params, kinds, .. },
+            param_names,
+            defaults,
+            vararg,
+            ..
+        } = &constructor.symbol.kind
+        else {
+            return None;
+        };
+        let (params, kinds, param_names, defaults, vararg) = (
+            params.clone(),
+            kinds.clone(),
+            param_names.clone(),
+            defaults.clone(),
+            *vararg,
         );
+        let checked =
+            self.check_call_arguments(&params, &param_names, &defaults, vararg, &args, span);
+        let NormalizedArguments {
+            mut arguments,
+            mut evaluation_order,
+        } = match checked {
+            Ok(normalized) => normalized,
+            Err(CheckedArguments(children)) => {
+                let error = self.error_node(children, span);
+                return Some(
+                    self.builder
+                        .add_statement(TreeStatementKind::Expression { value: error }, span),
+                );
+            }
+        };
+        let base_ty = Type::plain_class(superclass.clone());
+        self.builder.use_local(this, span);
+        let object = self.add(
+            ExpressionKind::Local(this),
+            Type::plain_class(id.clone()),
+            span,
+        );
+        let object = self.consume(object);
+        let object = self.coerce_to(object, &base_ty);
+        evaluation_order.push(arguments.len());
+        arguments.push(prism_typed_tree::Argument::Written(object));
+        let mut parameters = parameter_list(&param_names, &params);
+        parameters.push((Some(THIS.to_string()), base_ty));
+        let mut parameter_kinds = kinds;
+        parameter_kinds.push(prism_ast::ParameterKind::Plain);
+        let call = Call {
+            callee: Callee::Function(DeclarationPath::new(
+                superclass.module.clone(),
+                initializer_name(&superclass.name),
+            )),
+            arguments,
+            parameters,
+            parameter_kinds,
+            type_arguments: Vec::new(),
+            evaluation_order,
+            has_receiver: false,
+            has_context: false,
+            is_compose: false,
+            operator: None,
+            keeps: Vec::new(),
+        };
+        let call = self.add(ExpressionKind::Call(call), Type::Unit, span);
+        Some(
+            self.builder
+                .add_statement(TreeStatementKind::Expression { value: call }, span),
+        )
+    }
+
+    /// Reports `E4045` for each read of `this` or of a member of the class `id` in `expr`, an
+    /// argument of the superclass's constructor, where `parameters` are in scope (D4 of
+    /// `interfaces-and-inheritance`).
+    fn reject_object_reads(&mut self, expr: &Expr, id: &NominalId, parameters: &[&str]) {
+        use prism_ast::ExprKind;
+        let report = |checker: &mut Self, span: Span| {
+            checker.errors.push(TypeError::InvalidSupertype {
+                message: "the superclass's constructor is called before the object is initialized: its arguments cannot read 'this' or its members".to_string(),
+                help: Some("pass a constructor parameter, or compute the value in a function outside the class".to_string()),
+                span,
+            });
+        };
+        match &expr.kind {
+            ExprKind::This => report(self, expr.span),
+            ExprKind::Ident(name) => {
+                if !parameters.contains(&name.as_str()) && self.has_object_member(id, name) {
+                    report(self, expr.span);
+                }
+            }
+            ExprKind::Call { callee, args, .. } => {
+                self.reject_object_reads(callee, id, parameters);
+                for arg in args {
+                    self.reject_object_reads(&arg.value, id, parameters);
+                }
+            }
+            ExprKind::Binary { left, right, .. } => {
+                self.reject_object_reads(left, id, parameters);
+                self.reject_object_reads(right, id, parameters);
+            }
+            ExprKind::Unary { expr, .. }
+            | ExprKind::TypeTest { expr, .. }
+            | ExprKind::Cast { expr, .. } => self.reject_object_reads(expr, id, parameters),
+            ExprKind::MemberAccess { target, .. } => {
+                self.reject_object_reads(target, id, parameters)
+            }
+            ExprKind::Index { target, indices } => {
+                self.reject_object_reads(target, id, parameters);
+                for index in indices {
+                    self.reject_object_reads(index, id, parameters);
+                }
+            }
+            ExprKind::If {
+                cond,
+                then_branch,
+                else_branch,
+            } => {
+                self.reject_object_reads(cond, id, parameters);
+                self.reject_object_reads(then_branch, id, parameters);
+                if let Some(else_branch) = else_branch {
+                    self.reject_object_reads(else_branch, id, parameters);
+                }
+            }
+            ExprKind::Template(parts) => {
+                for part in parts {
+                    if let prism_ast::TemplatePart::Expression(part) = part {
+                        self.reject_object_reads(part, id, parameters);
+                    }
+                }
+            }
+            _ => {}
+        }
     }
 
     /// In an accessor of a property with a backing field, the member the bare name `field`
@@ -2015,6 +2375,8 @@ impl TypeChecker {
                 span: class.span,
             }));
         }
+        // The initializer of an open class, then the function named like the class.
+        items.extend(checked.remove(&class.span));
         items.extend(checked.remove(&class.name_span));
         for member in &class.members {
             match member {
@@ -2395,6 +2757,23 @@ impl TypeChecker {
             }
         }
     }
+}
+
+/// Which body of a constructor is checked (D14 of `interfaces-and-inheritance`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ConstructorBody {
+    /// The one function of a final class: it makes the object and runs every step.
+    Whole,
+    /// The initializer of an open or abstract class, `<class>#init`: the steps, on the object
+    /// it is given last.
+    Initializer,
+    /// The function named like an open class: it makes the object and calls the initializer.
+    Allocating,
+}
+
+/// The name of the initializer of the class named `name`.
+pub(crate) fn initializer_name(name: &str) -> String {
+    format!("{}#init", name)
 }
 
 /// The name of the member that stands for the backing field of the property `property` in its

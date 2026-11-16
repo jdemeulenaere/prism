@@ -1,0 +1,30 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Registry {
+    var total: Int = 0
+
+    fun add(b: Base) {
+        total = total + b.weight()
+    }
+}
+
+open class Base(registry: Registry) {
+    init {
+        registry.add(this)
+    }
+
+    open fun weight(): Int = 1
+}
+
+class Heavy(registry: Registry, val extra: Int) : Base(registry) {
+    override fun weight(): Int = extra + 100
+}
+
+fun main() {
+    val r = Registry()
+    val h = Heavy(r, 7)
+    println(r.total)
+    println(h.weight())
+}

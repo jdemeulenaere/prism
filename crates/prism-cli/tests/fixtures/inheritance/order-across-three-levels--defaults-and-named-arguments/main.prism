@@ -1,0 +1,21 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/collections/list_of
+
+open class Widget(val width: Int = 10, val label: String = "w" + width.toString()) {
+    open fun describe(): String = label.clone()
+}
+
+class Button(text: String) : Widget(label = text + "!") {
+    override fun describe(): String = super.describe() + width.toString()
+}
+
+class Spacer : Widget()
+
+fun main() {
+    val all = listOf<Widget>(Button("ok"), Spacer(), Widget(3))
+    for (w in all) {
+        println(w.describe())
+    }
+}

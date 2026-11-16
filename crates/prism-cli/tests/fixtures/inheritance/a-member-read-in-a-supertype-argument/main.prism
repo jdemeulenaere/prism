@@ -1,0 +1,10 @@
+// expect: E4045
+import /prism/core
+
+open class A(val n: Int)
+
+class B(val k: Int) : A(k + 1)
+
+class C : A(size()) {
+    fun size(): Int = 1
+}

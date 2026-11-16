@@ -331,6 +331,10 @@ pub struct TypeChecker {
     /// The pairs of a class and a member key that a class of the file overrides below that
     /// class: what D9's rule 4 asks of a class private to the file.
     overridden_below: HashSet<(NominalId, String)>,
+    /// Whether the object the initializer last checked works on must be zeroed: what its
+    /// class's allocating constructor, checked next, allocates (D14 of
+    /// `interfaces-and-inheritance`).
+    initializer_zeroed: bool,
 }
 
 impl TypeChecker {
@@ -412,6 +416,7 @@ impl TypeChecker {
             member_owners: Default::default(),
             super_call: false,
             overridden_below: HashSet::new(),
+            initializer_zeroed: true,
         }
     }
 

@@ -1,0 +1,66 @@
+module main
+fun main::Shape#init(_1: Int, _2: Rc<Shape>): Unit @4:1
+  local _0: Unit (return)
+  local _1 sides: Int (argument)
+  local _2 this: Rc<Shape> (argument)
+  bb0:
+    (*_2).sides = copy _1 @4:18
+    _0 = const () @4:1
+    drop _2 -> bb1 @4:1
+  bb1:
+    return @4:1
+fun main::Shape(_1: Int, _2: Long): Rc<Shape> @4:1
+  local _0: Rc<Shape> (return)
+  local _1 sides: Int (argument)
+  local _2 #location: Long (argument)
+  local _3 this: Rc<Shape> (user)
+  local _4: Int (temporary)
+  local _5: Rc<Shape> (temporary)
+  local _6: Unit (temporary)
+  bb0:
+    storage_live _3 @4:12
+    _3 = call builtin object(Shape) -> bb1 @4:12
+  bb1:
+    storage_live _4 @4:12
+    _4 = copy _1 @4:12
+    storage_live _5 @4:12
+    _5 = share _3 @4:12
+    storage_live _6 @4:12
+    _6 = call main::Shape#init(move _4, move _5) -> bb2 @4:12
+  bb2:
+    storage_dead _6 @4:12
+    storage_dead _5 @4:12
+    storage_dead _4 @4:12
+    _0 = move _3 @4:12
+    drop _3 -> bb3 @4:1
+  bb3:
+    storage_dead _3 @4:1
+    return @4:1
+fun main::Square(_1: Int, _2: Long): Rc<Square> @6:1
+  local _0: Rc<Square> (return)
+  local _1 side: Int (argument)
+  local _2 #location: Long (argument)
+  local _3 this: Rc<Square> (user)
+  local _4: Rc<Shape> (temporary)
+  local _5: Rc<Square> (temporary)
+  local _6: Unit (temporary)
+  bb0:
+    storage_live _3 @6:7
+    _3 = call builtin object(Square, zeroed) -> bb1 @6:7
+  bb1:
+    storage_live _4 @6:31
+    storage_live _5 @6:31
+    _5 = share _3 @6:31
+    _4 = subtype move _5 @6:31
+    storage_live _6 @6:31
+    _6 = call main::Shape#init(const 4, move _4) -> bb2 @6:31
+  bb2:
+    storage_dead _6 @6:31
+    storage_dead _5 @6:31
+    storage_dead _4 @6:31
+    (*_3).side = copy _1 @6:14
+    _0 = move _3 @6:7
+    drop _3 -> bb3 @6:1
+  bb3:
+    storage_dead _3 @6:1
+    return @6:1

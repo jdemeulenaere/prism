@@ -1,0 +1,33 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun note(n: Int): Int {
+    println("arg")
+    return n + 1
+}
+
+open class A(val a: Int) {
+    init {
+        println("A " + a.toString())
+    }
+}
+
+open class B(b: Int) : A(note(b)) {
+    val twice: Int = b * 2
+
+    init {
+        println("B")
+    }
+}
+
+class C : B(3) {
+    init {
+        println("C")
+    }
+}
+
+fun main() {
+    val c = C()
+    println(c.a + c.twice)
+}

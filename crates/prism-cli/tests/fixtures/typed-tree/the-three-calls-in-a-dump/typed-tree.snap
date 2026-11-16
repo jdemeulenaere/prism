@@ -3,16 +3,23 @@ public interface main::Named @4:1
   member id(): Int
 public class main::Shape @8:1
   property 0 val sides: Int
-public fun main::Shape(): Shape @8:1
-  local %0 this: Shape (val)
-  block: Shape @8:1
-    let %0 this @8:19
-      call builtin object: Shape @8:19
+public fun main::Shape#init(this: Shape): Unit @8:1
+  local %0 this: Shape (parameter)
+  block: Unit @8:1
     initialize @10:5
       target: field 0 sides: Int @10:5
         deref: Shape @10:5
           local %0 this: Shape @10:5
       value: literal 0: Int @10:27
+public fun main::Shape(): Shape @8:1
+  local %0 this: Shape (val)
+  block: Shape @8:1
+    let %0 this @8:19
+      call builtin object: Shape @8:19
+    expression @8:19
+      call main::Shape#init: Unit @8:19
+        argument this: share: Shape @8:19
+          local %0 this: Shape @8:19
     tail: move: Shape @8:19
       local %0 this: Shape @8:19
 public fun main::Shape.area(this: Shape): Int @9:5

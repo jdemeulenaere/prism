@@ -678,7 +678,8 @@ impl<'m, M: Module> UnitContext<'m, M> {
     /// mutability are part of it, as they are of a struct's type fingerprint: two properties
     /// of one type that swap their names swap what every offset cell holds, and a `val` made
     /// a `var` is assigned by new code while code that is still running reads it in place,
-    /// unguarded. Neither may be applied to a program that holds objects (D20).
+    /// unguarded. Neither may be applied to a program that holds objects (D20). A subclass's
+    /// fingerprint also covers its superclass's id.
     fn class_layouts(&mut self) -> Result<Vec<ClassLayout>, BackendError> {
         let mut layouts = Vec::new();
         let classes: Vec<NominalId> = self
@@ -716,6 +717,12 @@ impl<'m, M: Module> UnitContext<'m, M> {
             hasher.write_str("class layout");
             hasher.write_u64(u64::from(layout.size));
             hasher.write_u64(u64::from(layout.align));
+            // A subclass's own part starts after its superclass's contents: the superclass is
+            // part of its layout (D13 of `interfaces-and-inheritance`).
+            if let Some(superclass) = self.file.types.superclass(&id) {
+                hasher.write_str("superclass");
+                hasher.write_u64(crate::tables::type_id(superclass));
+            }
             hasher.write_u64(fields.len() as u64);
             let mut offsets = Vec::with_capacity(fields.len());
             let declared = self.file.types.struct_fields(&id).unwrap_or(&[]);

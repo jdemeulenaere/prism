@@ -1,15 +1,32 @@
 module main
+fun main::Shape#init(_1: Rc<Shape>): Unit @6:1
+  local _0: Unit (return)
+  local _1 this: Rc<Shape> (argument)
+  bb0:
+    _0 = const () @6:1
+    drop _1 -> bb1 @6:1
+  bb1:
+    return @6:1
 fun main::Shape(_1: Long): Rc<Shape> @6:1
   local _0: Rc<Shape> (return)
   local _1 #location: Long (argument)
   local _2 this: Rc<Shape> (user)
+  local _3: Rc<Shape> (temporary)
+  local _4: Unit (temporary)
   bb0:
     storage_live _2 @6:19
     _2 = call builtin object(Shape) -> bb1 @6:19
   bb1:
-    _0 = move _2 @6:19
-    drop _2 -> bb2 @6:1
+    storage_live _3 @6:19
+    _3 = share _2 @6:19
+    storage_live _4 @6:19
+    _4 = call main::Shape#init(move _3) -> bb2 @6:19
   bb2:
+    storage_dead _4 @6:19
+    storage_dead _3 @6:19
+    _0 = move _2 @6:19
+    drop _2 -> bb3 @6:1
+  bb3:
     storage_dead _2 @6:1
     return @6:1
 fun main::Shape.area(_1: Rc<Shape>): Int @7:5

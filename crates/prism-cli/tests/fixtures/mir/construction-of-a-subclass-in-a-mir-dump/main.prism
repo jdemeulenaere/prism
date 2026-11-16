@@ -1,0 +1,6 @@
+// expect: ok
+import /prism/core
+
+open class Shape(val sides: Int)
+
+class Square(val side: Int) : Shape(4)

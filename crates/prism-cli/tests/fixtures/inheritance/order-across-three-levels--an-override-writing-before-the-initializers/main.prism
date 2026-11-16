@@ -1,0 +1,42 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Pet(val id: Int)
+
+open class Base {
+    init {
+        setup()
+    }
+
+    open fun setup() {}
+}
+
+class Kept : Base() {
+    var pet: Pet? = null
+    var label: String = "x"
+
+    override fun setup() {
+        pet = Pet(2)
+        label = "set" + "up"
+    }
+}
+
+class Replaced : Base() {
+    var pet: Pet = Pet(1)
+    var label: String = "first"
+
+    override fun setup() {
+        pet = Pet(2)
+        label = "set" + "up"
+    }
+}
+
+fun main() {
+    val k = Kept()
+    println(k.pet == null)
+    println(k.label)
+    val r = Replaced()
+    println(r.pet.id)
+    println(r.label)
+}

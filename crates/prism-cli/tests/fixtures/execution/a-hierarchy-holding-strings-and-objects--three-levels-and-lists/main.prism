@@ -1,0 +1,41 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/collections/list_of
+
+class Tag(val text: String)
+
+abstract class Node(val label: String) {
+    var children: List<Tag> = listOf<Tag>(Tag(label + "/0"))
+    abstract fun weight(): Int
+}
+
+open class Branch(label: String, val extra: Tag) : Node(label + "!") {
+    var note: String = "n" + label
+
+    override fun weight(): Int = children.size + note.length
+}
+
+class Leaf(val own: Tag) : Branch("leaf", Tag("e" + "x")) {
+    val more: List<String> = listOf<String>("a" + "b", "c" + "d")
+
+    override fun weight(): Int = super.weight() * 10 + more.size + own.text.length
+}
+
+fun total(nodes: List<Node>): Int {
+    var sum = 0
+    for (n in nodes) {
+        sum = sum + n.weight()
+    }
+    return sum
+}
+
+fun main() {
+    val leaf = Leaf(Tag("o" + "wn"))
+    leaf.note = "re" + "placed"
+    leaf.children = listOf<Tag>(Tag("x"), Tag("y"))
+    val branch = Branch("b", Tag("z"))
+    val nodes = listOf<Node>(leaf, branch, Leaf(Tag("t")))
+    println(total(nodes))
+    println(leaf.label + leaf.note + leaf.extra.text + leaf.own.text)
+}

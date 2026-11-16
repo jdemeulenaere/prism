@@ -114,12 +114,17 @@ pub fn check_file(file: &MirFile) -> Result<(), Vec<CodegenError>> {
     // Every external the file declares meets the runtime's entry point (`E6005`, D5 of
     // `standard-library`).
     errors.extend(crate::externals::check_externals(file));
-    // Until subclasses are laid out and constructed, a file with a class that has a superclass
-    // is not compiled.
+    // Until a subclass's own part can follow a superclass of another file (its base cell,
+    // D13 of `interfaces-and-inheritance`), a file with such a class is not compiled.
     let subclass = file
         .types
         .class_ids()
-        .find(|id| file.types.superclass(id).is_some())
+        .find(|id| {
+            file.types
+                .superclass_chain(id)
+                .iter()
+                .any(|base| base.module != id.module)
+        })
         .cloned();
     if let Some(id) = subclass {
         errors.push(Construct::Subclass(id.name).error(Span::dummy()));

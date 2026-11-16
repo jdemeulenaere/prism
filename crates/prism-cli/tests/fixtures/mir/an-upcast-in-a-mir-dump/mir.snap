@@ -1,28 +1,58 @@
 module main
+fun main::Shape#init(_1: Rc<Shape>): Unit @2:1
+  local _0: Unit (return)
+  local _1 this: Rc<Shape> (argument)
+  bb0:
+    _0 = const () @2:1
+    drop _1 -> bb1 @2:1
+  bb1:
+    return @2:1
 fun main::Shape(_1: Long): Rc<Shape> @2:1
   local _0: Rc<Shape> (return)
   local _1 #location: Long (argument)
   local _2 this: Rc<Shape> (user)
+  local _3: Rc<Shape> (temporary)
+  local _4: Unit (temporary)
   bb0:
     storage_live _2 @2:12
     _2 = call builtin object(Shape) -> bb1 @2:12
   bb1:
-    _0 = move _2 @2:12
-    drop _2 -> bb2 @2:1
+    storage_live _3 @2:12
+    _3 = share _2 @2:12
+    storage_live _4 @2:12
+    _4 = call main::Shape#init(move _3) -> bb2 @2:12
   bb2:
+    storage_dead _4 @2:12
+    storage_dead _3 @2:12
+    _0 = move _2 @2:12
+    drop _2 -> bb3 @2:1
+  bb3:
     storage_dead _2 @2:1
     return @2:1
 fun main::Circle(_1: Long): Rc<Circle> @4:1
   local _0: Rc<Circle> (return)
   local _1 #location: Long (argument)
   local _2 this: Rc<Circle> (user)
+  local _3: Rc<Shape> (temporary)
+  local _4: Rc<Circle> (temporary)
+  local _5: Unit (temporary)
   bb0:
     storage_live _2 @4:7
-    _2 = call builtin object(Circle) -> bb1 @4:7
+    _2 = call builtin object(Circle, zeroed) -> bb1 @4:7
   bb1:
-    _0 = move _2 @4:7
-    drop _2 -> bb2 @4:1
+    storage_live _3 @4:16
+    storage_live _4 @4:16
+    _4 = share _2 @4:16
+    _3 = subtype move _4 @4:16
+    storage_live _5 @4:16
+    _5 = call main::Shape#init(move _3) -> bb2 @4:16
   bb2:
+    storage_dead _5 @4:16
+    storage_dead _4 @4:16
+    storage_dead _3 @4:16
+    _0 = move _2 @4:7
+    drop _2 -> bb3 @4:1
+  bb3:
     storage_dead _2 @4:1
     return @4:1
 fun main::f(_1: Rc<Circle>): Rc<Shape> @6:1

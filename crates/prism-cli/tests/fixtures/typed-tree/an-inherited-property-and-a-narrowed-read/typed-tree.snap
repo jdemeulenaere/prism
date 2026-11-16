@@ -1,18 +1,28 @@
 module main
 class main::Shape @2:1
   property 0 val sides: Int
-public fun main::Shape(sides: Int): Shape @2:1
+public fun main::Shape#init(sides: Int, this: Shape): Unit @2:1
   local %0 sides: Int (parameter)
-  local %1 this: Shape (val)
-  block: Shape @2:1
-    let %1 this @2:12
-      call builtin object: Shape @2:12
+  local %1 this: Shape (parameter)
+  block: Unit @2:1
     initialize @2:18
       target: field 0 sides: Int @2:18
         deref: Shape @2:18
           local %1 this: Shape @2:18
       value: copy: Int @2:18
         local %0 sides: Int @2:18
+public fun main::Shape(sides: Int): Shape @2:1
+  local %0 sides: Int (parameter)
+  local %1 this: Shape (val)
+  block: Shape @2:1
+    let %1 this @2:12
+      call builtin object: Shape @2:12
+    expression @2:12
+      call main::Shape#init: Unit @2:12
+        argument sides: copy: Int @2:12
+          local %0 sides: Int @2:12
+        argument this: share: Shape @2:12
+          local %1 this: Shape @2:12
     tail: move: Shape @2:12
       local %1 this: Shape @2:12
 class main::Circle : main::Shape @4:1
@@ -23,6 +33,12 @@ public fun main::Circle(r: Int): Circle @4:1
   block: Circle @4:1
     let %1 this @4:7
       call builtin object: Circle @4:7
+    expression @4:28
+      call main::Shape#init: Unit @4:28
+        argument sides: literal 0: Int @4:34
+        argument this: coerce upcast: Shape @4:28
+          share: Circle @4:28
+            local %1 this: Circle @4:28
     initialize @4:14
       target: field 0 r: Int @4:14
         deref: Circle @4:14

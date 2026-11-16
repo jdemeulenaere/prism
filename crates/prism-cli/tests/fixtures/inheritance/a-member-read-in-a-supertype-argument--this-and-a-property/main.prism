@@ -1,0 +1,12 @@
+// expect: E4045
+import /prism/core
+
+open class A(val n: Int)
+
+class D(val k: Int) : A(this.k) {
+    val m: Int = 2
+}
+
+class E : A(m * 2) {
+    val m: Int = 2
+}

@@ -1,0 +1,14 @@
+// expect: ok
+// run: 102
+open class Node(val id: Int) {
+    var next: Node? = null
+}
+
+class Labeled(id: Int, val label: String) : Node(id)
+
+fun main() {
+    val a = Labeled(1, "a" + "b")
+    val b = Node(2)
+    a.next = b
+    b.next = a
+}

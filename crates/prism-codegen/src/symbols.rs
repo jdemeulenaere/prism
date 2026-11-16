@@ -273,6 +273,38 @@ mod tests {
     }
 
     #[test]
+    fn symbols_of_a_hierarchy() {
+        // The scenario "The symbols of a hierarchy" of the `code-generation` spec: an abstract
+        // class has an initializer and no allocating constructor, an open one both, a final
+        // one its constructor only (D14 of `interfaces-and-inheritance`).
+        let file = lower_source(
+            "abstract class Screen(val id: Int)\n\
+             open class Home : Screen(1)\n\
+             class Start : Home()\n",
+        );
+        let symbols = symbols(&file);
+        for defined in [
+            "main::Screen#init",
+            "main::Home",
+            "main::Home#init",
+            "main::Start",
+        ] {
+            assert!(
+                symbols.iter().any(|symbol| symbol == defined),
+                "{:?}",
+                symbols
+            );
+        }
+        for missing in ["main::Screen", "main::Start#init"] {
+            assert!(
+                !symbols.iter().any(|symbol| symbol == missing),
+                "{:?}",
+                symbols
+            );
+        }
+    }
+
+    #[test]
     fn an_extension_on_a_struct_of_another_module() {
         let files = lower_files(&[
             (

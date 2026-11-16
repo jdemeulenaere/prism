@@ -1,0 +1,21 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Tag(val text: String)
+
+interface Named
+
+open class Base(val name: String) {
+    val tag: Tag = Tag("t" + "1")
+}
+
+class Sub(val extra: String) : Base("b" + "c"), Named
+
+fun main() {
+    val n: Named = Sub("x" + "y")
+    val a: Any = n
+    val s = Sub("p" + "q")
+    val b: Base = s
+    println(b.name + b.tag.text + s.extra)
+}
