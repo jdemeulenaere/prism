@@ -165,9 +165,17 @@ const TABLE_DEPTH_GROWTH: f64 = 4.4;
 const HIERARCHY_DEPTHS: &[usize] = &[8, 16, 32, 64];
 /// The shapes whose backend stages are held to near-linear growth (`object-headers`): type
 /// descriptors, drop glue and trace glue per constructed type, and one trace function over many
-/// fields. Their `lower` and `clif` times may each grow at most `BACKEND_GROWTH` per x4 on
-/// average from the smallest size to the largest.
-const LINEAR_BACKEND: [&str; 2] = ["object-descriptors", "traced-fields"];
+/// fields; and since `strings-as-objects` made a string one counted word, many string locals
+/// live to the end of a body over many branches (`moves-and-drops`) and many string arguments
+/// released at a body's end and moved by one call (`arguments-clone`), each of which grew
+/// quadratically in the `lower` stage. Their `lower` and `clif` times may each grow at most
+/// `BACKEND_GROWTH` per x4 on average from the smallest size to the largest.
+const LINEAR_BACKEND: [&str; 4] = [
+    "object-descriptors",
+    "traced-fields",
+    "moves-and-drops",
+    "arguments-clone",
+];
 const BACKEND_GROWTH: f64 = 4.6;
 /// The shapes whose front-end stages too are held to near-linear growth (`uniform-words`):
 /// conversions to `Any`, type tests, casts and comparisons of words cost a constant in every

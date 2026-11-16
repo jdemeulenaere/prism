@@ -172,44 +172,32 @@ pub(crate) fn crossing_locals(
     external_raises: &dyn Fn(&DeclarationPath) -> bool,
 ) -> Vec<bool> {
     let mut crossing = vec![false; body.locals.len()];
-    let mut pending: Vec<LocalId> = Vec::new();
-    let mark = |pending: &mut Vec<LocalId>, crossing: &mut Vec<bool>| {
-        for local in pending.drain(..) {
-            crossing[local.0 as usize] = true;
-        }
-    };
-    // Only a move or a drop of the whole local ends what it holds: a part dropped before its
-    // write, or anything reached through it, leaves it holding (the second fault injection
-    // found in the prototype).
-    fn settle(pending: &mut Vec<LocalId>, place: &Place) {
-        if place.projections.is_empty() {
-            pending.retain(|local| *local != place.local);
-        }
-    }
+    let mut pending = Pending::new(body.locals.len());
     for index in 0..body.blocks.len() {
         if continued[index] {
             continue;
         }
-        pending.clear();
         let mut block = BlockId(index as u32);
         loop {
             let basic = &body.blocks[block];
             for statement in &basic.statements {
                 if prism_mir::raise::statement_raises(body, types, statement) {
-                    mark(&mut pending, &mut crossing);
+                    pending.mark(&mut crossing);
                 }
                 match &statement.kind {
                     StatementKind::Assign(place, rvalue) => {
                         for moved in moved_places(rvalue) {
-                            settle(&mut pending, moved);
+                            pending.settle(moved);
                         }
                         if place.projections.is_empty() {
                             pending.push(place.local);
                         }
                     }
                     StatementKind::Destructure { source, parts, .. } => {
-                        pending.retain(|local| local != source);
-                        pending.extend(parts.iter().map(|(_, target)| *target));
+                        pending.remove(*source);
+                        for (_, target) in parts {
+                            pending.push(*target);
+                        }
                     }
                     _ => {}
                 }
@@ -218,7 +206,7 @@ pub(crate) fn crossing_locals(
             // Operands, the callee's place and a built-in's checks raise before anything is
             // moved.
             if prism_mir::raise::terminator_raises(terminator) {
-                mark(&mut pending, &mut crossing);
+                pending.mark(&mut crossing);
             }
             match &terminator.kind {
                 TerminatorKind::Call {
@@ -230,7 +218,7 @@ pub(crate) fn crossing_locals(
                     // The callee owns what the call moves from the call on.
                     for argument in arguments {
                         if let Operand::Move(place, _) = argument {
-                            settle(&mut pending, place);
+                            pending.settle(place);
                         }
                     }
                     let raises = match callee {
@@ -238,7 +226,7 @@ pub(crate) fn crossing_locals(
                         callee => prism_mir::raise::call_raises(callee),
                     };
                     if raises {
-                        mark(&mut pending, &mut crossing);
+                        pending.mark(&mut crossing);
                     }
                     if destination.projections.is_empty() {
                         pending.push(destination.local);
@@ -249,9 +237,9 @@ pub(crate) fn crossing_locals(
                         pending.push(destination.local);
                     }
                 }
-                TerminatorKind::Drop { place, .. } => settle(&mut pending, place),
+                TerminatorKind::Drop { place, .. } => pending.settle(place),
                 // The result is the caller's once the function returns.
-                TerminatorKind::Return => pending.retain(|local| *local != LocalId::RETURN),
+                TerminatorKind::Return => pending.remove(LocalId::RETURN),
                 _ => {}
             }
             match terminator.kind.successors().as_slice() {
@@ -259,9 +247,56 @@ pub(crate) fn crossing_locals(
                 _ => break,
             }
         }
-        mark(&mut pending, &mut crossing);
+        pending.mark(&mut crossing);
     }
     crossing
+}
+
+/// The locals of [`crossing_locals`] written whole and not yet moved or dropped in the current
+/// run of blocks, as a list and a flag per local, so that settling one is a constant step
+/// rather than a search of the list: a call moving many temporaries settled each by a scan, in
+/// time quadratic in its arguments.
+struct Pending {
+    locals: Vec<LocalId>,
+    held: Vec<bool>,
+}
+
+impl Pending {
+    fn new(count: usize) -> Self {
+        Pending {
+            locals: Vec::new(),
+            held: vec![false; count],
+        }
+    }
+
+    fn push(&mut self, local: LocalId) {
+        if !std::mem::replace(&mut self.held[local.0 as usize], true) {
+            self.locals.push(local);
+        }
+    }
+
+    /// Ends what `local` holds; its entry in the list is skipped when the list is marked.
+    fn remove(&mut self, local: LocalId) {
+        self.held[local.0 as usize] = false;
+    }
+
+    /// Only a move or a drop of the whole local ends what it holds: a part dropped before its
+    /// write, or anything reached through it, leaves it holding (the second fault injection
+    /// found in the prototype).
+    fn settle(&mut self, place: &Place) {
+        if place.projections.is_empty() {
+            self.remove(place.local);
+        }
+    }
+
+    /// Marks every local still held as crossing, and empties the list.
+    fn mark(&mut self, crossing: &mut [bool]) {
+        for local in self.locals.drain(..) {
+            if std::mem::replace(&mut self.held[local.0 as usize], false) {
+                crossing[local.0 as usize] = true;
+            }
+        }
+    }
 }
 
 /// Whether some statement or terminator of `body` can raise, the stack check at its entry

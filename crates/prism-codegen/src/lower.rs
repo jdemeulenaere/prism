@@ -366,6 +366,11 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         representation(ty, self.pointer())
     }
 
+    /// Whether dropping a value of `ty` does something: a share, a string, an object, a word.
+    fn counted(&self, ty: &Type) -> bool {
+        crate::glue::needs_glue(GlueKind::Drop, ty, self.types())
+    }
+
     fn is_memory(&self, ty: &Type) -> bool {
         self.representation(ty) == Some(Representation::Memory)
     }
@@ -379,12 +384,6 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
     fn lower_body(&mut self) -> Result<(), BackendError> {
         let entry = self.builder.create_block();
         self.builder.append_block_params_for_function_params(entry);
-        self.blocks = self
-            .body
-            .blocks
-            .iter()
-            .map(|_| self.builder.create_block())
-            .collect();
         self.builder.switch_to_block(entry);
         // The parameters are the result's address when it is in memory, then a closure's
         // environment, then the arguments in order, those without a representation left out
@@ -450,7 +449,23 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             }
         }
         self.check_stack()?;
+        // The body's blocks are numbered after the entry's: Cranelift's SSA construction keeps,
+        // for each variable, a map indexed by block up to the highest block it is read in, so
+        // the arguments the entry's cold path records cost the body's blocks each if numbered
+        // after them (quadratic in a body of many argument releases).
+        self.blocks = self
+            .body
+            .blocks
+            .iter()
+            .map(|_| self.builder.create_block())
+            .collect();
+        // Each block's Cranelift block is sealed once the blocks that jump to it are lowered:
+        // a variable read in a block left unsealed gets a parameter there until the end of
+        // the body, and Cranelift removes those one at a time, each in time proportional to
+        // the parameters behind it, quadratic in the variables a block reads from before it.
+        let mut unlowered = unlowered_predecessors(self.body, &self.unreached);
         self.builder.ins().jump(self.blocks[0], &[]);
+        self.seal_if_lowered(&mut unlowered, prism_mir::BlockId(0));
         // Each block that starts a Cranelift block, then the blocks it continues into: a
         // straight-line run of calls is one Cranelift block, so Cranelift's SSA construction
         // finds a variable's value without walking a chain of blocks.
@@ -460,12 +475,29 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             }
             self.builder.switch_to_block(self.blocks[index]);
             self.lower_block(prism_mir::BlockId(index as u32), block)?;
+            for successor in block.terminator.kind.successors() {
+                self.seal_if_lowered(&mut unlowered, successor);
+            }
             while let Some(next) = self.continuation.take() {
-                self.lower_block(next, &self.body.blocks[next])?;
+                let continued = &self.body.blocks[next];
+                self.lower_block(next, continued)?;
+                for successor in continued.terminator.kind.successors() {
+                    self.seal_if_lowered(&mut unlowered, successor);
+                }
             }
         }
         self.finish_deferred_raises()?;
         self.finish_epilogue()
+    }
+
+    /// Counts one lowered edge into `block`, and seals its Cranelift block when it was the
+    /// last: no jump to it is emitted after that.
+    fn seal_if_lowered(&mut self, unlowered: &mut [usize], block: prism_mir::BlockId) {
+        let index = block.0 as usize;
+        unlowered[index] -= 1;
+        if unlowered[index] == 0 && !self.continued[index] {
+            self.builder.seal_block(self.blocks[index]);
+        }
     }
 
     /// Ends the current block by going to `target`: a jump, or nothing when `target` is
@@ -479,8 +511,9 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
     }
 
     /// Gives each local its storage: the memory the caller passed for an argument or result in
-    /// memory (`received`), a stack slot for any other value in memory and for a borrowed
-    /// scalar, otherwise a variable.
+    /// memory (`received`), a stack slot for any other value in memory, for a borrowed scalar
+    /// and for a counted reference (a string, an object, a share, a word) live over more than a
+    /// few blocks, otherwise a variable.
     fn declare_locals(&mut self, received: &HashMap<LocalId, Value>) -> Result<(), BackendError> {
         // The scalars held in variables share them when their live blocks never meet, except
         // the result and the arguments, which the entry writes ([`crate::variables`]).
@@ -501,7 +534,15 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 },
             )
             .collect();
-        let variables = shared_variables(self.body, &candidates);
+        let counted: Vec<bool> = self
+            .body
+            .locals
+            .iter()
+            .map(|(local, declaration)| {
+                candidates[local.0 as usize].is_some() && self.counted(&declaration.ty)
+            })
+            .collect();
+        let variables = shared_variables(self.body, &candidates, &counted);
         let classes = variables.classes;
         let shared: Vec<Variable> = variables
             .types
@@ -531,6 +572,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 // Cranelift's SSA construction visit every merge once per flag.
                 Some(Representation::Scalar(_))
                     if self.borrowed.contains(&local)
+                        || counted[local.0 as usize]
                         || declaration.kind == LocalKind::DropFlag
                         || declaration.kind == LocalKind::AccessRecord =>
                 {
@@ -2496,6 +2538,11 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         let resume = self.builder.create_block();
         self.builder.set_cold_block(cold);
         self.builder.ins().brif(below, cold, &[], resume, &[]);
+        // Each block is sealed once its predecessors are known, so that the arguments read
+        // after the check find their values without a parameter on a block left unsealed to
+        // the end of the body, which Cranelift's SSA construction removes one at a time, in
+        // time proportional to the parameters behind it: quadratic in the arguments.
+        self.builder.seal_block(cold);
         self.builder.switch_to_block(cold);
         if self.error_returns {
             // One cold block and one call: the runtime answers and, on a stack overflow or
@@ -2530,6 +2577,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             }
             self.builder.ins().jump(resume, &[]);
             self.builder.switch_to_block(resume);
+            self.builder.seal_block(resume);
             return Ok(());
         }
         let failed = self.runtime_function("prism_rt_stack_check_failed")?;
@@ -2541,9 +2589,11 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         self.builder
             .ins()
             .brif(overflow, overflowed, &[], resume, &[]);
+        self.builder.seal_block(overflowed);
         self.builder.switch_to_block(overflowed);
         self.panic(PanicKind::StackOverflow, "", self.body.span)?;
         self.builder.switch_to_block(resume);
+        self.builder.seal_block(resume);
         Ok(())
     }
 
@@ -3932,6 +3982,24 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
 
 /// The blocks of `body` that no path from `bb0` reaches (D7 of `error-returns`):
 /// those not reached from `bb0` through the successors of terminators.
+/// For each block of `body`, its edges from reached blocks, and from the entry for `bb0`: the
+/// jumps to it that lowering will emit, each from the lowering of its predecessor.
+fn unlowered_predecessors(body: &Body, unreached: &[bool]) -> Vec<usize> {
+    let mut edges = vec![0; body.blocks.len()];
+    if let Some(entry) = edges.first_mut() {
+        *entry = 1;
+    }
+    for (index, (_, block)) in body.blocks.iter().enumerate() {
+        if unreached[index] {
+            continue;
+        }
+        for successor in block.terminator.kind.successors() {
+            edges[successor.0 as usize] += 1;
+        }
+    }
+    edges
+}
+
 fn unreached_blocks(body: &Body) -> Vec<bool> {
     let count = body.blocks.len();
     let mut reached = vec![false; count];

@@ -40,8 +40,16 @@ pub(crate) struct Variables {
 
 /// The variable each candidate local shares, by index into the returned machine types: one
 /// entry per local, `None` for a local that is not a candidate. A candidate is a local held in
-/// a variable of the machine type `candidates` gives it.
-pub(crate) fn shared_variables(body: &Body, candidates: &[Option<MachineType>]) -> Variables {
+/// a variable of the machine type `candidates` gives it. A long-lived candidate that
+/// `in_memory_when_long_lived` names gets no variable (`None`): the caller keeps it in a stack
+/// slot, as it does a counted reference live over many branches, whose release at the end of
+/// its scope would make Cranelift's SSA construction walk every merge since its definition,
+/// once per such local.
+pub(crate) fn shared_variables(
+    body: &Body,
+    candidates: &[Option<MachineType>],
+    in_memory_when_long_lived: &[bool],
+) -> Variables {
     let count = body.blocks.len();
     // For each block, the candidates it mentions, each with whether it is read before it is
     // wholly written there (live into the block).
@@ -185,6 +193,9 @@ pub(crate) fn shared_variables(body: &Body, candidates: &[Option<MachineType>]) 
             continue;
         };
         if long_lived[local] {
+            if in_memory_when_long_lived[local] {
+                continue;
+            }
             types.push(*machine);
             classes[local] = Some(types.len() - 1);
             continue;
