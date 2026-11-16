@@ -9,6 +9,7 @@ import /prism/core/bits
 import /prism/core/primitives
 import array
 import collection
+import hash_index
 import hash_map_views
 import map_text
 import maps
@@ -34,36 +35,44 @@ public open class HashMap<K, V>(initialCapacity: Int) : MutableMap<K, V> {
 
     override fun isEmpty(): Boolean = live == 0
 
-    override fun containsKey(key: K): Boolean = findEntry(key, hashOf(key)) >= 0
+    // A key's hash is written out where it is needed (`hashOf`'s): a call costs more than it.
+    override fun containsKey(key: K): Boolean =
+        findEntry(key, if (key == null) 0 else key.hashCode()) >= 0
 
     override fun containsValue(value: V): Boolean {
+        // The arrays as they are now: a value's `equals` that changes the map does not move
+        // the walk.
+        val keys = keyWords
+        val values = valueWords
+        val removed = removedWord()
+        val count = used
         var entry = 0
-        while (entry < used) {
-            val held = keyWords.get(entry)
-            if (held !== removedWord() && value == valueWords.get(entry)) return true
+        while (entry < count) {
+            if (keys.get(entry) !== removed && value == values.get(entry)) return true
             entry += 1
         }
         return false
     }
 
     override fun get(key: K): V? {
-        val entry = findEntry(key, hashOf(key))
+        val entry = findEntry(key, if (key == null) 0 else key.hashCode())
         if (entry < 0) return null
         return valueWords.get(entry) as V?
     }
 
     override fun getOrDefault(key: K, defaultValue: V): V {
-        val entry = findEntry(key, hashOf(key))
+        val entry = findEntry(key, if (key == null) 0 else key.hashCode())
         if (entry < 0) return defaultValue
         return valueWords.get(entry) as V
     }
 
     override fun put(key: K, value: V): V? {
-        val hash = hashOf(key)
+        val hash = if (key == null) 0 else key.hashCode()
         val entry = findEntry(key, hash)
         if (entry >= 0) {
-            val replaced = valueWords.get(entry)
-            valueWords.set(entry, value)
+            val values = valueWords
+            val replaced = values.get(entry)
+            values.set(entry, value)
             return replaced as V?
         }
         if (used == keyWords.size) makeRoom()
@@ -71,15 +80,15 @@ public open class HashMap<K, V>(initialCapacity: Int) : MutableMap<K, V> {
         hashes.set(added, hash)
         keyWords.set(added, key)
         valueWords.set(added, value)
-        used += 1
+        used = added + 1
         live += 1
         modifications += 1
-        place(added, hash)
+        placeEntry(index, added, hash)
         return null
     }
 
     override fun remove(key: K): V? {
-        val entry = findEntry(key, hashOf(key))
+        val entry = findEntry(key, if (key == null) 0 else key.hashCode())
         if (entry < 0) return null
         val removed = valueWords.get(entry)
         removeEntry(entry)
@@ -105,40 +114,35 @@ public open class HashMap<K, V>(initialCapacity: Int) : MutableMap<K, V> {
 
     override val entries: MutableSet<MutableMap.MutableEntry<K, V>> get() = HashMapEntries(this)
 
-    // The entry of `key`, whose hash is `hash`, or -1.
+    // The entry of `key`, whose hash is `hash`, or -1. The arrays are read once: a key's
+    // `equals` that changes the map raises before the walk goes on.
     internal fun findEntry(key: K, hash: Int): Int {
-        if (index.size == 0) return -1
+        val slots = index
+        val mask = slots.size - 1
+        if (mask < 0) return -1
         val expected = modifications
-        var slot = spread(hash) and (index.size - 1)
-        while (index.get(slot) != 0) {
-            val entry = index.get(slot) - 1
-            if (hashes.get(entry) == hash) {
-                val held = keyWords.get(entry)
+        val entryHashes = hashes
+        val keys = keyWords
+        var slot = (hash xor (hash ushr 16)) and mask
+        var number = slots.get(slot)
+        while (number != 0) {
+            val entry = number - 1
+            if (entryHashes.get(entry) == hash) {
+                val held = keys.get(entry)
                 if (held === key) return entry
                 val equal = key == held
                 if (modifications != expected) prism_rt_raise_concurrent_modification()
                 if (equal) return entry
             }
-            slot = (slot + 1) and (index.size - 1)
+            slot = (slot + 1) and mask
+            number = slots.get(slot)
         }
         return -1
     }
 
     // Makes the entry `entry` a hole and takes it out of the index.
     internal fun removeEntry(entry: Int) {
-        val mask = index.size - 1
-        var hole = spread(hashes.get(entry)) and mask
-        while (index.get(hole) != entry + 1) hole = (hole + 1) and mask
-        var next = (hole + 1) and mask
-        while (index.get(next) != 0) {
-            val home = spread(hashes.get(index.get(next) - 1)) and mask
-            if (((next - home) and mask) >= ((next - hole) and mask)) {
-                index.set(hole, index.get(next))
-                hole = next
-            }
-            next = (next + 1) and mask
-        }
-        index.set(hole, 0)
+        unplaceEntry(index, hashes, entry)
         keyWords.set(entry, removedWord())
         valueWords.set(entry, null)
         live -= 1
@@ -152,16 +156,20 @@ public open class HashMap<K, V>(initialCapacity: Int) : MutableMap<K, V> {
         if ((used - live) * 2 < used || capacity == 0) {
             capacity = if (capacity < 4) 8 else capacity * 2
         }
+        val oldHashes = hashes
+        val oldKeys = keyWords
+        val oldValues = valueWords
+        val removed = removedWord()
         val newHashes = IntArray(capacity)
         val newKeys = WordArray(capacity)
         val newValues = WordArray(capacity)
         var count = 0
         for (entry in 0..<used) {
-            val key = keyWords.get(entry)
-            if (key !== removedWord()) {
-                newHashes.set(count, hashes.get(entry))
+            val key = oldKeys.get(entry)
+            if (key !== removed) {
+                newHashes.set(count, oldHashes.get(entry))
                 newKeys.set(count, key)
-                newValues.set(count, valueWords.get(entry))
+                newValues.set(count, oldValues.get(entry))
                 count += 1
             }
         }
@@ -169,17 +177,11 @@ public open class HashMap<K, V>(initialCapacity: Int) : MutableMap<K, V> {
         keyWords = newKeys
         valueWords = newValues
         used = count
-        var slots = 8
-        while (slots * 3 < capacity * 4) slots *= 2
-        index = IntArray(slots)
-        for (entry in 0..<used) place(entry, hashes.get(entry))
-    }
-
-    private fun place(entry: Int, hash: Int) {
-        val mask = index.size - 1
-        var slot = spread(hash) and mask
-        while (index.get(slot) != 0) slot = (slot + 1) and mask
-        index.set(slot, entry + 1)
+        var slotCount = 8
+        while (slotCount * 3 < capacity * 4) slotCount *= 2
+        val slots = IntArray(slotCount)
+        for (entry in 0..<count) placeEntry(slots, entry, newHashes.get(entry))
+        index = slots
     }
 
     override fun equals(other: Any?): Boolean {

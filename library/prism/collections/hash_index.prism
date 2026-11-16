@@ -1,0 +1,36 @@
+// The index of a `HashMap` (D3 of `kotlin-collections`): entry numbers plus one in an array
+// whose size is a power of two, probed linearly from a hash's home slot, 0 for an empty slot.
+package prism.collections
+
+import /prism/core
+import /prism/core/bits
+import array
+import map_text
+
+// Writes `entry` in the first empty slot from the home slot of `hash`.
+internal fun placeEntry(slots: IntArray, entry: Int, hash: Int) {
+    val mask = slots.size - 1
+    var slot = spread(hash) and mask
+    while (slots.get(slot) != 0) slot = (slot + 1) and mask
+    slots.set(slot, entry + 1)
+}
+
+// Takes `entry` out of the index, shifting back the entries after it whose probe passed its
+// slot, so that no probe meets an empty slot before its entry (backward-shift deletion).
+internal fun unplaceEntry(slots: IntArray, entryHashes: IntArray, entry: Int) {
+    val mask = slots.size - 1
+    var hole = spread(entryHashes.get(entry)) and mask
+    while (slots.get(hole) != entry + 1) hole = (hole + 1) and mask
+    var next = (hole + 1) and mask
+    var number = slots.get(next)
+    while (number != 0) {
+        val home = spread(entryHashes.get(number - 1)) and mask
+        if (((next - home) and mask) >= ((next - hole) and mask)) {
+            slots.set(hole, number)
+            hole = next
+        }
+        next = (next + 1) and mask
+        number = slots.get(next)
+    }
+    slots.set(hole, 0)
+}

@@ -84,6 +84,7 @@ fn the_files_of_each_directory() {
             "collection_text",
             "set_text",
             "map_text",
+            "hash_index",
             "hash_map",
             "hash_map_views",
             "linked_hash_map",

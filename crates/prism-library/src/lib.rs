@@ -106,6 +106,10 @@ pub const MODULES: &[(&str, &str)] = &[
         include_str!("../../../library/prism/collections/for_each.prism"),
     ),
     (
+        "prism/collections/hash_index",
+        include_str!("../../../library/prism/collections/hash_index.prism"),
+    ),
+    (
         "prism/collections/hash_map",
         include_str!("../../../library/prism/collections/hash_map.prism"),
     ),

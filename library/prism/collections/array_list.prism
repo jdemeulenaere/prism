@@ -48,8 +48,7 @@ public class ArrayList<E>(initialCapacity: Int) : MutableList<E> {
     }
 
     override fun indexOf(element: E): Int {
-        // The array and the length as they are now: an `equals` that changes the list does not
-        // move the walk (Java's `indexOfRange`).
+        // The array and length as they are: an `equals` that changes the list does not move it.
         val words = storage
         val count = length
         for (index in 0..<count) {
@@ -124,8 +123,9 @@ public class ArrayList<E>(initialCapacity: Int) : MutableList<E> {
 
     override fun set(index: Int, element: E): E {
         if (index < 0 || index >= length) prism_rt_raise_index_out_of_bounds(index, length)
-        val replaced = storage.get(index)
-        storage.set(index, element)
+        val words = storage
+        val replaced = words.get(index)
+        words.set(index, element)
         return replaced as E
     }
 
@@ -139,8 +139,7 @@ public class ArrayList<E>(initialCapacity: Int) : MutableList<E> {
 
     override fun retainAll(elements: Collection<E>): Boolean = keepOnly(elements, true)
 
-    // Keeps the elements whose membership in `elements` is `kept`, in a new array; a change of
-    // the list by `elements.contains` raises `ConcurrentModificationException`.
+    // Keeps the elements whose membership in `elements` is `kept`; a change of the list raises.
     private fun keepOnly(elements: Collection<E>, kept: Boolean): Boolean {
         val words = storage
         val count = length
@@ -164,10 +163,11 @@ public class ArrayList<E>(initialCapacity: Int) : MutableList<E> {
 
     // Gives a new array for at least `minimum` elements: half as many again, at least 10.
     private fun grow(minimum: Int): WordArray {
-        var capacity = storage.size + storage.size / 2
+        val old = storage
+        var capacity = old.size + old.size / 2
         if (capacity < minimum) capacity = minimum
         if (capacity < 10) capacity = 10
-        storage = storage.copyOf(capacity)
+        storage = old.copyOf(capacity)
         return storage
     }
 
