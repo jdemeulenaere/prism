@@ -117,6 +117,7 @@ class Cat(pet: Noisy) : Animal(\"cat\", pet) {
 }
 class Tag(val n: Noisy)
 class GBox<T>(val v: T)
+class Cell<T>(var v: T)
 class Frail(z: Int, val keep: Noisy) {
     val before: String = \"before\" + z.toString()
     val q: Int = 10 / z
@@ -179,9 +180,11 @@ enum Kind {
     Animal,
     Text,
     Function,
+    GenericWord,
+    WordCell,
 }
 
-const KINDS: [Kind; 8] = [
+const KINDS: [Kind; 10] = [
     Kind::Noisy,
     Kind::List,
     Kind::Two,
@@ -190,6 +193,8 @@ const KINDS: [Kind; 8] = [
     Kind::Animal,
     Kind::Text,
     Kind::Function,
+    Kind::GenericWord,
+    Kind::WordCell,
 ];
 
 impl Kind {
@@ -203,6 +208,8 @@ impl Kind {
             Kind::Animal => "Animal",
             Kind::Text => "String",
             Kind::Function => "(Int) -> Int",
+            Kind::GenericWord => "GBox<Any>",
+            Kind::WordCell => "Cell<Any>",
         }
     }
 
@@ -239,6 +246,8 @@ impl Kind {
                 let _ = writeln!(prelude, "    val {} = mk(ids, \"{}\")", capture, tag);
                 format!("{{ k: Int -> {}.name.length + k }}", capture)
             }
+            Kind::GenericWord => format!("GBox<Any>(Tag(mk(ids, \"{}\")))", tag),
+            Kind::WordCell => format!("Cell<Any>(Rc(mk(ids, \"{}\")))", tag),
         }
     }
 
@@ -253,6 +262,7 @@ impl Kind {
             Kind::Animal => format!("{}.name.length", name),
             Kind::Text => format!("{}.length", name),
             Kind::Function => format!("{}(1)", name),
+            Kind::GenericWord | Kind::WordCell => format!("(if ({}.v is Tag) 1 else 2)", name),
         }
     }
 
@@ -546,6 +556,20 @@ fn level(
             tag("s"),
             tag("t")
         );
+    }
+    // A word read by sharing out of a cell's `var` field, then the field replaced.
+    if rng.chance(30) {
+        let _ = writeln!(
+            body,
+            "    val c0: Cell<Any> = Cell<Any>(Tag(mk(ids, \"{}\")))\n    val c1: Any = c0.v\n    c0.v = Rc(mk(ids, \"{}\"))",
+            tag("c"),
+            tag("q")
+        );
+        locals.push(Local {
+            name: "c1".into(),
+            kind: Kind::Word,
+            usable: true,
+        });
     }
     // A value moved on one branch.
     let movable: Vec<usize> = (0..locals.len())
