@@ -776,7 +776,7 @@ unsafe fn check_frames(record: *mut ProtectedRecord) {
 unsafe fn classify_frames(mut fp: usize, floor: usize, record: usize) -> Result<(), String> {
     let mut generated = false;
     loop {
-        if fp < floor || fp >= record || fp % 8 != 0 {
+        if fp < floor || fp >= record || !fp.is_multiple_of(8) {
             return Ok(());
         }
         let next = *(fp as *const usize);
