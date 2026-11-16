@@ -1,0 +1,2 @@
+import /a_directory_whose_name_is_long/another_directory_whose_name_is_long/and_a_third_one_too/{some_file, other_file}
+fun main() {}

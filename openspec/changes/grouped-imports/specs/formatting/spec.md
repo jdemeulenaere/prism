@@ -22,7 +22,7 @@ The formatter MUST print a file's import lines sorted by their text after `impor
 ## ADDED Requirements
 
 ### Requirement: Import Groups Are Printed
-The formatter MUST print a group as its directory path, `/` and its names in braces, a list of "Breaking Lists" with one space after each comma and none inside the braces, and a group of one, without a comment inside it, as a plain import line. It MUST otherwise keep each import line as written: it never merges lines into a group nor splits a group into lines.
+The formatter MUST print a group as its directory path, `/` and its names in braces, with one space after each comma and none inside the braces: on one line when it fits, filled otherwise ("Long Import Groups Are Filled"), and as a list of "Breaking Lists" when written with a trailing comma or a comment inside the braces. A group of one without a comment MUST be printed as a plain import line. Import lines are never merged into a group nor split.
 
 #### Scenario: A group formatted
 - **WHEN** formatting `import  / prism/compose/material3/ {  button ,text }\nimport {model,view}\nfun main() {}`
@@ -32,10 +32,6 @@ The formatter MUST print a group as its directory path, `/` and its names in bra
 - **WHEN** formatting `import /prism/compose/material3/{button, text,}\nfun main() {}`
 - **THEN** the result is `import /prism/compose/material3/{\n    button,\n    text,\n}\n\nfun main() {}\n`
 
-#### Scenario: A group too long for a line is broken
-- **WHEN** formatting a group of `/prism/compose/foundation` whose names, joined, would make the line longer than 100 characters
-- **THEN** the result holds `import /prism/compose/foundation/{`, then each name on a line of its own, indented one level and followed by a comma, then `}`
-
 #### Scenario: A group of one is a plain import
 - **WHEN** formatting `import /prism/compose/material3/{text}\nimport {model}\nfun main() {}`
 - **THEN** the result is `import /prism/compose/material3/text\nimport model\n\nfun main() {}\n`
@@ -43,3 +39,18 @@ The formatter MUST print a group as its directory path, `/` and its names in bra
 #### Scenario: Import lines are neither merged nor split
 - **WHEN** formatting `import /a/b\nimport /a/c\nimport /a/{d, e}\nfun main() {}`
 - **THEN** the result is `import /a/b\nimport /a/c\nimport /a/{d, e}\n\nfun main() {}\n`: three import lines, the last a group
+
+### Requirement: Long Import Groups Are Filled
+A group without a trailing comma or a comment inside its braces that does not fit on one line MUST be filled: its names packed up to the line width, the first line holding `import`, the directory, `{` and the names that fit after it, each later line indented one level, a name that does not fit on a line starting the next, and `}` after the last name, on the last line. A filled group holds no trailing comma, so formatting it again fills it again.
+
+#### Scenario: A group too long for a line is filled
+- **WHEN** formatting `import /prism/compose/foundation/{background, basic_text, basic_text_field, border, clickable, toggleable, lazy_column, scroll}\nfun main() {}`
+- **THEN** the result is `import /prism/compose/foundation/{background, basic_text, basic_text_field, border, clickable,\n    lazy_column, scroll, toggleable}\n\nfun main() {}\n`: the names sorted, the first line 94 characters long
+
+#### Scenario: A group written one name per line is filled
+- **WHEN** formatting a group of the fourteen files `alignment` to `text_unit` of `/prism/compose/ui`, written one name per line without a trailing comma
+- **THEN** the result is `import /prism/compose/ui/{alignment, color, constraints, dp, layout, layout_modifier, measurable,\n    measure_scope, modifier, placeable, run_app, shape, text_style, text_unit}`: two lines
+
+#### Scenario: A group whose first name does not fit starts its names on the next line
+- **WHEN** formatting a group whose directory is so long that `import`, the directory, `{` and its first name make a line longer than 100 characters
+- **THEN** the first line ends with `{`, and the names are filled from the next line, indented one level

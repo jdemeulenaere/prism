@@ -60,12 +60,22 @@ The formatter's meaning check already compares the expanded imports, sorted, wit
 
 A group where a file imports three or more files of one directory, in `examples/` and in `library/`; two lines stay two lines. The conversion is one commit, last, so that it is easy to redo over other changes that edit import blocks (`kotlin-collections` removes the collection interfaces' imports).
 
+### D9. A long group is filled (the owner's answer, 2026-11-17)
+
+A group that does not fit on one line is filled, as a paragraph is: the first line holds `import`, the directory, `{` and the names that fit after it; each later line is indented once (four columns) and holds the names that fit; a name that does not fit starts the next line; `}` follows the last name, on the last line, and the filled group has no trailing comma. When `import`, the directory, `{` and the first name do not fit, the first line ends with `{` and the names start on the next. A group written with a trailing comma, or holding a comment inside its braces, keeps the layout of "Breaking Lists" (one name per line when broken): the trailing comma is the author's request for that layout, and a comment stays beside its name, which filling around line comments would not keep simple. The fill is computed by the printer, not by the document renderer: an import line starts at the first column, so each line's width is known as it is filled, and the names are identifiers that never break.
+
+Why `}` on the last line rather than on its own (as `rustfmt` prints a `use` list): the form exists to make import blocks short, and a line holding only `}` would add one line per long group. Why no trailing comma: a trailing comma inside braces keeps a list broken one item per line ("Trailing Commas Keep Lists Broken"), so a filled group that printed one would not format to itself.
+
+Alternatives: one name per line (the implementer's choice, replaced: the tour's header stayed at 38 lines of text); `rustfmt`'s layout (`{` ending the first line, names filled, `}` on its own line): two more lines per group. A `fill` primitive in the document renderer (Prettier's `fill`): general, but nothing else uses it, and the imports' column is known.
+
+Cost: linear in the group's names, as joining them was; no `fits` measurement by the renderer.
+
 ## For the owner
 
 - **Sibling groups (`import {model, screen}`) are accepted.** Options: (a) accept (chosen): the rule is uniform (braces name files of the directory written before them, the importer's own when none is), it costs no more than the root-anchored form, and the library has 16 files importing three or more siblings (up to nine: `hash_map_views`); (b) reject, as the brief leaned: one form fewer to teach, but a library or app directory of many small files keeps long sibling blocks. Reversible either way before release; (a) to (b) would rewrite the files that use it.
 - **A group of one is printed as a plain line by `prism fmt`.** Options: keep it as written; print it plain (chosen, as `rustfmt` does); reject it (`E2001`). An error would punish an edit in progress.
 - **A group sorts by its text, after the plain imports of its directory.** The alternative, by its first name, is equally simple to implement.
-- **A group too long for a line is one name per line**, as every list of "Breaking Lists" is, so the tour's header (`examples/demo/ui/ui.prism`) went from 39 import lines to 7 import lines over 38 lines of text. Options: keep Kotlin's list rule (chosen: one rule for every list, and a name added or removed is a one-line diff); fill each line with as many names as fit, as `rustfmt` does for `use` lists (a second list layout for the formatter, shorter headers). Changing it later rewrites only the formatting of long groups.
+- **A group too long for a line is one name per line** (superseded by the owner's answer below and D9: it is filled), as every list of "Breaking Lists" is, so the tour's header (`examples/demo/ui/ui.prism`) went from 39 import lines to 7 import lines over 38 lines of text. Options: keep Kotlin's list rule (chosen: one rule for every list, and a name added or removed is a one-line diff); fill each line with as many names as fit, as `rustfmt` does for `use` lists (a second list layout for the formatter, shorter headers). Changing it later rewrites only the formatting of long groups.
 
 ## Risks / Trade-offs
 

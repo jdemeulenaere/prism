@@ -29,6 +29,11 @@ The formatter comes before resolution because every fixture that parses is forma
 - [x] 5.2 After rebasing on `main`, rewrite as groups the imports of `examples/` and `library/` where a file imports three or more files of one directory, in one commit, with `prism fmt`; verify `prism fmt --check examples/ library/`, `prism check` on every example, the UI entries headless with `--check-allocations`, `the_shipped_library_is_the_library`, and record the import lines of the counter, the todo screen and the tour before and after.
 - [x] 5.3 Measure the todo app's cold start (`cold_start_timing`) and run the whole `compile_timing` suite with `PRISM_ASSERT_TIMING=1`; verify no shape over its bound in instructions, and the cold start not above the measured 197.4 M before the change by more than noise.
 
+## 6. The owner's answer: long groups are filled
+
+- [x] 6.1 Fill a group that does not fit one line, keeping "Breaking Lists" for a group with a trailing comma or a comment inside its braces (D9); verify golden files for "A group too long for a line is filled", "A group written one name per line is filled" and "A group whose first name does not fit starts its names on the next line", each formatting to itself.
+- [ ] 6.2 After rebasing on `main`, remove the trailing commas the previous formatter added to long groups in `examples/` and `library/` and run `prism fmt` on both, in one commit; verify `prism fmt --check`, the examples' checks and `the_shipped_library_is_the_library`.
+
 ## Workflow follow-up
 
 - A fresh reviewer reviews and archives the change: promote D1, D2 and D6 to the `syntax`, `package-resolution` and `formatting` rationales.

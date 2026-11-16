@@ -191,11 +191,13 @@ impl<'a> Printer<'a> {
         lines
     }
 
-    /// An import line: a plain import, or a group's directory and its names as a comma list
-    /// of "Breaking Lists" (D6 of `grouped-imports`).
+    /// An import line: a plain import, or a group's directory and its names, filled (D9 of
+    /// `grouped-imports`), or as a comma list of "Breaking Lists" when written with a trailing
+    /// comma or with a comment inside the braces (D6).
     fn import_line(&mut self, line: &ImportLine) -> Document {
         match (line.grouped, line.imports.as_slice()) {
             (false, [import, ..]) => text(format!("import {}", import_text(import))),
+            _ if !self.group_keeps_list_layout(line) => Self::filled_group(line),
             _ => {
                 let names = self.comma_list(
                     &line.imports,
@@ -210,6 +212,60 @@ impl<'a> Printer<'a> {
                 );
                 concat(vec![text(format!("import {}", line.directory())), names])
             }
+        }
+    }
+
+    /// Whether a group is laid out as a list of "Breaking Lists" rather than filled: when its
+    /// author wrote a trailing comma, which keeps it one name per line, or a comment inside its
+    /// braces, which stays beside its name (D9 of `grouped-imports`).
+    fn group_keeps_list_layout(&self, line: &ImportLine) -> bool {
+        let close = line.span.end - 1;
+        let trailing_comma = self
+            .token_before(close)
+            .is_some_and(|token| token.kind == TokenKind::Comma);
+        trailing_comma
+            || self.comments.iter().any(|comment| {
+                comment.span.start > line.span.start && comment.span.start < line.span.end
+            })
+    }
+
+    /// A group filled (D9 of `grouped-imports`): `import`, the directory and `{`, then its names
+    /// packed up to the line width, each line after the first indented once, and `}` after the
+    /// last name. A name that does not fit after the names before it starts the next line; the
+    /// first starts a line after `{` when it does not fit there. An import line starts at the
+    /// first column, so the width of each line is known as it is filled.
+    fn filled_group(line: &ImportLine) -> Document {
+        let mut lines: Vec<String> = Vec::new();
+        let mut current = format!("import {}{{", line.directory());
+        // Whether the current line is a continuation line that holds no name yet.
+        let mut at_line_start = false;
+        let count = line.imports.len();
+        for (index, import) in line.imports.iter().enumerate() {
+            let name = import.path.last().map_or("", String::as_str);
+            let separator = usize::from(index > 0 && !at_line_start);
+            let indentation = if lines.is_empty() { 0 } else { INDENT_WIDTH };
+            // The line with the name, the space before it, and the `,` or `}` after it.
+            let width =
+                indentation + current.chars().count() + separator + name.chars().count() + 1;
+            if width > LINE_WIDTH && !at_line_start {
+                lines.push(std::mem::take(&mut current));
+                at_line_start = true;
+            }
+            if index > 0 && !at_line_start {
+                current.push(' ');
+            }
+            current.push_str(name);
+            current.push(if index + 1 == count { '}' } else { ',' });
+            at_line_start = false;
+        }
+        lines.push(current);
+        let mut lines = lines.into_iter();
+        let first = text(lines.next().unwrap_or_default());
+        let rest: Vec<Document> = lines.flat_map(|line| [hard_line(), text(line)]).collect();
+        if rest.is_empty() {
+            first
+        } else {
+            concat(vec![first, indent(concat(rest))])
         }
     }
 
