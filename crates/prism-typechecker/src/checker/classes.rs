@@ -971,7 +971,12 @@ impl TypeChecker {
                     .functions
                     .iter()
                     .map(|function| function.name.clone())
-                    .chain(class.properties.iter().map(|property| property.name.clone()))
+                    .chain(
+                        class
+                            .properties
+                            .iter()
+                            .map(|property| property.name.clone()),
+                    )
                     .collect(),
             );
         } else {

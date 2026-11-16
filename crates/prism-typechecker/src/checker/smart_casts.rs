@@ -981,11 +981,13 @@ impl TypeChecker {
         if self.narrowed_alternatives.is_empty() {
             return None;
         }
-        let (text, lost) = self.narrowed_alternatives.get(&self.builder.span_of(current))?;
+        let (text, lost) = self
+            .narrowed_alternatives
+            .get(&self.builder.span_of(current))?;
         let narrowed = self.builder.type_of(current);
-        let owner = lost.iter().find(|ty| {
-            self.has_field(ty, member) || self.member(ty, member).is_some()
-        })?;
+        let owner = lost
+            .iter()
+            .find(|ty| self.has_field(ty, member) || self.member(ty, member).is_some())?;
         Some(format!(
             "'{}' has the type tested last, '{}'; '{}' is a member of '{}': write '({} as {}).{}{}'",
             text,
@@ -1029,14 +1031,12 @@ impl TypeChecker {
             return None;
         }
         let mut target = receiver;
-        loop {
-            match self.builder.kind(target) {
-                ExpressionKind::Move { place }
-                | ExpressionKind::Copy { place }
-                | ExpressionKind::Share { place }
-                | ExpressionKind::Borrow { place, .. } => target = *place,
-                _ => break,
-            }
+        while let ExpressionKind::Move { place }
+        | ExpressionKind::Copy { place }
+        | ExpressionKind::Share { place }
+        | ExpressionKind::Borrow { place, .. } = self.builder.kind(target)
+        {
+            target = *place;
         }
         let text = format!("{}.{}", self.place_text(target)?, property);
         Some(format!(

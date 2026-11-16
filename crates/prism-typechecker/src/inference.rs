@@ -255,7 +255,11 @@ impl Unknowns {
 
     /// [`Self::current`], joining classes and interfaces under `hierarchy` (D2 of
     /// `interfaces-and-inheritance`: two classes join at their nearest common superclass).
-    pub fn current_in(&self, index: usize, hierarchy: &dyn prism_typed_tree::hierarchy::Hierarchy) -> Option<Type> {
+    pub fn current_in(
+        &self,
+        index: usize,
+        hierarchy: &dyn prism_typed_tree::hierarchy::Hierarchy,
+    ) -> Option<Type> {
         let slot = self.slots.get(index)?;
         if let Some(exact) = &slot.exact {
             return Some(exact.clone());

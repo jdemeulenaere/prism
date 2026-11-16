@@ -272,9 +272,9 @@ impl Checker<'_> {
         // An object expression takes its captures as its constructor's arguments, which no
         // source writes: a clone is made before the object, as for a closure (D18 of
         // `interfaces-and-inheritance`).
-        let into_object = moves.iter().any(|event| {
-            moves_into_object_expression(self.body, self.data.event_location(*event))
-        });
+        let into_object = moves
+            .iter()
+            .any(|event| moves_into_object_expression(self.body, self.data.event_location(*event)));
         if into_closure {
             helps.extend(capture_clone_help(self.file, &name, &ty));
         } else if into_object {

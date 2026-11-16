@@ -1195,9 +1195,7 @@ impl TypeChecker {
                 };
                 (wrap(property_ty), Some(false))
             }
-            Type::Interface { id, .. }
-                if self.unimported_ancestor_with(id, member).is_some() =>
-            {
+            Type::Interface { id, .. } if self.unimported_ancestor_with(id, member).is_some() => {
                 let ancestor = self
                     .unimported_ancestor_with(id, member)
                     .expect("tested by the guard");

@@ -1776,7 +1776,11 @@ fn class_declaration(program: &Program, index: usize) -> String {
         2 => {
             let _ = writeln!(text, "    public val p{}: Int = a * 2 + {}", index, index);
             let _ = writeln!(text, "    private val hs{}: String = \"h${{a}}\"", index);
-            let _ = writeln!(text, "    private var hl{}: Any? = hs{}.length", index, index);
+            let _ = writeln!(
+                text,
+                "    private var hl{}: Any? = hs{}.length",
+                index, index
+            );
         }
         _ => {
             let _ = writeln!(text, "    public val p{}: Int = a * 2 + {}", index, index);

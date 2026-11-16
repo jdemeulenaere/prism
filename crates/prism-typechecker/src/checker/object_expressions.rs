@@ -623,120 +623,116 @@ impl TypeChecker {
         let mut captures: Vec<Capture> = Vec::new();
         {
             let checker: &TypeChecker = self;
-            let mut visit =
-                |name: &mut String, span: Span, in_supertype_arguments: bool| {
-                    if let Some(capture) = captures
-                        .iter_mut()
-                        .find(|capture| capture.receiver.is_none() && capture.source == *name)
-                    {
-                        capture.stored |= !in_supertype_arguments;
-                        *name = capture.property.clone();
+            let mut visit = |name: &mut String, span: Span, in_supertype_arguments: bool| {
+                if let Some(capture) = captures
+                    .iter_mut()
+                    .find(|capture| capture.receiver.is_none() && capture.source == *name)
+                {
+                    capture.stored |= !in_supertype_arguments;
+                    *name = capture.property.clone();
+                    return None;
+                }
+                // A local, which Kotlin resolves before any member of a receiver.
+                if checker.env.resolves_to_local(name) && name != THIS {
+                    let Some(SymbolKind::Variable { ty, mutability, .. }) =
+                        checker.env.lookup(name).map(|symbol| &symbol.kind)
+                    else {
                         return None;
-                    }
-                    // A local, which Kotlin resolves before any member of a receiver.
-                    if checker.env.resolves_to_local(name) && name != THIS {
-                        let Some(SymbolKind::Variable { ty, mutability, .. }) =
-                            checker.env.lookup(name).map(|symbol| &symbol.kind)
-                        else {
-                            return None;
-                        };
-                        let property = format!("{}{}", name, CAPTURE_SUFFIX);
-                        // A local that borrows an object (a parameter `&Counter`, what
-                        // `remember` gives in a composable) is the object, which the object
-                        // expression shares, as a lambda's receiver is.
-                        let ty = match ty {
-                            Type::Reference { inner, .. } if inner.is_object_type() => {
-                                (**inner).clone()
-                            }
-                            other => other.clone(),
-                        };
+                    };
+                    let property = format!("{}{}", name, CAPTURE_SUFFIX);
+                    // A local that borrows an object (a parameter `&Counter`, what
+                    // `remember` gives in a composable) is the object, which the object
+                    // expression shares, as a lambda's receiver is.
+                    let ty = match ty {
+                        Type::Reference { inner, .. } if inner.is_object_type() => {
+                            (**inner).clone()
+                        }
+                        other => other.clone(),
+                    };
+                    captures.push(Capture {
+                        source: name.clone(),
+                        property: property.clone(),
+                        ty,
+                        is_var: *mutability == Mutability::Var,
+                        receiver: None,
+                        stored: !in_supertype_arguments,
+                        span,
+                    });
+                    *name = property;
+                    return None;
+                }
+                // A member of the object itself, except in the supertype's arguments, which
+                // run before the object exists and see the enclosing scope's names.
+                if !in_supertype_arguments
+                    && (declared.contains(name.as_str())
+                        || supertype_ids
+                            .iter()
+                            .any(|id| checker.has_object_member(id, name))
+                        || checker.member(&Type::Any, name).is_some())
+                {
+                    return None;
+                }
+                // A capture of the enclosing object expression, which this one is nested
+                // in: its value is captured again, read from that object's property when
+                // this one is made, rather than the object itself. Capturing the object
+                // would make a cycle of an object stored in the object it is nested in
+                // (`val inner = object : Shape { ... }` in an object's body).
+                if name.ends_with(CAPTURE_SUFFIX) {
+                    if let Some(ty) = checker.enclosing_capture_type(name) {
+                        let property = name.clone();
                         captures.push(Capture {
                             source: name.clone(),
-                            property: property.clone(),
+                            property,
                             ty,
-                            is_var: *mutability == Mutability::Var,
+                            is_var: false,
                             receiver: None,
                             stored: !in_supertype_arguments,
                             span,
                         });
-                        *name = property;
                         return None;
                     }
-                    // A member of the object itself, except in the supertype's arguments, which
-                    // run before the object exists and see the enclosing scope's names.
-                    if !in_supertype_arguments
-                        && (declared.contains(name.as_str())
-                            || supertype_ids
-                                .iter()
-                                .any(|id| checker.has_object_member(id, name))
-                            || checker.member(&Type::Any, name).is_some())
-                    {
-                        return None;
-                    }
-                    // A capture of the enclosing object expression, which this one is nested
-                    // in: its value is captured again, read from that object's property when
-                    // this one is made, rather than the object itself. Capturing the object
-                    // would make a cycle of an object stored in the object it is nested in
-                    // (`val inner = object : Shape { ... }` in an object's body).
-                    if name.ends_with(CAPTURE_SUFFIX) {
-                        if let Some(ty) = checker.enclosing_capture_type(name) {
-                            let property = name.clone();
-                            captures.push(Capture {
-                                source: name.clone(),
-                                property,
-                                ty,
-                                is_var: false,
-                                receiver: None,
-                                stored: !in_supertype_arguments,
-                                span,
-                            });
-                            return None;
-                        }
-                    }
-                    // A member of an enclosing receiver: the receiver is captured.
-                    let Some(position) = checker.enclosing_receiver_with(name) else {
-                        return None;
-                    };
-                    // In the supertype's arguments, which are checked in the constructor without
-                    // `this`, the name is read through the captured receiver, a parameter there.
-                    let replacement = in_supertype_arguments
-                        .then(|| checker.captured_receiver_access(position, name, span));
-                    if let Some(capture) = captures
-                        .iter_mut()
-                        .find(|capture| capture.receiver == Some(position))
-                    {
-                        capture.stored |= !in_supertype_arguments;
-                        return replacement;
-                    }
-                    let Some(ty) = checker.env.receivers().nth(position).and_then(|symbol| {
+                }
+                // A member of an enclosing receiver: the receiver is captured.
+                let position = checker.enclosing_receiver_with(name)?;
+                // In the supertype's arguments, which are checked in the constructor without
+                // `this`, the name is read through the captured receiver, a parameter there.
+                let replacement = in_supertype_arguments
+                    .then(|| checker.captured_receiver_access(position, name, span));
+                if let Some(capture) = captures
+                    .iter_mut()
+                    .find(|capture| capture.receiver == Some(position))
+                {
+                    capture.stored |= !in_supertype_arguments;
+                    return replacement;
+                }
+                let ty =
+                    checker.env.receivers().nth(position).and_then(|symbol| {
                         match &symbol.kind {
                             SymbolKind::Variable { ty, .. } => Some(ty.clone()),
                             _ => None,
                         }
-                    }) else {
-                        return None;
-                    };
-                    // A lambda's receiver borrows its object, which the object expression
-                    // shares.
-                    let ty = match ty {
-                        Type::Reference { inner, .. } if inner.is_object_type() => *inner,
-                        other => other,
-                    };
-                    captures.push(Capture {
-                        source: if position == 0 {
-                            THIS.to_string()
-                        } else {
-                            crate::scope::receiver_name(position)
-                        },
-                        property: format!("{}{}", OUTER_PREFIX, position),
-                        ty,
-                        is_var: false,
-                        receiver: Some(position),
-                        stored: !in_supertype_arguments,
-                        span,
-                    });
-                    replacement
+                    })?;
+                // A lambda's receiver borrows its object, which the object expression
+                // shares.
+                let ty = match ty {
+                    Type::Reference { inner, .. } if inner.is_object_type() => *inner,
+                    other => other,
                 };
+                captures.push(Capture {
+                    source: if position == 0 {
+                        THIS.to_string()
+                    } else {
+                        crate::scope::receiver_name(position)
+                    },
+                    property: format!("{}{}", OUTER_PREFIX, position),
+                    ty,
+                    is_var: false,
+                    receiver: Some(position),
+                    stored: !in_supertype_arguments,
+                    span,
+                });
+                replacement
+            };
             let mut walk = FreeNames {
                 scopes: vec![Vec::new()],
                 in_supertype_arguments: true,
