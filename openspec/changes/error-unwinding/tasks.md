@@ -61,7 +61,7 @@ Two implementers are expected: the first takes groups 1 to 4 and stops there (`d
 
 ## 9. The frame records (D17)
 
-- [ ] 9.1 In a commit of its own after the flip: run `PRISM_ASSERT_TIMING=1 cargo test --release -p prism-cli --test app_frame_timing -- --ignored --nocapture`, write each session's new instruction count in `app_frame_timing.rs`, and give in the commit message each session's before and after and the split of 7.3.
+- [x] 9.1 In a commit of its own after the flip: run `PRISM_ASSERT_TIMING=1 cargo test --release -p prism-cli --test app_frame_timing -- --ignored --nocapture`, write each session's new instruction count in `app_frame_timing.rs`, and give in the commit message each session's before and after and the split of 7.3.
 
 ## 10. Documents and final checks
 

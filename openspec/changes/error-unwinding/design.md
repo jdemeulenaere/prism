@@ -376,6 +376,31 @@ Decisions the implementation took within the design, with their costs.
   - **`error_timing`** has no mode to interleave with any more: its four programs are judged in instructions (`/usr/bin/time -l`, the fewest of 16 runs) against figures recorded in it from the release binary of `0ae4db99` with errors fatal (the `execution` delta's "figures recorded in it before errors were raised"; its scenario now says so), and their fastest time is printed beside them.
   - **`runtime_calls.rs`** loses the eight rows of direct calls on the fatal path.
 
+  - **Verification of the flip**, at its rebased head: `cargo test --workspace` three times in a row, 5,912 passed and 0 failed each (the program role, D23, holds as the default); the examples' checks; clippy and fmt clean; the generators for three minutes each with errors raised (`class_programs` 21,487 programs and `construction_programs` 88,311, `hierarchy_programs` 52,651, `number_programs` 128,163, `string_programs` 75,889, all passing; run before the rebase over `generic-classes`); the 14 example sessions in the suite; and the full injection sweep, now plain `PRISM_INJECT=all` with the frame check armed in every run: 1,120 cases (812,838 entries, 45,610 injected runs) and 14 sessions (868,036 entries, 23,642 runs), no failure, 9.3 minutes.
+- **Group 9, the frame records.** Rewritten in `app_frame_timing.rs` from the flip's release build, each session's median frame in instructions (allocations unchanged), against the records and against `main` before the flip (`f9a21c90`) with errors fatal:
+
+  | Session | Record | `main`, errors fatal | After the flip | Against the record; against `main` |
+  |---|---|---|---|---|
+  | counter click | 69,543 | 70,121 | 70,712 | +1.68%; +0.84% |
+  | todo toggle | 3,808,894 | 3,841,726 | 3,888,316 | +2.09%; +1.21% |
+  | todo typing | 6,604,623 | 6,669,361 | 6,785,165 | +2.73%; +1.74% |
+  | counter empty click | 9,832 | 9,846 | 9,840 | +0.08%; −0.06% |
+  | todo empty click | 1,491,955 | 1,491,666 | 1,491,532 | −0.03%; −0.01% |
+  | todo resize | 17,528,395 | 17,487,374 | 17,814,261 | +1.63%; +1.87% |
+
+  Against `main` with errors fatal every session is within D17's +2.5%; against the records, which predate the flip by a day of other changes (`main` with errors fatal was already up to +0.98% over them), toggle and typing are over 2% and are re-recorded. **The split D17 asks for, by counting**: a temporary build (never committed) counted, per frame, the shadow frames linked, the records set (value and access records apart) and cleared, the protected calls (from Rust and from generated code), and the compose runtime's bookkeeping for a pass that raises (a replaced slot noted, the windows read before a scope runs); the medians over 20 frames, against the frame's growth over `main` with errors fatal:
+
+  | Session | Growth | Protected calls (× 44) | Links | Access sets | Value sets | Clears | Compose steps |
+  |---|---|---|---|---|---|---|---|
+  | counter click | +591 | 2 (88) | 27 | 30 | 34 | 37 | 2 |
+  | todo toggle | +46,590 | 5 (220) | 2,024 | 7,026 | 29 | 32 | 3 |
+  | todo typing | +115,804 | 4 (176) | 5,023 | 16,025 | 1,032 | 1,035 | 1 |
+  | todo resize | +326,887 | 7,023 (309,012) | 3,011 | 0 | 3,011 | 3,011 | 0 |
+
+  So the resize frame's cost is the protected calls of its measure policies and steps (94.5%: 7,023 calls of 44 instructions; the remaining 17,875 are value records of the step functions' frames), and the toggle and typing frames' cost is the field guard's access records (about 99% and 94% of their sets, in frames that link only to hold them; the links' stores and the sets are the rest of their growth, with protected calls under 0.5%). The compose state is one to three bookkeeping steps per frame, tens of instructions. Stage 7 removes the access records with the field guard; the layout driver in Prism (`layout-in-prism`) is what shrinks the protected calls of the resize frame.
+
+  **The one allocation more** (the counter's and the todo app's live allocations, 129 → 130 and 93,278 → 93,279, from the first click or toggle on): it is the buffer of the compose runtime's `replaced_slots` (`thread.rs`), the list of slots a pass replaced, which a group's end parks if the pass raises (ER-D13). With errors fatal nothing was pushed to it; now the first pass that replaces a slot holding a value with a drop entry allocates its buffer, and `clear()` at each pass's end keeps it. It is one Rust allocation of the program's composition thread for the program's life (reallocated only if a pass replaces more slots than it holds), not one per frame or per object: the sessions whose passes replace no such slot (typing, the empty clicks, resize) count none more, and every frame after the first allocates exactly what it did.
+
 ## Measurements
 
 Group 7, rebased on `main` at `58a36f02` (`strings-as-objects` merged), release build, errors fatal (off) against raised (on) in one binary. Instructions decide; the machine was loaded (load averages 10 to 48), so times are given and wall-clock rows that the load decides are undecided.

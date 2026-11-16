@@ -163,34 +163,36 @@ struct Record {
     allocations: u64,
 }
 
-/// The records, as of `numeric-tower`'s flag day (2026-11-16): measured at `e7872dd2`, where
-/// `Int` became 32 bits and its arithmetic stopped checking for overflow. They were recorded
-/// first at `frame-measurement`'s archive (`39727e5c`); the commit that wrote these says by how
-/// much each moved. The allocations of the click, toggle and typing frames are 3 since
-/// `strings-as-objects` made a string one shared object: a text node holds a share of the
-/// string it is given, where it allocated a copy of it.
+/// The records, as of `error-unwinding`'s flip (2026-11-16), where run-time errors became raised
+/// errors that unwind over shadow frames: the frames pay for their records (links, sets and
+/// clears, most of them the field guard's access records) and for the protected calls of the
+/// measure policies and steps the resize frame runs; the commit that wrote these says by how
+/// much each moved, and why. They were recorded first at `frame-measurement`'s archive
+/// (`39727e5c`), then at `numeric-tower`'s flag day (`e7872dd2`). The allocations of the click,
+/// toggle and typing frames are 3 since `strings-as-objects` made a string one shared object: a
+/// text node holds a share of the string it is given, where it allocated a copy of it.
 const COUNTER_CLICK: Record = Record {
-    instructions: 69_543,
+    instructions: 70_712,
     allocations: 3,
 };
 const TODO_TOGGLE: Record = Record {
-    instructions: 3_808_894,
+    instructions: 3_888_316,
     allocations: 3,
 };
 const TODO_TYPING: Record = Record {
-    instructions: 6_604_623,
+    instructions: 6_785_165,
     allocations: 3,
 };
 const COUNTER_EMPTY_CLICK: Record = Record {
-    instructions: 9_832,
+    instructions: 9_840,
     allocations: 0,
 };
 const TODO_EMPTY_CLICK: Record = Record {
-    instructions: 1_491_955,
+    instructions: 1_491_532,
     allocations: 0,
 };
 const TODO_RESIZE: Record = Record {
-    instructions: 17_528_395,
+    instructions: 17_814_261,
     allocations: 0,
 };
 
@@ -974,7 +976,7 @@ fn the_frames_work_is_judged_against_its_record() {
         );
         assert!(judged[0]
             .0
-            .starts_with("counter click: frame instructions 69543, +0.00 %"));
+            .starts_with("counter click: frame instructions 70712, +0.00 %"));
         for (factor, verdict, advice) in [
             (1.019, Verdict::Met, None),
             (1.021, Verdict::Missed, Some("HEAVIER")),
