@@ -19,7 +19,7 @@ Wherever these specifications give a rule for the scalars `Int` and `Double` (be
 - **THEN** the file typechecks, and `c` is still usable after `copy` is made
 
 ### Requirement: Integer Literals Take the Expected Integer Type
-An integer literal without a suffix MUST have the expected type when that is `Byte`, `Short`, `Int` or `Long`, also under `?`, and its value fits; otherwise `Int` when it fits 32 bits, else `Long`. A `-` applied directly to the literal MUST be part of the value that is checked. A literal ending in `L` MUST be a `Long`.
+An integer literal without a suffix MUST have the expected type when that is `Byte`, `Short`, `Int` or `Long`, also under `?`, and its value fits; otherwise `Int` when it fits 32 bits, else `Long`. A `-` applied to the literal, directly or through other `-`s, MUST be part of the value that is checked and typed, as Kotlin folds it into the literal. A literal ending in `L` MUST be a `Long`.
 
 #### Scenario: Literals typed by their value
 - **WHEN** `fun f() { val a = 2147483647; val b = 2147483648; val c = 0xFFFFFFFF; val d = -2147483648; val e = 1L }` is checked
@@ -28,6 +28,10 @@ An integer literal without a suffix MUST have the expected type when that is `By
 #### Scenario: Literals typed by what is expected
 - **WHEN** `fun wide(l: Long) {}` and `fun f() { val a: Long = 1; val b: Byte = -128; val c: Short = 32767; val d: Long? = 0; wide(5) }` are checked
 - **THEN** the file typechecks
+
+#### Scenario: A negated negative literal
+- **WHEN** a program prints `-(-2147483648)` and declares `val b: Byte = -(-(-128))` and prints it, under `--check-allocations`
+- **THEN** it prints `2147483648`, a `Long`, and `-128`
 
 #### Scenario: A literal that does not fit its expected type
 - **WHEN** `fun f() { val a: Byte = 128; val b: Int = 2147483648; val c: Int = 0xFFFFFFFF; val d: Short = 1L }` is checked

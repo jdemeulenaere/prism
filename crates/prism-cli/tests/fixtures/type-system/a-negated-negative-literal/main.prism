@@ -1,0 +1,12 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun main() {
+    // Kotlin folds each `-` into the literal: 2147483648 is past an `Int`, so this is a `Long`.
+    val big = -(-2147483648)
+    val wide: Long = big
+    println(wide)
+    val b: Byte = -(-(-128))
+    println(b)
+}

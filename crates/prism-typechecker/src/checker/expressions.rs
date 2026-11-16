@@ -540,13 +540,14 @@ impl TypeChecker {
 
             // `-literal` is typed with its literal (rule 3 of D3 of `numeric-tower`).
             ExprKind::Unary {
-                op: UnaryOp::Neg,
-                expr: inner,
-            } if matches!(inner.kind, ExprKind::Literal(Literal::Int(_))) => {
-                let ExprKind::Literal(Literal::Int(magnitude)) = inner.kind else {
+                op: UnaryOp::Neg, ..
+            } if super::numbers::negated_literal(expr).is_some() => {
+                let Some((negations, magnitude, literal_span)) =
+                    super::numbers::negated_literal(expr)
+                else {
                     unreachable!("matched above")
                 };
-                self.infer_negated_literal(magnitude, inner.span, expected, expr.span)
+                self.infer_negated_literal(&negations, magnitude, literal_span, expected)
             }
             ExprKind::Unary { op, expr: inner } => self.infer_unary_op(*op, inner, expr.span),
 

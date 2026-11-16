@@ -25,28 +25,34 @@ impl TypeChecker {
         self.add(ExpressionKind::Literal(Literal::Int(value)), ty, span)
     }
 
-    /// `-literal`, where `literal` is the unsuffixed `magnitude` (rule 3 of D3): the negated
-    /// value is what must fit, and the negation keeps the literal's type, so `-128` is a `Byte`
-    /// where one is expected and `-2147483648` an `Int`. The tree keeps its shape, a negation of
-    /// the literal, whose constant the wrapping negation turns into the value written.
+    /// `-literal`, where `literal` is the unsuffixed `magnitude` (rule 3 of D3), negated once
+    /// for each span of `negations` (outermost first): the value written is what must fit, and
+    /// every negation keeps the literal's type, so `-128` is a `Byte` where one is expected,
+    /// `-2147483648` an `Int` and `-(-2147483648)` a `Long`, as in Kotlin, which folds a
+    /// negation into its literal. The tree keeps its shape, negations of the literal, whose
+    /// constant the wrapping negations turn into the value written.
     pub(super) fn infer_negated_literal(
         &mut self,
+        negations: &[Span],
         magnitude: i64,
         literal_span: Span,
         expected: Option<&Type>,
-        span: Span,
     ) -> ExpressionId {
-        let ty = integer_literal_type(magnitude.wrapping_neg(), expected);
-        let literal = self.add(
+        let value = negated_value(negations.len(), magnitude);
+        let ty = integer_literal_type(value, expected);
+        let mut node = self.add(
             ExpressionKind::Literal(Literal::Int(magnitude)),
             ty.clone(),
             literal_span,
         );
-        let kind = ExpressionKind::Unary {
-            operator: UnaryOperator::Negate,
-            operand: literal,
-        };
-        self.add(kind, ty, span)
+        for span in negations.iter().rev() {
+            let kind = ExpressionKind::Unary {
+                operator: UnaryOperator::Negate,
+                operand: node,
+            };
+            node = self.add(kind, ty.clone(), *span);
+        }
+        node
     }
 
     /// Types the literal-only expression `expr` (rule 4 of D3) where the integer type `ty` is
@@ -80,8 +86,13 @@ impl TypeChecker {
                 op: UnaryOp::Neg,
                 expr: inner,
             } => {
-                if let ExprKind::Literal(Literal::Int(magnitude)) = &inner.kind {
-                    return self.infer_negated_literal(*magnitude, inner.span, expected, expr.span);
+                if let Some((negations, magnitude, literal_span)) = negated_literal(expr) {
+                    return self.infer_negated_literal(
+                        &negations,
+                        magnitude,
+                        literal_span,
+                        expected,
+                    );
                 }
                 let operand = self.infer_literal_arithmetic(inner, expected);
                 self.builtin_unary(UnaryOp::Neg, operand, expr.span)
@@ -211,17 +222,49 @@ pub(super) fn fits(value: i64, ty: &Type) -> bool {
     }
 }
 
-/// Whether `expr` is an unsuffixed integer literal or the negation of one (rules 2 and 3 of
-/// D3): the literal-only expressions that take an expected `Byte` or `Short`.
-pub(super) fn is_single_literal(expr: &Expr) -> bool {
-    match &expr.kind {
-        ExprKind::Literal(Literal::Int(_)) => true,
-        ExprKind::Unary {
-            op: UnaryOp::Neg,
-            expr: inner,
-        } => matches!(inner.kind, ExprKind::Literal(Literal::Int(_))),
-        _ => false,
+/// The negations `expr` applies to an unsuffixed integer literal, directly or through other
+/// negations (rule 3 of D3): their spans, outermost first, the literal's magnitude and its span.
+pub(super) fn negated_literal(expr: &Expr) -> Option<(Vec<Span>, i64, Span)> {
+    let mut negations = Vec::new();
+    let mut current = expr;
+    while let ExprKind::Unary {
+        op: UnaryOp::Neg,
+        expr: inner,
+    } = &current.kind
+    {
+        negations.push(current.span);
+        current = inner;
     }
+    match &current.kind {
+        ExprKind::Literal(Literal::Int(magnitude)) if !negations.is_empty() => {
+            Some((negations, *magnitude, current.span))
+        }
+        _ => None,
+    }
+}
+
+/// `magnitude` negated `count` times, in 64 bits.
+fn negated_value(count: usize, magnitude: i64) -> i64 {
+    if count % 2 == 1 {
+        magnitude.wrapping_neg()
+    } else {
+        magnitude
+    }
+}
+
+/// The value of `expr` when it is an unsuffixed integer literal or negations of one (rules 2
+/// and 3 of D3): the literal-only expressions that take an expected `Byte` or `Short`.
+pub(super) fn single_literal_value(expr: &Expr) -> Option<i64> {
+    match &expr.kind {
+        ExprKind::Literal(Literal::Int(value)) => Some(*value),
+        _ => negated_literal(expr)
+            .map(|(negations, magnitude, _)| negated_value(negations.len(), magnitude)),
+    }
+}
+
+/// Whether `expr` is an unsuffixed integer literal or negations of one.
+pub(super) fn is_single_literal(expr: &Expr) -> bool {
+    single_literal_value(expr).is_some()
 }
 
 /// The type of the literal-only expression `expr` of several literals, as
@@ -229,17 +272,11 @@ pub(super) fn is_single_literal(expr: &Expr) -> bool {
 /// one of its literals does not fit an `Int`, else an `Int`.
 pub(super) fn literal_expression_type(expr: &Expr) -> Type {
     fn has_long(expr: &Expr) -> bool {
+        if let Some(value) = single_literal_value(expr) {
+            return !prism_ast::fits_int(value);
+        }
         match &expr.kind {
-            ExprKind::Literal(Literal::Int(value)) => !prism_ast::fits_int(*value),
-            ExprKind::Unary {
-                op: UnaryOp::Neg,
-                expr: inner,
-            } => match &inner.kind {
-                ExprKind::Literal(Literal::Int(magnitude)) => {
-                    !prism_ast::fits_int(magnitude.wrapping_neg())
-                }
-                _ => has_long(inner),
-            },
+            ExprKind::Unary { expr: inner, .. } => has_long(inner),
             ExprKind::Binary { left, right, .. } => has_long(left) || has_long(right),
             _ => false,
         }

@@ -191,16 +191,7 @@ fn literal_fits(expr: &Expr, ty: &Type) -> bool {
     if ty.mentions_parameter() {
         return true;
     }
-    let single = match &expr.kind {
-        ExprKind::Literal(Literal::Int(value)) => Some(*value),
-        ExprKind::Unary { expr: inner, .. } if super::numbers::is_single_literal(expr) => {
-            match &inner.kind {
-                ExprKind::Literal(Literal::Int(magnitude)) => Some(magnitude.wrapping_neg()),
-                _ => None,
-            }
-        }
-        _ => None,
-    };
+    let single = super::numbers::single_literal_value(expr);
     let alone = match single {
         Some(value) => super::numbers::integer_literal_type(value, None),
         None => super::numbers::literal_expression_type(expr),
