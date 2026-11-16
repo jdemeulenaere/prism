@@ -55,6 +55,8 @@
 
 #![cfg_attr(not(test), no_std)]
 
+pub mod data_class;
+
 /// The version of the object layout: the header, the count word and the fields of
 /// [`TypeDescriptor`], [`Location`] and [`RuntimeTable`] that exist. It changes with any
 /// incompatible change to one of them.

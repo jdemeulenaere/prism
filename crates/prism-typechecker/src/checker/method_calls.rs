@@ -1288,6 +1288,24 @@ impl TypeChecker {
                     }
                     None => params.clone(),
                 };
+                // A data class's generated `copy` and `componentK` are what they compute, at
+                // the call (`data-enum-sealed`).
+                if extension.builtin.is_none() && context.is_none() {
+                    let recorded = parameter_list(&param_names, &recorded_params);
+                    let generated = super::generated_calls::GeneratedCall {
+                        receiver: receiver_argument,
+                        arguments: &arguments,
+                        evaluation_order: &evaluation_order,
+                        checked: &params,
+                        recorded: &recorded,
+                        result: &ret,
+                    };
+                    if let Some(expanded) =
+                        self.expand_generated_call(extension, member, generated, span)
+                    {
+                        return expanded;
+                    }
+                }
                 // The receiver is the first argument, evaluated first (D8 of `typed-tree`).
                 let mut all_arguments = vec![Argument::Written(receiver_argument)];
                 all_arguments.extend(arguments);

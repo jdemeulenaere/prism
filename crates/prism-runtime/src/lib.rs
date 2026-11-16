@@ -34,6 +34,7 @@ mod allocation;
 pub mod allocation_counter;
 mod array;
 pub mod comparable;
+mod data_class;
 mod double;
 pub mod errors;
 mod function_value;

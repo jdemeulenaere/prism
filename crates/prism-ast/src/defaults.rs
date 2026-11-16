@@ -12,7 +12,13 @@
 use crate::expr::{Expr, ExprKind, TemplatePart};
 
 /// The inputs a default value reads, by position among its generator's possible inputs: bit
-/// `i` for position `i`. [`DefaultInputs::ALL`] reads every input, at any position.
+/// `i` for position `i` below [`DefaultInputs::LAST_EXACT`], and bit 63 for every position
+/// from 63 on, read together. [`DefaultInputs::ALL`] reads every input, at any position.
+///
+/// The last bit stands for the positions beyond the word, so a function of 64 parameters or
+/// more costs what any other does: a default that reads the receiver alone (`copy`'s of a
+/// data class of 100 properties) takes the receiver alone, where an answer of "every input"
+/// gave each of its generators every earlier parameter, quadratic in the parameters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DefaultInputs(pub u64);
 
@@ -23,13 +29,17 @@ impl DefaultInputs {
     /// No input: a constant default.
     pub const NONE: DefaultInputs = DefaultInputs(0);
 
+    /// The first position whose bit stands for itself and every later position.
+    pub const LAST_EXACT: usize = 63;
+
     /// Whether the input at `position` is read.
     pub fn reads(self, position: usize) -> bool {
-        if position < 64 {
-            self.0 & (1 << position) != 0
-        } else {
-            self == DefaultInputs::ALL
-        }
+        self.0 & (1 << position.min(Self::LAST_EXACT)) != 0
+    }
+
+    /// The bit of the input at `position`.
+    fn bit(position: usize) -> u64 {
+        1 << position.min(Self::LAST_EXACT)
     }
 }
 
@@ -41,10 +51,6 @@ pub fn default_inputs(
     receiver: bool,
     earlier: &[String],
 ) -> DefaultInputs {
-    let leading = usize::from(context.is_some()) + usize::from(receiver);
-    if leading + earlier.len() >= 64 {
-        return DefaultInputs::ALL;
-    }
     let mut reader = Reader {
         context,
         receiver,
@@ -139,7 +145,7 @@ impl Reader<'_> {
     fn name(&mut self, name: &str) {
         let leading = usize::from(self.context.is_some()) + usize::from(self.receiver);
         if let Some(index) = self.earlier.iter().position(|earlier| earlier == name) {
-            self.bits |= 1 << (leading + index);
+            self.bits |= DefaultInputs::bit(leading + index);
         } else if self.context == Some(name) {
             self.bits |= 1;
         } else {
@@ -239,5 +245,19 @@ mod tests {
             DefaultInputs::ALL
         );
         assert!(DefaultInputs::ALL.reads(70));
+    }
+
+    #[test]
+    fn functions_of_many_parameters_keep_exact_inputs_below_the_last_bit() {
+        let earlier: Vec<String> = (0..100).map(|index| format!("p{}", index)).collect();
+        // The receiver alone, after a hundred parameters: what a data class's `copy` reads.
+        let this = Expr::new(ExprKind::This, Span::dummy());
+        let receiver = default_inputs(&member(this, "p"), None, true, &earlier);
+        assert!(receiver.reads(0));
+        assert!(!receiver.reads(1) && !receiver.reads(62) && !receiver.reads(99));
+        // A parameter beyond the word: every position from 63 on is read together.
+        let late = default_inputs(&ident("p80"), None, true, &earlier);
+        assert!(late.reads(81) && late.reads(63) && late.reads(99));
+        assert!(!late.reads(0) && !late.reads(62));
     }
 }

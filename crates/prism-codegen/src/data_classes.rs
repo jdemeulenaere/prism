@@ -124,6 +124,9 @@ impl<M: Module> UnitContext<'_, M> {
         classes.sort_by(|a, b| a.0.cmp(&b.0));
         let mut functions = Vec::new();
         for (id, data) in classes {
+            // The members it generates are calls of the runtime's entries with its table, but
+            // for a class whose properties the table cannot describe.
+            let table = self.data_class_table(&id, &data)?;
             for member in DataMember::ALL {
                 if data.glue & member.bit() != 0 {
                     functions.push(self.data_member_function(
@@ -131,6 +134,7 @@ impl<M: Module> UnitContext<'_, M> {
                         &data,
                         member,
                         false,
+                        table,
                         builder_context,
                     )?);
                 }
@@ -143,6 +147,7 @@ impl<M: Module> UnitContext<'_, M> {
                     &data,
                     DataMember::Equals,
                     true,
+                    table,
                     builder_context,
                 )?);
             }
@@ -156,6 +161,7 @@ impl<M: Module> UnitContext<'_, M> {
         data: &DataClassDef,
         member: DataMember,
         lent: bool,
+        table: Option<cranelift_module::DataId>,
         builder_context: &mut FunctionBuilderContext,
     ) -> Result<LoweredFunction, BackendError> {
         let owned_symbol = crate::tables::implementation_symbol(&self.file.types, id, member.key());
@@ -169,6 +175,42 @@ impl<M: Module> UnitContext<'_, M> {
         let function_id = self.declare_function(&symbol, &signature)?;
         let mut function =
             Function::with_name_signature(UserFuncName::user(0, function_id.as_u32()), signature);
+        // A class with a table: one call of the runtime's entry (`data_class_tables.rs`). The
+        // lent `equals`, which `==` on the class's values calls, stays glue of the layout: it
+        // compares in half the time of the table's loop (2.7 against 5.8 ns for three
+        // properties), for about 0.06 ms of compile time per class.
+        if let (Some(table), 0, false) = (table, data.inherited & member.bit(), lent) {
+            let entry = match member {
+                DataMember::Equals => "prism_rt_data_equals_owned",
+                DataMember::HashCode => "prism_rt_data_hash_owned",
+                DataMember::ToString => "prism_rt_data_text_owned",
+            };
+            let config = self.module.target_config();
+            let mut builder = FunctionBuilder::new(&mut function, builder_context);
+            let entry_block = builder.create_block();
+            builder.append_block_params_for_function_params(entry_block);
+            builder.switch_to_block(entry_block);
+            let arguments = builder.block_params(entry_block).to_vec();
+            self.data_table_member(
+                &mut builder,
+                table,
+                entry,
+                &arguments,
+                member == DataMember::Equals,
+            )?;
+            builder.seal_all_blocks();
+            builder.finalize(config);
+            let mut hasher = prism_abi::DeterministicHasher::new();
+            hasher.write_str("data class table member");
+            hasher.write_str(&symbol);
+            hasher.write_str(entry);
+            return Ok(LoweredFunction {
+                symbol,
+                id: function_id,
+                function,
+                contract: Some(hasher.finish()),
+            });
+        }
         let contents = Type::plain_struct(id.clone());
         let layout = self.layouts.layout(&contents).map_err(|construct| {
             BackendError::new(format!(
@@ -183,6 +225,11 @@ impl<M: Module> UnitContext<'_, M> {
             .struct_fields(id)
             .unwrap_or_default()
             .to_vec();
+        let positions: HashMap<String, usize> = fields
+            .iter()
+            .enumerate()
+            .map(|(index, (field, _, _))| (field.clone(), index))
+            .collect();
         let base = self.file.types.foreign_base(id);
         let base_cell = match &base {
             Some(base) => Some(self.base_cell(base)?),
@@ -299,12 +346,9 @@ impl<M: Module> UnitContext<'_, M> {
             };
             let mut reads = Vec::new();
             for name in &data.properties {
-                let index = fields
-                    .iter()
-                    .position(|(field, _, _)| field == name)
-                    .ok_or_else(|| {
-                        BackendError::new(format!("no property {} in {}", name, id.name))
-                    })?;
+                let index = *positions.get(name).ok_or_else(|| {
+                    BackendError::new(format!("no property {} in {}", name, id.name))
+                })?;
                 let member = &laid[index];
                 let address = lowering
                     .builder

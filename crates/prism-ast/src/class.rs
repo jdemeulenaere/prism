@@ -266,6 +266,22 @@ impl GeneratedMember {
             GeneratedMember::Equals | GeneratedMember::HashCode | GeneratedMember::ToString
         )
     }
+
+    /// The generated member a data class's entry lists as `name`: what an importer knows of it.
+    pub fn named(name: &str) -> Option<GeneratedMember> {
+        Some(match name {
+            "copy" => GeneratedMember::Copy,
+            "equals" => GeneratedMember::Equals,
+            "hashCode" => GeneratedMember::HashCode,
+            "toString" => GeneratedMember::ToString,
+            _ => GeneratedMember::Component(
+                name.strip_prefix("component")?
+                    .parse()
+                    .ok()
+                    .filter(|index| *index > 0)?,
+            ),
+        })
+    }
 }
 
 /// A member property: `private var filter: Int = 0`, with its accessors.

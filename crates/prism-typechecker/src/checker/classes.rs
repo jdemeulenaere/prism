@@ -191,6 +191,8 @@ pub(crate) struct MemberFunction {
     /// Its parameter types as written, which tell it from the other members of its name and
     /// match it with what it overrides (D1 and D2 of `class-constructors-and-overloads`).
     pub(crate) parameters: prism_typed_tree::Signature,
+    /// The data class member it is when the compiler declares it (D3 of `data-enum-sealed`).
+    pub(crate) generated: Option<prism_ast::GeneratedMember>,
     pub(crate) span: Span,
 }
 
@@ -1025,6 +1027,7 @@ impl TypeChecker {
                             extension,
                             written,
                             parameters,
+                            generated: member.generated,
                             span: declaration.span,
                         })),
                     );
@@ -1408,6 +1411,10 @@ impl TypeChecker {
                         ),
                         written: member.return_type.is_some(),
                         parameters,
+                        generated: member
+                            .generated
+                            .then(|| prism_ast::GeneratedMember::named(&member.name))
+                            .flatten(),
                         span: Span::dummy(),
                     })),
                 );

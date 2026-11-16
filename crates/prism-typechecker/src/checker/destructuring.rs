@@ -114,21 +114,36 @@ impl TypeChecker {
                 continue;
             }
             let component = format!("component{}", index + 1);
-            let call = Expr::new(
-                ExprKind::Call {
-                    callee: Box::new(Expr::new(
-                        ExprKind::MemberAccess {
-                            target: Box::new(target.clone()),
-                            member: component.clone(),
-                            is_safe_nav: false,
-                        },
-                        entry.field_span,
-                    )),
-                    type_arguments: Vec::new(),
-                    args: Vec::<CallArg>::new(),
-                },
-                entry.field_span,
-            );
+            // A data class's generated component is its property, read in place.
+            let property = target_type
+                .as_ref()
+                .and_then(|ty| self.generated_component_property(ty, index + 1));
+            let call = if let Some(property) = property {
+                Expr::new(
+                    ExprKind::MemberAccess {
+                        target: Box::new(target.clone()),
+                        member: property,
+                        is_safe_nav: false,
+                    },
+                    entry.field_span,
+                )
+            } else {
+                Expr::new(
+                    ExprKind::Call {
+                        callee: Box::new(Expr::new(
+                            ExprKind::MemberAccess {
+                                target: Box::new(target.clone()),
+                                member: component.clone(),
+                                is_safe_nav: false,
+                            },
+                            entry.field_span,
+                        )),
+                        type_arguments: Vec::new(),
+                        args: Vec::<CallArg>::new(),
+                    },
+                    entry.field_span,
+                )
+            };
             let reported = self.errors.len();
             let statement = self.check_local(
                 is_var,

@@ -184,8 +184,9 @@ const BACKEND_GROWTH: f64 = 4.6;
 /// conversions to `Any`, type tests, casts and comparisons of words cost a constant in every
 /// stage. Their `type`, `mir`, `borrow`, `lower` and `clif` times may each grow at most
 /// `BACKEND_GROWTH` per x4 on average from the smallest size to the largest.
-const LINEAR_STAGES: [&str; 16] = [
+const LINEAR_STAGES: [&str; 17] = [
     "data-classes",
+    "data-class-twins",
     "data-class-properties",
     "word-coercions",
     "generic-classes",
@@ -496,6 +497,23 @@ fn data_classes(n: usize) -> String {
         writeln!(
             source,
             "data class D{i}(val a: Int, val b: String, val c: Boolean, val d: Long, val e: Double, val f: Int?, val g: String, val h: Int)\nfun use{i}(seed: Int): Int {{\n    val x = D{i}(seed, \"b\", true, 2L, 1.5, null, \"g\", {i})\n    val y = x.copy(a = seed + 1)\n    val (a, b) = y\n    return a + b.length + (if (x == y) 1 else 0) + x.hashCode() + x.toString().length\n}}"
+        )
+        .unwrap();
+    }
+    source.push_str("fun main() {\n    println(use0(1))\n}\n");
+    source
+}
+
+/// The plain classes of [`data_classes`], doing by hand what its data classes are asked: a
+/// second construction from the first's properties for `copy`, two property reads for the
+/// destructuring, and `Any`'s `==`, `hashCode()` and `toString()`. The difference between the
+/// two shapes is what a data class costs over a plain class (D19 of `data-enum-sealed`).
+fn data_class_twins(n: usize) -> String {
+    let mut source = String::from("import /prism/core\n");
+    for i in 0..(n / 8).max(1) {
+        writeln!(
+            source,
+            "class D{i}(val a: Int, val b: String, val c: Boolean, val d: Long, val e: Double, val f: Int?, val g: String, val h: Int)\nfun use{i}(seed: Int): Int {{\n    val x = D{i}(seed, \"b\", true, 2L, 1.5, null, \"g\", {i})\n    val y = D{i}(seed + 1, x.b, x.c, x.d, x.e, x.f, x.g, x.h)\n    val a = y.a\n    val b = y.b\n    return a + b.length + (if (x == y) 1 else 0) + x.hashCode() + x.toString().length\n}}"
         )
         .unwrap();
     }
@@ -2605,6 +2623,7 @@ fn shapes() -> Vec<Shape> {
         shape("class-members", true, SIZES, class_members),
         shape("data-classes", true, SIZES, data_classes),
         shape("data-class-properties", true, SIZES, data_class_properties),
+        shape("data-class-twins", true, SIZES, data_class_twins),
         shape("overloaded-members", true, SIZES, overloaded_members),
         shape("deep-hierarchies", true, SIZES, deep_hierarchies),
         shape("wide-interfaces", true, SIZES, wide_interfaces),

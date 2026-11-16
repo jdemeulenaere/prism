@@ -4071,9 +4071,10 @@ fn an_override_in_the_generic_form() {
 }
 
 /// code-generation: "Equality of data objects in the IR dump" (`data-enum-sealed` D2): `==` of
-/// two values of a data class calls its generated `equals` through its slot, which compares the
-/// descriptors, the `Int` field inline and the strings in the runtime, and nothing calls the
-/// runtime's word equality.
+/// two values of a data class calls its generated `equals` through its slot, in its lent form
+/// compiled from the layout (the descriptors, the `Int` inline, the strings in the runtime);
+/// the member `equals` calls the runtime's entry with the class's table; nothing calls the
+/// runtime's word equality, and the unit compiles neither `copy` nor `componentK`.
 #[test]
 fn equality_of_data_objects_in_the_ir_dump() {
     let dump = clif_of(
@@ -4084,8 +4085,13 @@ fn equality_of_data_objects_in_the_ir_dump() {
     let same = function_ir(&dump, "main::same");
     assert!(same.contains("call_indirect"), "{}", same);
     assert!(!same.contains("protected_call"), "{}", same);
+    let lent = function_ir(&dump, "main::main.P.equals#lent");
+    assert!(lent.contains("prism_rt_string_equals"), "{}", lent);
+    assert!(lent.contains("icmp eq"), "{}", lent);
     let equals = function_ir(&dump, "main::main.P.equals");
-    assert!(equals.contains("prism_rt_string_equals"), "{}", equals);
-    assert!(equals.contains("icmp eq"), "{}", equals);
+    assert!(equals.contains("prism_rt_data_equals_owned"), "{}", equals);
+    assert!(equals.contains("data-table(P)"), "{}", equals);
     assert!(!dump.contains("prism_rt_word_equals"), "{}", dump);
+    assert!(!dump.contains("P.copy"), "{}", dump);
+    assert!(!dump.contains("P.component1"), "{}", dump);
 }

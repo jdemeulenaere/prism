@@ -136,21 +136,30 @@ impl ClassDecl {
             },
             span,
         );
+        // A call of `copy` is a construction at the call (`data-enum-sealed`, "What the apply
+        // changed"), so the member has a body only for the callers that cannot read every
+        // property it keeps: a property less visible than `copy` itself, or another member
+        // named `copy`, whose overloads are called by their symbols.
+        let copy_visibility = constructor.visibility.unwrap_or(Visibility::Public);
+        let copy_body = self
+            .data_copy_has_body()
+            .then_some(FunctionBody::Expr(construction));
         members.push(member(
             function(
                 "copy",
-                constructor.visibility.unwrap_or(Visibility::Public),
+                copy_visibility,
                 false,
                 params,
                 self.receiver_type(span),
-                Some(FunctionBody::Expr(construction)),
+                copy_body,
                 constructor.span,
             ),
             GeneratedMember::Copy,
             false,
         ));
 
-        // `operator fun componentK(): Tk = this.pk`, with the property's visibility.
+        // `operator fun componentK(): Tk`, with the property's visibility. A call of it reads
+        // `this.pk` at the call, which any file that may call it may read, so it has no body.
         for (index, parameter) in properties.iter().enumerate() {
             let visibility = parameter
                 .property
@@ -163,10 +172,7 @@ impl ClassDecl {
                     true,
                     Vec::new(),
                     parameter.param.ty.clone(),
-                    Some(FunctionBody::Expr(this_property(
-                        &parameter.param.name,
-                        parameter.param.span,
-                    ))),
+                    None,
                     parameter.param.span,
                 ),
                 GeneratedMember::Component(index + 1),
@@ -223,6 +229,53 @@ impl ClassDecl {
         members
     }
 
+    /// The primary constructor's properties of the data class, in order: the parameters its
+    /// generated members take and read.
+    fn data_properties(&self) -> Vec<&crate::class::ConstructorParam> {
+        if !self.is_data() {
+            return Vec::new();
+        }
+        self.constructor
+            .as_ref()
+            .map_or_else(Vec::new, |constructor| {
+                constructor
+                    .params
+                    .iter()
+                    .filter(|parameter| parameter.property.is_some() && !parameter.param.is_vararg)
+                    .collect()
+            })
+    }
+
+    /// The name of the property that the generated `componentK` reads, `K` from 1.
+    pub fn data_component_property(&self, index: usize) -> Option<&str> {
+        let properties = self.data_properties();
+        let parameter = properties.get(index.checked_sub(1)?)?;
+        Some(parameter.param.name.as_str())
+    }
+
+    /// Whether the generated `copy` has a body, which only callers that cannot read every
+    /// property call: one property is less visible than `copy` (the primary constructor), or
+    /// the body declares another member named `copy`, whose overloads are called by their
+    /// symbols. Any other call of `copy` is a construction at the call.
+    pub fn data_copy_has_body(&self) -> bool {
+        let Some(constructor) = &self.constructor else {
+            return false;
+        };
+        let copy_visibility = constructor.visibility.unwrap_or(Visibility::Public);
+        let hidden_property = self.data_properties().iter().any(|parameter| {
+            let visibility = parameter
+                .property
+                .and_then(|property| property.visibility)
+                .unwrap_or(Visibility::Public);
+            visibility_rank(visibility) < visibility_rank(copy_visibility)
+        });
+        let overloaded = self.members.iter().any(|member| {
+            matches!(member, ClassMember::Function(function)
+                if function.generated.is_none() && function.function.name == "copy")
+        });
+        hidden_property || overloaded
+    }
+
     /// Puts [`Self::data_members`] before the class's written members, so that a written member
     /// of the same signature is the one reported as conflicting (`E4010`): what the parser does
     /// once the class is read.
@@ -249,5 +302,16 @@ impl ClassDecl {
                 .filter_map(|parameter| parameter.property)
                 .all(|property| !property.is_var)
         })
+    }
+}
+
+/// The order of visibilities, the widest last.
+fn visibility_rank(visibility: Visibility) -> u8 {
+    match visibility {
+        Visibility::Private => 0,
+        Visibility::Protected => 1,
+        Visibility::Package => 2,
+        Visibility::Internal => 3,
+        Visibility::Public => 4,
     }
 }

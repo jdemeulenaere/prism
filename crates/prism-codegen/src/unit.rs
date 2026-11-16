@@ -828,12 +828,17 @@ impl<'m, M: Module> UnitContext<'m, M> {
             }
             hasher.write_u64(fields.len() as u64);
             let mut offsets = Vec::with_capacity(fields.len());
-            let declared = self.file.types.struct_fields(&id).unwrap_or(&[]);
+            // By name, so that a class of many properties costs linear time.
+            let declared: HashMap<&str, bool> = self
+                .file
+                .types
+                .struct_fields(&id)
+                .unwrap_or(&[])
+                .iter()
+                .map(|(name, is_var, _)| (name.as_str(), *is_var))
+                .collect();
             for field in fields {
-                let is_var = declared
-                    .iter()
-                    .find(|(name, _, _)| *name == field.name)
-                    .is_some_and(|(_, is_var, _)| *is_var);
+                let is_var = declared.get(field.name.as_str()).copied().unwrap_or(false);
                 hasher.write_str(&field.name);
                 hasher.write_u8(u8::from(is_var));
                 hasher.write_u64(u64::from(field.offset));

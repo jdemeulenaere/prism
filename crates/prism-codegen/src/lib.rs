@@ -5,6 +5,7 @@
 mod adapters;
 pub mod artifact;
 pub mod contract;
+pub(crate) mod data_class_tables;
 pub(crate) mod data_classes;
 pub mod dump;
 pub mod entry;
