@@ -317,12 +317,8 @@ fn signatures_of_scalar_functions() {
     let dump = prism(&["dump-clif", "main.prism"], &directory);
     assert_eq!(dump.status.code(), Some(0), "{}", stderr(&dump));
     let dump = stdout(&dump);
-    // The error word follows the result while the convention is behind its switch (D19 of
-    // `error-returns`).
-    let results = match error_returns() {
-        true => "f64, i64",
-        false => "f64",
-    };
+    // Calls carry no error (D2 of `error-unwinding`).
+    let results = "f64";
     assert!(
         function_ir(&dump, "main::f").starts_with(&format!(
             "function %\"main::f\"(i32, i8 uext, i32, f64, i64) -> {} ",
@@ -712,13 +708,16 @@ fn error_returns() -> bool {
     std::env::var_os("PRISM_ERROR_RETURNS").is_some_and(|value| value == "1")
 }
 
-/// Asserts that the signature line returns nothing but the error word, when there is one.
+/// Asserts that the signature line returns nothing: calls carry no error (D2 of
+/// `error-unwinding`).
 fn assert_returns_only_the_error_word(signature: &str) {
-    if error_returns() {
-        assert!(signature.contains(") -> i64 "), "{}", signature);
-    } else {
-        assert!(!signature.contains("->"), "{}", signature);
-    }
+    assert!(!signature.contains("->"), "{}", signature);
+}
+
+/// Whether `ir` calls user code: through a slot, or with errors raised, through the register
+/// forms of the protected call, as glue does (D10 of `error-unwinding`).
+fn calls_user_code(ir: &str) -> bool {
+    ir.contains("call_indirect") || ir.contains("%\"prism_rt_protected_call")
 }
 
 /// execution: "A program that frees what it allocates".
@@ -1307,15 +1306,16 @@ fn a_template_calls_the_runtime_once() {
             .and_then(|line| line.split_whitespace().next())
             .map(str::to_string)
     };
-    let panic = callee("prism_rt_panic");
+    let failures = [callee("prism_rt_panic"), callee("prism_rt_raise")];
     let calls: Vec<&str> = label
         .lines()
         .map(str::trim_start)
         .filter(|line| line.starts_with("call "))
         .filter(|line| {
-            panic
-                .as_ref()
-                .is_none_or(|panic| !line.starts_with(&format!("call {}(", panic)))
+            failures
+                .iter()
+                .flatten()
+                .all(|failure| !line.starts_with(&format!("call {}(", failure)))
         })
         .collect();
     let template = callee("prism_rt_string_template").expect("the template function is imported");
@@ -3186,7 +3186,7 @@ fn equality_expansion_calling_equals() {
     let dump = stdout(&output);
     let same = function_ir(&dump, "main::same");
     assert!(
-        same.contains("symbol %\"main::main.User.equals#slot\"") && same.contains("call_indirect"),
+        same.contains("symbol %\"main::main.User.equals#slot\"") && calls_user_code(same),
         "{}",
         same
     );
@@ -3210,7 +3210,7 @@ fn list_search_calling_equals() {
     let dump = stdout(&output);
     let glue = function_ir(&dump, "main#indexOf(List<main::User>)");
     assert!(
-        glue.contains("symbol %\"main::main.User.equals#slot\"") && glue.contains("call_indirect"),
+        glue.contains("symbol %\"main::main.User.equals#slot\"") && calls_user_code(glue),
         "{}",
         glue
     );
@@ -3235,6 +3235,14 @@ fn drop_glue_calls_the_hook_through_its_slot() {
         .unwrap_or_else(|| panic!("no hook slot in\n{}", glue));
     let hook = glue
         .find("call_indirect")
+        .or_else(|| {
+            let protected = glue.lines().find_map(|line| {
+                let (reference, rest) = line.trim().split_once(" = ")?;
+                rest.starts_with("%\"prism_rt_protected_call")
+                    .then(|| reference.to_string())
+            })?;
+            glue.find(&format!("call {}(", protected))
+        })
         .unwrap_or_else(|| panic!("no hook call in\n{}", glue));
     let reference = glue
         .lines()
@@ -3274,7 +3282,7 @@ fn an_importer_s_glue_calls_the_hook_of_an_imported_type() {
         "{}",
         glue
     );
-    assert!(glue.contains("call_indirect"), "{}", glue);
+    assert!(calls_user_code(glue), "{}", glue);
 }
 
 /// code-generation: "Clone glue calls a generic type's clone hook instance".
@@ -3293,7 +3301,7 @@ fn clone_glue_calls_a_generic_type_s_clone_hook_instance() {
         "{}",
         glue
     );
-    assert!(glue.contains("call_indirect"), "{}", glue);
+    assert!(calls_user_code(glue), "{}", glue);
     let output = prism(&["dump-clif", "--instances", "main.prism"], &directory);
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     function_ir(&stdout(&output), "main::main.Owned.clone<String>");
@@ -3398,7 +3406,7 @@ fn the_drop_glue_of_a_composition_calls_its_hook() {
     let composition = glue("main#drop(prism/compose/runtime/composition::Composition)");
     assert!(
         composition.contains("prism/compose/runtime/composition.Composition.drop#slot")
-            && composition.contains("call_indirect"),
+            && calls_user_code(&composition),
         "{}",
         composition
     );
@@ -3685,9 +3693,7 @@ fn unboxing_in_the_ir_dump() {
             "{}",
             failure
         );
-        if !error_returns() {
-            assert!(failure.contains("trap user1"), "{}", failure);
-        }
+        assert!(failure.contains("trap user1"), "{}", failure);
         assert_eq!(blocks.matches(&call).count(), 1, "{}", blocks);
     }
 }
@@ -3780,12 +3786,8 @@ fn signatures_over_every_number_type() {
     assert_eq!(dump.status.code(), Some(0), "{}", stderr(&dump));
     let dump = stdout(&dump);
     let h = function_ir(&dump, "main::h");
-    // The error word follows the result while the convention is behind its switch (D19 of
-    // `error-returns`).
-    let results = match error_returns() {
-        true => "i64, i64",
-        false => "i64",
-    };
+    // Calls carry no error (D2 of `error-unwinding`).
+    let results = "i64";
     assert!(
         h.starts_with(&format!(
             "function %\"main::h\"(i8 uext, i16, i64, f32) -> {} ",

@@ -2784,8 +2784,8 @@ fn edits_of_a_class_that_change_the_hash() {
     }
 }
 
-/// code-generation: "A body that starts raising changes no hash" (D2 of `error-returns`): the
-/// error word is in every signature, so a body that starts to raise rechecks only its file.
+/// code-generation: "A body that starts raising changes no hash" (D2 of `error-unwinding`): no
+/// signature says whether a body raises, so a body that starts to raise rechecks only its file.
 #[test]
 fn a_body_that_starts_raising_changes_no_hash() {
     let workspace = Workspace::new(

@@ -16,7 +16,7 @@
 use crate::allocation::{prism_rt_allocate, prism_rt_free};
 use crate::double::format_double;
 use crate::output::{append, format_bool, format_char, format_int};
-use crate::panic::{panic_at, panic_without_location, text, PanicKind};
+use crate::panic::{panic_without_location, PanicKind};
 
 /// A `String` value, laid out as the backend lays it out: 32 bytes on a 64-bit target.
 #[repr(C)]
@@ -194,22 +194,33 @@ pub unsafe extern "C" fn prism_rt_string_equals(
 }
 
 /// `string[index]`: the character at character index `index`, read in O(1) from ASCII text and
-/// by a scan from the start otherwise. An index outside `0..<length` raises "string index <i> out
-/// of range for length <n>" at `file:line:column`, the location of the indexing expression.
+/// by a scan from the start otherwise. An index outside `0..<length` is the runtime error
+/// "string index <i> out of range for length <n>" at the location record `location`, the
+/// indexing expression's: raised as the entry's last action with errors raised (D9 of
+/// `error-unwinding`), fatal otherwise.
 ///
 /// # Safety
 ///
-/// `string` must point at a string, and `file` at `file_length` readable bytes.
+/// `string` must point at a string, and `location` at a location record of generated code.
 #[no_mangle]
 pub unsafe extern "C" fn prism_rt_string_character(
     string: *const PrismString,
     index: i64,
-    file: *const u8,
-    file_length: usize,
-    line: u32,
-    column: u32,
+    location: *const prism_object::Location,
 ) -> u32 {
-    let string = &*string;
+    crate::unwind::raise_on_error(string_character(&*string, index, location))
+}
+
+/// The character of [`prism_rt_string_character`], or the error of an index out of range.
+///
+/// # Safety
+///
+/// `location` must point at a location record of generated code.
+unsafe fn string_character(
+    string: &PrismString,
+    index: i64,
+    location: *const prism_object::Location,
+) -> Result<u32, crate::errors::ErrorWord> {
     let character = usize::try_from(index)
         .ok()
         .filter(|index| *index < string.character_count)
@@ -221,52 +232,20 @@ pub unsafe extern "C" fn prism_rt_string_character(
             }
         });
     match character {
-        Some(character) => character,
-        None => panic_at(
+        Some(character) => Ok(character),
+        None if crate::errors::enabled() => Err(crate::errors::raise_string_index(
+            index,
+            string.character_count as i64,
+            location,
+        )),
+        None => crate::panic::panic_at_caller(
             PanicKind::StringIndexOutOfRange,
             &format!(
                 "{} out of range for length {}",
                 index, string.character_count
             ),
-            &text(file, file_length),
-            line,
-            column,
+            location,
         ),
-    }
-}
-
-/// [`prism_rt_string_character`] in the C form of a raising entry (D5 of `error-returns`): the
-/// character written through `result`, and the error word returned, the error of an index out
-/// of range made at the location record `location`.
-///
-/// # Safety
-///
-/// `result` must point at writable storage for a `Char`, `string` at a string, and `location`
-/// at a location record of generated code.
-#[no_mangle]
-pub unsafe extern "C" fn prism_rt_string_character_raising(
-    result: *mut u32,
-    string: *const PrismString,
-    index: i64,
-    location: *const prism_object::Location,
-) -> u64 {
-    let string = &*string;
-    let character = usize::try_from(index)
-        .ok()
-        .filter(|index| *index < string.character_count)
-        .and_then(|index| {
-            if string.character_count == string.byte_length {
-                Some(u32::from(string.bytes()[index]))
-            } else {
-                string.as_str().chars().nth(index).map(u32::from)
-            }
-        });
-    match character {
-        Some(character) => {
-            *result = character;
-            0
-        }
-        None => crate::errors::raise_string_index(index, string.character_count as i64, location).0,
     }
 }
 
@@ -677,10 +656,9 @@ mod tests {
     }
 
     fn character(string: &PrismString, index: i64) -> char {
-        let file = "main.prism";
-        // SAFETY: the string is a string and the file name is text.
-        let value =
-            unsafe { prism_rt_string_character(string, index, file.as_ptr(), file.len(), 1, 1) };
+        static SITE: prism_object::Location = prism_object::Location::new("main.prism", 1, 1);
+        // SAFETY: the string is a string and the location a static record.
+        let value = unsafe { prism_rt_string_character(string, index, &SITE) };
         char::from_u32(value).expect("a scalar value")
     }
 

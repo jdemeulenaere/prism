@@ -58,9 +58,7 @@ use prism_runtime::{
     PanicKind, TEMPLATE_BOOL, TEMPLATE_CHAR, TEMPLATE_DOUBLE, TEMPLATE_FLOAT, TEMPLATE_INT,
     TEMPLATE_STRING, TEMPLATE_TEXT,
 };
-use prism_typed_tree::{
-    ArenaId, BinaryOperator, BuiltinFunction, DeclarationPath, Type, UnaryOperator,
-};
+use prism_typed_tree::{BinaryOperator, BuiltinFunction, DeclarationPath, Type, UnaryOperator};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -198,29 +196,15 @@ pub(crate) struct BodyLowering<'a, 'm, M: Module> {
     /// environment is built in this frame and copied only when it is kept (D10 of
     /// `composable-arguments-outlive`).
     framed: HashSet<LocalId>,
-    /// Whether functions return an error word (D2 of `error-returns`).
+    /// Whether errors are raised (`PRISM_ERROR_RETURNS=1`, D16 of `error-unwinding`): checks
+    /// call the raise entries, which unwind, rather than the fatal ones.
     error_returns: bool,
-    /// The cold block that ends the program with an error that reached a call without an error
-    /// block, created on first use.
-    unhandled_error: Option<Block>,
-    /// The error block in effect in the MIR block being lowered: its last `OnError` so far.
-    on_error: Option<prism_mir::BlockId>,
-    /// The MIR blocks reached only through error edges, lowered when first branched to.
+    /// The MIR blocks reached only through error edges, which drop elaboration still emits
+    /// with the error word gone: never lowered.
     error_blocks: Vec<bool>,
-    /// The cold entry of each error block branched to: a block taking the error word, which
-    /// defines [`Self::error_variable`] with it and jumps to the error block.
-    error_entries: HashMap<prism_mir::BlockId, Block>,
-    /// The frame word that carries the error along an error path, to the block that returns
-    /// it (D9 of `error-returns`).
-    error_variable: Option<Variable>,
-    /// In a body of very many error edges, the frame slot through which a call's error word
-    /// reaches the cold entry of its error block ([`ERROR_SLOT_EDGES`]).
-    error_slot: Option<ir::StackSlot>,
     /// The cold blocks of inline checks that raise, filled once the body is lowered so that
     /// their code and data come after the normal path's.
     deferred_raises: Vec<DeferredRaise>,
-    /// The budget over which long-lived scalars live in the frame ([`crate::variables`]).
-    frame_budget: usize,
     /// Whether the body keeps a shadow frame for what it holds: with errors raised (D2 of
     /// `error-unwinding`).
     recording: bool,
@@ -263,7 +247,6 @@ struct DeferredRaise {
     span: Span,
     /// The record of the declaration rather than of the location in effect.
     at_declaration: bool,
-    on_error: Option<prism_mir::BlockId>,
 }
 
 /// How many words [`BodyLowering::fail_if`] carries to a cold block.
@@ -301,14 +284,8 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             replaced: HashMap::new(),
             framed: HashSet::new(),
             error_returns: crate::errors::enabled(),
-            unhandled_error: None,
-            on_error: None,
             error_blocks: error_blocks(body),
-            error_entries: HashMap::new(),
-            error_variable: None,
-            error_slot: None,
             deferred_raises: Vec::new(),
-            frame_budget: frame_budget(),
             recording: crate::errors::enabled(),
             records: Vec::new(),
             shadow: None,
@@ -407,15 +384,6 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             .map(|_| self.builder.create_block())
             .collect();
         self.builder.switch_to_block(entry);
-        // The first slot, so that one instruction addresses it in any frame.
-        if self.error_returns && error_edges(self.body) > ERROR_SLOT_EDGES {
-            let word = crate::errors::ERROR_WORD;
-            self.error_slot = Some(self.builder.create_sized_stack_slot(StackSlotData::new(
-                StackSlotKind::ExplicitSlot,
-                word.bytes(),
-                word.bytes().trailing_zeros() as u8,
-            )));
-        }
         // The parameters are the result's address when it is in memory, then a closure's
         // environment, then the arguments in order, those without a representation left out
         // (D10, and D4 of `closures`).
@@ -465,44 +433,6 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         for (local, value) in scalars {
             self.write_place(&Place::local(local), Lowered::Scalar(value), false)?;
         }
-        // The entry check raises to the error block `bb0` starts with (D17 of
-        // `error-returns`), which releases the owned arguments.
-        // It is the first of `bb0`, after at most the storage markers the compose transform
-        // puts at the entry.
-        self.on_error = self.body.blocks[prism_mir::BlockId(0)]
-            .statements
-            .iter()
-            .find_map(|statement| match statement.kind {
-                StatementKind::OnError(target) => Some(target),
-                _ => None,
-            });
-        // The drop flags `bb0` sets first hold before the check, which may raise to a chain
-        // that reads them: an argument's flag says it holds its value (D8 of `error-returns`).
-        if self.error_returns {
-            let entry_flags: Vec<(Place, Rvalue, Span)> = self.body.blocks[prism_mir::BlockId(0)]
-                .statements
-                .iter()
-                .skip_while(|statement| {
-                    matches!(
-                        statement.kind,
-                        StatementKind::OnError(_) | StatementKind::StorageLive(_)
-                    )
-                })
-                .map_while(|statement| match &statement.kind {
-                    StatementKind::Assign(place, rvalue)
-                        if place.as_local().is_some_and(|local| {
-                            self.body.locals[local].kind == LocalKind::DropFlag
-                        }) =>
-                    {
-                        Some((place.clone(), rvalue.as_ref().clone(), statement.span))
-                    }
-                    _ => None,
-                })
-                .collect();
-            for (place, rvalue, span) in entry_flags {
-                self.assign(&place, &rvalue, span)?;
-            }
-        }
         // The shadow frame is linked, with the owned arguments recorded, before the entry
         // check, which may raise (D6 of `error-unwinding`).
         if self.recording {
@@ -518,7 +448,6 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             }
         }
         self.check_stack()?;
-        self.on_error = None;
         self.builder.ins().jump(self.blocks[0], &[]);
         // Each block that starts a Cranelift block, then the blocks it continues into: a
         // straight-line run of calls is one Cranelift block, so Cranelift's SSA construction
@@ -533,7 +462,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 self.lower_block(next, &self.body.blocks[next])?;
             }
         }
-        self.finish_error_blocks()?;
+        self.finish_deferred_raises()?;
         self.finish_epilogue()
     }
 
@@ -570,10 +499,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 },
             )
             .collect();
-        // With a block per call, the long-lived scalars of a very large body live in the frame
-        // (D10 of `error-returns`).
-        let budget = self.error_returns.then_some(self.frame_budget);
-        let variables = shared_variables(self.body, &candidates, budget);
+        let variables = shared_variables(self.body, &candidates);
         let classes = variables.classes;
         let shared: Vec<Variable> = variables
             .types
@@ -583,13 +509,6 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         for (local, declaration) in self.body.locals.iter() {
             if let Some(class) = classes[local.0 as usize] {
                 self.locals.push(Storage::Variable(shared[class]));
-                continue;
-            }
-            if variables.in_frame[local.0 as usize] {
-                let layout = self.layout(&declaration.ty)?;
-                let slot = self.slot(&layout);
-                self.locals.push(Storage::Slot(slot));
-                FRAME_LOCALS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 continue;
             }
             let storage = match self.representation(&declaration.ty) {
@@ -652,12 +571,6 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
     ) -> Result<(), BackendError> {
         let skipped = self.replaced.remove(&id).unwrap_or(0);
         self.current_block = id;
-        self.on_error = None;
-        for statement in &block.statements[..skipped] {
-            if let StatementKind::OnError(target) = statement.kind {
-                self.on_error = Some(target);
-            }
-        }
         for statement in &block.statements[skipped..] {
             self.span = statement.span;
             match &statement.kind {
@@ -731,8 +644,9 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                         }
                     }
                 }
-                // The error block of the raise sites that follow (D7 of `error-returns`).
-                StatementKind::OnError(target) => self.on_error = Some(*target),
+                // An error unwinds: the error edges elaboration still emits are not lowered (D2
+                // of `error-unwinding`).
+                StatementKind::OnError(_) => {}
                 // Composed MIR has no region marker (D19 of `compose-transform`).
                 StatementKind::GroupStart(_) | StatementKind::GroupEnd(_) => {
                     return Err(BackendError::new(
@@ -840,11 +754,6 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             return Ok(false);
         };
         let old = self.read_location(Location::Memory(address), ty)?;
-        if let Some(StatementKind::OnError(error)) =
-            leading.checked_sub(1).map(|last| &statements[last].kind)
-        {
-            self.on_error = Some(*error);
-        }
         let skipped = leading + 1;
         // A replaced share is one reference, kept in a variable and given up after the write.
         if let (Type::Rc(_), Lowered::Scalar(shared)) = (ty, old) {
@@ -2428,7 +2337,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
     }
 
     /// A cold block that raises `kind` (the stack check's answer, its parameter, when `None`)
-    /// at `span` to the error block in effect, filled once the body is lowered.
+    /// at `span`, filled once the body is lowered.
     fn defer_raise(
         &mut self,
         kind: Option<PanicKind>,
@@ -2447,7 +2356,6 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             detail: detail.to_string(),
             span,
             at_declaration,
-            on_error: self.on_error,
         });
         block
     }
@@ -2476,8 +2384,8 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         Ok((self.data(text), length))
     }
 
-    /// Makes the error `kind` with the static text `detail` at `span` and continues at the
-    /// error block in effect with it, ending the block (D5 of `error-returns`).
+    /// Raises the error `kind` with the static text `detail` at `span`, ending the block: the
+    /// raise entry makes the error and unwinds (D9 of `error-unwinding`).
     fn raise(&mut self, kind: PanicKind, detail: &str, span: Span) -> Result<(), BackendError> {
         let kind = self
             .builder
@@ -2485,16 +2393,8 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             .iconst(types::I32, i64::from(kind as u32));
         let (text, length) = self.raise_text(detail)?;
         let record = self.location_record(span)?;
-        let word = self.call_runtime("prism_rt_raise", &[kind, text, length, record])?[0];
-        self.raise_word(word)
-    }
-
-    /// Continues at the error block in effect with the error `word`, ending the block.
-    fn raise_word(&mut self, word: Value) -> Result<(), BackendError> {
-        let error = self.on_error;
-        let target = self.error_target(error)?;
-        let arguments = self.error_arguments(word, error);
-        self.builder.ins().jump(target, &arguments);
+        self.call_runtime("prism_rt_raise", &[kind, text, length, record])?;
+        self.builder.ins().trap(UNREACHABLE);
         Ok(())
     }
 
@@ -2620,99 +2520,10 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         Ok(())
     }
 
-    // Errors.
-
-    /// Continues in a new block when the error word `word` a call returned is zero, and
-    /// otherwise at the call's error block `error` in a cold path (D9 of `error-returns`).
-    fn branch_on_error(
-        &mut self,
-        word: Value,
-        error: Option<prism_mir::BlockId>,
-    ) -> Result<(), BackendError> {
-        let target = self.error_target(error)?;
-        let arguments = self.error_arguments(word, error);
-        let resume = self.builder.create_block();
-        self.builder
-            .ins()
-            .brif(word, target, &arguments, resume, &[]);
-        self.builder.switch_to_block(resume);
-        Ok(())
-    }
-
-    /// What a branch to the cold entry of the error block `error` passes it: the error word
-    /// `word`, or nothing once it is stored in the body's error slot.
-    ///
-    /// The single-pass register allocator, which compiles very large functions, takes a value
-    /// as live in every block laid out between its definition and its last use; a cold entry
-    /// reached from one call is laid out after the rest of the body, so in a body of
-    /// thousands of calls passing the word would cost the allocator the calls times the blocks
-    /// (D10 of `error-returns`). The slot costs a store before the branch, which that
-    /// allocator makes anyway to keep the word live across blocks.
-    fn error_arguments(
-        &mut self,
-        word: Value,
-        error: Option<prism_mir::BlockId>,
-    ) -> Vec<ir::BlockArg> {
-        match self.error_slot {
-            Some(slot) if error.is_some() => {
-                let pointer = self.pointer();
-                self.builder.ins().stack_store(pointer, word, slot, 0);
-                Vec::new()
-            }
-            _ => vec![ir::BlockArg::Value(word)],
-        }
-    }
-
-    /// The cold block, taking the error word as its parameter, that ends the program with an
-    /// error no error block handles: a call in a body without error edges. It is filled once
-    /// the body is lowered ([`Self::finish_error_blocks`]).
-    fn unhandled_error(&mut self) -> Result<Block, BackendError> {
-        if let Some(block) = self.unhandled_error {
-            return Ok(block);
-        }
-        let block = self.builder.create_block();
-        self.builder.set_cold_block(block);
-        self.builder
-            .append_block_param(block, crate::errors::ERROR_WORD);
-        self.unhandled_error = Some(block);
-        Ok(block)
-    }
-
-    /// The cold block taking the error word that continues at the error block `error`, or that
-    /// ends the program when there is none.
-    fn error_target(&mut self, error: Option<prism_mir::BlockId>) -> Result<Block, BackendError> {
-        let Some(error) = error else {
-            return self.unhandled_error();
-        };
-        if let Some(entry) = self.error_entries.get(&error) {
-            return Ok(*entry);
-        }
-        let entry = self.builder.create_block();
-        self.builder.set_cold_block(entry);
-        if self.error_slot.is_none() {
-            self.builder
-                .append_block_param(entry, crate::errors::ERROR_WORD);
-        }
-        self.error_entries.insert(error, entry);
-        Ok(entry)
-    }
-
-    /// Fills the blocks of the error paths that were branched to: each entry stores the word
-    /// and jumps to its error block, and the error blocks are lowered once each, cold, with the
-    /// error blocks they continue at (D9 of `error-returns`).
-    fn finish_error_blocks(&mut self) -> Result<(), BackendError> {
-        // Every block made from here on is on an error path, cold, the blocks the lowering of
-        // a drop or a raise makes inside them included.
-        let first = self.builder.func.dfg.num_blocks();
-        self.lower_error_paths()?;
-        for index in first..self.builder.func.dfg.num_blocks() {
-            self.builder.set_cold_block(Block::from_u32(index as u32));
-        }
-        Ok(())
-    }
-
-    /// The deferred raises, the error entries and the error blocks branched to.
-    fn lower_error_paths(&mut self) -> Result<(), BackendError> {
+    /// Fills the cold blocks of the deferred raises: each calls `prism_rt_raise`, which never
+    /// returns, with its kind, its text and its location record (D9 of `error-unwinding`); the
+    /// stack check's kind is the runtime's answer, the injected error or a stack overflow.
+    fn finish_deferred_raises(&mut self) -> Result<(), BackendError> {
         for raise in std::mem::take(&mut self.deferred_raises) {
             self.builder.switch_to_block(raise.block);
             let kind = match raise.kind {
@@ -2749,144 +2560,9 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             } else {
                 self.location_record(raise.span)?
             };
-            let word = self.call_runtime("prism_rt_raise", &[kind, text, length, record])?[0];
-            let target = self.error_target(raise.on_error)?;
-            let arguments = self.error_arguments(word, raise.on_error);
-            self.builder.ins().jump(target, &arguments);
-        }
-        if let Some(block) = self.unhandled_error {
-            self.builder.switch_to_block(block);
-            let word = self.builder.block_params(block)[0];
-            self.call_runtime(crate::errors::FATAL, &[word])?;
+            self.call_runtime("prism_rt_raise", &[kind, text, length, record])?;
             self.builder.ins().trap(UNREACHABLE);
         }
-        let mut entries: Vec<(prism_mir::BlockId, Block)> =
-            self.error_entries.iter().map(|(b, e)| (*b, *e)).collect();
-        entries.sort_by_key(|(block, _)| block.0);
-        let mut pending: Vec<prism_mir::BlockId> = Vec::new();
-        for (error, entry) in entries {
-            self.builder.switch_to_block(entry);
-            let word = match self.error_slot {
-                Some(slot) => {
-                    let pointer = self.pointer();
-                    self.builder
-                        .ins()
-                        .stack_load(pointer, crate::errors::ERROR_WORD, slot, 0)
-                }
-                None => self.builder.block_params(entry)[0],
-            };
-            let variable = self.error_variable();
-            self.builder.def_var(variable, word);
-            self.builder.ins().jump(self.blocks[error.index()], &[]);
-            pending.push(error);
-        }
-        let mut lowered = vec![false; self.body.blocks.len()];
-        while let Some(block) = pending.pop() {
-            if lowered[block.index()] || !self.error_blocks[block.index()] {
-                continue;
-            }
-            if self.continued[block.index()] {
-                return Err(BackendError::new(format!(
-                    "the error block bb{} is continued into",
-                    block.0
-                )));
-            }
-            let mut run = vec![block];
-            self.builder.switch_to_block(self.blocks[block.index()]);
-            self.builder.set_cold_block(self.blocks[block.index()]);
-            self.lower_block(block, &self.body.blocks[block])?;
-            while let Some(next) = self.continuation.take() {
-                run.push(next);
-                self.lower_block(next, &self.body.blocks[next])?;
-            }
-            for block in run {
-                lowered[block.index()] = true;
-                for successor in self.body.blocks[block].terminator.kind.successors() {
-                    if !lowered[successor.index()] && !self.continued[successor.index()] {
-                        pending.push(successor);
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// The variable that carries the error along error paths, made on first use: defined in
-    /// the cold entries and read where the error is returned, so the path that does not fail
-    /// gives it no storage, not even a frame slot.
-    fn error_variable(&mut self) -> Variable {
-        if let Some(variable) = self.error_variable {
-            return variable;
-        }
-        let variable = self.builder.declare_var(crate::errors::ERROR_WORD);
-        self.error_variable = Some(variable);
-        variable
-    }
-
-    /// `ReturnError`: ends the field accesses the frame holds, then returns a zero result and
-    /// the error (D7 to D9 of `error-returns`).
-    fn return_error(&mut self) -> Result<(), BackendError> {
-        self.truncate_accesses()?;
-        // The heads stay exact while both mechanisms are in the code.
-        self.unlink_shadow()?;
-        let variable = self.error_variable();
-        let word = self.builder.use_var(variable);
-        let mut values = Vec::new();
-        if let Some(Representation::Scalar(machine)) = self.representation(self.body.return_type())
-        {
-            values.push(if machine == types::F32 {
-                self.builder.ins().f32const(0.0)
-            } else if machine.is_float() {
-                self.builder.ins().f64const(0.0)
-            } else {
-                self.builder.ins().iconst(machine, 0)
-            });
-        }
-        values.push(word);
-        self.builder.ins().return_(&values);
-        Ok(())
-    }
-
-    /// Ends every field access this frame holds when it returns an error: the access stack is
-    /// truncated to the lowest position or depth its access records hold, which every record of
-    /// a frame not holding one keeps at -1 (D8 of `error-returns`).
-    fn truncate_accesses(&mut self) -> Result<(), BackendError> {
-        let records: Vec<LocalId> = self
-            .body
-            .locals
-            .iter()
-            .filter(|(_, declaration)| declaration.kind == LocalKind::AccessRecord)
-            .map(|(local, _)| local)
-            .collect();
-        if records.is_empty() {
-            return Ok(());
-        }
-        let mut lowest = self.builder.ins().iconst(types::I64, i64::MAX);
-        for record in records {
-            let value = self.read_place(&Place::local(record))?.scalar()?;
-            // -1 holds nothing; any other value is a position or a depth.
-            let held = self
-                .builder
-                .ins()
-                .icmp_imm_s(IntCC::SignedGreaterThanOrEqual, value, 0);
-            let lower = self
-                .builder
-                .ins()
-                .icmp(IntCC::SignedLessThan, value, lowest);
-            let take = self.builder.ins().band(held, lower);
-            lowest = self.builder.ins().select(take, value, lowest);
-        }
-        let none = self
-            .builder
-            .ins()
-            .icmp_imm_s(IntCC::Equal, lowest, i64::MAX);
-        let truncate = self.builder.create_block();
-        let done = self.builder.create_block();
-        self.builder.ins().brif(none, done, &[], truncate, &[]);
-        self.builder.switch_to_block(truncate);
-        self.call_runtime("prism_rt_access_truncate", &[lowest])?;
-        self.builder.ins().jump(done, &[]);
-        self.builder.switch_to_block(done);
         Ok(())
     }
 
@@ -2914,19 +2590,9 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         let target = self.slot_target(&accessor_symbol(path))?;
         let mut accessor = ir::Signature::new(self.context.call_conv);
         accessor.returns.push(ir::AbiParam::new(pointer));
-        if self.error_returns {
-            accessor
-                .returns
-                .push(ir::AbiParam::new(crate::errors::ERROR_WORD));
-        }
         let signature = self.builder.import_signature(accessor);
         let call = self.builder.ins().call_indirect(signature, target, &[]);
         let address = self.builder.inst_results(call)[0];
-        // The initializer's error, which the reader raises (D16 of `error-returns`).
-        if self.error_returns {
-            let word = self.builder.inst_results(call)[1];
-            self.branch_on_error(word, self.on_error)?;
-        }
         // The accessor gives 0 for a read during the value's own initialization and 1 for a
         // read after the allocation check dropped it (D13 of `drop-and-clone-hooks`): the fast
         // path tests the address once. The cold path tells them apart from the address carried
@@ -2961,7 +2627,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         parameters: &[Type],
         type_arguments: &[Type],
         destination: &Place,
-        (target, error): (Option<prism_mir::BlockId>, Option<prism_mir::BlockId>),
+        (target, _): (Option<prism_mir::BlockId>, Option<prism_mir::BlockId>),
         span: Span,
     ) -> Result<(), BackendError> {
         let result_type = destination.ty(self.body, self.types());
@@ -3045,32 +2711,6 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                         BackendError::new(format!("no runtime function {}", path.name))
                     })?;
                     let function = self.runtime_function(entry.name)?;
-                    // A raising entry is called in its C form: a scalar result through the
-                    // address of a slot passed first, and the error word returned and tested
-                    // (D5 of `error-returns`).
-                    if entry.raises_now() {
-                        let slot = match entry.result {
-                            Some(_) => {
-                                let address = self.temporary(&result_type)?;
-                                values.insert(0, address);
-                                Some(address)
-                            }
-                            None => None,
-                        };
-                        self.clear_moved_operands(arguments)?;
-                        let call = self.builder.ins().call(function, &values);
-                        let word = self.builder.inst_results(call)[0];
-                        self.branch_on_error(word, error)?;
-                        if let Some(address) = slot {
-                            let result =
-                                self.read_location(Location::Memory(address), &result_type)?;
-                            self.write_place(destination, result, false)?;
-                        }
-                        if let Some(temporary) = result_temporary {
-                            self.write_place(destination, Lowered::Memory(temporary), false)?;
-                        }
-                        return self.finish_call(target);
-                    }
                     self.clear_moved_operands(arguments)?;
                     let call = self.builder.ins().call(function, &values);
                     if let Some(result) = self.builder.inst_results(call).first().copied() {
@@ -3131,13 +2771,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 // evaluated (D4 of `error-unwinding`).
                 self.clear_moved_operands(arguments)?;
                 let call = self.builder.ins().call_indirect(signature, target, &values);
-                let mut results = self.builder.inst_results(call).to_vec();
-                // The error word comes last and is tested before the result is read (D9 of
-                // `error-returns`).
-                if self.error_returns {
-                    let word = results.pop().expect("the error word");
-                    self.branch_on_error(word, error)?;
-                }
+                let results = self.builder.inst_results(call).to_vec();
                 if let Some(result) = results.first().copied() {
                     self.write_place(destination, Lowered::Scalar(result), false)?;
                 }
@@ -3206,26 +2840,11 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     .ok_or_else(|| BackendError::new("a string index without an index"))?;
                 let index = self.operand(index, span)?.scalar()?;
                 let index = self.int_to_word(index);
-                // The raising entry's C form: the character through a slot, and the error
-                // raised to the error block in effect (D5 of `error-returns`).
-                if self.error_returns {
-                    let slot = self.temporary(&Type::Char)?;
-                    let record = self.location_record(span)?;
-                    let word = self.call_runtime(
-                        "prism_rt_string_character_raising",
-                        &[slot, string, index, record],
-                    )?[0];
-                    self.branch_on_error(word, self.on_error)?;
-                    let character = self.read_location(Location::Memory(slot), &Type::Char)?;
-                    self.write_place(destination, character, false)?;
-                    return self.finish_call(target);
-                }
-                let [file, file_length, line, column] = self.location_values(span)?;
+                // The entry raises an index out of range at the location record (D9 of
+                // `error-unwinding`), or ends the program with errors fatal.
+                let record = self.location_record(span)?;
                 let function = self.runtime_function("prism_rt_string_character")?;
-                let call = self
-                    .builder
-                    .ins()
-                    .call(function, &[string, index, file, file_length, line, column]);
+                let call = self.builder.ins().call(function, &[string, index, record]);
                 let character = self.builder.inst_results(call)[0];
                 self.write_place(destination, Lowered::Scalar(character), false)?;
             }
@@ -3681,12 +3300,11 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             |lowering, carried, location| {
                 if lowering.error_returns {
                     let record = lowering.location_record(span)?;
-                    let word = lowering.call_runtime(
+                    lowering.call_runtime(
                         "prism_rt_raise_list_index",
                         &[carried[0], carried[1], record],
-                    )?[0];
-                    lowering.raise_word(word)?;
-                    return Ok(true);
+                    )?;
+                    return Ok(false);
                 }
                 let mut arguments = carried.to_vec();
                 arguments.extend(location);
@@ -3939,12 +3557,11 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                         .icmp(IntCC::UnsignedGreaterThan, index, size);
                     self.fail_if(outside, &[index, size], span, |lowering, carried, _| {
                         let record = lowering.location_record(span)?;
-                        let word = lowering.call_runtime(
+                        lowering.call_runtime(
                             "prism_rt_raise_list_index",
                             &[carried[0], carried[1], record],
-                        )?[0];
-                        lowering.raise_word(word)?;
-                        Ok(true)
+                        )?;
+                        Ok(false)
                     })?;
                 }
                 let value = self.argument_value(arguments, 2, span)?;
@@ -3971,10 +3588,8 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 self.fail_if(empty, &[], span, |lowering, _, location| {
                     if lowering.error_returns {
                         let record = lowering.location_record(span)?;
-                        let word =
-                            lowering.call_runtime("prism_rt_raise_list_empty", &[record])?[0];
-                        lowering.raise_word(word)?;
-                        return Ok(true);
+                        lowering.call_runtime("prism_rt_raise_list_empty", &[record])?;
+                        return Ok(false);
                     }
                     lowering.call_runtime("prism_rt_list_empty", &location)?;
                     Ok(false)
@@ -4153,10 +3768,6 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 {
                     values.push(self.read_place(&Place::return_place())?.scalar()?);
                 }
-                // No error (D2 of `error-returns`).
-                if self.error_returns {
-                    values.push(self.builder.ins().iconst(crate::errors::ERROR_WORD, 0));
-                }
                 // A frame linked at entry is unlinked by the one epilogue.
                 if matches!(
                     self.shadow,
@@ -4185,7 +3796,10 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 self.builder.ins().return_(&values);
             }
             TerminatorKind::Unreachable => self.panic(PanicKind::Unreachable, "", span)?,
-            TerminatorKind::ReturnError => self.return_error()?,
+            // Error blocks are never lowered (D2 of `error-unwinding`).
+            TerminatorKind::ReturnError => {
+                return Err(BackendError::new("an error block reached the backend"))
+            }
             TerminatorKind::Remembered {
                 composer,
                 slot_type,
@@ -4254,46 +3868,6 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         }
         Ok(())
     }
-}
-
-thread_local! {
-    /// A budget that replaces [`crate::variables::FRAME_BUDGET`] on this thread, for tests that
-    /// compile one body on each side of it.
-    static BUDGET: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
-}
-
-/// How many scalars of all the bodies lowered so far live in the frame by the budget.
-static FRAME_LOCALS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-/// Replaces the frame budget on this thread, `None` restoring the default.
-pub fn set_frame_budget(budget: Option<usize>) {
-    BUDGET.with(|cell| cell.set(budget));
-}
-
-/// How many scalars the frame budget put in frame slots in this process, over every body
-/// lowered: what a test of the reference apps reads.
-pub fn frame_locals() -> usize {
-    FRAME_LOCALS.load(std::sync::atomic::Ordering::Relaxed)
-}
-
-fn frame_budget() -> usize {
-    BUDGET
-        .with(|cell| cell.get())
-        .unwrap_or(crate::variables::FRAME_BUDGET)
-}
-
-/// The number of error edges above which a body passes error words to the cold entries of
-/// its error blocks through a frame slot ([`BodyLowering::error_arguments`]): below it,
-/// the allocators' cost of passing them stays within tens of milliseconds.
-pub(crate) const ERROR_SLOT_EDGES: usize = 256;
-
-/// The number of blocks of `body` with error edges: calls that can raise, and statements that
-/// raise.
-fn error_edges(body: &Body) -> usize {
-    body.blocks
-        .iter()
-        .filter(|(_, data)| !data.error_targets().is_empty())
-        .count()
 }
 
 /// The blocks of `body` that are reached only through error edges (D7 of `error-returns`):

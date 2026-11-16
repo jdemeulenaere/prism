@@ -82,31 +82,10 @@ pub struct RuntimeFunction {
     pub result: Option<RuntimeType>,
     /// Whether it never returns, so a call of it ends its block.
     pub never_returns: bool,
-    /// Whether it can raise an error (D5 of `error-returns`): it is called in the C form, with
-    /// its result, if any, written through an address passed first, and returns the error
-    /// word, which the caller tests as after a call of generated code. Its `result` is then
-    /// the type of what it writes there, and its `parameters` leave the address out.
+    /// Whether a call of it can raise an error, which it does as its last action, from a frame
+    /// that holds nothing (D9 of `error-unwinding`): a raise site for the records of its caller
+    /// (D3).
     pub raises: bool,
-    /// The address of the entry's C form, which raises, while the error-return convention is
-    /// behind its switch (D19 of `error-returns`): the JIT resolves the symbol to it when the
-    /// switch is on. `None` for an entry that does not raise.
-    pub raising: Option<RuntimeAddress>,
-}
-
-impl RuntimeFunction {
-    /// Whether calls of the entry are made in the C form and test the error word it returns:
-    /// it raises and the error word is on (D5 of `error-returns`).
-    pub fn raises_now(&self) -> bool {
-        self.raises && crate::errors::enabled()
-    }
-
-    /// The address the JIT resolves the entry's symbol to: its C form while it raises.
-    pub fn resolved_address(&self) -> RuntimeAddress {
-        match self.raising {
-            Some(raising) if self.raises_now() => raising,
-            _ => self.address,
-        }
-    }
 }
 
 /// The address of a runtime function.
@@ -142,7 +121,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(I64),
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_protected_call1",
@@ -151,7 +129,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(I64),
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_protected_call2",
@@ -160,7 +137,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(I64),
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_unwind",
@@ -169,52 +145,38 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: true,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_raise",
         address: RuntimeAddress(prism_rt_raise as *const u8),
         parameters: &[I32, Pointer, Pointer, Pointer],
-        result: Some(Pointer),
-        never_returns: false,
+        result: None,
+        never_returns: true,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_raise_list_index",
         address: RuntimeAddress(prism_rt_raise_list_index as *const u8),
         parameters: &[I64, I64, Pointer],
-        result: Some(Pointer),
-        never_returns: false,
+        result: None,
+        never_returns: true,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_raise_list_empty",
         address: RuntimeAddress(prism_rt_raise_list_empty as *const u8),
         parameters: &[Pointer],
-        result: Some(Pointer),
-        never_returns: false,
+        result: None,
+        never_returns: true,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_raise_class_cast",
         address: RuntimeAddress(prism_rt_raise_class_cast as *const u8),
         parameters: &[I64, Pointer, Pointer, Pointer, Pointer],
-        result: Some(Pointer),
-        never_returns: false,
+        result: None,
+        never_returns: true,
         raises: false,
-        raising: None,
-    },
-    RuntimeFunction {
-        name: "prism_rt_string_character_raising",
-        address: RuntimeAddress(crate::string::prism_rt_string_character_raising as *const u8),
-        parameters: &[Pointer, Pointer, I64, Pointer],
-        result: Some(I64),
-        never_returns: false,
-        raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_access_truncate",
@@ -223,7 +185,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_fatal",
@@ -232,7 +193,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: true,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_access_begin",
@@ -241,7 +201,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(I64),
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_access_depth",
@@ -250,7 +209,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(I64),
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_access_end",
@@ -259,7 +217,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_reallocate",
@@ -268,7 +225,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(Pointer),
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_list_with_capacity",
@@ -277,7 +233,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_list_grow",
@@ -286,7 +241,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_list_open_gap",
@@ -295,7 +249,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(Pointer),
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_list_close_gap",
@@ -304,7 +257,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_list_reverse",
@@ -313,7 +265,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_list_free",
@@ -322,7 +273,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_list_index_out_of_range",
@@ -331,7 +281,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: true,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_list_empty",
@@ -340,7 +289,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: true,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_print_int",
@@ -349,7 +297,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_print_float",
@@ -358,7 +305,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_float_remainder",
@@ -367,7 +313,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(F32),
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_long_to_string",
@@ -376,7 +321,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_float_to_string",
@@ -385,7 +329,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_print_double",
@@ -394,7 +337,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_print_bool",
@@ -403,7 +345,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_print_char",
@@ -412,7 +353,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_print_newline",
@@ -421,7 +361,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_double_remainder",
@@ -430,7 +369,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(F64),
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_panic",
@@ -439,7 +377,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: true,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_panic_without_location",
@@ -448,7 +385,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: true,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_string_concatenate",
@@ -457,7 +393,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_string_template",
@@ -466,7 +401,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_empty_environments_equal",
@@ -475,7 +409,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(I8),
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_string_equals",
@@ -484,16 +417,14 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(I8),
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_string_character",
         address: RuntimeAddress(prism_rt_string_character as *const u8),
-        parameters: &[Pointer, I64, Pointer, Pointer, I32, I32],
+        parameters: &[Pointer, I64, Pointer],
         result: Some(I32),
         never_returns: false,
-        raises: false,
-        raising: None,
+        raises: true,
     },
     RuntimeFunction {
         name: "prism_rt_string_clone",
@@ -502,7 +433,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_string_drop",
@@ -511,7 +441,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_print_string",
@@ -520,7 +449,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_int_to_string",
@@ -529,7 +457,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_double_to_string",
@@ -538,7 +465,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_bool_to_string",
@@ -547,7 +473,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_char_to_string",
@@ -556,7 +481,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_allocate",
@@ -565,7 +489,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(Pointer),
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_free",
@@ -574,7 +497,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_register_top_level_value",
@@ -583,7 +505,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_stack_check_failed",
@@ -592,7 +513,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(I8),
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_unlinked_function",
@@ -601,7 +521,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: true,
         raises: false,
-        raising: None,
     },
     // The object entry points (D5 and D6 of `object-headers`): a new object of a descriptor,
     // created at a location; one more reference; one less, by reference or by its place.
@@ -612,7 +531,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(Pointer),
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_object_allocate_zeroed",
@@ -621,7 +539,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(Pointer),
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_object_retain",
@@ -630,7 +547,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_object_release",
@@ -639,7 +555,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_box_long",
@@ -648,7 +563,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(I64),
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_box_double",
@@ -657,7 +571,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(I64),
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_word_retain",
@@ -666,7 +579,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_word_release",
@@ -675,7 +587,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_word_release_at",
@@ -684,7 +595,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_word_clone_at",
@@ -693,7 +603,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_word_equals",
@@ -702,7 +611,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(I8),
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_word_equals_at",
@@ -711,7 +619,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(I8),
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_word_hash",
@@ -720,7 +627,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(I32),
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_word_to_string",
@@ -729,7 +635,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_word_identical",
@@ -738,7 +643,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(I8),
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_word_identity_hash",
@@ -747,7 +651,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(I32),
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_word_default_text",
@@ -756,7 +659,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_word_is",
@@ -765,7 +667,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(I8),
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_word_descriptor",
@@ -774,7 +675,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(Pointer),
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_class_is",
@@ -783,7 +683,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(I8),
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_class_cast_failed",
@@ -792,7 +691,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: true,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_rt_object_release_at",
@@ -801,7 +699,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     // The runtime table, which gives foreign code the object entry points (D12 of
     // `object-headers`).
@@ -812,7 +709,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(Pointer),
         never_returns: false,
         raises: false,
-        raising: None,
     },
     // The external of `/prism/system`'s `exitProcess` (D10 of `standard-library`).
     RuntimeFunction {
@@ -822,7 +718,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: true,
         raises: false,
-        raising: None,
     },
 ];
 

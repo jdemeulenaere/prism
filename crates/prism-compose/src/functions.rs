@@ -21,9 +21,6 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(I64),
         never_returns: false,
         raises: true,
-        raising: Some(RuntimeAddress::new(
-            crate::entry::prism_compose_start_raising as *const u8,
-        )),
     },
     RuntimeFunction {
         name: "prism_compose_set_content",
@@ -32,9 +29,6 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: true,
-        raising: Some(RuntimeAddress::new(
-            crate::entry::prism_compose_set_content_raising as *const u8,
-        )),
     },
     RuntimeFunction {
         name: "prism_compose_start_composable",
@@ -43,9 +37,6 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(I64),
         never_returns: false,
         raises: true,
-        raising: Some(RuntimeAddress::new(
-            crate::entry::prism_compose_start_composable_raising as *const u8,
-        )),
     },
     RuntimeFunction {
         name: "prism_compose_set_composable",
@@ -54,9 +45,6 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: true,
-        raising: Some(RuntimeAddress::new(
-            crate::entry::prism_compose_set_composable_raising as *const u8,
-        )),
     },
     RuntimeFunction {
         name: "prism_compose_recompose",
@@ -65,9 +53,6 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(I8),
         never_returns: false,
         raises: true,
-        raising: Some(RuntimeAddress::new(
-            crate::entry::prism_compose_recompose_raising as *const u8,
-        )),
     },
     RuntimeFunction {
         name: "prism_compose_dispose",
@@ -76,7 +61,6 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_compose_root_scope",
@@ -85,7 +69,6 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(I64),
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_compose_dump",
@@ -94,7 +77,6 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_compose_start_group",
@@ -103,7 +85,6 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_compose_start_movable_group",
@@ -112,7 +93,6 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_compose_start_restart_group",
@@ -121,7 +101,6 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_compose_start_node_group",
@@ -130,7 +109,6 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(I64),
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_compose_end_group",
@@ -139,7 +117,6 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_compose_end_restart_group",
@@ -148,7 +125,6 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_compose_skipping",
@@ -157,7 +133,6 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(I8),
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_compose_skip_to_group_end",
@@ -166,7 +141,6 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_compose_current_scope",
@@ -175,7 +149,6 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(I64),
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_compose_invalidate",
@@ -184,7 +157,6 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_compose_has_word",
@@ -193,7 +165,6 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(I8),
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_compose_word",
@@ -202,7 +173,6 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(I64),
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_compose_set_word",
@@ -211,7 +181,6 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_compose_changed_word",
@@ -220,7 +189,6 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(I8),
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_compose_slot",
@@ -229,7 +197,6 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(Pointer),
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_compose_set_slot",
@@ -238,7 +205,6 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(Pointer),
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_compose_remember_slot",
@@ -247,7 +213,6 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(Pointer),
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_compose_changed",
@@ -256,7 +221,6 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(I8),
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_compose_keep",
@@ -265,7 +229,6 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(I64),
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_compose_keep_value",
@@ -274,7 +237,6 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(Pointer),
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_compose_keep_share",
@@ -283,7 +245,6 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_compose_kept_slot",
@@ -292,7 +253,6 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(Pointer),
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_compose_observable_create",
@@ -301,7 +261,6 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(I64),
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_compose_observable_read",
@@ -310,7 +269,6 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_compose_observable_write",
@@ -319,7 +277,6 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_compose_observable_release",
@@ -328,7 +285,6 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_compose_keep_for_readers",
@@ -337,7 +293,6 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_compose_check_write",
@@ -346,9 +301,6 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: true,
-        raising: Some(RuntimeAddress::new(
-            crate::entry::prism_compose_check_write_raising as *const u8,
-        )),
     },
     RuntimeFunction {
         name: "prism_compose_check_create",
@@ -357,9 +309,6 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: true,
-        raising: Some(RuntimeAddress::new(
-            crate::entry::prism_compose_check_create_raising as *const u8,
-        )),
     },
     RuntimeFunction {
         name: "prism_compose_begin_program",
@@ -368,7 +317,6 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(I8),
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_compose_end_program",
@@ -377,7 +325,6 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_compose_begin_remember",
@@ -386,7 +333,6 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_compose_end_remember",
@@ -395,7 +341,6 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
     RuntimeFunction {
         name: "prism_compose_side_effect",
@@ -404,7 +349,6 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
-        raising: None,
     },
 ];
 
@@ -447,17 +391,7 @@ mod tests {
         let listed: Vec<&str> = COMPOSE_FUNCTIONS.iter().map(|f| f.name).collect();
         let unique: HashSet<&str> = listed.iter().copied().collect();
         assert_eq!(listed.len(), unique.len(), "an entry point is listed twice");
-        // An entry's raising C form is listed with it (D19 of `error-returns`).
-        let listed: HashSet<String> = unique
-            .iter()
-            .map(|s| s.to_string())
-            .chain(
-                COMPOSE_FUNCTIONS
-                    .iter()
-                    .filter(|f| f.raising.is_some())
-                    .map(|f| format!("{}_raising", f.name)),
-            )
-            .collect();
+        let listed: HashSet<String> = unique.iter().map(|s| s.to_string()).collect();
         assert_eq!(listed, exported_functions());
         for function in COMPOSE_FUNCTIONS {
             assert!(!function.address.as_ptr().is_null());

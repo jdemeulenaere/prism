@@ -4,7 +4,7 @@
 //! - **The test after each call**: the wall time of `prism run` on naive `fib(40)`, a loop of
 //!   500 million small calls, a loop of 20 million iterations that allocate and call, and a loop
 //!   of 300 million calls of a function value, each the fastest of 16 runs interleaved with the
-//!   error word off and on (`PRISM_ERROR_RETURNS`), against targets of 2%, 2%, 2% and 12%.
+//!   switch off and on (`PRISM_ERROR_RETURNS`), against targets of 2%, 2%, 6% and 12%.
 //! - **A raised error**: a Rust function calling generated code, the boundary, a million times,
 //!   with an index out of range 2 and 22 frames below it, each frame holding a string, and
 //!   releasing the error it gets; against the same calls returning normally. Targets: 60 ns to
@@ -43,7 +43,9 @@ const PROGRAMS: [(&str, &str, &str, f64); 4] = [
         "allocating-calls",
         "import /prism/collections/list_of\nimport /prism/core\nstruct Item { val title: String\n val tags: List<Int> }\nfun score(item: &Item): Int = item.title.length + item.tags.size\nfun first(item: &Item): Int = item.tags[0]\nfun weigh(item: &Item, bias: Int): Int = score(item) + first(item) + bias\nfun main() {\n    var total = 0\n    for (i in 0..<20000000) {\n        val item = Item(\"item\".clone(), listOf(i, 2, 3))\n        total = (total + weigh(item, i)) % 1000003\n    }\n    println(total)\n}\n",
         "",
-        0.02,
+        // A droppable value kept across calls is set and cleared each iteration: D17 and D19
+        // of `error-unwinding` bound it at 6%.
+        0.06,
     ),
     (
         "function-values",
@@ -90,13 +92,6 @@ const CHILD: &str = "PRISM_ERROR_TIMING_CHILD";
 /// string, to an element read of index `i % 3 + fail`.
 const RAISING: &str = "import /prism/collections/list_of\nimport /prism/core\nfun pick(xs: &List<Int>, i: Int): Int = xs[i]\nfun down(xs: &List<Int>, i: Int, depth: Int): Int {\n    val label = \"frame\".clone()\n    val below = if (depth == 0) pick(xs, i) else down(xs, i, depth - 1)\n    return below + label.length\n}\nfun once(xs: &List<Int>, i: Int, depth: Int, fail: Int): Int = down(xs, i % 3 + fail, depth)\nfun main() {\n    val xs = listOf(1, 2, 3)\n    println(once(xs, 1, 0, 0))\n}\n";
 
-/// A result and the error word, as a function with an `Int` result returns them.
-#[repr(C)]
-struct IntAndError {
-    value: i64,
-    error: u64,
-}
-
 /// In the child: the nanoseconds per call of `once` through `depth` frames, raising when
 /// `fail`, the fastest of `RUNS` rounds of a million calls.
 fn raise_rounds(root: &Path) {
@@ -106,11 +101,12 @@ fn raise_rounds(root: &Path) {
         .program
         .function_address("raising::once")
         .expect("once is linked");
-    // SAFETY: `once` takes a list's address and three `Int`s and returns an `Int` and the
-    // error word, with the host's C calling convention.
-    let once: extern "C" fn(*const u8, i64, i64, i64) -> IntAndError =
-        unsafe { std::mem::transmute(once) };
+    // `once` takes a list's address and three `Int`s and returns an `Int`, with the host's C
+    // calling convention; it is called through the protected call, which gives the error it
+    // raised (D7 of `error-unwinding`).
+    let once = once as usize;
     prism_runtime::start(Vec::new(), false);
+    prism_runtime::unwind::reset();
     // A list of three elements, laid out as generated code lays it out.
     let elements: Box<[i64; 3]> = Box::new([1, 2, 3]);
     let list: [usize; 3] = [Box::into_raw(elements) as usize, 3, 3];
@@ -120,10 +116,22 @@ fn raise_rounds(root: &Path) {
             for _ in 0..RUNS {
                 let start = Instant::now();
                 for i in 0..1_000_000i64 {
-                    let result = once(list.as_ptr().cast(), i, depth, fail);
-                    if result.error != 0 {
+                    let mut arguments = [
+                        list.as_ptr() as u64,
+                        i as u64,
+                        depth as u64,
+                        fail as u64,
+                        0,
+                        0,
+                        0,
+                        0,
+                    ];
+                    // SAFETY: `once` takes four words.
+                    let error =
+                        unsafe { prism_runtime::unwind::protected_call(once, &mut arguments) };
+                    if error.is_error() {
                         // SAFETY: the error word is the reference of a live error object.
-                        unsafe { prism_runtime::prism_rt_object_release(result.error as *mut u8) };
+                        unsafe { prism_runtime::prism_rt_object_release(error.0 as *mut u8) };
                     }
                 }
                 best = best.min(start.elapsed().as_secs_f64() * 1000.0);

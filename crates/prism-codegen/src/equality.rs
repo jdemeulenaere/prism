@@ -590,6 +590,16 @@ impl<'r, 'b, 'm, M: Module> Comparison<'r, 'b, 'm, M> {
             mutable: false,
             inner: Box::new(ty.clone()),
         };
+        // With errors raised, the operator is called through the protected call, and an error
+        // escaping it ends the program (D10 of `error-unwinding`, D15 of `error-returns`).
+        if crate::errors::enabled() {
+            let (word, result) =
+                crate::errors::protected_call(self.builder, self.context, target, &[left, right])?;
+            crate::errors::fatal_if_error(self.builder, self.context, word)?;
+            let equal = self.builder.ins().ireduce(ir::types::I8, result);
+            self.join(equal);
+            return Ok(());
+        }
         let signature = crate::representation::signature(
             &[borrowed.clone(), borrowed],
             &Type::Bool,
@@ -602,11 +612,6 @@ impl<'r, 'b, 'm, M: Module> Comparison<'r, 'b, 'm, M> {
             .ins()
             .call_indirect(signature, target, &[left, right]);
         let results = self.builder.inst_results(call).to_vec();
-        // An error escaping an `equals` operator that glue or a comparison runs ends the
-        // program (D15 of `error-returns`).
-        if let [_, word] = results[..] {
-            crate::errors::fatal_if_error(self.builder, self.context, word)?;
-        }
         self.join(results[0]);
         Ok(())
     }

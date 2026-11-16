@@ -1260,13 +1260,9 @@ fn content_given_to_an_external() {
     check_file(&file).expect("the signature matches the entry point's");
     let dump = crate::dump::dump_file(&file).expect("it lowers");
     let start = function_ir(&dump, "prism/test::start");
-    // One address parameter and a 64-bit result: the entry's signature; with the error word
-    // on, the raising entry's C form, the result's address first and the error word returned
-    // (D5 of `error-returns`).
-    let parameters = match crate::errors::enabled() {
-        true => "(i64, i64)",
-        false => "(i64)",
-    };
+    // One address parameter and a 64-bit result: the entry's signature, which raises as its
+    // last action (D9 of `error-unwinding`).
+    let parameters = "(i64)";
     let entry = start
         .lines()
         .find(|line| line.contains("%\"prism_compose_start_composable\""))
@@ -1766,149 +1762,44 @@ fn types_that_hold_references_and_types_that_are_traced() {
     }
 }
 
-/// code-generation: "The error word in the IR dump" (D2 of `error-returns`): with the error
-/// word on, a function returns its result and then the word, zero where it returns normally.
+/// code-generation: "No error in the IR dump" (D2 of `error-unwinding`): `half` returns one
+/// value, its result, and no call of generated code is followed by a branch on a value it
+/// returned.
 #[test]
-fn the_error_word_in_the_ir_dump() {
-    if !crate::errors::enabled() {
-        return;
-    }
+fn no_error_in_the_ir_dump() {
     let file = lower_source(
-        "fun half(n: Int): Int = n / 2\nfun greet(name: String): String = name\nfun log() {}\n",
+        "fun half(n: Int): Int = n / 2\nfun twice(f: () -> Int): Int = f() + f()\n\
+         fun main() { println(twice({ half(4) })) }\n",
     );
     let dump = crate::dump::dump_file(&file).expect("it lowers");
     let half = function_ir(&dump, "main::half");
     assert!(
-        half.contains("function %\"main::half\"(i32) -> i32, i64 "),
+        half.contains("function %\"main::half\"(i32) -> i32 apple_aarch64")
+            || half.contains("function %\"main::half\"(i32) -> i32 system_v"),
         "{}",
         half
     );
-    let greet = function_ir(&dump, "main::greet");
-    assert!(
-        greet.contains("function %\"main::greet\"(i64, i64) -> i64 "),
-        "{}",
-        greet
-    );
-    let log = function_ir(&dump, "main::log");
-    assert!(log.contains("function %\"main::log\"() -> i64 "), "{}", log);
-    for ir in [half, greet, log] {
-        assert!(ir.lines().any(|line| line.contains("return ")), "{}", ir);
-    }
-}
-
-/// code-generation: "The test in the IR dump" (D9 of `error-returns`): every call of generated
-/// code is followed by a branch on its error word, whose taken side is a cold block.
-#[test]
-fn the_test_in_the_ir_dump() {
-    if !crate::errors::enabled() {
-        return;
-    }
-    let file = lower_source(
-        "fun one(): Int = 1\nfun twice(f: () -> Int): Int = f() + f()\n\
-         fun main() { println(twice(one) + one()) }\n",
-    );
-    let dump = crate::dump::dump_file(&file).expect("it lowers");
-    for (function, calls) in [("main::twice", 2), ("main::main", 2)] {
+    for function in ["main::twice", "main::main"] {
         let ir = function_ir(&dump, function);
-        let lines: Vec<&str> = ir.lines().collect();
-        let mut tested = 0;
+        let lines: Vec<&str> = ir.lines().map(str::trim).collect();
         for (index, line) in lines.iter().enumerate() {
             if !line.contains("call_indirect") {
                 continue;
             }
-            // `vN, vM = call_indirect ...`: the last result is the word.
-            let results = line.trim().split(" = ").next().unwrap();
-            let word = results.rsplit(", ").next().unwrap().trim();
-            // Skipping the aliases the dump prints after the call.
+            let results = line.split(" = ").next().unwrap();
             let branch = lines[index + 1..]
                 .iter()
-                .map(|line| line.trim())
                 .find(|line| !line.contains(" -> "))
                 .unwrap();
-            assert!(
-                branch.starts_with(&format!("brif {}, block", word)),
-                "{}\n{}",
-                line,
-                ir
-            );
-            let cold = branch.split(", ").nth(1).unwrap();
-            let cold = cold.split('(').next().unwrap();
-            assert!(
-                ir.lines()
-                    .any(|line| line.starts_with(cold) && line.contains(" cold:")),
-                "{} is not cold in\n{}",
-                cold,
-                ir
-            );
-            tested += 1;
+            for result in results.split(", ") {
+                assert!(
+                    !branch.starts_with(&format!("brif {},", result.trim())),
+                    "a branch on a call's result in\n{}",
+                    ir
+                );
+            }
         }
-        assert_eq!(tested, calls, "{}", ir);
     }
-}
-
-/// code-generation: "A body on each side of the budget" (D10 of `error-returns`): one body of
-/// 2,000 integers live across 2,000 calls keeps them in frame slots under the default budget
-/// and in variables under a budget no body exceeds, and computes the same sum either way.
-/// Over [`crate::lower::ERROR_SLOT_EDGES`] error edges, a body passes its calls' error words
-/// to their error blocks through a frame slot; under it, as block arguments.
-#[test]
-fn error_words_through_the_frame_in_a_body_of_many_calls() {
-    if !crate::errors::enabled() {
-        return;
-    }
-    let body = |calls: usize| {
-        let mut source = String::from("fun make(i: Int): String = i.toString()\nfun f() {\n");
-        for i in 0..calls {
-            source.push_str(&format!("    val s{} = make({})\n", i, i));
-        }
-        source.push_str("}\n");
-        let dump = crate::dump::dump_file(&lower_source(&source)).expect("it lowers");
-        function_ir(&dump, "main::f").to_string()
-    };
-    // A call's branch: `brif vN, blockA(vN), blockB` passes the word, `brif vN, blockA,
-    // blockB` does not.
-    let passing = |ir: &str| {
-        ir.lines()
-            .filter(|line| line.trim().starts_with("brif"))
-            .filter(|line| line.contains("(v"))
-            .count()
-    };
-    let small = body(16);
-    assert!(passing(&small) >= 16, "{}", small);
-    let large = body(crate::lower::ERROR_SLOT_EDGES + 1);
-    // Only the entry check's branch passes its answer.
-    assert!(passing(&large) <= 1, "{}", large);
-}
-
-#[test]
-fn a_body_on_each_side_of_the_budget() {
-    if !crate::errors::enabled() {
-        return;
-    }
-    let mut source = String::from("fun g(): Int = 1\nfun f(): Int {\n");
-    for i in 0..2000 {
-        source.push_str(&format!("    val n{} = g() + {}\n", i, i));
-    }
-    source.push_str("    var total = 0\n");
-    for i in 0..2000 {
-        source.push_str(&format!("    total = total + n{}\n", i));
-    }
-    source.push_str("    return total\n}\n");
-    let expected: i64 = (0..2000).map(|i| 1 + i).sum();
-    let before = crate::frame_locals();
-    let program = compile(&source);
-    let f: extern "C" fn() -> i64 = function(&program, "main::f");
-    assert_eq!(f(), expected);
-    let in_frame = crate::frame_locals() - before;
-    // Those live in more than 16 blocks: all but the last few.
-    assert!(in_frame >= 1900, "{} scalars in the frame", in_frame);
-    crate::set_frame_budget(Some(usize::MAX));
-    let before = crate::frame_locals();
-    let program = compile(&source);
-    let f: extern "C" fn() -> i64 = function(&program, "main::f");
-    assert_eq!(f(), expected);
-    crate::set_frame_budget(None);
-    assert_eq!(crate::frame_locals(), before, "no scalar in the frame");
 }
 
 /// The stack slot of `ir`'s shadow frame: the one whose address is stored to the shadow head.
@@ -2093,4 +1984,116 @@ fn an_argument_released_by_an_error_at_the_entry() {
             assert!(cold, "the frame is written on the normal path:\n{}", ir);
         }
     }
+}
+
+/// code-generation: "Drop glue around a hook" (D10 of `error-unwinding`): the drop glue of a
+/// struct with a hook returns nothing, calls the hook through the protected call and branches
+/// on its error to a cold block that calls the runtime's fatal entry.
+#[test]
+fn drop_glue_around_a_hook() {
+    if !crate::errors::enabled() {
+        return;
+    }
+    let file = lower_source(
+        "struct Session { val id: Int, val name: String }\n\
+         operator mut fun Session.drop() {}\n\
+         fun f(s: Session) {}\n",
+    );
+    let dump = crate::dump::dump_file(&file).expect("it lowers");
+    let glue = function_ir(&dump, "main#drop(main::Session)");
+    let signature = glue.lines().nth(1).unwrap();
+    assert!(!signature.contains("->"), "{}", glue);
+    let lines: Vec<&str> = glue.lines().map(str::trim).collect();
+    let import = |name: &str| {
+        lines
+            .iter()
+            .find(|line| line.contains(&format!("= %\"{}\"", name)))
+            .and_then(|line| line.split(" = ").next())
+            .unwrap_or_else(|| panic!("no import of {} in\n{}", name, glue))
+            .to_string()
+    };
+    let protected = import("prism_rt_protected_call1");
+    let fatal = import("prism_rt_fatal");
+    let call = lines
+        .iter()
+        .position(|line| line.contains(&format!("call {}(", protected)))
+        .unwrap_or_else(|| {
+            panic!(
+                "the hook is not called through the protected call\n{}",
+                glue
+            )
+        });
+    let word = lines[call]
+        .split(" = ")
+        .next()
+        .unwrap()
+        .split(", ")
+        .next()
+        .unwrap();
+    let branch = lines[call + 1..]
+        .iter()
+        .find(|line| line.starts_with("brif"))
+        .expect("a branch on the error");
+    assert!(branch.starts_with(&format!("brif {}, ", word)), "{}", glue);
+    let cold = branch
+        .split(", ")
+        .nth(1)
+        .unwrap()
+        .split('(')
+        .next()
+        .unwrap();
+    let block = glue
+        .split("\n\n")
+        .find(|block| block.trim_start().starts_with(&format!("{} cold:", cold)))
+        .unwrap_or_else(|| panic!("{} is not a cold block of\n{}", cold, glue));
+    assert!(block.contains(&format!("call {}(", fatal)), "{}", glue);
+}
+
+/// code-generation: "The accessor of a value whose initializer raises" (D10 of
+/// `error-unwinding`): the accessor calls the initializer through the protected call and, on
+/// the path where it gave an error, ends the program-code window, stores the uninitialized state
+/// and raises the error again.
+#[test]
+fn the_accessor_of_a_value_whose_initializer_raises() {
+    if !crate::errors::enabled() {
+        return;
+    }
+    let file = lower_source("fun zero(): Int = 0\nval LIMIT: Int = 10 / zero()\n");
+    let dump = crate::dump::dump_file(&file).expect("it lowers");
+    let accessor = function_ir(&dump, "main::LIMIT#get");
+    let lines: Vec<&str> = accessor.lines().map(str::trim).collect();
+    let import = |name: &str| {
+        lines
+            .iter()
+            .find(|line| line.contains(&format!("= %\"{}\"", name)))
+            .and_then(|line| line.split(" = ").next())
+            .unwrap_or_else(|| panic!("no import of {} in\n{}", name, accessor))
+            .to_string()
+    };
+    let protected = import("prism_rt_protected_call1");
+    let end = import("prism_compose_end_program");
+    let unwind = import("prism_rt_unwind");
+    assert!(!accessor.contains("call_indirect"), "{}", accessor);
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains(&format!("call {}(", protected))),
+        "{}",
+        accessor
+    );
+    let failed = accessor
+        .split("\n\n")
+        .find(|block| block.contains(&format!("call {}(", unwind)))
+        .unwrap_or_else(|| panic!("no raise in\n{}", accessor));
+    assert!(
+        failed.lines().next().unwrap().ends_with("cold:"),
+        "{}",
+        failed
+    );
+    let ended = failed
+        .find(&format!("call {}(", end))
+        .expect("the window ends");
+    let stored = failed.find("store").expect("the state is stored");
+    let raised = failed.find(&format!("call {}(", unwind)).unwrap();
+    assert!(ended < raised && stored < raised, "{}", failed);
 }

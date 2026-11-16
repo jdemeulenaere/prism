@@ -1458,27 +1458,27 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
             .builder
             .ins()
             .load(pointer, MemFlagsData::trusted(), slot_address, 0);
+        // With errors raised, a hook is called through the protected call, so that an error
+        // escaping it never unwinds over glue or the runtime frames that called glue: it ends
+        // the program (D10 of `error-unwinding`, D15 of `error-returns`).
+        if crate::errors::enabled() {
+            let (word, _) = crate::errors::protected_call(
+                &mut self.builder,
+                self.context,
+                target,
+                call_arguments,
+            )?;
+            crate::errors::fatal_if_error(&mut self.builder, self.context, word)?;
+            return Ok(());
+        }
         let mut signature = ir::Signature::new(self.context.call_conv);
         for _ in call_arguments {
             signature.params.push(AbiParam::new(pointer));
         }
-        // A hook is a function: it returns the error word, which glue cannot propagate, so an
-        // error escaping a hook ends the program (D15 of `error-returns`).
-        let error_returns = crate::errors::enabled();
-        if error_returns {
-            signature
-                .returns
-                .push(AbiParam::new(crate::errors::ERROR_WORD));
-        }
         let signature = self.builder.import_signature(signature);
-        let call = self
-            .builder
+        self.builder
             .ins()
             .call_indirect(signature, target, call_arguments);
-        if error_returns {
-            let word = self.builder.inst_results(call)[0];
-            crate::errors::fatal_if_error(&mut self.builder, self.context, word)?;
-        }
         Ok(())
     }
 

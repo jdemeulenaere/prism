@@ -63,17 +63,18 @@ static RAISING_DESCRIPTOR: Descriptor = Descriptor {
     duplicate_environment: None,
 };
 
-unsafe extern "C" fn call_raising(environment: *mut u8, composer: u64) -> u64 {
+unsafe extern "C" fn call_raising(environment: *mut u8, composer: u64) {
     let closure = &*(environment as *const RaisingClosure);
-    if closure(Composer(composer)) {
-        prism_runtime::errors::raise(
+    let raises = closure(Composer(composer));
+    // A Rust function called through the protected call raises as its last action, holding
+    // nothing (D9 of `error-unwinding`).
+    if raises {
+        let error = prism_runtime::errors::error(
             prism_runtime::PanicKind::DivisionByZero,
             "",
             std::ptr::null(),
-        )
-        .0
-    } else {
-        0
+        );
+        prism_runtime::unwind::raise(error)
     }
 }
 

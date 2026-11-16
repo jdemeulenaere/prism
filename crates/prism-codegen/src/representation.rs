@@ -97,9 +97,7 @@ pub fn abi_param(ty: MachineType) -> AbiParam {
 /// machine value; a value in memory is its address, and a result in memory is written through
 /// an address passed first, before the arguments, with nothing returned (D10 of
 /// `codegen-aggregates`). Parameters and results without a representation are left out. The
-/// error word is the last value returned (D2 of `error-returns`): the second integer return
-/// register after an integer or pointer result, the first after a `Double` and when nothing
-/// else is returned.
+/// call carries no error (D2 of `error-unwinding`).
 pub fn signature(
     parameters: &[Type],
     result: &Type,
@@ -118,11 +116,6 @@ pub fn signature(
             Some(Representation::Scalar(machine)) => signature.params.push(abi_param(machine)),
             Some(Representation::Empty) | None => {}
         }
-    }
-    if crate::errors::enabled() {
-        signature
-            .returns
-            .push(AbiParam::new(crate::errors::ERROR_WORD));
     }
     signature
 }
@@ -189,20 +182,9 @@ mod tests {
 
     const CALL_CONV: CallConv = CallConv::SystemV;
 
-    /// `signature` as the error word makes it while the convention is behind its switch: the
-    /// word returned last (D2 of `error-returns`).
+    /// `signature` as a function has it: calls carry no error (D2 of `error-unwinding`).
     fn returned(signature: &str) -> String {
-        if !crate::errors::enabled() {
-            return signature.to_string();
-        }
-        let (front, rest) = signature.split_once(')').unwrap();
-        match rest.strip_prefix(" -> ") {
-            Some(results) => {
-                let (results, call_conv) = results.rsplit_once(' ').unwrap();
-                format!("{}) -> {}, i64 {}", front, results, call_conv)
-            }
-            None => format!("{}) -> i64{}", front, rest),
-        }
+        signature.to_string()
     }
 
     #[test]

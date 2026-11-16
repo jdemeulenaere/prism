@@ -34,6 +34,8 @@ mod lowering_tests;
 mod reload_tests;
 #[cfg(test)]
 mod test_support;
+#[cfg(test)]
+mod unwind_tests;
 
 pub use artifact::UnitArtifact;
 pub use dump::{dump_file, dump_instances, DumpError, InstanceDumpError};
@@ -45,7 +47,6 @@ pub use instances::{
 };
 pub use layout::{dump_layouts, Layout, LayoutTable};
 pub use link::{compiled_code_bytes, FunctionTable, Linker, SlotChange, ValueKeys, ValueTable};
-pub use lower::{frame_locals, set_frame_budget};
 pub use program::{Program, RunningProgram, PROGRAM_STACK_SIZE};
 pub use reload::{LiveProgram, PreparedReload, ReloadWrites, SlotKind};
 pub use supported::check_file;

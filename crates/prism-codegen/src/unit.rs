@@ -628,25 +628,20 @@ impl<'m, M: Module> UnitContext<'m, M> {
             RuntimeType::F64 => types::F64,
             RuntimeType::Pointer => self.pointer,
         };
-        // A raising entry's C form: its result through an address passed first, and the
-        // error word as its return value (D5 of `error-returns`).
-        let raising = function.raises_now();
-        if raising && function.result.is_some() {
-            signature.params.push(ir::AbiParam::new(self.pointer));
-        }
         for parameter in function.parameters {
             signature
                 .params
                 .push(crate::representation::abi_param(machine(*parameter)));
         }
-        if raising {
-            signature
-                .returns
-                .push(ir::AbiParam::new(crate::errors::ERROR_WORD));
-        } else if let Some(result) = function.result {
+        if let Some(result) = function.result {
             signature
                 .returns
                 .push(crate::representation::abi_param(machine(result)));
+        }
+        // The register forms of the protected call give the callee's result after the error
+        // (D7 of `error-unwinding`).
+        if prism_runtime::unwind::PAIR_RESULT_ENTRIES.contains(&name) {
+            signature.returns.push(ir::AbiParam::new(types::I64));
         }
         let id = self
             .module
@@ -1285,14 +1280,9 @@ impl<'m, M: Module> UnitContext<'m, M> {
         let symbol = accessor_symbol(path);
         let mut accessor_signature = ir::Signature::new(self.call_conv);
         accessor_signature.returns.push(AbiParam::new(self.pointer));
-        // The accessor returns the error word too: its initializer's, when that raised (D16 of
-        // `error-returns`).
+        // With errors raised, the initializer is called through the protected call (D10 of
+        // `error-unwinding`).
         let error_returns = crate::errors::enabled();
-        if error_returns {
-            accessor_signature
-                .returns
-                .push(AbiParam::new(crate::errors::ERROR_WORD));
-        }
         let id = self.declare_function(&symbol, &accessor_signature)?;
         let mut function =
             Function::with_name_signature(UserFuncName::user(0, id.as_u32()), accessor_signature);
@@ -1345,12 +1335,7 @@ impl<'m, M: Module> UnitContext<'m, M> {
                 .ins()
                 .icmp_imm_s(IntCC::Equal, current, state::DROPPED);
             let unavailable = builder.ins().uextend(pointer, dropped);
-            if error_returns {
-                let none = builder.ins().iconst(crate::errors::ERROR_WORD, 0);
-                builder.ins().return_(&[unavailable, none]);
-            } else {
-                builder.ins().return_(&[unavailable]);
-            }
+            builder.ins().return_(&[unavailable]);
 
             builder.switch_to_block(initialize);
             let marker = builder.ins().iconst(types::I8, state::INITIALIZING);
@@ -1371,15 +1356,32 @@ impl<'m, M: Module> UnitContext<'m, M> {
                 Some(Representation::Memory) => &[storage_address],
                 _ => &[],
             };
-            let call = builder
-                .ins()
-                .call_indirect(signature_ref, target, arguments);
-            let results = builder.inst_results(call).to_vec();
-            if error_returns {
-                // The initializer raised: the program-code window ends, the value stays
-                // uninitialized, so that the next read runs the initializer again, and the
-                // reader gets the error.
-                let word = *results.last().expect("the initializer's error word");
+            let results = if error_returns {
+                // The initializer is called through the protected call, the shape a `try`
+                // takes (D10 and D22 of `error-unwinding`): when it raised, the program-code
+                // window ends, the value stays uninitialized, so that the next read runs the
+                // initializer again, and the error is raised again in the reader.
+                let float = matches!(
+                    value_representation,
+                    Some(Representation::Scalar(machine)) if machine.is_float()
+                );
+                let (word, result) = if float {
+                    let (word, address) = crate::errors::protected_call_through_memory(
+                        &mut builder,
+                        self,
+                        target,
+                        &[],
+                    )?;
+                    (word, Some(address))
+                } else {
+                    let argument = match value_representation {
+                        Some(Representation::Memory) => storage_address,
+                        _ => builder.ins().iconst(pointer, 0),
+                    };
+                    let (word, result) =
+                        crate::errors::protected_call(&mut builder, self, target, &[argument])?;
+                    (word, Some(result))
+                };
                 let failed = builder.create_block();
                 let succeeded = builder.create_block();
                 builder.set_cold_block(failed);
@@ -1389,10 +1391,27 @@ impl<'m, M: Module> UnitContext<'m, M> {
                 builder.ins().call(end, &[pushed]);
                 let marker = builder.ins().iconst(types::I8, state::UNINITIALIZED);
                 builder.ins().store(flags, marker, state_address, 0);
-                let null = builder.ins().iconst(pointer, 0);
-                builder.ins().return_(&[null, word]);
+                crate::errors::unwind(&mut builder, self, word)?;
                 builder.switch_to_block(succeeded);
-            }
+                match (value_representation, result) {
+                    (Some(Representation::Scalar(machine)), Some(result)) if float => {
+                        vec![builder.ins().load(machine, flags, result, 16)]
+                    }
+                    (Some(Representation::Scalar(machine)), Some(result)) => {
+                        vec![if machine.bits() < 64 {
+                            builder.ins().ireduce(machine, result)
+                        } else {
+                            result
+                        }]
+                    }
+                    _ => Vec::new(),
+                }
+            } else {
+                let call = builder
+                    .ins()
+                    .call_indirect(signature_ref, target, arguments);
+                builder.inst_results(call).to_vec()
+            };
             if let (Some(Representation::Scalar(_)), Some(value)) =
                 (value_representation, results.first())
             {
@@ -1413,12 +1432,7 @@ impl<'m, M: Module> UnitContext<'m, M> {
             builder.ins().jump(done, &[]);
 
             builder.switch_to_block(done);
-            if error_returns {
-                let none = builder.ins().iconst(crate::errors::ERROR_WORD, 0);
-                builder.ins().return_(&[storage_address, none]);
-            } else {
-                builder.ins().return_(&[storage_address]);
-            }
+            builder.ins().return_(&[storage_address]);
             builder.seal_all_blocks();
             builder.finalize(self.module.target_config());
         }

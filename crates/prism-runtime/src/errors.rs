@@ -2,8 +2,9 @@
 //! generated code calls to raise one, and the report of an error that reached code of the
 //! runtime.
 //!
-//! Every generated function returns an error word after its result: zero, or the reference of
-//! an error object, which whoever handles the error owns and releases. An error object has the
+//! A raised error is an error object that unwinds to the nearest protected call
+//! ([`crate::unwind`]), which gives it as an [`ErrorWord`]; whoever handles the error owns and
+//! releases it. An error object has the
 //! standard header and a descriptor of the runtime ([`ERROR_DESCRIPTOR`], `prism::RuntimeError`,
 //! which holds no reference), so the allocation check counts it like any object, and its
 //! creation site is the location that raised it. Its contents are the error's kind, its
@@ -21,8 +22,9 @@ use std::cell::Cell;
 /// they do.
 static ENABLED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
-/// Whether functions return an error word and errors are raised (`PRISM_ERROR_RETURNS=1`),
-/// read once per process (D19 of `error-returns`). Inlined into the runtimes' calls of program
+/// Whether errors are raised (`PRISM_ERROR_RETURNS=1`), read once per process: by unwinding to
+/// the nearest protected call (D16 of `error-unwinding`; the switch keeps the name it had when
+/// it selected the error word). Inlined into the runtimes' calls of program
 /// code, where it is one load and a compare: the switch off must cost those paths nothing.
 #[inline]
 pub fn enabled() -> bool {
@@ -64,17 +66,6 @@ impl ErrorWord {
     #[inline]
     pub fn is_error(self) -> bool {
         self.0 != 0
-    }
-
-    /// The word a call of generated code returned in `register`: the error, or [`Self::NONE`]
-    /// when the mechanism is off and the register holds whatever the callee left there.
-    #[inline]
-    pub fn from_register(register: u64) -> ErrorWord {
-        if enabled() {
-            ErrorWord(register)
-        } else {
-            ErrorWord::NONE
-        }
     }
 }
 
@@ -182,18 +173,20 @@ unsafe fn make(
 }
 
 /// The error `kind` with no detail beyond `text`, raised at `location`: what the runtime's own
-/// raising entry points make, at their caller's location (D5).
+/// raising entry points make, at their caller's location (D5), and raise as their last action
+/// (D9 of `error-unwinding`).
 ///
 /// # Safety
 ///
 /// As for [`prism_rt_raise`].
-pub unsafe fn raise(kind: PanicKind, text: &'static str, location: *const Location) -> ErrorWord {
+pub unsafe fn error(kind: PanicKind, text: &'static str, location: *const Location) -> ErrorWord {
     make(kind, 0, text.as_ptr(), text.len(), [0; 2], location)
 }
 
 /// Raises the error of code `kind` with the static text `text` (an operator, a value's name) at
-/// `location`, and gives its word (D5 of `error-returns`). Called by generated code from the
-/// cold block of a failed check.
+/// `location`: makes the error object, whose creation site is `location`, and unwinds (D5 of
+/// `error-returns`, D9 of `error-unwinding`). Called by generated code from the cold block of a
+/// failed check; never returns.
 ///
 /// # Safety
 ///
@@ -205,9 +198,10 @@ pub unsafe extern "C" fn prism_rt_raise(
     text: *const u8,
     text_length: usize,
     location: *const Location,
-) -> u64 {
+) -> ! {
     let kind = PanicKind::from_code(kind).unwrap_or(PanicKind::Unreachable);
-    make(kind, 0, text, text_length, [0; 2], location).0
+    let word = make(kind, 0, text, text_length, [0; 2], location);
+    crate::unwind::raise(word)
 }
 
 /// Raises "list index <i> out of range for size <n>" at `location`.
@@ -220,16 +214,16 @@ pub unsafe extern "C" fn prism_rt_raise_list_index(
     index: i64,
     size: i64,
     location: *const Location,
-) -> u64 {
-    make(
+) -> ! {
+    let word = make(
         PanicKind::ListIndexOutOfRange,
         0,
         std::ptr::null(),
         0,
         [index as u64, size as u64],
         location,
-    )
-    .0
+    );
+    crate::unwind::raise(word)
 }
 
 /// Raises "string index <i> out of range for length <n>" at `location`.
@@ -258,16 +252,16 @@ pub(crate) unsafe fn raise_string_index(
 ///
 /// As for [`prism_rt_raise`].
 #[no_mangle]
-pub unsafe extern "C" fn prism_rt_raise_list_empty(location: *const Location) -> u64 {
-    make(
+pub unsafe extern "C" fn prism_rt_raise_list_empty(location: *const Location) -> ! {
+    let word = make(
         PanicKind::EmptyList,
         0,
         std::ptr::null(),
         0,
         [0; 2],
         location,
-    )
-    .0
+    );
+    crate::unwind::raise(word)
 }
 
 /// Raises the error of a failed cast of `word` to the type named `name`, tested against
@@ -286,7 +280,23 @@ pub unsafe extern "C" fn prism_rt_raise_class_cast(
     name: *const u8,
     name_length: usize,
     location: *const Location,
-) -> u64 {
+) -> ! {
+    let word = class_cast_error(word, descriptor, name, name_length, location);
+    crate::unwind::raise(word)
+}
+
+/// The error of a failed cast, which [`prism_rt_raise_class_cast`] raises.
+///
+/// # Safety
+///
+/// As for [`prism_rt_raise_class_cast`].
+unsafe fn class_cast_error(
+    word: u64,
+    descriptor: *const TypeDescriptor,
+    name: *const u8,
+    name_length: usize,
+    location: *const Location,
+) -> ErrorWord {
     let (flags, found) = if prism_object::word::is_reference(word) {
         let held = (*ObjectHeader::of(word as *mut u8)).descriptor;
         let mut flags = FOUND_REFERENCE;
@@ -311,7 +321,6 @@ pub unsafe extern "C" fn prism_rt_raise_class_cast(
         [found, 0],
         location,
     )
-    .0
 }
 
 /// The kind of the error `word` refers to.
@@ -451,19 +460,21 @@ mod tests {
         let site = Box::leak(Box::new(location()));
         // SAFETY: a static location; the words are released below.
         unsafe {
-            let word = ErrorWord(prism_rt_raise(
-                PanicKind::DivisionByZero as u32,
-                std::ptr::null(),
-                0,
-                site,
-            ));
+            let word = error(PanicKind::DivisionByZero, "", site);
             assert_eq!(kind_of(word), PanicKind::DivisionByZero);
             assert_eq!(
                 report_text(word),
                 "panic: division by zero\n  at main.prism:3:9\n"
             );
             crate::object::prism_rt_object_release(word.0 as *mut u8);
-            let word = ErrorWord(prism_rt_raise_list_index(-1, 4, site));
+            let word = make(
+                PanicKind::ListIndexOutOfRange,
+                0,
+                std::ptr::null(),
+                0,
+                [-1i64 as u64, 4],
+                site,
+            );
             assert_eq!(
                 report_text(word),
                 "panic: list index -1 out of range for size 4\n  at main.prism:3:9\n"

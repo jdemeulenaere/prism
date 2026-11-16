@@ -374,14 +374,9 @@ fn an_error_that_is_never_released() {
         prism_runtime::start(Vec::new(), true);
         // SAFETY: a static location; the word is kept, never released.
         let word = unsafe {
-            prism_runtime::errors::prism_rt_raise(
-                prism_runtime::PanicKind::DivisionByZero as u32,
-                std::ptr::null(),
-                0,
-                &SITE,
-            )
+            prism_runtime::errors::error(prism_runtime::PanicKind::DivisionByZero, "", &SITE)
         };
-        assert_ne!(word, 0);
+        assert!(word.is_error());
         std::process::exit(prism_runtime::finish());
     }
     let (_, stderr, status) = run_child(name);
@@ -402,16 +397,9 @@ fn an_error_reported_at_a_boundary_is_freed() {
         prism_runtime::start(Vec::new(), true);
         // SAFETY: a static location; the report takes the word over.
         unsafe {
-            let word = prism_runtime::errors::prism_rt_raise(
-                prism_runtime::PanicKind::DivisionByZero as u32,
-                std::ptr::null(),
-                0,
-                &SITE,
-            );
-            prism_runtime::errors::report_uncaught(
-                prism_runtime::errors::ErrorWord(word),
-                prism_runtime::errors::Boundary::Entry,
-            );
+            let word =
+                prism_runtime::errors::error(prism_runtime::PanicKind::DivisionByZero, "", &SITE);
+            prism_runtime::errors::report_uncaught(word, prism_runtime::errors::Boundary::Entry);
         }
         std::process::exit(prism_runtime::finish());
     }

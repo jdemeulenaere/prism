@@ -1,2 +1,2 @@
 panic: uninitialized property: 'own' of main::Derived was read before it was initialized
-  at main.prism:17:31
+  at main.prism:18:31

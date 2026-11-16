@@ -128,16 +128,33 @@ impl Program {
                     prism_compose::reload::reload_applied,
                 ));
                 prism_runtime::start(arguments, check_allocations);
+                // This thread runs the program's generated code, with no shadow frame and no
+                // protected call yet; checked runs verify what a raise leaves and where
+                // generated code is called from (D11 and D12 of `error-unwinding`).
+                prism_runtime::unwind::reset();
+                if check_allocations {
+                    prism_runtime::unwind::arm_checks();
+                } else {
+                    prism_runtime::unwind::disarm_checks();
+                }
                 // The stack grows down from about here: generated code raises "stack overflow"
                 // before it reaches the end (D27).
                 let top = 0u8;
                 let top = std::hint::black_box(std::ptr::addr_of!(top)) as usize;
                 prism_runtime::set_stack_limit(top, PROGRAM_STACK_SIZE);
-                // SAFETY: `address` is the compiled `main`, whose signature `find_main` checked:
-                // no parameters, no result but the error word, the host's C calling
-                // convention.
-                let main: extern "C" fn() -> u64 = unsafe { std::mem::transmute(address) };
-                let error = prism_runtime::errors::ErrorWord::from_register(main());
+                // `main` is called through the protected call when errors are raised, which gives
+                // the error that unwound to it (D7 of `error-unwinding`), and directly otherwise.
+                let error = if prism_runtime::errors::enabled() {
+                    let mut arguments = [0u64; 8];
+                    // SAFETY: `address` is the compiled `main`, whose signature `find_main`
+                    // checked: no parameters, no result, the host's C calling convention.
+                    unsafe { prism_runtime::unwind::protected_call(address, &mut arguments) }
+                } else {
+                    // SAFETY: as above.
+                    let main: extern "C" fn() = unsafe { std::mem::transmute(address) };
+                    main();
+                    prism_runtime::errors::ErrorWord::NONE
+                };
                 // The program's entry is a boundary: an error that reached it is reported as
                 // the run's end, its frames having released what they held, and the run ends
                 // as one whose `main` returned, with status 101 unless the allocation check

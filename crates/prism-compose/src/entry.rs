@@ -14,6 +14,8 @@ use crate::group::GroupKind;
 use crate::handle::Handle;
 use crate::observation::Observations;
 use crate::slot::SlotType;
+use prism_runtime::errors::ErrorWord;
+use prism_runtime::unwind::raise_on_error;
 use prism_runtime::{
     panic_at_caller, panic_without_location, CallerLocation, FunctionValue, PanicKind, PrismString,
 };
@@ -26,7 +28,9 @@ fn or_misuse<T>(result: ComposeResult<T>) -> T {
     }
 }
 
-/// Starts a composition of `content` with the node tree applier and runs its first pass.
+/// Starts a composition of `content` with the node tree applier and runs its first pass. A
+/// composition whose first pass raised is disposed, and the pass's error raised once the pass
+/// ended (D9 of `error-unwinding`).
 ///
 /// # Safety
 ///
@@ -34,10 +38,10 @@ fn or_misuse<T>(result: ComposeResult<T>) -> T {
 #[no_mangle]
 pub unsafe extern "C" fn prism_compose_start(content: *mut u8) -> u64 {
     let content = FunctionValue::read_from(content);
-    or_misuse(Composition::start(Box::new(NodeTree::new()), content)).word()
+    raise_on_error(start(content.into()))
 }
 
-/// Replaces a composition's content and recomposes its root.
+/// Replaces a composition's content and recomposes its root, raising the pass's error.
 ///
 /// # Safety
 ///
@@ -45,7 +49,7 @@ pub unsafe extern "C" fn prism_compose_start(content: *mut u8) -> u64 {
 #[no_mangle]
 pub unsafe extern "C" fn prism_compose_set_content(composition: u64, content: *mut u8) {
     let content = FunctionValue::read_from(content);
-    or_misuse(Composition::set_content(Handle(composition), content))
+    raise_on_error(set_content(composition, content.into()))
 }
 
 /// Starts a composition of the composable `content`, a function value moved in, which the
@@ -59,7 +63,7 @@ pub unsafe extern "C" fn prism_compose_set_content(composition: u64, content: *m
 #[no_mangle]
 pub unsafe extern "C" fn prism_compose_start_composable(content: *mut u8) -> u64 {
     let content = RootContent::Composable(FunctionValue::read_from(content));
-    or_misuse(Composition::start(Box::new(NodeTree::new()), content)).word()
+    raise_on_error(start(content))
 }
 
 /// Replaces a composition's content by the composable `content`, a function value the
@@ -71,130 +75,45 @@ pub unsafe extern "C" fn prism_compose_start_composable(content: *mut u8) -> u64
 #[no_mangle]
 pub unsafe extern "C" fn prism_compose_set_composable(composition: u64, content: *mut u8) {
     let content = RootContent::Composable(FunctionValue::read_from(content));
-    or_misuse(Composition::set_content(Handle(composition), content))
+    raise_on_error(set_content(composition, content))
 }
 
-// The C forms of the entries that drive a composition and check states, which raise (D5 and
-// D13 of `error-returns`): a result through an address passed first, and the error word
-// returned, which is the error of a pass that raised, after the pass ended.
-
-/// [`prism_compose_start`], raising: a composition whose first pass raised is disposed before
-/// the error is returned, since its caller never gets it.
-///
-/// # Safety
-///
-/// As [`prism_compose_start`]; `result` must point at writable storage for an `Int`.
-#[no_mangle]
-pub unsafe extern "C" fn prism_compose_start_raising(result: *mut u64, content: *mut u8) -> u64 {
-    let content = FunctionValue::read_from(content);
-    start_raising(result, content.into())
-}
-
-/// [`prism_compose_start_composable`], raising.
-///
-/// # Safety
-///
-/// As [`prism_compose_start_composable`]; `result` must point at writable storage for an
-/// `Int`.
-#[no_mangle]
-pub unsafe extern "C" fn prism_compose_start_composable_raising(
-    result: *mut u64,
-    content: *mut u8,
-) -> u64 {
-    let content = RootContent::Composable(FunctionValue::read_from(content));
-    start_raising(result, content)
-}
-
-/// Starts a composition of `content` and gives its handle through `result`, or disposes it and
-/// gives its first pass's error.
-unsafe fn start_raising(result: *mut u64, content: RootContent) -> u64 {
+/// Starts a composition of `content`: its handle, or the error of its first pass after the
+/// composition was disposed, since its caller never gets it.
+fn start(content: RootContent) -> Result<u64, ErrorWord> {
     let composition = or_misuse(Composition::start(Box::new(NodeTree::new()), content));
     let error = Composition::take_error();
     if error.is_error() {
         or_misuse(Composition::dispose(composition));
-        return error.0;
+        return Err(error);
     }
-    *result = composition.word();
-    0
+    Ok(composition.word())
 }
 
-/// [`prism_compose_set_content`], raising.
-///
-/// # Safety
-///
-/// As [`prism_compose_set_content`].
-#[no_mangle]
-pub unsafe extern "C" fn prism_compose_set_content_raising(
-    composition: u64,
-    content: *mut u8,
-) -> u64 {
-    let content = FunctionValue::read_from(content);
+/// Replaces the content of `composition`: the error of the pass that recomposed it, if any.
+fn set_content(composition: u64, content: RootContent) -> Result<(), ErrorWord> {
     or_misuse(Composition::set_content(Handle(composition), content));
-    Composition::take_error().0
-}
-
-/// [`prism_compose_set_composable`], raising.
-///
-/// # Safety
-///
-/// As [`prism_compose_set_composable`].
-#[no_mangle]
-pub unsafe extern "C" fn prism_compose_set_composable_raising(
-    composition: u64,
-    content: *mut u8,
-) -> u64 {
-    let content = RootContent::Composable(FunctionValue::read_from(content));
-    or_misuse(Composition::set_content(Handle(composition), content));
-    Composition::take_error().0
-}
-
-/// [`prism_compose_recompose`], raising.
-///
-/// # Safety
-///
-/// `result` must point at writable storage for a `Bool`.
-#[no_mangle]
-pub unsafe extern "C" fn prism_compose_recompose_raising(result: *mut u8, composition: u64) -> u64 {
-    let ran = or_misuse(Composition::recompose(Handle(composition)));
-    let error = Composition::take_error();
-    if error.is_none() {
-        *result = u8::from(ran);
+    match Composition::take_error() {
+        error if error.is_error() => Err(error),
+        _ => Ok(()),
     }
-    error.0
 }
 
-/// [`prism_compose_check_write`], raising the error at the caller's `location`.
-///
-/// # Safety
-///
-/// `location` must point at a caller location record of generated code.
-#[no_mangle]
-pub unsafe extern "C" fn prism_compose_check_write_raising(location: *const CallerLocation) -> u64 {
-    if Observations::check_write() {
-        return 0;
-    }
-    prism_runtime::errors::raise(PanicKind::StateWrittenDuringComposition, "", location).0
-}
-
-/// [`prism_compose_check_create`], raising the error at the caller's `location`.
-///
-/// # Safety
-///
-/// `location` must point at a caller location record of generated code.
-#[no_mangle]
-pub unsafe extern "C" fn prism_compose_check_create_raising(
-    location: *const CallerLocation,
-) -> u64 {
-    if Observations::check_create() {
-        return 0;
-    }
-    prism_runtime::errors::raise(PanicKind::StateCreatedDuringComposition, "", location).0
-}
-
-/// Runs a pass when a scope of the composition is invalid; 1 when it ran one.
+/// Runs a pass when a scope of the composition is invalid; 1 when it ran one. The pass's error
+/// is raised once it ended.
 #[no_mangle]
 pub extern "C" fn prism_compose_recompose(composition: u64) -> u8 {
-    or_misuse(Composition::recompose(Handle(composition))) as u8
+    // SAFETY: this frame holds nothing once `recompose` returned.
+    unsafe { raise_on_error(recompose(composition)) }
+}
+
+/// Recomposes `composition`: whether a pass ran, or its error.
+fn recompose(composition: u64) -> Result<u8, ErrorWord> {
+    let ran = or_misuse(Composition::recompose(Handle(composition)));
+    match Composition::take_error() {
+        error if error.is_error() => Err(error),
+        _ => Ok(u8::from(ran)),
+    }
 }
 
 /// Disposes a composition.
@@ -492,9 +411,31 @@ pub unsafe extern "C" fn prism_compose_keep_for_readers(
 /// `location` must point at a caller location record of generated code.
 #[no_mangle]
 pub unsafe extern "C" fn prism_compose_check_write(location: *const CallerLocation) {
-    if !Observations::check_write() {
-        panic_at_caller(PanicKind::StateWrittenDuringComposition, "", location)
+    raise_on_error(check(
+        Observations::check_write(),
+        PanicKind::StateWrittenDuringComposition,
+        location,
+    ))
+}
+
+/// The state check that `passed`, or the error `kind` at the caller's `location`: raised with
+/// errors raised, fatal otherwise.
+///
+/// # Safety
+///
+/// `location` must point at a caller location record of generated code.
+unsafe fn check(
+    passed: bool,
+    kind: PanicKind,
+    location: *const CallerLocation,
+) -> Result<(), ErrorWord> {
+    if passed {
+        return Ok(());
     }
+    if !prism_runtime::errors::enabled() {
+        panic_at_caller(kind, "", location)
+    }
+    Err(prism_runtime::errors::error(kind, "", location))
 }
 
 /// Ends the program with `state created during composition outside remember` at the caller's
@@ -506,9 +447,11 @@ pub unsafe extern "C" fn prism_compose_check_write(location: *const CallerLocati
 /// `location` must point at a caller location record of generated code.
 #[no_mangle]
 pub unsafe extern "C" fn prism_compose_check_create(location: *const CallerLocation) {
-    if !Observations::check_create() {
-        panic_at_caller(PanicKind::StateCreatedDuringComposition, "", location)
-    }
+    raise_on_error(check(
+        Observations::check_create(),
+        PanicKind::StateCreatedDuringComposition,
+        location,
+    ))
 }
 
 /// Starts program code, a top-level value's initializer, a creation window: it may create

@@ -597,13 +597,13 @@ pub fn compiler_identity_in(directory: &Path) -> Option<ContentHash> {
     })
 }
 
-/// The compiler's version as its identity takes it: the package's, with the error-return
-/// switch while the convention is behind it, so that check entries and records made with and
-/// without the switch never mix (D18 of `error-returns`).
+/// The compiler's version as its identity takes it: the package's, with the switch that raises
+/// errors while it exists, so that check entries and records made with and without it never mix
+/// (D16 of `error-unwinding`).
 fn compiler_version() -> String {
     let mut version = env!("CARGO_PKG_VERSION").to_string();
     if prism_runtime::errors::enabled() {
-        version.push_str("+error-returns");
+        version.push_str("+errors-raised");
     }
     version
 }

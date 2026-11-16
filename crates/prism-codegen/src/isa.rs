@@ -97,10 +97,10 @@ pub fn target_identity() -> Result<String, BackendError> {
             let normal = isa().map_err(|error| error.to_string())?;
             let large = large_function_isa().map_err(|error| error.to_string())?;
             let mut identity = identity_of(&[&*normal, &*large]);
-            // Code compiled with and without the error word never mixes (D18 of
-            // `error-returns`).
+            // Code compiled with errors raised and fatal never mixes (D16 of
+            // `error-unwinding`).
             if crate::errors::enabled() {
-                identity.push_str("error returns\n");
+                identity.push_str("errors raised\n");
             }
             Ok(identity)
         })
@@ -150,7 +150,7 @@ mod tests {
         let large = large_function_isa().unwrap();
         let expected = identity_of(&[&*normal, &*large]);
         if crate::errors::enabled() {
-            assert_eq!(identity, expected + "error returns\n");
+            assert_eq!(identity, expected + "errors raised\n");
         } else {
             assert_eq!(identity, expected);
         }

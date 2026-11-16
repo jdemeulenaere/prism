@@ -132,15 +132,24 @@ impl<M: Module> UnitContext<'_, M> {
             .ins()
             .load(pointer, flags, descriptor, offset as i32);
         let code = builder.ins().load(pointer, flags, slot, 0);
-        let member_signature = builder.import_signature(member_signature);
-        let call = builder.ins().call_indirect(member_signature, code, &values);
-        let mut results = builder.inst_results(call).to_vec();
-        // Under `error-returns`, the member returns the error word last, which an entry has
-        // no way to give: an error escaping it ends the program (D15 of `error-returns`).
-        if crate::errors::enabled() {
-            let word = results.pop().expect("the error word");
+        // With errors raised, the member is called through the protected call: an entry has no
+        // way to give an error, so one escaping it ends the program (D10 of
+        // `error-unwinding`).
+        let results = if crate::errors::enabled() {
+            let (word, result) = crate::errors::protected_call(&mut builder, self, code, &values)?;
             crate::errors::fatal_if_error(&mut builder, self, word)?;
-        }
+            match member_signature.returns.first() {
+                Some(returned) if returned.value_type.bits() < 64 => {
+                    vec![builder.ins().ireduce(returned.value_type, result)]
+                }
+                Some(_) => vec![result],
+                None => Vec::new(),
+            }
+        } else {
+            let member_signature = builder.import_signature(member_signature);
+            let call = builder.ins().call_indirect(member_signature, code, &values);
+            builder.inst_results(call).to_vec()
+        };
         builder.ins().return_(&results);
         builder.seal_all_blocks();
         builder.finalize(config);
