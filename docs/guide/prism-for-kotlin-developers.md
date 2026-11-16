@@ -109,6 +109,15 @@ val store = TodoStore.open("todos.db")     // throws StoreError
 
 `prism bindings core` prints what you see: a struct as a data class, an enum as an enum or sealed class, a trait as an interface, `Option<T>` as `T?`, `Vec<T>` as `List<T>`, a closure as a lambda, `async fn` as `suspend fun`, a `Stream` as a `Flow`. A Rust function runs on the UI thread unless it is exported with `#[prism::export(background)]`, which makes it a `suspend fun`. Use a crates.io crate through a crate of your own.
 
+## 8. Numbers
+
+`Byte`, `Short`, `Int`, `Long`, `Float` and `Double` compute, convert, wrap and print as in Kotlin. What is missing or differs today:
+
+- **Not yet:** unsigned types (`UInt`, `1u`), the companion constants (`Int.MAX_VALUE`: write the number), `LongRange` and `CharRange`, `downTo` and `step` (a `for` runs over an `Int` range, `a..b` or `a..<b`), `hashCode()` called on a number rather than on an `Any`, and `c += 1` or `c++` on a `Char` (write `c = c + 1`).
+- **Rejected where Kotlin accepts:** a bit function of literals given to a `Long` (`val m: Long = 1 shl 40`): write `1L shl 40`, which is what you meant, since Kotlin computes `1 shl 40` in `Int` (256).
+- **Accepted where Kotlin 2 rejects:** an integer literal compared with a `Long` (`x == 0`), the literal `-9223372036854775808`, and a call `f(3)` between `f(Short)` and `f(Long)`, which takes the `Long`.
+- **`==` of structures and lists compares `Float` and `Double` parts as numbers**, so NaN differs from itself and `0.0` equals `-0.0` inside a `List<Double>` (`contains`, `indexOf`) or a struct, where Kotlin's `equals` says the opposite. Through `Any` the two languages agree.
+
 ## The same as Kotlin, in case you wonder
 
 - `Int` has 32 bits and wraps; `Long`, `Float` and `Double` exist, with `1L` and `1f`.
