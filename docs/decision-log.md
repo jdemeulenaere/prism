@@ -72,6 +72,8 @@ Rejected: Cranelift's `try_call` with an unwinder (no run-time test, but the sam
 
 Would reverse it: the per-call test costing more than 3% on real app frames under the decided memory model, or x86-64 behaving much worse than arm64 (not measured yet).
 
+**Reopened on 2026-11-16.** The implementation (`error-returns`, behind `PRISM_ERROR_RETURNS=1`) meets every run-time bound and misses the compile-time ones by two to three times this entry's figures: pipeline +13% to +27% on ordinary stress shapes, code generation +11% to +30%, the cold first frame +5.8 ms. Compile time was not among the reasons to reverse above; it should have been. The mechanism stays off by default while a spike measures unwinding to a protected call with frames that record what they hold, which has no edge per call. The next entry on errors replaces or confirms this one.
+
 ## D-009 (2026-11-14): Generic code is compiled once, over a uniform word
 
 Type arguments are erased, as on the JVM. Every generic function, class and interface has one compiled body. A value in a generic position is a 64-bit word: null, a pointer to an object, or a tagged immediate that carries a 32-bit value (`Int`, `Float`, `Char`, `Boolean`, `Byte`, `Short`, or a value class over one) together with its type. `Long`, `Double` and value classes over them are boxed there. Typed code keeps primitives raw, `inline` functions are expanded at their calls, and the library provides Kotlin's primitive arrays and Compose's primitive state holders. Data classes are objects for now. The design is [`design/generics.md`](design/generics.md).
