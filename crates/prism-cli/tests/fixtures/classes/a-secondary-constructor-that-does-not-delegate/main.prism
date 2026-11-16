@@ -1,0 +1,5 @@
+// expect: E4044
+class Point(val x: Int) {
+    constructor(a: Int, b: Int) {
+    }
+}

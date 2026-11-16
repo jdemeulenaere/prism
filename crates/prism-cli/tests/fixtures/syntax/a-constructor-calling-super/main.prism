@@ -1,0 +1,6 @@
+// expect: ok
+open class A(val n: Int, val m: Int)
+
+class B : A {
+    constructor(x: Int) : super(x, 1) {}
+}

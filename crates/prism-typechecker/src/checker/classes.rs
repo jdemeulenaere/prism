@@ -210,6 +210,31 @@ fn abi_function_key(
     }
 }
 
+/// Whether the class `class` has a primary constructor: a parameter list, or no secondary
+/// constructor (then an implied one without parameters).
+pub(super) fn has_primary_constructor(class: &ClassDecl) -> bool {
+    class.constructor.is_some() || class.secondary_constructors().next().is_none()
+}
+
+/// Gives the symbols of a class's constructors their parameter types when they are overloads:
+/// one that other files see when another such one exists, a private one when any other does
+/// (D13 of `overloads`).
+pub(super) fn set_constructor_signatures(constructors: &mut [Constructor]) {
+    let all = constructors.len();
+    let visible = constructors
+        .iter()
+        .filter(|constructor| constructor.visibility != Visibility::Private)
+        .count();
+    for constructor in constructors.iter_mut() {
+        let overloaded = if constructor.visibility == Visibility::Private {
+            all > 1
+        } else {
+            visible > 1
+        };
+        constructor.symbol.set_signature(overloaded);
+    }
+}
+
 /// The parameter types of the function symbol `symbol` as its declaration writes them.
 pub(crate) fn written_parameters(symbol: &Symbol) -> prism_typed_tree::Signature {
     symbol
@@ -662,18 +687,9 @@ impl TypeChecker {
         // parameter written with `val` or `var`.
         let constructor_path =
             DeclarationPath::new(self.module_path.clone(), &class.qualified_name);
-        let secondary = class.secondary_constructors().next();
-        if let Some(constructor) = secondary {
-            // They are resolved as overloads, among the class's constructors (D9 and D12).
-            self.invalid_class(
-                format!(
-                    "class '{}': secondary constructors are not supported yet",
-                    class.name
-                ),
-                Some("give the primary constructor default values, or declare a function that constructs the object".to_string()),
-                constructor.span,
-            );
-        }
+        // A class whose header has no parameter list and that declares secondary constructors
+        // has no primary constructor (D6 of `class-constructors-and-overloads`).
+        let has_primary = has_primary_constructor(class);
         let parameters: Vec<&prism_ast::ConstructorParam> = class
             .constructor
             .as_ref()
@@ -724,7 +740,7 @@ impl TypeChecker {
         }
         // An interface has no constructor; an abstract class's is called only by its
         // subclasses' constructors (D5 of `interfaces-and-inheritance`).
-        if !interface {
+        if !interface && has_primary {
             let names: Vec<String> = parameters.iter().map(|p| p.param.name.clone()).collect();
             let defaults = parameters
                 .iter()
@@ -759,9 +775,62 @@ impl TypeChecker {
             .with_module(self.module_path.clone())
             .with_vararg(parameters.iter().position(|p| p.param.is_vararg));
             constructors.push(Constructor { visibility, symbol });
+        }
+        // The secondary constructors, functions named like the class too, in written order.
+        if !interface {
+            for secondary in class.secondary_constructors() {
+                let names: Vec<String> = secondary.params.iter().map(|p| p.name.clone()).collect();
+                let defaults = secondary
+                    .params
+                    .iter()
+                    .enumerate()
+                    .map(|(index, parameter)| {
+                        parameter.default_value.as_ref().map(|default| {
+                            prism_ast::default_inputs(default, None, false, &names[..index])
+                        })
+                    })
+                    .collect();
+                let params: Vec<Type> = secondary
+                    .params
+                    .iter()
+                    .map(|parameter| {
+                        self.check_annotation_names(&parameter.ty);
+                        self.parameter_type(parameter)
+                    })
+                    .collect();
+                let fn_type = Type::Fn {
+                    is_compose: false,
+                    receiver: false,
+                    kinds: secondary.params.iter().map(|p| p.kind).collect(),
+                    params,
+                    ret: Box::new(class_ty.clone()),
+                };
+                let visibility = secondary.visibility.unwrap_or(Visibility::Public);
+                let symbol = Symbol::function_with_defaults(
+                    class.qualified_name.clone(),
+                    fn_type,
+                    names,
+                    defaults,
+                    visibility,
+                    self.current_package.clone(),
+                    secondary.span,
+                )
+                .with_module(self.module_path.clone())
+                .with_vararg(secondary.params.iter().position(|p| p.is_vararg));
+                constructors.push(Constructor { visibility, symbol });
+            }
+            // Several constructors are overloads: their symbols carry their parameter types
+            // (D2 of `class-constructors-and-overloads`, D13 of `overloads`).
+            set_constructor_signatures(&mut constructors);
             // A constructor tracks its caller: an object's creation site is the construction
             // expression (D12).
-            self.track_caller.insert(constructor_path);
+            for constructor in &constructors {
+                self.track_caller.insert(
+                    constructor_path
+                        .clone()
+                        .with_signature(constructor.symbol.signature()),
+                );
+            }
         }
 
         let mut function_counts: HashMap<&str, usize> = HashMap::new();
@@ -1280,8 +1349,13 @@ impl TypeChecker {
                     visibility: constructor.visibility,
                     symbol: function(constructor, id.name.clone()),
                 });
-                self.track_caller
-                    .insert(DeclarationPath::new(id.module.clone(), id.name.clone()));
+            }
+            set_constructor_signatures(&mut info.constructors);
+            for constructor in &info.constructors {
+                self.track_caller.insert(
+                    DeclarationPath::new(id.module.clone(), id.name.clone())
+                        .with_signature(constructor.symbol.signature()),
+                );
             }
             for member in &class.functions {
                 self.note_receiver_name(&member.name);
@@ -2071,14 +2145,204 @@ impl TypeChecker {
         let Some(info) = self.classes.get(id) else {
             return;
         };
-        if info.is_extensible() {
-            let is_abstract = info.is_abstract;
-            self.check_constructor_body(class, id, ConstructorBody::Initializer);
-            if !is_abstract {
-                self.check_constructor_body(class, id, ConstructorBody::Allocating);
+        let (extensible, is_abstract) = (info.is_extensible(), info.is_abstract);
+        let secondaries: Vec<&prism_ast::SecondaryConstructor> =
+            class.secondary_constructors().collect();
+        if secondaries.is_empty() {
+            if extensible {
+                self.check_constructor_body(class, id, ConstructorBody::Initializer, None, 0);
+                if !is_abstract {
+                    self.check_constructor_body(class, id, ConstructorBody::Allocating, None, 0);
+                }
+            } else {
+                self.check_constructor_body(class, id, ConstructorBody::Whole, None, 0);
             }
-        } else {
-            self.check_constructor_body(class, id, ConstructorBody::Whole);
+            return;
+        }
+        // Every constructor of a class with secondary ones has an initializer, which a
+        // delegation and a subclass call, and an allocating function (D6 of
+        // `class-constructors-and-overloads`).
+        let has_primary = class.constructor.is_some();
+        if has_primary {
+            self.check_constructor_body(class, id, ConstructorBody::Initializer, None, 0);
+            if !is_abstract {
+                self.check_constructor_body(class, id, ConstructorBody::Allocating, None, 0);
+            }
+        }
+        let first = usize::from(has_primary);
+        let mut initializers_reported = has_primary;
+        for (offset, secondary) in secondaries.iter().enumerate() {
+            let mut view = self.secondary_view(class, id, secondary);
+            // No `super(...)` calls the superclass's constructor without arguments, which it
+            // must have (Kotlin's "explicit 'this' or 'super' call is required").
+            if !has_primary && secondary.delegation.is_none() {
+                if let Some(superclass) = self
+                    .classes
+                    .get(id)
+                    .and_then(|info| info.superclass.clone())
+                {
+                    if !self.has_constructor_without_arguments(&superclass) {
+                        self.invalid_class(
+                            format!(
+                                "'{}' has no constructor without arguments, so this constructor must call one",
+                                superclass.name
+                            ),
+                            Some("write ': super(...)' with its arguments, or ': this(...)'".to_string()),
+                            secondary.span,
+                        );
+                        for supertype in &mut view.supertypes {
+                            supertype.arguments = None;
+                        }
+                    }
+                }
+            }
+            let index = first + offset;
+            let errors_before = self.errors.len();
+            self.check_constructor_body(
+                &view,
+                id,
+                ConstructorBody::Initializer,
+                Some(secondary),
+                index,
+            );
+            // The property initializers and `init` blocks are checked in each constructor that
+            // does not delegate, and their errors reported once (D6 of
+            // `class-constructors-and-overloads`).
+            if secondary.delegation.is_none() || secondary.super_call {
+                if initializers_reported {
+                    let span = secondary.span;
+                    let new: Vec<TypeError> = self
+                        .errors
+                        .drain(errors_before..)
+                        .filter(|error| {
+                            let at = error.span();
+                            matches!(error, TypeError::PropertyNotInitialized { .. })
+                                || (at.start >= span.start && at.end <= span.end)
+                        })
+                        .collect();
+                    self.errors.extend(new);
+                }
+                initializers_reported = true;
+            }
+            if !is_abstract {
+                self.check_constructor_body(
+                    &view,
+                    id,
+                    ConstructorBody::Allocating,
+                    Some(secondary),
+                    index,
+                );
+            }
+        }
+        self.check_delegation_cycles(id, &secondaries, first);
+    }
+
+    /// The class `class` as the secondary constructor `secondary` constructs it: its
+    /// parameters as plain parameters of a primary constructor, and its `super(...)`
+    /// arguments, or none, as the superclass's in the supertype list.
+    fn secondary_view(
+        &self,
+        class: &ClassDecl,
+        id: &NominalId,
+        secondary: &prism_ast::SecondaryConstructor,
+    ) -> ClassDecl {
+        let mut view = class.clone();
+        // Its bodies are kept under its own spans: the initializer under the constructor's,
+        // the allocating function under the word `constructor`'s.
+        view.span = secondary.span;
+        // (Items are kept by where they start, so the second starts one column later.)
+        view.name_span = Span::new(
+            secondary.span.start + 1,
+            secondary.span.start + "constructor".len(),
+            secondary.span.line,
+            secondary.span.column + 1,
+        );
+        view.constructor = Some(prism_ast::PrimaryConstructor {
+            visibility: secondary.visibility,
+            has_keyword: true,
+            params: secondary
+                .params
+                .iter()
+                .map(|param| prism_ast::ConstructorParam {
+                    property: None,
+                    modifiers: prism_ast::Modifiers::default(),
+                    param: param.clone(),
+                    span: param.span,
+                })
+                .collect(),
+            span: secondary.span,
+        });
+        if class.constructor.is_none() {
+            let superclass = self
+                .classes
+                .get(id)
+                .and_then(|info| info.superclass.clone());
+            let arguments = match &secondary.delegation {
+                Some((arguments, _)) if secondary.super_call => arguments.clone(),
+                _ => Vec::new(),
+            };
+            for supertype in &mut view.supertypes {
+                let written = supertype.ty.to_string();
+                let head = written.split('<').next().unwrap_or("").to_string();
+                if superclass.as_ref().is_some_and(|superclass| {
+                    superclass.name.rsplit('.').next() == Some(head.as_str())
+                }) {
+                    supertype.arguments = Some(arguments.clone());
+                    supertype.span = match &secondary.delegation {
+                        Some((_, span)) => *span,
+                        None => secondary.span,
+                    };
+                }
+            }
+        }
+        view
+    }
+
+    /// Whether the class `id` has a constructor visible here that takes no argument: every
+    /// parameter has a default or is a `vararg`.
+    fn has_constructor_without_arguments(&self, id: &NominalId) -> bool {
+        self.visible_constructors(id)
+            .iter()
+            .any(|constructor| match &constructor.symbol.kind {
+                SymbolKind::Function {
+                    fn_type: Type::Fn { params, .. },
+                    defaults,
+                    vararg,
+                    ..
+                } => (0..params.len()).all(|index| {
+                    *vararg == Some(index) || defaults.get(index).is_some_and(Option::is_some)
+                }),
+                _ => false,
+            })
+    }
+
+    /// Reports `E4044` at each secondary constructor of the class `id` whose `this(...)`
+    /// delegations lead back to it; `first` is the index of the first of `secondaries` among
+    /// the class's constructors.
+    fn check_delegation_cycles(
+        &mut self,
+        id: &NominalId,
+        secondaries: &[&prism_ast::SecondaryConstructor],
+        first: usize,
+    ) {
+        let targets = std::mem::take(&mut self.delegation_targets);
+        for (offset, secondary) in secondaries.iter().enumerate() {
+            let start = first + offset;
+            let mut current = start;
+            for _ in 0..=secondaries.len() {
+                let Some(next) = targets.get(&(id.clone(), current)) else {
+                    break;
+                };
+                if *next == start {
+                    self.invalid_class(
+                        "the delegations of these constructors form a cycle: one of them must call the primary constructor or 'super(...)'".to_string(),
+                        Some("make one of them call another constructor that ends the chain".to_string()),
+                        secondary.span,
+                    );
+                    break;
+                }
+                current = *next;
+            }
         }
     }
 
@@ -2087,15 +2351,37 @@ impl TypeChecker {
     /// initializer, stores each `val` or `var` parameter in its property, runs the property
     /// initializers and `init` blocks in the order they are written, and gives `this`. An
     /// allocating body calls the initializer instead of the steps.
-    fn check_constructor_body(&mut self, class: &ClassDecl, id: &NominalId, body: ConstructorBody) {
+    fn check_constructor_body(
+        &mut self,
+        class: &ClassDecl,
+        id: &NominalId,
+        body: ConstructorBody,
+        secondary: Option<&prism_ast::SecondaryConstructor>,
+        index: usize,
+    ) {
         let class_ty = Type::plain_class(id.clone());
+        // An overloaded constructor's functions carry its parameter types (D2 of
+        // `class-constructors-and-overloads`).
+        let signature = self
+            .classes
+            .get(id)
+            .and_then(|info| info.constructors.get(index))
+            .and_then(|constructor| constructor.symbol.signature());
         let path = match body {
             ConstructorBody::Initializer => DeclarationPath::new(
                 self.module_path.clone(),
                 initializer_name(&class.qualified_name),
             ),
             _ => DeclarationPath::new(self.module_path.clone(), &class.qualified_name),
-        };
+        }
+        .with_signature(signature.clone());
+        // `this(...)`: the constructor runs another of its class on the object, then its body.
+        let delegation = secondary.and_then(|secondary| {
+            secondary
+                .delegation
+                .as_ref()
+                .filter(|_| !secondary.super_call)
+        });
         let previous = self.start_body(path.clone());
         let errors_before = self.errors.len();
         let previous_in_function = std::mem::replace(&mut self.in_function, true);
@@ -2206,7 +2492,8 @@ impl TypeChecker {
                     self.consume(read)
                 })
                 .collect();
-            let statement = self.initializer_call(id, &declared, arguments, this, span);
+            let statement =
+                self.initializer_call(id, &declared, arguments, this, span, signature.clone());
             statements.push(statement);
         }
         // An object expression's captures are stored before the superclass's construction,
@@ -2215,9 +2502,38 @@ impl TypeChecker {
         if captures_first && body != ConstructorBody::Allocating {
             self.store_parameter_properties(id, &parameters, &bound, this, &mut statements);
         }
+        // A secondary constructor of a class with a primary one delegates to another (D6 of
+        // `class-constructors-and-overloads`).
+        let has_primary = self
+            .classes
+            .get(id)
+            .is_some_and(|info| info.constructors.len() > class.secondary_constructors().count());
+        if body == ConstructorBody::Initializer && has_primary {
+            if let Some(secondary) = secondary.filter(|_| delegation.is_none()) {
+                self.invalid_class(
+                    format!(
+                        "this constructor of '{}' must call its primary constructor",
+                        class.name
+                    ),
+                    Some("delegate to it with ': this(...)'".to_string()),
+                    secondary.span,
+                );
+            }
+        }
+        // `this(...)`: its arguments, with the parameters in scope and no `this`, then the
+        // chosen constructor's initializer on the object.
+        if body == ConstructorBody::Initializer {
+            if let Some((arguments, delegation_span)) = delegation {
+                if let Some(statement) =
+                    self.delegate_construction(id, index, arguments, *delegation_span, this, &bound)
+                {
+                    statements.push(statement);
+                }
+            }
+        }
         // The superclass's construction, with every parameter in scope and no `this` (D4
         // and D14 of `interfaces-and-inheritance`).
-        if body != ConstructorBody::Allocating {
+        if body != ConstructorBody::Allocating && delegation.is_none() {
             if let Some(statement) = self.super_construction(class, id, this, &bound) {
                 statements.push(statement);
             }
@@ -2266,12 +2582,18 @@ impl TypeChecker {
             .replace((id.clone(), self.builder.closure_depth()));
 
         // Each `val` or `var` parameter is stored in its property, in parameter order.
-        if !captures_first {
+        if !captures_first && delegation.is_none() {
             self.store_parameter_properties(id, &parameters, &bound, this, &mut statements);
         }
 
-        // The property initializers and the `init` blocks, in the order they are written.
-        for member in &class.members {
+        // The property initializers and the `init` blocks, in the order they are written; a
+        // constructor that delegates has them run by the one it calls.
+        let members: &[ClassMember] = if delegation.is_some() {
+            &[]
+        } else {
+            &class.members
+        };
+        for member in members {
             match member {
                 ClassMember::Property(property) => {
                     let Some(initializer) = &property.initializer else {
@@ -2348,6 +2670,17 @@ impl TypeChecker {
                 ClassMember::Function(_) | ClassMember::Constructor(_) | ClassMember::Class(_) => {}
             }
         }
+        // A secondary constructor's body, last (D6 of `class-constructors-and-overloads`).
+        if body == ConstructorBody::Initializer {
+            if let Some(written) = secondary.and_then(|secondary| secondary.body.as_ref()) {
+                let value =
+                    self.with_origin(Origin::Value, |c| c.check_block(written, Some(&Type::Unit)));
+                statements.push(
+                    self.builder
+                        .add_statement(TreeStatementKind::Expression { value }, written.span),
+                );
+            }
+        }
         self.constructing = saved_constructing;
 
         // The object is given to the caller: the one move of a class value out of a place. An
@@ -2408,11 +2741,12 @@ impl TypeChecker {
                 }
             }
             if let Some(properties) = properties.into_iter().collect::<Option<Vec<_>>>() {
-                let mut found = crate::class_initialization::check(
+                let mut found = crate::class_initialization::check_from(
                     self.builder.body(),
                     this,
                     &class.name,
                     &properties,
+                    delegation.is_some(),
                 );
                 // The superclass's construction runs code that may call an override before
                 // this class's properties are written: what it reads is zero (D13 of
@@ -2535,6 +2869,7 @@ impl TypeChecker {
         arguments: Vec<ExpressionId>,
         this: prism_typed_tree::LocalId,
         span: Span,
+        signature: Option<prism_typed_tree::Signature>,
     ) -> StatementId {
         let class_ty = Type::plain_class(id.clone());
         self.builder.use_local(this, span);
@@ -2552,10 +2887,10 @@ impl TypeChecker {
         parameters.push((Some(THIS.to_string()), class_ty));
         let count = parameters.len();
         let call = Call {
-            callee: Callee::Function(DeclarationPath::new(
-                id.module.clone(),
-                initializer_name(&id.name),
-            )),
+            callee: Callee::Function(
+                DeclarationPath::new(id.module.clone(), initializer_name(&id.name))
+                    .with_signature(signature),
+            ),
             arguments: all,
             parameters,
             parameter_kinds: vec![prism_ast::ParameterKind::Plain; count],
@@ -2605,19 +2940,161 @@ impl TypeChecker {
         if self.errors.len() > errors_before {
             return None;
         }
-        let constructor = self
+        // The superclass's constructor with the arguments the class gives it (D6 of
+        // `generic-classes`), chosen among its constructors (D5 of
+        // `class-constructors-and-overloads`).
+        let superclass_arguments = self
             .classes
-            .get(&superclass)
-            .and_then(|info| info.constructors.first())
-            .cloned()?;
-        if !self.class_member_visible(&superclass, constructor.visibility) {
-            self.errors.push(TypeError::HiddenMember {
-                member: None,
-                class: superclass.name.clone(),
-                visibility: constructor.visibility,
-                span,
-            });
+            .get(id)
+            .map(|info| info.superclass_arguments.clone())
+            .unwrap_or_default();
+        self.construct_on(id, &superclass, superclass_arguments, &args, span, this)
+            .map(|(statement, _)| statement)
+    }
+
+    /// The constructor `index` of the class `id` calling another of its constructors on
+    /// `this` with `arguments`, written `this(...)`, checked with the constructor's parameters
+    /// `bound` in scope and without `this` (D6 of `class-constructors-and-overloads`). The
+    /// constructor chosen is recorded for the check of delegation cycles.
+    fn delegate_construction(
+        &mut self,
+        id: &NominalId,
+        index: usize,
+        arguments: &[CallArg],
+        span: Span,
+        this: prism_typed_tree::LocalId,
+        bound: &[(Symbol, prism_typed_tree::LocalId, bool)],
+    ) -> Option<StatementId> {
+        let parameters: Vec<&str> = bound
+            .iter()
+            .map(|(symbol, _, _)| symbol.name.as_str())
+            .collect();
+        let errors_before = self.errors.len();
+        for arg in arguments {
+            self.reject_object_reads(&arg.value, id, &parameters);
         }
+        if self.errors.len() > errors_before {
+            return None;
+        }
+        let own_arguments: Vec<Type> = self
+            .types
+            .nominal_parameters(id)
+            .iter()
+            .map(TypeParameter::as_type)
+            .collect();
+        let (statement, chosen) =
+            self.construct_on(id, id, own_arguments, arguments, span, this)?;
+        if chosen == index {
+            self.invalid_class(
+                "a constructor cannot delegate to itself".to_string(),
+                Some("call another constructor of the class with ': this(...)'".to_string()),
+                span,
+            );
+        } else {
+            self.delegation_targets.insert((id.clone(), index), chosen);
+        }
+        Some(statement)
+    }
+
+    /// The call, on `this` of the class `id`, of the initializer of the constructor of the
+    /// class `target` (`id` itself or its superclass, given `target_arguments`) that
+    /// `args` choose among its constructors visible here, with the index of the one chosen.
+    fn construct_on(
+        &mut self,
+        id: &NominalId,
+        target: &NominalId,
+        target_arguments: Vec<Type>,
+        args: &[CallArg],
+        span: Span,
+        this: prism_typed_tree::LocalId,
+    ) -> Option<(StatementId, usize)> {
+        let all: Vec<Constructor> = self.classes.get(target)?.constructors.clone();
+        let visible: Vec<usize> = (0..all.len())
+            .filter(|index| self.class_member_visible(target, all[*index].visibility))
+            .collect();
+        let mut overloaded = None;
+        let chosen = match visible.as_slice() {
+            [] => {
+                let constructor = all.first()?;
+                self.errors.push(TypeError::HiddenMember {
+                    member: None,
+                    class: target.name.clone(),
+                    visibility: constructor.visibility,
+                    span,
+                });
+                0
+            }
+            [only] => *only,
+            _ => {
+                let substituted = if target == id {
+                    Vec::new()
+                } else {
+                    target_arguments.clone()
+                };
+                let source = super::overloads::Source::Constructors {
+                    class: target,
+                    name: &target.name,
+                    arguments: &substituted,
+                };
+                match self.resolve_overload(&source, &[], args, false, span) {
+                    super::overloads::Resolution::Chosen(call) => {
+                        let chosen = visible[call.index];
+                        overloaded = Some(call);
+                        chosen
+                    }
+                    super::overloads::Resolution::Failed(children) => {
+                        let error = self.error_node(children, span);
+                        return Some((
+                            self.builder.add_statement(
+                                TreeStatementKind::Expression { value: error },
+                                span,
+                            ),
+                            usize::MAX,
+                        ));
+                    }
+                    super::overloads::Resolution::NotOverloaded => visible[0],
+                }
+            }
+        };
+        let constructor = all.get(chosen)?.clone();
+        let statement = self.initializer_call_of(
+            id,
+            target,
+            &target_arguments,
+            &constructor,
+            args,
+            span,
+            this,
+        );
+        if let Some(call) = overloaded {
+            let substituted = if target == id {
+                Vec::new()
+            } else {
+                target_arguments.clone()
+            };
+            let source = super::overloads::Source::Constructors {
+                class: target,
+                name: &target.name,
+                arguments: &substituted,
+            };
+            self.finish_overloaded_call(&source, &call, &[], args, false, span);
+        }
+        Some((statement?, chosen))
+    }
+
+    /// The call of the initializer of `constructor`, a constructor of `target`, on `this` of
+    /// the class `id`, with `args` checked against its parameters.
+    #[allow(clippy::too_many_arguments)]
+    fn initializer_call_of(
+        &mut self,
+        id: &NominalId,
+        target: &NominalId,
+        target_arguments: &[Type],
+        constructor: &Constructor,
+        args: &[CallArg],
+        span: Span,
+        this: prism_typed_tree::LocalId,
+    ) -> Option<StatementId> {
         let SymbolKind::Function {
             fn_type: Type::Fn { params, kinds, .. },
             param_names,
@@ -2635,19 +3112,19 @@ impl TypeChecker {
             defaults.clone(),
             *vararg,
         );
-        // The superclass's constructor with the arguments the class gives it (D6 of
-        // `generic-classes`).
-        let superclass_arguments = self
-            .classes
-            .get(id)
-            .map(|info| info.superclass_arguments.clone())
-            .unwrap_or_default();
+        let substitute = target != id;
         let params: Vec<Type> = declared_params
             .iter()
-            .map(|param| param.substitute(&superclass_arguments))
+            .map(|param| {
+                if substitute {
+                    param.substitute(target_arguments)
+                } else {
+                    param.clone()
+                }
+            })
             .collect();
         let checked =
-            self.check_call_arguments(&params, &param_names, &defaults, vararg, &args, span);
+            self.check_call_arguments(&params, &param_names, &defaults, vararg, args, span);
         let NormalizedArguments {
             mut arguments,
             mut evaluation_order,
@@ -2661,25 +3138,39 @@ impl TypeChecker {
                 );
             }
         };
-        let base_ty = Type::Class {
-            id: superclass.clone(),
-            arguments: superclass_arguments.clone(),
+        let base_ty = if substitute {
+            Type::Class {
+                id: target.clone(),
+                arguments: target_arguments.to_vec(),
+            }
+        } else {
+            self.own_object_type(id)
         };
-        for (argument, declared) in arguments.iter_mut().zip(&declared_params) {
-            if let (prism_typed_tree::Argument::Written(node), true) =
-                (argument, super::generic_members::is_word_position(declared))
-            {
-                *node = self.word_of(*node);
+        if substitute {
+            for (argument, declared) in arguments.iter_mut().zip(&declared_params) {
+                if let (prism_typed_tree::Argument::Written(node), true) =
+                    (argument, super::generic_members::is_word_position(declared))
+                {
+                    *node = self.word_of(*node);
+                }
             }
         }
-        let params: Vec<Type> = declared_params
-            .iter()
-            .map(|declared| super::generic_members::recorded_type(declared, &superclass_arguments))
-            .collect();
+        let params: Vec<Type> = if substitute {
+            declared_params
+                .iter()
+                .map(|declared| super::generic_members::recorded_type(declared, target_arguments))
+                .collect()
+        } else {
+            declared_params
+        };
         self.builder.use_local(this, span);
         let object = self.add(ExpressionKind::Local(this), self.own_object_type(id), span);
         let object = self.consume(object);
-        let object = self.coerce_to(object, &base_ty);
+        let object = if substitute {
+            self.coerce_to(object, &base_ty)
+        } else {
+            object
+        };
         evaluation_order.push(arguments.len());
         arguments.push(prism_typed_tree::Argument::Written(object));
         let mut parameters = parameter_list(&param_names, &params);
@@ -2687,10 +3178,10 @@ impl TypeChecker {
         let mut parameter_kinds = kinds;
         parameter_kinds.push(prism_ast::ParameterKind::Plain);
         let call = Call {
-            callee: Callee::Function(DeclarationPath::new(
-                superclass.module.clone(),
-                initializer_name(&superclass.name),
-            )),
+            callee: Callee::Function(
+                DeclarationPath::new(target.module.clone(), initializer_name(&target.name))
+                    .with_signature(constructor.symbol.signature()),
+            ),
             arguments,
             parameters,
             parameter_kinds,
@@ -2907,6 +3398,18 @@ impl TypeChecker {
                 ClassMember::Function(member) => {
                     items.extend(checked.remove(&member.function.span));
                 }
+                // A secondary constructor's initializer and allocating function, kept as
+                // `secondary_view` places them (D6 of `class-constructors-and-overloads`).
+                ClassMember::Constructor(constructor) => {
+                    items.extend(checked.remove(&constructor.span));
+                    let allocating = Span::new(
+                        constructor.span.start + 1,
+                        constructor.span.start + "constructor".len(),
+                        constructor.span.line,
+                        constructor.span.column + 1,
+                    );
+                    items.extend(checked.remove(&allocating));
+                }
                 ClassMember::Property(property) => {
                     if property.getter.is_some() {
                         items.extend(checked.remove(&property.span));
@@ -2916,7 +3419,7 @@ impl TypeChecker {
                     }
                 }
                 ClassMember::Class(nested) => self.class_items(nested, checked, items),
-                ClassMember::Init(_) | ClassMember::Constructor(_) => {}
+                ClassMember::Init(_) => {}
             }
         }
     }
@@ -3306,11 +3809,53 @@ impl TypeChecker {
                 .collect();
             return self.error_node(children, span);
         }
-        let constructor = self
-            .classes
-            .get(id)
-            .and_then(|info| info.constructors.first())
-            .cloned();
+        // Several constructors: the arguments choose (D5 of
+        // `class-constructors-and-overloads`).
+        let visible: Vec<Constructor> =
+            self.visible_constructors(id).into_iter().cloned().collect();
+        let mut overloaded = None;
+        let explicit: Vec<Type> = if visible.len() > 1 && generic && !type_arguments.is_empty() {
+            type_arguments
+                .iter()
+                .map(|ty| self.lower_type(ty))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let constructor = if visible.len() > 1 {
+            let source = super::overloads::Source::Constructors {
+                class: id,
+                name: &id.name,
+                arguments: &explicit,
+            };
+            match self.resolve_overload(&source, &[], args, false, span) {
+                super::overloads::Resolution::Chosen(call) => {
+                    let chosen = visible[call.index].clone();
+                    overloaded = Some(call);
+                    Some(chosen)
+                }
+                super::overloads::Resolution::Failed(children) => {
+                    return self.error_node(children, span);
+                }
+                super::overloads::Resolution::NotOverloaded => visible.first().cloned(),
+            }
+        } else {
+            self.classes
+                .get(id)
+                .and_then(|info| info.constructors.first())
+                .cloned()
+        };
+        let finish = |checker: &mut Self, node: ExpressionId| {
+            if let Some(call) = &overloaded {
+                let source = super::overloads::Source::Constructors {
+                    class: id,
+                    name: &id.name,
+                    arguments: &explicit,
+                };
+                checker.finish_overloaded_call(&source, call, &[], args, false, span);
+            }
+            node
+        };
         let give_up = |checker: &mut Self| {
             let children = args
                 .iter()
@@ -3362,7 +3907,8 @@ impl TypeChecker {
         else {
             return give_up(self);
         };
-        let path = DeclarationPath::new(id.module.clone(), id.name.clone());
+        let path = DeclarationPath::new(id.module.clone(), id.name.clone())
+            .with_signature(constructor.symbol.signature());
         let callee_node = self.add(
             ExpressionKind::FunctionReference(path),
             fn_type.clone(),
@@ -3376,7 +3922,7 @@ impl TypeChecker {
                 defaults.clone(),
                 *vararg,
             );
-            return self.infer_generic_construction(
+            let node = self.infer_generic_construction(
                 id,
                 callee_node,
                 (&params, &kinds, &param_names, &defaults, vararg),
@@ -3385,32 +3931,35 @@ impl TypeChecker {
                 expected,
                 span,
             );
+            return finish(self, node);
         }
-        match self.check_call_arguments(params, param_names, defaults, *vararg, args, span) {
-            Err(CheckedArguments(children)) => {
-                let mut all = vec![callee_node];
-                all.extend(children);
-                self.error_node(all, span)
-            }
-            Ok(NormalizedArguments {
-                arguments,
-                evaluation_order,
-            }) => {
-                let parameters = parameter_list(param_names, params);
-                self.build_call_with_context(
-                    callee_node,
+        let node =
+            match self.check_call_arguments(params, param_names, defaults, *vararg, args, span) {
+                Err(CheckedArguments(children)) => {
+                    let mut all = vec![callee_node];
+                    all.extend(children);
+                    self.error_node(all, span)
+                }
+                Ok(NormalizedArguments {
                     arguments,
-                    parameters,
-                    kinds.clone(),
-                    Vec::new(),
                     evaluation_order,
-                    false,
-                    false,
-                    (**ret).clone(),
-                    span,
-                )
-            }
-        }
+                }) => {
+                    let parameters = parameter_list(param_names, params);
+                    self.build_call_with_context(
+                        callee_node,
+                        arguments,
+                        parameters,
+                        kinds.clone(),
+                        Vec::new(),
+                        evaluation_order,
+                        false,
+                        false,
+                        (**ret).clone(),
+                        span,
+                    )
+                }
+            };
+        finish(self, node)
     }
 }
 

@@ -1,0 +1,30 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class P(val x: Int = 0) {
+    constructor() : this(5) {
+        println("secondary")
+    }
+
+    constructor(s: String) : this(s.length)
+}
+
+open class A1 {
+    constructor(x: Int) {
+        println("int")
+    }
+
+    constructor(s: String) {
+        println("str")
+    }
+}
+
+class B1 : A1("s")
+
+fun main() {
+    println(P().x)
+    println(P("abc").x)
+    println(P(x = 2).x)
+    B1()
+}

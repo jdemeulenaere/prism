@@ -109,17 +109,8 @@ struct Pass<'a> {
 }
 
 /// Runs the pass over the constructor body `body` of the class named `class`, whose own
-/// object is the local `this` and whose stored properties are `properties`, by field index.
-pub(crate) fn check(
-    body: &Body,
-    this: LocalId,
-    class: &str,
-    properties: &[StoredProperty],
-) -> Initialization {
-    check_from(body, this, class, properties, false)
-}
-
-/// [`check`], from a state where every property is already initialized when `initialized`:
+/// object is the local `this` and whose stored properties are `properties`, by field index,
+/// from a state where every property is already initialized when `initialized`:
 /// the body of a constructor that delegates runs after the constructor it calls (D7 of
 /// `class-constructors-and-overloads`), so a `val` it assigns is assigned twice and no write
 /// is a first one.

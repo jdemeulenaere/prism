@@ -73,7 +73,7 @@ Two properties of one name, two member functions of one name and equal parameter
 - **THEN** the type checker emits `E4010` for the second `id`
 
 ### Requirement: Every Stored Property Is Initialized by Construction
-A stored property without an initializer MUST be assigned in an `init` block, or in the body of every constructor that does not delegate, on every path through construction; one that is not MUST be rejected with `E4042` at the property, naming the constructor that leaves it when one does. A `val` property MUST be assigned at most once, during the construction of its class, and never in the body of a constructor that delegates, where every property is already initialized: any other assignment MUST be `E4003`. Deciding this MUST take one pass over the class body and one over each constructor body.
+A stored property without an initializer MUST be assigned in an `init` block, or in the body of every constructor that does not delegate, on every path through construction; one that is not MUST be rejected with `E4042` at the property. A `val` property MUST be assigned at most once, during the construction of its class, and never in the body of a constructor that delegates, where every property is already initialized: any other assignment MUST be `E4003`. Deciding this MUST take one pass over the class body and one over each constructor body.
 
 #### Scenario: A property assigned in an init block
 - **WHEN** `class Label(text: String) { val length: Int; val shout: Boolean; init { length = text.length; if (length > 3) { shout = true } else { shout = false } } }` is declared and `fun main() { val l = Label("hello"); println(l.length); println(l.shout) }` runs with `--check-allocations`
@@ -89,7 +89,7 @@ A stored property without an initializer MUST be assigned in an `init` block, or
 
 #### Scenario: Properties assigned by constructor bodies
 - **WHEN** `class Q { val a: Int; var b: String; constructor(a: Int) { this.a = a; b = "one" }; constructor(s: String) : this(s.length) { b = s; println(a.toString() + b) } }` is declared and `fun main() { println(Q("ab").b) }` runs with `--check-allocations`, and `class D { val w: Int; constructor(a: Int) { w = a }; constructor(s: String) { } }` and `class F(val w: Int) { constructor(a: Int, b: Int) : this(a) { w = b } }` are checked
-- **THEN** the program prints `2ab` and `ab`, one per line, with exit status 0; the type checker emits `E4042` at `w` in `D`, naming the constructor of `String`, and `E4003` at `w = b` in `F`
+- **THEN** the program prints `2ab` and `ab`, one per line, with exit status 0; the type checker emits `E4042` at `w` in `D`, which the constructor of `String` leaves uninitialized, and `E4003` at `w = b` in `F`
 
 #### Scenario: A constructor body that raises between two writes
 - **WHEN** `class Child(val k: Int)`, `fun compute(d: Int): Int = 10 / d` and `class Holder { val c: Child; val n: Int; val t: Child; constructor(d: Int) { c = Child(d); n = compute(d); t = Child(d) } }` are declared and a `main` makes and drops `Holder(1)` a thousand times, then makes `Holder(0)`, with `--check-allocations`

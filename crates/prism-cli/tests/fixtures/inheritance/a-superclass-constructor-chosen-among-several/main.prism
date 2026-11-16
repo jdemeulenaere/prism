@@ -1,0 +1,24 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+open class Shape {
+    val name: String
+
+    constructor(n: Int) {
+        name = "n" + n.toString()
+    }
+
+    constructor(s: String) {
+        name = s
+    }
+}
+
+class Dot : Shape("dot")
+
+class Box(w: Int) : Shape(w * 2)
+
+fun main() {
+    println(Dot().name)
+    println(Box(3).name)
+}

@@ -1640,3 +1640,60 @@ fun main() {
 
     fs::remove_dir_all(&temp).ok();
 }
+
+/// code-generation: "The symbols of overloaded members and constructors". Overloads of a
+/// member and the constructors of a class with several carry their parameter types; a member
+/// whose name is declared once keeps its symbol (D2 of `class-constructors-and-overloads`).
+#[test]
+fn test_cli_binary_the_symbols_of_overloaded_members_and_constructors() {
+    let temp = create_temp_dir("overloaded_member_symbols");
+    let main = temp.join("main.prism");
+    fs::write(
+        &main,
+        r#"import /prism/core
+
+class Pen(val w: Int) {
+    constructor(s: String) : this(s.length)
+
+    fun draw(n: Int): Int = n
+
+    fun draw(s: String): Int = 0
+
+    fun lift(): Int = 1
+}
+
+fun main() {
+    val pen = Pen("ab")
+    println(pen.draw(pen.w) + pen.draw("x") + pen.lift() + Pen(1).w)
+}
+"#,
+    )
+    .unwrap();
+    let output = prism()
+        .arg("dump-clif")
+        .arg(&main)
+        .output()
+        .expect("failed to execute prism CLI");
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    for symbol in [
+        "main::Pen(Int)",
+        "main::Pen(String)",
+        "main::Pen#init(Int)",
+        "main::Pen#init(String)",
+        "main::main.Pen.draw(Int)",
+        "main::main.Pen.draw(String)",
+        "main::main.Pen.lift",
+    ] {
+        let function = format!("function {}\n", symbol);
+        assert!(
+            stdout.contains(&function),
+            "no {:?} in\n{}",
+            function,
+            stdout
+        );
+        let slot = format!("symbol %\"{}#slot\"", symbol);
+        assert!(stdout.contains(&slot), "no {:?} in\n{}", slot, stdout);
+    }
+    fs::remove_dir_all(&temp).ok();
+}

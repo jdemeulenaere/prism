@@ -1,0 +1,6 @@
+// expect: E4044
+class C {
+    constructor(a: Int) : this(a, 1)
+
+    constructor(a: Int, b: Int) : this(a)
+}

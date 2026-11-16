@@ -1,0 +1,22 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Q {
+    val a: Int
+    var b: String
+
+    constructor(a: Int) {
+        this.a = a
+        b = "one"
+    }
+
+    constructor(s: String) : this(s.length) {
+        b = s
+        println(a.toString() + b)
+    }
+}
+
+fun main() {
+    println(Q("ab").b)
+}

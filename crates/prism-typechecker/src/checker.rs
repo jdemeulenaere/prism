@@ -84,6 +84,9 @@ pub(crate) use extensions::{Extension, ReceiverKey};
 pub use ownership::peel_indirection;
 use structs::FieldVisibilities;
 
+/// The member functions of a name on a type, each with the type that declares it and its key.
+pub(crate) type MemberSet = std::rc::Rc<Vec<(NominalId, String)>>;
+
 /// The name of the built-in list type (D2 of `collections`), reserved like [`ownership::HEAP`].
 const LIST: &str = "List";
 
@@ -336,10 +339,13 @@ pub struct TypeChecker {
     /// it inherits, each key once (D1 of `class-constructors-and-overloads`), each with the
     /// type that declares it.
     member_sets:
-        std::cell::RefCell<HashMap<(NominalId, String), std::rc::Rc<Vec<(NominalId, String)>>>>,
+        std::cell::RefCell<HashMap<(NominalId, String), MemberSet>>,
     /// Whether the records of the types the imports give were given their keys (D2 of
     /// `class-constructors-and-overloads`).
     pub(crate) imported_keys_given: bool,
+    /// The constructor each `this(...)` of a class chose, by class and constructor index, for
+    /// the check of delegation cycles (D6 of `class-constructors-and-overloads`).
+    pub(crate) delegation_targets: HashMap<(NominalId, usize), usize>,
     /// The names of the member functions that some known type overloads: only a call of
     /// such a name, or of a member that an extension's name meets, looks at a member set.
     pub(crate) overloaded_member_names: std::collections::HashSet<String>,
@@ -492,6 +498,7 @@ impl TypeChecker {
             member_owners: Default::default(),
             member_sets: Default::default(),
             imported_keys_given: false,
+            delegation_targets: HashMap::new(),
             overloaded_member_names: Default::default(),
             table_positions: Default::default(),
             overridden_below: HashSet::new(),
