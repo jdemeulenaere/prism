@@ -4,7 +4,7 @@ Major decisions by the owner (see [`north-star.md`](north-star.md)): those that 
 
 Newest first.
 
-## D-023 (2026-11-17): Data classes, enum classes, objects and sealed types, and where they differ from Kotlin
+## D-023 (2026-11-16): Data classes, enum classes, objects and sealed types, and where they differ from Kotlin
 
 Decided by `data-enum-sealed` (archived); recorded because users meet each of these.
 
@@ -22,7 +22,7 @@ Checked against Kotlin 2.1.10 run offline: 2,000 generated programs (77,715 line
 
 Open costs, none loosened: `hashCode()` of ten `Int`s 5.8 ns against 2.5, an enum class's property read 4.0 ns against 1.5, an object's member access 1.8 ns against 0.5.
 
-## D-022 (2026-11-17): The user's answers: grouped imports, installs, gates as ceilings, hot reload, and porting Compose from its sources
+## D-022 (2026-11-16): The user's answers: grouped imports, installs, gates as ceilings, hot reload, and porting Compose from its sources
 
 Five things the user settled, in their words.
 
@@ -32,7 +32,7 @@ Five things the user settled, in their words.
 - **Hot reload: "Up to you. I'm even fine with losing hot reload support if you personally think we don't need it, if build times are good enough and hot reload is a pain to maintain."** The owner decides. Not decided yet: it takes a measurement of what hot reload costs (code, a slot per call, the rules every packet writes for it) against what a restart costs now that a cold start is 15 ms, and of how much state a restart loses. Until then no new reload machinery is built and existing behaviour is kept working.
 - **The toolkit is ported from Compose's own code, with its tests.** "Once you start porting compose toolkit code to Prism, we should probably try to be as close as the actual code (see /Users/jdemeulenaere/Development/androidx-main) and port the tests as well." The sources are under `frameworks/support/compose/` there (`runtime`, `ui`, `foundation`, `material3`, `animation`). A toolkit file in Prism follows the Compose file of the same name: structure, names, algorithms and constants, with its tests ported beside it; a deviation is stated with its reason. This strengthens "Follow Jetpack Compose" (`AGENTS.md` section 5) from the API to the implementation.
 
-## D-021 (2026-11-17): Kotlin's collection names are in scope in every file (the user's decision)
+## D-021 (2026-11-16): Kotlin's collection names are in scope in every file (the user's decision)
 
 Asked which collection names should be in scope without an import once `List`, `MutableList`, `Set`, `Map` and their relatives become library interfaces, with three options (all twelve names as Kotlin has them; only `List`, as today; every name imported), the user chose: "All, as Kotlin".
 

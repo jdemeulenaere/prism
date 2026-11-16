@@ -28,7 +28,7 @@ Subagents start with no context. Every brief should contain:
 
 The brief is [`docs/agent-brief.md`](agent-brief.md); start every prompt with "Read docs/agent-brief.md first and follow it." A brief kept in `/tmp` was lost twice.
 
-**The machine comes first (2026-11-17).** At most two agents run at a time, whatever the quota allows: four at once, each building and testing on every core, took the user's machine down. The orchestrator checks `memory_pressure` and `uptime` before starting one, starts none while memory is under 40% free, and gives every agent the brief's limits. A third agent waits.
+**The machine comes first (2026-11-16).** At most two agents run at a time, whatever the quota allows: four at once, each building and testing on every core, took the user's machine down. The orchestrator checks `memory_pressure` and `uptime` before starting one, starts none while memory is under 40% free, and gives every agent the brief's limits. A third agent waits.
 
 **Models (the user, 2026-11-15).** The orchestrating session runs on Fable. Start subagents with `model: "opus"` and `effort: "high"` by default; use Fable for a subagent only for deep architecture or design work. Five to seven Fable subagents in parallel exhausted the weekly quota three times in two days, and when Fable runs out the orchestrator stops too. Check the plan's usage before each batch and keep the weekly all-models figure under 90%.
 
