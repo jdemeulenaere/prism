@@ -1,0 +1,39 @@
+// expect: E5007
+// run: 1
+// events: events.txt
+import /prism/compose/foundation/clickable
+import /prism/compose/layout/box
+import /prism/compose/layout/column
+import /prism/compose/layout/size
+import /prism/compose/material3/button
+import /prism/compose/material3/text
+import /prism/compose/runtime/effects
+import /prism/compose/runtime/key
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/compose/ui/dp
+import /prism/compose/ui/modifier
+import /prism/compose/ui/run_app
+import /prism/core
+
+class Model {
+    var n: Int = 0
+}
+
+@Composable
+fun Row(onPick: () -> Unit) {
+    Button(onClick = onPick) { Text("pick") }
+}
+
+@Composable
+fun Screen() {
+    val tick = remember { mutableStateOf(0) }
+    val count = remember { mutableStateOf(0) }
+    Column {
+        Button(onClick = { tick.value += 1 }) { Text("tick") }
+        Text("t ${tick.value}")
+        Row { count.value += 1; println("pick ${count.value}") }
+    }
+}
+
+fun main() { runApp(width = 400, height = 600) { Screen() } }

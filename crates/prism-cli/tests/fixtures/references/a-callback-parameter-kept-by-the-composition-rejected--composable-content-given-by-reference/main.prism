@@ -1,0 +1,35 @@
+// expect: E5007
+// run: 1
+// events: events.txt
+import /prism/compose/layout/column
+import /prism/compose/material3/button
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/compose/ui/run_app
+import /prism/core
+
+// `Holder` restarts alone on `tick` and calls the content it keeps, whose environment, given to
+// an unmarked parameter, is in the frame of `Screen`'s column content.
+@Composable
+fun Holder(c: &@Composable () -> Unit, tick: &State<Int>) {
+    Text("h ${tick.value}")
+    c()
+}
+
+@Composable
+fun Card(tick: &State<Int>, content: @Composable () -> Unit) {
+    Holder(content, tick)
+}
+
+@Composable
+fun Screen() {
+    val tick = remember { mutableStateOf(0) }
+    val s = "a" + "b"
+    Column {
+        Button(onClick = { tick.value += 1 }) { Text("tick") }
+        Card(tick) { Text("c $s") }
+    }
+}
+
+fun main() { runApp(width = 400, height = 300) { Screen() } }

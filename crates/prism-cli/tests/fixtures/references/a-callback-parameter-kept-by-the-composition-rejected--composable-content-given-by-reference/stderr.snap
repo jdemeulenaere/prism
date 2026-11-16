@@ -1,0 +1,9 @@
+error[E5007]: the parameter 'content' cannot escape
+  --> main.prism:22:12
+   22 |     Holder(content, tick)
+      |            ^^^^^^^ kept by the composition here
+  --> main.prism:21:29
+   21 | fun Card(tick: &State<Int>, content: @Composable () -> Unit) {
+      |                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ 'content' is a parameter here
+   = note: the composition keeps this value after the call returns, to call it later, and an unmarked function-typed parameter may borrow its caller's variables, which end with the call
+   = help: declare it as 'content: &@Composable () -> Unit', a function reference: the caller's composition then keeps the function for as long as this call's group

@@ -1,0 +1,29 @@
+// expect: ok
+// run: 0
+// events: events.txt
+import /prism/compose/layout/column
+import /prism/compose/material3/button
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/compose/ui/run_app
+import /prism/core
+
+@Composable
+fun Row(onPick: () -> Unit) {
+    onPick()
+    Button(onClick = { println("pressed") }) { Text("pick") }
+}
+
+@Composable
+fun Screen() {
+    val tick = remember { mutableStateOf(0) }
+    val s = "a" + "b"
+    Column {
+        Button(onClick = { tick.value += 1 }) { Text("tick") }
+        Text("t ${tick.value}")
+        Row { println("pick $s") }
+    }
+}
+
+fun main() { runApp(width = 400, height = 300) { Screen() } }

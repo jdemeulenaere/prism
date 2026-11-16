@@ -19,7 +19,9 @@
 //! made it (D12 and D13 of `composable-arguments-outlive`): it may be moved between locals and
 //! returned under the elision rules, never stored where loans are not tracked (`E5007`), and
 //! the value a composable keeps for a call is a loan no value holding it may take out of the
-//! body.
+//! body. What the composition keeps (`Rvalue::Keep`) outlives the body in turn, so it may not
+//! hold an unmarked function-typed parameter (references, "The Composition Keeps No Unmarked
+//! Function-Typed Parameter").
 
 use crate::borrows::{BorrowSet, Item, LoanId, LoanKind};
 use crate::dataflow::Results;
@@ -29,8 +31,8 @@ use crate::location::locations;
 use crate::places;
 use prism_ast::Span;
 use prism_mir::{
-    AggregateKind, Body, BodyId, BodyOwner, Callee, Capture, LocalId, LocalKind, MirFile, Operand,
-    Place, Projection, Rvalue, StatementKind, TerminatorKind,
+    AggregateKind, Body, BodyId, BodyOwner, Callee, Capture, LocalDeclaration, LocalId, LocalKind,
+    MirFile, Operand, Place, Projection, Rvalue, StatementKind, TerminatorKind,
 };
 use prism_typed_tree::{BuiltinFunction, Type, Widening, WideningReason};
 use std::collections::{HashMap, HashSet};
@@ -53,6 +55,10 @@ pub(crate) fn check_escapes(
         flow: &flow.analysis,
         closures: temporary_closures(body),
     };
+    let function_parameters = borrows
+        .inputs
+        .iter()
+        .any(|input| is_kept_parameter_input(&body.locals[*input]));
     for location in locations(body) {
         let Some(statement) = body.blocks[location.block]
             .statements
@@ -139,6 +145,24 @@ pub(crate) fn check_escapes(
         let StatementKind::Assign(destination, rvalue) = &statement.kind else {
             continue;
         };
+        // A value the composition keeps outlives the body, so it must not hold an unmarked
+        // function-typed parameter, whose closure may live in its caller's frame. The loan
+        // flow's state is sought only in a body that has such a parameter.
+        if let Rvalue::Keep(operand) = rvalue.as_ref() {
+            if let Some(place) = operand.place().filter(|_| function_parameters) {
+                if escape_candidate_type(body, file, place).is_some() {
+                    let state = cursor.seek(location);
+                    let items = flow.analysis.holds(state, place.local);
+                    errors.extend(checker.kept_parameter(
+                        state,
+                        &items,
+                        place.local,
+                        operand_span(operand, statement.span),
+                    ));
+                }
+            }
+            continue;
+        }
         // The loan flow's state is sought only for a statement that may make a value escape:
         // an aggregate of a function or keeper operand, or a write of one where it escapes.
         let aggregate_escape = match rvalue.as_ref() {
@@ -460,6 +484,55 @@ impl Escapes<'_> {
         Some(error)
     }
 
+    /// `E5007` for a value the composition keeps (`Rvalue::Keep`) that may hold an unmarked
+    /// by-value parameter of function type: the parameter itself given to a composable's
+    /// function reference, or a kept closure, or a local, that took it. The caller may have
+    /// built that function value in its own frame, as any closure given to an unmarked
+    /// parameter, so it ends with the call, while the composition calls what it keeps after
+    /// the call returns (a click handler, an effect). A function reference parameter
+    /// (`&() -> Unit`) is kept by the caller's composition instead, and an `escaping` one holds
+    /// no borrow: both have no such input.
+    fn kept_parameter(
+        &self,
+        state: &Holdings,
+        items: &[Item],
+        kept: LocalId,
+        span: Span,
+    ) -> Option<BorrowError> {
+        let parameters: Vec<Item> = items
+            .iter()
+            .copied()
+            .filter(|item| match item {
+                Item::Input(local) => is_kept_parameter_input(&self.body.locals[*local]),
+                Item::Loan(_) => false,
+            })
+            .collect();
+        let Some(Item::Input(parameter)) = parameters.first().copied() else {
+            return None;
+        };
+        let mut error = self.error(
+            state,
+            &parameters,
+            &Value::Local(kept),
+            "kept by the composition here",
+            span,
+        )?;
+        let declaration = &self.body.locals[parameter];
+        error.notes = vec![
+            "the composition keeps this value after the call returns, to call it later, and an unmarked function-typed parameter may borrow its caller's variables, which end with the call"
+                .to_string(),
+        ];
+        error.helps = match &declaration.name {
+            Some(name) => vec![format!(
+                "declare it as '{}: {}', a function reference: the caller's composition then keeps the function for as long as this call's group",
+                name,
+                function_reference_type(&self.file.types.written_classes(&declaration.ty))
+            )],
+            None => Vec::new(),
+        };
+        Some(error)
+    }
+
     /// `E5007` for each keeper given by reference to a call whose other operands hold borrows,
     /// which a callee may give it (`app.c.setContent { ... }`), when the keeper is held where
     /// loans are not tracked: in a field of a struct, an element, a box's or a state's contents
@@ -773,6 +846,27 @@ impl Escapes<'_> {
 /// or a nullable one, in parentheses.
 fn escaping_type(ty: &Type) -> String {
     ty.to_string()
+}
+
+/// Whether the input `declaration` is an unmarked parameter of a function type held by value,
+/// or of a nullable one: what a caller may give as a closure built in its own frame. An
+/// `escaping` parameter has no input at all.
+fn is_kept_parameter_input(declaration: &LocalDeclaration) -> bool {
+    declaration.kind == LocalKind::Argument
+        && match &declaration.ty {
+            Type::Fn { .. } => true,
+            Type::Nullable(inner) => matches!(inner.as_ref(), Type::Fn { .. }),
+            _ => false,
+        }
+}
+
+/// The function reference type to declare in place of the function type `ty`, or of a
+/// nullable one: `&() -> Unit`, `(&() -> Unit)?`.
+fn function_reference_type(ty: &Type) -> String {
+    match ty {
+        Type::Nullable(inner) => format!("(&{})?", inner),
+        _ => format!("&{}", ty),
+    }
 }
 
 /// The type of `place` when a value of it may escape: it contains a function type or a

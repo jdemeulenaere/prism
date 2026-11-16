@@ -1,0 +1,6 @@
+click "pick"
+click "tick"
+click "tick"
+click "pick"
+click "tick"
+click "pick"

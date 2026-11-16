@@ -1,0 +1,9 @@
+error[E5007]: the parameter 'onPick' cannot escape
+  --> main.prism:29:11
+   29 |     Inner(onPick)
+      |           ^^^^^^ kept by the composition here
+  --> main.prism:28:9
+   28 | fun Row(onPick: () -> Unit) {
+      |         ^^^^^^^^^^^^^^^^^^ 'onPick' is a parameter here
+   = note: the composition keeps this value after the call returns, to call it later, and an unmarked function-typed parameter may borrow its caller's variables, which end with the call
+   = help: declare it as 'onPick: &() -> Unit', a function reference: the caller's composition then keeps the function for as long as this call's group

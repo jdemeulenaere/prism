@@ -1,0 +1,26 @@
+// expect: ok
+// run: 0
+// events: events.txt
+import /prism/compose/layout/column
+import /prism/compose/material3/button
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/compose/ui/run_app
+import /prism/core
+
+@Composable
+fun Row(onPick: &() -> Unit) {
+    Button(onClick = { onPick() }) { Text("x") }
+}
+
+@Composable
+fun Screen() {
+    val labels = remember { mutableStateOf(0) }
+    Column {
+        Text("${labels.value}")
+        Row { labels.value = 5 }
+    }
+}
+
+fun main() { runApp(width = 400, height = 300) { Screen() } }
