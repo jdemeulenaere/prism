@@ -186,6 +186,18 @@ fn cold_starts_are_bounded_in_instructions() {
         .iter()
         .map(|program| workspace(program.name, &program.files))
         .collect();
+    // A build cache identifies `prism` by its executable only once the file is two seconds
+    // old; a younger one is hashed by every run (about 90 M instructions), which the warm
+    // figure would count. Wait until it has settled.
+    let executable = Path::new(env!("CARGO_BIN_EXE_prism"));
+    while fs::metadata(executable)
+        .and_then(|metadata| metadata.modified())
+        .ok()
+        .and_then(|modified| modified.elapsed().ok())
+        .is_some_and(|age| age < std::time::Duration::from_secs(3))
+    {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
     // A warm program's cache is filled by one run first.
     for (program, root) in programs.iter().zip(&roots) {
         if program.warm {
