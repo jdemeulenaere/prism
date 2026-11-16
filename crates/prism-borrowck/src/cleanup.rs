@@ -90,21 +90,21 @@ impl Words {
     fn remove(&mut self, local: LocalId) {
         self.0[local.index() / 64] &= !(1 << (local.index() % 64));
     }
-    /// The locals of `words`, ascending.
-    fn locals(words: &[u64]) -> impl Iterator<Item = LocalId> + '_ {
-        words.iter().enumerate().flat_map(|(index, word)| {
-            let mut word = *word;
-            std::iter::from_fn(move || {
-                if word == 0 {
-                    return None;
-                }
-                let bit = word.trailing_zeros() as usize;
-                word &= word - 1;
-                Some(LocalId((index * 64 + bit) as u32))
-            })
+    /// The locals of the word `word` at `index`, ascending.
+    fn locals_of(index: usize, mut word: u64) -> impl Iterator<Item = LocalId> {
+        std::iter::from_fn(move || {
+            if word == 0 {
+                return None;
+            }
+            let bit = word.trailing_zeros() as usize;
+            word &= word - 1;
+            Some(LocalId((index * 64 + bit) as u32))
         })
     }
 }
+
+/// The words of a set of locals that are not zero, by index, ascending.
+type SparseWords = Vec<(usize, u64)>;
 
 /// The chains being built.
 struct Chains {
@@ -171,38 +171,56 @@ impl Chains {
         }
     }
 
-    /// Brings the chain to the site holding `maybe`, `certain` of them with certainty, and
-    /// gives the node the site enters at.
-    fn visit(&mut self, maybe: &Words, certain: &Words) -> Option<LocalId> {
+    /// Brings the chain to the site holding `held`, `certain` of them with certainty, and
+    /// gives the node the site enters at. `maybe_words` and `certain_words` are scratch sets,
+    /// empty on entry and on return.
+    ///
+    /// The work is the words the site holds locals in plus the words the stack spans, never
+    /// the body's locals: a body of thousands of calls, each a site, has many more locals
+    /// than any site holds.
+    fn visit(
+        &mut self,
+        held: &[(usize, u64)],
+        certain: &[(usize, u64)],
+        maybe_words: &mut Words,
+        certain_words: &mut Words,
+    ) -> Option<LocalId> {
+        for (index, word) in held {
+            maybe_words.0[*index] = *word;
+        }
+        for (index, word) in certain {
+            certain_words.0[*index] = *word;
+        }
         while let Some(top) = self.stack.last().copied() {
-            if maybe.contains(top) {
+            if maybe_words.contains(top) {
                 break;
             }
             self.stack.remove(&top);
             self.on_stack.remove(top);
         }
         // What stays below the top and may not be held is a hole.
-        let holes: Vec<u64> = self
-            .on_stack
-            .0
-            .iter()
-            .zip(&certain.0)
-            .zip(&self.flagged.0)
-            .map(|((on, certain), flagged)| on & !certain & !flagged)
-            .collect();
-        for local in Words::locals(&holes).collect::<Vec<_>>() {
-            self.flag(local);
-        }
-        let missing: Vec<u64> = maybe
-            .0
-            .iter()
-            .zip(&self.on_stack.0)
-            .map(|(maybe, on)| maybe & !on)
-            .collect();
-        for local in Words::locals(&missing).collect::<Vec<_>>() {
-            if !self.on_stack.contains(local) {
-                self.put(local, certain);
+        if let (Some(low), Some(high)) = (self.stack.first(), self.stack.last()) {
+            for index in low.index() / 64..high.index() / 64 + 1 {
+                let holes =
+                    self.on_stack.0[index] & !certain_words.0[index] & !self.flagged.0[index];
+                for local in Words::locals_of(index, holes) {
+                    self.flag(local);
+                }
             }
+        }
+        for (index, word) in held {
+            let missing = word & !self.on_stack.0[*index];
+            for local in Words::locals_of(*index, missing) {
+                if !self.on_stack.contains(local) {
+                    self.put(local, certain_words);
+                }
+            }
+        }
+        for (index, _) in held {
+            maybe_words.0[*index] = 0;
+        }
+        for (index, _) in certain {
+            certain_words.0[*index] = 0;
         }
         self.stack.last().copied()
     }
@@ -242,20 +260,31 @@ pub(crate) fn error_paths(
     let mut maybe_cursor = maybe.cursor(body);
     let mut uninitialized_cursor = uninitialized.cursor(body);
     let mut sites = Vec::new();
-    // The locals the analyses' states say a site holds: the root path of a local has the
-    // local's index.
+    let mut maybe_words = Words::new(count);
+    let mut certain_words = Words::new(count);
+    // The locals the analyses' states say a site holds, and those it holds for certain, by
+    // the words they are in: the root path of a local has the local's index.
     let held = |maybe: &crate::dataflow::BitSet,
                 uninitialized: &crate::dataflow::BitSet,
-                moved: &[LocalId]| {
-        let mut may = Words::new(count);
-        let mut certain = Words::new(count);
-        for (index, word) in candidates.0.iter().enumerate() {
-            may.0[index] = maybe.word(index) & word;
-            certain.0[index] = may.0[index] & !uninitialized.word(index);
-        }
-        for local in moved {
-            may.remove(*local);
-            certain.remove(*local);
+                moved: &[LocalId]|
+     -> (SparseWords, SparseWords) {
+        let mut may = Vec::new();
+        let mut certain = Vec::new();
+        for (index, word) in maybe.nonzero_words(candidates.0.len()) {
+            let mut word = word & candidates.0[index];
+            for local in moved {
+                if local.index() / 64 == index {
+                    word &= !(1 << (local.index() % 64));
+                }
+            }
+            if word == 0 {
+                continue;
+            }
+            may.push((index, word));
+            let sure = word & !uninitialized.word(index);
+            if sure != 0 {
+                certain.push((index, sure));
+            }
         }
         (may, certain)
     };
@@ -306,7 +335,7 @@ pub(crate) fn error_paths(
                 uninitialized_cursor.seek(location),
                 gone,
             );
-            let entry = chains.visit(&may, &certain);
+            let entry = chains.visit(&may, &certain, &mut maybe_words, &mut certain_words);
             sites.push(Site { block, kind, entry });
         }
     }

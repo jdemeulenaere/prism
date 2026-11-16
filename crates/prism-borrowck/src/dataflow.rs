@@ -350,6 +350,47 @@ impl BitSet {
         }
     }
 
+    /// The words of the set below the word `limit` that are not zero, by index, ascending:
+    /// what [`Self::word`] gives, without visiting the words of an empty chunk (drop
+    /// elaboration's error paths, D8 of `error-returns`).
+    pub fn nonzero_words(&self, limit: usize) -> Vec<(usize, u64)> {
+        let mut words: Vec<(usize, u64)> = Vec::new();
+        match &self.bits {
+            Bits::Sparse(bits) => {
+                for bit in bits {
+                    let index = *bit as usize / 64;
+                    if index >= limit {
+                        break;
+                    }
+                    let mask = 1u64 << (*bit % 64);
+                    match words.last_mut() {
+                        Some((last, word)) if *last == index => *word |= mask,
+                        _ => words.push((index, mask)),
+                    }
+                }
+            }
+            Bits::Chunked(chunks) => {
+                for (chunk, bits) in chunks.iter().enumerate() {
+                    let first = chunk * CHUNK_WORDS;
+                    if first >= limit {
+                        break;
+                    }
+                    let chunk_words = match bits {
+                        Chunk::Zeros => continue,
+                        Chunk::Ones => full_words(self.chunk_size(chunk)),
+                        Chunk::Mixed(_, chunk_words) => **chunk_words,
+                    };
+                    for (offset, word) in chunk_words.iter().enumerate() {
+                        if first + offset < limit && *word != 0 {
+                            words.push((first + offset, *word));
+                        }
+                    }
+                }
+            }
+        }
+        words
+    }
+
     /// The bits of the set, in increasing order.
     pub fn iter(&self) -> impl Iterator<Item = usize> + '_ {
         let (sparse, chunks): (&[u32], &[Chunk]) = match &self.bits {

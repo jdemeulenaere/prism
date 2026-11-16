@@ -207,10 +207,13 @@ pub(crate) struct BodyLowering<'a, 'm, M: Module> {
     /// The MIR blocks reached only through error edges, lowered when first branched to.
     error_blocks: Vec<bool>,
     /// The cold entry of each error block branched to: a block taking the error word, which
-    /// stores it in [`Self::error_slot`] and jumps to the error block.
+    /// defines [`Self::error_variable`] with it and jumps to the error block.
     error_entries: HashMap<prism_mir::BlockId, Block>,
     /// The frame word that carries the error along an error path, to the block that returns
     /// it (D9 of `error-returns`).
+    error_variable: Option<Variable>,
+    /// In a body of very many error edges, the frame slot through which a call's error word
+    /// reaches the cold entry of its error block ([`ERROR_SLOT_EDGES`]).
     error_slot: Option<ir::StackSlot>,
     /// The cold blocks of inline checks that raise, filled once the body is lowered so that
     /// their code and data come after the normal path's.
@@ -271,6 +274,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             on_error: None,
             error_blocks: error_blocks(body),
             error_entries: HashMap::new(),
+            error_variable: None,
             error_slot: None,
             deferred_raises: Vec::new(),
             frame_budget: frame_budget(),
@@ -365,6 +369,15 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             .map(|_| self.builder.create_block())
             .collect();
         self.builder.switch_to_block(entry);
+        // The first slot, so that one instruction addresses it in any frame.
+        if self.error_returns && error_edges(self.body) > ERROR_SLOT_EDGES {
+            let word = crate::errors::ERROR_WORD;
+            self.error_slot = Some(self.builder.create_sized_stack_slot(StackSlotData::new(
+                StackSlotKind::ExplicitSlot,
+                word.bytes(),
+                word.bytes().trailing_zeros() as u8,
+            )));
+        }
         // The parameters are the result's address when it is in memory, then a closure's
         // environment, then the arguments in order, those without a representation left out
         // (D10, and D4 of `closures`).
@@ -2085,10 +2098,10 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
 
     /// Continues at the error block in effect with the error `word`, ending the block.
     fn raise_word(&mut self, word: Value) -> Result<(), BackendError> {
-        let target = self.error_target(self.on_error)?;
-        self.builder
-            .ins()
-            .jump(target, &[ir::BlockArg::Value(word)]);
+        let error = self.on_error;
+        let target = self.error_target(error)?;
+        let arguments = self.error_arguments(word, error);
+        self.builder.ins().jump(target, &arguments);
         Ok(())
     }
 
@@ -2196,12 +2209,37 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         error: Option<prism_mir::BlockId>,
     ) -> Result<(), BackendError> {
         let target = self.error_target(error)?;
+        let arguments = self.error_arguments(word, error);
         let resume = self.builder.create_block();
         self.builder
             .ins()
-            .brif(word, target, &[ir::BlockArg::Value(word)], resume, &[]);
+            .brif(word, target, &arguments, resume, &[]);
         self.builder.switch_to_block(resume);
         Ok(())
+    }
+
+    /// What a branch to the cold entry of the error block `error` passes it: the error word
+    /// `word`, or nothing once it is stored in the body's error slot.
+    ///
+    /// The single-pass register allocator, which compiles very large functions, takes a value
+    /// as live in every block laid out between its definition and its last use; a cold entry
+    /// reached from one call is laid out after the rest of the body, so in a body of
+    /// thousands of calls passing the word would cost the allocator the calls times the blocks
+    /// (D10 of `error-returns`). The slot costs a store before the branch, which that
+    /// allocator makes anyway to keep the word live across blocks.
+    fn error_arguments(
+        &mut self,
+        word: Value,
+        error: Option<prism_mir::BlockId>,
+    ) -> Vec<ir::BlockArg> {
+        match self.error_slot {
+            Some(slot) if error.is_some() => {
+                let pointer = self.pointer();
+                self.builder.ins().stack_store(pointer, word, slot, 0);
+                Vec::new()
+            }
+            _ => vec![ir::BlockArg::Value(word)],
+        }
     }
 
     /// The cold block, taking the error word as its parameter, that ends the program with an
@@ -2230,8 +2268,10 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         }
         let entry = self.builder.create_block();
         self.builder.set_cold_block(entry);
-        self.builder
-            .append_block_param(entry, crate::errors::ERROR_WORD);
+        if self.error_slot.is_none() {
+            self.builder
+                .append_block_param(entry, crate::errors::ERROR_WORD);
+        }
         self.error_entries.insert(error, entry);
         Ok(entry)
     }
@@ -2290,9 +2330,8 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             };
             let word = self.call_runtime("prism_rt_raise", &[kind, text, length, record])?[0];
             let target = self.error_target(raise.on_error)?;
-            self.builder
-                .ins()
-                .jump(target, &[ir::BlockArg::Value(word)]);
+            let arguments = self.error_arguments(word, raise.on_error);
+            self.builder.ins().jump(target, &arguments);
         }
         if let Some(block) = self.unhandled_error {
             self.builder.switch_to_block(block);
@@ -2306,10 +2345,17 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         let mut pending: Vec<prism_mir::BlockId> = Vec::new();
         for (error, entry) in entries {
             self.builder.switch_to_block(entry);
-            let word = self.builder.block_params(entry)[0];
-            let slot = self.error_slot();
-            let pointer = self.pointer();
-            self.builder.ins().stack_store(pointer, word, slot, 0);
+            let word = match self.error_slot {
+                Some(slot) => {
+                    let pointer = self.pointer();
+                    self.builder
+                        .ins()
+                        .stack_load(pointer, crate::errors::ERROR_WORD, slot, 0)
+                }
+                None => self.builder.block_params(entry)[0],
+            };
+            let variable = self.error_variable();
+            self.builder.def_var(variable, word);
             self.builder.ins().jump(self.blocks[error.index()], &[]);
             pending.push(error);
         }
@@ -2344,30 +2390,24 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         Ok(())
     }
 
-    /// The frame word that carries the error on error paths, made on first use.
-    fn error_slot(&mut self) -> ir::StackSlot {
-        if let Some(slot) = self.error_slot {
-            return slot;
+    /// The variable that carries the error along error paths, made on first use: defined in
+    /// the cold entries and read where the error is returned, so the path that does not fail
+    /// gives it no storage, not even a frame slot.
+    fn error_variable(&mut self) -> Variable {
+        if let Some(variable) = self.error_variable {
+            return variable;
         }
-        let slot = self.builder.create_sized_stack_slot(StackSlotData::new(
-            StackSlotKind::ExplicitSlot,
-            8,
-            3,
-        ));
-        self.error_slot = Some(slot);
-        slot
+        let variable = self.builder.declare_var(crate::errors::ERROR_WORD);
+        self.error_variable = Some(variable);
+        variable
     }
 
     /// `ReturnError`: ends the field accesses the frame holds, then returns a zero result and
     /// the error (D7 to D9 of `error-returns`).
     fn return_error(&mut self) -> Result<(), BackendError> {
         self.truncate_accesses()?;
-        let slot = self.error_slot();
-        let pointer = self.pointer();
-        let word = self
-            .builder
-            .ins()
-            .stack_load(pointer, crate::errors::ERROR_WORD, slot, 0);
+        let variable = self.error_variable();
+        let word = self.builder.use_var(variable);
         let mut values = Vec::new();
         if let Some(Representation::Scalar(machine)) = self.representation(self.body.return_type())
         {
@@ -3727,6 +3767,20 @@ fn frame_budget() -> usize {
     BUDGET
         .with(|cell| cell.get())
         .unwrap_or(crate::variables::FRAME_BUDGET)
+}
+
+/// The number of error edges above which a body passes error words to the cold entries of
+/// its error blocks through a frame slot ([`BodyLowering::error_arguments`]): below it,
+/// the allocators' cost of passing them stays within tens of milliseconds.
+pub(crate) const ERROR_SLOT_EDGES: usize = 256;
+
+/// The number of blocks of `body` with error edges: calls that can raise, and statements that
+/// raise.
+fn error_edges(body: &Body) -> usize {
+    body.blocks
+        .iter()
+        .filter(|(_, data)| !data.error_targets().is_empty())
+        .count()
 }
 
 /// The blocks of `body` that are reached only through error edges (D7 of `error-returns`):

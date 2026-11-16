@@ -1731,6 +1731,37 @@ fn the_test_in_the_ir_dump() {
 /// code-generation: "A body on each side of the budget" (D10 of `error-returns`): one body of
 /// 2,000 integers live across 2,000 calls keeps them in frame slots under the default budget
 /// and in variables under a budget no body exceeds, and computes the same sum either way.
+/// Over [`crate::lower::ERROR_SLOT_EDGES`] error edges, a body passes its calls' error words
+/// to their error blocks through a frame slot; under it, as block arguments.
+#[test]
+fn error_words_through_the_frame_in_a_body_of_many_calls() {
+    if !crate::errors::enabled() {
+        return;
+    }
+    let body = |calls: usize| {
+        let mut source = String::from("fun make(i: Int): String = i.toString()\nfun f() {\n");
+        for i in 0..calls {
+            source.push_str(&format!("    val s{} = make({})\n", i, i));
+        }
+        source.push_str("}\n");
+        let dump = crate::dump::dump_file(&lower_source(&source)).expect("it lowers");
+        function_ir(&dump, "main::f").to_string()
+    };
+    // A call's branch: `brif vN, blockA(vN), blockB` passes the word, `brif vN, blockA,
+    // blockB` does not.
+    let passing = |ir: &str| {
+        ir.lines()
+            .filter(|line| line.trim().starts_with("brif"))
+            .filter(|line| line.contains("(v"))
+            .count()
+    };
+    let small = body(16);
+    assert!(passing(&small) >= 16, "{}", small);
+    let large = body(crate::lower::ERROR_SLOT_EDGES + 1);
+    // Only the entry check's branch passes its answer.
+    assert!(passing(&large) <= 1, "{}", large);
+}
+
 #[test]
 fn a_body_on_each_side_of_the_budget() {
     if !crate::errors::enabled() {
