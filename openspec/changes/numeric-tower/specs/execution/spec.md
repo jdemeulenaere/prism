@@ -61,6 +61,13 @@ A list MUST hold at most 2,147,483,647 elements and a string at most 2,147,483,6
 - **WHEN** a Rust test of the runtime asks for the concatenation of two strings whose recorded lengths total 2,147,483,648 bytes
 - **THEN** the request raises "out of memory" before any byte is copied
 
+### Requirement: Kotlin's Numeric Lines Run Unchanged
+The numeric lines of the study programs (`docs/design/studies/user-code-samples/*.kt`), with `Long` identifiers and timestamps, `Long` arithmetic on `Int` literals, increments of a `Long`, and a `Double` divided by an `Int`, MUST compile as Kotlin writes them and print what Kotlin prints.
+
+#### Scenario: The study programs' numeric lines
+- **WHEN** a program runs chat.kt's `formatTime` (`sentAt / 60000 % (24 * 60)` of a `Long`) on 1731715500000, `var id = 1000L; id++` and `nextId += 1` for `var nextId = 1L`, feed.kt's `requests % 3 == 0` and `id * 37 % 500`, and calc.kt's average (`sum / args.size`), guarded division and `1 / (radius - 2)`, under `--check-allocations`
+- **THEN** it prints `1003`, `0:5`, `true`, `17`, `2.5`, `-1.0`, `14.137166941154069` and `1.0`, and the exit status is 0
+
 ## MODIFIED Requirements
 
 ### Requirement: Integer Arithmetic

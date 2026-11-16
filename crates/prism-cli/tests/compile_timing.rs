@@ -1838,6 +1838,52 @@ fn smart_cast_assignments(n: usize) -> String {
     )
 }
 
+/// `n` declarations whose literals take their types from what is expected (D15 of
+/// `numeric-tower`), and calls passing literals to `Long` and `Short` parameters.
+fn number_literals(n: usize) -> String {
+    let mut body = String::new();
+    for i in 0..n {
+        match i % 6 {
+            0 => writeln!(body, "    val a{i}: Long = {i}").unwrap(),
+            1 => writeln!(body, "    val b{i}: Byte = -128").unwrap(),
+            2 => writeln!(body, "    val c{i} = 0xFFFF_FFFF").unwrap(),
+            3 => writeln!(body, "    val d{i} = 1.5f").unwrap(),
+            4 => writeln!(body, "    wide({i})").unwrap(),
+            _ => writeln!(body, "    narrow(-{})", i % 30000).unwrap(),
+        }
+    }
+    format!("fun wide(l: Long) {{}}\nfun narrow(s: Short) {{}}\nfun main() {{\n{body}}}\n")
+}
+
+/// One function of `n` statements mixing the six number types under every operator,
+/// comparison and conversion (D15 of `numeric-tower`).
+fn mixed_arithmetic(n: usize) -> String {
+    let mut body = String::from("    var x = 0.0\n");
+    for i in 0..n {
+        match i % 4 {
+            0 => writeln!(body, "    x = x + i * 2L - s / 1.5f").unwrap(),
+            1 => writeln!(body, "    if (b < l && f >= i) x += {i}").unwrap(),
+            2 => writeln!(body, "    x -= (l % 7 + b * s).toDouble()").unwrap(),
+            _ => writeln!(body, "    x *= f.toDouble() + i.toLong()").unwrap(),
+        }
+    }
+    format!(
+        "import /prism/core\nfun main() {{\n    val i = 3\n    val l = 4L\n    val s: Short = 5\n    val b: Byte = 6\n    val f = 1.5f\n{body}    println(x)\n}}\n"
+    )
+}
+
+/// Declarations whose initializers are literal-only chains of 200 literals under an expected
+/// `Long`, `n` literals in all (D3 and D15 of `numeric-tower`): what holds the expected type's
+/// walk to linear time.
+fn literal_chains(n: usize) -> String {
+    let mut body = String::new();
+    for chain in 0..n.div_ceil(200) {
+        let terms: Vec<String> = (0..200).map(|i| (chain * 200 + i).to_string()).collect();
+        writeln!(body, "    val c{chain}: Long = {}", terms.join(" + ")).unwrap();
+    }
+    format!("fun main() {{\n{body}}}\n")
+}
+
 fn shapes() -> Vec<Shape> {
     let shape = |name, compiled, sizes, generate| Shape {
         name,
@@ -2002,6 +2048,9 @@ fn shapes() -> Vec<Shape> {
         shape("overload-sets", true, SIZES, overload_sets),
         shape("overload-lambdas", true, SIZES, overload_lambdas),
         shape("overload-widths", true, WIDTHS, overload_widths),
+        shape("number-literals", true, SIZES, number_literals),
+        shape("mixed-arithmetic", true, SIZES, mixed_arithmetic),
+        shape("literal-chains", true, SIZES, literal_chains),
     ]
 }
 

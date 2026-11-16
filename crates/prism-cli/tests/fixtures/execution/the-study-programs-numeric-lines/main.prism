@@ -1,0 +1,45 @@
+// expect: ok
+// run: 0
+import /prism/collections/list_of
+import /prism/core
+
+// The numeric lines of `docs/design/studies/user-code-samples/*.kt`, as Kotlin writes them.
+
+// chat.kt: `sentAt` as hours and minutes of the day, a `Long` divided by `Int` literals.
+fun formatTime(sentAt: Long): String {
+    val minutes = sentAt / 60000 % (24 * 60)
+    val hh = (minutes / 60).toString()
+    val mm = (minutes % 60).toString()
+    return "$hh:$mm"
+}
+
+// calc.kt: `avg`, a `Double` sum divided by an `Int` size.
+fun average(args: &List<Double>): Double {
+    var sum = 0.0
+    for (x in args) sum += x
+    return sum / args.size
+}
+
+// calc.kt: division, guarded against zero.
+fun divide(left: Double, right: Double): Double = if (right == 0.0) -1.0 else left / right
+
+fun main() {
+    // chat.kt: identifiers and timestamps are `Long`s.
+    var id = 1000L
+    id++
+    var nextId = 1L
+    nextId += 1
+    println(id + nextId)
+    println(formatTime(1731715500000))
+    // feed.kt: the request counter and a post's likes.
+    val requests = 9
+    println(requests % 3 == 0)
+    val postId = 41
+    println(postId * 37 % 500)
+    // calc.kt
+    println(average(listOf(1.0, 2.0, 4.5)))
+    println(divide(1.0, 0.0))
+    val radius = 3.0
+    println(3.141592653589793 * radius * radius / (1 + 1))
+    println(1 / (radius - 2))
+}

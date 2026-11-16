@@ -628,9 +628,17 @@ Follow-ups of `classes` (packet 8 of [`docs/design/surface.md`](docs/design/surf
 - [ ] `fun Model.name()` beside a property `name` of its file's class is `E4010`; Kotlin accepts an extension function named like a property.
 - [ ] `the_same_clicks_run_the_same_instructions` (`run_cli_tests.rs`, of `frame-measurement`) failed once in about twenty runs of the suite under load (345,564 against 338,152 instructions for one script): its tolerance or its script on a loaded machine.
 
+Follow-ups of `numeric-tower`:
+- [ ] Companion constants (`Int.MAX_VALUE`, `Long.MIN_VALUE`, `Float.NaN`) with companion objects (packet 8).
+- [ ] `LongRange` and `CharRange` (`0L..<n`, `'a'..'z'`) and progressions, with `stdlib-core`.
+- [ ] The toolkit's `Float` parameters (`fillMaxWidth(fraction)`, `weight`, `Dp` over a `Float`), with `toolkit-as-compose`.
+- [ ] The `infix` modifier and its check (any `infix fun` called infix; the six bit functions are the only infix words today), with packet 13.
+- [ ] `c += 1` and `c -= 1` of a `Char` (`E4002` today; Kotlin accepts them through `Char.plus(Int)`).
+- [ ] A `Byte` or `Short` crossing an `external` is extended as the C convention of the host requires (`i8 uext` today, as a `Boolean`): no runtime entry takes one yet; interop's binding generator (`#[prism::export]`) must sign-extend them.
+
 Follow-ups of `overloads`:
 - [ ] Members and secondary constructors as candidates, before extensions, with `classes` (packet 8), which also replaces the name test of `implicit_this_callee` by Kotlin's rule for implicit receivers.
-- [ ] The integer literal's deferred road (an `Int` literal fitting a `Long` or `Float` parameter, preferring `Int`), with the scenario "An integer literal among overloads" and its fixture, with `numeric-tower` (packet 3).
+- [x] (Done by `numeric-tower`.) The integer literal's deferred road (an `Int` literal fitting a `Long` or `Float` parameter, preferring `Int`), with the scenario "An integer literal among overloads" and its fixture, with `numeric-tower` (packet 3).
 - [ ] Overloads told apart by the receiver's type arguments (`Box<Int>.sum()` beside `Box<Double>.sum()`) and by type-parameter bounds, with `generics-surface` (packet 11).
 - [ ] A function sharing its name with a `val`, an enum or an interface of its file (Kotlin's factory functions, `fun MutableStateFlow(…)`), with `classes` and `interfaces-and-inheritance`.
 - [ ] The toolkit's and the library's own overloads (`padding`, `Text`, `items`, `Color`, `listOf`), with `toolkit-as-compose` and `stdlib-core`; the library should declare only the `vararg` form of `listOf`, `setOf` and `mapOf`, since a one-element overload beside it types its argument alone. The members of built-in types that member files declare are one per receiver and name until then.
