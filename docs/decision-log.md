@@ -4,6 +4,16 @@ Major decisions by the owner (see [`north-star.md`](north-star.md)): those that 
 
 Newest first.
 
+## D-017 (2026-11-16): Numbers are Kotlin's; where Prism differs it rejects, it never computes something else
+
+`Byte`, `Short`, `Int`, `Long`, `Float` and `Double` with Kotlin's widths, wrapping integer arithmetic, literal typing, conversions, operand ranks, shifts and text (`numeric-tower`). `Int` is 32 bits: a port's hash functions, colors and bit tricks mean what they meant, an `Int` fits in a tagged word without a box, and the overflow checks that went with the 64-bit `Int` were most of the code of an arithmetic body (the Cranelift stage of 4,096 arithmetic statements fell from 8.8 to 3.0 ms). Integer division by zero is a located run-time error, as in Kotlin. A list holds at most 2^31 - 1 elements and a string as many bytes, since sizes and indices are `Int`.
+
+The rule the review of that change worked by, which holds for every later packet that follows Kotlin: for one source text there are three ways to differ from Kotlin, and they are not equal. **Both compile and give different results** is a bug, always fixed (four were: a literal-only expression under an expected `Long`, a negated negative literal, text of a number halfway between two decimals, a fingerprint tag). **Prism rejects what Kotlin accepts** is allowed when the feature is not there yet or is rare, with an error that says what to write, and is listed in the guide (`.5`, `c += 1` on a `Char`, `hashCode()` on a number, no unsigned types, no `LongRange`). **Prism accepts what Kotlin rejects** is tolerated only where it is harmless and removing it would cost a rule (`x == 0` for a `Long`). A generator with an oracle written apart from the compiler, checked against a real Kotlin compiler where one is at hand, is how the first kind is found.
+
+Rejected: a 64-bit `Int` (not Kotlin's results, a box in every `Any`, and a different size for every structure a Rust or Kotlin binding describes); trapping on overflow (not Kotlin's results; checked operations go in the library); `Long` sizes and indices.
+
+Would reverse it: nothing foreseen for the widths. The rule's third clause would tighten if ports start depending on something Kotlin rejects.
+
 ## D-016 (2026-11-16): No unit compiles in another file's class layout; a layout change restarts a watched program
 
 A class's layout depends on its private properties and on types only its own Phase 2 knows, so it is in no ABI. A file reads a stored property of its own classes at a constant offset, and a property of another file's class at an offset loaded from a 4-byte cell that the linker fills from the layout the class's unit exports (measured: at most 0.4 ns more per read; +0.01 ns in `class_timing`). So a private property is added or changed without rechecking or regenerating any other file, which is what the hermetic-builds invariant asks.
