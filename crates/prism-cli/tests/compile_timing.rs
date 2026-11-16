@@ -21,9 +21,10 @@
 //! - `clif`: Cranelift's compilation of every function and glue function.
 //!
 //! Each shape is measured in a child process of its own (the test binary, run for that shape
-//! alone), so that no shape is slowed by the heap an earlier one left. Each program is
-//! compiled at least five times (fifteen for a shape whose growth is asserted on average), and
-//! a small one more often within a time budget, keeping each stage's fastest time and, apart,
+//! alone), so that no shape is slowed by the heap an earlier one left, and the four benchmarks
+//! of this file take turns. Each program is compiled at least five times (fifteen for a shape
+//! whose growth is asserted on average, three for one taking over a second), and a small one
+//! more often within a time budget, keeping each stage's fastest time and, apart,
 //! its fewest instructions: those the measuring thread ran in the stage, user and kernel mode,
 //! from the kernel's per-thread counters (`prism_ui::thread_clock`, macOS outside a virtual
 //! machine). The table prints both, the instructions in millions under each program's times.
@@ -2396,27 +2397,48 @@ const MAX_RUNS: usize = 25;
 /// How long [`best_of`] keeps running a program once it has run it the fewest times.
 const RUN_BUDGET: Duration = Duration::from_millis(1500);
 
+/// The runs of a program that takes over a second. The kernel's work on the thread's account
+/// (the page faults of fresh memory) is counted with its instructions and grows with the
+/// machine's memory pressure: a single run of `ui-calls` at 4,096 calls read 20 % more
+/// instructions in `compose` on a loaded machine than on a quiet one. The fewest of three
+/// leaves most of that out.
+const LONG_RUNS: usize = 3;
+
 /// The least cost of each stage over at least `min_runs` runs (its fastest time and its fewest
 /// instructions), more while they take less than [`RUN_BUDGET`] in all (at most
-/// [`MAX_RUNS`]), or of one run when it takes over a second. The smallest size of a shape is
-/// the denominator of every growth factor and takes a few milliseconds, so a single
-/// interrupted or frequency-scaled run of it would skew the growth in time most: it gets the
-/// most runs, for little time.
+/// [`MAX_RUNS`]), or over [`LONG_RUNS`] runs when one takes over a second. The smallest size
+/// of a shape is the denominator of every growth factor and takes a few milliseconds, so a
+/// single interrupted or frequency-scaled run of it would skew the growth in time most: it
+/// gets the most runs, for little time.
 fn best_of(program: &Generated, compiled: bool, min_runs: usize) -> [Option<Cost>; 10] {
     let start = Instant::now();
     let mut best = compile(program, compiled);
     let total: Duration = best.iter().flatten().map(|cost| cost.time).sum();
-    if total < Duration::from_secs(1) {
-        let mut runs = 1;
-        while runs < min_runs || (runs < MAX_RUNS && start.elapsed() < RUN_BUDGET) {
-            let costs = compile(program, compiled);
-            for (best, cost) in best.iter_mut().zip(costs) {
-                *best = best.zip(cost).map(|(a, b)| a.least(b));
-            }
-            runs += 1;
+    let long = total >= Duration::from_secs(1);
+    let more = |runs: usize| {
+        if long {
+            runs < LONG_RUNS
+        } else {
+            runs < min_runs || (runs < MAX_RUNS && start.elapsed() < RUN_BUDGET)
         }
+    };
+    let mut runs = 1;
+    while more(runs) {
+        let costs = compile(program, compiled);
+        for (best, cost) in best.iter_mut().zip(costs) {
+            *best = best.zip(cost).map(|(a, b)| a.least(b));
+        }
+        runs += 1;
     }
     best
+}
+
+/// Holds the benchmarks of this file to one at a time: libtest runs them on threads of one
+/// process, where each would load the cores, the allocator and the kernel the others measure
+/// on. The guard is the turn of the benchmark that holds it.
+fn one_benchmark_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 fn milliseconds(duration: Duration) -> f64 {
@@ -2798,6 +2820,7 @@ fn every_stage_compiles_in_linear_time() {
         Err(_) => run_benchmark(),
     };
     // The stack of `prism`'s main thread, which the recursive passes run on.
+    let _turn = one_benchmark_at_a_time();
     std::thread::Builder::new()
         .stack_size(8 << 20)
         .spawn(run)
@@ -2916,6 +2939,7 @@ fn library_imports_benchmark() {
 #[test]
 #[ignore = "a benchmark: run it with --ignored --nocapture"]
 fn library_imports_cost_per_file() {
+    let _turn = one_benchmark_at_a_time();
     std::thread::Builder::new()
         .stack_size(8 << 20)
         .spawn(library_imports_benchmark)
@@ -3014,6 +3038,7 @@ fn instance_benchmark() {
 #[test]
 #[ignore = "a benchmark: run it with --ignored --nocapture"]
 fn instances_are_collected_in_linear_time() {
+    let _turn = one_benchmark_at_a_time();
     std::thread::Builder::new()
         .stack_size(8 << 20)
         .spawn(instance_benchmark)
@@ -3251,6 +3276,7 @@ fn files_benchmark() {
 #[test]
 #[ignore = "a benchmark: run it with --ignored --nocapture"]
 fn programs_of_many_files_compile_in_linear_time() {
+    let _turn = one_benchmark_at_a_time();
     std::thread::Builder::new()
         .stack_size(8 << 20)
         .spawn(files_benchmark)
