@@ -76,7 +76,7 @@ Three implementers in sequence: groups 1 to 4 (stopping point 1, what `kotlin-co
 
 - [x] 10.1 `data_timing.rs` on a quiet machine: every figure of D20 against its target; a miss reported with its figure, not loosened; verify the figures and the load in `design.md`
 - [x] 10.2 `compile_timing`: the six shapes of D19 within x4.6 per x4, and `when-patterns`, `enum-variants`, `class-objects`, `class-members` unmoved; D19's per-class target; verify and record
-- [ ] 10.3 `app_frame_timing` with `PRISM_ASSERT_TIMING=1`: records held (allocations equal, instructions within 2%); verify
+- [x] 10.3 `app_frame_timing` with `PRISM_ASSERT_TIMING=1`: records held (allocations equal, instructions within 2%); verify
 - [ ] 10.4 Documents: the guide (§5 enum classes, objects, sealed types, `when`, type aliases; the "Not yet" list; "The same as Kotlin" line on `===`), `AGENTS.md` §3 naming the `enum-classes` spec and what `classes`, `inheritance` and `patterns` now hold, `ROADMAP.md` lines for `sealed-across-files`, `value-classes`, entry-body properties, `values()` with arrays, companion constants of the built-in types; verify the guide's examples check and `openspec validate data-enum-sealed --strict`
 - [ ] 10.5 Final checks of `openspec/config.yaml`'s apply guidance, every one; "What the apply changed" complete; the tested head named
 
