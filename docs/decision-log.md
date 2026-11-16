@@ -4,6 +4,16 @@ Major decisions by the owner (see [`north-star.md`](north-star.md)): those that 
 
 Newest first.
 
+## D-022 (2026-11-17): The user's answers: grouped imports, installs, gates as ceilings, hot reload, and porting Compose from its sources
+
+Five things the user settled, in their words.
+
+- **Grouped imports: "Yes, let's do that."** `import /prism/compose/material3/{button, text}` is shorthand for one import line per name of one directory. Each name is still exactly one file, so a file's dependencies are still read from its text (D-013 holds).
+- **Installing: "You can install this and other things as long as it's reasonable."** Tools and targets the work needs may be installed (the first: the Rust target `x86_64-apple-darwin`, for the x86-64 port of the error mechanism's trampoline, D-018). Not covered: pushing, and anything that asks to accept a licence or changes system settings, which is asked first.
+- **Gate 3's isolated-input bound stays 8 ms** (D-014), "as long as it doesn't make the agents think that there is a lot of leeway; we should still make sure that our code is still optimized properly". So: a gate is a ceiling, not a budget. A change is judged by what it adds (the instruction and allocation records, the timing suite), never by the room left under a gate, and "it still meets the gate" is not a reason to accept a cost.
+- **Hot reload: "Up to you. I'm even fine with losing hot reload support if you personally think we don't need it, if build times are good enough and hot reload is a pain to maintain."** The owner decides. Not decided yet: it takes a measurement of what hot reload costs (code, a slot per call, the rules every packet writes for it) against what a restart costs now that a cold start is 15 ms, and of how much state a restart loses. Until then no new reload machinery is built and existing behaviour is kept working.
+- **The toolkit is ported from Compose's own code, with its tests.** "Once you start porting compose toolkit code to Prism, we should probably try to be as close as the actual code (see /Users/jdemeulenaere/Development/androidx-main) and port the tests as well." The sources are under `frameworks/support/compose/` there (`runtime`, `ui`, `foundation`, `material3`, `animation`). A toolkit file in Prism follows the Compose file of the same name: structure, names, algorithms and constants, with its tests ported beside it; a deviation is stated with its reason. This strengthens "Follow Jetpack Compose" (`AGENTS.md` section 5) from the API to the implementation.
+
 ## D-021 (2026-11-17): Kotlin's collection names are in scope in every file (the user's decision)
 
 Asked which collection names should be in scope without an import once `List`, `MutableList`, `Set`, `Map` and their relatives become library interfaces, with three options (all twelve names as Kotlin has them; only `List`, as today; every name imported), the user chose: "All, as Kotlin".
