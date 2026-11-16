@@ -13,21 +13,16 @@ fun main::f(_1: Int): Unit @4:1
   local _1 n: Int (argument)
   local _2 u: User (user, var)
   local _3: () -> Int (temporary)
-  local _4: Long (access record)
-  local _5: Int (temporary)
+  local _4: Int (temporary)
   bb0:
-    _4 = const -1L @4:1
     storage_live _2 @5:5
     _2 = struct main::User(const "a") @5:13
     storage_live _3 @6:9
     _3 = closure main::f#closure0 [_2.name, _1] @6:9
-    _4 = access begin shared _2.name for _3 @6:9
-    storage_live _5 @6:5
-    _5 = call main::run(move _3) -> bb1 @6:5
+    storage_live _4 @6:5
+    _4 = call main::run(move _3) -> bb1 @6:5
   bb1:
-    storage_dead _5 @6:5
-    access end _4 @6:5
-    _4 = const -1L @6:5
+    storage_dead _4 @6:5
     storage_dead _3 @6:5
     _0 = const () @4:15
     drop _2 -> bb2 @7:1

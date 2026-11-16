@@ -1,0 +1,14 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+struct Holder { var name: String }
+fun show(text: &String, h: &Holder) {
+    h.name = "new"
+    println(text)
+}
+fun main() {
+    val h = Holder("old")
+    show(h.name, h)
+    println(h.name)
+}

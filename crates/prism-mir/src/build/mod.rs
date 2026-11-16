@@ -660,6 +660,7 @@ impl<'a> Builder<'a> {
         if self.current.is_none() {
             return;
         }
+        let rvalue = self.lend_string_field(&place, rvalue, span);
         self.record_operands_moved(&rvalue);
         // A borrow through a guarded field takes its accesses once its value is assigned (D3
         // of `mutable-fields-through-references`).

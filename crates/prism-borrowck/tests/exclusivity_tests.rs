@@ -107,7 +107,7 @@ fn a_mutable_capture_conflicts_with_a_read() {
     assert_eq!(
         check("fun f() { var u = User(\"a\"); val g = { u.name = \"z\"; 1 }; greet(u.name); run(g) }\n"),
         "\
-E5003 cannot borrow 'u.name' as shared because it is also borrowed as mutable @14:65 shared borrow occurs here
+E5003 cannot use 'u.name' because it is borrowed as mutable @14:65 use of borrowed 'u.name'
   related @14:38 closure borrows 'u.name' mutably here
   related @14:40 borrow occurs due to this use of 'u.name' in the closure
   related @14:78 mutable borrow later used here"

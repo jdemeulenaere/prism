@@ -42,11 +42,11 @@ Each group ends with `cargo fmt --all -- --check`, `cargo clippy --workspace --a
 
 ## 5. String fields without a guard
 
-- [ ] 5.1 `TypeTable::is_guarded_field` answers false for a declared type of `String` or `String?`; verify with unit tests that `place_accesses` (`crates/prism-mir/src/build/access.rs`) takes no access for such a field and still takes one for a `List<String>` field and for a field of a type parameter
-- [ ] 5.2 The MIR builder lends a share for a shared borrow whose place ends at a `var` string field (D11): the share into a temporary where `begin_borrow_accesses` began the access, scoped by `access_scope`, dropped where the access ended; a `&mut` borrow and a write take the field as it is
-- [ ] 5.3 The scenarios of "A Var String Field Is Not Guarded", "A Shared Borrow of a Var String Field Lends a Share" and "A Borrow of a Var String Field Borrows a Temporary Share" as cases; convert the guard cases of 1.4 whose guarded field is a string, with Kotlin's output
-- [ ] 5.4 Class properties (D12): the scenario "A class's var string property" and the two restated cases of 1.3; extend the generator `class_programs` with `String` properties read, lent and assigned during calls, its two forms agreeing under `--check-allocations` for the fixed seed
-- [ ] 5.5 `compile_timing`: the shape `string-fields`; verify near-linear growth
+- [x] 5.1 `TypeTable::is_guarded_field` answers false for a declared type of `String` or `String?`; verify with unit tests that `place_accesses` (`crates/prism-mir/src/build/access.rs`) takes no access for such a field and still takes one for a `List<String>` field and for a field of a type parameter
+- [x] 5.2 The MIR builder lends a share for a shared borrow whose place ends at a `var` string field (D11): the share into a temporary where `begin_borrow_accesses` began the access, scoped by `access_scope`, dropped where the access ended; a `&mut` borrow and a write take the field as it is
+- [x] 5.3 The scenarios of "A Var String Field Is Not Guarded", "A Shared Borrow of a Var String Field Lends a Share" and "A Borrow of a Var String Field Borrows a Temporary Share" as cases; convert the guard cases of 1.4 whose guarded field is a string, with Kotlin's output
+- [x] 5.4 Class properties (D12): the scenario "A class's var string property" and the two restated cases of 1.3; extend the generator `class_programs` with `String` properties read, lent and assigned during calls, its two forms agreeing under `--check-allocations` for the fixed seed
+- [x] 5.5 `compile_timing`: the shape `string-fields`; verify near-linear growth
 
 ## 6. Kotlin's text semantics
 

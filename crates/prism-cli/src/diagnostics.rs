@@ -1457,10 +1457,10 @@ error[E5004]: cannot assign to 'x' because it is borrowed
             "struct User { var name: String }\nfun greet(s: &String): Int = 1\nfun run(f: () -> Int): Int = f()\nfun f() { var u = User(\"a\"); val g = { u.name = \"z\"; 1 }; greet(u.name); run(g) }\n",
         );
         let expected = "\
-error[E5003]: cannot borrow 'u.name' as shared because it is also borrowed as mutable
+error[E5003]: cannot use 'u.name' because it is borrowed as mutable
   --> main.prism:4:65
     4 | fun f() { var u = User(\"a\"); val g = { u.name = \"z\"; 1 }; greet(u.name); run(g) }
-      |                                                                 ^^^^^^ shared borrow occurs here
+      |                                                                 ^^^^^^ use of borrowed 'u.name'
   --> main.prism:4:38
     4 | fun f() { var u = User(\"a\"); val g = { u.name = \"z\"; 1 }; greet(u.name); run(g) }
       |                                      ^^^^^^^^^^^^^^^^^^^ closure borrows 'u.name' mutably here

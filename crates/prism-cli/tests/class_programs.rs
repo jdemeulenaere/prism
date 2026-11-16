@@ -182,6 +182,9 @@ enum Int {
     Lend(Object, Object, i64),
     /// `count_i(object.items, other, v)`: `items` is lent while the callee adds to `other`'s.
     Count(Object, Object, i64),
+    /// `keep_i(object, other, k)`: the callee takes `object.name` out, a share of the string
+    /// (D12 of `strings-as-objects`), then renames `other`, and reads what it took.
+    Keep(Object, Object, i64),
     /// Whether the `Any` named is an object of the class.
     AnyIs(String, usize),
     /// `(any as Ci).n`, the class being the one the `Any` holds.
@@ -214,6 +217,13 @@ impl Int {
             Int::Click(name) => format!("{}.onClick()", name),
             Int::Lend(object, other, k) => format!(
                 "lend_{}({}.name, {}, {})",
+                object.class,
+                object.class_form(),
+                other.class_form(),
+                k
+            ),
+            Int::Keep(object, other, k) => format!(
+                "keep_{}({}, {}, {})",
                 object.class,
                 object.class_form(),
                 other.class_form(),
@@ -258,6 +268,13 @@ impl Int {
             Int::ReplaceCur(object) => format!("C{}_replaceCur({})", object.class, object.take()),
             Int::Call(name) => format!("{}()", name),
             Int::Click(name) => format!("{}.onClick()", name),
+            Int::Keep(object, other, k) => format!(
+                "keep_{}({}, {}, {})",
+                object.class,
+                object.take(),
+                other.take(),
+                k
+            ),
             Int::Lend(object, other, k) => format!(
                 "lend_{}({}.name, {}, {})",
                 object.class,
@@ -453,10 +470,10 @@ impl Generator {
                     return self.pure_int(scope, closure);
                 };
                 let other = self.object(scope, class, 1, closure);
-                if self.rng.chance(50) {
-                    Int::Lend(object, other, self.rng.small())
-                } else {
-                    Int::Count(object, other, self.rng.small())
+                match self.rng.below(3) {
+                    0 => Int::Lend(object, other, self.rng.small()),
+                    1 => Int::Count(object, other, self.rng.small()),
+                    _ => Int::Keep(object, other, self.rng.small()),
                 }
             }
             17..=19 if !closure && !scope.anys.is_empty() => {
@@ -965,6 +982,12 @@ fn declarations(form: Form) -> String {
                 .unwrap();
                 writeln!(
                     text,
+                    "fun keep_{0}(a: C{0}, c: C{0}, k: Int): Int {{\n    val t = a.name\n    c.rename(k)\n    return t.length * 10 + a.name.length\n}}\n",
+                    class
+                )
+                .unwrap();
+                writeln!(
+                    text,
                     "fun count_{0}(xs: &List<Int>, c: C{0}, v: Int): Int {{\n    c.push(v)\n    return xs.size\n}}\n",
                     class
                 )
@@ -1109,6 +1132,12 @@ fn declarations(form: Form) -> String {
                 writeln!(
                     text,
                     "fun lend_{0}(s: &String, c: Rc<C{0}_>, k: Int): Int {{\n    C{0}_rename(c.clone(), k)\n    return s.length\n}}\n",
+                    class
+                )
+                .unwrap();
+                writeln!(
+                    text,
+                    "fun keep_{0}(a: Rc<C{0}_>, c: Rc<C{0}_>, k: Int): Int {{\n    val t = a.name\n    C{0}_rename(c.clone(), k)\n    return t.length * 10 + a.name.length\n}}\n",
                     class
                 )
                 .unwrap();

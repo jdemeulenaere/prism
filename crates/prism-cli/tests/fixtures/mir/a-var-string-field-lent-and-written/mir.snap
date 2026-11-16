@@ -1,0 +1,31 @@
+module main
+fun main::show(_1: &String): Unit @3:1
+  local _0: Unit (return)
+  local _1 text: &String (argument)
+  bb0:
+    _0 = const () @3:25
+    return @3:1
+fun main::f(_1: &Holder): Unit @4:1
+  local _0: Unit (return)
+  local _1 h: &Holder (argument)
+  local _2: &String (temporary)
+  local _3: String (temporary)
+  local _4: Unit (temporary)
+  bb0:
+    storage_live _2 @5:10
+    storage_live _3 @5:10
+    _3 = share (*_1).name @5:10
+    _2 = &_3 (argument) @5:10
+    storage_live _4 @5:5
+    _4 = call main::show(move _2) -> bb1 @5:5
+  bb1:
+    storage_dead _4 @5:5
+    drop _3 -> bb2 @5:5
+  bb2:
+    storage_dead _3 @5:5
+    storage_dead _2 @5:5
+    drop (*_1).name -> bb3 @6:5
+  bb3:
+    (*_1).name = const "new" @6:5
+    _0 = const () @4:19
+    return @4:1

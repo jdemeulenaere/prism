@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: A Var String Field Is Not Guarded
-A `var` field or property whose declared type is `String` or `String?` MUST NOT be guarded: reading, borrowing or writing it MUST take no access and MUST never raise `field accessed while borrowed`. A write MUST store the new reference before it releases the old one. A field of another type that is not `Copy` MUST stay guarded, one whose declared type is a type parameter included, whatever it is instantiated with.
+A `var` field or property whose declared type is `String` or `String?` MUST NOT be guarded: reading, borrowing or writing it MUST take no access and MUST never raise `field accessed while borrowed`. A write MUST compute the new value first and run no program code between releasing the old reference and storing it. A field of another type that is not `Copy` MUST stay guarded, one whose declared type is a type parameter included, whatever it is instantiated with.
 
 #### Scenario: A callee assigns the field it was lent
 - **WHEN** `struct Holder { var name: String }` and `fun show(text: &String, h: &Holder) { h.name = "new"; println(text) }` are declared and `fun main() { val h = Holder("old"); show(h.name, h); println(h.name) }` runs with `--check-allocations`
@@ -73,3 +73,60 @@ A template MUST read each `String` part in place, through a shared borrow that l
 #### Scenario: A later part mutating a borrowed part rejected
 - **WHEN** `fun grow(s: &mut String): Int { *s = s + "!"; return s.length }` and `fun f() { var s = "a"; val t = "$s ${grow(&mut s)}" }` are checked
 - **THEN** the borrow checker emits `E5003` at `&mut s`, labelling the first part's borrow of `s` and its later use, where the template is built
+
+### Requirement: Borrowed Values Cannot Be Assigned or Moved
+While a borrow of a place is live, the borrow checker MUST reject an assignment to an overlapping place with `AssignToBorrowed` (`E5004`), and a move of an overlapping place with `MoveOutWhileBorrowed` (`E5005`). Re-pointing a reference variable MUST NOT count as an assignment to what it refers to.
+
+#### Scenario: Assigning a borrowed value
+- **WHEN** `struct User { var name: String }`, `fun print(n: &Int) {}` and `fun greet(s: &String): Int = 1` are declared, and a body runs `var x = 1; val r = &x; x = 2; print(r)`, or `var u = User("a"); val n = &u.name; u.name = "b"; greet(n)`, or `var w = User("a"); val v = &w; w.name = "b"; greet(v.name)`
+- **THEN** the borrow checker emits `E5004` at `x` in `x = 2` and at `w.name` in the assignment, and accepts `u.name = "b"`: a borrow of a `var` string field lends a share of the string, which `n` still reads (D11 of `strings-as-objects`)
+
+#### Scenario: Moving a borrowed value
+- **WHEN** `fun take(s: String) {}` and `fun greet(s: &String): Int = 1` are declared and `fun f(s: String) { val r = &s; take(s); greet(r) }` is checked
+- **THEN** the borrow checker emits `E5005` at `s` in `take(s)`, with help suggesting `s.clone()`
+
+### Requirement: References Carry Their Borrows
+A reference copied into another local, wrapped as a `(&T)?`, borrowed itself, reborrowed, or borrowed through for one of its referent's fields MUST keep the borrows it holds live for as long as the new reference is live. A value written through a reference MUST become held by what the reference points at. Re-pointing a `var` reference MUST end the borrows it held, from that point on.
+
+#### Scenario: A copied reference keeps the borrow
+- **WHEN** `fun print(n: &Int) {}` is declared and `fun f() { var x = 1; val r = &x; val r2 = r; x = 2; print(r2) }` is checked
+- **THEN** the borrow checker emits `E5004` at `x` in `x = 2`
+
+#### Scenario: Re-pointing a reference variable ends its old borrow
+- **WHEN** `fun print(n: &Int) {}` is declared, and `fun f() { var a = 1; var b = 2; var r: &Int = &a; r = &b; a = 3; print(r) }` and `fun g() { var a = 1; var b = 2; var r: &Int = &a; r = &b; b = 3; print(r) }` are checked
+- **THEN** the borrow checker accepts `f` and emits `E5004` at `b` in `b = 3` of `g`
+
+#### Scenario: Re-pointing a mutable reference at the value it borrowed
+- **WHEN** `fun bump(r: &mut Int) {}` is declared, and `fun f() { var x = 1; var r: &mut Int = &mut x; bump(r); r = &mut x; bump(r) }` and `fun g(c: Bool) { var x = 1; var r: &mut Int = &mut x; while (c) { bump(r); r = &mut x } }` are checked
+- **THEN** the file passes `prism check`, because the new borrow of `x` replaces the old one, which `r` no longer holds once it is assigned
+
+#### Scenario: A reborrow keeps its source borrowed
+- **WHEN** `struct User { var name: String }` is declared and a body runs `var u = User("a"); val m = &mut u; val n = &mut m.name; u.name = "b"; *n = "c"`
+- **THEN** the borrow checker emits `E5004` at `u.name`, because `n` borrows through `m`, which borrows `u`
+
+#### Scenario: References of references
+- **WHEN** `fun print(n: &Int) {}` is declared and `fun f() { var x = 1; var r = &x; val rr = &r; x = 2; print(rr) }` is checked
+- **THEN** the borrow checker emits `E5004` at `x` in `x = 2`
+
+#### Scenario: Writing a borrow through a reference
+- **WHEN** `fun print(n: &Int) {}` is declared and `fun f() { var a = 1; var b = 2; var r: &Int = &b; val rr = &mut r; *rr = &a; a = 3; print(r) }` is checked
+- **THEN** the borrow checker emits `E5004` at `a` in `a = 3`, because `r` now refers to `a`
+
+#### Scenario: An optional borrow keeps the borrow
+- **WHEN** `struct Profile { var tags: List<Int>? }` and `fun show(n: (&List<Int>)?) {}` are declared and a body runs `var p = Profile(null); val a: (&List<Int>)? = &p.tags; p.tags = null; show(a)`
+- **THEN** the borrow checker emits `E5004` at `p.tags` in `p.tags = null`
+
+### Requirement: Writes Inside a Lent Value Do Not Conflict With Its Loan
+A shared access to a value MUST NOT conflict with an exclusive access lying within a guarded field the value holds without an indirection between (a hole of the shared access), in either order, since every borrow, write and glue walk into that field takes an access of its own. So anyone with a shared reference to a value reached through a guarded `var` field may write its `var` fields, as in Kotlin, while replacing the value, or a part outside its guarded fields, still conflicts.
+
+#### Scenario: Writing inside a value lent from a guarded field
+- **WHEN** `struct Sub { var name: String, var count: Int, var tags: List<String> }`, `struct Model { var sub: Sub, var items: List<String> }`, `fun Sub.rename(n: String) { name = n }`, `fun Sub.tag(t: String) { tags.add(t) }`, `fun Model.addItem(x: String) { items.add(x) }` and `fun rename(s: &Sub, n: String) { s.name = n }` are declared, and `main` renames `m.sub` through both, then calls `edit(m)`, where `fun edit(m: &Model)` calls `m.sub.rename("b")`, `m.sub.tag("t")`, `m.addItem("i")` and `rename(m.sub, m.sub.name + "c")`, sets `m.sub.count = 3` and prints the fields, with `--check-allocations`
+- **THEN** stdout is `y` and `bc 3 1 1`, one per line, and the exit status is 0; so are a setter assigned through a guarded field (`h.box.value = "b"` with `var box: Box<String>`) and a method writing fields of a value reached through a share's guarded field
+
+#### Scenario: Replacing a value while it is lent
+- **WHEN** `struct Sub { val id: Int, var name: String }`, `struct Model { var sub: Sub }` and `fun swap(s: &Sub, m: &Model) { m.sub = Sub(2, "n"); println(s.name) }` are declared and `fun main() { val m = Model(Sub(1, "a")); swap(m.sub, m) }` runs
+- **THEN** stderr is `panic: field accessed while borrowed` located at `m.sub` in `swap`, and the exit status is 101: `id` lies outside every guarded field of `Sub`; a write of `s.name` while the caller lends `m.sub.name` too, and `s.tags.add("q")` while the caller lends `m.sub.tags[0]`, fail the same way
+
+#### Scenario: A mutable receiver past a guarded field holds it exclusively
+- **WHEN** `struct Sub { var items: List<Int> }`, `struct Model { var sub: Sub }`, `mut fun Sub.shout() { items = listOf(items.size + 1) }` and `fun f(m: &Model) { m.sub.shout() }` are declared and `fun main() { val m = Model(Sub(listOf())); m.sub.shout(); println(m.sub.items[0]); f(m) }` runs
+- **THEN** stdout is `1`, then stderr is `panic: field accessed while borrowed` located at the read of `items` in `shout`, and the exit status is 101: the receiver, a mutable borrow through a shared reference, holds `sub` exclusively, and the `mut fun`'s own reads of its fields are not told apart from another reference's; a method with a shared receiver writes the same fields

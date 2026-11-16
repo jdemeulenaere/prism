@@ -182,3 +182,10 @@ A write the initialization pass marked as initializing MUST be an assignment tha
 #### Scenario: A constructor without early uses
 - **WHEN** `prism dump-mir` runs on `class Todo(val id: Int, var title: List<Int>) { var done: Boolean = false }`
 - **THEN** the body `main::Todo` assigns its `this` local from `call builtin object(Todo)`, then assigns `(*this).id`, `(*this).title` with the wrapped parameter moved in, and `(*this).done`, with no drop of a replaced value, and assigns the return place `move` of `this`
+
+### Requirement: Paths Through Var Properties Read a Temporary Share
+Where the typed tree holds a temporary share for a path through a `var` property, list element or top-level value of class type, MIR MUST assign a temporary `share` of that place and build the rest of the path on the temporary, which MUST be dropped where the statement's temporaries are, or with the block of a `val` that binds a borrow of the path.
+
+#### Scenario: A borrow through a var property
+- **WHEN** `class Todo(var title: String)`, `class Holder(var current: Todo)` and `fun show(s: &String) {}` are declared and `prism dump-mir` runs on `fun f(h: Holder) { show(h.current.title) }`
+- **THEN** a temporary is assigned `share (*_1).current`, a second one a `share` of that temporary's `title`, a `var` string property lending a share (`references`, "A Shared Borrow of a Var String Field Lends a Share"), the argument borrows the second's payload, and both are dropped after the call

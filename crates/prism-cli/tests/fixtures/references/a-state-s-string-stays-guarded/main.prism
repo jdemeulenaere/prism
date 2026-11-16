@@ -1,0 +1,14 @@
+// expect: ok
+// run: 101
+import /prism/compose/runtime/state
+import /prism/core
+
+fun clear(s: &MutableState<String>) { s.value = "" }
+fun show(text: &String, s: &MutableState<String>) {
+    clear(s)
+    println(text)
+}
+fun main() {
+    val s = mutableStateOf("old")
+    show(s.value, s)
+}

@@ -332,6 +332,8 @@ mod tests {
     const DECLARATIONS: &str = "\
 struct User { var name: String }
 struct Profile { var nick: String? }
+struct Inner { val n: Int }
+struct Holder { var inner: Inner }
 struct Stack { var count: Int }
 mut fun Stack.push(n: Int) {}
 fun Stack.size(): Int = count
@@ -403,8 +405,9 @@ fun run(f: () -> Int): Int = f()
 
     #[test]
     fn closure_captures_and_function_inputs() {
-        let (found, set) =
-            loans("fun f(g: () -> Int) { var u = User(\"a\"); run { u.name = \"z\"; 1 } }\n");
+        let (found, set) = loans(
+            "fun f(g: () -> Int) { var u = Holder(Inner(1)); run { u.inner = Inner(2); 1 } }\n",
+        );
         let closure = match found[0].0 {
             LoanKind::Capture {
                 closure, index: 0, ..
@@ -422,7 +425,7 @@ fun run(f: () -> Int): Int = f()
                 true
             )]
         );
-        // The capture of the guarded field `u.name` is tied to its access by a second loan.
+        // The capture of the guarded field `u.inner` is tied to its access by a second loan.
         assert_eq!(set.inputs, vec![LocalId(1)]);
         assert_eq!(set.item_count(), 3);
         assert_eq!(set.item(2), Item::Input(LocalId(1)));

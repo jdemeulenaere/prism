@@ -1339,6 +1339,23 @@ fn string_shares(n: usize) -> String {
     )
 }
 
+/// `n` `var` string fields of one struct, each read, lent (a share taken where it is lent)
+/// and written in one body (D11 of `strings-as-objects`): no field access is taken.
+fn string_fields(n: usize) -> String {
+    let fields = join(n, ", ", |i| format!("var f{i}: String"));
+    let arguments = join(n, ", ", |i| format!("\"{i}\""));
+    let mut body = String::from("    var total = 0\n");
+    for i in 0..n {
+        writeln!(body, "    total += show(h.f{i}) + h.f{i}.length").unwrap();
+        writeln!(body, "    h.f{i} = h.f{i} + \"!\"").unwrap();
+    }
+    format!(
+        "struct Holder {{ {fields} }}\nfun show(s: &String): Int = s.length\n\
+         fun f(h: &Holder): Int {{\n{body}    return total\n}}\n\
+         fun main() {{ println(f(Holder({arguments}))) }}\n"
+    )
+}
+
 /// `n` strings, each borrowed, with every borrow live until the end.
 fn live_borrows(n: usize) -> String {
     let mut body = String::new();
@@ -2266,6 +2283,7 @@ fn shapes() -> Vec<Shape> {
         shape("live-borrows", true, SIZES, live_borrows),
         shape("string-literals", true, SIZES, string_literals),
         shape("string-shares", true, SIZES, string_shares),
+        shape("string-fields", true, SIZES, string_fields),
         shape("moves-and-drops", true, SIZES, moves_and_drops),
         shape("error-edges", true, SIZES, error_edges),
         shape("raise-sites", true, SIZES, raise_sites),

@@ -1,12 +1,13 @@
 // expect: ok
 // run: 101
+import /prism/collections/list_of
 import /prism/core
 
-struct Sub { var name: String }
+struct Sub { var items: List<Int> }
 struct Model { var sub: Sub }
 
-mut fun Sub.shout() { name = name + "!" }
+mut fun Sub.shout() { items = listOf(items.size + 1) }
 
 fun f(m: &Model) { m.sub.shout() }
 
-fun main() { val m = Model(Sub("a")); m.sub.shout(); println(m.sub.name); f(m) }
+fun main() { val m = Model(Sub(listOf())); m.sub.shout(); println(m.sub.items[0]); f(m) }

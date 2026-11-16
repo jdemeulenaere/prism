@@ -119,8 +119,11 @@ impl Builder<'_> {
             // a borrow of `xs[0]` in a callee given `&a.items` takes none of its own. So unless
             // the place is `Copy`, the exclusive access is to the last guarded field, as a Swift
             // modify of an array property is.
+            // A string owns no memory a borrow reaches in place either: every holder counts it
+            // and a shared borrow of a `var` string field lends a share (D11 of
+            // `strings-as-objects`), so it is treated as a `Copy` value here and below.
             Use::Borrow { mutable: true } => {
-                if last_run || !self.is_copy(&ty) {
+                if last_run || !(self.is_copy(&ty) || ty.is_string_value()) {
                     if let Some(last) = accesses.last_mut() {
                         last.1 = true;
                     }
@@ -135,7 +138,7 @@ impl Builder<'_> {
             // field, needs its place to be held by no borrow; past an indirection after the
             // field, the field itself, for the same reason.
             Use::Write => {
-                if self.is_copy(&ty) {
+                if self.is_copy(&ty) || ty.is_string_value() {
                     Vec::new()
                 } else if last_run {
                     vec![(place.clone(), true)]
@@ -201,6 +204,65 @@ impl Builder<'_> {
 
     /// Takes the accesses of the borrows `rvalue` makes, just assigned to `destination`: a
     /// borrow's, or a closure's borrowed captures'.
+    /// `rvalue`, unless it is a shared borrow of a `var` field of string type (or of its
+    /// payload), which lends a share of the string taken now instead (D11 of
+    /// `strings-as-objects`): the share goes into a temporary of the scope the access of a
+    /// guarded field would have lived in, and the borrow is of the temporary. So a later write
+    /// of the field changes nothing the borrow reads, and no access is taken. A `&mut` borrow
+    /// is the field's own address.
+    pub(super) fn lend_string_field(
+        &mut self,
+        destination: &Place,
+        rvalue: Rvalue,
+        span: Span,
+    ) -> Rvalue {
+        let Rvalue::Borrow {
+            mutable: false,
+            place,
+            origin,
+        } = &rvalue
+        else {
+            return rvalue;
+        };
+        // A body that returns a borrow may return this one, which a temporary would not
+        // outlive: it lends the field's address, which is memory-safe as any borrow of a string
+        // place is (D11), and sees a later write of the field.
+        if self.returns_borrow {
+            return rvalue;
+        }
+        let length = place.projections.len();
+        let (field_end, payload) = match place.projections.as_slice() {
+            [.., Projection::Field(_)] => (length, false),
+            [.., Projection::Field(_), Projection::Payload] => (length - 1, true),
+            _ => return rvalue,
+        };
+        let Projection::Field(index) = place.projections[field_end - 1] else {
+            return rvalue;
+        };
+        let owner = prefix(place, field_end - 1);
+        let Type::Struct { id, .. } = self.place_type(&owner) else {
+            return rvalue;
+        };
+        if !self.types.is_var_string_field(&id, index) {
+            return rvalue;
+        }
+        let field = prefix(place, field_end);
+        let ty = self.place_type(&field);
+        let origin = *origin;
+        let scope = self.access_scope(destination.as_local());
+        let share = self.new_temporary_in(scope, ty, span);
+        self.share_into(Place::local(share), field, span);
+        let mut lent = Place::local(share);
+        if payload {
+            lent.projections.push(Projection::Payload);
+        }
+        Rvalue::Borrow {
+            mutable: false,
+            place: lent,
+            origin,
+        }
+    }
+
     pub(super) fn begin_borrow_accesses(
         &mut self,
         destination: &Place,

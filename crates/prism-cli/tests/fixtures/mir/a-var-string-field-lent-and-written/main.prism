@@ -1,0 +1,7 @@
+// expect: ok
+struct Holder { var name: String }
+fun show(text: &String) {}
+fun f(h: &Holder) {
+    show(h.name)
+    h.name = "new"
+}

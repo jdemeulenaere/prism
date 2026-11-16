@@ -1,0 +1,19 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Profile(var name: String)
+fun rename(p: Profile): Int {
+    p.name = p.name + "!"
+    return p.name.length
+}
+fun show(text: &String, n: Int) {
+    println(text)
+    println(n)
+}
+fun main() {
+    val p = Profile("Ada")
+    show(p.name, rename(p))
+    val t = p.name
+    println(t)
+}

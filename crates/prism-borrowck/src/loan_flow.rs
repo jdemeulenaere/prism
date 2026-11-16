@@ -967,6 +967,9 @@ mod tests {
     const DECLARATIONS: &str = "\
 struct User { var name: String }
 struct Profile { var nick: String? }
+struct Inner { val n: Int }
+struct Slot { var inner: Inner? }
+fun showInner(n: (&Inner)?) {}
 struct Team { var lead: String }
 fun Team.captain(): &String = &lead
 fun print(n: &Int) {}
@@ -1098,11 +1101,11 @@ fun print(n: Int) {}
     fn an_optional_borrow_holds_the_loan() {
         assert_eq!(
             held(
-                "fun f() { var p = Profile(null); val a: (&String)? = &p.nick; p.nick = null; show(a) }\n",
+                "fun f() { var p = Slot(null); val a: (&Inner)? = &p.inner; p.inner = null; showInner(a) }\n",
                 "a",
-                "p.nick = null"
+                "p.inner = null"
             ),
-            vec!["_", "p.nick"]
+            vec!["_", "p.inner"]
         );
     }
 

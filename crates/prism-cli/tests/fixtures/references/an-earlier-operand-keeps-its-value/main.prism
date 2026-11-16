@@ -1,0 +1,18 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+struct Holder { var name: String }
+fun rename(h: &Holder): String {
+    h.name = "new"
+    return "!"
+}
+fun main() {
+    val h = Holder("old")
+    println("${h.name}${rename(h)}")
+    h.name = "old"
+    println(h.name + rename(h))
+    h.name = "old"
+    println(h.name == rename(h))
+    println(h.name)
+}

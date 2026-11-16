@@ -441,10 +441,22 @@ impl TypeTable {
     /// a type parameter counting as `Copy` only through its bound. Replacing a guarded field may
     /// free what a borrow into it reaches, so borrows and writes of it take run-time accesses;
     /// a `var` field of a `Copy` type is simple, and costs nothing.
+    ///
+    /// A `var` field of string type, `String` or `String?`, is not guarded (D11 of
+    /// `strings-as-objects`): a string is an immutable object that every holder counts, so a
+    /// write replaces a reference and frees nothing a borrow reaches.
     pub fn is_guarded_field(&self, id: &NominalId, index: usize) -> bool {
         self.struct_fields(id)
             .and_then(|fields| fields.get(index))
-            .is_some_and(|(_, is_var, ty)| *is_var && !self.is_copy(ty))
+            .is_some_and(|(_, is_var, ty)| *is_var && !self.is_copy(ty) && !ty.is_string_value())
+    }
+
+    /// Whether field `index` of struct `id` is a `var` field of string type, whose shared
+    /// borrows lend a share taken where they are made (D11 of `strings-as-objects`).
+    pub fn is_var_string_field(&self, id: &NominalId, index: usize) -> bool {
+        self.struct_fields(id)
+            .and_then(|fields| fields.get(index))
+            .is_some_and(|(_, is_var, ty)| *is_var && ty.is_string_value())
     }
 
     /// The variants of enum `id`, if its definition is known.

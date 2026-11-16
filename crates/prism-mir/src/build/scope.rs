@@ -319,6 +319,29 @@ impl Builder<'_> {
         local
     }
 
+    /// A new temporary of type `ty` owned by the scope at `scope_index`, which drops it where it
+    /// ends: the share a borrow of a `var` string field lends lives as the access of a guarded
+    /// field would (D11 of `strings-as-objects`).
+    pub(super) fn new_temporary_in(&mut self, scope_index: usize, ty: Type, span: Span) -> LocalId {
+        let local = self.add_local(LocalDeclaration {
+            ty,
+            kind: LocalKind::Temporary,
+            mutable: false,
+            name: None,
+            binding: None,
+            parameter_kind: ParameterKind::Plain,
+            span,
+        });
+        self.scopes[scope_index].push(ScopedLocal {
+            local,
+            moved: false,
+            marked: true,
+            access: None,
+        });
+        self.push_statement(StatementKind::StorageLive(local), span);
+        local
+    }
+
     /// Records that `local`, a temporary of the innermost scope, was moved out of as a whole by
     /// the lowering itself, so its scope does not drop it (D6).
     pub(super) fn record_moved(&mut self, local: LocalId) {

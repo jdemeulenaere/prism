@@ -1,0 +1,14 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+struct Holder { var name: String }
+fun grow(s: &mut String) { *s = s + "!" }
+fun main() {
+    val h = Holder("old")
+    val r = &h.name
+    h.name = "later"
+    println(r)
+    grow(&mut h.name)
+    println(h.name)
+}

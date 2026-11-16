@@ -1,10 +1,15 @@
-// expect: E5004
+// expect: ok
+// run: 0
+import /prism/core
+
+// A borrow of a `var` string field lends a share of the string read there: the assignment
+// replaces the field, and the borrow still reads the old text (D11 of `strings-as-objects`).
 struct User { var name: String }
-fun print(n: &Int) {}
-fun greet(s: &String): Int = 1
-fun f() {
+fun greet(s: &String): Int = s.length
+fun main() {
     var u = User("a")
     val n = &u.name
-    u.name = "b"
-    greet(n)
+    u.name = "bb"
+    println(greet(n))
+    println(u.name)
 }
