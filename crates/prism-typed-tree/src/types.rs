@@ -231,7 +231,9 @@ impl TypeTable {
 
     /// Whether the table records any class.
     pub fn has_classes(&self) -> bool {
-        !self.classes.is_empty()
+        // An interface type lowers to a word as a class type lowers to a share (D2 of
+        // `interfaces-and-inheritance`).
+        !self.classes.is_empty() || !self.interfaces.is_empty()
     }
 
     /// The classes the table records, in [`NominalId`] order.

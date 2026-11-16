@@ -1,0 +1,247 @@
+//! The tables of a class (D7, D8 and D10 of `interfaces-and-inheritance`): its id, the display
+//! of its ancestors, its class table of slot addresses and its directory of interface tables,
+//! laid out around its descriptor.
+//!
+//! ```text
+//! D - 16 * (j + 1)    directory entry j: (interface id, address of the class's table for it)
+//! D .. D + 120        the TypeDescriptor, whose word at 56 is the directory word
+//! D + 120             depth (32 bits), length of the class table (32 bits)
+//! D + 128 .. D + 192  display: the ids of the ancestors, root first
+//! D + 192 ..          the class table, one slot address per position
+//!                     then the ids of the ancestors from depth 8
+//! ```
+//!
+//! Everything here is a function of the type table's records, which every unit that mentions
+//! the class builds from the same declarations and entries, so no position is resolved at link.
+
+use crate::symbols::function_symbol;
+use prism_abi::DeterministicHasher;
+use prism_typed_tree::hierarchy::{member_symbol, Implementation};
+use prism_typed_tree::{DeclarationPath, NominalId, Type, TypeTable};
+
+/// The id of the class or interface `id` (D7): the first eight bytes of the hash of its module
+/// and name, never 0. The linker claims each id a unit holds (`UnitArtifact::type_claims`), so
+/// two types of one program that hash alike fail the link instead of sharing an id.
+pub fn type_id(id: &NominalId) -> u64 {
+    let mut hasher = DeterministicHasher::new();
+    hasher.write_str("type id");
+    hasher.write_str(&id.module);
+    hasher.write_str(&id.name);
+    let fingerprint = hasher.finish();
+    let value = prism_object::type_id(&fingerprint.0);
+    if value == 0 {
+        1
+    } else {
+        value
+    }
+}
+
+/// The symbol of the function that implements the member keyed `key` declared by the class or
+/// interface `owner`: its member function or accessor.
+pub fn implementation_symbol(types: &TypeTable, owner: &NominalId, key: &str) -> String {
+    let receiver = if types.is_interface(owner) {
+        Type::plain_interface(owner.clone())
+    } else {
+        Type::plain_class(owner.clone())
+    };
+    let path = DeclarationPath::extension(owner.module.clone(), receiver, member_symbol(key));
+    function_symbol(&path)
+}
+
+/// What a position or an interface member is filled with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Filler {
+    /// The slot of a generated function.
+    Slot(String),
+    /// Nothing: a member of `Any` the class does not override, whose default is reached through
+    /// the runtime's words until the library fills these positions.
+    Empty,
+}
+
+/// The tables of one class, as its unit lays them out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClassTables {
+    /// The class's ancestors from the root, itself last.
+    pub ancestors: Vec<NominalId>,
+    /// The key and filler of each position of the class table.
+    pub table: Vec<(String, Filler)>,
+    /// The directory: `mask + 1` entries, each an interface or empty, indexed with `shift`.
+    pub directory: Vec<Option<NominalId>>,
+    pub shift: u32,
+    /// The table of each interface the class implements, inherited ones included: the filler
+    /// of each member in the interface's order.
+    pub interface_tables: Vec<(NominalId, Vec<(String, Filler)>)>,
+}
+
+impl ClassTables {
+    /// The directory word of the tables.
+    pub fn directory_word(&self) -> u64 {
+        prism_object::directory_word(self.shift, self.directory.len() as u64 - 1)
+    }
+
+    /// The size of the directory before the descriptor, in bytes: where the descriptor starts in
+    /// the data object.
+    pub fn directory_size(&self) -> usize {
+        self.directory.len() * prism_object::DIRECTORY_ENTRY_SIZE
+    }
+}
+
+fn filler(types: &TypeTable, class: &NominalId, key: &str) -> Filler {
+    match types.implementation(class, key) {
+        Implementation::Declared(owner) => Filler::Slot(implementation_symbol(types, &owner, key)),
+        Implementation::Any | Implementation::Abstract | Implementation::Ambiguous(_) => {
+            Filler::Empty
+        }
+    }
+}
+
+/// The smallest directory, and for it the first shift of 0, 4, ..., 60, that puts the `ids` in
+/// distinct entries (D8): its entries and its shift.
+fn directory(interfaces: &[(NominalId, u64)]) -> (Vec<Option<NominalId>>, u32) {
+    let mut size = interfaces.len().max(1).next_power_of_two();
+    loop {
+        let mask = size as u64 - 1;
+        for shift in (0..64).step_by(4) {
+            let mut entries: Vec<Option<NominalId>> = vec![None; size];
+            let distinct = interfaces.iter().all(|(interface, id)| {
+                let index = ((id >> shift) & mask) as usize;
+                if entries[index].is_some() {
+                    return false;
+                }
+                entries[index] = Some(interface.clone());
+                true
+            });
+            if distinct {
+                return (entries, shift);
+            }
+        }
+        size *= 2;
+    }
+}
+
+/// The tables of the class `id`, from the type table's records.
+pub fn class_tables(types: &TypeTable, id: &NominalId) -> ClassTables {
+    let mut ancestors = types.superclass_chain(id);
+    ancestors.reverse();
+    let table = types
+        .class_table(id)
+        .into_iter()
+        .map(|position| {
+            let filler = match position.implementation {
+                Implementation::Declared(owner) => {
+                    Filler::Slot(implementation_symbol(types, &owner, &position.key))
+                }
+                _ => Filler::Empty,
+            };
+            (position.key, filler)
+        })
+        .collect();
+    let interfaces: Vec<NominalId> = types.implemented_interfaces(id).into_iter().collect();
+    let ids: Vec<(NominalId, u64)> = interfaces
+        .iter()
+        .map(|interface| (interface.clone(), type_id(interface)))
+        .collect();
+    let (directory, shift) = directory(&ids);
+    let interface_tables = interfaces
+        .iter()
+        .map(|interface| {
+            let members = types
+                .interface_table(interface)
+                .into_iter()
+                .map(|key| {
+                    let filler = filler(types, id, &key);
+                    (key, filler)
+                })
+                .collect();
+            (interface.clone(), members)
+        })
+        .collect();
+    ClassTables {
+        ancestors,
+        table,
+        directory,
+        shift,
+        interface_tables,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// code-generation: "Positions do not follow declaration order".
+    #[test]
+    fn positions_do_not_follow_declaration_order() {
+        use prism_typed_tree::{ClassDef, ClassHierarchy, TableMember};
+        let id = |name: &str| NominalId::new("main", name);
+        let member = |key: &str| TableMember {
+            key: key.to_string(),
+            has_body: true,
+            is_open: true,
+            is_override: false,
+        };
+        let overriding = |key: &str| TableMember {
+            is_override: true,
+            ..member(key)
+        };
+        let mut types = TypeTable::new();
+        let class = |superclass: Option<&str>, members: Vec<TableMember>| ClassDef {
+            hierarchy: ClassHierarchy {
+                superclass: superclass.map(id),
+                is_open: true,
+                members,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        // Sorted by key, as a record keeps them: `zeta` is declared first in the source.
+        types.insert_class(
+            id("A"),
+            class(None, vec![member("alpha()"), member("zeta()")]),
+        );
+        types.insert_class(
+            id("B"),
+            class(Some("A"), vec![member("beta()"), overriding("zeta()")]),
+        );
+        let slots = |class: &str| -> Vec<String> {
+            class_tables(&types, &id(class))
+                .table
+                .into_iter()
+                .skip(3)
+                .map(|(_, filler)| match filler {
+                    Filler::Slot(symbol) => symbol,
+                    Filler::Empty => "<empty>".to_string(),
+                })
+                .collect()
+        };
+        assert_eq!(slots("A"), vec!["main::main.A.alpha", "main::main.A.zeta"]);
+        assert_eq!(
+            slots("B"),
+            vec![
+                "main::main.A.alpha",
+                "main::main.B.zeta",
+                "main::main.B.beta"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_directory_of_several_interfaces() {
+        let interfaces: Vec<(NominalId, u64)> = (0..5)
+            .map(|index| {
+                let id = NominalId::new("main", format!("I{}", index));
+                let value = type_id(&id);
+                (id, value)
+            })
+            .collect();
+        let (entries, shift) = directory(&interfaces);
+        assert!(entries.len() >= 5 && entries.len().is_power_of_two());
+        let mask = entries.len() as u64 - 1;
+        for (interface, id) in &interfaces {
+            let index = ((id >> shift) & mask) as usize;
+            assert_eq!(entries[index].as_ref(), Some(interface));
+        }
+        // No interface: one empty entry.
+        assert_eq!(directory(&[]), (vec![None], 0));
+    }
+}

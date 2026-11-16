@@ -196,6 +196,9 @@ pub fn symbols_of(file: &MirFile) -> Vec<String> {
 pub fn callee_symbol(callee: &Callee, type_arguments: &[Type]) -> Option<String> {
     match callee {
         Callee::Function(path) => Some(instance_symbol(path, type_arguments)),
+        // The member the checker resolved, which the dispatched call may reach (D9 of
+        // `interfaces-and-inheritance`): for dumps and contracts.
+        Callee::Dispatched(dispatch) => Some(function_symbol(&dispatch.member)),
         Callee::Default { function, name, .. } => {
             Some(default_instance_symbol(function, type_arguments, name))
         }

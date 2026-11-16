@@ -1,0 +1,12 @@
+// expect: ok
+interface Named {
+    fun id(): Int
+}
+
+open class Shape {
+    open fun area(): Int = 0
+}
+
+class Circle : Shape(), Named {
+    override fun id(): Int = 1
+}

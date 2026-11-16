@@ -176,6 +176,32 @@ pub fn retract(id: u32, descriptor: *const TypeDescriptor) {
     }
 }
 
+/// The ids of classes and interfaces claimed so far (D7 of `interfaces-and-inheritance`), by
+/// id, each with the qualified name of its type. Unlike the ids above they are constants of the
+/// code, derived from names: claiming one checks that no other type of the process has it.
+static CLAIMED: Mutex<Option<HashMap<u64, String>>> = Mutex::new(None);
+
+/// Claims the class or interface id `id` for the type named `name`: `Ok` when the id is free
+/// or already `name`'s, else `Err` with the name of the type that has it. An id of 0 is never
+/// a type's: it is the empty entry of a directory.
+pub fn claim(id: u64, name: &str) -> Result<(), String> {
+    if id == 0 {
+        return Err("<the empty entry>".to_string());
+    }
+    let mut claimed = CLAIMED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let claimed = claimed.get_or_insert_with(HashMap::new);
+    match claimed.get(&id) {
+        Some(owner) if owner != name => Err(owner.clone()),
+        Some(_) => Ok(()),
+        None => {
+            claimed.insert(id, name.to_string());
+            Ok(())
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

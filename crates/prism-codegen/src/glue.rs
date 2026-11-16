@@ -117,11 +117,17 @@ fn owns_storage_at(ty: &Type, types: &TypeTable, depth: usize) -> bool {
         Type::Class { .. } | Type::Interface { .. } => true,
         Type::Fn { .. } => true,
         Type::Nullable(inner) => owns_storage_at(inner, types, depth + 1),
-        Type::Struct { id, arguments } => types
-            .instantiated_fields(id, arguments)
-            .unwrap_or_default()
-            .iter()
-            .any(|(_, _, field)| owns_storage_at(field, types, depth + 1)),
+        Type::Struct { id, arguments } => {
+            types
+                .instantiated_fields(id, arguments)
+                .unwrap_or_default()
+                .iter()
+                .any(|(_, _, field)| owns_storage_at(field, types, depth + 1))
+                // A subclass's contents hold its superclass's.
+                || types.superclass(id).is_some_and(|base| {
+                    owns_storage_at(&Type::plain_struct(base.clone()), types, depth + 1)
+                })
+        }
         Type::Enum { id, arguments } => types
             .instantiated_variants(id, arguments)
             .unwrap_or_default()
@@ -181,12 +187,18 @@ fn reaches_reference(
             reaches_reference(inner, types, functions, visited)
         }
         Type::Struct { id, arguments } => {
+            // A subclass's contents hold its superclass's (D13 of
+            // `interfaces-and-inheritance`).
+            let base = types.superclass(id).cloned();
             visited.insert(ty.clone())
-                && types
+                && (types
                     .instantiated_fields(id, arguments)
                     .unwrap_or_default()
                     .iter()
                     .any(|(_, _, field)| reaches_reference(field, types, functions, visited))
+                    || base.is_some_and(|base| {
+                        reaches_reference(&Type::plain_struct(base), types, functions, visited)
+                    }))
         }
         Type::Enum { id, arguments } => {
             visited.insert(ty.clone())
@@ -1402,7 +1414,21 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
     /// payload when the tag is 1.
     fn parts(&self, ty: &Type, layout: &Layout) -> Result<Parts, BackendError> {
         Ok(match &layout.shape {
-            Shape::Struct { fields } => Parts::Always(fields.clone()),
+            // A subclass's glue runs its superclass's on the same contents first (D13 of
+            // `interfaces-and-inheritance`).
+            Shape::Struct { fields } => match ty {
+                Type::Struct { id, .. } if self.context.file.types.superclass(id).is_some() => {
+                    let base = self.context.file.types.superclass(id).cloned();
+                    let mut parts = vec![Member {
+                        name: "#super".to_string(),
+                        ty: Type::plain_struct(base.expect("a superclass")),
+                        offset: 0,
+                    }];
+                    parts.extend(fields.iter().cloned());
+                    Parts::Always(parts)
+                }
+                _ => Parts::Always(fields.clone()),
+            },
             Shape::Enum { tag, variants } => Parts::ByTag(
                 *tag,
                 variants

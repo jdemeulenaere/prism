@@ -519,7 +519,7 @@ impl Codec for Type {
                 arguments.encode(encoder);
             }
             Type::Interface { id, arguments } => {
-                encoder.u8(23);
+                encoder.u8(27);
                 id.encode(encoder);
                 arguments.encode(encoder);
             }
@@ -578,7 +578,7 @@ impl Codec for Type {
                 id: decoder.decode()?,
                 arguments: decoder.decode()?,
             },
-            23 => Type::Interface {
+            27 => Type::Interface {
                 id: decoder.decode()?,
                 arguments: decoder.decode()?,
             },
@@ -2016,6 +2016,21 @@ impl Codec for Callee {
                 encoder.u8(5);
                 operation.encode(encoder);
             }
+            Callee::Dispatched(dispatch) => {
+                encoder.u8(6);
+                dispatch.member.encode(encoder);
+                match &dispatch.kind {
+                    prism_typed_tree::DispatchKind::Virtual { class } => {
+                        encoder.u8(0);
+                        class.encode(encoder);
+                    }
+                    prism_typed_tree::DispatchKind::Interface { interface } => {
+                        encoder.u8(1);
+                        interface.encode(encoder);
+                    }
+                }
+                dispatch.position.encode(encoder);
+            }
         }
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -2030,6 +2045,23 @@ impl Codec for Callee {
             },
             4 => Callee::External(decoder.decode()?),
             5 => Callee::Composer(decoder.decode()?),
+            6 => {
+                let member = decoder.decode()?;
+                let kind = match decoder.u8()? {
+                    0 => prism_typed_tree::DispatchKind::Virtual {
+                        class: decoder.decode()?,
+                    },
+                    1 => prism_typed_tree::DispatchKind::Interface {
+                        interface: decoder.decode()?,
+                    },
+                    _ => return None,
+                };
+                Callee::Dispatched(Box::new(prism_typed_tree::Dispatch {
+                    member,
+                    kind,
+                    position: decoder.decode()?,
+                }))
+            }
             _ => return None,
         })
     }

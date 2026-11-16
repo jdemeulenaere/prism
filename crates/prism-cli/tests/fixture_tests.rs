@@ -896,6 +896,7 @@ const LAYOUT_SCENARIOS: &[&str] = &[
     "layout-of-a-struct-holding-a-function-value",
     "the-layout-of-words",
     "dumping-the-layout-of-a-class",
+    "dumping-the-tables-of-a-class",
 ];
 
 const SNAPSHOTS: &[Snapshot] = &[

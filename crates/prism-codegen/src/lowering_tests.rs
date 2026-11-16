@@ -1436,7 +1436,7 @@ fn the_record_matches_the_runtimes() {
         ("trace", offset_of!(TypeDescriptor, trace)),
         ("hash", offset_of!(TypeDescriptor, hash)),
         ("text", offset_of!(TypeDescriptor, text)),
-        ("methods", offset_of!(TypeDescriptor, methods)),
+        ("directory", offset_of!(TypeDescriptor, directory)),
     ] {
         assert_eq!(todo.entry(offset), None, "the {} word", word);
     }
@@ -1444,7 +1444,7 @@ fn the_record_matches_the_runtimes() {
     assert!(todo.record.hash.is_none());
     assert!(todo.record.text.is_none());
     assert_eq!((todo.record.tag, todo.record.reserved), (0, 0));
-    assert!(todo.record.methods.is_null());
+    assert_eq!(todo.record.directory, 0);
     assert_eq!(todo.relocations.len(), 3, "{:?}", todo.relocations);
     // The unit defines no record of the share type itself: nothing keeps an `Rc<Todo>`.
     assert!(emitted_descriptor(&artifact, "main#type(Rc<main::Todo>)").is_none());

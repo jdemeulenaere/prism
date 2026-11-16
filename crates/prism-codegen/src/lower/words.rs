@@ -156,10 +156,7 @@ impl<M: Module> BodyLowering<'_, '_, M> {
                 self.builder.ins().brif(reference, load, &[], fail, &[]);
                 self.builder.switch_to_block(load);
                 let found = word::descriptor_word(&mut self.builder, pointer, word);
-                let own = self
-                    .context
-                    .type_descriptor(contents, DescriptorEntries::NONE)?;
-                let own = self.data(own);
+                let own = self.descriptor_address(contents, DescriptorEntries::NONE)?;
                 let same = self.builder.ins().icmp(IntCC::Equal, found, own);
                 self.builder.ins().brif(same, pass, &[], other, &[]);
                 self.builder.switch_to_block(other);
@@ -170,6 +167,23 @@ impl<M: Module> BodyLowering<'_, '_, M> {
         Ok(())
     }
 
+    /// The address of the unit's descriptor of `ty`, after the directory of a class's tables
+    /// (D8 of `interfaces-and-inheritance`).
+    pub(super) fn descriptor_address(
+        &mut self,
+        ty: &Type,
+        entries: DescriptorEntries,
+    ) -> Result<Value, BackendError> {
+        let id = self.context.type_descriptor(ty, entries)?;
+        let offset = self.context.descriptor_offset(id);
+        let address = self.data(id);
+        Ok(if offset == 0 {
+            address
+        } else {
+            self.builder.ins().iadd_imm_s(address, offset)
+        })
+    }
+
     /// The address of the descriptor a cast to `ty`, which is not nullable, tests a word
     /// against, for the cast error: the unit's own descriptor of a share's contents, the
     /// runtime's of a box, and null for a type tested without one.
@@ -177,10 +191,7 @@ impl<M: Module> BodyLowering<'_, '_, M> {
         let pointer = self.pointer();
         match (self.word_form(ty)?, ty) {
             (WordForm::Share, Type::Rc(contents)) => {
-                let own = self
-                    .context
-                    .type_descriptor(contents, DescriptorEntries::NONE)?;
-                Ok(self.data(own))
+                self.descriptor_address(contents, DescriptorEntries::NONE)
             }
             (WordForm::Box { descriptor, .. }, _) => {
                 let expected = self.context.runtime_data(descriptor)?;
@@ -334,6 +345,39 @@ impl<M: Module> BodyLowering<'_, '_, M> {
             let result = self.builder.block_params(done)[0];
             self.write_place(place, Lowered::Scalar(result), false)?;
         }
+        Ok(())
+    }
+
+    /// Calls `prism_rt_class_cast_failed` for `word`, which holds no object of the type named
+    /// `name` that an interface call needed (D9 of `interfaces-and-inheritance`), at `span`, and
+    /// ends the block.
+    pub(super) fn class_cast_failed_named(
+        &mut self,
+        word: Value,
+        name: &str,
+        span: Span,
+    ) -> Result<(), BackendError> {
+        let pointer = self.pointer();
+        let descriptor = self.builder.ins().iconst(pointer, 0);
+        let name_data = self.context.text(name)?;
+        let name_address = self.data(name_data);
+        let name_length = self.builder.ins().iconst(pointer, name.len() as i64);
+        let [file, file_length, line, column] = self.location_values(span)?;
+        let function = self.runtime_function(word::CLASS_CAST_FAILED)?;
+        self.builder.ins().call(
+            function,
+            &[
+                word,
+                descriptor,
+                name_address,
+                name_length,
+                file,
+                file_length,
+                line,
+                column,
+            ],
+        );
+        self.builder.ins().trap(UNREACHABLE);
         Ok(())
     }
 

@@ -1,0 +1,51 @@
+module main
+fun main::Shape(_1: Long): Rc<Shape> @6:1
+  local _0: Rc<Shape> (return)
+  local _1 #location: Long (argument)
+  local _2 this: Rc<Shape> (user)
+  bb0:
+    storage_live _2 @6:19
+    _2 = call builtin object(Shape) -> bb1 @6:19
+  bb1:
+    _0 = move _2 @6:19
+    drop _2 -> bb2 @6:1
+  bb2:
+    storage_dead _2 @6:1
+    return @6:1
+fun main::Shape.area(_1: Rc<Shape>): Int @7:5
+  local _0: Int (return)
+  local _1 this: Rc<Shape> (argument)
+  bb0:
+    _0 = const 0 @7:28
+    drop _1 -> bb1 @7:5
+  bb1:
+    return @7:5
+fun main::f(_1: Rc<Shape>, _2: Any): Int @10:1
+  local _0: Int (return)
+  local _1 s: Rc<Shape> (argument)
+  local _2 n: Any (argument)
+  local _3: Int (temporary)
+  local _4: Rc<Shape> (temporary)
+  local _5: Int (temporary)
+  local _6: Any (temporary)
+  bb0:
+    storage_live _3 @10:34
+    storage_live _4 @10:34
+    _4 = share _1 @10:34
+    _3 = call virtual main::Shape.area[3](move _4) -> bb1 @10:34
+  bb1:
+    storage_live _5 @10:45
+    storage_live _6 @10:45
+    _6 = share _2 @10:45
+    _5 = call interface main::Named.id[0](move _6) -> bb2 @10:45
+  bb2:
+    _0 = move _3 + move _5 @10:34
+    storage_dead _6 @10:34
+    storage_dead _5 @10:34
+    storage_dead _4 @10:34
+    storage_dead _3 @10:34
+    drop _2 -> bb3 @10:1
+  bb3:
+    drop _1 -> bb4 @10:1
+  bb4:
+    return @10:1

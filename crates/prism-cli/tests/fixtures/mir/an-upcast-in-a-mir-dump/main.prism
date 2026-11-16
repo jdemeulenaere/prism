@@ -1,0 +1,6 @@
+// expect: ok
+open class Shape
+
+class Circle : Shape()
+
+fun f(c: Circle): Shape = c

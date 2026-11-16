@@ -81,6 +81,10 @@ impl TypeChecker {
     /// file's typed tree. The tree is produced even when the file has type errors, which are
     /// left in [`Self::errors`].
     pub fn check_module(&mut self, source_file: &SourceFile) -> TypedFile {
+        // An overridable stored property is read and written through accessors (D10 of
+        // `interfaces-and-inheritance`), which the file is given before it is checked.
+        let source_file = super::overridable_properties::with_accessors(source_file);
+        let source_file: &SourceFile = &source_file;
         self.register_module_declarations(source_file);
         self.check_marker_declarations(source_file);
         self.check_finite_sizes(source_file);

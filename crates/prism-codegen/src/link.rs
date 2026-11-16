@@ -573,7 +573,12 @@ impl Linker {
         for (id, description) in &data {
             artifact.data(*id, description)?;
         }
-        artifact.finish(unit.values, unit.layouts, unit.offset_cells)
+        artifact.finish(
+            unit.values,
+            unit.layouts,
+            unit.offset_cells,
+            unit.type_claims,
+        )
     }
 
     /// Defines every function and data object of `artifact`, the unit `unit`, in the load:
@@ -624,6 +629,16 @@ impl Linker {
                 name
             ))),
         };
+        // The ids of classes and interfaces the unit holds are claimed first, so that a unit
+        // whose ids collide runs no code (D7 of `interfaces-and-inheritance`).
+        for (id, name) in &artifact.type_claims {
+            if let Err(owner) = prism_runtime::type_registry::claim(*id, name) {
+                return Err(BackendError::new(format!(
+                    "the types {} and {} have the same id {:#018x}, derived from their names: rename one of them",
+                    owner, name, id
+                )));
+            }
+        }
         let mut asking: BTreeSet<&str> = artifact.type_ids.iter().map(String::as_str).collect();
         let mut references: BTreeSet<String> = BTreeSet::new();
         for function in &artifact.functions {
@@ -1184,6 +1199,7 @@ impl<'m> ArtifactBuilder<'m> {
         values: Vec<ValueRecord>,
         layouts: Vec<ClassLayout>,
         cells: Vec<(DataId, OffsetCell)>,
+        type_claims: Vec<(u64, String)>,
     ) -> Result<UnitArtifact, BackendError> {
         // A cell is declared by its unit and defined by the load.
         let mut offset_cells = Vec::with_capacity(cells.len());
@@ -1199,6 +1215,7 @@ impl<'m> ArtifactBuilder<'m> {
             // No type of the language asks for an id yet: the kinds that are immediates today
             // are the runtime's own (D14 of `uniform-words`).
             type_ids: Vec::new(),
+            type_claims,
             layouts,
             offset_cells,
         })

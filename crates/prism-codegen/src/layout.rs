@@ -303,7 +303,19 @@ impl<'t> LayoutTable<'t> {
         }
         let result = match ty {
             Type::Struct { id, arguments } => match self.types.instantiated_fields(id, arguments) {
-                Some(fields) => self.struct_layout(&fields),
+                // A subclass's own part follows its superclass's contents, at their size
+                // rounded up to 8 (D13 of `interfaces-and-inheritance`).
+                Some(fields) => match self.types.superclass(id) {
+                    Some(superclass) => {
+                        let base = self.layout(&Type::plain_struct(superclass.clone()))?;
+                        let start = round_up(base.size, 8);
+                        let mut own = self.struct_layout_from(&fields, start)?;
+                        own.align = own.align.max(base.align);
+                        own.size = round_up(own.size.max(start), own.align);
+                        Ok(own)
+                    }
+                    None => self.struct_layout(&fields),
+                },
                 None => Err(unknown()),
             },
             Type::Enum { id, arguments } => match self.types.instantiated_variants(id, arguments) {
@@ -379,11 +391,20 @@ impl<'t> LayoutTable<'t> {
     }
 
     fn struct_layout(&self, fields: &[(String, bool, Type)]) -> Result<Layout, Construct> {
+        self.struct_layout_from(fields, 0)
+    }
+
+    /// The layout of a struct whose fields start at `start`: a subclass's own part.
+    fn struct_layout_from(
+        &self,
+        fields: &[(String, bool, Type)],
+        start: u32,
+    ) -> Result<Layout, Construct> {
         let members: Vec<(String, Type)> = fields
             .iter()
             .map(|(name, _, ty)| (name.clone(), ty.clone()))
             .collect();
-        let (members, end, align) = self.place(&members, 0)?;
+        let (members, end, align) = self.place(&members, start)?;
         Ok(Layout {
             size: round_up(end, align),
             align,
@@ -552,6 +573,7 @@ pub fn dump_layouts(file: &MirFile, declared: &[NominalId], pointer: MachineType
         }
         if parameters.is_empty() {
             write_entry(&mut text, &layouts, &ty);
+            write_tables(&mut text, types, id);
         } else {
             let rendered: Vec<String> = parameters.iter().map(|p| p.name.clone()).collect();
             writeln!(
@@ -583,6 +605,48 @@ pub fn dump_layouts(file: &MirFile, declared: &[NominalId], pointer: MachineType
         }
     }
     text
+}
+
+/// The tables of the class `id` (D8 and D10 of `interfaces-and-inheritance`), for a class in a
+/// hierarchy that is not abstract: its display, one line per position with the member's key and
+/// the function that fills it, and a block per interface in id order. A final class without a
+/// supertype prints none: its tables hold only `Any`'s members and itself.
+fn write_tables(text: &mut String, types: &prism_typed_tree::TypeTable, id: &NominalId) {
+    let Some(hierarchy) = types.class_hierarchy(id) else {
+        return;
+    };
+    let in_hierarchy =
+        hierarchy.superclass.is_some() || !hierarchy.interfaces.is_empty() || hierarchy.is_open;
+    if !in_hierarchy || hierarchy.is_abstract || types.class(id).is_some_and(|c| c.imported) {
+        return;
+    }
+    let tables = crate::tables::class_tables(types, id);
+    let names: Vec<String> = tables
+        .ancestors
+        .iter()
+        .map(|ancestor| format!("{}::{}", ancestor.module, ancestor.name))
+        .collect();
+    writeln!(text, "  tables of {}::{}", id.module, id.name).unwrap();
+    writeln!(text, "    display {}", names.join(", ")).unwrap();
+    let line = |text: &mut String, index: usize, key: &str, filler: &crate::tables::Filler| {
+        let filled = match filler {
+            crate::tables::Filler::Slot(symbol) => symbol.clone(),
+            crate::tables::Filler::Empty => "<Any>".to_string(),
+        };
+        writeln!(text, "    {} {} -> {}", index, key, filled).unwrap();
+    };
+    for (index, (key, filler)) in tables.table.iter().enumerate() {
+        line(text, index, key, filler);
+    }
+    let mut interfaces: Vec<&(NominalId, Vec<(String, crate::tables::Filler)>)> =
+        tables.interface_tables.iter().collect();
+    interfaces.sort_by_key(|(interface, _)| crate::tables::type_id(interface));
+    for (interface, members) in interfaces {
+        writeln!(text, "    as {}::{}", interface.module, interface.name).unwrap();
+        for (index, (key, filler)) in members.iter().enumerate() {
+            line(text, index, key, filler);
+        }
+    }
 }
 
 fn body_types(body: &Body) -> impl Iterator<Item = Type> + '_ {

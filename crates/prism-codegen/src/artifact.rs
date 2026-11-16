@@ -35,6 +35,10 @@ pub struct UnitArtifact {
     /// the linker asks the runtime's registry for the id of the descriptor's fingerprint and
     /// writes the tag into the bytes it defines.
     pub type_ids: Vec<String>,
+    /// The id of each class or interface the unit's code or tables hold, with the qualified
+    /// name of its type (D7 of `interfaces-and-inheritance`): the linker claims each in the
+    /// runtime's registry, so two types of one program never share an id.
+    pub type_claims: Vec<(u64, String)>,
     /// The layout of each class the unit declares (D18 of `classes`): what fills the offset
     /// cells of the units that read the class's properties.
     pub layouts: Vec<ClassLayout>,
@@ -188,6 +192,7 @@ fn encode_artifact(artifact: &UnitArtifact, encoder: &mut Encoder) -> Option<()>
         data,
         values,
         type_ids,
+        type_claims,
         layouts,
         offset_cells,
     } = artifact;
@@ -272,6 +277,11 @@ fn encode_artifact(artifact: &UnitArtifact, encoder: &mut Encoder) -> Option<()>
     }
     encoder.length(type_ids.len());
     for name in type_ids {
+        encoder.string(name);
+    }
+    encoder.length(type_claims.len());
+    for (id, name) in type_claims {
+        encoder.bytes(&id.to_le_bytes());
         encoder.string(name);
     }
     encoder.length(layouts.len());
@@ -377,6 +387,12 @@ fn decode_artifact(decoder: &mut Decoder) -> Option<UnitArtifact> {
         type_ids.push(decoder.string()?);
     }
     let count = decoder.sequence_length()?;
+    let mut type_claims = Vec::new();
+    for _ in 0..count {
+        let id = u64::from_le_bytes(decoder.bytes()?.try_into().ok()?);
+        type_claims.push((id, decoder.string()?));
+    }
+    let count = decoder.sequence_length()?;
     let mut layouts = Vec::new();
     for _ in 0..count {
         let class = decoder.string()?;
@@ -407,6 +423,7 @@ fn decode_artifact(decoder: &mut Decoder) -> Option<UnitArtifact> {
         data,
         values,
         type_ids,
+        type_claims,
         layouts,
         offset_cells,
     })
@@ -744,6 +761,7 @@ mod tests {
                 type_fingerprint: ContentHash([9; 32]),
             }],
             type_ids: vec!["main#descriptor".to_string()],
+            type_claims: vec![(7, "main::Shape".to_string())],
             layouts: vec![ClassLayout {
                 class: "main::Todo".to_string(),
                 fingerprint: ContentHash([7; 32]),

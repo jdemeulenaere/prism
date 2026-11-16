@@ -1,0 +1,42 @@
+module main
+class main::Shape @2:1
+  property 0 val sides: Int
+public fun main::Shape(sides: Int): Shape @2:1
+  local %0 sides: Int (parameter)
+  local %1 this: Shape (val)
+  block: Shape @2:1
+    let %1 this @2:12
+      call builtin object: Shape @2:12
+    initialize @2:18
+      target: field 0 sides: Int @2:18
+        deref: Shape @2:18
+          local %1 this: Shape @2:18
+      value: copy: Int @2:18
+        local %0 sides: Int @2:18
+    tail: move: Shape @2:12
+      local %1 this: Shape @2:12
+class main::Circle : main::Shape @4:1
+  property 0 val r: Int
+public fun main::Circle(r: Int): Circle @4:1
+  local %0 r: Int (parameter)
+  local %1 this: Circle (val)
+  block: Circle @4:1
+    let %1 this @4:7
+      call builtin object: Circle @4:7
+    initialize @4:14
+      target: field 0 r: Int @4:14
+        deref: Circle @4:14
+          local %1 this: Circle @4:14
+      value: copy: Int @4:14
+        local %0 r: Int @4:14
+    tail: move: Circle @4:7
+      local %1 this: Circle @4:7
+fun main::f(c: Circle): Int @6:1
+  local %0 c: Circle (parameter)
+  copy: Int @6:25
+    field 0 sides: Int @6:25
+      deref: Shape @6:25
+        temporary: Shape @6:25
+          coerce upcast: Shape @6:25
+            share: Circle @6:25
+              local %0 c: Circle @6:25

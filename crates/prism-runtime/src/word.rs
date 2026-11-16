@@ -575,6 +575,68 @@ fn default_text(name: &str, hash: i32) -> PrismString {
     PrismString::owned(&format!("{}@{:x}", name, hash as u32))
 }
 
+// Tables (D8 and D9 of `interfaces-and-inheritance`).
+
+/// The descriptor of a word that holds no object and whose type the registry does not know:
+/// it has no tables, so an interface call on it fails.
+static NO_TABLES_DESCRIPTOR: TypeDescriptor =
+    TypeDescriptor::new("<no type>", 0, 1, runtime_fingerprint("<no type>"));
+
+/// The descriptor that describes what `word` holds, for an interface call on a word that is
+/// an immediate (D9 of `interfaces-and-inheritance`): the registry's record of the
+/// immediate's type, whose directory is 0. Generated code reads an object's descriptor from
+/// its header itself and calls this from a cold block for an immediate only.
+///
+/// # Safety
+///
+/// `word` must be a word whose reference, if it is one, is to a live object.
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_word_descriptor(word: u64) -> *const TypeDescriptor {
+    if is_reference(word) {
+        return (*ObjectHeader::of(word as *mut u8)).descriptor;
+    }
+    let record = if is_narrow(word) {
+        type_registry::descriptor(id_of(tag_of(word)))
+    } else {
+        None
+    };
+    record.unwrap_or(&NO_TABLES_DESCRIPTOR)
+}
+
+/// Whether `word` holds an object of a class whose ancestor at depth `depth` has the id `id`
+/// (D16 of `interfaces-and-inheritance`), for a depth the display does not hold: the ancestors
+/// from depth 8 follow the class table. 1 when it does, else 0.
+///
+/// # Safety
+///
+/// `word` must be a word whose reference, if it is one, is to a live object whose
+/// descriptor, when its directory word is not 0, is followed by its tables.
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_class_is(word: u64, id: u64, depth: u32) -> u8 {
+    if !is_reference(word) {
+        return 0;
+    }
+    let descriptor = (*ObjectHeader::of(word as *mut u8)).descriptor;
+    if (*descriptor).directory == 0 {
+        return 0;
+    }
+    let tables = (descriptor as *const u8).add(prism_object::TABLES_OFFSET)
+        as *const prism_object::ClassTables;
+    if (*tables).depth < depth {
+        return 0;
+    }
+    let depth = depth as usize;
+    let ancestor = if depth < prism_object::DISPLAY_LENGTH {
+        (*tables).display[depth]
+    } else {
+        let after_table = (descriptor as *const u8)
+            .add(prism_object::CLASS_TABLE_OFFSET + 8 * (*tables).table_length as usize)
+            as *const u64;
+        *after_table.add(depth - prism_object::DISPLAY_LENGTH)
+    };
+    u8::from(ancestor == id)
+}
+
 // Type tests and the cast error.
 
 /// Whether `word` holds an object of the type `descriptor` describes (D7): a reference whose

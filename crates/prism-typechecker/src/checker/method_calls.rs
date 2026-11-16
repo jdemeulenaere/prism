@@ -1145,7 +1145,8 @@ impl TypeChecker {
                         if !self.fact_functions.is_empty() {
                             fact_path = Some(path.clone());
                         }
-                        Callee::Function(path)
+                        // An open member dispatches (D9 of `interfaces-and-inheritance`).
+                        self.member_callee(extension, member, path, receiver_argument)
                     }
                 };
                 let has_context = context.is_some();

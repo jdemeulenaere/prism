@@ -1,0 +1,6 @@
+// expect: ok
+open class Shape(val sides: Int)
+
+class Circle(val r: Int) : Shape(0)
+
+fun f(c: Circle): Int = c.sides

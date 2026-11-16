@@ -1,0 +1,6 @@
+// expect: ok
+interface Named {
+    fun id(): Int
+}
+
+fun keep(n: Named): Named = n

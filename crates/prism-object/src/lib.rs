@@ -58,7 +58,7 @@
 /// The version of the object layout: the header, the count word and the fields of
 /// [`TypeDescriptor`], [`Location`] and [`RuntimeTable`] that exist. It changes with any
 /// incompatible change to one of them.
-pub const OBJECT_LAYOUT_VERSION: u32 = 2;
+pub const OBJECT_LAYOUT_VERSION: u32 = 3;
 
 /// The version of the [`RuntimeTable`]: it rises by one with each entry appended.
 pub const RUNTIME_TABLE_VERSION: u32 = 1;
@@ -175,11 +175,80 @@ pub const NO_CYCLE_FLAG: u32 = 1 << 0;
 /// have no identity.
 pub const BOX_FLAG: u32 = 1 << 1;
 
+/// The flag of a descriptor whose equality entry takes any word as its second argument (D15 of
+/// `interfaces-and-inheritance`): a class's `equals` override, reached through the unit's
+/// adapter.
+pub const EQUALS_TAKES_WORD_FLAG: u32 = 1 << 2;
+
 /// The flag of a descriptor of a class (D19 of `classes`): its fingerprint names the class and
 /// says nothing of its properties, so two class descriptors with one fingerprint describe one
 /// type whatever sizes they give. A unit that only tests for a class of another unit defines
-/// its descriptor with no size. Bit 2 is reserved.
+/// its descriptor with no size.
 pub const CLASS_FLAG: u32 = 1 << 3;
+
+/// The offset, from a class's descriptor, of its [`ClassTables`] (D8 of
+/// `interfaces-and-inheritance`): right after the descriptor.
+pub const TABLES_OFFSET: usize = 120;
+
+/// The offset of the display: the ids of the class's ancestors from the root at 0.
+pub const DISPLAY_OFFSET: usize = 128;
+
+/// How many ancestors the display holds in place; deeper ones follow the class table.
+pub const DISPLAY_LENGTH: usize = 8;
+
+/// The offset of the class table: one address of a function-table slot per position.
+pub const CLASS_TABLE_OFFSET: usize = 192;
+
+/// The bit of a directory word that says a directory is present, so that a class without
+/// interfaces still has a word that is not 0.
+pub const DIRECTORY_PRESENT: u64 = 1 << 7;
+
+/// The bits of a directory word that hold the shift.
+pub const DIRECTORY_SHIFT_MASK: u64 = 0x3F;
+
+/// How far a directory word's mask is shifted.
+pub const DIRECTORY_MASK_SHIFT: u32 = 8;
+
+/// The size of one directory entry: an interface's id and the address of the class's table
+/// for it. Entry `j` is at `descriptor - 16 * (j + 1)`.
+pub const DIRECTORY_ENTRY_SIZE: usize = 16;
+
+/// The directory word of a directory of `mask + 1` entries indexed with `shift`.
+pub const fn directory_word(shift: u32, mask: u64) -> u64 {
+    DIRECTORY_PRESENT | (shift as u64 & DIRECTORY_SHIFT_MASK) | (mask << DIRECTORY_MASK_SHIFT)
+}
+
+/// The entry of the directory word `word` an interface of id `id` is looked for at:
+/// `(id >> shift) & mask`.
+pub const fn directory_index(word: u64, id: u64) -> u64 {
+    (id >> (word & DIRECTORY_SHIFT_MASK)) & (word >> DIRECTORY_MASK_SHIFT)
+}
+
+/// The id of a class or an interface (D7 of `interfaces-and-inheritance`): the first eight
+/// bytes of its nominal fingerprint, little-endian.
+pub const fn type_id(fingerprint: &[u8; 32]) -> u64 {
+    let mut id = 0u64;
+    let mut index = 0;
+    while index < 8 {
+        id |= (fingerprint[index] as u64) << (8 * index);
+        index += 1;
+    }
+    id
+}
+
+/// What follows a class's descriptor (D8 of `interfaces-and-inheritance`): its depth, the
+/// length of its class table and the display of its ancestors. The class table follows it,
+/// then the ancestors of a class deeper than [`DISPLAY_LENGTH`] - 1.
+#[repr(C)]
+#[derive(Debug)]
+pub struct ClassTables {
+    /// The class's depth: 0 for a class without a superclass.
+    pub depth: u32,
+    /// The number of positions of its class table.
+    pub table_length: u32,
+    /// The ids of the class's ancestors from the root at 0 to the class at `depth`, 0 beyond.
+    pub display: [u64; DISPLAY_LENGTH],
+}
 
 /// The static, read-only description of a type to the runtime: of an object's contents, in the
 /// object's header, or of a value kept in a slot of the compose runtime.
@@ -208,8 +277,9 @@ pub struct TypeDescriptor {
     pub hash: Option<HashEntry>,
     /// The type's `toString()`; `None` when it has none of its own.
     pub text: Option<TextEntry>,
-    /// Reserved for method tables: null.
-    pub methods: *const (),
+    /// The directory word (D8 of `interfaces-and-inheritance`): 0 for a type without tables,
+    /// else [`directory_word`] of the directory before the descriptor.
+    pub directory: u64,
     /// The type's name as dumps and reports print it, UTF-8, and its length in bytes.
     pub name: *const u8,
     pub name_length: usize,
@@ -247,7 +317,7 @@ impl TypeDescriptor {
             equals: None,
             hash: None,
             text: None,
-            methods: core::ptr::null(),
+            directory: 0,
             name: name.as_ptr(),
             name_length: name.len(),
             fingerprint,
@@ -490,6 +560,32 @@ mod tests {
 
     /// `code-generation`, "The layout crate's types".
     #[test]
+    fn the_tables_around_a_descriptor() {
+        assert_eq!(core::mem::offset_of!(TypeDescriptor, directory), 56);
+        assert_eq!(core::mem::size_of::<TypeDescriptor>(), TABLES_OFFSET);
+        assert_eq!(
+            TABLES_OFFSET + core::mem::offset_of!(ClassTables, display),
+            DISPLAY_OFFSET
+        );
+        assert_eq!(
+            TABLES_OFFSET + core::mem::size_of::<ClassTables>(),
+            CLASS_TABLE_OFFSET
+        );
+        let word = directory_word(4, 3);
+        assert_eq!(word & DIRECTORY_PRESENT, DIRECTORY_PRESENT);
+        assert_eq!(directory_index(word, 0x0000_0000_0000_0130), 3);
+        assert_eq!(directory_index(word, 0x0000_0000_0000_0110), 1);
+        // One entry, at shift 0: every id is entry 0, and the word is not 0.
+        assert_eq!(directory_index(directory_word(0, 0), u64::MAX), 0);
+        assert_ne!(directory_word(0, 0), 0);
+        let mut fingerprint = [0u8; 32];
+        fingerprint[0] = 0x34;
+        fingerprint[1] = 0x12;
+        fingerprint[8] = 0xFF;
+        assert_eq!(type_id(&fingerprint), 0x1234);
+    }
+
+    #[test]
     fn the_layout_crates_types() {
         assert_eq!(size_of::<ObjectHeader>(), 16);
         assert_eq!(size_of::<ObjectHeader>(), HEADER_SIZE);
@@ -507,7 +603,7 @@ mod tests {
         assert_eq!(offset_of!(TypeDescriptor, equals), 32);
         assert_eq!(offset_of!(TypeDescriptor, hash), 40);
         assert_eq!(offset_of!(TypeDescriptor, text), 48);
-        assert_eq!(offset_of!(TypeDescriptor, methods), 56);
+        assert_eq!(offset_of!(TypeDescriptor, directory), 56);
         assert_eq!(offset_of!(TypeDescriptor, name), 64);
         assert_eq!(offset_of!(TypeDescriptor, name_length), 72);
         assert_eq!(offset_of!(TypeDescriptor, fingerprint), 80);
@@ -537,7 +633,7 @@ mod tests {
         assert_eq!(offset_of!(RuntimeTable, unhold), 40);
         assert_eq!(size_of::<RuntimeTable>(), 48);
 
-        assert_eq!(OBJECT_LAYOUT_VERSION, 2);
+        assert_eq!(OBJECT_LAYOUT_VERSION, 3);
         assert_eq!(RUNTIME_TABLE_VERSION, 1);
 
         // The manifest lists no dependency of any kind.
@@ -625,7 +721,7 @@ mod tests {
         assert_eq!(store.name(), "demo::Store");
         assert_eq!(store.flags, 0);
         assert!(store.drop.is_none() && store.trace.is_none() && store.equals.is_none());
-        assert!(store.hash.is_none() && store.text.is_none() && store.methods.is_null());
+        assert!(store.hash.is_none() && store.text.is_none() && store.directory == 0);
         assert_eq!((store.tag, store.reserved), (0, 0));
         // An object of it: 16 bytes of header, then the contents.
         assert_eq!(store.object_alignment(), 16);

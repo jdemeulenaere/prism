@@ -665,6 +665,36 @@ impl Validator<'_> {
                         Some(other) => self.report(format!("{} calls a {}", at, other)),
                     }
                 }
+                // A dispatched call's receiver is its first operand: an object of the class or
+                // of a subclass, or a word (D9 of `interfaces-and-inheritance`).
+                if let Callee::Dispatched(dispatch) = callee {
+                    let receiver = arguments
+                        .first()
+                        .and_then(|argument| self.operand_type(argument, &at));
+                    let fits = match (&dispatch.kind, &receiver) {
+                        (
+                            prism_typed_tree::DispatchKind::Virtual { class },
+                            Some(Type::Rc(contents)),
+                        ) => match contents.as_ref() {
+                            Type::Struct { id, .. } => {
+                                use prism_typed_tree::hierarchy::Hierarchy;
+                                self.types.is_nominal_subtype(id, class)
+                            }
+                            _ => false,
+                        },
+                        (prism_typed_tree::DispatchKind::Interface { .. }, Some(Type::Any)) => true,
+                        (_, None) => true,
+                        _ => false,
+                    };
+                    if !fits {
+                        self.report(format!(
+                            "{} dispatches {} on a receiver of type {}",
+                            at,
+                            dispatch.member,
+                            receiver.map_or_else(|| "?".to_string(), |ty| ty.to_string())
+                        ));
+                    }
+                }
                 if arguments.len() != all_parameters.len() {
                     let message = format!(
                         "{} passes {} operands for {} parameters",

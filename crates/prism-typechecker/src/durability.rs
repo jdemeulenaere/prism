@@ -350,6 +350,7 @@ fn is_function_reference(ty: &Type) -> bool {
 fn callee_name(callee: &Callee) -> String {
     match callee {
         Callee::Function(path) | Callee::External(path) => path.name.clone(),
+        Callee::Dispatched(dispatch) => dispatch.member.name.clone(),
         Callee::Builtin(builtin) => builtin.name().to_string(),
         Callee::Value(_) => "the composable lambda".to_string(),
     }

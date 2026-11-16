@@ -1,0 +1,10 @@
+// expect: ok
+public interface Named {
+    fun id(): Int
+}
+
+public open class Shape {
+    open fun area(): Int = 0
+}
+
+fun f(s: Shape, n: Named): Int = s.area() + n.id()

@@ -43,9 +43,9 @@ pub enum Construct {
     /// A value of an opaque type, which names no declaration, or of a struct or enum whose
     /// definition the file does not know.
     UnknownType(String),
-    /// A class with a supertype, or an interface: their tables and calls are built by group 4
-    /// of `interfaces-and-inheritance`.
-    Hierarchy(String),
+    /// A class with a superclass, whose construction and layout group 5 of
+    /// `interfaces-and-inheritance` builds.
+    Subclass(String),
 }
 
 impl Construct {
@@ -59,7 +59,7 @@ impl Construct {
                 format!("conversions from '{}' to '{}'", from, to)
             }
             Construct::UnknownType(name) => format!("values of unknown type '{}'", name),
-            Construct::Hierarchy(name) => format!("the hierarchy of '{}'", name),
+            Construct::Subclass(name) => format!("the subclass '{}'", name),
         }
     }
 
@@ -69,7 +69,7 @@ impl Construct {
             Construct::Conversion { .. }
             | Construct::UnknownType(_)
             | Construct::TypeParameter(_) => None,
-            Construct::Hierarchy(_) => Some("interfaces-and-inheritance"),
+            Construct::Subclass(_) => Some("interfaces-and-inheritance"),
         }
     }
 
@@ -114,19 +114,15 @@ pub fn check_file(file: &MirFile) -> Result<(), Vec<CodegenError>> {
     // Every external the file declares meets the runtime's entry point (`E6005`, D5 of
     // `standard-library`).
     errors.extend(crate::externals::check_externals(file));
-    // Until classes dispatch, a file that declares a supertype or an interface is not compiled.
-    let hierarchy = file.types.interface_ids().next().cloned().or_else(|| {
-        file.types
-            .class_ids()
-            .find(|id| {
-                file.types.class_hierarchy(id).is_some_and(|hierarchy| {
-                    hierarchy.superclass.is_some() || !hierarchy.interfaces.is_empty()
-                })
-            })
-            .cloned()
-    });
-    if let Some(id) = hierarchy {
-        errors.push(Construct::Hierarchy(id.name).error(Span::dummy()));
+    // Until subclasses are laid out and constructed, a file with a class that has a superclass
+    // is not compiled.
+    let subclass = file
+        .types
+        .class_ids()
+        .find(|id| file.types.superclass(id).is_some())
+        .cloned();
+    if let Some(id) = subclass {
+        errors.push(Construct::Subclass(id.name).error(Span::dummy()));
     }
     if errors.is_empty() {
         Ok(())
@@ -417,6 +413,7 @@ impl BodyChecker<'_> {
                     | Callee::Function(_)
                     | Callee::External(_)
                     | Callee::Default { .. }
+                    | Callee::Dispatched(_)
                     | Callee::Composer(_) => None,
                 };
                 callee_place

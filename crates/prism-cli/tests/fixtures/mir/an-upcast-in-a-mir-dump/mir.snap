@@ -1,0 +1,39 @@
+module main
+fun main::Shape(_1: Long): Rc<Shape> @2:1
+  local _0: Rc<Shape> (return)
+  local _1 #location: Long (argument)
+  local _2 this: Rc<Shape> (user)
+  bb0:
+    storage_live _2 @2:12
+    _2 = call builtin object(Shape) -> bb1 @2:12
+  bb1:
+    _0 = move _2 @2:12
+    drop _2 -> bb2 @2:1
+  bb2:
+    storage_dead _2 @2:1
+    return @2:1
+fun main::Circle(_1: Long): Rc<Circle> @4:1
+  local _0: Rc<Circle> (return)
+  local _1 #location: Long (argument)
+  local _2 this: Rc<Circle> (user)
+  bb0:
+    storage_live _2 @4:7
+    _2 = call builtin object(Circle) -> bb1 @4:7
+  bb1:
+    _0 = move _2 @4:7
+    drop _2 -> bb2 @4:1
+  bb2:
+    storage_dead _2 @4:1
+    return @4:1
+fun main::f(_1: Rc<Circle>): Rc<Shape> @6:1
+  local _0: Rc<Shape> (return)
+  local _1 c: Rc<Circle> (argument)
+  local _2: Rc<Circle> (temporary)
+  bb0:
+    storage_live _2 @6:27
+    _2 = share _1 @6:27
+    _0 = subtype move _2 @6:27
+    storage_dead _2 @6:27
+    drop _1 -> bb1 @6:1
+  bb1:
+    return @6:1

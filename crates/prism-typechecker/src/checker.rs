@@ -65,6 +65,7 @@ mod numbers;
 mod operator_declarations;
 mod operators;
 mod overloads;
+mod overridable_properties;
 mod ownership;
 mod patterns;
 mod properties;
@@ -327,6 +328,9 @@ pub struct TypeChecker {
     /// Whether the call being built is a `super` call, which never dispatches (D9 of
     /// `interfaces-and-inheritance`).
     super_call: bool,
+    /// The pairs of a class and a member key that a class of the file overrides below that
+    /// class: what D9's rule 4 asks of a class private to the file.
+    overridden_below: HashSet<(NominalId, String)>,
 }
 
 impl TypeChecker {
@@ -407,6 +411,7 @@ impl TypeChecker {
             accessor: None,
             member_owners: Default::default(),
             super_call: false,
+            overridden_below: HashSet::new(),
         }
     }
 

@@ -967,6 +967,9 @@ pub enum Callee {
     /// An operation of the composition protocol, a call of a compose runtime entry point (D19
     /// of `compose-transform`). Only in composed MIR.
     Composer(ComposerOperation),
+    /// A member found in the receiver's tables (D9 of `interfaces-and-inheritance`): its first
+    /// argument is the receiver, an object or a word.
+    Dispatched(Box<prism_typed_tree::Dispatch>),
 }
 
 /// A group key: its 64-bit hash, and what it is the key of, for dumps (D5 of
@@ -1079,6 +1082,7 @@ impl Callee {
     pub fn has_receiver(&self) -> bool {
         match self {
             Callee::Function(path) => path.receiver.is_some(),
+            Callee::Dispatched(_) => true,
             Callee::Builtin(builtin) => builtin.has_receiver(),
             Callee::External(_)
             | Callee::Value(..)

@@ -660,6 +660,104 @@ impl TypeChecker {
         class
     }
 
+    // --- Calls (D9).
+
+    /// The callee of a call of the member `extension` named `member` (`name#set` for a
+    /// setter) on `receiver`, its first argument: a dispatched call when the member is open on
+    /// a class type, or any member of an interface on an interface type, else the direct call
+    /// of `path`. A `super` call, a final member, a final class and a member of a class private
+    /// to the file that no class of the file overrides are called directly.
+    pub(super) fn member_callee(
+        &self,
+        extension: &super::extensions::Extension,
+        member: &str,
+        path: prism_typed_tree::DeclarationPath,
+        receiver: prism_typed_tree::ExpressionId,
+    ) -> prism_typed_tree::Callee {
+        use prism_typed_tree::{Callee, Dispatch, DispatchKind};
+        let direct = Callee::Function(path.clone());
+        let (id, interface) = match &extension.receiver {
+            Type::Class { id, .. } => (id.clone(), false),
+            Type::Interface { id, .. } => (id.clone(), true),
+            _ => return direct,
+        };
+        if self.builder.super_receivers.contains(&receiver) || self.super_call {
+            return direct;
+        }
+        let key = if extension.property || member.ends_with(prism_ast::decl::SETTER_SUFFIX) {
+            member.to_string()
+        } else {
+            function_key(member)
+        };
+        let Some(info) = self.classes.get(&id) else {
+            return direct;
+        };
+        if interface {
+            return match self.types.interface_position(&id, &key) {
+                Some(position) => Callee::Dispatched(Box::new(Dispatch {
+                    member: path,
+                    kind: DispatchKind::Interface { interface: id },
+                    position: position as u32,
+                })),
+                // A private member of the interface, called in its own body.
+                None => direct,
+            };
+        }
+        // Rule 1: a final class, or a final member.
+        if !info.is_extensible() {
+            return direct;
+        }
+        let table_key = match key.strip_suffix(prism_ast::decl::SETTER_SUFFIX) {
+            Some(property) => property.to_string(),
+            None => key.clone(),
+        };
+        let open = info
+            .members
+            .get(&table_key)
+            .is_some_and(|member| self.is_overridable(&id, member));
+        if !open {
+            return direct;
+        }
+        // Rule 4: a class private to the file that no class of the file overrides below.
+        if info.own
+            && info.visibility == Visibility::Private
+            && !self.overridden_below.contains(&(id.clone(), key.clone()))
+        {
+            return direct;
+        }
+        match self.types.class_position(&id, &key) {
+            Some(position) => Callee::Dispatched(Box::new(Dispatch {
+                member: path,
+                kind: DispatchKind::Virtual { class: id },
+                position: position as u32,
+            })),
+            None => direct,
+        }
+    }
+
+    /// Records, for each override of the file's class `id`, that each of its ancestors has the
+    /// member overridden below it (D9's rule 4): one walk of the superclass chain per override.
+    pub(super) fn record_overrides_below(&mut self, id: &NominalId) {
+        let Some(info) = self.classes.get(id) else {
+            return;
+        };
+        let keys: Vec<String> = info
+            .members
+            .iter()
+            .filter(|(name, member)| !name.contains('#') && member.modifiers().is_override)
+            .flat_map(|(name, member)| table_keys(name, member))
+            .collect();
+        if keys.is_empty() {
+            return;
+        }
+        for ancestor in self.types.superclass_chain(id).into_iter().skip(1) {
+            for key in &keys {
+                self.overridden_below
+                    .insert((ancestor.clone(), key.clone()));
+            }
+        }
+    }
+
     // --- Overriding (D5).
 
     /// The member keyed `key` that the class or interface `id` would override: the nearest

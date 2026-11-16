@@ -243,6 +243,7 @@ impl Builder<'_> {
             TreeCallee::Value(value) => {
                 Callee::Value(self.place(*value), self.expression(*value).span)
             }
+            TreeCallee::Dispatched(dispatch) => Callee::Dispatched(dispatch.clone()),
         };
         let count = call.arguments.len();
         // What each omitted argument's generator borrows of the arguments before it.
@@ -303,6 +304,7 @@ impl Builder<'_> {
             // `compose-transform`).
             let callee_name = match &call.callee {
                 TreeCallee::Function(path) | TreeCallee::External(path) => path.to_string(),
+                TreeCallee::Dispatched(dispatch) => dispatch.member.to_string(),
                 TreeCallee::Builtin(builtin) => builtin.name().to_string(),
                 TreeCallee::Value(_) => "<value>".to_string(),
             };

@@ -1,0 +1,5 @@
+package lib
+
+public open class Screen {
+    open fun title(): Int = 1
+}

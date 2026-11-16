@@ -1,0 +1,14 @@
+// expect: ok
+// A public class: D9's rule 4 calls the open members of a class private to its file
+// directly when no class of the file overrides them.
+public interface Named {
+    fun id(): Int
+}
+
+public open class Shape {
+    open fun area(): Int = 0
+    open val sides: Int = 0
+    fun fixed(): Int = 1
+}
+
+fun f(s: Shape, n: Named): Int = s.area() + s.sides + s.fixed() + n.id()

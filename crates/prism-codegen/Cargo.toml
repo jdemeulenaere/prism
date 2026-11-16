@@ -10,6 +10,8 @@ prism-ast = { path = "../prism-ast" }
 prism-typed-tree = { path = "../prism-typed-tree" }
 prism-mir = { path = "../prism-mir" }
 prism-runtime = { path = "../prism-runtime" }
+# The layout of descriptors and their tables (D8 of `interfaces-and-inheritance`).
+prism-object = { path = "../prism-object" }
 # The compose runtime's entry points, which externals name and the JIT resolves (D2 of
 # `compose-runtime`).
 prism-compose = { path = "../prism-compose" }

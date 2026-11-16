@@ -85,6 +85,7 @@ fn artifact(unit: &str, fingerprint: [u8; 32]) -> UnitArtifact {
         ],
         values: Vec::new(),
         type_ids: vec![symbol],
+        type_claims: Vec::new(),
         layouts: Vec::new(),
         offset_cells: Vec::new(),
     }
@@ -474,4 +475,34 @@ fn two_processes_that_number_types_differently() {
         (tag_of(&backward, "a"), tag_of(&backward, "b")),
         (second, first)
     );
+}
+
+/// code-generation: "Two types forged to collide" (D7 of `interfaces-and-inheritance`): two
+/// artifacts whose claims give one id two names fail the link of the second, which names both.
+#[test]
+fn two_types_forged_to_collide() {
+    let id = 0x7357_c011_1de0_0001;
+    let mut first = artifact("forged_a", fingerprint("forged_a", 1));
+    first.type_claims = vec![(id, "a::First".to_string())];
+    let mut second = artifact("forged_b", fingerprint("forged_b", 2));
+    second.type_claims = vec![(id, "b::Second".to_string())];
+    let mut linker = Linker::new().expect("a linker");
+    linker
+        .define_artifact("forged_a", &first)
+        .unwrap_or_else(|error| panic!("{}", error));
+    let error = match linker.define_artifact("forged_b", &second) {
+        Ok(()) => panic!("two names claimed one id"),
+        Err(error) => error.to_string(),
+    };
+    assert!(
+        error.contains("a::First") && error.contains("b::Second") && error.contains("rename"),
+        "{}",
+        error
+    );
+    // The same name claims its id again, as a reload of its unit does.
+    let mut again = artifact("forged_c", fingerprint("forged_c", 3));
+    again.type_claims = vec![(id, "a::First".to_string())];
+    linker
+        .define_artifact("forged_c", &again)
+        .unwrap_or_else(|error| panic!("{}", error));
 }

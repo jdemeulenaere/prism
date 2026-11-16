@@ -132,6 +132,7 @@ impl GenericRecord {
                 .map(|(body, id)| (*id, body)),
             Callee::External(_)
             | Callee::Builtin(_)
+            | Callee::Dispatched(_)
             | Callee::Value(..)
             | Callee::Composer(_) => {
                 None

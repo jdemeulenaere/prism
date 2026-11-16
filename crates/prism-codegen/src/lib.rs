@@ -21,6 +21,7 @@ pub mod reload;
 pub mod representation;
 pub mod supported;
 pub mod symbols;
+pub mod tables;
 pub mod unit;
 mod variables;
 mod word;

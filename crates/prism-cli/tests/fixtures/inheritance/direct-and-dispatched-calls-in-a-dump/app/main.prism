@@ -1,0 +1,16 @@
+// expect: ok
+// entry: app/main.prism
+package app
+
+import /lib/base
+
+open class Local {
+    open fun f(): Int = 1
+    open fun g(): Int = 1
+}
+
+class Sub : Local() {
+    override fun g(): Int = 2
+}
+
+fun use(l: Local, s: Sub, x: Screen): Int = l.f() + l.g() + s.g() + x.title()

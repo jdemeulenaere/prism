@@ -1562,6 +1562,7 @@ dependencies = [
  "prism-compose-transform",
  "prism-library",
  "prism-mir",
+ "prism-object",
  "prism-parser",
  "prism-runtime",
  "prism-typechecker",

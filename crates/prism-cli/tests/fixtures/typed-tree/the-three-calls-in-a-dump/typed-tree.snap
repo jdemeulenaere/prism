@@ -1,0 +1,47 @@
+module main
+public interface main::Named @4:1
+  member id(): Int
+public class main::Shape @8:1
+  property 0 val sides: Int
+public fun main::Shape(): Shape @8:1
+  local %0 this: Shape (val)
+  block: Shape @8:1
+    let %0 this @8:19
+      call builtin object: Shape @8:19
+    initialize @10:5
+      target: field 0 sides: Int @10:5
+        deref: Shape @10:5
+          local %0 this: Shape @10:5
+      value: literal 0: Int @10:27
+    tail: move: Shape @8:19
+      local %0 this: Shape @8:19
+public fun main::Shape.area(this: Shape): Int @9:5
+  local %0 this: Shape (receiver)
+  literal 0: Int @9:28
+public fun main::Shape.sides(this: Shape): Int @10:5
+  local %0 this: Shape (receiver)
+  copy: Int @10:14
+    field 0 sides#field: Int @10:14
+      deref: Shape @10:14
+        local %0 this: Shape @10:14
+public fun main::Shape.fixed(this: Shape): Int @11:5
+  local %0 this: Shape (receiver)
+  literal 1: Int @11:24
+fun main::f(s: Shape, n: Named): Int @14:1
+  local %0 s: Shape (parameter)
+  local %1 n: Named (parameter)
+  binary +: Int @14:34
+    binary +: Int @14:34
+      binary +: Int @14:34
+        call virtual main::Shape.area: Int @14:34
+          receiver: share: Shape @14:34
+            local %0 s: Shape @14:34
+        call virtual main::Shape.sides: Int @14:45
+          receiver: share: Shape @14:45
+            local %0 s: Shape @14:45
+      call main::Shape.fixed: Int @14:55
+        receiver: share: Shape @14:55
+          local %0 s: Shape @14:55
+    call interface main::Named.id: Int @14:67
+      receiver: share: Named @14:67
+        local %1 n: Named @14:67

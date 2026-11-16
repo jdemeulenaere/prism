@@ -1,0 +1,23 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/compose/runtime/composition
+
+interface Screen {
+    @Composable fun Content()
+}
+
+class Home : Screen {
+    @Composable override fun Content() {
+        println("home")
+    }
+}
+
+@Composable
+fun Show(s: Screen) {
+    s.Content()
+}
+
+fun main() {
+    val c = composition { Show(Home()) }
+}

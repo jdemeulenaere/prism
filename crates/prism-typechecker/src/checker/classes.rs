@@ -351,6 +351,11 @@ impl TypeChecker {
                 self.record_hierarchy(id);
             }
         }
+        for (_, id, _) in &ordered {
+            if self.classes.get(id).is_some_and(|info| info.own) {
+                self.record_overrides_below(id);
+            }
+        }
         self.check_implementations(file);
     }
 

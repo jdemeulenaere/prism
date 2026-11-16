@@ -906,6 +906,29 @@ pub enum Callee {
     Builtin(BuiltinFunction),
     /// A function-typed value, read in place.
     Value(ExpressionId),
+    /// A member found in the receiver's tables (D9 of `interfaces-and-inheritance`): a virtual
+    /// call through a class's table, or an interface call through the directory.
+    Dispatched(Box<Dispatch>),
+}
+
+/// How a dispatched call finds its function (D9 of `interfaces-and-inheritance`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Dispatch {
+    /// The declaration the checker resolved, whose signature the call has: for dumps,
+    /// contracts and the compose transform.
+    pub member: DeclarationPath,
+    /// The table the call reads and its position there.
+    pub kind: DispatchKind,
+    pub position: u32,
+}
+
+/// The table a dispatched call reads.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum DispatchKind {
+    /// The class table of the receiver's object, a value of the class.
+    Virtual { class: NominalId },
+    /// The receiver's table for the interface, a word.
+    Interface { interface: NominalId },
 }
 
 /// A function the compiler provides.

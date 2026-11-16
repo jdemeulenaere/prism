@@ -410,6 +410,14 @@ impl Printer<'_> {
                         render_type_arguments(&call.type_arguments)
                     ),
                     Callee::Value(_) => "value".to_string(),
+                    Callee::Dispatched(dispatch) => format!(
+                        "{} {}",
+                        match dispatch.kind {
+                            crate::tree::DispatchKind::Virtual { .. } => "virtual",
+                            crate::tree::DispatchKind::Interface { .. } => "interface",
+                        },
+                        dispatch.member
+                    ),
                 };
                 let mut text = format!(
                     "call {}{}{}",

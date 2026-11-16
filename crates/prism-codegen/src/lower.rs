@@ -64,6 +64,7 @@ use prism_typed_tree::{
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+mod dispatch;
 mod words;
 
 /// The trap that ends a block after a call that never returns; it is never reached.
@@ -2560,6 +2561,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             Callee::Function(_)
             | Callee::External(_)
             | Callee::Default { .. }
+            | Callee::Dispatched(_)
             | Callee::Value(..) => {
                 // A function value is read in place: its code is loaded from the slot its
                 // descriptor names, and its environment passed after the result address (D6 of
@@ -2662,7 +2664,29 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     }
                     return self.finish_call(target);
                 }
+                // A dispatched call finds its code in the receiver's tables (D9 of
+                // `interfaces-and-inheritance`); the receiver is the first argument after a
+                // result address.
+                let dispatched = match callee {
+                    Callee::Dispatched(dispatch) => {
+                        let receiver = values[usize::from(
+                            result_temporary.is_some()
+                                || (self.is_memory(&result_type) && result_temporary.is_none()),
+                        )];
+                        Some(self.dispatched_code(dispatch, receiver, span)?)
+                    }
+                    _ => None,
+                };
                 let (target, signature) = match function_value {
+                    _ if dispatched.is_some() => (
+                        dispatched.expect("a dispatched call's code"),
+                        signature(
+                            parameters,
+                            &result_type,
+                            self.context.call_conv,
+                            self.pointer(),
+                        ),
+                    ),
                     Some((code, _)) => (
                         code,
                         function_value_signature(
@@ -2883,10 +2907,9 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                         result_type
                     )));
                 };
-                let descriptor = self
-                    .context
-                    .type_descriptor(contents, DescriptorEntries::OBJECT)?;
-                let descriptor = self.data(descriptor);
+                // A class's descriptor follows its directory (D8 of
+                // `interfaces-and-inheritance`).
+                let descriptor = self.descriptor_address(contents, DescriptorEntries::OBJECT)?;
                 let site = match arguments.first() {
                     Some(site) => self.operand(site, span)?.scalar()?,
                     None => {

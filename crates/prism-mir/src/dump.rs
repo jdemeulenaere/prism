@@ -519,6 +519,15 @@ impl Printer<'_> {
                     Callee::Function(path) => {
                         format!("{}{}", path, render_type_arguments(type_arguments))
                     }
+                    Callee::Dispatched(dispatch) => format!(
+                        "{} {}[{}]",
+                        match dispatch.kind {
+                            prism_typed_tree::DispatchKind::Virtual { .. } => "virtual",
+                            prism_typed_tree::DispatchKind::Interface { .. } => "interface",
+                        },
+                        dispatch.member,
+                        dispatch.position
+                    ),
                     Callee::External(path) => format!("external {}", path),
                     // The object of a class, named by the class it is of (D12 of
                     // `classes`).

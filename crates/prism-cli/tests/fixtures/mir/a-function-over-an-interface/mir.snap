@@ -1,0 +1,9 @@
+module main
+fun main::keep(_1: Any): Any @6:1
+  local _0: Any (return)
+  local _1 n: Any (argument)
+  bb0:
+    _0 = share _1 @6:29
+    drop _1 -> bb1 @6:1
+  bb1:
+    return @6:1

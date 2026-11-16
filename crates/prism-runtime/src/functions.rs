@@ -40,9 +40,10 @@ use crate::string::{
     prism_rt_string_template,
 };
 use crate::word::{
-    prism_rt_box_double, prism_rt_box_long, prism_rt_class_cast_failed, prism_rt_word_clone_at,
-    prism_rt_word_equals, prism_rt_word_equals_at, prism_rt_word_hash, prism_rt_word_is,
-    prism_rt_word_release, prism_rt_word_release_at, prism_rt_word_retain, prism_rt_word_to_string,
+    prism_rt_box_double, prism_rt_box_long, prism_rt_class_cast_failed, prism_rt_class_is,
+    prism_rt_word_clone_at, prism_rt_word_descriptor, prism_rt_word_equals,
+    prism_rt_word_equals_at, prism_rt_word_hash, prism_rt_word_is, prism_rt_word_release,
+    prism_rt_word_release_at, prism_rt_word_retain, prism_rt_word_to_string,
 };
 
 /// The type of a runtime function's parameter or result, as the code generator maps it to a
@@ -691,6 +692,24 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         name: "prism_rt_word_is",
         address: RuntimeAddress(prism_rt_word_is as *const u8),
         parameters: &[I64, Pointer],
+        result: Some(I8),
+        never_returns: false,
+        raises: false,
+        raising: None,
+    },
+    RuntimeFunction {
+        name: "prism_rt_word_descriptor",
+        address: RuntimeAddress(prism_rt_word_descriptor as *const u8),
+        parameters: &[I64],
+        result: Some(Pointer),
+        never_returns: false,
+        raises: false,
+        raising: None,
+    },
+    RuntimeFunction {
+        name: "prism_rt_class_is",
+        address: RuntimeAddress(prism_rt_class_is as *const u8),
+        parameters: &[I64, I64, I32],
         result: Some(I8),
         never_returns: false,
         raises: false,

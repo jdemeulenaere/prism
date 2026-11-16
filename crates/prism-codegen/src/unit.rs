@@ -70,6 +70,9 @@ pub struct CodeUnit {
     pub layouts: Vec<ClassLayout>,
     /// The offset cells the unit declared, in order of their names.
     pub offset_cells: Vec<(DataId, OffsetCell)>,
+    /// The ids of the classes and interfaces the unit's code and tables hold, with their
+    /// types' names, in id order (D7 of `interfaces-and-inheritance`).
+    pub type_claims: Vec<(u64, String)>,
 }
 
 /// The values of a top-level `val`'s initialization state byte (D18).
@@ -169,7 +172,11 @@ impl CodeUnit {
             .into_values()
             .collect();
         offset_cells.sort_by(|a, b| a.1.name.cmp(&b.1.name));
+        let type_claims = std::mem::take(&mut context.type_claims)
+            .into_iter()
+            .collect();
         Ok(CodeUnit {
+            type_claims,
             module: file.module.clone(),
             name: name.to_string(),
             functions,
@@ -283,6 +290,8 @@ const DESCRIPTOR_NAME_LENGTH_OFFSET: usize =
 const DESCRIPTOR_FINGERPRINT_OFFSET: usize =
     std::mem::offset_of!(prism_runtime::TypeDescriptor, fingerprint);
 const DESCRIPTOR_TAG_OFFSET: usize = std::mem::offset_of!(prism_runtime::TypeDescriptor, tag);
+const DESCRIPTOR_DIRECTORY_OFFSET: usize =
+    std::mem::offset_of!(prism_runtime::TypeDescriptor, directory);
 const _: () = assert!(
     DESCRIPTOR_SIZE == 120
         && DESCRIPTOR_FINGERPRINT_OFFSET + 32 == 112
@@ -336,6 +345,11 @@ pub(crate) struct UnitContext<'m, M: Module> {
     values: Vec<ValueRecord>,
     /// The offset cells the unit declared, by class and property (D18 of `classes`).
     offset_cells: HashMap<(NominalId, String), (DataId, OffsetCell)>,
+    /// For the descriptor data objects that start with a class's directory, where in the
+    /// object the descriptor starts (D8 of `interfaces-and-inheritance`).
+    descriptor_offsets: HashMap<DataId, i64>,
+    /// The ids the unit holds, with their types' names.
+    pub type_claims: std::collections::BTreeMap<u64, String>,
 }
 
 impl<'m, M: Module> UnitContext<'m, M> {
@@ -367,6 +381,8 @@ impl<'m, M: Module> UnitContext<'m, M> {
             fingerprints: TypeFingerprints::new(&file.types),
             values: Vec::new(),
             offset_cells: HashMap::new(),
+            descriptor_offsets: HashMap::new(),
+            type_claims: std::collections::BTreeMap::new(),
         };
         let id = context.define_bytes(&format!("{}#file", unit_name), name.as_bytes())?;
         context.file_name = (id, name.len());
@@ -748,6 +764,11 @@ impl<'m, M: Module> UnitContext<'m, M> {
         let id = self
             .module
             .declare_data(&symbol, Linkage::Local, false, false)?;
+        // A class's descriptor follows its directory (D8 of `interfaces-and-inheritance`).
+        if let Some(tables) = self.own_class_tables(ty) {
+            self.descriptor_offsets
+                .insert(id, tables.directory_size() as i64);
+        }
         self.type_descriptors.insert(
             ty.clone(),
             PendingDescriptor {
@@ -756,6 +777,63 @@ impl<'m, M: Module> UnitContext<'m, M> {
                 entries,
             },
         );
+        Ok(id)
+    }
+
+    /// The tables of the class whose contents are `ty`, when this unit declares it.
+    fn own_class_tables(&self, ty: &Type) -> Option<crate::tables::ClassTables> {
+        let Type::Struct { id, .. } = ty else {
+            return None;
+        };
+        let class = self.file.types.class(id)?;
+        if class.imported {
+            return None;
+        }
+        Some(crate::tables::class_tables(&self.file.types, id))
+    }
+
+    /// The id of the class or interface `id`, which the unit's code or tables hold: claimed in
+    /// its artifact.
+    pub fn claimed_type_id(&mut self, id: &NominalId) -> u64 {
+        let value = crate::tables::type_id(id);
+        self.type_claims
+            .insert(value, format!("{}::{}", id.module, id.name));
+        value
+    }
+
+    /// Where in the data object `id` its descriptor starts: after a class's directory, at 0
+    /// for any other.
+    pub fn descriptor_offset(&self, id: DataId) -> i64 {
+        self.descriptor_offsets.get(&id).copied().unwrap_or(0)
+    }
+
+    /// The table of the class `class` for the interface `interface`, `<unit>#table(<class> as
+    /// <interface>)`: one slot address per member of the interface (D8 of
+    /// `interfaces-and-inheritance`).
+    fn define_interface_table(
+        &mut self,
+        class: &NominalId,
+        interface: &NominalId,
+        members: &[(String, crate::tables::Filler)],
+    ) -> Result<DataId, BackendError> {
+        let symbol = format!(
+            "{}#table({}::{} as {}::{})",
+            self.name, class.module, class.name, interface.module, interface.name
+        );
+        let id = self
+            .module
+            .declare_data(&symbol, Linkage::Local, false, false)?;
+        let mut description = DataDescription::new();
+        description.define(vec![0u8; 8 * members.len().max(1)].into_boxed_slice());
+        description.set_align(8);
+        for (index, (_, filler)) in members.iter().enumerate() {
+            if let crate::tables::Filler::Slot(symbol) = filler {
+                let slot = self.slot(symbol)?;
+                let slot = self.module.declare_data_in_data(slot, &mut description);
+                description.write_data_addr(8 * index as u32, slot, 0);
+            }
+        }
+        self.module.define_data(id, &description)?;
         Ok(id)
     }
 
@@ -865,30 +943,114 @@ impl<'m, M: Module> UnitContext<'m, M> {
         }
         let word = self.pointer.bytes() as usize;
         debug_assert_eq!(word, 8, "type descriptors are laid out for 64-bit targets");
-        let mut bytes = vec![0u8; DESCRIPTOR_SIZE];
-        bytes[DESCRIPTOR_SIZE_OFFSET..][..8].copy_from_slice(&size.to_le_bytes());
-        bytes[DESCRIPTOR_ALIGNMENT_OFFSET..][..4].copy_from_slice(&alignment.to_le_bytes());
-        bytes[DESCRIPTOR_FLAGS_OFFSET..][..4].copy_from_slice(&flags.to_le_bytes());
-        bytes[DESCRIPTOR_NAME_LENGTH_OFFSET..][..8]
-            .copy_from_slice(&(name.len() as u64).to_le_bytes());
-        bytes[DESCRIPTOR_FINGERPRINT_OFFSET..][..32].copy_from_slice(&fingerprint.0);
+        // A class's tables around its descriptor (D8 of `interfaces-and-inheritance`).
+        let tables = if imported_class {
+            None
+        } else {
+            self.own_class_tables(ty)
+        };
+        let prefix = tables.as_ref().map_or(0, |tables| tables.directory_size());
+        let tables_size = tables.as_ref().map_or(0, |tables| {
+            let deep = tables
+                .ancestors
+                .len()
+                .saturating_sub(prism_object::DISPLAY_LENGTH);
+            prism_object::CLASS_TABLE_OFFSET - prism_object::TABLES_OFFSET
+                + 8 * tables.table.len()
+                + 8 * deep
+        });
+        let mut bytes = vec![0u8; prefix + DESCRIPTOR_SIZE + tables_size];
+        {
+            let descriptor = &mut bytes[prefix..prefix + DESCRIPTOR_SIZE];
+            descriptor[DESCRIPTOR_SIZE_OFFSET..][..8].copy_from_slice(&size.to_le_bytes());
+            descriptor[DESCRIPTOR_ALIGNMENT_OFFSET..][..4]
+                .copy_from_slice(&alignment.to_le_bytes());
+            descriptor[DESCRIPTOR_FLAGS_OFFSET..][..4].copy_from_slice(&flags.to_le_bytes());
+            descriptor[DESCRIPTOR_NAME_LENGTH_OFFSET..][..8]
+                .copy_from_slice(&(name.len() as u64).to_le_bytes());
+            descriptor[DESCRIPTOR_FINGERPRINT_OFFSET..][..32].copy_from_slice(&fingerprint.0);
+        }
+        let mut interface_tables = Vec::new();
+        if let Some(tables) = &tables {
+            let directory = tables.directory_word();
+            bytes[prefix + DESCRIPTOR_DIRECTORY_OFFSET..][..8]
+                .copy_from_slice(&directory.to_le_bytes());
+            let after = prefix + prism_object::TABLES_OFFSET;
+            let depth = (tables.ancestors.len() - 1) as u32;
+            bytes[after..][..4].copy_from_slice(&depth.to_le_bytes());
+            bytes[after + 4..][..4].copy_from_slice(&(tables.table.len() as u32).to_le_bytes());
+            for (index, ancestor) in tables.ancestors.iter().enumerate() {
+                let id = self.claimed_type_id(ancestor).to_le_bytes();
+                let at = if index < prism_object::DISPLAY_LENGTH {
+                    prefix + prism_object::DISPLAY_OFFSET + 8 * index
+                } else {
+                    prefix
+                        + prism_object::CLASS_TABLE_OFFSET
+                        + 8 * tables.table.len()
+                        + 8 * (index - prism_object::DISPLAY_LENGTH)
+                };
+                bytes[at..][..8].copy_from_slice(&id);
+            }
+            for (entry, interface) in tables.directory.iter().enumerate() {
+                if let Some(interface) = interface {
+                    let at = prefix - prism_object::DIRECTORY_ENTRY_SIZE * (entry + 1);
+                    let value = self.claimed_type_id(interface);
+                    bytes[at..][..8].copy_from_slice(&value.to_le_bytes());
+                }
+            }
+            let class = match ty {
+                Type::Struct { id, .. } => id.clone(),
+                _ => unreachable!("tables are a class's"),
+            };
+            for (interface, members) in &tables.interface_tables {
+                let table = self.define_interface_table(&class, interface, members)?;
+                interface_tables.push((interface.clone(), table));
+            }
+        }
         let mut description = DataDescription::new();
         description.define(bytes.into_boxed_slice());
         description.set_align(u64::from(self.pointer.bytes()));
+        let at = |offset: usize| (prefix + offset) as u32;
         if let Some(drop) = drop {
             let drop = self.module.declare_func_in_data(drop, &mut description);
-            description.write_function_addr(DESCRIPTOR_DROP_OFFSET as u32, drop);
+            description.write_function_addr(at(DESCRIPTOR_DROP_OFFSET), drop);
         }
         if let Some(trace) = trace {
             let trace = self.module.declare_func_in_data(trace, &mut description);
-            description.write_function_addr(DESCRIPTOR_TRACE_OFFSET as u32, trace);
+            description.write_function_addr(at(DESCRIPTOR_TRACE_OFFSET), trace);
         }
         if let Some(equals) = equals {
             let equals = self.module.declare_func_in_data(equals, &mut description);
-            description.write_function_addr(DESCRIPTOR_EQUALS_OFFSET as u32, equals);
+            description.write_function_addr(at(DESCRIPTOR_EQUALS_OFFSET), equals);
         }
         let text = self.module.declare_data_in_data(text, &mut description);
-        description.write_data_addr(DESCRIPTOR_NAME_OFFSET as u32, text, 0);
+        description.write_data_addr(at(DESCRIPTOR_NAME_OFFSET), text, 0);
+        if let Some(tables) = &tables {
+            for (position, (_, filler)) in tables.table.iter().enumerate() {
+                if let crate::tables::Filler::Slot(symbol) = filler {
+                    let slot = self.slot(symbol)?;
+                    let slot = self.module.declare_data_in_data(slot, &mut description);
+                    description.write_data_addr(
+                        at(prism_object::CLASS_TABLE_OFFSET + 8 * position),
+                        slot,
+                        0,
+                    );
+                }
+            }
+            for (entry, interface) in tables.directory.iter().enumerate() {
+                let Some(interface) = interface else {
+                    continue;
+                };
+                let table = interface_tables
+                    .iter()
+                    .find(|(known, _)| known == interface)
+                    .map(|(_, table)| *table)
+                    .expect("a table for each interface of the directory");
+                let table = self.module.declare_data_in_data(table, &mut description);
+                let offset = prefix - prism_object::DIRECTORY_ENTRY_SIZE * (entry + 1) + 8;
+                description.write_data_addr(offset as u32, table, 0);
+            }
+        }
         self.module.define_data(pending.id, &description)?;
         Ok(())
     }

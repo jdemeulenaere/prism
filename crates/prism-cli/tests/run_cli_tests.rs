@@ -3762,17 +3762,63 @@ fn a_byte_printed_through_the_64_bit_entry() {
     assert_eq!(stdout(&run), "-3\n");
 }
 
-/// Until group 4 of `interfaces-and-inheritance` builds tables and dispatched calls, a file
-/// with an interface or a supertype checks and does not run.
+/// code-generation: "A virtual call in the IR dump" (D9 of `interfaces-and-inheritance`).
 #[test]
-fn a_hierarchy_is_not_compiled_yet() {
+fn a_virtual_call_in_the_ir_dump() {
     let directory = single_file(
-        "hierarchy-not-compiled",
-        "import /prism/core\ninterface Named { fun id(): Int }\nclass A : Named { override fun id(): Int = 1 }\nfun main() { val n: Named = A(); println(n.id()) }\n",
+        "virtual-call-ir",
+        "public open class Shape { open fun area(): Int = 0; fun fixed(): Int = 1 }\nfun f(s: Shape): Int = s.area() + s.fixed()\n",
     );
-    let check = prism(&["check", "main.prism"], &directory);
-    assert_eq!(check.status.code(), Some(0), "{}", stderr(&check));
-    let output = prism(&["run", "main.prism"], &directory);
-    assert_eq!(output.status.code(), Some(1));
-    assert!(stderr(&output).contains("E6001"), "{}", stderr(&output));
+    let dump = prism(&["dump-clif", "main.prism"], &directory);
+    assert_eq!(dump.status.code(), Some(0), "{}", stderr(&dump));
+    let dump = stdout(&dump);
+    let f = function_ir(&dump, "main::f");
+    let lines: Vec<&str> = f.lines().map(str::trim).collect();
+    let header = lines
+        .iter()
+        .position(|line| line.ends_with("-8") && line.contains("load.i64"))
+        .unwrap_or_else(|| panic!("no load of the descriptor in\n{}", f));
+    assert!(
+        lines[header + 1].contains("load.i64") && lines[header + 1].ends_with("+216"),
+        "{}",
+        f
+    );
+    assert!(lines[header + 2].contains("load.i64"), "{}", f);
+    assert!(lines[header + 3].contains("call_indirect"), "{}", f);
+    assert!(f.contains("main.Shape.fixed#slot"), "{}", f);
+    assert!(!f.contains("main.Shape.area#slot"), "{}", f);
+}
+
+/// code-generation: "An interface call in the IR dump" (D9 of `interfaces-and-inheritance`).
+#[test]
+fn an_interface_call_in_the_ir_dump() {
+    let directory = single_file(
+        "interface-call-ir",
+        "public interface Named { fun id(): Int }\nfun f(n: Named): Int = n.id()\n",
+    );
+    let dump = prism(&["dump-clif", "main.prism"], &directory);
+    assert_eq!(dump.status.code(), Some(0), "{}", stderr(&dump));
+    let dump = stdout(&dump);
+    let f = function_ir(&dump, "main::f");
+    assert!(f.contains("+56"), "no directory word in\n{}", f);
+    assert!(f.contains("call_indirect"), "{}", f);
+    // The descriptor of an immediate and the failed cast are reached from cold blocks only.
+    let cold_only: Vec<String> = f
+        .lines()
+        .map(str::trim)
+        .filter(|line| {
+            line.contains("prism_rt_word_descriptor") || line.contains("prism_rt_class_cast_failed")
+        })
+        .filter_map(|line| line.split(' ').next().map(|name| format!("call {}(", name)))
+        .collect();
+    assert_eq!(cold_only.len(), 2, "{}", f);
+    let mut cold = false;
+    for line in f.lines().map(str::trim) {
+        if line.starts_with("block") {
+            cold = line.contains("cold");
+        }
+        if cold_only.iter().any(|call| line.contains(call.as_str())) {
+            assert!(cold, "a call outside a cold block: {}\n{}", line, f);
+        }
+    }
 }
