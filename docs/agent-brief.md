@@ -24,6 +24,7 @@ Read this fully before starting. You are one step of a long, owner-led effort to
 - **Scratch files:** use a directory of your own named after your task (for example `/private/tmp/claude-501/<task-name>-<random suffix>/`), never a shared name such as `export`: on 2026-11-15 two agents' exports overwrote each other in one directory.
 - **Disk and machine:** build only in the repository's `target/`; no extra worktrees or target directories. Delete stale files in `target/debug/deps` if disk gets tight. Measure timings only on an idle machine (check `top -l 1 -o cpu | head -15`); another project of the user's may load the CPU, so rerun before believing a regression.
 - **Processes:** other agents run builds, tests and benchmarks on this machine from their own worktrees. Stop only processes you started, by their process id; never `pkill -f` or `killall` by name (on 2026-11-16 a `pkill -f compile_timing` ended another agent's measurement).
+- **Never run a UI program without `--headless` in a script or a sweep.** A fixture or example that calls `runApp` opens a real window on the user's screen unless `prism run` is given `--headless` (the test harness passes it; your own loops over `crates/prism-cli/tests/fixtures/` or `examples/` must too). On 2026-11-17 a probe that swept the corpus without it opened about forty windows, one of which stayed up for four minutes.
 - **Windows:** use headless runs and the opt-in window tests (`PRISM_WINDOW_TESTS=1`). Short deliberate window runs are fine; close every window you open.
 
 ## Working in a worktree
