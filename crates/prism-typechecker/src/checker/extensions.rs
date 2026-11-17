@@ -561,8 +561,11 @@ impl TypeChecker {
     }
 
     /// The extension `member` of the nearest ancestor of `reached`, a class or interface type,
-    /// that has one, with that ancestor's type as `reached` gives its arguments. A name no
-    /// extension of the file or its imports has costs one set lookup.
+    /// that has one, with that ancestor's type as `reached` gives its arguments: of the
+    /// ancestors that have one, the one no other of them is a subtype of (`List<T>.last` before
+    /// `Collection<T>.last` on a `MutableList`, whose interfaces are walked by name), the first
+    /// in the walk among several. A name no extension of the file or its imports has costs one
+    /// set lookup.
     fn ancestor_extension(&self, reached: &Type, member: &str) -> Option<(ExtensionLookup, Type)> {
         let (Type::Class { id, .. } | Type::Interface { id, .. }) = reached else {
             return None;
@@ -572,8 +575,18 @@ impl TypeChecker {
         {
             return None;
         }
+        let mut found: Vec<(NominalId, ExtensionLookup, Type)> = Vec::new();
         for ancestor in self.types.ancestors(id) {
-            let arguments = self.arguments_toward(reached, &ancestor)?;
+            // An ancestor without type parameters takes no argument; one whose arguments the
+            // value does not give is skipped, not the end of the walk.
+            let arguments = if self.types.nominal_parameters(&ancestor).is_empty() {
+                Vec::new()
+            } else {
+                match self.arguments_toward(reached, &ancestor) {
+                    Some(arguments) => arguments,
+                    None => continue,
+                }
+            };
             let ty = match self.object_type(&ancestor) {
                 Type::Class { id, .. } => Type::Class { id, arguments },
                 Type::Interface { id, .. } => Type::Interface { id, arguments },
@@ -581,10 +594,25 @@ impl TypeChecker {
             };
             match self.find_extension(&ty, member) {
                 ExtensionLookup::None => {}
-                found => return Some((found, ty)),
+                lookup => found.push((ancestor, lookup, ty)),
             }
         }
-        None
+        if found.len() > 1 {
+            // An ancestor that another found one derives from is farther: the nearest stays.
+            let farther: Vec<bool> = found
+                .iter()
+                .map(|(ancestor, _, _)| {
+                    found.iter().any(|(other, _, _)| {
+                        other != ancestor
+                            && self.types.ancestor_references(other).contains(&ancestor)
+                    })
+                })
+                .collect();
+            let nearest = farther.iter().position(|farther| !farther).unwrap_or(0);
+            let (_, lookup, ty) = found.swap_remove(nearest);
+            return Some((lookup, ty));
+        }
+        found.pop().map(|(_, lookup, ty)| (lookup, ty))
     }
 
     /// Whether a call of `name` on a value of the class or interface type `reached` chooses

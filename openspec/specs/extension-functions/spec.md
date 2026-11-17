@@ -461,6 +461,10 @@ An extension declared for a class or an interface MUST be callable on a value of
 - **WHEN** `open class Shape`, `class Circle : Shape()`, `fun Shape.name(): Int = 1` and `fun Circle.name(): Int = 2` are declared and `fun main() { val c = Circle(); val s: Shape = c; println(c.name()); println(s.name()) }` runs with `--check-allocations`
 - **THEN** stdout is `2` and `1`, one per line, and the exit status is 0
 
+#### Scenario: The nearest of several interfaces
+- **WHEN** `fun <T> Iterable<T>.kind()`, `fun <T> Collection<T>.kind()` and `fun <T> List<T>.kind()` give `"iterable"`, `"collection"` and `"list"`, `interface Named`, `interface Titled : Named` and `class Book : Titled` are declared with `fun Named.label()` and `fun Titled.label()`, and `main` prints `kind()` of a `listOf`, a `mutableListOf`, an `ArrayList`, a `setOf` and a `List` held as an `Iterable`, then `Book().label()`, with `--check-allocations`
+- **THEN** stdout is `list` three times, `collection`, `iterable` and the `Titled` one's text, as Kotlin prints: the nearest supertype that has the extension is chosen however the interfaces are ordered, and an extension of an interface without type parameters applies to the classes that implement it
+
 ### Requirement: Members of Supertypes Are Implicit on This
 In a member of a class, an interface or an object expression, a bare name that is no local MUST resolve to a member the type inherits as it resolves to one it declares, and before the members of an enclosing receiver.
 
