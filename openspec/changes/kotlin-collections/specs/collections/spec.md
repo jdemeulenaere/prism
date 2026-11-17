@@ -105,6 +105,10 @@ The library MUST declare Kotlin's operators of D8 of `kotlin-collections` as gen
 - **WHEN** `class P(val name: String, val n: Int)` is declared and `fun main() { val ps = listOf(P("b", 1), P("a", 1), P("c", 0), P("d", 1)); println(ps.sortedBy { it.n }.map { it.name }); println(ps.filter { it.n == 1 }.joinToString("-") { it.name }); println(ps.groupBy { it.n }.mapValues { it.value.size }); println(ps.sumOf { it.n }) }` runs with `--check-allocations`
 - **THEN** stdout is `[c, b, a, d]`, `b-a-d`, `{1=3, 0=1}` and `3`, as Kotlin 2.1 (`sortedBy` is stable), and the exit status is 0
 
+#### Scenario: Finding elements
+- **WHEN** a program imports `/prism/collections/first`, `last`, `single`, `element_at`, `find` and `index_of_first` and prints `first`, `firstOrNull`, `last`, `lastOrNull`, `single` and `singleOrNull` (each with and without a predicate), `getOrNull`, `getOrElse`, `elementAt`, `elementAtOrNull`, `elementAtOrElse`, `find`, `findLast`, `indexOfLast`, `indexOf` and `lastIndexOf` of a list, a set and an empty list, and the elements a list's `last { }` tried
+- **THEN** each line is what Kotlin 2.1 prints, a list's `last { }` trying its elements from the end; an empty collection's `first()` raises `NoSuchElementException: List is empty.` for a list and `Collection is empty.` for a set, no match `Collection contains no element matching the predicate.` (`List contains ...` for a list's `last`), two elements' `single()` `IllegalArgumentException: List has more than one element.`, and a set's `elementAt` past its end `IndexOutOfBoundsException: Collection doesn't contain element at index 5.`, each at the caller's line
+
 #### Scenario: A filtered list leaves its source
 - **WHEN** `fun main() { val names = listOf("a", "bb", "c"); val short = names.filter { it.length == 1 }; println("$names $short") }` runs
 - **THEN** stdout is `[a, bb, c] [a, c]`

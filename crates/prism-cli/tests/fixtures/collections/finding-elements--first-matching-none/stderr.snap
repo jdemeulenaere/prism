@@ -1,0 +1,2 @@
+panic: NoSuchElementException: Collection contains no element matching the predicate.
+  at main.prism:8:13

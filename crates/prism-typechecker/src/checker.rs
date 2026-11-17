@@ -219,6 +219,9 @@ pub struct TypeChecker {
     /// The functions, externals and property accessors annotated `@TrackCaller` the file
     /// declares or imports, whose calls pass their location (D6 of `library-state`).
     track_caller: LayeredHashSet<DeclarationPath>,
+    /// The spans of the file's own extensions annotated `@TrackCaller`, whose paths gain their
+    /// parameter types when their name turns out to be overloaded (`assign_signatures`).
+    tracked_extension_spans: HashSet<prism_ast::Span>,
     /// The property getters annotated `@ObservableRead` the file declares or imports, whose
     /// results are durable for composables (D13 of `library-state`).
     observable_read: HashSet<DeclarationPath>,
@@ -469,6 +472,7 @@ impl TypeChecker {
             fact_functions: HashMap::new(),
             drives_composition: HashSet::new(),
             track_caller: LayeredHashSet::new(),
+            tracked_extension_spans: HashSet::new(),
             observable_read: HashSet::new(),
             constants: HashSet::new(),
             increment_operator: None,

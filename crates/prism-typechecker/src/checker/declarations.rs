@@ -935,7 +935,20 @@ impl TypeChecker {
                     .count();
                 for (_, extension) in declared.iter_mut() {
                     let overloaded = all > 1 && (!exported(&extension.symbol) || visible > 1);
+                    let before = extension.path(&key.1);
                     extension.symbol.set_signature(overloaded);
+                    // A caller-tracking extension was recorded under its path when it was
+                    // declared, before its name was known to be overloaded: it is recorded
+                    // again under the path its calls name (the library's `first()` beside
+                    // `first(predicate)`).
+                    if overloaded
+                        && self
+                            .tracked_extension_spans
+                            .contains(&extension.symbol.span)
+                    {
+                        self.track_caller.remove(&before);
+                        self.track_caller.insert(extension.path(&key.1));
+                    }
                 }
             }
         }
@@ -1363,6 +1376,7 @@ impl TypeChecker {
         }
         if f.tracks_caller() {
             self.track_caller.insert(extension.path(&f.name));
+            self.tracked_extension_spans.insert(extension.symbol.span);
         }
         // A getter of a property annotated `@ObservableRead` (D13 of `library-state`).
         if prism_ast::has_annotation(&f.annotations, prism_ast::OBSERVABLE_READ_ANNOTATION) {

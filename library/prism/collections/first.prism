@@ -1,0 +1,45 @@
+// `first` and `firstOrNull`, as Kotlin's: the first element of a collection, or the first that
+// satisfies a predicate.
+package prism.collections
+
+import {iterable, iterator, list}
+
+// The first element. An empty collection raises `NoSuchElementException`: `List is empty.` for
+// a list, `Collection is empty.` for any other.
+@TrackCaller
+public fun <T> Iterable<T>.first(): T {
+    val cursor = iterator()
+    if (!cursor.hasNext()) {
+        prism_rt_raise_no_such_element(
+            if (this is List<*>) "List is empty." else "Collection is empty.",
+        )
+    }
+    return cursor.next()
+}
+
+// The first element that satisfies `predicate`; none raises `NoSuchElementException`.
+@TrackCaller
+public fun <T> Iterable<T>.first(predicate: (T) -> Boolean): T {
+    for (element in this) {
+        if (predicate(element)) return element
+    }
+    prism_rt_raise_no_such_element("Collection contains no element matching the predicate.")
+}
+
+// The first element, or `null` for an empty collection.
+public fun <T> Iterable<T>.firstOrNull(): T? {
+    for (element in this) return element
+    return null
+}
+
+// The first element that satisfies `predicate`, or `null` when none does.
+public fun <T> Iterable<T>.firstOrNull(predicate: (T) -> Boolean): T? {
+    for (element in this) {
+        if (predicate(element)) return element
+    }
+    return null
+}
+
+// Raises `NoSuchElementException` with `message`.
+@TrackCaller
+private external fun prism_rt_raise_no_such_element(message: &String): Nothing

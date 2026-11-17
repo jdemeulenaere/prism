@@ -107,6 +107,7 @@ fn the_files_of_each_directory() {
             "to_list",
             "reverse",
             "vararg_list",
+            "first",
         ])
     );
     assert_eq!(
