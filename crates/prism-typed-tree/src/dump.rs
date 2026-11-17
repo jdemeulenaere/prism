@@ -280,6 +280,13 @@ impl TypedFile {
                 None if self.types.class(id).is_some_and(|class| class.opaque) => {
                     writeln!(out, "import class {} (by name)", nominal(id)).unwrap()
                 }
+                None if self
+                    .types
+                    .interface(id)
+                    .is_some_and(|interface| interface.opaque) =>
+                {
+                    writeln!(out, "import interface {} (by name)", nominal(id)).unwrap()
+                }
                 None => writeln!(out, "import type {}{}", nominal(id), marker).unwrap(),
             }
         }

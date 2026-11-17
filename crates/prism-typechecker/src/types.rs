@@ -765,6 +765,7 @@ pub fn interface_from_abi(class: &prism_abi::AbiClass) -> prism_typed_tree::Inte
         is_fun: class.kind == prism_ast::ClassKind::FunInterface,
         imported: true,
         members: table_members_from_abi(class),
+        opaque: false,
     }
 }
 

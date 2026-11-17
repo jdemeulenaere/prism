@@ -936,6 +936,7 @@ impl Codec for prism_typed_tree::InterfaceDef {
         self.is_fun.encode(encoder);
         self.imported.encode(encoder);
         self.members.encode(encoder);
+        self.opaque.encode(encoder);
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
         Some(prism_typed_tree::InterfaceDef {
@@ -945,6 +946,7 @@ impl Codec for prism_typed_tree::InterfaceDef {
             is_fun: decoder.decode()?,
             imported: decoder.decode()?,
             members: decoder.decode()?,
+            opaque: decoder.decode()?,
         })
     }
 }

@@ -165,6 +165,22 @@ pub struct InterfaceDef {
     pub imported: bool,
     /// The members it declares that are not private, sorted by key.
     pub members: Vec<TableMember>,
+    /// Whether the file knows the interface by name alone, as a field no code of the file
+    /// reads holds it ([`crate::ClassDef::opaque`]): its values are words, compared, hashed,
+    /// dropped and traced through their objects' descriptors. The entry another import gives
+    /// replaces the record.
+    pub opaque: bool,
+}
+
+impl InterfaceDef {
+    /// The record of another file's interface known by name alone ([`Self::opaque`]).
+    pub fn opaque() -> Self {
+        InterfaceDef {
+            imported: true,
+            opaque: true,
+            ..Default::default()
+        }
+    }
 }
 
 /// One position of a class table.
@@ -457,7 +473,7 @@ impl TypeTable {
     /// Records the interface `id`, unless the table records it already from its own file.
     pub fn insert_interface(&mut self, id: NominalId, interface: InterfaceDef) {
         match self.interfaces.get(&id) {
-            Some(existing) if !existing.imported || interface.imported => {}
+            Some(existing) if !existing.opaque && (!existing.imported || interface.imported) => {}
             _ => {
                 self.interfaces.insert(id, interface);
                 self.class_tables.clear();

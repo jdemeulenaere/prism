@@ -3811,3 +3811,144 @@ fn a_class_a_private_field_holds_is_named_not_recorded() {
         "a member added to a public field's class",
     );
 }
+
+/// The types of "Every kind a private field holds is named, not recorded": an interface, a
+/// sealed interface, an open class with an `equals` override and a generic data class.
+const NAMED_TYPES: &str = "package lib
+import /prism/core
+public interface Shape {
+    fun area(): Int
+}
+public class Square(public val side: Int) : Shape {
+    override fun area(): Int = side * side
+    override fun equals(other: Any?): Boolean = other is Square && other.side == side
+    override fun hashCode(): Int = side
+}
+public sealed interface Token
+public data class Word(val n: Int) : Token
+public open class Items(public val n: Int) {
+    override fun equals(other: Any?): Boolean = other is Items && other.n == n
+    override fun hashCode(): Int = n
+}
+public data class Box<T>(public val value: T)
+";
+
+/// The importer of every case: it compares holders, holds one in a nullable, in a struct of
+/// its own and as the value of a `MutableState`, with the allocation check on, so that drop
+/// and trace run beside equality.
+const NAMED_MAIN: &str = "package app
+import /lib/holder
+import /prism/core
+import /prism/compose/runtime/state
+struct Mine(val holder: Holder, val k: Int)
+fun main() {
+    val a = holderOf(2)
+    println(a == holderOf(2))
+    println(a == holderOf(3))
+    println(a.size)
+    val b: Holder? = holderOf(2)
+    println(b == holderOf(2))
+    println(Mine(holderOf(2), 1) == Mine(holderOf(2), 1))
+    println(Mine(holderOf(2), 1) == Mine(holderOf(3), 1))
+    val s = mutableStateOf(holderOf(2))
+    s.value = holderOf(2)
+    s.value = holderOf(3)
+    println(s.value.size)
+}
+";
+
+/// compilation-and-abi: "A class a private field holds is named, not recorded", for every kind
+/// of type a private field can name without its entry: an interface, its nullable, a list of
+/// it, a sealed interface, a class's nullable and list, a function type returning an
+/// interface, a generic class over an interface, and an interface held by a struct and by an
+/// enum that the importer knows for layout alone. For each, the importer compares the holder,
+/// keeps it in a nullable, in a struct of its own and in a `MutableState` under
+/// `--check-allocations`, and prints what an uncached run prints; members added to every type
+/// then change nothing the importer can observe, which is reused.
+#[test]
+fn every_kind_a_private_field_holds_is_named_not_recorded() {
+    let cases: [(&str, &str, &str, &str); 10] = [
+        ("interface", "private val f: Shape", "Square(n)", ""),
+        (
+            "nullable-interface",
+            "private val f: Shape?",
+            "if (n > 0) Square(n) else null",
+            "",
+        ),
+        (
+            "list-of-interface",
+            "private val f: List<Shape>",
+            "listOf(Square(n))",
+            "import /prism/collections/{list, list_of}\n",
+        ),
+        ("sealed-interface", "private val f: Token", "Word(n)", ""),
+        ("nullable-class", "private val f: Items?", "Items(n)", ""),
+        (
+            "list-of-class",
+            "private val f: List<Items>",
+            "listOf(Items(n))",
+            "import /prism/collections/{list, list_of}\n",
+        ),
+        (
+            "function-of-interface",
+            "private val f: () -> Shape",
+            "{ Square(n) }",
+            "",
+        ),
+        (
+            "generic-class-of-interface",
+            "private val f: Box<Shape>",
+            "Box(Square(n))",
+            "",
+        ),
+        (
+            "interface-in-a-laid-out-struct",
+            "private val f: Inner",
+            "Inner(Square(n))",
+            "struct Inner(val shape: Shape)\n",
+        ),
+        (
+            "interface-in-a-laid-out-enum",
+            "private val f: Slot",
+            "Slot.Full(Square(n))",
+            "enum Slot { Empty, Full(Shape) }\n",
+        ),
+    ];
+    let expected = "true\nfalse\n2\ntrue\ntrue\nfalse\n3\n";
+    for (name, field, make, extra) in cases {
+        let holder = format!(
+            "package lib\nimport types\n{}public struct Holder {{\n    {}\n    public val size: Int\n}}\npublic fun holderOf(n: Int): Holder = Holder({}, n)\n",
+            extra, field, make
+        );
+        let workspace = Workspace::new(
+            &format!("named-only-{}", name),
+            &[
+                ("lib/types.prism", NAMED_TYPES),
+                ("lib/holder.prism", &holder),
+                ("app/main.prism", NAMED_MAIN),
+            ],
+        );
+        run_checking_main(&workspace, expected, CHECKED_MAIN, name);
+        // A member added to every type: nothing the importer can observe.
+        let grown = NAMED_TYPES
+            .replace(
+                "    fun area(): Int\n",
+                "    fun area(): Int\n    fun perimeter(): Int = 0\n",
+            )
+            .replace(
+                "    override fun hashCode(): Int = n\n",
+                "    override fun hashCode(): Int = n\n    public fun twice(): Int = n * 2\n",
+            )
+            .replace(
+                "public data class Box<T>(public val value: T)\n",
+                "public data class Box<T>(public val value: T) {\n    public fun get(): T = value\n}\n",
+            );
+        workspace.write("lib/types.prism", &grown);
+        run_checking_main(
+            &workspace,
+            expected,
+            "reused app/main.prism",
+            &format!("{}: members added", name),
+        );
+    }
+}

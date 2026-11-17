@@ -66,36 +66,58 @@ fn reached_origin(module: &str) -> (String, bool) {
 }
 
 impl TypeChecker {
-    /// Records as known by name alone ([`prism_typed_tree::ClassDef::opaque`]) each class in
-    /// `ty` that this file knows nothing else of. A class whose entry
-    /// a later import gives replaces the record ([`Self::ingest_class`]).
-    fn note_opaque_classes(&mut self, ty: &AbiType) {
+    /// Records as known by name alone each class ([`prism_typed_tree::ClassDef::opaque`]) and
+    /// interface ([`prism_typed_tree::InterfaceDef::opaque`]) in `ty` that this file knows
+    /// nothing else of: the types a field no code of this file reads holds, whose entries the
+    /// import's ABI does not carry (`reachable_definitions` of `prism-abi`). Their values are
+    /// words, compared, hashed, dropped and traced through their objects' descriptors. A struct
+    /// or enum such a field holds is laid out, so the import's ABI carries its definition. The
+    /// match names every kind, so that a kind added to `NominalKind` must say what an importer
+    /// knows of it here.
+    fn note_named_only_types(&mut self, ty: &AbiType) {
         match ty {
             AbiType::Nominal {
-                kind: prism_abi::NominalKind::Class,
+                kind,
                 module,
                 name,
+                args,
                 ..
             } => {
-                let id = NominalId::new(module.clone(), name.clone());
-                if !self.types.is_class(&id) && !self.classes.contains_key(&id) {
-                    self.types
-                        .insert_class(id, prism_typed_tree::ClassDef::opaque());
+                let id = || NominalId::new(module.clone(), name.clone());
+                match kind {
+                    prism_abi::NominalKind::Class => {
+                        let id = id();
+                        if !self.types.is_class(&id) && !self.classes.contains_key(&id) {
+                            self.types
+                                .insert_class(id, prism_typed_tree::ClassDef::opaque());
+                        }
+                    }
+                    prism_abi::NominalKind::Interface => {
+                        let id = id();
+                        if !self.types.is_interface(&id) && !self.classes.contains_key(&id) {
+                            self.types
+                                .insert_interface(id, prism_typed_tree::InterfaceDef::opaque());
+                        }
+                    }
+                    prism_abi::NominalKind::Struct
+                    | prism_abi::NominalKind::Enum
+                    | prism_abi::NominalKind::EnumClass => {}
                 }
+                args.iter().for_each(|arg| self.note_named_only_types(arg));
             }
-            AbiType::Nominal { args, .. } | AbiType::Unbound { args, .. } => {
-                args.iter().for_each(|arg| self.note_opaque_classes(arg))
+            AbiType::Unbound { args, .. } => {
+                args.iter().for_each(|arg| self.note_named_only_types(arg))
             }
             AbiType::Nullable(inner)
             | AbiType::Heap(inner)
             | AbiType::Rc(inner)
             | AbiType::List(inner)
-            | AbiType::Ref { inner, .. } => self.note_opaque_classes(inner),
+            | AbiType::Ref { inner, .. } => self.note_named_only_types(inner),
             AbiType::Fn { params, ret, .. } => {
                 params
                     .iter()
-                    .for_each(|param| self.note_opaque_classes(param));
-                self.note_opaque_classes(ret);
+                    .for_each(|param| self.note_named_only_types(param));
+                self.note_named_only_types(ret);
             }
             AbiType::Prim(_)
             | AbiType::Unit
@@ -191,7 +213,7 @@ impl TypeChecker {
             .flat_map(abi_symbol_types)
             .chain(laid_out.flatten())
         {
-            self.note_opaque_classes(ty);
+            self.note_named_only_types(ty);
         }
         for sym in &abi.symbols {
             if let ExportedSymbol::Struct {
