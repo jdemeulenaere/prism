@@ -1,0 +1,22 @@
+// expect: E4048
+// A struct that holds an object is no element either, inferred or written, for every
+// constructor (an internal error of the backend before the flag day of `kotlin-collections`).
+import /prism/collections/{array_list, list_of, map_of, mutable_list_of, set_of}
+import /prism/core/pair
+
+open class Items(val n: Int)
+
+struct Holder {
+    val items: Items
+    val size: Int
+}
+
+fun f(): Int {
+    val pair = listOf(Holder(Items(2), 2), Holder(Items(3), 3))
+    val mutable = mutableListOf(Holder(Items(2), 2))
+    val written = mutableListOf<Holder>()
+    val set = setOf(Holder(Items(1), 1))
+    val map = mapOf(1 to Holder(Items(1), 1))
+    val made = ArrayList<Holder>()
+    return pair.size + mutable.size + written.size + set.size + map.size + made.size
+}

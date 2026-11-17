@@ -408,7 +408,9 @@ fn generated_calls_bind_among_overloads_as_they_bind_alone() {
         .unwrap_or(300);
     let structs: String = GENERATED_TYPES
         .iter()
-        .map(|(_, _, twin)| format!("struct {} : Copy {{}}\n", twin))
+        // Classes, whose values are words, so that a twin's `vararg` of one is no `E4048`
+        // (D12 of `kotlin-collections`).
+        .map(|(_, _, twin)| format!("class {}\n", twin))
         .collect();
     let (mut accepted, mut rejected, mut ambiguous) = (0, 0, 0);
     for seed in 0..seeds {

@@ -1,8 +1,0 @@
-error[E4040]: smart cast to 'List<Int>' is impossible: 'xs' is assigned before it is read here
-  --> main.prism:12:12
-   12 |     return xs[wipe(&mut xs)]
-      |            ^
-  --> main.prism:12:25
-   12 |     return xs[wipe(&mut xs)]
-      |                         ^^ 'xs' is assigned here
-   = help: what assigns 'xs' runs before this read of it: move it to a statement before this one

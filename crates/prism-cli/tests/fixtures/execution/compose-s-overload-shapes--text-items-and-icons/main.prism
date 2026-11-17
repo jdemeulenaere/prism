@@ -12,7 +12,7 @@ struct Painter : Copy { val id: Int }
 struct Brush : Copy { val id: Int }
 struct Shape : Copy { val corner: Int }
 struct Modifier : Copy { val tag: Int }
-struct Message { val id: Int, val text: String }
+data class Message(val id: Int, val text: String)
 
 // `Text(text: String, ...)` and `Text(text: AnnotatedString, ...)`: one parameter differs
 // among parameters every overload agrees on.
@@ -21,7 +21,7 @@ fun Text(text: &AnnotatedString, modifier: Modifier = Modifier(0), color: Color 
 
 // `items(count, key, itemContent)` and `items(items, key, itemContent)`.
 fun items(count: Int, key: ((Int) -> Int)? = null, itemContent: (Int) -> Int): Int = itemContent(count - 1)
-fun <T> items(items: &List<T>, key: ((&T) -> Int)? = null, itemContent: (&T) -> Int): Int = itemContent(items[0]) + 100
+fun <T> items(items: List<T>, key: ((T) -> Int)? = null, itemContent: (T) -> Int): Int = itemContent(items[0]) + 100
 
 // `Icon(imageVector, contentDescription, ...)` and `Icon(painter, contentDescription, ...)`.
 fun Icon(imageVector: ImageVector, contentDescription: String?, modifier: Modifier = Modifier(0), tint: Color = Color(0)): Int = imageVector.id

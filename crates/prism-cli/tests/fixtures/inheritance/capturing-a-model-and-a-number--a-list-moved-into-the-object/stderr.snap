@@ -1,9 +1,0 @@
-error[E5001]: use of moved value 'items'
-  --> main.prism:16:13
-   16 |     println(items.size)
-      |             ^^^^^ value borrowed here after move
-  --> main.prism:12:13
-   12 |     val s = object : Shape {
-      |             ^ value moved here
-   = note: 'items' has type 'List<Int>', which is not 'Copy'
-   = help: the object expression captures 'items' by moving it: clone it into a 'val' before the object expression and use that in the object instead: 'val m = items.clone()'

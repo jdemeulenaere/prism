@@ -1,6 +1,11 @@
-// `listOf`: a list of the elements a call gives.
+// `listOf` and `emptyList`: read-only lists of the elements a call gives.
 package prism.collections
 
-// A list of the given elements, in order. It takes any number of elements, all of one type, and
-// gives back the list its call built, or the list spread into it (`listOf(*xs)`).
+import {list, vararg_list}
+
+// A list of the given elements, in order: the list its call built, or the copy of the
+// collection spread into it (`listOf(*xs)`), or the empty list for none.
 public fun <T> listOf(vararg elements: T): List<T> = elements
+
+// The empty list, shared.
+public fun <T> emptyList(): List<T> = EmptyList

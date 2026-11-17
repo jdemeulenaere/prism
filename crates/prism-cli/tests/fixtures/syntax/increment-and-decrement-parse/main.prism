@@ -8,7 +8,7 @@ mut fun Counter.bump(): Int {
     return n
 }
 
-fun f(u: &Counter, xs: &mut List<Int>, i: Int, c: Boolean): Int {
+fun f(u: &Counter, xs: &mut MutableList<Int>, i: Int, c: Boolean): Int {
     var x = 0
     x++
     x--

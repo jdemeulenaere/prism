@@ -1,0 +1,2 @@
+panic: ConcurrentModificationException
+  at main.prism:10:5

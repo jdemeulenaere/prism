@@ -309,6 +309,22 @@ impl TypeChecker {
                 Type::Int,
             ),
             Type::Error => (self.wrap_error(peeled), ForIteration::Range, Type::Int),
+            // A collection's elements are values, not places: a written `&mut` iterable has
+            // nothing to lend (D11 of `kotlin-collections`).
+            ty if matches!(
+                &iterable.kind,
+                ExprKind::Unary {
+                    op: prism_ast::expr::UnaryOp::BorrowMut,
+                    ..
+                }
+            ) && self.is_collection(&ty) =>
+            {
+                let help = "a collection's elements are values, not places: write 'for (i in xs.indices) xs[i] = ...' on a 'MutableList' to change them".to_string();
+                self.with_origin(Origin::Value, |c| {
+                    c.report_mismatch_with_help(&range, ty, iterable.span, Some(help))
+                });
+                (self.wrap_error(peeled), ForIteration::Range, Type::Int)
+            }
             // Kotlin's protocol, unless the type's `hasNext` takes a cursor (D6 of
             // `kotlin-collections`).
             ty if self.takes_kotlin_iteration(&ty) => self.kotlin_iteration(iterable, peeled),

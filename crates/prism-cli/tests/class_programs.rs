@@ -1201,7 +1201,25 @@ fn program(seed: u64) -> (String, String) {
         writer.line("}");
         writer.text
     };
-    (write(Form::Classes), write(Form::Translated))
+    (
+        mutable(write(Form::Classes)),
+        mutable(write(Form::Translated)),
+    )
+}
+
+/// A program's lists as the mutable lists it changes: since the flag day of
+/// `kotlin-collections` a `List` is read-only, so `items` and the local lists are Kotlin's
+/// `MutableList`s, which both forms share as objects.
+fn mutable(program: String) -> String {
+    program
+        .replace(
+            "import /prism/collections/list_of\n",
+            "import /prism/collections/mutable_list_of\n",
+        )
+        .replace("List<", "MutableList<")
+        .replace("listOf(", "mutableListOf(")
+        .replace("MutableMutableList<", "MutableList<")
+        .replace("mutableMutableListOf(", "mutableListOf(")
 }
 
 fn unique_temp_dir(name: &str) -> PathBuf {
@@ -1312,13 +1330,19 @@ fn check_seed(seed: u64, root: &Path, cache: &Path) -> Result<Ending, String> {
         Some(0) => Ending::Clean,
         Some(102) => Ending::Leaked,
         // A runtime error: the field guard's, which a property lent while another reference
-        // changes it raises in both forms, and no other.
+        // changes it raises in both forms, or, since the flag day of `kotlin-collections`,
+        // the `ConcurrentModificationException` of a list changed while a loop walks it,
+        // Kotlin's; both forms raise the same one, and no other.
         Some(101) => {
-            let guard = "panic: field accessed while borrowed";
-            for outcome in [&with_classes, &with_shares] {
-                if outcome.stderr.lines().next() != Some(guard) {
-                    return Err(describe("a form ends with another error than the guard's"));
-                }
+            let errors = [
+                "panic: field accessed while borrowed",
+                "panic: ConcurrentModificationException",
+            ];
+            let first = with_classes.stderr.lines().next();
+            if !errors.iter().any(|error| first == Some(*error))
+                || with_shares.stderr.lines().next() != first
+            {
+                return Err(describe("a form ends with another error than the guard's"));
             }
             Ending::Guarded
         }
@@ -1482,11 +1506,13 @@ fn class_programs_behave_as_their_translations() {
         tally.checked,
         tally.failures.join("\n")
     );
-    // The generator still writes programs of every kind: mostly ones that run.
+    // The generator still writes programs of every kind: mostly ones that run. The field
+    // guard ended the programs whose list was lent while changed; since the flag day of
+    // `kotlin-collections` a list is a shared object no guard covers, so none ends so now.
     let ran = tally.of(Ending::Clean) + tally.of(Ending::Leaked);
     assert!(
-        ran * 2 >= tally.checked && (tally.checked < 100 || tally.of(Ending::Guarded) > 0),
-        "the generator writes too few programs that run, or none the field guard ends"
+        ran * 2 >= tally.checked,
+        "the generator writes too few programs that run"
     );
 }
 

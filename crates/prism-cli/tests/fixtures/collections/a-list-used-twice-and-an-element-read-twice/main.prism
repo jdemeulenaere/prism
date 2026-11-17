@@ -1,0 +1,20 @@
+// expect: ok
+// run: 0
+import /prism/collections/mutable_list_of
+import /prism/core
+
+class Todo(val title: String) {
+    var done: Boolean = false
+}
+
+fun take(xs: List<Todo>): Int = xs.size
+
+fun main() {
+    val todos = mutableListOf(Todo("a"))
+    val view: List<Todo> = todos
+    println(take(todos) + take(todos))
+    val first = todos[0]
+    first.done = true
+    todos.add(Todo("b"))
+    println("${view.size} ${view[0].done} ${todos[0] === first}")
+}

@@ -1,0 +1,10 @@
+// expect: E4004
+fun sum(vararg xs: Int): Int = xs.size
+fun g(n: Int) {}
+
+fun f(a: List<Int>, b: List<Int>) {
+    sum(1, *a)
+    sum(*a, *b)
+    sum(xs = 1)
+    g(*a)
+}

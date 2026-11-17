@@ -1,8 +1,8 @@
 // expect: ok
-import /prism/collections/list_of
+import /prism/collections/mutable_list_of
 
 fun f(): Int {
-    var grid = listOf(listOf(1, 2), listOf(3))
+    var grid = mutableListOf(mutableListOf(1, 2), mutableListOf(3))
     grid[1].add(4)
     grid[0][1] = 5
     return grid[1][1] + grid.size

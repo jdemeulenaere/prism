@@ -1,47 +1,38 @@
 // `List` and `MutableList`, as Kotlin's `kotlin.collections.List` and `MutableList`: a member
-// file, whose names and members every workspace file sees without an import (D-021).
+// file, whose names and members every workspace file that can name a collection sees without an
+// import (D-021).
 //
-// Until the flag day of `kotlin-collections` (task 5.4) the name `List` is still the built-in
-// list, whose members are the extensions below: they belong to the type, and they always take
-// precedence over extensions. Each is a member whether it is an intrinsic, which the compiler
-// types and lowers itself, or written in Prism. Until then `MutableList` is declared in
-// `collection.prism`, so that this file, which every workspace file reads for the built-in
-// list's members, imports nothing, and a program that names no collection reads none of the
-// interfaces' files (the owner's decision of 2026-11-17 in `kotlin-collections`).
+// It imports `vararg_list`, the lists a call builds for a vararg parameter, so that a program
+// that can name a list links them (D12 of `kotlin-collections`).
 package prism.collections
 
-// The number of elements.
-public intrinsic val <T> List<T>.size: Int
+import {collection, iterable, vararg_list}
 
-// The valid indices, `0..<size`.
-public val <T> List<T>.indices: Range get() = 0..<size
+// Elements in an order, read by their index from 0. An index outside `0..<size` raises
+// `IndexOutOfBoundsException`.
+public interface List<out E> : Collection<E> {
+    public operator fun get(index: Int): E
 
-// Whether the list has no element.
-public fun <T> List<T>.isEmpty(): Bool = size == 0
+    public fun indexOf(element: @UnsafeVariance E): Int
 
-// Whether the list has an element.
-public fun <T> List<T>.isNotEmpty(): Bool = size != 0
+    public fun lastIndexOf(element: @UnsafeVariance E): Int
 
-// Whether an element equals `element`.
-public intrinsic operator fun <T> List<T>.contains(element: &T): Bool
+    // The index of the last element, `size - 1`: `-1` for an empty list. Kotlin's
+    // `List<T>.lastIndex` extension, a member here so that a file that names no list finds it
+    // on a list it reaches.
+    public val lastIndex: Int get() = size - 1
+}
 
-// The index of the first element equal to `element`, or `-1`.
-public intrinsic fun <T> List<T>.indexOf(element: &T): Int
+// A list that elements can be added to, replaced in and removed from, anywhere.
+public interface MutableList<E> : List<E>, MutableCollection<E> {
+    // Replaces the element at `index` and gives the element it replaced.
+    public operator fun set(index: Int, element: E): E
 
-// Appends `element`.
-public intrinsic mut fun <T> List<T>.add(element: T): Unit
+    // Inserts `element` at `index`, moving the elements from `index` on one place up.
+    public fun add(index: Int, element: E): Unit
 
-// Places `element` at `index`, moving the later elements up by one.
-public intrinsic mut fun <T> List<T>.insert(index: Int, element: T): Unit
+    public fun addAll(index: Int, elements: Collection<E>): Boolean
 
-// Removes the element at `index` and gives it by move, moving the later elements down by one.
-public intrinsic mut fun <T> List<T>.removeAt(index: Int): T
-
-// Removes the last element and gives it by move.
-public intrinsic mut fun <T> List<T>.removeLast(): T
-
-// Reverses the order of the elements in place.
-public intrinsic mut fun <T> List<T>.reverse(): Unit
-
-// Drops every element, keeping the list's buffer.
-public intrinsic mut fun <T> List<T>.clear(): Unit
+    // Removes the element at `index` and gives it.
+    public fun removeAt(index: Int): E
+}

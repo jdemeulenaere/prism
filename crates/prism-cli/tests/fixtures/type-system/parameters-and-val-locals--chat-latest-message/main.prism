@@ -3,14 +3,14 @@
 // The nullable handling of chat.kt (docs/design/studies/user-code-samples), in its summary:
 //     val latest = viewModel.messages.lastOrNull()
 //     if (latest != null) { Text("Last message at ${formatTime(latest.sentAt)}") }
-import /prism/collections/list_of
+import /prism/collections/mutable_list_of
 import /prism/core
 
 data class Message(val author: String, val text: String, val sentAt: Int)
 
-fun lastOrNull(messages: &List<Message>): (&Message)? {
+fun lastOrNull(messages: &MutableList<Message>): Message? {
     if (messages.size == 0) return null
-    return &messages[messages.size - 1]
+    return messages[messages.size - 1]
 }
 
 fun formatTime(sentAt: Int): String {
@@ -18,7 +18,7 @@ fun formatTime(sentAt: Int): String {
     return "${minutes / 60}:${minutes % 60}"
 }
 
-fun summary(messages: &List<Message>) {
+fun summary(messages: &MutableList<Message>) {
     println("${messages.size} messages")
     val latest = lastOrNull(messages)
     if (latest != null) {
@@ -27,7 +27,7 @@ fun summary(messages: &List<Message>) {
 }
 
 fun main() {
-    var messages = listOf<Message>()
+    var messages = mutableListOf<Message>()
     summary(messages)
     messages.add(Message("Ada", "Hello", 32700000))
     messages.add(Message("Grace", "Hi", 33300000))

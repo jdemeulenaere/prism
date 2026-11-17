@@ -1,2 +1,3 @@
-// expect: E4022
+// expect: E4048
+// Since the flag day of `kotlin-collections` an element has a word form: a function value, `Unit`, an enum, a box or a borrow is no element yet (`E4048`, D5 and D11).
 fun show(vararg names: &String) {}

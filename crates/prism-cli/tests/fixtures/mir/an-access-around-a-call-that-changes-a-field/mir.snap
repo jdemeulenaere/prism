@@ -2,25 +2,28 @@ module main
 fun main::f(_1: &Bag): Unit @5:1
   local _0: Unit (return)
   local _1 b: &Bag (argument)
-  local _2: Unit (temporary)
-  local _3: &mut List<Int> (temporary)
-  local _4: Long (access record)
-  local _5: Unit (temporary)
+  local _2: Any (temporary)
+  local _3: Any (temporary)
+  local _4: Any? (temporary)
+  local _5: Boolean (temporary)
+  local _6: Unit (temporary)
   bb0:
-    _4 = const -1L @5:1
     storage_live _2 @5:18
     storage_live _3 @5:18
-    _3 = &mut (*_1).items (receiver) @5:18
-    _4 = access begin exclusive (*_1).items for _3 @5:18
-    _2 = call builtin add<Int>(move _3, const 1) -> bb1 @5:18
+    _3 = share (*_1).items @5:18
+    _2 = move _3 @5:18
+    storage_live _4 @5:30
+    _4 = box const 1 @5:30
+    storage_live _5 @5:18
+    _5 = call interface prism/collections/collection::MutableCollection.add[0](move _2, move _4) -> bb1 @5:18
   bb1:
-    access end _4 @5:18
-    _4 = const -1L @5:18
+    storage_dead _5 @5:18
+    storage_dead _4 @5:18
     storage_dead _3 @5:18
     storage_dead _2 @5:18
-    storage_live _5 @5:34
-    _5 = call builtin println(const 1) -> bb2 @5:34
+    storage_live _6 @5:34
+    _6 = call builtin println(const 1) -> bb2 @5:34
   bb2:
-    storage_dead _5 @5:34
+    storage_dead _6 @5:34
     _0 = const () @5:16
     return @5:1

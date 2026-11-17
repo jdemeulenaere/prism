@@ -375,6 +375,26 @@ fn has_shape(pattern: &Type, found: &Type) -> bool {
                     .zip(found_arguments)
                     .all(|(pattern, found)| has_shape(pattern, found))
         }
+        // A class or interface: its arguments when the found value is of the same type;
+        // another class or interface may be a subtype, which the candidate's inference
+        // decides (`List<T>` given a `MutableList<Int>`, D11 of `kotlin-collections`).
+        (
+            Type::Class { id, arguments } | Type::Interface { id, arguments },
+            Type::Class {
+                id: found_id,
+                arguments: found_arguments,
+            }
+            | Type::Interface {
+                id: found_id,
+                arguments: found_arguments,
+            },
+        ) => {
+            id != found_id
+                || arguments
+                    .iter()
+                    .zip(found_arguments)
+                    .all(|(pattern, found)| has_shape(pattern, found))
+        }
         (
             Type::Fn { params, .. },
             Type::Fn {
@@ -1468,6 +1488,12 @@ impl TypeChecker {
         let own = call.errors_before + own;
         let (count, listed) = {
             let candidates = self.candidates(source);
+            // The chosen candidate is among those the source lists again; when it is not (a
+            // member a supertype declares beside the receiver's own), the error stays as the
+            // candidate's check reported it.
+            if call.index >= candidates.len() {
+                return;
+            }
             let refusal = match &self.errors[own] {
                 TypeError::ArgumentTypeMismatch {
                     expected, found, ..

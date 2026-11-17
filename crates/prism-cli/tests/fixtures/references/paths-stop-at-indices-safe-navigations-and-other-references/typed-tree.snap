@@ -18,11 +18,14 @@ fun main::f(b: &Bag, i: Int, rr: &&P): Int @5:1
       block: Int @5:46
         tail: binary +: Int @5:46
           binary +: Int @5:46
-            index: Int @5:46
-              base: field 0 items: List<Int> @5:46
-                deref: Bag @5:46
-                  local %0 b: &Bag @5:46
-              index: local %1 i: Int @5:54
+            coerce unbox: Int @5:46
+              call interface prism/collections/list::List.get: Any? @5:46
+                receiver: share: List<Int> @5:46
+                  field 0 items: List<Int> @5:46
+                    deref: Bag @5:46
+                      local %0 b: &Bag @5:46
+                argument index: copy: Int @5:54
+                  local %1 i: Int @5:54
             elvis: Int @5:59
               nullable: chain: Int? @5:60
                 copy: Int @5:60

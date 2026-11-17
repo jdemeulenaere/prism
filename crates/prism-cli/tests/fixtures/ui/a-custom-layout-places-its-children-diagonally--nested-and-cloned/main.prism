@@ -4,6 +4,7 @@
 // events: events.txt
 // Diagonal layouts nested three deep, the middle one measuring through a clone of the
 // measurables lent to it, which outlives its children's policies and is freed with its frame.
+import /prism/collections/to_list
 import /prism/collections/map
 import /prism/compose/material3/text
 import /prism/compose/ui/layout
@@ -36,7 +37,7 @@ compose fun Diagonal(content: compose () -> Unit) {
 
 compose fun ClonedDiagonal(content: compose () -> Unit) {
     Layout(content = content) { measurables, constraints ->
-        val copy = measurables.clone()
+        val copy = measurables.toMutableList()
         val placeables = copy.map { it.measure(constraints) }
         println("lent ${measurables.size}, cloned ${copy.size}")
         var width = 0

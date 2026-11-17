@@ -1,5 +1,7 @@
-// expect: E5001
-// run: 1
+// expect: ok
+// run: 0
+// Accepted since the flag day of `kotlin-collections`: a list is a shared object, so what the
+// old list rejected for its single owner compiles (D13).
 import /prism/core
 import /prism/collections/list_of
 

@@ -229,6 +229,10 @@ pub(crate) struct BodyLowering<'a, 'm, M: Module> {
 /// (D18 of `error-unwinding`).
 const ZEROED_BY_STORES: usize = 16;
 
+/// The library file whose functions build the lists of vararg calls (D12 of
+/// `kotlin-collections`).
+const VARARG_LIST_MODULE: &str = "prism/collections/vararg_list";
+
 /// A body's shadow frame (D2 and D6 of `error-unwinding`): its stack slot, holding the previous
 /// frame, the table's address and the records, its static table, its number of records, and
 /// whether it is linked only on the failing path of the entry check, for a body whose records
@@ -3881,6 +3885,73 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         (stride, align)
     }
 
+    /// The list a vararg's call passes (D12 of `kotlin-collections`), which the library builds:
+    /// `varargList`'s words, every one evaluated, moved into a new word array, which
+    /// `/prism/collections/vararg_list::varargList` makes an `ArrayList` of (or gives the shared
+    /// empty list for none); a spread's collection given to `spreadList`, which copies it. The
+    /// library's functions are called through their slots, as any call of another unit's
+    /// function; their file is linked because `list.prism` imports it.
+    fn vararg_call(
+        &mut self,
+        builtin: BuiltinFunction,
+        arguments: &[Operand],
+        destination: &Place,
+        span: Span,
+    ) -> Result<(), BackendError> {
+        let pointer = self.pointer();
+        let (name, value, parameter) = if builtin == BuiltinFunction::VarargList {
+            let mut words = Vec::with_capacity(arguments.len());
+            for argument in arguments {
+                words.push(self.operand(argument, span)?.scalar()?);
+            }
+            let kind = self
+                .builder
+                .ins()
+                .iconst(types::I32, i64::from(prism_runtime::ARRAY_WORD_KIND));
+            let size = self.builder.ins().iconst(INT, words.len() as i64);
+            let record = self.location_record(span)?;
+            let array = self.call_runtime("prism_rt_array_new", &[kind, size, record])?[0];
+            for (index, word) in words.into_iter().enumerate() {
+                let offset = prism_runtime::ARRAY_ELEMENTS_OFFSET + 8 * index;
+                self.builder
+                    .ins()
+                    .store(aligned(), word, array, offset as i32);
+            }
+            ("varargList", array, Type::WordArray)
+        } else {
+            let argument = arguments
+                .first()
+                .ok_or_else(|| BackendError::new("varargSpread without its collection"))?;
+            let collection = self.operand(argument, span)?.scalar()?;
+            let ty = self
+                .operand_type(argument)
+                .ok_or_else(|| BackendError::new("varargSpread of an untyped operand"))?;
+            ("spreadList", collection, ty)
+        };
+        // The library function owns what the call moved from here on (D4 of
+        // `error-unwinding`).
+        self.clear_moved_operands(arguments)?;
+        let path = DeclarationPath {
+            module: VARARG_LIST_MODULE.to_string(),
+            receiver: None,
+            name: name.to_string(),
+            context: None,
+            signature: None,
+        };
+        let symbol = callee_symbol(&Callee::Function(path), &[])
+            .ok_or_else(|| BackendError::new("no symbol for the vararg list's builder"))?;
+        let target = self.slot_target(&symbol)?;
+        let result_type = Type::list_of(Type::Nullable(Box::new(Type::Any)));
+        let signature = signature(&[parameter], &result_type, self.context.call_conv, pointer);
+        let signature = self.builder.import_signature(signature);
+        let call = self
+            .builder
+            .ins()
+            .call_indirect(signature, target, &[value]);
+        let list = self.builder.inst_results(call)[0];
+        self.write_place(destination, Lowered::Scalar(list), false)
+    }
+
     /// A call of a list built-in (D15 of `collections`): `size`, `isEmpty`, `add`, element
     /// moves and the bounds checks inline, growth, gaps, reversal and the errors in the runtime,
     /// and searches in index-of glue. The receiver, a borrow of the list, comes first.
@@ -3892,6 +3963,12 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         destination: &Place,
         span: Span,
     ) -> Result<(), BackendError> {
+        if matches!(
+            builtin,
+            BuiltinFunction::VarargList | BuiltinFunction::VarargSpread
+        ) {
+            return self.vararg_call(builtin, arguments, destination, span);
+        }
         let element = type_arguments
             .first()
             .ok_or_else(|| {

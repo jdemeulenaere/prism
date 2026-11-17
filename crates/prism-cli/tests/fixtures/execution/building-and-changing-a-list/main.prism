@@ -1,19 +1,19 @@
 // expect: ok
 // run: 0
-import /prism/collections/list_of
+import /prism/collections/{mutable_list_of, reverse}
 import /prism/core
 
-fun show(xs: &List<Int>) {
+fun show(xs: &MutableList<Int>) {
     for (x in xs) print(x)
     println()
 }
 fun main() {
-    var xs = listOf(1, 2, 3)
+    var xs = mutableListOf(1, 2, 3)
     xs.add(4)
-    xs.insert(0, 0)
+    xs.add(0, 0)
     show(xs)
     println(xs.removeAt(2))
-    println(xs.removeLast())
+    println(xs.removeAt(xs.lastIndex))
     xs[0] = 9
     xs[1] += 10
     show(xs)

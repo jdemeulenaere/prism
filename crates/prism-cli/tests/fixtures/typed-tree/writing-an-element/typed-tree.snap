@@ -1,14 +1,23 @@
 module main
+import class prism/collections/array_list::ArrayList
+  property 0 var length: Int
+  property 1 var modifications: Int
+  property 2 var storage: WordArray checked
 fun main::f(i: Int): Unit @4:1
   local %0 i: Int (parameter)
-  local %1 xs: List<Int> (var)
+  local %1 xs: MutableList<Int> (var)
   block: Unit @4:15
     let %1 xs @5:5
-      call prism/collections/list_of::listOf<Int>: List<Int> @5:14
-        argument elements: call builtin varargList<Int>: List<Int> @5:21
-          argument e1: literal 1: Int @5:21
-    assign @6:5
-      target: index: Int @6:5
-        base: local %1 xs: List<Int> @6:5
-        index: local %0 i: Int @6:8
-      value: literal 2: Int @6:13
+      call prism/collections/mutable_list_of::mutableListOf<Int>: MutableList<Int> @5:14
+        argument elements: call builtin varargList<Int>: List<Int> @5:28
+          argument e1: coerce box: Any? @5:28
+            literal 1: Int @5:28
+    expression @6:5
+      coerce unbox: Int @6:5
+        call interface prism/collections/list::MutableList.set: Any? @6:5
+          receiver: share: MutableList<Int> @6:5
+            local %1 xs: MutableList<Int> @6:5
+          argument index: copy: Int @6:8
+            local %0 i: Int @6:8
+          argument element: coerce box: Any? @6:13
+            literal 2: Int @6:13

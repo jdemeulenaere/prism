@@ -37,9 +37,7 @@ use crate::properties::{Alignment, Arrangement, Color, Role, Shape, TextStyle};
 use crate::runtime::{ConstraintsMirror, MeasureResultMirror, MeasureScopeMirror};
 use crate::text::TextMeasurer;
 use crate::tree::UiTree;
-use prism_runtime::{
-    prism_rt_empty_environments_equal, Descriptor, FunctionValue, PrismList, SharedString,
-};
+use prism_runtime::{prism_rt_empty_environments_equal, Descriptor, FunctionValue, SharedString};
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -672,7 +670,7 @@ unsafe extern "C" fn probe_policy_code(
     result: *mut MeasureResultMirror,
     _: *mut u8,
     scope: *const MeasureScopeMirror,
-    list: *const PrismList,
+    list: *const u64,
     constraints: *const ConstraintsMirror,
 ) -> u64 {
     let (scope, measurables, c) = policy_arguments(scope, list, constraints);
@@ -709,7 +707,7 @@ pub type PolicyCode = unsafe extern "C" fn(
     *mut MeasureResultMirror,
     *mut u8,
     *const MeasureScopeMirror,
-    *const PrismList,
+    *const u64,
     *const ConstraintsMirror,
 ) -> u64;
 
@@ -761,22 +759,38 @@ fn or_raise<T>(result: UiResult<T>) -> T {
 /// The pointers must be those the layout pass passes.
 pub unsafe fn policy_arguments(
     scope: *const MeasureScopeMirror,
-    list: *const PrismList,
+    list: *const u64,
     constraints: *const ConstraintsMirror,
 ) -> (Position, Vec<MeasurableMirror>, Constraints) {
-    let list = &*list;
-    let words = std::slice::from_raw_parts(list.pointer as *const u64, list.size);
+    // A list the app's maker made lends its words; with no maker (a Rust test's layout), the
+    // list is 0 and every child is lent its own measurable, read from the tree.
+    let list = *list;
+    let words: &[u64] = if list == 0 {
+        &[]
+    } else {
+        let contents = &*(list as *const prism_runtime::ArrayListContents);
+        std::slice::from_raw_parts(
+            contents.storage.add(prism_runtime::ARRAY_ELEMENTS_OFFSET) as *const u64,
+            contents.length as usize,
+        )
+    };
     let scope = Position::of_words((*scope).node, (*scope).element);
     let measurables = crate::thread::with_state(|state| {
         let mut child = state.tree.node(scope.node).unwrap().first_child;
         let mut measurables = MEASURABLE_BUFFERS
             .with(|buffers| buffers.borrow_mut().pop())
             .unwrap_or_default();
-        for word in words {
-            let node = child.expect("a word lent for each child");
+        let mut index = 0;
+        while let Some(node) = child {
+            let word = if list == 0 {
+                state.tree.node(node).unwrap().measurables.own()
+            } else {
+                words[index]
+            };
+            index += 1;
             measurables.push(MeasurableMirror {
                 node: node.word(),
-                word: *word,
+                word,
             });
             child = state.tree.node(node).unwrap().next;
         }
@@ -804,7 +818,7 @@ unsafe extern "C" fn column_policy(
     result: *mut MeasureResultMirror,
     _: *mut u8,
     scope: *const MeasureScopeMirror,
-    list: *const PrismList,
+    list: *const u64,
     constraints: *const ConstraintsMirror,
 ) -> u64 {
     let (scope, measurables, c) = policy_arguments(scope, list, constraints);
@@ -817,7 +831,7 @@ unsafe extern "C" fn row_policy(
     result: *mut MeasureResultMirror,
     _: *mut u8,
     scope: *const MeasureScopeMirror,
-    list: *const PrismList,
+    list: *const u64,
     constraints: *const ConstraintsMirror,
 ) -> u64 {
     let (scope, measurables, c) = policy_arguments(scope, list, constraints);
@@ -830,7 +844,7 @@ unsafe extern "C" fn box_policy(
     result: *mut MeasureResultMirror,
     _: *mut u8,
     scope: *const MeasureScopeMirror,
-    list: *const PrismList,
+    list: *const u64,
     constraints: *const ConstraintsMirror,
 ) -> u64 {
     let (scope, measurables, c) = policy_arguments(scope, list, constraints);
@@ -843,7 +857,7 @@ unsafe extern "C" fn spacer_policy(
     result: *mut MeasureResultMirror,
     _: *mut u8,
     scope: *const MeasureScopeMirror,
-    list: *const PrismList,
+    list: *const u64,
     constraints: *const ConstraintsMirror,
 ) -> u64 {
     let (scope, measurables, c) = policy_arguments(scope, list, constraints);
@@ -859,7 +873,7 @@ unsafe extern "C" fn counting_policy_code(
     result: *mut MeasureResultMirror,
     environment: *mut u8,
     scope: *const MeasureScopeMirror,
-    list: *const PrismList,
+    list: *const u64,
     constraints: *const ConstraintsMirror,
 ) -> u64 {
     POLICY_CALLS.with(|calls| calls.set(calls.get() + 1));

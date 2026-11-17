@@ -319,7 +319,6 @@ pub fn builtin_effect(builtin: BuiltinFunction) -> BuiltinEffect {
         BuiltinFunction::HeapAllocate
         | BuiltinFunction::RcAllocate
         | BuiltinFunction::Unbox
-        | BuiltinFunction::VarargList
         | BuiltinFunction::ObjectAllocate { .. }
         | BuiltinFunction::ArrayNew => RunsNoCode,
         // The built-in list's members that move elements in or out, or only read.
@@ -334,6 +333,9 @@ pub fn builtin_effect(builtin: BuiltinFunction) -> BuiltinEffect {
         BuiltinFunction::ListContains
         | BuiltinFunction::ListIndexOf
         | BuiltinFunction::ListClear => RunsCode,
+        // The library builds a vararg's list, and a spread's copy walks a collection of the
+        // program's (D12 of `kotlin-collections`).
+        BuiltinFunction::VarargList | BuiltinFunction::VarargSpread => RunsCode,
         // Clone glue may run clone hooks; structural equality may call `equals`.
         BuiltinFunction::Clone | BuiltinFunction::StructurallyEqual => RunsCode,
         // The composition's: the compose transform calls the calculation and the content.

@@ -1,2 +1,3 @@
-// expect: E4002
+// expect: E4004
+// Since the flag day of `kotlin-collections` the index is an argument of `List.get(index: Int)`: `E4004` (D11).
 fun f(xs: List<Int>): Int = xs["a"]

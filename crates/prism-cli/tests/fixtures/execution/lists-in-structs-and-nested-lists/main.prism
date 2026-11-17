@@ -1,17 +1,17 @@
 // expect: ok
 // run: 0
-import /prism/collections/list_of
+import /prism/collections/mutable_list_of
 import /prism/core
 
 class Todo(val title: String, var done: Bool)
-struct Model { var todos: List<Todo> }
+struct Model { var todos: MutableList<Todo> }
 fun main() {
-    var m = Model(listOf())
+    var m = Model(mutableListOf())
     m.todos.add(Todo("write".clone(), false))
     m.todos.add(Todo("test".clone(), false))
     m.todos[1].done = true
     for (t in m.todos) if (t.done) println(t.title)
-    var grid = listOf(listOf(1), listOf<Int>())
+    var grid = mutableListOf(mutableListOf(1), mutableListOf<Int>())
     grid[1].add(2)
     grid[0][0] = 3
     println(grid[0][0] + grid[1][0])

@@ -1,4 +1,5 @@
-// expect: E4003
+// expect: E4019
+// Since the flag day of `kotlin-collections` the loop variable is a value, not a borrow: writing through it is `E4019` (D11).
 import /prism/collections/list_of
 
 fun f() {

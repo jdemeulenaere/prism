@@ -1,8 +1,8 @@
 // expect: ok
-import /prism/collections/list_of
+import /prism/collections/mutable_list_of
 
 fun f(): Int {
-    var xs = listOf(1, 2)
+    var xs = mutableListOf(1, 2)
     xs.add(3)
     if (xs.isNotEmpty()) return xs.removeAt(0)
     return 0

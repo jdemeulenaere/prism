@@ -1,12 +1,11 @@
 // `map`: a list of what a function gives for each element.
 package prism.collections
 
-import list
-import list_of
+import {array_list, iterable, iterator, list}
 
 // A list of what `transform` gives for each element, in order.
-public fun <T, R> List<T>.map(transform: (&T) -> R): List<R> {
-    var result = listOf<R>()
+public fun <T, R> Iterable<T>.map(transform: (T) -> R): List<R> {
+    val result = ArrayList<R>()
     for (element in this) {
         result.add(transform(element))
     }

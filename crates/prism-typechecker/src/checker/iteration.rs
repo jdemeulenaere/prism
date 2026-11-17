@@ -21,14 +21,14 @@ use prism_typed_tree::{
 
 /// The types a `for` loop walks by index when their object is an `ArrayList` (D6 of
 /// `kotlin-collections`): the class, and the interfaces it implements, by module and name.
-const ARRAY_LIST_VIEWS: [(&str, &str); 6] = [
+const ARRAY_LIST_VIEWS: [(&str, &str); 7] = [
     ("prism/collections/array_list", "ArrayList"),
     ("prism/collections/iterable", "Iterable"),
     ("prism/collections/iterable", "MutableIterable"),
     ("prism/collections/collection", "Collection"),
     ("prism/collections/collection", "MutableCollection"),
-    // In `collection.prism` until the flag day (task 5.4), then in `list.prism`.
-    ("prism/collections/collection", "MutableList"),
+    ("prism/collections/list", "List"),
+    ("prism/collections/list", "MutableList"),
 ];
 
 impl TypeChecker {

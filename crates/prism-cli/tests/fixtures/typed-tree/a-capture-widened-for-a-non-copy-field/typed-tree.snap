@@ -7,9 +7,10 @@ fun main::f(u: User): () -> Int @3:1
   closure () captures [move %0 u (widened from u.name: not Copy)] (owning: returned here @3:29): () -> Int @3:29
     block: Int @3:31
       tail: binary +: Int @3:31
-        call builtin size<Int>: Int @3:31
-          receiver: borrow (receiver): &List<Int> @3:31
-            field 1 name: List<Int> @3:31
-              local %0 u: User @3:31
+        call interface prism/collections/collection::Collection.size: Int @3:31
+          receiver: coerce upcast: Collection<Int> @3:31
+            share: List<Int> @3:31
+              field 1 name: List<Int> @3:31
+                local %0 u: User @3:31
         field 0 id: Int @3:45
           local %0 u: User @3:45

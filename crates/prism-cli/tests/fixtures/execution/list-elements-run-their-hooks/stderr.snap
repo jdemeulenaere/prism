@@ -1,0 +1,5 @@
+error[E4048]: type argument 'Noisy' of 'mutableListOf' is not an object: a type argument of a class or an interface has a word form
+  --> main.prism:10:23
+   10 | fun main() { var xs = mutableListOf(Noisy("1"), Noisy("2"), Noisy("3")); xs[0] = Noisy("4"); val second = xs.removeAt(1); println("end") }
+      |                       ^
+   = help: a struct is not an object yet, so a 'Noisy' cannot be a type argument of a class; declare it as a data class

@@ -1,0 +1,15 @@
+error[E4048]: type argument 'Shape' of 'mutableListOf' is not an object: a type argument of a class or an interface has a word form
+  --> main.prism:9:18
+    9 |     var shapes = mutableListOf(Shape.Circle(1), Shape.Label("a".clone()))
+      |                  ^
+   = help: an enum is not an object yet, so a 'Shape' cannot be a type argument of a class
+error[E4048]: type argument 'Heap<Int>' of 'mutableListOf' is not an object: a type argument of a class or an interface has a word form
+  --> main.prism:11:17
+   11 |     var boxes = mutableListOf(Heap(1), Heap(2))
+      |                 ^
+   = help: a 'Heap<Int>' is not an object, so it cannot be a type argument of a class
+error[E4048]: type argument 'Shape' of 'mutableListOf' is not an object: a type argument of a class or an interface has a word form
+  --> main.prism:20:23
+   20 |     println(shapes == mutableListOf(Shape.Circle(1), Shape.Label("a"), Shape.Label("2")))
+      |                       ^
+   = help: an enum is not an object yet, so a 'Shape' cannot be a type argument of a class

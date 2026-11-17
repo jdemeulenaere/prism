@@ -141,7 +141,7 @@ fun pick(mode: Int, ids: Ids): Animal = if (mode == 0) Dog(\"rex\", mk(ids, \"pd
 fun use1(n: Noisy, k: Int): Int = n.name.length * 0 + k
 fun use2(n: Noisy, k: Int, m: Noisy): Int = n.name.length * 0 + k + m.name.length * 0
 fun sinkNoisy(n: Noisy): Int = 0
-fun sinkList(xs: List<Noisy>): Int = xs.size * 0
+fun sinkList(xs: List<Rc<Noisy>>): Int = xs.size * 0
 fun sinkTwo(t: Two): Int = t.b.length * 0
 fun plusOne(k: Int): Int = k + 1
 fun withDefault(n: Noisy, k: Int = 10 / zeroTop()): Int = n.name.length + k
@@ -204,7 +204,8 @@ impl Kind {
     fn type_name(self) -> &'static str {
         match self {
             Kind::Noisy => "Noisy",
-            Kind::List => "List<Noisy>",
+            // A struct is no element since the flag day of `kotlin-collections`: its shares are.
+            Kind::List => "List<Rc<Noisy>>",
             Kind::Two => "Two",
             Kind::Share => "Rc<Noisy>",
             Kind::Word => "Any",
@@ -223,9 +224,12 @@ impl Kind {
             Kind::Noisy => format!("mk(ids, \"{}\")", tag),
             Kind::List => {
                 if rng.chance(50) {
-                    format!("listOf(mk(ids, \"{}a\"), mk(ids, \"{}b\"))", tag, tag)
+                    format!(
+                        "listOf(Rc(mk(ids, \"{}a\")), Rc(mk(ids, \"{}b\")))",
+                        tag, tag
+                    )
                 } else {
-                    format!("listOf(mk(ids, \"{}\"))", tag)
+                    format!("listOf(Rc(mk(ids, \"{}\")))", tag)
                 }
             }
             Kind::Two => format!("Two(mk(ids, \"{}\"), \"s\" + mode.toString())", tag),
@@ -339,7 +343,7 @@ impl Site {
             Site::Division => (none, "10 / (1 - mode)".into()),
             Site::Element => (
                 none,
-                format!("listOf(mk(ids, \"{}\"))[mode * 3].name.length", tag),
+                format!("listOf(Rc(mk(ids, \"{}\")))[mode * 3].name.length", tag),
             ),
             Site::Cast => (none, "(pick(mode, ids) as Dog).name.length".into()),
             Site::Substring => (none, "(\"ab\" + \"cd\").substring(0, 2 + mode * 9).length".into()),
@@ -367,13 +371,13 @@ impl Site {
             Site::Overflow => (none, "(if (mode == 0) 1 else deep(0))".into()),
             Site::Insert => (
                 format!(
-                    "    var ys{t} = listOf(mk(ids, \"{t}y\"))\n    ys{t}.insert(if (mode == 2) return 0 else if (mode == 1) 6 else 1, mk(ids, \"{t}i\"))\n",
+                    "    val ys{t} = mutableListOf(Rc(mk(ids, \"{t}y\")))\n    ys{t}.add(if (mode == 2) return 0 else if (mode == 1) 6 else 1, Rc(mk(ids, \"{t}i\")))\n",
                     t = tag
                 ),
                 format!("ys{}.size", tag),
             ),
             Site::RemoveAt => (
-                format!("    var zs{t} = listOf(mk(ids, \"{t}z\"))\n", t = tag),
+                format!("    val zs{t} = mutableListOf(Rc(mk(ids, \"{t}z\")))\n", t = tag),
                 format!("zs{}.removeAt(mode * 3).name.length", tag),
             ),
             Site::Thunk => (
@@ -401,7 +405,9 @@ impl Site {
             | Site::Default
             | Site::Thunk
             | Site::GenericOverride => "panic: division by zero",
-            Site::Element | Site::Insert | Site::RemoveAt => "panic: list index ",
+            Site::Element | Site::Insert | Site::RemoveAt => {
+                "panic: IndexOutOfBoundsException: Index "
+            }
             Site::Cast => "panic: ",
             Site::Substring | Site::Character => "panic: ",
             Site::NumberFormat => "panic: number format: \"1x\"",

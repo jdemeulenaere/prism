@@ -188,7 +188,11 @@ impl TypeChecker {
         let expanded = GenericSignature {
             owner: signature.owner.clone(),
             type_parameters: signature.type_parameters.clone(),
-            params: plan.expand(&signature.params, |list| vararg_element(list).clone()),
+            params: spread_parameters(
+                plan,
+                vararg,
+                plan.expand(&signature.params, |list| vararg_element(list).clone()),
+            ),
             ret: signature.ret.clone(),
             receiver: signature.receiver.clone(),
         };
@@ -215,6 +219,10 @@ impl TypeChecker {
         if let VarargPlan::Elements { index, .. } = plan {
             let element = vararg_element(&signature.params[index]).substitute(&solution);
             normalized = self.collapse_vararg(plan, normalized, element, span);
+        }
+        if let (VarargPlan::Spread, Some(index)) = (plan, vararg) {
+            let element = vararg_element(&signature.params[index]).substitute(&solution);
+            normalized = self.copy_spread(index, normalized, element);
         }
         Ok((normalized, solution))
     }
@@ -577,7 +585,11 @@ impl TypeChecker {
         span: Span,
     ) -> Result<NormalizedArguments, CheckedArguments> {
         let plan = self.plan_vararg(vararg, param_names, args, span)?;
-        let expanded = plan.expand(params, |list| vararg_element(list).clone());
+        let expanded = spread_parameters(
+            plan,
+            vararg,
+            plan.expand(params, |list| vararg_element(list).clone()),
+        );
         let names = plan.expand(param_names, Clone::clone);
         let defaults = plan.expand(defaults, |_| None);
         let normalized = self.check_call_arguments_with(
@@ -596,6 +608,13 @@ impl TypeChecker {
                 let element = vararg_element(&params[index]).clone();
                 self.collapse_vararg(plan, normalized, element, span)
             }
+            VarargPlan::Spread => match vararg {
+                Some(index) => {
+                    let element = vararg_element(&params[index]).clone();
+                    self.copy_spread(index, normalized, element)
+                }
+                None => normalized,
+            },
             _ => normalized,
         })
     }
@@ -739,28 +758,7 @@ impl TypeChecker {
             })
             .reduce(Span::merge)
             .unwrap_or(span);
-        // The elements are stored values of the list, so the construction declares them as its
-        // element type parameter (D8 of `vararg`), as `listOf` did.
-        let parameter = BuiltinFunction::list_element_parameter().as_type();
-        let names: Vec<String> = (1..=count).map(|i| format!("e{}", i)).collect();
-        let construction = Call {
-            callee: Callee::Builtin(BuiltinFunction::VarargList),
-            arguments: elements,
-            parameters: parameter_list(&names, &vec![parameter; count]),
-            parameter_kinds: vec![ParameterKind::Plain; count],
-            type_arguments: vec![element.clone()],
-            evaluation_order: (0..count).collect(),
-            has_receiver: false,
-            has_context: false,
-            is_compose: false,
-            operator: None,
-            keeps: Vec::new(),
-        };
-        let node = self.add(
-            ExpressionKind::Call(construction),
-            Type::List(Box::new(element)),
-            element_span,
-        );
+        let node = self.vararg_list(elements, element, element_span);
         arguments.insert(index, Argument::Written(node));
         let mut order = Vec::with_capacity(evaluation_order.len() + 1);
         let mut placed = false;
@@ -787,6 +785,95 @@ impl TypeChecker {
             arguments,
             evaluation_order: order,
         }
+    }
+
+    /// The list a vararg's `elements` make (D12 of `kotlin-collections`): a call of the built-in
+    /// `varargList`, whose arguments are the elements' words, in order, and whose value is a
+    /// `List<element>` the library builds over them (an `ArrayList`, or the empty list).
+    pub(super) fn vararg_list(
+        &mut self,
+        elements: Vec<Argument>,
+        element: Type,
+        span: Span,
+    ) -> ExpressionId {
+        let count = elements.len();
+        let elements = elements
+            .into_iter()
+            .map(|argument| match argument {
+                Argument::Written(node) => Argument::Written(self.word_of(node)),
+                other => other,
+            })
+            .collect();
+        let word = Type::Nullable(Box::new(Type::Any));
+        let names: Vec<String> = (1..=count).map(|i| format!("e{}", i)).collect();
+        let construction = Call {
+            callee: Callee::Builtin(BuiltinFunction::VarargList),
+            arguments: elements,
+            parameters: parameter_list(&names, &vec![word; count]),
+            parameter_kinds: vec![ParameterKind::Plain; count],
+            type_arguments: vec![element.clone()],
+            evaluation_order: (0..count).collect(),
+            has_receiver: false,
+            has_context: false,
+            is_compose: false,
+            operator: None,
+            keeps: Vec::new(),
+        };
+        self.add(
+            ExpressionKind::Call(construction),
+            Type::list_of(element),
+            span,
+        )
+    }
+
+    /// The copy of a spread argument `collection` a vararg of `element` passes (D12 of
+    /// `kotlin-collections`): a call of the built-in `varargSpread`, a new `List<element>`.
+    pub(super) fn vararg_spread(
+        &mut self,
+        collection: ExpressionId,
+        element: Type,
+        span: Span,
+    ) -> ExpressionId {
+        // Given as a `Collection<element>`, whichever form of the call checked it.
+        let collection_type = Type::Interface {
+            id: prism_typed_tree::NominalId::new("prism/collections/collection", "Collection"),
+            arguments: vec![element.clone()],
+        };
+        let collection = self.coerce_to(collection, &collection_type);
+        let construction = Call {
+            callee: Callee::Builtin(BuiltinFunction::VarargSpread),
+            arguments: vec![Argument::Written(collection)],
+            parameters: parameter_list(&["elements".to_string()], &[collection_type]),
+            parameter_kinds: vec![ParameterKind::Plain],
+            type_arguments: vec![element.clone()],
+            evaluation_order: vec![0],
+            has_receiver: false,
+            has_context: false,
+            is_compose: false,
+            operator: None,
+            keeps: Vec::new(),
+        };
+        self.add(
+            ExpressionKind::Call(construction),
+            Type::list_of(element),
+            span,
+        )
+    }
+
+    /// `normalized` with the spread argument of the vararg parameter `index` replaced by its
+    /// copy, a new `List<element>` (D12 of `kotlin-collections`).
+    fn copy_spread(
+        &mut self,
+        index: usize,
+        mut normalized: NormalizedArguments,
+        element: Type,
+    ) -> NormalizedArguments {
+        if let Some(Argument::Written(node)) = normalized.arguments.get(index).cloned() {
+            let span = self.builder.span_of(node);
+            let copy = self.vararg_spread(node, element, span);
+            normalized.arguments[index] = Argument::Written(copy);
+        }
+        normalized
     }
 
     /// [`Self::check_call_arguments`] for a callee with `n_params` parameters, where `check`
@@ -1055,10 +1142,27 @@ fn lends_a_nullable(ty: &Type) -> bool {
 }
 
 pub(super) fn vararg_element(list: &Type) -> &Type {
-    match list {
-        Type::List(element) => element,
-        other => other,
+    list.list_element().unwrap_or(list)
+}
+
+/// The parameters a call's arguments are checked against: under the `Spread` plan, the vararg
+/// parameter's `List<E>` read as `Collection<E>`, since a spread copies any collection (D12 of
+/// `kotlin-collections`).
+fn spread_parameters(plan: VarargPlan, vararg: Option<usize>, mut params: Vec<Type>) -> Vec<Type> {
+    if let (VarargPlan::Spread, Some(index)) = (plan, vararg) {
+        if let Some(parameter) = params.get_mut(index) {
+            if let Some(element) = parameter.list_element() {
+                *parameter = Type::Interface {
+                    id: prism_typed_tree::NominalId::new(
+                        "prism/collections/collection",
+                        "Collection",
+                    ),
+                    arguments: vec![element.clone()],
+                };
+            }
+        }
     }
+    params
 }
 
 /// The parameters of a callee as a call records them: each with its name, when the callee is a

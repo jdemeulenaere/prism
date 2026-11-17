@@ -233,7 +233,7 @@ pub static UI_FUNCTIONS: &[RuntimeFunction] = &[
     RuntimeFunction {
         name: "prism_ui_run_app",
         address: address(prism_ui_run_app as *const ()),
-        parameters: &[Pointer, I32, I32, Pointer, Pointer],
+        parameters: &[Pointer, I32, I32, Pointer, Pointer, Pointer],
         result: None,
         never_returns: false,
         raises: false,

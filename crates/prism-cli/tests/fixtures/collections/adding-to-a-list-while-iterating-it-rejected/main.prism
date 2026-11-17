@@ -1,9 +1,17 @@
-// expect: E5003
-import /prism/collections/list_of
+// expect: ok
+// run: 101
+// Since the flag day of `kotlin-collections` an add during the loop compiles and raises
+// `ConcurrentModificationException` at the loop's next step, as in Kotlin (D10, D13).
+import /prism/collections/mutable_list_of
+import /prism/core
 
 fun f() {
-    var xs = listOf(1, 2)
+    var xs = mutableListOf(1, 2)
     for (x in xs) {
         if (x == 1) xs.add(3)
     }
+}
+
+fun main() {
+    f()
 }

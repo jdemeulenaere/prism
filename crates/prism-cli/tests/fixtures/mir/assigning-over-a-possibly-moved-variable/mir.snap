@@ -1,7 +1,7 @@
 module main
-fun main::take(_1: List<Int>): Unit @3:1
+fun main::take(_1: Any): Unit @3:1
   local _0: Unit (return)
-  local _1 s: List<Int> (argument)
+  local _1 s: Any (argument)
   bb0:
     _0 = const () @3:24
     drop _1 -> bb1 @3:1
@@ -10,44 +10,52 @@ fun main::take(_1: List<Int>): Unit @3:1
 fun main::f(_1: Boolean): Unit @4:1
   local _0: Unit (return)
   local _1 c: Boolean (argument)
-  local _2 s: List<Int> (user, var)
-  local _3: List<Int> (temporary)
-  local _4: List<Int> (temporary)
-  local _5: Unit (temporary)
-  local _6: List<Int> (temporary)
-  local _7: List<Int> (temporary)
+  local _2 s: Any (user, var)
+  local _3: Any (temporary)
+  local _4: Any? (temporary)
+  local _5: Any (temporary)
+  local _6: Unit (temporary)
+  local _7: Any (temporary)
+  local _8: Any (temporary)
+  local _9: Any? (temporary)
   bb0:
     storage_live _2 @4:18
     storage_live _3 @4:33
-    _3 = call builtin varargList<Int>(const 1) -> bb1 @4:33
+    storage_live _4 @4:33
+    _4 = box const 1 @4:33
+    _3 = call builtin varargList<Int>(move _4) -> bb1 @4:33
   bb1:
     _2 = call prism/collections/list_of::listOf<Int>(move _3) -> bb2 @4:26
   bb2:
+    storage_dead _4 @4:18
     storage_dead _3 @4:18
     switch copy _1 [0 -> bb4, otherwise -> bb3] @4:41
   bb3:
-    storage_live _4 @4:49
-    _4 = move _2 @4:49
-    storage_live _5 @4:44
-    _5 = call main::take(move _4) -> bb5 @4:44
+    storage_live _5 @4:49
+    _5 = share _2 @4:49
+    storage_live _6 @4:44
+    _6 = call main::take(move _5) -> bb5 @4:44
   bb4:
     goto -> bb6 @4:37
   bb5:
+    storage_dead _6 @4:44
     storage_dead _5 @4:44
-    storage_dead _4 @4:44
     goto -> bb6 @4:37
   bb6:
-    storage_live _6 @4:57
-    storage_live _7 @4:64
-    _7 = call builtin varargList<Int>(const 1) -> bb7 @4:64
+    storage_live _7 @4:57
+    storage_live _8 @4:64
+    storage_live _9 @4:64
+    _9 = box const 1 @4:64
+    _8 = call builtin varargList<Int>(move _9) -> bb7 @4:64
   bb7:
-    _6 = call prism/collections/list_of::listOf<Int>(move _7) -> bb8 @4:57
+    _7 = call prism/collections/list_of::listOf<Int>(move _8) -> bb8 @4:57
   bb8:
     drop _2 -> bb9 @4:53
   bb9:
-    _2 = move _6 @4:53
+    _2 = move _7 @4:53
+    storage_dead _9 @4:53
+    storage_dead _8 @4:53
     storage_dead _7 @4:53
-    storage_dead _6 @4:53
     _0 = const () @4:16
     drop _2 -> bb10 @4:67
   bb10:

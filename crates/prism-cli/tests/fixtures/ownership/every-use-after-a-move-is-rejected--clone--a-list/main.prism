@@ -1,4 +1,5 @@
-// expect: E5001
+// expect: E4006
+// Since the flag day of `kotlin-collections` a collection is shared, not cloned: `clone()` is `E4006` with help naming `toList()` (D11).
 fun take(s: List<Int>) {}
 fun greet(s: &List<Int>): Int = 1
 fun run(f: () -> Int): Int = f()

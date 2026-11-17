@@ -778,10 +778,9 @@ fn a_file_without_imports_has_the_member_module_nodes_first() {
             PathBuf::from("prism/core/primitives.prism"),
             PathBuf::from("prism/core/conversions.prism"),
             PathBuf::from("prism/core/bits.prism"),
-            PathBuf::from("prism/collections/list.prism"),
         ]
     );
-    assert_eq!(graph.len(), 5);
+    assert_eq!(graph.len(), 4);
     assert!(graph.get_node(Path::new("prism/core.prism")).is_none());
     let order: Vec<PathBuf> = graph.sccs().iter().flat_map(|c| c.files.clone()).collect();
     assert_eq!(order.last(), Some(&main), "library nodes come first");

@@ -1,8 +1,8 @@
 // expect: ok
-import /prism/collections/list_of
+import /prism/collections/mutable_list_of
 
 fun f() {
-    var xs = listOf(1)
+    var xs = mutableListOf(1)
     xs.add(xs.size)
     xs.add(xs[0])
     xs[xs.size - 1] = 0

@@ -12,15 +12,17 @@ fun main::f(n: Int, xs: &List<Int>): Boolean @2:1
                 receiver: borrow (receiver): &Int @2:39
                   local %0 n: Int @2:39
         literal 0: Int @2:61
-      call prism/collections/list::List<T>.isEmpty<Int>: Boolean @2:66
-        receiver: borrow (receiver): &List<Int> @2:66
-          deref: List<Int> @2:66
-            local %1 xs: &List<Int> @2:66
+      call interface prism/collections/collection::Collection.isEmpty: Boolean @2:66
+        receiver: coerce upcast: Collection<Int> @2:66
+          share: List<Int> @2:66
+            deref: List<Int> @2:66
+              local %1 xs: &List<Int> @2:66
     binary ==: Boolean @2:82
       field 0 start: Int @2:82
         temporary: Range @2:82
-          call prism/collections/list::List<T>.indices<Int>: Range @2:82
-            receiver: borrow (receiver): &List<Int> @2:82
-              deref: List<Int> @2:82
-                local %1 xs: &List<Int> @2:82
+          call interface prism/collections/collection::Collection.indices: Range @2:82
+            receiver: coerce upcast: Collection<Int> @2:82
+              share: List<Int> @2:82
+                deref: List<Int> @2:82
+                  local %1 xs: &List<Int> @2:82
       literal 0: Int @2:102

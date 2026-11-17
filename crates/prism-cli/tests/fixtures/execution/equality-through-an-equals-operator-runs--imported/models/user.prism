@@ -1,5 +1,5 @@
 package models
 
-public struct User { val id: Int, val name: String }
-
-public operator fun User.equals(other: &User): Bool = id == other.id
+public class User(public val id: Int, public val name: String) {
+    override fun equals(other: Any?): Boolean = other is User && id == other.id
+}

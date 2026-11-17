@@ -1,6 +1,7 @@
-// expect: ok
+// expect: E4048
 // entry: app/main.prism
-// run: 0
+// Since the flag day of `kotlin-collections` an element has a word form, so a struct is no
+// element (`E4048`, D5): what this case ran, a struct's hooks inside a list, is not writable.
 package app
 
 import /prism/collections/list_of

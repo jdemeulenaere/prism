@@ -1,16 +1,16 @@
 // expect: ok
 // run: 0
-import /prism/collections/list_of
+import /prism/collections/mutable_list_of
 import /prism/core
 
-struct Bag { var items: List<Int> }
+struct Bag { var items: MutableList<Int> }
 fun sum(b: &Bag): Int {
     var total = 0
     for (x in b.items) { total += x }
     return total
 }
 fun main() {
-    val bag = Bag(listOf())
+    val bag = Bag(mutableListOf())
     for (i in 0..<1000) { bag.items.add(i) }
     println(sum(bag))
 }

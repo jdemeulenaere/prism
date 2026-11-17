@@ -472,7 +472,7 @@ pub unsafe extern "C" fn prism_rt_word_equals(left: u64, right: u64) -> u8 {
     if left == right {
         return 1;
     }
-    let equal = different_words_equal(left, right);
+    let equal = crate::pending::nested(|| different_words_equal(left, right));
     if reaches_no_entry(left) {
         return u8::from(equal);
     }
@@ -576,7 +576,7 @@ pub unsafe extern "C" fn prism_rt_word_equals_at(left: *const u64, right: *const
 #[no_mangle]
 pub unsafe extern "C" fn prism_rt_word_hash(value: *const u64) -> i32 {
     let word = *value;
-    let hash = hash_of(word);
+    let hash = crate::pending::nested(|| hash_of(word));
     if reaches_no_entry(word) {
         return hash;
     }

@@ -17,19 +17,6 @@ fn compile(source: &str) -> Program {
     Program::compile(&[file]).unwrap_or_else(|error| panic!("{}", error))
 }
 
-/// The program of `source` with the library's member modules and `/prism/collections/list_of`,
-/// for a source that calls `listOf`, a generic function of the library whose instances the
-/// program compiles from the library file's MIR.
-fn compile_with_collections(source: &str) -> Program {
-    let mut listed = test_support::bundled(&["prism/collections/list_of"]);
-    listed.push(("main", source));
-    let files = test_support::lower_files(&listed);
-    for file in &files {
-        check_file(file).unwrap_or_else(|errors| panic!("not supported: {:?}", errors));
-    }
-    Program::compile(&files).unwrap_or_else(|error| panic!("{}", error))
-}
-
 /// The compiled function `symbol` of `program`, as a function pointer of type `F`.
 fn function<F: Copy>(program: &Program, symbol: &str) -> F {
     // SAFETY: the slot lives as long as the program's table.
@@ -124,119 +111,6 @@ fn a_share_of_a_zero_sized_value() {
         assert_eq!((*header.descriptor).name(), "main::Empty");
         assert_eq!((*header.descriptor).size, 1);
         assert_eq!(allocation_statistics().live_bytes, 17);
-        prism_rt_object_release(object);
-    }
-    assert_eq!(allocation_statistics().live_allocations, 0);
-    assert_eq!(prism_runtime::finish(), 0);
-}
-
-/// What the recording visitor was called with: its context word and the share.
-static VISITS: std::sync::Mutex<Vec<(usize, usize)>> = std::sync::Mutex::new(Vec::new());
-
-unsafe extern "C" fn record_visit(context: *mut u8, reference: *mut u8) {
-    VISITS
-        .lock()
-        .unwrap()
-        .push((context as usize, reference as usize));
-}
-
-/// code-generation: "Tracing visits each share once".
-#[test]
-fn tracing_visits_each_share_once() {
-    let _lock = prism_runtime::test_lock();
-    let program = compile_with_collections(
-        "import /prism/collections/list_of\n\
-         struct Leaf { val name: String }\n\
-         struct Node { var next: Rc<Node>?, val items: List<Rc<Leaf>>, val name: String }\n\
-         fun leaf(): Rc<Leaf> = Rc(Leaf(\"l\"))\n\
-         fun node(): Rc<Node> = Rc(Node(null, listOf(), \"n\"))\n\
-         fun build(): Rc<Node> = Rc(Node(node(), listOf(leaf(), leaf()), \"n\"))\n",
-    );
-    prism_runtime::start(Vec::new(), true);
-    VISITS.lock().unwrap().clear();
-    let build: extern "C" fn() -> *mut u8 = function(&program, "main::build");
-    let object = build();
-    // The contents: `next`, a nullable share, then the list `items`.
-    #[repr(C)]
-    struct Node {
-        next: *mut u8,
-        items: prism_runtime::PrismList,
-    }
-    // SAFETY: `build` returned a reference to a live `Node`.
-    unsafe {
-        let node = &*(object as *const Node);
-        assert!(!node.next.is_null());
-        let descriptor = &*header(object).descriptor;
-        assert_eq!(descriptor.name(), "main::Node");
-        assert_eq!(descriptor.flags, 0, "a node can be part of a cycle");
-        let trace = descriptor.trace.expect("a trace entry");
-        let context = 0x5eed as *mut u8;
-        trace(object, record_visit, context);
-        let visits = VISITS.lock().unwrap().clone();
-        // The share in `next`, then the two elements of `items` in order, each once, with the
-        // context the entry was given.
-        assert_eq!(visits.len(), 3, "{:x?}", visits);
-        assert!(visits.iter().all(|(context, _)| *context == 0x5eed));
-        assert_eq!(visits[0].1, node.next as usize);
-        assert_eq!(node.items.size, 2);
-        let elements = std::slice::from_raw_parts(node.items.pointer as *const usize, 2);
-        assert_eq!([visits[1].1, visits[2].1], [elements[0], elements[1]]);
-        assert_ne!(elements[0], elements[1]);
-        // The trace entered no object: the inner node's own list is empty, and a leaf holds
-        // nothing; each visited reference is an object with its own descriptor.
-        assert_eq!(
-            (*header(visits[0].1 as *mut u8).descriptor).name(),
-            "main::Node"
-        );
-        assert_eq!(
-            (*header(visits[1].1 as *mut u8).descriptor).name(),
-            "main::Leaf"
-        );
-        assert!((*header(visits[1].1 as *mut u8).descriptor).trace.is_none());
-        // Tracing took no reference.
-        assert_eq!(header(object).count, 65536);
-        assert_eq!(header(node.next).count, 65536);
-        prism_rt_object_release(object);
-    }
-    assert_eq!(allocation_statistics().live_allocations, 0);
-    assert_eq!(prism_runtime::finish(), 0);
-}
-
-/// A value with more lists of shares than one trace function loops over in place: the lists
-/// beyond are traced through the list type's own trace glue, and every share is still visited
-/// once, in the order of the fields and of the elements (D8 of `object-headers`).
-#[test]
-fn tracing_a_value_with_many_lists() {
-    let _lock = prism_runtime::test_lock();
-    let fields: Vec<String> = (0..11)
-        .map(|i| format!("val l{i}: List<Rc<Leaf>>"))
-        .collect();
-    let values: Vec<String> = (0..11)
-        .map(|i| format!("listOf(Rc(Leaf({i})), Rc(Leaf({})))", 100 + i))
-        .collect();
-    let program = compile_with_collections(&format!(
-        "import /prism/collections/list_of\n\
-         struct Leaf {{ val id: Int }}\n\
-         struct Wide {{ {} }}\n\
-         fun build(): Rc<Wide> = Rc(Wide({}))\n",
-        fields.join(", "),
-        values.join(", ")
-    ));
-    prism_runtime::start(Vec::new(), true);
-    VISITS.lock().unwrap().clear();
-    let build: extern "C" fn() -> *mut u8 = function(&program, "main::build");
-    let object = build();
-    // SAFETY: `build` returned a reference to a live `Wide`, eleven lists of two leaves.
-    unsafe {
-        let trace = (*header(object).descriptor).trace.expect("a trace entry");
-        trace(object, record_visit, std::ptr::null_mut());
-        let visits = VISITS.lock().unwrap().clone();
-        let ids: Vec<i32> = visits
-            .iter()
-            .map(|(_, leaf)| *(*leaf as *const i32))
-            .collect();
-        let expected: Vec<i32> = (0..11).flat_map(|i| [i, 100 + i]).collect();
-        assert_eq!(ids, expected);
         prism_rt_object_release(object);
     }
     assert_eq!(allocation_statistics().live_allocations, 0);

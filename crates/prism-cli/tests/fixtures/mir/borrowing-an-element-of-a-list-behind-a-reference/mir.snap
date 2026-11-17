@@ -1,11 +1,16 @@
 module main
-fun main::f(_1: &List<String>): &String @2:1
-  local _0: &String (return)
-  local _1 xs: &List<String> (argument)
-  local _2: Int (temporary)
+fun main::f(_1: &Any): String @2:1
+  local _0: String (return)
+  local _1 xs: &Any (argument)
+  local _2: Any? (temporary)
+  local _3: Any (temporary)
   bb0:
-    storage_live _2 @2:41
-    _2 = const 0 @2:41
-    _0 = &(*_1)[_2] (written) @2:37
-    storage_dead _2 @2:37
+    storage_live _2 @2:36
+    storage_live _3 @2:36
+    _3 = share (*_1) @2:36
+    _2 = call interface prism/collections/list::List.get[2](move _3, const 0) -> bb1 @2:36
+  bb1:
+    _0 = unbox move _2 @2:36
+    storage_dead _3 @2:36
+    storage_dead _2 @2:36
     return @2:1

@@ -1,11 +1,11 @@
 // expect: ok
 // run: 101
-import /prism/collections/list_of
+import /prism/collections/mutable_list_of
 
-struct Bag { var items: List<String> }
+struct Bag { var items: MutableList<String> }
 
 fun main() {
-    val a = Rc(Bag(listOf("x")))
+    val a = Rc(Bag(mutableListOf("x")))
     val b = a.clone()
     for (s in a.items) { b.items.add("z") }
 }

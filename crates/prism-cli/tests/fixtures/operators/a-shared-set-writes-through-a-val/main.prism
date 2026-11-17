@@ -1,9 +1,9 @@
 // expect: ok
 // run: 0
-import /prism/collections/list_of
+import /prism/collections/mutable_list_of
 import /prism/core
 
-struct Row { var cells: List<Int> }
+struct Row { var cells: MutableList<Int> }
 
 operator fun Row.get(index: Int): Int = cells[index]
 
@@ -12,7 +12,7 @@ operator fun Row.set(index: Int, value: Int) {
 }
 
 fun main() {
-    val row = Row(listOf(1, 2, 3))
+    val row = Row(mutableListOf(1, 2, 3))
     row[0] = 10
     row[2] += 5
     println("${row[0]} ${row[1]} ${row[2]}")

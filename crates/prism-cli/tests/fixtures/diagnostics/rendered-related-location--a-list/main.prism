@@ -1,3 +1,5 @@
-// expect: E5001
+// expect: ok
+// Accepted since the flag day of `kotlin-collections`: a list is a shared object, so what the
+// old list rejected for its single owner compiles (D13).
 fun take(s: List<Int>) {}
 fun f(s: List<Int>) { take(s); take(s) }

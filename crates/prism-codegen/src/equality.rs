@@ -913,6 +913,13 @@ impl<'r, 'b, 'm, M: Module> Comparison<'r, 'b, 'm, M> {
                 let (left, right) = (self.address(left)?, self.address(right)?);
                 self.call(id, &[left, right])?;
             }
+            // A value of an interface or class the unit's table does not record as an object
+            // (an element read out of a collection as its sealed interface, D11 of
+            // `kotlin-collections`) is the word of its object: compared as words are.
+            Type::Interface { .. } | Type::Class { .. } => {
+                let id = self.context.runtime_function(crate::word::EQUALS)?;
+                self.call(id, &[left.scalar()?, right.scalar()?])?;
+            }
             other => return Err(BackendError::new(format!("a comparison of {}", other))),
         }
         Ok(())

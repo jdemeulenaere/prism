@@ -1,7 +1,7 @@
 // expect: ok
-import /prism/collections/list_of
+import /prism/collections/mutable_list_of
 
 fun f(i: Int) {
-    var xs = listOf(1)
+    var xs = mutableListOf(1)
     xs[i] = 2
 }

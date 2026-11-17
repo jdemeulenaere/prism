@@ -141,13 +141,44 @@ impl LibraryIndex {
         for (entry, module) in self.extensions.get(name).into_iter().flatten() {
             let matches = match entry {
                 ReceiverName::Any => true,
-                ReceiverName::Named(named) => Some(named.as_str()) == receiver,
+                ReceiverName::Named(named) => {
+                    Some(named.as_str()) == receiver
+                        || receiver.is_some_and(|receiver| {
+                            collection_supertypes(receiver).contains(&named.as_str())
+                        })
+                }
             };
             if matches && !modules.contains(module) {
                 modules.push(module.clone());
             }
         }
         modules
+    }
+}
+
+/// The library's collection interfaces a value of the library type `name` also is, whose
+/// extensions it calls (`Iterable<T>.map` on a `List<Int>`, D8 of `kotlin-collections`).
+fn collection_supertypes(name: &str) -> &'static [&'static str] {
+    match name {
+        "List" | "Set" => &["Collection", "Iterable"],
+        "MutableList" | "ArrayList" => &[
+            "List",
+            "MutableCollection",
+            "Collection",
+            "MutableIterable",
+            "Iterable",
+        ],
+        "MutableSet" | "HashSet" | "LinkedHashSet" => &[
+            "Set",
+            "MutableCollection",
+            "Collection",
+            "MutableIterable",
+            "Iterable",
+        ],
+        "Collection" | "MutableIterable" => &["Iterable"],
+        "MutableCollection" => &["Collection", "MutableIterable", "Iterable"],
+        "MutableMap" | "HashMap" | "LinkedHashMap" => &["Map"],
+        _ => &[],
     }
 }
 
@@ -193,6 +224,9 @@ fn type_constructor_name(ty: &Type) -> Option<String> {
         Type::Unit => Some("Unit".to_string()),
         Type::Nothing => Some("Nothing".to_string()),
         Type::List(_) => Some("List".to_string()),
+        Type::Class { id, .. } | Type::Interface { id, .. } if is_library_module(&id.module) => {
+            Some(id.name.clone())
+        }
         Type::Any => Some("Any".to_string()),
         Type::Struct { id, .. } | Type::Enum { id, .. } if is_library_module(&id.module) => {
             Some(id.name.clone())

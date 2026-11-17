@@ -2,6 +2,7 @@
 // share. Everything here is internal to the bundled library.
 package prism.compose.ui
 
+import /prism/collections/list
 import /prism/compose/runtime/current_composer
 import {constraints, measurable, measure_scope, modifier}
 

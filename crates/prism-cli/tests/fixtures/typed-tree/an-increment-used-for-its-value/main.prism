@@ -1,5 +1,5 @@
 // expect: ok
-fun f(xs: &mut List<Int>, i: Int): Int {
+fun f(xs: &mut MutableList<Int>, i: Int): Int {
     var n = 0
     val a = n++
     val b = ++n

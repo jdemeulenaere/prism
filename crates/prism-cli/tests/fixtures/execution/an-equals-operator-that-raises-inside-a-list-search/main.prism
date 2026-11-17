@@ -4,6 +4,7 @@ import /prism/collections/list_of
 import /prism/core
 
 fun zero(): Int = 0
-struct Key { val k: Int }
-operator fun Key.equals(other: &Key): Bool = k / zero() == other.k
+class Key(val k: Int) {
+    override fun equals(other: Any?): Boolean = other is Key && k / zero() == other.k
+}
 fun main() { val s = "a" + "b"; val xs = listOf(Key(1)); val key = Key(1); println(xs.contains(key)); println("lost") }

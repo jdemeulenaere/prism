@@ -1,0 +1,34 @@
+// `reverse`, `removeFirst` and `removeLast`: Kotlin's extensions that change a mutable list in
+// place (D11 of `kotlin-collections`), the members the built-in list had.
+package prism.collections
+
+import {collection, list}
+
+// Reverses the order of the elements in place.
+public fun <T> MutableList<T>.reverse() {
+    var low = 0
+    var high = size - 1
+    while (low < high) {
+        val kept = get(low)
+        set(low, get(high))
+        set(high, kept)
+        low += 1
+        high -= 1
+    }
+}
+
+// Removes the first element and gives it; an empty list raises `NoSuchElementException`.
+public fun <T> MutableList<T>.removeFirst(): T {
+    if (isEmpty()) prism_rt_raise_no_such_element("List is empty.")
+    return removeAt(0)
+}
+
+// Removes the last element and gives it; an empty list raises `NoSuchElementException`.
+public fun <T> MutableList<T>.removeLast(): T {
+    if (isEmpty()) prism_rt_raise_no_such_element("List is empty.")
+    return removeAt(size - 1)
+}
+
+// Raises `NoSuchElementException` with `message`.
+@TrackCaller
+private external fun prism_rt_raise_no_such_element(message: &String): Nothing

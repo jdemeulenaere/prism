@@ -351,6 +351,21 @@ impl TypeChecker {
             }
         }
 
+        // A collection is an object, shared: `clone()` would give the same list, so it is
+        // rejected with the copy to write (D11 of `kotlin-collections`).
+        if member == "clone" && self.is_collection(peel_references(&receiver_ty)) {
+            self.errors.push(TypeError::UnknownField {
+                target_type: peel_references(&receiver_ty).clone(),
+                field_name: member.to_string(),
+                span: callee.span,
+                help: Some(
+                    "a collection is an object, shared rather than cloned: copy its elements with 'toList()' or 'toMutableList()' ('import /prism/collections/to_list')"
+                        .to_string(),
+                ),
+                import_suggestions: Vec::new(),
+            });
+            return self.error_node(vec![receiver], span);
+        }
         // 2. The built-in `clone()` of a `Clone` type. A scalar's `toString()` is a member of
         // `/prism/core`, called as any member (D4 of `core-library-in-prism`).
         if member == "clone" && self.is_clone(&clone_target(&receiver_ty, is_safe_nav).0) {
@@ -429,6 +444,28 @@ impl TypeChecker {
             let mutable = operator_declarations::mutable_accessor_name(member);
             (lookup, reached) =
                 self.find_extension_through_indirection(start, &mutable, &mut layers);
+        }
+        // An extension found on an ancestor of the receiver's class or interface receives the
+        // value as that ancestor (Kotlin's extension resolution).
+        if !matches!(lookup, ExtensionLookup::None) && !through_nullable {
+            let value_type = peel_references(&receiver_ty).clone();
+            if let (
+                Type::Class { id, .. } | Type::Interface { id, .. },
+                Type::Class { id: owner, .. } | Type::Interface { id: owner, .. },
+            ) = (&value_type, &reached)
+            {
+                if id != owner && self.types.ancestors(id).contains(owner) {
+                    if let Some((upcast, target)) =
+                        self.upcast_to_owner(receiver, &value_type, &reached.clone())
+                    {
+                        receiver = upcast;
+                        receiver_ty = target.clone();
+                        reached = target;
+                        is_place = false;
+                        layers.clear();
+                    }
+                }
+            }
         }
         // A property is read, and the value read is called, as for a field (D6 of
         // `core-library-in-prism`).
@@ -633,12 +670,14 @@ impl TypeChecker {
                     self.build_member_access(receiver, member, is_safe_nav, callee.span);
                 if self.errors.len() > errors_before {
                     let narrowed = self.narrowed_member_help(receiver, member, true);
+                    let read_only = self.read_only_collection_help(&reached, member);
                     if let Some(TypeError::UnknownField {
                         help: help @ None, ..
                     }) = self.errors.last_mut()
                     {
                         *help = super::numbers::narrowing_conversion_help(target, &reached, member)
                             .or(narrowed)
+                            .or(read_only)
                             .or_else(|| {
                                 Some(format!(
                                     "no field or extension function '{}' is declared on '{}' in this file or exported by its imports",
@@ -1630,5 +1669,53 @@ impl TypeChecker {
             self.preinferred_arguments.remove(&second_key);
         }
         Some(id)
+    }
+}
+
+impl TypeChecker {
+    /// Whether `ty` is a collection: a class or interface that is or implements Kotlin's
+    /// `Collection` or `Map` (D11 of `kotlin-collections`).
+    pub(super) fn is_collection(&self, ty: &Type) -> bool {
+        let (Type::Class { id, .. } | Type::Interface { id, .. }) = ty else {
+            return false;
+        };
+        let collection = |id: &prism_typed_tree::NominalId| {
+            (id.module == "prism/collections/collection" && id.name == "Collection")
+                || (id.module == "prism/collections/maps" && id.name == "Map")
+        };
+        collection(id) || self.types.ancestors(id).iter().any(collection)
+    }
+
+    /// The help of `E4006` for a member that changes a collection, called on a read-only one
+    /// (`listOf(1).add(2)`): build a mutable one (D11 of `kotlin-collections`).
+    fn read_only_collection_help(&self, reached: &Type, member: &str) -> Option<String> {
+        let reached = peel_indirection(reached);
+        if !self.is_collection(reached) {
+            return None;
+        }
+        let (Type::Class { id, .. } | Type::Interface { id, .. }) = reached else {
+            return None;
+        };
+        let changes = matches!(
+            member,
+            "add" | "addAll" | "remove" | "removeAt" | "set" | "clear" | "put" | "putAll"
+        );
+        let removed = matches!(member, "insert" | "removeLast" | "reverse");
+        match (id.name.as_str(), changes, removed) {
+            ("List", true, _) => Some(
+                "a 'List' is read-only: build a 'MutableList' with 'mutableListOf()' ('import /prism/collections/mutable_list_of') to change it".to_string(),
+            ),
+            ("Set", true, _) => Some(
+                "a 'Set' is read-only: build a 'MutableSet' with 'mutableSetOf()' ('import /prism/collections/set_of') to change it".to_string(),
+            ),
+            ("Map", true, _) => Some(
+                "a 'Map' is read-only: build a 'MutableMap' with 'mutableMapOf()' ('import /prism/collections/map_of') to change it".to_string(),
+            ),
+            (_, _, true) => Some(format!(
+                "Kotlin's lists have no '{}': write 'add(index, element)', 'removeAt(lastIndex)' or 'reversed()' instead",
+                member
+            )),
+            _ => None,
+        }
     }
 }

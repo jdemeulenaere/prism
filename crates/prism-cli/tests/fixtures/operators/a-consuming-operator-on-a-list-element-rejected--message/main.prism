@@ -1,5 +1,6 @@
-// expect: E4017
+// expect: E4017 E4048
 // run: 1
+// Since the flag day of `kotlin-collections` a struct is no element (`E4048`, D5): the consuming operator on an element is not writable; the field form keeps its `E4017`.
 // The error names the consuming function and says how to change the element or the function,
 // for an element and for a field.
 struct Text { val s: String }
@@ -8,7 +9,7 @@ struct Holder { var t: Text }
 
 operator consuming fun Text.plus(other: &Text): Text = Text(s + other.s)
 
-fun f(xs: &mut List<Text>, i: Int, t: &Text) {
+fun f(xs: &mut MutableList<Text>, i: Int, t: &Text) {
     xs[i] += t
 }
 

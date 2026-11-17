@@ -1,10 +1,10 @@
 // expect: ok
 // run: 0
-import /prism/collections/list_of
+import /prism/collections/mutable_list_of
 import /prism/core
 
 fun main() {
-    var names = listOf("a" + "da", "bob".clone())
+    var names = mutableListOf("a" + "da", "bob".clone())
     names.add(3.toString())
     names[1] = "eve".clone()
     val first = names.removeAt(0)

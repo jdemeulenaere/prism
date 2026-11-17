@@ -2,12 +2,12 @@
 // run: 0
 // The lines marked with a file's name are taken unchanged from that file of
 // docs/design/studies/user-code-samples/.
-import /prism/collections/list_of
+import /prism/collections/mutable_list_of
 import /prism/core
 
 data class TodoItem(val id: Int, val title: String)
 
-struct TodoList { var _todos: List<TodoItem>, var nextId: Int }
+struct TodoList { var _todos: MutableList<TodoItem>, var nextId: Int }
 
 mut fun TodoList.addTodo(title: String) {
     val trimmed = title
@@ -33,7 +33,7 @@ fun Counter(count: Int, onIncrement: () -> Unit, onReset: () -> Unit) {
 }
 
 fun main() {
-    var todos = TodoList(listOf(), 1)
+    var todos = TodoList(mutableListOf(), 1)
     todos.addTodo("Write")
     todos.addTodo("Ship")
     println("${todos._todos[0].id} ${todos._todos[1].id} ${todos.nextId}")

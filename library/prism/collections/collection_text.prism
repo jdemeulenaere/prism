@@ -29,7 +29,7 @@ internal fun elementText(container: Any, element: Any?, self: String): String {
 
 // Kotlin's `AbstractList.equals` past identity and type: the same size, then each element of
 // `list` equal (`==`) to the element of `other` at its index.
-internal fun listsEqual(list: MutableList<*>, other: MutableList<*>): Boolean {
+internal fun listsEqual(list: List<*>, other: List<*>): Boolean {
     if (list.size != other.size) return false
     val mine = list.iterator()
     val theirs = other.iterator()

@@ -799,13 +799,16 @@ impl App {
     }
 
     fn release_state() {
-        let element_measurer = with_state(|state| {
+        let (element_measurer, list_maker) = with_state(|state| {
             state.tree.release_all();
             state.app = None;
-            state.layout.element_measurer.take()
+            (
+                state.layout.element_measurer.take(),
+                state.layout.release_lists(),
+            )
         });
-        if let Some(element_measurer) = element_measurer {
-            crate::handlers::release(element_measurer);
+        for handler in [element_measurer, list_maker].into_iter().flatten() {
+            crate::handlers::release(handler);
         }
         release_dropped();
         install_tree(0, 0);

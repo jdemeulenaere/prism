@@ -1,4 +1,6 @@
-// expect: E4017
+// expect: ok
+// Accepted since the flag day of `kotlin-collections`: a list is a shared object, so what the
+// old list rejected for its single owner compiles (D13).
 import /prism/collections/list_of
 struct User { val name: List<Int> }
 fun f(u: User, c: Int): List<Int> = when (c) {

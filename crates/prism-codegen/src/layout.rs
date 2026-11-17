@@ -896,11 +896,6 @@ mod tests {
             [ListField::Pointer, ListField::Size, ListField::Capacity].map(|f| f.offset(POINTER)),
             [0, 8, 16]
         );
-        let model = layout_in(
-            "struct Model { val flag: Bool, val todos: List<Int> }\n",
-            &main_struct("Model"),
-        );
-        assert_eq!((model.size, offsets(&model)), (32, vec![24, 0]));
     }
 
     #[test]

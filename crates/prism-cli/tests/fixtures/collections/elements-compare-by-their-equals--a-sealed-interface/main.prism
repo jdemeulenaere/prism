@@ -1,0 +1,20 @@
+// expect: ok
+// run: 0
+// An element read out of a list as its sealed interface compares by its data class's `equals` (an
+// internal error of the backend before: no comparison of an interface value).
+import /prism/core
+import /prism/collections/list_of
+
+sealed interface R0 {
+    data class D1(val p0: Int) : R0
+
+    data class D2(val p0: Boolean) : R0
+}
+
+fun main() {
+    val v1: R0 = R0.D1(1)
+    val xs = listOf<R0>(v1, R0.D2(true))
+    println(xs[0] == v1)
+    println(xs[1] == R0.D2(true))
+    println(xs[1] == v1)
+}

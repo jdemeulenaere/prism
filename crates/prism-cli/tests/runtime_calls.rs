@@ -46,6 +46,13 @@ const CONVERSIONS: &[(&str, &str, usize, Kind)] = &[
         1,
         Kind::Protected,
     ),
+    // The measure policies' list maker of `runApp` (D14 of `kotlin-collections`).
+    (
+        "prism-runtime/src/function_value.rs",
+        "call_returning_word",
+        1,
+        Kind::Protected,
+    ),
     (
         "prism-runtime/src/function_value.rs",
         "call",

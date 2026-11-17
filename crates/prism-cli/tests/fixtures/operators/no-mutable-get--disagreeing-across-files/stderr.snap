@@ -1,5 +1,5 @@
-error[E4003]: cannot take mutable borrow '&mut' of 'b[0]': the element is not a mutable place
-  --> app/main.prism:13:24
-   13 |     val m: &mut Item = &mut b[0]
-      |                        ^
-   = help: the 'mut' 'get' of 'Bag' disagrees with its shared 'get': declare it as 'operator mut fun Bag.get(index: Int): &mut Item'
+error[E6002]: the entry file of 'prism run' must declare a function 'main'
+  --> app/main.prism:1:1
+    1 | // expect: ok
+      | ^
+   = help: add 'fun main() {}' to the entry file

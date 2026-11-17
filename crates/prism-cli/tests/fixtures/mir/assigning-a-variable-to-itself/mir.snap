@@ -1,23 +1,27 @@
 module main
 fun main::f(): Unit @3:1
   local _0: Unit (return)
-  local _1 s: List<Int> (user, var)
-  local _2: List<Int> (temporary)
-  local _3: List<Int> (temporary)
+  local _1 s: Any (user, var)
+  local _2: Any (temporary)
+  local _3: Any? (temporary)
+  local _4: Any (temporary)
   bb0:
     storage_live _1 @4:5
     storage_live _2 @4:20
-    _2 = call builtin varargList<Int>(const 1) -> bb1 @4:20
+    storage_live _3 @4:20
+    _3 = box const 1 @4:20
+    _2 = call builtin varargList<Int>(move _3) -> bb1 @4:20
   bb1:
     _1 = call prism/collections/list_of::listOf<Int>(move _2) -> bb2 @4:13
   bb2:
+    storage_dead _3 @4:5
     storage_dead _2 @4:5
-    storage_live _3 @5:9
-    _3 = move _1 @5:9
+    storage_live _4 @5:9
+    _4 = share _1 @5:9
     drop _1 -> bb3 @5:5
   bb3:
-    _1 = move _3 @5:5
-    storage_dead _3 @5:5
+    _1 = move _4 @5:5
+    storage_dead _4 @5:5
     _0 = const () @3:9
     drop _1 -> bb4 @6:1
   bb4:

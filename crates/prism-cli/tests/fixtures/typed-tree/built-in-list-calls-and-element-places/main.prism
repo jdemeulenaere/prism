@@ -1,8 +1,8 @@
 // expect: ok
-import /prism/collections/list_of
+import /prism/collections/mutable_list_of
 
-fun f(xs: &List<Int>, i: Int): Int {
-    var ys = listOf(1, 2)
+fun f(xs: &MutableList<Int>, i: Int): Int {
+    var ys = mutableListOf(1, 2)
     ys.add(xs[i])
     if (ys.isEmpty()) return 0
     return ys.size + xs[0]

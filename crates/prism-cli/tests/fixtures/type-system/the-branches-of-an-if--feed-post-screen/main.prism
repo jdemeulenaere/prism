@@ -12,14 +12,14 @@ import /prism/core
 
 data class Post(val id: Int, val title: String, val author: String, val body: String)
 
-fun findPost(posts: &List<Post>, id: Int): (&Post)? {
+fun findPost(posts: &List<Post>, id: Int): Post? {
     for (post in posts) {
         if (post.id == id) return post
     }
     return null
 }
 
-fun postDetailScreen(post: (&Post)?) {
+fun postDetailScreen(post: Post?) {
     println(post?.title?.clone() ?: "Post")
     if (post == null) {
         println("This post is no longer available")

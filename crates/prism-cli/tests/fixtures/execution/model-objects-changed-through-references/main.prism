@@ -3,7 +3,7 @@
 import /prism/collections/list_of
 import /prism/core
 
-struct Todo { val id: Int, var title: String, var done: Bool }
+class Todo(val id: Int, var title: String, var done: Bool)
 fun Todo.toggle() { done = !done }
 fun Todo.rename(t: String) { title = t }
 fun main() {

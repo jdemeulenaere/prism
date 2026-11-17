@@ -474,23 +474,23 @@ fn tracing_visits_words_that_are_references() {
     let mut listed = test_support::bundled(&["prism/collections/list_of"]);
     listed.push((
         "main",
-        "import /prism/collections/list_of\n\
-         struct Slot { val a: Any, val b: Any?, val c: Any, val d: List<Any> }\n\
+        "struct Slot { val a: Any, val b: Any?, val c: Any, val d: Any }\n\
          fun share(): Rc<Int> = Rc(7)\n\
-         fun build(t: Rc<Int>): Rc<Slot> = Rc(Slot(true, null, 1.5, listOf('x', t)))\n",
+         fun build(t: Rc<Int>): Rc<Slot> = Rc(Slot(true, null, 1.5, t))\n",
     ));
     let files = test_support::lower_files(&listed);
     for file in &files {
         check_file(file).unwrap_or_else(|errors| panic!("not supported: {:?}", errors));
     }
     let program = Program::compile(&files).unwrap_or_else(|error| panic!("{}", error));
-    // The contents of a `Slot`: three words, then the list.
+    // The contents of a `Slot`: four words (a list held a word element here before the flag day
+    // of `kotlin-collections`; a list is an object now, traced by its own descriptor).
     #[repr(C)]
     struct Slot {
         a: u64,
         b: u64,
         c: u64,
-        d: prism_runtime::PrismList,
+        d: u64,
     }
     VISITS.lock().unwrap().clear();
     // SAFETY: the signatures are those of the functions above; `build` consumes the share it
@@ -504,8 +504,7 @@ fn tracing_visits_words_that_are_references() {
         assert_eq!(slot.a, narrow(BOOLEAN, 1));
         assert_eq!(slot.b, 0);
         assert!(is_reference(slot.c));
-        let elements = std::slice::from_raw_parts(slot.d.pointer as *const u64, 2);
-        assert_eq!(elements, [narrow(CHAR, u32::from('x')), given]);
+        assert_eq!(slot.d, given);
 
         let descriptor = &*(*ObjectHeader::of(object)).descriptor;
         assert_eq!(descriptor.name(), "main::Slot");
@@ -514,8 +513,7 @@ fn tracing_visits_words_that_are_references() {
         let context = 0x5eed as *mut u8;
         trace(object, record_visit, context);
         let visits = VISITS.lock().unwrap().clone();
-        // The box of `c`, then the share that is the second element of `d`: never the
-        // boolean, `null` or the character.
+        // The box of `c`, then the share `d`: never the boolean or `null`.
         assert_eq!(visits, [(0x5eed, slot.c), (0x5eed, given)], "{:x?}", visits);
         assert!(visits.iter().all(|(_, word)| is_reference(*word)));
         assert!(std::ptr::eq(

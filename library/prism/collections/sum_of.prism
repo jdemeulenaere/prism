@@ -1,9 +1,11 @@
 // `sumOf`: the sum of what a selector gives for each element.
 package prism.collections
 
-// The sum of what `selector` gives for each element. An overflow is a runtime error, as for
-// `+`.
-public fun <T> List<T>.sumOf(selector: (&T) -> Int): Int {
+import {iterable, iterator}
+
+// The sum of what `selector` gives for each element. A sum past `Int`'s range wraps, as `+`
+// does.
+public fun <T> Iterable<T>.sumOf(selector: (T) -> Int): Int {
     var total = 0
     for (element in this) {
         total = total + selector(element)

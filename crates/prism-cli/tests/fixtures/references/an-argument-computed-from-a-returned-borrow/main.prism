@@ -1,18 +1,18 @@
 // expect: ok
 // run: 0
-import /prism/collections/list_of
+import /prism/collections/mutable_list_of
 import /prism/core
 
-struct Cells { var items: List<String> }
+struct Cells { var items: MutableList<String> }
 
-fun Cells.first(): &String = &items[0]
+fun Cells.first(): String = items[0]
 
 fun Cells.replaceFirst(value: String) {
     items[0] = value
 }
 
 fun main() {
-    val c = Cells(listOf("a"))
+    val c = Cells(mutableListOf("a"))
     c.replaceFirst(c.first() + "!")
     println(c.first())
 }

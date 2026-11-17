@@ -1,4 +1,6 @@
-// expect: E4028
+// expect: ok
+// Accepted since the flag day of `kotlin-collections`: a list is a shared object, so what the
+// old list rejected for its single owner compiles (D13).
 fun store(f: escaping () -> Int): Int = 1
 fun run(f: () -> Int): Int = f()
 fun greet(s: &List<Int>): Int = 1

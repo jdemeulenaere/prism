@@ -26,7 +26,7 @@ fun main::f(s: List<Int>, n: Int): () -> Int @3:1
         callee: local %3 h: () -> Int @9:5
     tail: coerce diverge: () -> Int @10:5
       return: Nothing @10:5
-        closure () captures [move %0 s, copy %1 n] (owning: returned here @10:12): () -> Int @10:12
+        closure () captures [share %0 s, copy %1 n] (owning: returned here @10:12): () -> Int @10:12
           block: Int @10:14
             tail: binary +: Int @10:14
               call main::greet: Int @10:14

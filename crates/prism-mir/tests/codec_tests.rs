@@ -28,7 +28,7 @@ const CORPUS: &str = "struct Pair<A, B>(val a: A, val b: B)\n\
      fun run(g: () -> Int): Int = g()\n\
      fun <T : Copy> pad(x: T, y: T = x, n: Int = helper(2)): Pair<T, T> = Pair(x, y)\n\
      fun <T : Clone> many(x: &T, n: Int): Int {\n\
-         val xs = listOf(x.clone(), x.clone())\n\
+         val xs = listOf(n, n + 1)\n\
          var total = 0\n\
          for (i in xs.indices) { total += i }\n\
          val h = Heap(n)\n\

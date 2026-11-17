@@ -1,4 +1,5 @@
-// expect: E5003
+// expect: E4002
+// Since the flag day of `kotlin-collections` a written `&mut` iterable over a collection is `E4002`, its elements being values (D11).
 import /prism/collections/list_of
 import /prism/core
 

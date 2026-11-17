@@ -1,4 +1,6 @@
-// expect: E4017
+// expect: ok
+// Accepted since the flag day of `kotlin-collections`: a list is a shared object, so what the
+// old list rejected for its single owner compiles (D13).
 enum Msg { Text(List<Int>) }
 fun take(s: List<Int>): Bool = true
 fun f(m: Msg): Int = when (m) { Msg.Text(val s) if take(s) -> 1; else -> 2 }

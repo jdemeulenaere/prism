@@ -1,10 +1,11 @@
 module main
 fun main::size(s: &List<Int>): Int @3:1
   local %0 s: &List<Int> (parameter)
-  call builtin size<Int>: Int @3:32
-    receiver: borrow (receiver): &List<Int> @3:32
-      deref: List<Int> @3:32
-        local %0 s: &List<Int> @3:32
+  call interface prism/collections/collection::Collection.size: Int @3:32
+    receiver: coerce upcast: Collection<Int> @3:32
+      share: List<Int> @3:32
+        deref: List<Int> @3:32
+          local %0 s: &List<Int> @3:32
 fun main::f(s: List<Int>?): List<Int> @5:1
   local %0 s: List<Int>? (parameter)
   local %1 n: Int (val)
@@ -18,7 +19,8 @@ fun main::f(s: List<Int>?): List<Int> @5:1
         then: return: Nothing @6:20
           call prism/collections/list_of::listOf<Int>: List<Int> @6:27
             argument elements: call builtin varargList<Int>: List<Int> @6:34
-              argument e1: literal 1: Int @6:34
+              argument e1: coerce box: Any? @6:34
+                literal 1: Int @6:34
     let %1 n @7:5
       call main::size: Int @7:13
         argument s: borrow (argument): &List<Int> @7:18
@@ -26,6 +28,6 @@ fun main::f(s: List<Int>?): List<Int> @5:1
             local %0 s: List<Int>? @7:18
     tail: coerce diverge: List<Int> @8:5
       return: Nothing @8:5
-        move: List<Int> @8:12
+        share: List<Int> @8:12
           smart cast: List<Int> @8:12
             local %0 s: List<Int>? @8:12

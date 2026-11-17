@@ -521,6 +521,12 @@ impl TypeChecker {
                 ExtensionLookup::None => {}
                 found => return (found, reached),
             }
+            // An extension of a supertype applies to a value of a class or interface, as in
+            // Kotlin (`Iterable<T>.map` on a `List<Int>`): the nearest ancestor that has one,
+            // with the arguments the value gives it; the caller upcasts the receiver to it.
+            if let Some(found) = self.ancestor_extension(&reached, member) {
+                return found;
+            }
             // The members and extensions of an embedded field's type apply to its struct, whose
             // receiver converts to the field (D7 of `library-state`).
             if let Some((_, _, field_ty)) = self.embedded_field(&reached) {
@@ -552,6 +558,33 @@ impl TypeChecker {
                 _ => return (ExtensionLookup::None, reached),
             }
         }
+    }
+
+    /// The extension `member` of the nearest ancestor of `reached`, a class or interface type,
+    /// that has one, with that ancestor's type as `reached` gives its arguments. A name no
+    /// extension of the file or its imports has costs one set lookup.
+    fn ancestor_extension(&self, reached: &Type, member: &str) -> Option<(ExtensionLookup, Type)> {
+        let (Type::Class { id, .. } | Type::Interface { id, .. }) = reached else {
+            return None;
+        };
+        if !self.receiver_names.contains(member)
+            || !self.extension_keys.iter().any(|(_, name)| name == member)
+        {
+            return None;
+        }
+        for ancestor in self.types.ancestors(id) {
+            let arguments = self.arguments_toward(reached, &ancestor)?;
+            let ty = match self.object_type(&ancestor) {
+                Type::Class { id, .. } => Type::Class { id, arguments },
+                Type::Interface { id, .. } => Type::Interface { id, arguments },
+                _ => continue,
+            };
+            match self.find_extension(&ty, member) {
+                ExtensionLookup::None => {}
+                found => return Some((found, ty)),
+            }
+        }
+        None
     }
 
     /// Whether a call of `name` on a value of the class or interface type `reached` chooses

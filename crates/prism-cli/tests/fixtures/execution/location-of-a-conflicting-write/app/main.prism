@@ -1,6 +1,8 @@
 // expect: ok
-// run: 101
+// run: 0
 // entry: app/main.prism
+// Since the flag day of `kotlin-collections` a list is a shared object that no field guard
+// covers: what the old list stopped with "field accessed while borrowed" runs as Kotlin runs it (D13).
 package app
 
 import /prism/collections/list_of

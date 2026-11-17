@@ -1,17 +1,24 @@
-// expect: E5003
-import /prism/collections/list_of
+// expect: ok
+// run: 0
+// Since the flag day of `kotlin-collections` the element `get` gives is a value, which the add
+// does not move: the program runs as in Kotlin (D13).
+import /prism/collections/mutable_list_of
 import /prism/core
 
-struct Bag { var items: List<String> }
+struct Bag { var items: MutableList<String> }
 
-operator fun Bag.get(index: Int): &String = &items[index]
+operator fun Bag.get(index: Int): String = items[index]
 mut fun Bag.add(s: String) {
     items.add(s)
 }
 
 fun f() {
-    var b = Bag(listOf("a"))
-    val s = &b[0]
+    var b = Bag(mutableListOf("a"))
+    val s = b[0]
     b.add("c")
     println(s)
+}
+
+fun main() {
+    f()
 }

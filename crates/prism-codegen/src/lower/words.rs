@@ -356,6 +356,16 @@ impl<M: Module> BodyLowering<'_, '_, M> {
             Type::Nullable(inner) => (inner.as_ref().clone(), true),
             other => (other.clone(), false),
         };
+        // `Nothing` has no value, so a body never reads one: the word an override of a member
+        // of `List<Nothing>` is given (`EmptyList.contains(element: Nothing)`, called through
+        // `List<Int>`) is released and nothing is written, as Kotlin's erased parameter is
+        // never read.
+        if target == Type::Nothing && !nullable {
+            if consumed {
+                self.release_word(word)?;
+            }
+            return Ok(());
+        }
         // The result is one machine value, joined in `done`, or a nullable with a tag byte,
         // written where it lives on each path.
         let in_memory = self.is_memory(&ty);

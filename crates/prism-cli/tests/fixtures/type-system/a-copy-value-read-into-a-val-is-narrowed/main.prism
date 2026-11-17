@@ -3,10 +3,10 @@
 import /prism/collections/list_of
 import /prism/core
 
-struct Node : Copy { val n: Int? }
+data class Node(val n: Int?)
 struct Holder { var node: Node }
 
-fun g(r: &Node, h: &Holder): Int {
+fun g(r: Node, h: &Holder): Int {
     val n = r.n
     if (n != null) {
         h.node = Node(null)

@@ -1,7 +1,7 @@
 // expect: ok
 // run: 0
 // watch: edits
-import /prism/collections/list_of
+import /prism/collections/mutable_list_of
 import /prism/core
 
 // The first run stops on a runtime error with 2,000 strings and their list live, which no
@@ -9,7 +9,7 @@ import /prism/core
 fun zero(): Int = 0
 
 fun main() {
-    var kept = listOf<String>()
+    var kept = mutableListOf<String>()
     for (i in 0..<2000) {
         kept.add("item " + i.toString())
     }

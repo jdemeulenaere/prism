@@ -46,6 +46,35 @@ impl NominalId {
     pub fn builtin_range() -> Self {
         Self::new(BUILTIN_MODULE, "Range")
     }
+
+    /// Kotlin's `List` interface of `/prism/collections/list`, the type of a vararg parameter
+    /// and of an enum class's `entries` (D11 and D12 of `kotlin-collections`).
+    pub fn list_interface() -> Self {
+        Self::new(LIST_MODULE, "List")
+    }
+}
+
+/// The member file that declares `List` and `MutableList` (D-021).
+pub const LIST_MODULE: &str = "prism/collections/list";
+
+impl Type {
+    /// `List<element>`, Kotlin's read-only list interface (D11 of `kotlin-collections`).
+    pub fn list_of(element: Type) -> Type {
+        Type::Interface {
+            id: NominalId::list_interface(),
+            arguments: vec![element],
+        }
+    }
+
+    /// The element type of a `List<E>` of the interface, if this is one.
+    pub fn list_element(&self) -> Option<&Type> {
+        match self {
+            Type::Interface { id, arguments } if *id == NominalId::list_interface() => {
+                arguments.first()
+            }
+            _ => None,
+        }
+    }
 }
 
 /// A type parameter of a generic function, struct, enum, class or interface: its position in its

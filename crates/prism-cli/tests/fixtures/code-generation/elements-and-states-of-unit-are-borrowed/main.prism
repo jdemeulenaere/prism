@@ -1,6 +1,6 @@
-// expect: ok
-// run: 0
-import /prism/collections/list_of
+// expect: E4048
+// Since the flag day of `kotlin-collections` an element has a word form: a function value, `Unit`, an enum, a box or a borrow is no element yet (`E4048`, D5 and D11).
+import /prism/collections/mutable_list_of
 import /prism/compose/runtime/state
 import /prism/core
 
@@ -9,7 +9,7 @@ fun f() {}
 fun <T> count(v: &T): Int = 1
 
 fun main() {
-    val xs = listOf(f(), f())
+    val xs = mutableListOf(f(), f())
     for (x in xs) {
         println(count<Unit>(x))
     }

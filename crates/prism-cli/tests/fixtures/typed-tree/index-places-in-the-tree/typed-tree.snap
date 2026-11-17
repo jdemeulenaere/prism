@@ -1,57 +1,61 @@
 module main
-struct main::Item @2:1
-  field 0 var count: Int
+class main::Item @2:1
+  property 0 var count: Int
+public fun main::Item(count: Int): Item @2:1
+  local %0 count: Int (parameter)
+  local %1 this: Item (val)
+  block: Item @2:1
+    let %1 this @2:7
+      call builtin object: Item @2:7
+    initialize @2:12
+      target: field 0 count: Int @2:12
+        deref: Item @2:12
+          local %1 this: Item @2:12
+      value: copy: Int @2:12
+        local %0 count: Int @2:12
+    tail: move: Item @2:7
+      local %1 this: Item @2:7
 struct main::Bag @3:1
   field 0 var items: List<Item>
-fun main::Bag.get(this, index: Int): &Item @5:1
+fun main::Bag.get(this, index: Int): Item @5:1
   local %0 this: &Bag (receiver)
   local %1 index: Int (parameter)
-  borrow (written): &Item @5:43
-    index: Item @5:44
-      base: field 0 items: List<Item> @5:44
-        deref: Bag @5:44
-          local %0 this: &Bag @5:44
-      index: local %1 index: Int @5:50
-fun main::Bag.get#mut(mut this, index: Int): &mut Item @6:1
-  local %0 this: &mut Bag (receiver)
-  local %1 index: Int (parameter)
-  borrow mut (written): &mut Item @6:51
-    index: Item @6:56
-      base: field 0 items: List<Item> @6:56
-        deref: Bag @6:56
-          local %0 this: &mut Bag @6:56
-      index: local %1 index: Int @6:62
-fun main::f(b: &mut Bag): Int @8:1
+  coerce unbox: Item @5:42
+    call interface prism/collections/list::List.get: Any? @5:42
+      receiver: share: List<Item> @5:42
+        field 0 items: List<Item> @5:42
+          deref: Bag @5:42
+            local %0 this: &Bag @5:42
+      argument index: copy: Int @5:48
+        local %1 index: Int @5:48
+fun main::f(b: &mut Bag): Int @7:1
   local %0 b: &mut Bag (parameter)
-  local %1 r: &Item (val)
-  block: Int @8:25
-    assign @9:5
-      target: field 0 count: Int @9:5
-        deref: Item @9:5
-          temporary: &mut Item @9:5
-            call operator [] main::Bag.get#mut: &mut Item @9:5
-              receiver: borrow mut (receiver): &mut Bag @9:5
-                deref: Bag @9:5
-                  local %0 b: &mut Bag @9:5
-              argument index: literal 0: Int @9:7
-      value: literal 1: Int @9:18
-    let %1 r @10:5
-      borrow (written): &Item @10:20
-        deref: Item @10:21
-          temporary: &Item @10:21
-            call operator [] main::Bag.get: &Item @10:21
-              receiver: borrow (receiver): &Bag @10:21
-                deref: Bag @10:21
-                  local %0 b: &mut Bag @10:21
-              argument index: literal 1: Int @10:23
-    tail: coerce diverge: Int @11:5
-      return: Nothing @11:5
-        copy: Int @11:12
-          field 0 count: Int @11:12
-            deref: Item @11:12
-              temporary: &Item @11:12
-                call operator [] main::Bag.get: &Item @11:12
-                  receiver: borrow (receiver): &Bag @11:12
-                    deref: Bag @11:12
-                      local %0 b: &mut Bag @11:12
-                  argument index: literal 2: Int @11:14
+  local %1 r: Item (val)
+  block: Int @7:25
+    assign @8:5
+      target: field 0 count: Int @8:5
+        deref: Item @8:5
+          temporary: Item @8:5
+            call operator [] main::Bag.get: Item @8:5
+              receiver: borrow (receiver): &Bag @8:5
+                deref: Bag @8:5
+                  local %0 b: &mut Bag @8:5
+              argument index: literal 0: Int @8:7
+      value: literal 1: Int @8:18
+    let %1 r @9:5
+      call operator [] main::Bag.get: Item @9:19
+        receiver: borrow (receiver): &Bag @9:19
+          deref: Bag @9:19
+            local %0 b: &mut Bag @9:19
+        argument index: literal 1: Int @9:21
+    tail: coerce diverge: Int @10:5
+      return: Nothing @10:5
+        copy: Int @10:12
+          field 0 count: Int @10:12
+            deref: Item @10:12
+              temporary: Item @10:12
+                call operator [] main::Bag.get: Item @10:12
+                  receiver: borrow (receiver): &Bag @10:12
+                    deref: Bag @10:12
+                      local %0 b: &mut Bag @10:12
+                  argument index: literal 2: Int @10:14

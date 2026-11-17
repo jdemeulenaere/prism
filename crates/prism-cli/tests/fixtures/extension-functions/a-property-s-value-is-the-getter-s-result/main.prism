@@ -1,19 +1,19 @@
 // expect: ok
 // run: 0
-import /prism/collections/list_of
-import /prism/collections/map
+import /prism/collections/mutable_list_of
+import /prism/collections/{map, to_list}
 import /prism/core
 
-struct Team { val members: List<String> }
+data class Team(val members: MutableList<String>)
 
 val Team.first: String get() = members[0].clone()
 
-val Team.names: List<String> get() = members.map { it.clone() }
+val Team.names: MutableList<String> get() = members.map { it.clone() }.toMutableList()
 
 fun main() {
-    val t = Team(listOf("ann", "bo"))
+    val t = Team(mutableListOf("ann", "bo"))
     val s = t.first
     t.names.add("cy")
     println(s + t.first)
-    println(listOf(t).map { it.first }.size)
+    println(mutableListOf(t).map { it.first }.size)
 }

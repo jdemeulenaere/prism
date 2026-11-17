@@ -9,7 +9,7 @@
 
 use super::extensions::{Extension, ExtensionLookup, ReceiverKey};
 use super::ownership::{peel_indirection, peel_references, HEAP, RC};
-use super::{TypeChecker, IMPLICIT_PARAMETER, LIST, THIS};
+use super::{TypeChecker, IMPLICIT_PARAMETER, THIS};
 use crate::error::{MissingImplicitParameter, TypeError};
 use crate::scope::{is_type_symbol, ImportLookup, Mutability, Symbol, SymbolKind};
 use crate::types::{NominalId, Type, TypeParameter, BUILTIN_MODULE};
@@ -155,12 +155,8 @@ impl TypeChecker {
                             _ => Type::Error,
                         }
                     }
-                    LIST => {
-                        return match type_args.as_slice() {
-                            [inner] => Type::List(Box::new(self.lower_type(inner))),
-                            _ => Type::Error,
-                        }
-                    }
+                    // `List` is Kotlin's interface, a name of the member file `list` (D11 of
+                    // `kotlin-collections`), bound as any type name below.
                     RC => {
                         return match type_args.as_slice() {
                             [inner] => Type::Rc(Box::new(self.lower_type(inner))),
@@ -309,10 +305,8 @@ impl TypeChecker {
                 self.check_visibility(&sym, span);
                 Some(sym)
             }
-            Err(TypeError::UnresolvedSymbol { .. })
-                if name == HEAP || name == LIST || name == RC =>
-            {
-                // The box constructor can only be called, and `List` is a type.
+            Err(TypeError::UnresolvedSymbol { .. }) if name == HEAP || name == RC => {
+                // The box constructor can only be called.
                 self.errors.push(TypeError::BuiltinFunctionAsValue {
                     name: name.to_string(),
                     span,
@@ -640,8 +634,6 @@ impl TypeChecker {
                     Some(("'Heap'".to_string(), 1))
                 } else if name == RC {
                     Some(("'Rc'".to_string(), 1))
-                } else if name == LIST {
-                    Some(("'List'".to_string(), 1))
                 } else if is_primitive_name(name) {
                     None
                 } else {

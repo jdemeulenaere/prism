@@ -3,16 +3,18 @@ package prism.collections
 
 import /prism/core
 import /prism/core/primitives
-import array_list
-import collection
-import list
+import {array_list, collection, list}
 
 // A new list of the elements.
-public fun <T> mutableListOf(vararg elements: T): MutableList<T> = arrayListOf(*elements)
+public fun <T> mutableListOf(vararg elements: T): MutableList<T> = arrayListOfElements(elements)
 
 // A new `ArrayList` of the elements.
-public fun <T> arrayListOf(vararg elements: T): ArrayList<T> {
-    val list = ArrayList<T>(elements.size)
-    for (element in elements) list.add(element)
-    return list
+public fun <T> arrayListOf(vararg elements: T): ArrayList<T> = arrayListOfElements(elements)
+
+// The list a vararg call built for `elements`, which only this call holds (a spread copies), as
+// the `ArrayList` it is; a new one for no element, since the empty list is shared (D12 of
+// `kotlin-collections`).
+private fun <T> arrayListOfElements(elements: List<T>): ArrayList<T> {
+    if (elements is ArrayList<*>) return elements as ArrayList<T>
+    return ArrayList<T>()
 }

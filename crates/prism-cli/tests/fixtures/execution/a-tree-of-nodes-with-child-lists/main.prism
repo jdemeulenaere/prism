@@ -1,17 +1,17 @@
 // expect: ok
 // run: 0
-import /prism/collections/list_of
+import /prism/collections/mutable_list_of
 import /prism/core
 
-class Node(val name: String, var children: List<Node>)
+class Node(val name: String, var children: MutableList<Node>)
 fun Node.count(): Int {
     var n = 1
     for (c in children) n += c.count()
     return n
 }
 fun main() {
-    var root = Node("root".clone(), listOf())
-    root.children.add(Node("a".clone(), listOf(Node("b".clone(), listOf()))))
-    root.children.add(Node("c".clone(), listOf()))
+    var root = Node("root".clone(), mutableListOf())
+    root.children.add(Node("a".clone(), mutableListOf(Node("b".clone(), mutableListOf()))))
+    root.children.add(Node("c".clone(), mutableListOf()))
     println(root.count())
 }

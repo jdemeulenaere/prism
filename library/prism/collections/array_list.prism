@@ -168,7 +168,7 @@ public class ArrayList<E>(initialCapacity: Int) : MutableList<E> {
 
     override fun equals(other: Any?): Boolean {
         if (other === this) return true
-        if (other !is MutableList<*>) return false
+        if (other !is List<*>) return false
         return listsEqual(this, other)
     }
 

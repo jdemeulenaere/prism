@@ -1,37 +1,53 @@
 module main
-fun main::f(xs: &List<Int>, i: Int): Int @4:1
-  local %0 xs: &List<Int> (parameter)
+import class prism/collections/array_list::ArrayList
+  property 0 var length: Int
+  property 1 var modifications: Int
+  property 2 var storage: WordArray checked
+fun main::f(xs: &MutableList<Int>, i: Int): Int @4:1
+  local %0 xs: &MutableList<Int> (parameter)
   local %1 i: Int (parameter)
-  local %2 ys: List<Int> (var)
-  block: Int @4:36
+  local %2 ys: MutableList<Int> (var)
+  block: Int @4:43
     let %2 ys @5:5
-      call prism/collections/list_of::listOf<Int>: List<Int> @5:14
-        argument elements: call builtin varargList<Int>: List<Int> @5:21
-          argument e1: literal 1: Int @5:21
-          argument e2: literal 2: Int @5:24
+      call prism/collections/mutable_list_of::mutableListOf<Int>: MutableList<Int> @5:14
+        argument elements: call builtin varargList<Int>: List<Int> @5:28
+          argument e1: coerce box: Any? @5:28
+            literal 1: Int @5:28
+          argument e2: coerce box: Any? @5:31
+            literal 2: Int @5:31
     expression @6:5
-      call builtin add<Int>: Unit @6:5
-        receiver: borrow mut (receiver): &mut List<Int> @6:5
-          local %2 ys: List<Int> @6:5
-        argument element: copy: Int @6:12
-          index: Int @6:12
-            base: deref: List<Int> @6:12
-              local %0 xs: &List<Int> @6:12
-            index: local %1 i: Int @6:15
+      call interface prism/collections/collection::MutableCollection.add: Boolean @6:5
+        receiver: coerce upcast: MutableCollection<Int> @6:5
+          share: MutableList<Int> @6:5
+            local %2 ys: MutableList<Int> @6:5
+        argument element: coerce box: Any? @6:12
+          coerce unbox: Int @6:12
+            call interface prism/collections/list::List.get: Any? @6:12
+              receiver: coerce upcast: List<Int> @6:12
+                share: MutableList<Int> @6:12
+                  deref: MutableList<Int> @6:12
+                    local %0 xs: &MutableList<Int> @6:12
+              argument index: copy: Int @6:15
+                local %1 i: Int @6:15
     expression @7:5
       if: Unit @7:5
-        condition: call prism/collections/list::List<T>.isEmpty<Int>: Boolean @7:9
-          receiver: borrow (receiver): &List<Int> @7:9
-            local %2 ys: List<Int> @7:9
+        condition: call interface prism/collections/collection::Collection.isEmpty: Boolean @7:9
+          receiver: coerce upcast: Collection<Int> @7:9
+            share: MutableList<Int> @7:9
+              local %2 ys: MutableList<Int> @7:9
         then: return: Nothing @7:23
           literal 0: Int @7:30
     tail: coerce diverge: Int @8:5
       return: Nothing @8:5
         binary +: Int @8:12
-          call builtin size<Int>: Int @8:12
-            receiver: borrow (receiver): &List<Int> @8:12
-              local %2 ys: List<Int> @8:12
-          index: Int @8:22
-            base: deref: List<Int> @8:22
-              local %0 xs: &List<Int> @8:22
-            index: literal 0: Int @8:25
+          call interface prism/collections/collection::Collection.size: Int @8:12
+            receiver: coerce upcast: Collection<Int> @8:12
+              share: MutableList<Int> @8:12
+                local %2 ys: MutableList<Int> @8:12
+          coerce unbox: Int @8:22
+            call interface prism/collections/list::List.get: Any? @8:22
+              receiver: coerce upcast: List<Int> @8:22
+                share: MutableList<Int> @8:22
+                  deref: MutableList<Int> @8:22
+                    local %0 xs: &MutableList<Int> @8:22
+              argument index: literal 0: Int @8:25

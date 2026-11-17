@@ -1,8 +1,9 @@
-// expect: ok
-// run: 102
-// The run is checked after the error, and `main` holds the access `build` hands over with
-// the composition without having bracketed the call, so it is still held at exit: a defect
-// of the field guard that a normal return shows too, left to the memory model's migration.
+// expect: E5008
+// Since the flag day of `kotlin-collections` the element is a value, a share of the string, which
+// the composition's content captures by borrow: returning the composition returns the borrow of
+// the local, `E5008`, until closures own their captures (`shared-function-values`). Kotlin's
+// closure captures the value. Before the flag day the borrow was of the list's element, whose
+// field access the run held past `main` (a defect of the field guard, left to the migration).
 import /prism/collections/list_of
 import /prism/compose/runtime/composition
 import /prism/core
@@ -10,7 +11,7 @@ import /prism/core
 struct Bag { var items: List<String> }
 
 fun build(b: &Bag): Composition {
-    val first = &b.items[0]
+    val first = b.items[0]
     return composition { println(first) }
 }
 

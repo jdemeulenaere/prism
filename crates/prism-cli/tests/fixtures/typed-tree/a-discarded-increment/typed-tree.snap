@@ -1,9 +1,10 @@
 module main
-fun main::f(xs: &mut List<Int>, i: Int): Unit @2:1
-  local %0 xs: &mut List<Int> (parameter)
+fun main::f(xs: &mut MutableList<Int>, i: Int): Unit @2:1
+  local %0 xs: &mut MutableList<Int> (parameter)
   local %1 i: Int (parameter)
   local %2 n: Int (var)
-  block: Unit @2:35
+  local %3 index#1: Int (val)
+  block: Unit @2:42
     let %2 n @3:5
       literal 0: Int @3:13
     compound-assign + @4:5
@@ -12,17 +13,35 @@ fun main::f(xs: &mut List<Int>, i: Int): Unit @2:1
     compound-assign - @5:5
       target: local %2 n: Int @5:7
       value: literal 1: Int @5:5
-    compound-assign + @6:5
-      target: index: Int @6:5
-        base: deref: List<Int> @6:5
-          local %0 xs: &mut List<Int> @6:5
-        index: local %1 i: Int @6:8
-      value: literal 1: Int @6:5
-fun main::g(xs: &mut List<Int>, i: Int): Unit @9:1
-  local %0 xs: &mut List<Int> (parameter)
+    expression @6:5
+      block: Int @6:5
+        let %3 index#1 @6:8
+          copy: Int @6:8
+            local %1 i: Int @6:8
+        tail: coerce unbox: Int @6:5
+          call interface prism/collections/list::MutableList.set: Any? @6:5
+            receiver: share: MutableList<Int> @6:5
+              deref: MutableList<Int> @6:5
+                local %0 xs: &mut MutableList<Int> @6:5
+            argument index: copy: Int @6:8
+              local %3 index#1: Int @6:8
+            argument element: coerce box: Any? @6:5
+              binary +: Int @6:5
+                coerce unbox: Int @6:5
+                  call interface prism/collections/list::List.get: Any? @6:5
+                    receiver: coerce upcast: List<Int> @6:5
+                      share: MutableList<Int> @6:5
+                        deref: MutableList<Int> @6:5
+                          local %0 xs: &mut MutableList<Int> @6:5
+                    argument index: copy: Int @6:8
+                      local %3 index#1: Int @6:8
+                literal 1: Int @6:5
+fun main::g(xs: &mut MutableList<Int>, i: Int): Unit @9:1
+  local %0 xs: &mut MutableList<Int> (parameter)
   local %1 i: Int (parameter)
   local %2 n: Int (var)
-  block: Unit @9:35
+  local %3 index#2: Int (val)
+  block: Unit @9:42
     let %2 n @10:5
       literal 0: Int @10:13
     compound-assign + @11:5
@@ -31,9 +50,26 @@ fun main::g(xs: &mut List<Int>, i: Int): Unit @9:1
     compound-assign - @12:5
       target: local %2 n: Int @12:5
       value: literal 1: Int @12:10
-    compound-assign + @13:5
-      target: index: Int @13:5
-        base: deref: List<Int> @13:5
-          local %0 xs: &mut List<Int> @13:5
-        index: local %1 i: Int @13:8
-      value: literal 1: Int @13:14
+    expression @13:5
+      block: Int @13:5
+        let %3 index#2 @13:8
+          copy: Int @13:8
+            local %1 i: Int @13:8
+        tail: coerce unbox: Int @13:5
+          call interface prism/collections/list::MutableList.set: Any? @13:5
+            receiver: share: MutableList<Int> @13:5
+              deref: MutableList<Int> @13:5
+                local %0 xs: &mut MutableList<Int> @13:5
+            argument index: copy: Int @13:8
+              local %3 index#2: Int @13:8
+            argument element: coerce box: Any? @13:5
+              binary +: Int @13:5
+                coerce unbox: Int @13:5
+                  call interface prism/collections/list::List.get: Any? @13:5
+                    receiver: coerce upcast: List<Int> @13:5
+                      share: MutableList<Int> @13:5
+                        deref: MutableList<Int> @13:5
+                          local %0 xs: &mut MutableList<Int> @13:5
+                    argument index: copy: Int @13:8
+                      local %3 index#2: Int @13:8
+                literal 1: Int @13:14

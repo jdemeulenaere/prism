@@ -1,0 +1,12 @@
+// expect: E4048
+import /prism/collections/list_of
+import /prism/core
+
+struct Point(val x: Int)
+enum Filter { All, Done }
+
+fun f() {
+    val a = listOf(Point(1))
+    val b: List<Filter> = listOf()
+    val c = listOf({ println("x") })
+}

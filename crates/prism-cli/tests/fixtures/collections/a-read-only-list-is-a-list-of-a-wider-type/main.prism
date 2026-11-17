@@ -1,0 +1,13 @@
+// expect: ok
+// run: 0
+import /prism/collections/list_of
+import /prism/core
+
+fun count(xs: List<Any>): Int = xs.size
+
+fun main() {
+    val names: List<String> = listOf("a", "b")
+    println(count(names))
+    val all: Collection<Any?> = names
+    println(all.contains("b"))
+}

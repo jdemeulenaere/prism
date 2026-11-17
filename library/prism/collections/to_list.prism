@@ -1,0 +1,14 @@
+// `toList` and `toMutableList`: copies of a collection's elements.
+package prism.collections
+
+import {array_list, collection, iterable, iterator, list}
+
+// A new read-only list of the elements, in their order: the copy a list's `clone()` was.
+public fun <T> Iterable<T>.toList(): List<T> = toMutableList()
+
+// A new mutable list of the elements, in their order.
+public fun <T> Iterable<T>.toMutableList(): MutableList<T> {
+    val result = ArrayList<T>()
+    for (element in this) result.add(element)
+    return result
+}

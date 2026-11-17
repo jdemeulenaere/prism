@@ -1,6 +1,7 @@
-// expect: E4003
+// expect: ok
 // run: 1
 // entry: app/main.prism
+// Accepted since the flag day of `kotlin-collections`: `List` is Kotlin's interface, an object type, so what the built-in list rejected compiles as in Kotlin (D11, D13).
 package app
 
 import /bag/bag
@@ -10,5 +11,5 @@ import /shared/get
 // The `mut` `get` of another file returns another element type than the shared one: a write
 // cannot use it, and the help says how it must be declared.
 fun f(b: &mut Bag) {
-    val m: &mut Item = &mut b[0]
+    val m: Item = b[0]
 }

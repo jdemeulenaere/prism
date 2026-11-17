@@ -70,6 +70,7 @@ pub use allocation::{
     ALLOCATION_CHECK_EXIT_STATUS, FREED_BYTE, FREED_MEMORY_WRITTEN_MESSAGE, FRESH_BYTE,
     INVALID_FREE_MESSAGE, QUARANTINE_ALLOCATIONS, QUARANTINE_BYTES, TOP_LEVEL_VALUE_DROPPED,
 };
+pub use array::array_list_refill;
 pub use double::format_double;
 pub use function_value::{prism_rt_empty_environments_equal, Descriptor, FunctionValue};
 pub use functions::{

@@ -1,6 +1,7 @@
 // Running an app: its window and its frame loop.
 package prism.compose.ui
 
+import /prism/collections/{array_list, list}
 import {constraints, layout_modifier, measurable, measure_scope, modifier}
 
 // Runs an app composing `content` in a window titled `title` of `width` × `height` logical
@@ -18,7 +19,13 @@ public fun runApp(
     height,
     content,
     { element, measurable, constraints -> measureElement(element, measurable, constraints) },
+    { newMeasurableList() },
 )
+
+// A new list of measurables, which the runtime refills before each measure policy it lends it
+// to: one per depth of nested policies, replaced when a policy keeps it (D14 of
+// `kotlin-collections`).
+private fun newMeasurableList(): MutableList<Measurable> = ArrayList<Measurable>()
 
 // Runs an app of composable content, whose built-in layout modifiers `elementMeasurer` measures.
 private external fun prism_ui_run_app(
@@ -27,4 +34,5 @@ private external fun prism_ui_run_app(
     height: Int,
     content: compose () -> Unit,
     elementMeasurer: &(MeasureScope.(&ModifierElement, &Measurable, Constraints) -> MeasureResult),
+    listMaker: &() -> MutableList<Measurable>,
 )

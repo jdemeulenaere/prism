@@ -222,6 +222,36 @@ pub fn no_imports(_name: &str) -> Option<(NominalHeader, String)> {
 }
 
 impl AbiType {
+    /// The element type of a `List<E>`: Kotlin's interface of the member file
+    /// `/prism/collections/list`, the type of a vararg parameter (D12 of `kotlin-collections`).
+    pub fn list_element(&self) -> Option<&AbiType> {
+        match self {
+            AbiType::List(element) => Some(element),
+            AbiType::Nominal {
+                kind: NominalKind::Interface,
+                module,
+                name,
+                args,
+                ..
+            } if module == "prism/collections/list" && name == "List" && args.len() == 1 => {
+                args.first()
+            }
+            _ => None,
+        }
+    }
+
+    /// `List<element>`, the interface (see [`AbiType::list_element`]).
+    pub fn list_of(element: AbiType) -> Self {
+        AbiType::Nominal {
+            kind: NominalKind::Interface,
+            marker: None,
+            marker_parameters: Vec::new(),
+            module: "prism/collections/list".to_string(),
+            name: "List".to_string(),
+            args: vec![element],
+        }
+    }
+
     /// Lowers an AST type of a declaration whose type parameters are named `parameters`: a name
     /// without arguments that is one of them becomes [`AbiType::Parameter`], so a type parameter
     /// never binds to a struct of the same name. Every other nominal name is bound with `bind`.
@@ -249,10 +279,6 @@ impl AbiType {
                 // `Rc` is a reserved built-in name (D1 of `shared-references`), never bound.
                 if name == "Rc" && type_args.len() == 1 {
                     return AbiType::Rc(Box::new(lower(&type_args[0])));
-                }
-                // `List` is a reserved built-in name (D2 of `collections`), never bound.
-                if name == "List" && type_args.len() == 1 {
-                    return AbiType::List(Box::new(lower(&type_args[0])));
                 }
                 let args = type_args.iter().map(lower).collect();
                 // `Outer.Inner` names a class nested in the class `Outer` (D15 of `classes`):

@@ -8,16 +8,19 @@ import /prism/core/primitives
 import {hash_map, linked_hash_map, list, maps}
 
 // A read-only map of the pairs.
-public fun <K, V> mapOf(vararg pairs: Pair<K, V>): Map<K, V> = linkedMapOf(*pairs)
+public fun <K, V> mapOf(vararg pairs: Pair<K, V>): Map<K, V> = mapOfPairs(pairs)
 
 // A new map of the pairs.
-public fun <K, V> mutableMapOf(vararg pairs: Pair<K, V>): MutableMap<K, V> = linkedMapOf(*pairs)
+public fun <K, V> mutableMapOf(vararg pairs: Pair<K, V>): MutableMap<K, V> = mapOfPairs(pairs)
 
 // A new `HashMap` of the pairs.
-public fun <K, V> hashMapOf(vararg pairs: Pair<K, V>): HashMap<K, V> = linkedMapOf(*pairs)
+public fun <K, V> hashMapOf(vararg pairs: Pair<K, V>): HashMap<K, V> = mapOfPairs(pairs)
 
 // A new `LinkedHashMap` of the pairs.
-public fun <K, V> linkedMapOf(vararg pairs: Pair<K, V>): LinkedHashMap<K, V> {
+public fun <K, V> linkedMapOf(vararg pairs: Pair<K, V>): LinkedHashMap<K, V> = mapOfPairs(pairs)
+
+// A new map of the pairs of a vararg's list.
+private fun <K, V> mapOfPairs(pairs: List<Pair<K, V>>): LinkedHashMap<K, V> {
     val map = LinkedHashMap<K, V>(pairs.size)
     for (pair in pairs) map.put(pair.first, pair.second)
     return map

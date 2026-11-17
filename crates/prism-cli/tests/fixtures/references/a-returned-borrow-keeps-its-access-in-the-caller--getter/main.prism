@@ -1,9 +1,11 @@
 // expect: ok
-// run: 101
+// run: 0
+// Since the flag day of `kotlin-collections` a list is a shared object and its elements values: the
+// program runs as Kotlin runs it (D13).
 import /prism/collections/list_of
 import /prism/core
 
 struct Bag { var items: List<String> }
-val Bag.head: &String get() = &items[0]
+val Bag.head: String get() = items[0]
 fun f(a: &Bag, c: &Bag) { val s = a.head; c.items = listOf(); println(s) }
 fun main() { val b = Bag(listOf("x" + "y")); println(b.head); f(b, b) }

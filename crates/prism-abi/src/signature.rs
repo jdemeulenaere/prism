@@ -37,8 +37,8 @@ impl AbiParameter {
     /// The parameter as written in a signature: `name: Type`, `name: escaping () -> Unit`, or
     /// `vararg name: E` for a vararg of type `List<E>`.
     pub fn signature_text(&self) -> String {
-        match (&self.ty, self.is_vararg) {
-            (AbiType::List(element), true) => format!("vararg {}: {}", self.name, element),
+        match (self.ty.list_element(), self.is_vararg) {
+            (Some(element), true) => format!("vararg {}: {}", self.name, element),
             _ => format!("{}: {}{}", self.name, self.kind, self.ty),
         }
     }
@@ -606,12 +606,12 @@ impl ExportedSymbol {
         };
         let types: Vec<String> = params
             .iter()
-            .map(|parameter| match (&parameter.ty, parameter.is_vararg) {
-                (AbiType::List(element), true) => {
-                    format!("vararg {}", qualified_type_text(element))
-                }
-                (ty, _) => qualified_type_text(ty),
-            })
+            .map(
+                |parameter| match (parameter.ty.list_element(), parameter.is_vararg) {
+                    (Some(element), true) => format!("vararg {}", qualified_type_text(element)),
+                    _ => qualified_type_text(&parameter.ty),
+                },
+            )
             .collect();
         types.join(", ")
     }
@@ -1558,7 +1558,7 @@ impl FileAbi {
                             );
                             // A vararg's body sees the list of its written element type.
                             let ty = if p.is_vararg {
-                                AbiType::List(Box::new(lower(&p.ty)))
+                                AbiType::list_of(lower(&p.ty))
                             } else {
                                 lower(&p.ty)
                             };

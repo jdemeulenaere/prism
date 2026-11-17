@@ -2,29 +2,34 @@ module main
 fun main::g(_1: &Bag): Int @5:1
   local _0: Int (return)
   local _1 b: &Bag (argument)
-  local _2 items: &List<Int> (user)
-  local _3: Long (access record)
+  local _2 items: &Any (user)
+  local _3: Any (temporary)
   local _4: Int (temporary)
-  local _5: &List<Int> (temporary)
-  local _6: Unit (temporary)
+  local _5: Any (temporary)
+  local _6: Any (temporary)
+  local _7: Unit (temporary)
   bb0:
-    _3 = const -1L @5:1
     storage_live _2 @5:23
-    _2 = &(*_1).items (written) @5:35
-    _3 = access begin shared (*_1).items for _2 @5:35
+    storage_live _3 @5:35
+    _3 = share (*_1).items @5:35
+    _2 = &_3 (written) @5:35
     storage_live _4 @5:53
     storage_live _5 @5:53
-    _5 = &(*_2) (receiver) @5:53
-    _4 = call builtin size<Int>(move _5) -> bb1 @5:53
+    storage_live _6 @5:53
+    _6 = share (*_2) @5:53
+    _5 = move _6 @5:53
+    _4 = call interface prism/collections/collection::Collection.size[6](move _5) -> bb1 @5:53
   bb1:
-    storage_live _6 @5:45
-    _6 = call builtin println(move _4) -> bb2 @5:45
+    storage_live _7 @5:45
+    _7 = call builtin println(move _4) -> bb2 @5:45
   bb2:
+    storage_dead _7 @5:45
     storage_dead _6 @5:45
     storage_dead _5 @5:45
     storage_dead _4 @5:45
     _0 = const 1 @5:73
-    access end _3 @5:66
-    _3 = const -1L @5:66
+    drop _3 -> bb3 @5:66
+  bb3:
+    storage_dead _3 @5:66
     storage_dead _2 @5:66
     return @5:1

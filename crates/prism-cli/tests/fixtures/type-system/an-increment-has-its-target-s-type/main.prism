@@ -8,4 +8,4 @@ fun f(): Double {
     return ++d
 }
 
-fun g(xs: &mut List<Int>, i: Int): Int = --xs[i]
+fun g(xs: &mut MutableList<Int>, i: Int): Int = --xs[i]

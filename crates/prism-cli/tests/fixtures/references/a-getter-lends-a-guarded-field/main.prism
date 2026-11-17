@@ -4,5 +4,5 @@ import /prism/collections/list_of
 import /prism/core
 
 struct Bag { var items: List<String> }
-fun Bag.first(): &String = &items[0]
+fun Bag.first(): String = items[0]
 fun main() { val bag = Bag(listOf("x")); println(bag.first()); bag.items = listOf("y"); println(bag.first()) }

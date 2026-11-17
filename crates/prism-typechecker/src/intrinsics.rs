@@ -547,79 +547,6 @@ pub const CATALOG: &[Intrinsic] = &[
         "public intrinsic val String.length: Int",
         false,
     ),
-    entry(
-        LIST,
-        Some("List"),
-        "size",
-        BuiltinFunction::ListSize,
-        "public intrinsic val <T> List<T>.size: Int",
-        false,
-    ),
-    // `contains` and `indexOf` also need `==` on the element type at each call, until traits.
-    entry(
-        LIST,
-        Some("List"),
-        "contains",
-        BuiltinFunction::ListContains,
-        "public intrinsic operator fun <T> List<T>.contains(element: &T): Boolean",
-        true,
-    ),
-    entry(
-        LIST,
-        Some("List"),
-        "indexOf",
-        BuiltinFunction::ListIndexOf,
-        "public intrinsic fun <T> List<T>.indexOf(element: &T): Int",
-        true,
-    ),
-    entry(
-        LIST,
-        Some("List"),
-        "add",
-        BuiltinFunction::ListAdd,
-        "public intrinsic mut fun <T> List<T>.add(element: T): Unit",
-        false,
-    ),
-    entry(
-        LIST,
-        Some("List"),
-        "insert",
-        BuiltinFunction::ListInsert,
-        "public intrinsic mut fun <T> List<T>.insert(index: Int, element: T): Unit",
-        false,
-    ),
-    entry(
-        LIST,
-        Some("List"),
-        "removeAt",
-        BuiltinFunction::ListRemoveAt,
-        "public intrinsic mut fun <T> List<T>.removeAt(index: Int): T",
-        false,
-    ),
-    entry(
-        LIST,
-        Some("List"),
-        "removeLast",
-        BuiltinFunction::ListRemoveLast,
-        "public intrinsic mut fun <T> List<T>.removeLast(): T",
-        false,
-    ),
-    entry(
-        LIST,
-        Some("List"),
-        "reverse",
-        BuiltinFunction::ListReverse,
-        "public intrinsic mut fun <T> List<T>.reverse(): Unit",
-        false,
-    ),
-    entry(
-        LIST,
-        Some("List"),
-        "clear",
-        BuiltinFunction::ListClear,
-        "public intrinsic mut fun <T> List<T>.clear(): Unit",
-        false,
-    ),
     // The compose runtime's files (D15 of `compose-transform`, D11 of `compose-library-in-prism`):
     // the compose transform lowers every call to the compose runtime's protocol. `remember`
     // also takes up to three keys before its calculation.
@@ -883,47 +810,6 @@ mod tests {
                 "{}",
                 entry.signature
             );
-        }
-    }
-
-    #[test]
-    fn list_member_entries_match_the_built_in_signatures() {
-        for builtin in BuiltinFunction::LIST_MEMBERS {
-            let entry = lookup(LIST, Some("List"), builtin.name()).expect("an entry");
-            assert_eq!(entry.builtin, builtin);
-            let signature = builtin.list_member_signature().expect("a list member");
-            let mode = match signature.mode.as_str() {
-                "" => String::new(),
-                mode => format!("{} ", mode),
-            };
-            let parameters: Vec<String> = signature
-                .parameters
-                .iter()
-                .map(|(name, ty)| format!("{}: {}", name, ty))
-                .collect();
-            let expected = match builtin {
-                BuiltinFunction::ListSize => format!(
-                    "public intrinsic val <T> List<T>.{}: {}",
-                    builtin.name(),
-                    signature.result
-                ),
-                // `contains` serves `in` (D8 of `operator-conventions`).
-                BuiltinFunction::ListContains => format!(
-                    "public intrinsic operator {}fun <T> List<T>.{}({}): {}",
-                    mode,
-                    builtin.name(),
-                    parameters.join(", "),
-                    signature.result
-                ),
-                _ => format!(
-                    "public intrinsic {}fun <T> List<T>.{}({}): {}",
-                    mode,
-                    builtin.name(),
-                    parameters.join(", "),
-                    signature.result
-                ),
-            };
-            assert_eq!(entry.signature, expected);
         }
     }
 }

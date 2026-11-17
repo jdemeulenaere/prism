@@ -1,0 +1,12 @@
+// expect: ok
+// run: 0
+import /prism/collections/{list_of, mutable_list_of}
+import /prism/core
+
+fun main() {
+    val grid = listOf(mutableListOf(1), mutableListOf<Int>())
+    grid[1].add(2)
+    grid[0][0] = 3
+    println(grid)
+    println(grid[0][0] + grid[1][0])
+}

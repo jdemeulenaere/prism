@@ -4,7 +4,7 @@
 // Composables take the list and the items they show, and their callbacks call these methods.
 package apps.todo
 
-import /prism/collections/list_of
+import /prism/collections/mutable_list_of
 import /prism/compose/runtime/snapshot_state_list
 import /prism/compose/runtime/state
 
@@ -72,7 +72,7 @@ package fun activeCount(todos: &SnapshotStateList<Todo>): Int = todos.count { !i
 
 // `count` items titled `Item 1` to `Item <count>`, every third one done.
 package fun sampleTodos(count: Int): List<Todo> {
-    var todos: List<Todo> = listOf()
+    val todos = mutableListOf<Todo>()
     for (n in 1..count) {
         todos.add(Todo(n, "Item $n", n % 3 == 0))
     }

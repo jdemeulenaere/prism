@@ -1,10 +1,17 @@
 // expect: ok
-// run: 101
+// run: 0
+// Since the flag day of `kotlin-collections` the comparison goes on over the lists it started
+// with, as Kotlin's does: no field guard covers a list (D13).
 import /prism/collections/list_of
 import /prism/core
 
-struct Item { val s: String }
-operator fun Item.equals(o: &Item): Bool { Global.items = listOf(); return s == o.s }
+class Item(val s: String) {
+    override fun equals(o: Any?): Boolean {
+        if (o !is Item) return false
+        Global.items = listOf()
+        return s == o.s
+    }
+}
 struct Bag { var items: List<Item> }
 val Global: Bag = Bag(listOf(Item("a"), Item("b")))
 fun main() {

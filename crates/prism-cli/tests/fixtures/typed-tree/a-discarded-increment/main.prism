@@ -1,12 +1,12 @@
 // expect: ok
-fun f(xs: &mut List<Int>, i: Int) {
+fun f(xs: &mut MutableList<Int>, i: Int) {
     var n = 0
     n++
     --n
     xs[i]++
 }
 
-fun g(xs: &mut List<Int>, i: Int) {
+fun g(xs: &mut MutableList<Int>, i: Int) {
     var n = 0
     n += 1
     n -= 1

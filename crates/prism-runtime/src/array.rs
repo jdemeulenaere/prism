@@ -411,6 +411,44 @@ pub unsafe extern "C" fn prism_rt_array_fill(
     }
 }
 
+/// Makes `list`, an `ArrayList` made in Prism, hold exactly `elements`, in order, each word
+/// retained, and releases the words it held: a structural change, so its modification count
+/// moves (D14 of `kotlin-collections`, the measure policies' lists). Its array is replaced by a
+/// longer one only when `elements` do not fit, so refilling a list with as many elements as
+/// before allocates nothing.
+///
+/// # Safety
+///
+/// `list` must refer to a live `ArrayList`, laid out as [`ArrayListContents`] says, that no
+/// code reads during the call, and every word of `elements` must be a live word.
+pub unsafe fn array_list_refill(list: *mut u8, elements: &[u64]) {
+    let fields = list as *mut crate::ArrayListContents;
+    let storage = (*fields).storage;
+    let old_length = (*fields).length as usize;
+    for &word in elements {
+        crate::word::prism_rt_word_retain(word);
+    }
+    (*fields).modifications = (*fields).modifications.wrapping_add(1);
+    if (contents(storage).length as usize) < elements.len() {
+        // A longer array: the old one, released, releases the words it held.
+        let grown = allocate(ARRAY_WORD_KIND, elements.len());
+        std::ptr::copy_nonoverlapping(elements.as_ptr(), words(grown), elements.len());
+        (*fields).storage = grown;
+        (*fields).length = elements.len() as i32;
+        crate::object::prism_rt_object_release(storage);
+        return;
+    }
+    // The list's length is set first, so that a release that destroys an object never finds
+    // it holding a released word.
+    (*fields).length = elements.len() as i32;
+    let held = words(storage);
+    for index in 0..old_length.max(elements.len()) {
+        let new = elements.get(index).copied().unwrap_or(0);
+        let previous = std::mem::replace(&mut *held.add(index), new);
+        crate::word::prism_rt_word_release(previous);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -14,6 +14,25 @@ use std::cell::Cell;
 
 thread_local! {
     static PENDING: Cell<u64> = const { Cell::new(0) };
+    /// How many equality and hash entries the runtime is running, called from Rust: a word
+    /// operation of the generated code they run (the equality glue of a struct holding a list,
+    /// reached by `==` on two words) leaves an error pending rather than raise it through the
+    /// Rust frames, and the outermost word operation, called from generated code, raises it.
+    static NESTED: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Runs `entry`, an equality or hash entry the runtime calls from Rust, so that a word
+/// operation inside it leaves its error pending (D9 of `kotlin-collections`).
+pub(crate) fn nested<R>(entry: impl FnOnce() -> R) -> R {
+    NESTED.with(|nested| nested.set(nested.get() + 1));
+    let result = entry();
+    NESTED.with(|nested| nested.set(nested.get() - 1));
+    result
+}
+
+/// Whether an entry the runtime called from Rust is running.
+pub(crate) fn is_nested() -> bool {
+    NESTED.with(|nested| nested.get() != 0)
 }
 
 /// Leaves `error`, raised by an override an adapter called, for the word operation that called
@@ -52,7 +71,7 @@ pub(crate) fn is_pending() -> bool {
 /// `word` must be `0` or a share the caller owns; as for [`crate::unwind::raise`].
 #[no_mangle]
 pub unsafe extern "C" fn prism_rt_raise_pending_releasing(word: u64) {
-    if is_pending() {
+    if is_pending() && !is_nested() {
         if word != 0 {
             crate::word::prism_rt_word_release(word);
         }
@@ -67,6 +86,9 @@ pub unsafe extern "C" fn prism_rt_raise_pending_releasing(word: u64) {
 ///
 /// As for [`crate::unwind::raise`].
 pub(crate) unsafe fn raise_pending() {
+    if is_nested() {
+        return;
+    }
     if let Some(error) = take() {
         crate::unwind::raise(error)
     }

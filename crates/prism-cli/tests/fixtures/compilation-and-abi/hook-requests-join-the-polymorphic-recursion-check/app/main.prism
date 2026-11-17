@@ -1,5 +1,6 @@
-// expect: E6004
+// expect: E4048
 // entry: app/main.prism
+// Since the flag day of `kotlin-collections` `List<T>` is an interface type, whose argument `T` of a struct must be a word: `E4048` (D11); the variants without a list keep the recursion's error alone.
 package app
 
 import /prism/collections/list_of

@@ -1,2 +1,3 @@
-// expect: E4001
+// expect: E4002
+// Since the flag day of `kotlin-collections` `List` is an interface, a type and no value: `E4002` (D11).
 fun f() { val l = List }

@@ -30,10 +30,11 @@ fun main::f(_1: Any): Int @9:1
   local _27: Int (temporary)
   local _28: Any? (temporary)
   local _29: Any (temporary)
-  local _30: &Any? (temporary)
-  local _31: Int (temporary)
-  local _32: Any (temporary)
+  local _30: Any (temporary)
+  local _31: &Any? (temporary)
+  local _32: Int (temporary)
   local _33: Any (temporary)
+  local _34: Any (temporary)
   bb0:
     storage_live _2 @10:5
     _2 = const 0 @10:13
@@ -64,7 +65,7 @@ fun main::f(_1: Any): Int @9:1
     storage_live _13 @11:15
     _13 = share _3 @11:15
     _12 = move _13 @11:15
-    _10 = call interface prism/collections/collection::MutableCollection.iterator[6](move _12) -> bb6 @11:15
+    _10 = call interface prism/collections/collection::MutableCollection.iterator[8](move _12) -> bb6 @11:15
   bb5:
     storage_dead _11 @11:5
     _10 = share _3 @11:5
@@ -154,21 +155,24 @@ fun main::f(_1: Any): Int @9:1
     storage_live _27 @12:16
     storage_live _28 @12:16
     storage_live _29 @12:16
-    _29 = share _1 @12:16
-    _28 = call interface prism/collections/collection::MutableList.get[7](move _29, const 0) -> bb24 @12:16
-  bb24:
     storage_live _30 @12:16
-    _30 = &_28 (operator) @12:16
-    _27 = unbox move _30 @12:16
+    _30 = share _1 @12:16
+    _29 = move _30 @12:16
+    _28 = call interface prism/collections/list::List.get[2](move _29, const 0) -> bb24 @12:16
+  bb24:
+    storage_live _31 @12:16
+    _31 = &_28 (operator) @12:16
+    _27 = unbox move _31 @12:16
     _25 = move _26 + move _27 @12:12
-    storage_live _31 @12:24
     storage_live _32 @12:24
     storage_live _33 @12:24
-    _33 = share _1 @12:24
-    _32 = move _33 @12:24
-    _31 = call interface prism/collections/collection::Collection.size[4](move _32) -> bb25 @12:24
+    storage_live _34 @12:24
+    _34 = share _1 @12:24
+    _33 = move _34 @12:24
+    _32 = call interface prism/collections/collection::Collection.size[6](move _33) -> bb25 @12:24
   bb25:
-    _0 = move _25 + move _31 @12:12
+    _0 = move _25 + move _32 @12:12
+    storage_dead _34 @12:5
     storage_dead _33 @12:5
     storage_dead _32 @12:5
     storage_dead _31 @12:5
@@ -188,21 +192,33 @@ fun main::main(): Unit @15:1
   local _0: Unit (return)
   local _1: Int (temporary)
   local _2: Any (temporary)
-  local _3: List<Int> (temporary)
-  local _4: Unit (temporary)
+  local _3: Any (temporary)
+  local _4: Any? (temporary)
+  local _5: Any? (temporary)
+  local _6: Any? (temporary)
+  local _7: Unit (temporary)
   bb0:
     storage_live _1 @16:13
     storage_live _2 @16:15
     storage_live _3 @16:29
-    _3 = call builtin varargList<Int>(const 1, const 2, const 3) -> bb1 @16:29
+    storage_live _4 @16:29
+    _4 = box const 1 @16:29
+    storage_live _5 @16:32
+    _5 = box const 2 @16:32
+    storage_live _6 @16:35
+    _6 = box const 3 @16:35
+    _3 = call builtin varargList<Int>(move _4, move _5, move _6) -> bb1 @16:29
   bb1:
     _2 = call prism/collections/mutable_list_of::mutableListOf<Int>(move _3) -> bb2 @16:15
   bb2:
     _1 = call main::f(move _2) -> bb3 @16:13
   bb3:
-    storage_live _4 @16:5
-    _4 = call builtin println(move _1) -> bb4 @16:5
+    storage_live _7 @16:5
+    _7 = call builtin println(move _1) -> bb4 @16:5
   bb4:
+    storage_dead _7 @16:5
+    storage_dead _6 @16:5
+    storage_dead _5 @16:5
     storage_dead _4 @16:5
     storage_dead _3 @16:5
     storage_dead _2 @16:5

@@ -1847,17 +1847,29 @@ impl Validator<'_> {
                     }
                 }
             }
-            // D13 of `vararg`: one parameter `T` per element, the result `List<T>`.
+            // D12 of `kotlin-collections`: one word per element, the result `List<T>`.
             BuiltinFunction::VarargList => {
-                let element = BuiltinFunction::list_element_parameter().as_type();
+                let word = Type::Nullable(Box::new(Type::Any));
                 let shape = call.type_arguments.len() == 1
                     && !call.has_receiver
-                    && call.parameters.iter().all(|(_, ty)| *ty == element);
+                    && call.parameters.iter().all(|(_, ty)| *ty == word);
                 if !shape {
                     self.report(format!("call {} of builtin varargList is malformed", id.0));
                     return;
                 }
-                let list = Type::List(Box::new(call.type_arguments[0].clone()));
+                let list = Type::list_of(call.type_arguments[0].clone());
+                self.expect_type_of_node(id, &list, "call");
+            }
+            // A spread's copy: one collection, the result `List<T>`.
+            BuiltinFunction::VarargSpread => {
+                if call.type_arguments.len() != 1 || call.parameters.len() != 1 {
+                    self.report(format!(
+                        "call {} of builtin varargSpread is malformed",
+                        id.0
+                    ));
+                    return;
+                }
+                let list = Type::list_of(call.type_arguments[0].clone());
                 self.expect_type_of_node(id, &list, "call");
             }
             // D6 of `collections`: the member's declared signature, with the element type as the

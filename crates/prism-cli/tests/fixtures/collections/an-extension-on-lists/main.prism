@@ -4,5 +4,5 @@ fun List<Int>.sum(): Int {
     for (n in this) total += n
     return total
 }
-fun <T> List<T>.second(): &T = &this[1]
+fun <T> List<T>.second(): T = this[1]
 fun f(xs: &List<Int>): Int = xs.sum() + xs.second()

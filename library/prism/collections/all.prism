@@ -1,8 +1,10 @@
-// `all`: whether every element of a list satisfies a predicate.
+// `all`: whether every element of a collection satisfies a predicate.
 package prism.collections
 
+import {iterable, iterator}
+
 // Whether every element satisfies `predicate`, calling it in order until one does not.
-public fun <T> List<T>.all(predicate: (&T) -> Bool): Bool {
+public fun <T> Iterable<T>.all(predicate: (T) -> Boolean): Boolean {
     for (element in this) {
         if (!predicate(element)) {
             return false

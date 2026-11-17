@@ -1,0 +1,6 @@
+// No intrinsic of the catalog is an operator since the built-in list's members left it (the
+// flag day of `kotlin-collections`): an `operator` the catalog does not give stands for the
+// scenario's `operator` on `indexOf`.
+package prism.core
+
+public intrinsic operator fun Int.toShort(): Short

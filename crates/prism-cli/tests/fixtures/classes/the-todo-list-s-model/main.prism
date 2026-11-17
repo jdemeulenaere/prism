@@ -2,7 +2,7 @@
 // run: 0
 // The model classes of `docs/design/studies/user-code-samples/todo.kt`. What still differs
 // from the Kotlin text is listed in `openspec/specs/classes/rationale.md`, "Gate 1".
-import /prism/collections/list_of
+import /prism/collections/mutable_list_of
 import /prism/compose/runtime/snapshot_state_list
 import /prism/compose/runtime/state
 import /prism/core
@@ -35,8 +35,8 @@ class TodoViewModel {
 
     fun todo(index: Int): TodoItem = _todos[index]
 
-    fun visibleTodos(): List<TodoItem> {
-        var visible: List<TodoItem> = listOf()
+    fun visibleTodos(): MutableList<TodoItem> {
+        var visible: MutableList<TodoItem> = mutableListOf()
         for (item in _todos) {
             if (filter.shows(item)) {
                 visible.add(item)

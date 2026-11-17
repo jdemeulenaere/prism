@@ -1,44 +1,115 @@
 module main
-fun main::Text.plus(_1: &Text, _2: &Text): Text @4:1
-  local _0: Text (return)
-  local _1 this: &Text (argument)
-  local _2 other: &Text (argument)
+fun main::Text(_1: String, _2: Long): Rc<Text> @2:1
+  local _0: Rc<Text> (return)
+  local _1 s: String (argument)
+  local _2 #location: Long (argument)
+  local _3 this: Rc<Text> (user)
+  local _4: String? (temporary)
+  local _5: String (temporary)
+  bb0:
+    storage_live _3 @2:12
+    _3 = call builtin object(Text) -> bb1 @2:12
+  bb1:
+    storage_live _4 @2:17
+    storage_live _5 @2:17
+    _5 = share _1 @2:17
+    _4 = wrap move _5 @2:17
+    (*_3).s = move _4 @2:17
+    storage_dead _5 @2:17
+    storage_dead _4 @2:17
+    _0 = move _3 @2:12
+    drop _3 -> bb2 @2:1
+  bb2:
+    storage_dead _3 @2:1
+    drop _1 -> bb3 @2:1
+  bb3:
+    return @2:1
+fun main::Text.plus(_1: Rc<Text>, _2: &Rc<Text>): Rc<Text> @4:1
+  local _0: Rc<Text> (return)
+  local _1 this: Rc<Text> (argument)
+  local _2 other: &Rc<Text> (argument)
   local _3: String (temporary)
   local _4: &String (temporary)
   local _5: &String (temporary)
   bb0:
     storage_live _3 @4:51
+    check initialized (*_1).s /* s of main::Text */ @4:51
     storage_live _4 @4:51
-    _4 = &(*_1).s (operator) @4:51
+    _4 = &((*_1).s as payload) (operator) @4:51
+    check initialized (*(*_2)).s /* s of main::Text */ @4:55
     storage_live _5 @4:55
-    _5 = &(*_2).s (operator) @4:55
+    _5 = &((*(*_2)).s as payload) (operator) @4:55
     _3 = move _4 + move _5 @4:51
-    _0 = struct main::Text(move _3) @4:46
+    _0 = call main::Text(move _3, const caller_location) -> bb1 @4:46
+  bb1:
     storage_dead _5 @4:46
     storage_dead _4 @4:46
     storage_dead _3 @4:46
+    drop _1 -> bb2 @4:1
+  bb2:
     return @4:1
-fun main::f(_1: &mut List<Text>, _2: Int, _3: &Text): Unit @6:1
+fun main::f(_1: &mut Any, _2: Int, _3: &Rc<Text>): Unit @6:1
   local _0: Unit (return)
-  local _1 xs: &mut List<Text> (argument)
+  local _1 xs: &mut Any (argument)
   local _2 i: Int (argument)
-  local _3 t: &Text (argument)
-  local _4: Int (temporary)
-  local _5: &Text (temporary)
-  local _6: Text (temporary)
+  local _3 t: &Rc<Text> (argument)
+  local _4 index#1: Int (user)
+  local _5: Any? (temporary)
+  local _6: Any (temporary)
+  local _7: Int (temporary)
+  local _8: Any? (temporary)
+  local _9: Rc<Text> (temporary)
+  local _10: Rc<Text> (temporary)
+  local _11: Any? (temporary)
+  local _12: Any (temporary)
+  local _13: Any (temporary)
+  local _14: Int (temporary)
+  local _15: &Rc<Text> (temporary)
+  local _16: Rc<Text> (temporary)
   bb0:
     storage_live _4 @7:8
     _4 = copy _2 @7:8
     storage_live _5 @7:5
-    _5 = &(*_1)[_4] (receiver) @7:5
     storage_live _6 @7:5
-    _6 = call main::Text.plus(move _5, copy _3) -> bb1 @7:5
+    _6 = share (*_1) @7:5
+    storage_live _7 @7:8
+    _7 = copy _4 @7:8
+    storage_live _8 @7:5
+    storage_live _9 @7:5
+    storage_live _10 @7:5
+    storage_live _11 @7:5
+    storage_live _12 @7:5
+    storage_live _13 @7:5
+    _13 = share (*_1) @7:5
+    _12 = move _13 @7:5
+    storage_live _14 @7:8
+    _14 = copy _4 @7:8
+    _11 = call interface prism/collections/list::List.get[2](move _12, move _14) -> bb1 @7:5
   bb1:
-    drop (*_1)[_4] -> bb2 @7:5
+    _10 = unbox move _11 @7:5
+    storage_live _15 @7:14
+    _15 = copy _3 @7:14
+    _9 = call main::Text.plus(move _10, move _15) -> bb2 @7:5
   bb2:
-    (*_1)[_4] = move _6 @7:5
+    _8 = box move _9 @7:5
+    _5 = call interface prism/collections/list::MutableList.set[19](move _6, move _7, move _8) -> bb3 @7:5
+  bb3:
+    storage_live _16 @7:5
+    _16 = unbox move _5 @7:5
+    drop _16 -> bb4 @7:5
+  bb4:
+    storage_dead _16 @7:5
+    storage_dead _15 @7:5
+    storage_dead _14 @7:5
+    storage_dead _13 @7:5
+    storage_dead _12 @7:5
+    storage_dead _11 @7:5
+    storage_dead _10 @7:5
+    storage_dead _9 @7:5
+    storage_dead _8 @7:5
+    storage_dead _7 @7:5
     storage_dead _6 @7:5
     storage_dead _5 @7:5
     storage_dead _4 @7:5
-    _0 = const () @6:46
+    _0 = const () @6:53
     return @6:1

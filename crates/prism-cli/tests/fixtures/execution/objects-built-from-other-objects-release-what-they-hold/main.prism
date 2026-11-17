@@ -1,12 +1,12 @@
 // expect: ok
 // run: 0
-import /prism/collections/list_of
+import /prism/collections/mutable_list_of
 import /prism/core
 
 class Leaf(val name: String)
 
 class Branch(val left: Leaf, val right: Leaf) {
-    var extra: List<Leaf> = listOf()
+    var extra: MutableList<Leaf> = mutableListOf()
 }
 
 class Tree(val root: Branch) {

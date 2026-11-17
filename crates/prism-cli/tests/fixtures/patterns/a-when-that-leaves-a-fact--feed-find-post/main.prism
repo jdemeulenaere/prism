@@ -12,7 +12,7 @@ data class Post(val id: Int, val title: String)
 
 enum FeedUiState { Loading, Success(List<Post>), Error(String) }
 
-fun findPost(state: &FeedUiState, id: Int): (&Post)? {
+fun findPost(state: &FeedUiState, id: Int): Post? {
     val posts = when (state) {
         FeedUiState.Success(val posts) -> posts
         else -> return null

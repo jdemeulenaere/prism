@@ -45,11 +45,7 @@ package class TodoList {
 }
 
 // Which items the list shows.
-package enum Filter : Copy {
-    All
-    Active
-    Done
-}
+package enum class Filter { All, Active, Done }
 
 // Every filter, in the order the filter row shows them.
 package val Filters: List<Filter> = listOf(Filter.All, Filter.Active, Filter.Done)

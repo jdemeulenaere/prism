@@ -2,7 +2,7 @@
 // run: 0
 import /prism/core
 import /prism/collections/list_of
-struct Dp : Copy { val value: Int }
+data class Dp(val value: Int)
 struct Modifier : Copy { val tag: Int }
 fun Modifier.padding(all: Dp): Modifier = Modifier(1)
 fun Modifier.padding(horizontal: Dp = Dp(0), vertical: Dp = Dp(0)): Modifier = Modifier(2)

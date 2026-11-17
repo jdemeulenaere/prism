@@ -7,16 +7,19 @@ import /prism/core/primitives
 import {hash_set, list, set}
 
 // A read-only set of the elements.
-public fun <T> setOf(vararg elements: T): Set<T> = linkedSetOf(*elements)
+public fun <T> setOf(vararg elements: T): Set<T> = setOfElements(elements)
 
 // A new set of the elements.
-public fun <T> mutableSetOf(vararg elements: T): MutableSet<T> = linkedSetOf(*elements)
+public fun <T> mutableSetOf(vararg elements: T): MutableSet<T> = setOfElements(elements)
 
 // A new `HashSet` of the elements.
-public fun <T> hashSetOf(vararg elements: T): HashSet<T> = linkedSetOf(*elements)
+public fun <T> hashSetOf(vararg elements: T): HashSet<T> = setOfElements(elements)
 
 // A new `LinkedHashSet` of the elements.
-public fun <T> linkedSetOf(vararg elements: T): LinkedHashSet<T> {
+public fun <T> linkedSetOf(vararg elements: T): LinkedHashSet<T> = setOfElements(elements)
+
+// A new set of the elements of a vararg's list.
+private fun <T> setOfElements(elements: List<T>): LinkedHashSet<T> {
     val set = LinkedHashSet<T>(elements.size)
     for (element in elements) set.add(element)
     return set

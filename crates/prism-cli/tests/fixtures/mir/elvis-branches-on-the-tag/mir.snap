@@ -1,13 +1,14 @@
 module main
-fun main::f(_1: List<Int>?): List<Int> @3:1
-  local _0: List<Int> (return)
-  local _1 n: List<Int>? (argument)
-  local _2: List<Int>? (temporary)
+fun main::f(_1: Any?): Any @3:1
+  local _0: Any (return)
+  local _1 n: Any? (argument)
+  local _2: Any? (temporary)
   local _3: Int (temporary)
-  local _4: List<Int> (temporary)
+  local _4: Any (temporary)
+  local _5: Any? (temporary)
   bb0:
     storage_live _2 @3:35
-    _2 = move _1 @3:35
+    _2 = share _1 @3:35
     storage_live _3 @3:35
     _3 = discriminant _2 @3:35
     switch move _3 [0 -> bb2, otherwise -> bb1] @3:35
@@ -16,10 +17,13 @@ fun main::f(_1: List<Int>?): List<Int> @3:1
     goto -> bb5 @3:35
   bb2:
     storage_live _4 @3:47
-    _4 = call builtin varargList<Int>(const 1) -> bb3 @3:47
+    storage_live _5 @3:47
+    _5 = box const 1 @3:47
+    _4 = call builtin varargList<Int>(move _5) -> bb3 @3:47
   bb3:
     _0 = call prism/collections/list_of::listOf<Int>(move _4) -> bb4 @3:40
   bb4:
+    storage_dead _5 @3:40
     storage_dead _4 @3:40
     goto -> bb5 @3:35
   bb5:

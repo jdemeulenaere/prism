@@ -12,7 +12,7 @@
 // twice: recomposing runs the counter and its label again with the new count.
 package run
 
-import /prism/collections/{join_to_string, list_of, map}
+import /prism/collections/{join_to_string, list_of, map, mutable_list_of, to_list}
 import /prism/compose/runtime/composition
 import /prism/compose/runtime/state
 import /prism/core
@@ -97,14 +97,14 @@ fun main() {
     val describeLimit = describer("limit")
     println(describeLimit(LIMIT))
 
-    var squares = listOf<Int>()
+    val squares = mutableListOf<Int>()
     for (n in 1..5) squares.add(n * n)
     squares[0] = 100
-    for (s in &mut squares) {
-        *s += 1
+    for (i in squares.indices) {
+        squares[i] += 1
     }
     val removed = squares.removeAt(1)
-    val kept = squares.clone()
+    val kept = squares.toList()
     squares.clear()
     var total = 0
     for (s in kept) total += s

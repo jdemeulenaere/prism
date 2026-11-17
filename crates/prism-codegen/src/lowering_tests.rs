@@ -1117,50 +1117,6 @@ fn every_kind_of_environment_runs() {
     assert_eq!(checked(|| assert_eq!(allocated(123), 126)), 2);
 }
 
-// Lists (D13 to D15 of `collections`).
-
-const LISTS: &str = "\
-struct User : Clone { val name: String, val id: Int }\n\
-struct Marker : Copy {}\n\
-fun ints(n: Int): Int { var xs = listOf<Int>(); for (i in 0..<n) xs.add(i); xs.insert(0, 100); val first = xs.removeAt(0); val last = xs.removeLast(); xs.reverse(); var sum = 0; for (x in xs) sum += x; return sum + first + last + xs.size }\n\
-fun strings(): Int { var names = listOf(\"a\".clone(), \"bb\".clone()); names.add(3.toString()); names[0] = \"cccc\".clone(); val copy = names.clone(); names.clear(); return copy[0].length + copy.size + names.size + copy.indexOf(\"bb\") }\n\
-fun users(): Int { var users = listOf(User(\"a\".clone(), 1), User(\"b\".clone(), 2)); val cloned = users.clone(); users[1] = User(\"c\".clone(), 3); var total = 0; for (u in &mut users) total += u.id; if (cloned == listOf(User(\"a\", 1), User(\"b\", 2))) total += 10; return total }\n\
-fun markers(): Int { var ms = listOf<Marker>(); for (i in 0..<5) ms.add(Marker()); ms.removeLast(); return ms.size }\n\
-fun empty(): Int { val xs = listOf<String>(); return xs.size + xs.indexOf(\"a\") }\n";
-
-#[test]
-fn lists_hold_move_clone_and_free_their_elements() {
-    let program = compile(LISTS);
-    let ints: IntToInt = function(&program, "main::ints");
-    let strings: ToInt = function(&program, "main::strings");
-    let users: ToInt = function(&program, "main::users");
-    let made = checked(|| {
-        assert_eq!(ints(10), 36 + 100 + 9 + 9);
-        assert_eq!(strings(), 4 + 3 + 1);
-        assert_eq!(users(), 1 + 3 + 10);
-    });
-    // The lists' buffers and the one string made at run time: a clone of a literal shares
-    // its static object (D10 of `strings-as-objects`).
-    assert!(made > 5, "{}", made);
-    // Growth by doubling from 4: 0, then 4, 8, 16 for twenty adds.
-    let grown = checked(|| assert_eq!(ints(20), (0..19).sum::<i32>() + 100 + 19 + 19));
-    assert_eq!(grown, 4, "{}", grown);
-}
-
-#[test]
-fn empty_lists_and_zero_sized_elements_allocate_nothing() {
-    // The scenario "Empty lists and lists of zero-sized elements allocate nothing" of the
-    // `code-generation` delta of `collections`.
-    let program = compile(LISTS);
-    let markers: ToInt = function(&program, "main::markers");
-    let empty: ToInt = function(&program, "main::empty");
-    let made = checked(|| {
-        assert_eq!(markers(), 4);
-        assert_eq!(empty(), -1);
-    });
-    assert_eq!(made, 0);
-}
-
 /// compose: "A compose entry point declared with the wrong signature".
 #[test]
 fn a_compose_entry_point_declared_with_the_wrong_signature() {
@@ -1796,7 +1752,6 @@ fn types_that_hold_references_and_types_that_are_traced() {
          enum Tree { Tip(Int), Branch(Heap<Tree>, Heap<Tree>) }\n\
          enum Shared { Tip, Branch(Heap<Shared>, Rc<Leaf>) }\n\
          struct Callback { val run: () -> Unit }\n\
-         struct Lists { val all: List<Deep> }\n\
          struct Borrower { val n: Int }\n",
     );
     let types = &file.types;
@@ -1813,7 +1768,6 @@ fn types_that_hold_references_and_types_that_are_traced() {
         (Type::Heap(Box::new(share.clone())), true, true),
         (Type::plain_struct(main("Holder")), true, true),
         (Type::plain_struct(main("Deep")), true, true),
-        (Type::plain_struct(main("Lists")), true, true),
         // A type that reaches itself through boxes and nothing else.
         (Type::plain_enum(main("Tree")), false, false),
         (Type::plain_enum(main("Shared")), true, true),
@@ -1969,7 +1923,7 @@ fn a_frame_and_its_records_in_the_ir_dump() {
 #[test]
 fn no_frame_without_a_value_to_release() {
     let file =
-        lower_source("fun half(n: Int): Int = n / 2\nfun first(xs: &List<Int>): Int = xs[0]\n");
+        lower_source("fun half(n: Int): Int = n / 2\nfun first(s: &String): Int = s.length\n");
     let dump = crate::dump::dump_file(&file).expect("it lowers");
     for function in ["main::half", "main::first"] {
         let ir = function_ir(&dump, function);

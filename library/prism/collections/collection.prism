@@ -1,7 +1,5 @@
 // `Collection` and `MutableCollection`, as Kotlin's `kotlin.collections.Collection` and
-// `MutableCollection`; and `MutableList` until the flag day of `kotlin-collections` (task 5.4),
-// when it joins `List` in `list.prism`: it declares `List`'s members itself and extends
-// `MutableCollection` directly until then.
+// `MutableCollection`.
 package prism.collections
 
 import iterable
@@ -16,6 +14,14 @@ public interface Collection<out E> : Iterable<E> {
     public operator fun contains(element: @UnsafeVariance E): Boolean
 
     public fun containsAll(elements: Collection<@UnsafeVariance E>): Boolean
+
+    // Whether the collection has an element. Kotlin's `Collection<T>.isNotEmpty()` and
+    // `Collection<*>.indices` extensions are members here, so that a file that names no
+    // collection finds them on one it reaches (D-021 reads this file only on a mention).
+    public fun isNotEmpty(): Boolean = !isEmpty()
+
+    // The valid indices, `0..<size`.
+    public val indices: Range get() = 0..<size
 }
 
 // A collection that elements can be added to and removed from. Each answers whether the
@@ -34,25 +40,4 @@ public interface MutableCollection<E> : Collection<E>, MutableIterable<E> {
     public fun retainAll(elements: Collection<E>): Boolean
 
     public fun clear(): Unit
-}
-
-// Elements in an order, read and written by their index from 0, which may be added and removed
-// anywhere. An index outside `0..<size` raises `IndexOutOfBoundsException`.
-public interface MutableList<E> : MutableCollection<E> {
-    public operator fun get(index: Int): E
-
-    public fun indexOf(element: @UnsafeVariance E): Int
-
-    public fun lastIndexOf(element: @UnsafeVariance E): Int
-
-    // Replaces the element at `index` and gives the element it replaced.
-    public operator fun set(index: Int, element: E): E
-
-    // Inserts `element` at `index`, moving the elements from `index` on one place up.
-    public fun add(index: Int, element: E): Unit
-
-    public fun addAll(index: Int, elements: Collection<E>): Boolean
-
-    // Removes the element at `index` and gives it.
-    public fun removeAt(index: Int): E
 }

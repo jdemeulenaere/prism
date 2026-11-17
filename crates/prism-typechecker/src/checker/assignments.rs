@@ -241,17 +241,24 @@ impl TypeChecker {
                         let indexed = match self.builder.kind(node) {
                             ExpressionKind::Call(call) => match call.arguments.first() {
                                 Some(Argument::Written(receiver)) => {
-                                    peel_indirection(&self.ty(*receiver)).to_string()
+                                    Some(peel_indirection(&self.ty(*receiver)).clone())
                                 }
-                                _ => "...".to_string(),
+                                _ => None,
                             },
-                            _ => "...".to_string(),
+                            _ => None,
                         };
-                        format!(
-                            "the element is a value its 'get' operator computes: declare 'operator mut fun {}.set(..., value: {})' to assign it, or a 'get' returning a borrow",
-                            indexed,
-                            self.ty(node)
-                        )
+                        match indexed {
+                            // A read-only collection (D11 of `kotlin-collections`).
+                            Some(collection) if self.is_collection(&collection) => format!(
+                                "a '{}' is read-only: declare it a 'MutableList', built with 'mutableListOf()', to write its elements",
+                                collection
+                            ),
+                            indexed => format!(
+                                "the element is a value its 'get' operator computes: declare 'operator mut fun {}.set(..., value: {})' to assign it, or a 'get' returning a borrow",
+                                indexed.map_or_else(|| "...".to_string(), |ty| ty.to_string()),
+                                self.ty(node)
+                            ),
+                        }
                     } else {
                         "the characters of a string cannot be assigned: strings are immutable"
                             .to_string()

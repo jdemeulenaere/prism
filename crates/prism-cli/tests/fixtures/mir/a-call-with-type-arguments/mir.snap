@@ -7,14 +7,14 @@ fun <T> main::id(_1: T): T @2:1
     drop _1 -> bb1 @2:1
   bb1:
     return @2:1
-fun main::f(_1: List<Int>): List<Int> @3:1
-  local _0: List<Int> (return)
-  local _1 s: List<Int> (argument)
-  local _2: List<Int> (temporary)
+fun main::f(_1: Any): Any @3:1
+  local _0: Any (return)
+  local _1 s: Any (argument)
+  local _2: Any (temporary)
   bb0:
     storage_live _2 @3:37
-    _2 = move _1 @3:37
-    _0 = call main::id<List<Int>>(move _2) -> bb1 @3:34
+    _2 = share _1 @3:37
+    _0 = call main::id<Any>(move _2) -> bb1 @3:34
   bb1:
     storage_dead _2 @3:34
     drop _1 -> bb2 @3:1

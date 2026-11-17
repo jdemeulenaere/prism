@@ -1,2 +1,3 @@
-// expect: E4027
+// expect: E4027 E4048
+// Since the flag day of `kotlin-collections` `List<T>` is an interface type, whose argument `T` of a struct must be a word: `E4048` (D11); the variants without a list keep the recursion's error alone.
 struct Bag<T> { val n: Int = Bag<List<T>>().n + 1 }

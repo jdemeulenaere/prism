@@ -2,27 +2,72 @@ module main
 fun main::f(_1: Int): Int @4:1
   local _0: Int (return)
   local _1 i: Int (argument)
-  local _2 xs: List<Int> (user, var)
-  local _3: List<Int> (temporary)
-  local _4: Int (temporary)
-  local _5: Int (temporary)
+  local _2 xs: Any (user, var)
+  local _3: Any (temporary)
+  local _4: Any? (temporary)
+  local _5: Any? (temporary)
+  local _6: Any? (temporary)
+  local _7: Any (temporary)
+  local _8: Int (temporary)
+  local _9: Any? (temporary)
+  local _10: &Any? (temporary)
+  local _11: Int (temporary)
+  local _12: Any? (temporary)
+  local _13: Any (temporary)
+  local _14: Any (temporary)
+  local _15: &Any? (temporary)
   bb0:
     storage_live _2 @5:5
-    storage_live _3 @5:21
-    _3 = call builtin varargList<Int>(const 1, const 2) -> bb1 @5:21
+    storage_live _3 @5:28
+    storage_live _4 @5:28
+    _4 = box const 1 @5:28
+    storage_live _5 @5:31
+    _5 = box const 2 @5:31
+    _3 = call builtin varargList<Int>(move _4, move _5) -> bb1 @5:28
   bb1:
-    _2 = call prism/collections/list_of::listOf<Int>(move _3) -> bb2 @5:14
+    _2 = call prism/collections/mutable_list_of::mutableListOf<Int>(move _3) -> bb2 @5:14
   bb2:
+    storage_dead _5 @5:5
+    storage_dead _4 @5:5
     storage_dead _3 @5:5
-    storage_live _4 @6:8
-    _4 = copy _1 + const 1 @6:8
-    _2[_4] = const 3 @6:5
-    storage_dead _4 @6:5
-    storage_live _5 @7:15
-    _5 = const 0 @7:15
-    _0 = copy _2[_5] @7:12
-    storage_dead _5 @7:5
-    drop _2 -> bb3 @7:5
+    storage_live _6 @6:5
+    storage_live _7 @6:5
+    _7 = share _2 @6:5
+    storage_live _8 @6:8
+    _8 = copy _1 + const 1 @6:8
+    storage_live _9 @6:17
+    _9 = box const 3 @6:17
+    _6 = call interface prism/collections/list::MutableList.set[19](move _7, move _8, move _9) -> bb3 @6:5
   bb3:
+    storage_live _10 @6:5
+    _10 = &_6 (operator) @6:5
+    storage_live _11 @6:5
+    _11 = unbox move _10 @6:5
+    storage_dead _11 @6:5
+    storage_dead _10 @6:5
+    storage_dead _9 @6:5
+    storage_dead _8 @6:5
+    storage_dead _7 @6:5
+    drop _6 -> bb4 @6:5
+  bb4:
+    storage_dead _6 @6:5
+    storage_live _12 @7:12
+    storage_live _13 @7:12
+    storage_live _14 @7:12
+    _14 = share _2 @7:12
+    _13 = move _14 @7:12
+    _12 = call interface prism/collections/list::List.get[2](move _13, const 0) -> bb5 @7:12
+  bb5:
+    storage_live _15 @7:12
+    _15 = &_12 (operator) @7:12
+    _0 = unbox move _15 @7:12
+    storage_dead _15 @7:5
+    storage_dead _14 @7:5
+    storage_dead _13 @7:5
+    drop _12 -> bb6 @7:5
+  bb6:
+    storage_dead _12 @7:5
+    drop _2 -> bb7 @7:5
+  bb7:
     storage_dead _2 @7:5
     return @4:1

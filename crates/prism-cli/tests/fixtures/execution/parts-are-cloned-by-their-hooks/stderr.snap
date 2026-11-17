@@ -1,0 +1,10 @@
+error[E4048]: type argument 'Ticket' of 'mutableListOf' is not an object: a type argument of a class or an interface has a word form
+  --> main.prism:12:85
+   12 | fun main() { val p = Pass(Ticket(2), "ada").clone(); println(p.ticket.id); val xs = mutableListOf(Ticket(3), Ticket(4)).clone(); println(xs[1].id); val h = Heap(Ticket(5)).clone(); println(h.id); println(copyOf(&Ticket(6)).id) }
+      |                                                                                     ^
+   = help: a struct is not an object yet, so a 'Ticket' cannot be a type argument of a class; declare it as a data class
+error[E4006]: unknown field 'clone' on type 'MutableList<Ticket>'
+  --> main.prism:12:85
+   12 | fun main() { val p = Pass(Ticket(2), "ada").clone(); println(p.ticket.id); val xs = mutableListOf(Ticket(3), Ticket(4)).clone(); println(xs[1].id); val h = Heap(Ticket(5)).clone(); println(h.id); println(copyOf(&Ticket(6)).id) }
+      |                                                                                     ^
+   = help: a collection is an object, shared rather than cloned: copy its elements with 'toList()' or 'toMutableList()' ('import /prism/collections/to_list')

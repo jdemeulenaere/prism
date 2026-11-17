@@ -123,6 +123,17 @@ impl FunctionValue {
         crate::unwind::protected_call1(code, self.environment as u64).0
     }
 
+    /// Calls the value as a `() -> T` function whose `T` is one word (an object, an interface
+    /// value, a word), and gives its error and the word it returned, owned by the caller.
+    ///
+    /// # Safety
+    ///
+    /// The value must be a live function value of such a type.
+    pub unsafe fn call_returning_word(&self) -> (ErrorWord, u64) {
+        let code = (*(*self.descriptor).slot).load(Ordering::Acquire);
+        crate::unwind::protected_call1(code, self.environment as u64)
+    }
+
     /// Calls the value as a `(Bool) -> Unit` function with `value`, passed as one byte, 0 or 1,
     /// as closure code takes a `Bool`.
     ///

@@ -1,15 +1,22 @@
 // expect: ok
-// run: 101
+// run: 0
+// Since the flag day of `kotlin-collections` the comparison goes on over the lists it started
+// with, as Kotlin's does: no field guard covers a list (D13).
 import /prism/collections/list_of
 import /prism/core
 
-struct Key { val k: String }
+class Key(val k: String) {
+    override fun equals(other: Any?): Boolean {
+        if (other !is Key) return false
+        G.boxed.items = listOf()
+        return k == other.k
+    }
+}
 struct Box { var items: List<Key> }
 struct Holder { var boxed: Box }
 
 val G: Holder = Holder(Box(listOf(Key("a"), Key("b"))))
 
-operator fun Key.equals(other: &Key): Bool { G.boxed.items = listOf(); return k == other.k }
 
 fun same(b: &Box, o: &Box): Bool = b == o
 

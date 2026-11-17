@@ -173,7 +173,7 @@ impl TypeChecker {
     pub(super) fn check_type_parameter_names(&mut self, parameters: &[prism_ast::TypeParameter]) {
         const BUILT_IN: &[&str] = &[
             "Byte", "Short", "Int", "Long", "Float", "Double", "Bool", "Boolean", "Char", "String",
-            "Unit", "Nothing", "Heap", "List", "Rc", "Any",
+            "Unit", "Nothing", "Heap", "Rc", "Any",
         ];
         let mut seen = HashSet::new();
         for parameter in parameters {
@@ -347,7 +347,7 @@ impl TypeChecker {
                 name.as_str(),
                 "Byte" | "Short" | "Int" | "Long" | "Float" | "Double"
             );
-            if name == HEAP || name == LIST || name == RC || name == "Any" || number {
+            if name == HEAP || name == RC || name == "Any" || number {
                 self.errors.push(TypeError::BuiltinNameDeclared {
                     name: name.clone(),
                     span,
@@ -1133,7 +1133,7 @@ impl TypeChecker {
     pub(super) fn parameter_type(&mut self, p: &prism_ast::Param) -> Type {
         let ty = self.lower_type(&p.ty);
         if p.is_vararg && ty != Type::Error {
-            Type::List(Box::new(ty))
+            Type::list_of(ty)
         } else {
             ty
         }
@@ -1428,7 +1428,20 @@ impl TypeChecker {
             parameter.is_word = parameter.is_word
                 || written
                     .iter()
-                    .any(|ty| self.gives_to_object(ty, &parameter.name));
+                    .any(|ty| self.gives_to_object(ty, &parameter.name))
+                // A vararg's elements are a `List`'s (D12 of `kotlin-collections`).
+                || f.params.iter().any(|param| {
+                    param.is_vararg
+                        && matches!(
+                            &(match &param.ty.kind {
+                                prism_ast::types::TypeKind::Nullable(inner) => inner.as_ref(),
+                                _ => &param.ty,
+                            })
+                            .kind,
+                            prism_ast::types::TypeKind::Named { name, type_args }
+                                if *name == parameter.name && type_args.is_empty()
+                        )
+                });
         }
         if f.type_parameters
             .iter()

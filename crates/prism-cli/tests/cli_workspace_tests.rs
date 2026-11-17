@@ -1596,11 +1596,15 @@ import /prism/core
 
 class Todo(val id: Int, val title: String)
 
-fun eat(todos: List<Todo?>): Int = todos.size
+// A struct holding a class: a list is shared since the flag day of `kotlin-collections`, so the
+// moved value is a struct's.
+struct Bag(val todo: Todo?)
+
+fun eat(todos: Bag): Int = 1
 "#;
     let moved = r#"
 fun main() {
-    val todos: List<Todo?> = listOf(Todo(1, "a"))
+    val todos: Bag = Bag(Todo(1, "a"))
     println(eat(todos))
     println(eat(todos))
 }
@@ -1636,7 +1640,7 @@ fun main() {
         stderr
     };
     let stderr = check("moved.prism", moved);
-    let note = "   = note: 'todos' has type 'List<Todo?>', which is not 'Copy'\n";
+    let note = "   = note: 'todos' has type 'Bag', which is not 'Copy'\n";
     assert!(stderr.contains(note), "{}", stderr);
     let stderr = check("borrowed.prism", borrowed);
     for expected in [

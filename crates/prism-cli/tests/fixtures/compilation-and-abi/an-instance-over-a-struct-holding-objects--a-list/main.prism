@@ -1,7 +1,6 @@
 // expect: ok
 // run: 0
 import /prism/core
-import /prism/collections/{list, list_of}
 interface Shape {
     fun area(): Int
 }
@@ -14,10 +13,14 @@ data class Items(val n: Int)
 class Plain(val n: Int)
 struct Holder(val items: Items, val shape: Shape, val plain: Plain?, val size: Int)
 fun holder(n: Int): Holder = Holder(Items(n), Square(n), null, n)
+// Since the flag day of `kotlin-collections` a struct is no element of a list (`E4048`, D5): the
+// instance over a struct holding objects is a generic function's, which takes, gives and drops
+// them (a list's glue was before), and the struct's own equality compares what it returns.
+fun <T> pick(a: T, first: Boolean, b: T): T = if (first) a else b
 fun main() {
-    val xs = listOf(holder(2))
-    println(xs[0].size)
-    println(xs == listOf(holder(2)))
-    println(xs == listOf(holder(3)))
-    println(listOf(Holder(Items(2), Square(2), Plain(2), 2)) == listOf(Holder(Items(2), Square(2), Plain(2), 2)))
+    val x = pick(holder(2), true, holder(5))
+    println(x.size)
+    println(pick(holder(2), false, holder(2)) == holder(2))
+    println(pick(holder(3), true, holder(2)) == holder(2))
+    println(pick(Holder(Items(2), Square(2), Plain(2), 2), true, holder(1)) == Holder(Items(2), Square(2), Plain(2), 2))
 }

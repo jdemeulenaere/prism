@@ -1,12 +1,16 @@
-error[E4017]: cannot use '+=' on an element of 'xs': the consuming 'Text.plus' would move it out, and only a whole variable can be moved and assigned back
-  --> main.prism:12:5
-   12 |     xs[i] += t
+error[E4048]: type argument 'Text' of type 'MutableList' is not an object: a type argument of a class or an interface has a word form
+  --> main.prism:12:28
+   12 | fun f(xs: &mut MutableList<Text>, i: Int, t: &Text) {
+      |                            ^
+   = help: a struct is not an object yet, so a 'Text' cannot be a type argument of a class; declare it as a data class
+error[E4017]: cannot move out of an element of 'xs': its type 'Text' is not 'Copy', and a move takes a whole value
+  --> main.prism:13:5
+   13 |     xs[i] += t
       |     ^
-   = help: declare it with a shared receiver, 'operator fun Text.plus', which borrows the target in place
-   = help: or move the value into a 'var', use '+=' on it there and put the result back
+   = help: borrow it instead: '&xs[index#1]'
 error[E4017]: cannot use '+=' on field 't' of 'h': the consuming 'Text.plus' would move it out, and only a whole variable can be moved and assigned back
-  --> main.prism:16:5
-   16 |     h.t += t
+  --> main.prism:17:5
+   17 |     h.t += t
       |     ^
    = help: declare it with a shared receiver, 'operator fun Text.plus', which borrows the target in place
    = help: or move the value into a 'var', use '+=' on it there and put the result back

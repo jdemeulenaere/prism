@@ -1,5 +1,5 @@
 // expect: ok
-struct Matrix { val columns: Int, var cells: List<Double> }
+struct Matrix { val columns: Int, var cells: MutableList<Double> }
 
 operator fun Matrix.get(row: Int, column: Int): Double = cells[row * columns + column]
 operator mut fun Matrix.set(row: Int, column: Int, value: Double) {

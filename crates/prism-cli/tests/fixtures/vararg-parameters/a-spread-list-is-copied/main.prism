@@ -1,0 +1,13 @@
+// expect: ok
+// run: 0
+import /prism/collections/{list_of, mutable_list_of, set_of}
+import /prism/core
+
+fun <T> keep(vararg xs: T): List<T> = xs
+
+fun main() {
+    val source = mutableListOf(1, 2)
+    val kept = keep(*source)
+    source.add(3)
+    println("$kept $source ${listOf(*setOf(4, 5))}")
+}

@@ -1,8 +1,8 @@
 // expect: ok
-import /prism/collections/list_of
+import /prism/collections/mutable_list_of
 
 fun f(): String {
-    var names = listOf("a", "b")
+    var names = mutableListOf("a", "b")
     val first = names.removeAt(0)
     return first
 }

@@ -1,24 +1,30 @@
 module main
 phase elaborated
-fun main::greet(_1: &List<Int>): Int @2:1
+fun main::greet(_1: &Any): Int @2:1
   local _0: Int (return)
-  local _1 s: &List<Int> (argument)
+  local _1 s: &Any (argument)
   bb0:
     _0 = const 1 @2:33
     return @2:1
-fun main::f(_1: List<Int>, _2: Int): () -> Int @3:1
+fun main::f(_1: Any, _2: Int): () -> Int @3:1
   local _0: () -> Int (return)
-  local _1 s: List<Int> (argument)
+  local _1 s: Any (argument)
   local _2 n: Int (argument)
+  local _3: Any (temporary)
   bb0:
-    _0 = closure main::f#closure0 [move _1, copy _2] @3:42
+    storage_live _3 @3:50
+    _3 = share _1 @3:50
+    _0 = closure main::f#closure0 [move _3, copy _2] @3:42
+    storage_dead _3 @3:42
+    drop _1 -> bb1 @3:1
+  bb1:
     return @3:1
 closure main::f#closure0(): Int @3:42
   local _0: Int (return)
-  local _1 s: List<Int> (capture)
+  local _1 s: Any (capture)
   local _2 n: Int (capture)
   local _3: Int (temporary)
-  local _4: &List<Int> (temporary)
+  local _4: &Any (temporary)
   bb0:
     storage_live _3 @3:44
     storage_live _4 @3:50

@@ -1,17 +1,17 @@
 // expect: ok
 // run: 0
 import /prism/collections/for_each
-import /prism/collections/list_of
+import /prism/collections/mutable_list_of
 import /prism/core
 
-struct Builder { var lines: List<String> }
+struct Builder { var lines: MutableList<String> }
 
 mut fun Builder.line(s: String) {
     lines.add(s)
 }
 
-fun build(content: mut Builder.() -> Unit): List<String> {
-    var b = Builder(listOf())
+fun build(content: mut Builder.() -> Unit): MutableList<String> {
+    var b = Builder(mutableListOf())
     b.content()
     content(&mut b)
     val (lines) = b

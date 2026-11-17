@@ -1066,6 +1066,7 @@ impl Codec for BuiltinFunction {
             BuiltinFunction::EnumHash => 83,
             BuiltinFunction::EnumCompare => 84,
             BuiltinFunction::EnumValueOf => 85,
+            BuiltinFunction::VarargSpread => 86,
         });
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -1120,6 +1121,7 @@ impl Codec for BuiltinFunction {
             83 => BuiltinFunction::EnumHash,
             84 => BuiltinFunction::EnumCompare,
             85 => BuiltinFunction::EnumValueOf,
+            86 => BuiltinFunction::VarargSpread,
             _ => return None,
         })
     }

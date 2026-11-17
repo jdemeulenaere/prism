@@ -1021,93 +1021,6 @@ fn constructing_a_share_in_the_ir_dump() {
     );
 }
 
-/// code-generation: "Trace glue in the IR dump" (D8 of `object-headers`): the trace glue of a
-/// constructed type that can hold a share calls its visitor for a nullable share only when it
-/// is not `null`, and in a loop over the elements of a list of shares; a type that holds no
-/// share has none.
-#[test]
-fn trace_glue_in_the_ir_dump() {
-    let dump = clif_of(
-        "trace_glue",
-        &[],
-        "import /prism/collections/list_of\nstruct Leaf { val name: String }\n\
-         struct Node { var next: Rc<Node>?, val items: List<Rc<Leaf>>, val name: String }\n\
-         fun leaf(): Rc<Leaf> = Rc(Leaf(\"l\"))\n\
-         fun node(): Rc<Node> = Rc(Node(null, listOf(), \"n\"))\n",
-    );
-    let headers = function_headers(&dump);
-    assert!(
-        !headers.contains(&"main#trace(main::Leaf)"),
-        "{:?}",
-        headers
-    );
-    // Glue comes after the file's functions.
-    let position = |name: &str| {
-        headers
-            .iter()
-            .position(|header| *header == name)
-            .unwrap_or_else(|| panic!("no {} in {:?}", name, headers))
-    };
-    assert!(position("main#trace(main::Node)") > position("main::node"));
-    assert!(position("main#trace(main::Node)") > position("main::leaf"));
-    let trace = function_ir(&dump, "main#trace(main::Node)");
-    // The value's address, the visitor and its context word.
-    assert!(
-        trace.lines().next().unwrap().contains("(i64, i64, i64)"),
-        "{}",
-        trace
-    );
-    assert!(trace.contains("prism_rt_stack_check_failed"), "{}", trace);
-    // Two calls of the visitor, v1, with its context, v2.
-    let visits: Vec<usize> = trace
-        .match_indices("call_indirect")
-        .map(|(at, _)| at)
-        .filter(|at| trace[*at..].lines().next().unwrap().contains("v1(v2, "))
-        .collect();
-    assert_eq!(visits.len(), 2, "{}", trace);
-    // The first on a path taken only when `next`, the word at the value's address, is not 0.
-    let test = trace
-        .find("load.i64 notrap aligned v0\n")
-        .expect("a load of `next`");
-    let branch = test + trace[test..].find("brif").expect("a test of `next`");
-    assert!(branch < visits[0], "{}", trace);
-    let tested = trace[..test].rsplit('\n').next().unwrap();
-    let next = tested.trim().split(' ').next().unwrap();
-    assert!(next.starts_with('v'), "{}", tested);
-    let branch_line = trace[branch..].lines().next().unwrap();
-    assert!(
-        branch_line.contains(&format!("brif {}, ", next)),
-        "{}",
-        trace
-    );
-    assert!(
-        trace[visits[0]..]
-            .lines()
-            .next()
-            .unwrap()
-            .contains(&format!("v1(v2, {})", next)),
-        "{}",
-        trace
-    );
-    // The second in a loop over the elements of `items`: after a comparison of the index with
-    // the list's size, in a block that jumps back to the loop's header.
-    let compare = trace.find("icmp slt").expect("the loop's test");
-    assert!(compare < visits[1], "{}", trace);
-    let header = trace[..compare]
-        .rfind("\nblock")
-        .map(|at| &trace[at + 1..])
-        .unwrap();
-    let header = header.split('(').next().unwrap();
-    assert!(
-        trace[visits[1]..].contains(&format!("jump {}(", header)),
-        "{}",
-        trace
-    );
-    // Nothing is dropped, freed or entered: the trace calls only its visitor.
-    assert!(!trace.contains("prism_rt_object"), "{}", trace);
-    assert!(!trace.contains("#drop("), "{}", trace);
-}
-
 /// code-generation: "A unit that only drops a share has no glue for its contents" (D4 of
 /// `object-headers`): release goes through the object's own descriptor, so the unit that
 /// clones and drops a share defines neither a descriptor nor drop glue of the contents, and the
@@ -1171,81 +1084,6 @@ fn equality_glue_in_the_ir_dump() {
     assert!(calls_directly(glue, "main#equals(main::Expr)"), "{}", glue);
     let same = function_ir(&dump, "main::same");
     assert!(calls_directly(same, "main#equals(main::Expr)"), "{}", same);
-    fs::remove_dir_all(&directory).ok();
-}
-
-/// code-generation: "The bounds check in the IR dump" (D8 of `collections`).
-#[test]
-fn the_bounds_check_in_the_ir_dump() {
-    let directory = single_file(
-        "list_bounds_check",
-        "fun get(xs: &List<Int>, i: Int): Int = xs[i]\n",
-    );
-    let dump = prism(&["dump-clif", "main.prism"], &directory);
-    assert_eq!(dump.status.code(), Some(0), "{}", stderr(&dump));
-    let dump = stdout(&dump);
-    let get = function_ir(&dump, "main::get");
-    // The size is the word at offset 8, compared unsigned with the index sign-extended to a word.
-    assert!(get.contains("load.i64 notrap aligned "), "{}", get);
-    assert!(get.contains("+8\n"), "{}", get);
-    assert!(
-        get.contains("sextend.i64") && get.contains("icmp uge"),
-        "{}",
-        get
-    );
-    // The failure raises (D9 of `error-unwinding`).
-    assert!(calls_directly(get, "prism_rt_raise_list_index"), "{}", get);
-    fs::remove_dir_all(&directory).ok();
-}
-
-/// code-generation: "List glue in the IR dump" (D15 of `collections`).
-#[test]
-fn list_glue_in_the_ir_dump() {
-    let directory = single_file("list_glue", "fun f(xs: List<String>) {}\n");
-    let dump = prism(&["dump-clif", "main.prism"], &directory);
-    assert_eq!(dump.status.code(), Some(0), "{}", stderr(&dump));
-    let dump = stdout(&dump);
-    assert_eq!(
-        function_headers(&dump),
-        ["main::f", "main#drop(List<String>)"]
-    );
-    assert!(
-        calls_directly(function_ir(&dump, "main::f"), "main#drop(List<String>)"),
-        "{}",
-        dump
-    );
-    let glue = function_ir(&dump, "main#drop(List<String>)");
-    assert!(
-        calls_directly(glue, "prism_rt_object_release_at"),
-        "{}",
-        glue
-    );
-    assert!(calls_directly(glue, "prism_rt_list_free"), "{}", glue);
-    // Each element is released before the buffer is freed.
-    let drop = calls_of(glue, "prism_rt_object_release_at")[0];
-    let free = calls_of(glue, "prism_rt_list_free")[0];
-    let (drop, free) = (glue.find(drop).unwrap(), glue.find(free).unwrap());
-    assert!(drop < free, "{}", glue);
-    fs::remove_dir_all(&directory).ok();
-}
-
-/// code-generation: "List equality glue in the IR dump" (D15 of `collections`).
-#[test]
-fn list_equality_glue_in_the_ir_dump() {
-    let directory = single_file(
-        "list_equality_glue",
-        "fun same(a: &List<Int>, b: &List<Int>): Bool = a == b\n",
-    );
-    let dump = prism(&["dump-clif", "main.prism"], &directory);
-    assert_eq!(dump.status.code(), Some(0), "{}", stderr(&dump));
-    let dump = stdout(&dump);
-    assert!(
-        function_headers(&dump).contains(&"main#equals(List<Int>)"),
-        "{}",
-        dump
-    );
-    let same = function_ir(&dump, "main::same");
-    assert!(calls_directly(same, "main#equals(List<Int>)"), "{}", same);
     fs::remove_dir_all(&directory).ok();
 }
 
@@ -3011,9 +2849,9 @@ fn allocations_of_a_counter() {
 /// `pool-allocator`).
 #[test]
 fn frame_statistics_count_a_handlers_allocations() {
-    let source = "import /prism/collections/list\nimport /prism/collections/list_of\nimport /prism/compose/material3/button\nimport /prism/compose/material3/text\nimport /prism/compose/runtime/snapshot_state_list\nimport /prism/compose/ui/run_app\nimport /prism/core
+    let source = "import /prism/collections/mutable_list_of\nimport /prism/compose/material3/button\nimport /prism/compose/material3/text\nimport /prism/compose/runtime/snapshot_state_list\nimport /prism/compose/ui/run_app\nimport /prism/core
 fun work() {
-    var xs = listOf<String>()
+    val xs = mutableListOf<String>()
     for (i in 0..<1000) { xs.add(\"s\" + i.toString()) }
 }
 fun main() { runApp(width = 400, height = 300) { Button(onClick = { work() }) { Text(\"go\") } } }
@@ -3266,29 +3104,6 @@ fn equality_expansion_calling_equals() {
     );
     assert!(!same.contains("prism_rt_string_equals"), "{}", same);
     assert!(same.contains("icmp eq"), "{}", same);
-}
-
-/// code-generation: "List search calling equals" (`operator-conventions`): the index-of glue of
-/// `List<User>` calls `User.equals` for each element.
-#[test]
-fn list_search_calling_equals() {
-    let directory = single_file(
-        "list_search_calling_equals",
-        &format!(
-            "{}fun has(xs: &List<User>, u: &User): Bool = xs.contains(u)\nfun main() {{}}\n",
-            USER_WITH_EQUALS
-        ),
-    );
-    let output = prism(&["dump-clif", "main.prism"], &directory);
-    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
-    let dump = stdout(&output);
-    let glue = function_ir(&dump, "main#indexOf(List<main::User>)");
-    assert!(
-        glue.contains("symbol %\"main::main.User.equals#slot\"") && calls_user_code(glue),
-        "{}",
-        glue
-    );
-    assert!(!glue.contains("prism_rt_string_equals"), "{}", glue);
 }
 
 // --- Drop and clone hooks (drop-and-clone-hooks)
@@ -3644,35 +3459,6 @@ fn counting_a_word_in_the_ir_dump() {
         !headers
             .iter()
             .any(|header| header.contains("#drop(Any") || header.contains("#clone(Any")),
-        "{:?}",
-        headers
-    );
-}
-
-/// code-generation: "Glue of a list of words" (D10 of `uniform-words`): the glue of a list
-/// of words calls the runtime's entries for each element, and no glue of `Any`.
-#[test]
-fn glue_of_a_list_of_words() {
-    let dump = clif_of(
-        "word_list_glue",
-        &[],
-        "fun f(xs: List<Any?>): List<Any?> = xs.clone()\n",
-    );
-    let clone = function_ir(&dump, "main#clone(List<Any?>)");
-    assert!(calls_directly(clone, "prism_rt_word_clone_at"), "{}", clone);
-    let drop = function_ir(&dump, "main#drop(List<Any?>)");
-    assert!(calls_directly(drop, "prism_rt_word_release_at"), "{}", drop);
-    for ir in [clone, drop] {
-        assert!(!ir.contains("#clone(Any"), "{}", ir);
-        assert!(!ir.contains("#drop(Any"), "{}", ir);
-    }
-    let headers = function_headers(&dump);
-    assert_eq!(
-        headers
-            .iter()
-            .filter(|header| header.contains('#'))
-            .collect::<Vec<_>>(),
-        [&"main#clone(List<Any?>)", &"main#drop(List<Any?>)"],
         "{:?}",
         headers
     );

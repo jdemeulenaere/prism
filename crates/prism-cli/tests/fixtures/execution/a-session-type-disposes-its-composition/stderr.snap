@@ -1,0 +1,5 @@
+error[E4048]: type argument 'Session' of 'listOf' is not an object: a type argument of a class or an interface has a word form
+  --> main.prism:14:59
+   14 | fun main() { val a = open(); val b = a.clone(); val all = listOf(open(), open()); val boxed = Heap(open()); println("done") }
+      |                                                           ^
+   = help: a struct is not an object yet, so a 'Session' cannot be a type argument of a class; declare it as a data class

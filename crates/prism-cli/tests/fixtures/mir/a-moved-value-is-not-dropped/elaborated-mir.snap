@@ -1,25 +1,27 @@
 module main
 phase elaborated
-fun main::take(_1: List<Int>): Unit @2:1
+fun main::take(_1: Any): Unit @2:1
   local _0: Unit (return)
-  local _1 s: List<Int> (argument)
+  local _1 s: Any (argument)
   bb0:
     _0 = const () @2:24
     drop _1 -> bb1 @2:1
   bb1:
     return @2:1
-fun main::f(_1: List<Int>): Unit @3:1
+fun main::f(_1: Any): Unit @3:1
   local _0: Unit (return)
-  local _1 s: List<Int> (argument)
-  local _2: List<Int> (temporary)
+  local _1 s: Any (argument)
+  local _2: Any (temporary)
   local _3: Unit (temporary)
   bb0:
     storage_live _2 @3:28
-    _2 = move _1 @3:28
+    _2 = share _1 @3:28
     storage_live _3 @3:23
     _3 = call main::take(move _2) -> bb1 @3:23
   bb1:
     storage_dead _3 @3:23
     storage_dead _2 @3:23
     _0 = const () @3:21
+    drop _1 -> bb2 @3:1
+  bb2:
     return @3:1

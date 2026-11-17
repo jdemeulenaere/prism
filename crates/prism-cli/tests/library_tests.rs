@@ -104,6 +104,9 @@ fn the_files_of_each_directory() {
             "fold",
             "sum_of",
             "join_to_string",
+            "to_list",
+            "reverse",
+            "vararg_list",
         ])
     );
     assert_eq!(
@@ -364,7 +367,6 @@ fn the_member_modules_declare_members_of_built_in_types() {
             "prism/core/primitives",
             "prism/core/conversions",
             "prism/core/bits",
-            "prism/collections/list",
         ]
     );
     for (source, names) in [
@@ -375,6 +377,10 @@ fn the_member_modules_declare_members_of_built_in_types() {
         ("fun f(i: Iterator<Int>) {}", true),
         ("fun f(c: Collection<Int>) {}", true),
         ("fun f(c: MutableIterable<Int>) {}", true),
+        // A vararg parameter and an enum class's `entries` are lists the text does not name
+        // (D12 of `kotlin-collections`).
+        ("fun f(vararg xs: Int) {}", true),
+        ("enum class Mode { On, Off }", true),
     ] {
         assert_eq!(
             prism_library::names_a_collection(source),
@@ -455,6 +461,7 @@ fn the_member_modules_declare_members_of_built_in_types() {
             "Collection",
             "Iterable",
             "Iterator",
+            "List",
             "Map",
             "Map.Entry",
             "MutableCollection",
@@ -541,15 +548,6 @@ fn declarations_of_the_core_module() {
                 "public intrinsic fun Boolean.xor(other: Boolean): Boolean",
             ][..],
         ),
-        (
-            "prism/collections/list",
-            &[
-                "public intrinsic val <T> List<T>.size: Int",
-                "public fun <T> List<T>.isEmpty(): Boolean",
-                "public val <T> List<T>.indices: Range",
-                "public intrinsic mut fun <T> List<T>.add(element: T): Unit",
-            ][..],
-        ),
     ] {
         let texts = texts_of(module);
         for expected in declarations {
@@ -576,15 +574,15 @@ fn declarations_of_the_core_module() {
             "public intrinsic fun <T> println(value: &T): Unit"
         ]
     );
-    let list = source_of("prism/collections/list");
-    let ordinary = list.replace(
-        "public intrinsic mut fun <T> List<T>.add(element: T): Unit",
-        "public mut fun <T> List<T>.add(element: T): Unit {}",
+    let conversions = source_of("prism/core/conversions");
+    let ordinary = conversions.replace(
+        "public intrinsic fun Int.toLong(): Long",
+        "public fun Int.toLong(): Long = 0L",
     );
-    assert_ne!(list, ordinary);
+    assert_ne!(conversions, ordinary);
     assert_ne!(
-        abi_of("prism/collections/list", &list).abi_hash,
-        abi_of("prism/collections/list", &ordinary).abi_hash
+        abi_of("prism/core/conversions", &conversions).abi_hash,
+        abi_of("prism/core/conversions", &ordinary).abi_hash
     );
 }
 

@@ -1,6 +1,6 @@
 // expect: ok
 // run: 0
-import /prism/collections/list_of
+import /prism/collections/mutable_list_of
 import /prism/core
 
 struct Item {
@@ -10,14 +10,14 @@ struct Item {
 
 // Removes the done items: the `if` is a statement, so `removeAt`'s item and `i += 1` need no
 // common type, and each removed item is dropped where its branch discards it.
-fun clearDone(items: &mut List<Rc<Item>>) {
+fun clearDone(items: &mut MutableList<Rc<Item>>) {
     var i = 0
     while (i < items.size) {
         if (items[i].done) items.removeAt(i) else i += 1
     }
 }
 
-fun step(names: &mut List<String>, n: Int) {
+fun step(names: &mut MutableList<String>, n: Int) {
     if (n == 0) names.removeAt(0) else if (n == 1) names.add("one") else {
         names.removeAt(names.size - 1)
     }
@@ -37,10 +37,10 @@ fun step(names: &mut List<String>, n: Int) {
 }
 
 fun main() {
-    var items = listOf(Rc(Item("a", true)), Rc(Item("b", false)), Rc(Item("c", true)))
+    var items = mutableListOf(Rc(Item("a", true)), Rc(Item("b", false)), Rc(Item("c", true)))
     clearDone(&mut items)
     println(items[0].name)
-    var names = listOf("a", "b", "c", "d", "e", "f", "g", "h")
+    var names = mutableListOf("a", "b", "c", "d", "e", "f", "g", "h")
     step(&mut names, 0)
     step(&mut names, 1)
     step(&mut names, 7)

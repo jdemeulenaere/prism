@@ -1,4 +1,6 @@
-// expect: E4017
+// expect: ok
+// Accepted since the flag day of `kotlin-collections`: a list is a shared object, so what the
+// old list rejected for its single owner compiles (D13).
 fun sum(vararg xs: Int): Int = xs.size
 
 fun f(numbers: &List<Int>): Int = sum(*numbers)

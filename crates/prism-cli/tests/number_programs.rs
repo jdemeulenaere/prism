@@ -1443,7 +1443,7 @@ fn statement_text(statement: &Statement, names: &Names, indent: usize, out: &mut
             let elements: Vec<String> = elements.iter().map(text).collect();
             let _ = writeln!(
                 out,
-                "{}var {} = listOf<{}>({})",
+                "{}val {} = mutableListOf<{}>({})",
                 pad,
                 names.lists[*list],
                 names.list_types[*list].name(),
@@ -1518,7 +1518,7 @@ fun takeLong(x: Long): Long = x\n";
 
 fn prism_source(program: &Program) -> String {
     format!(
-        "import /prism/collections/list\nimport /prism/collections/list_of\nimport /prism/core\n\n{}\nfun main() {{\n{}}}\n",
+        "import /prism/collections/mutable_list_of\nimport /prism/core\n\n{}\nfun main() {{\n{}}}\n",
         HELPERS, program.body
     )
 }

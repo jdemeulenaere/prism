@@ -12,11 +12,12 @@ fun main::f(b: &Bag): Int @4:1
     argument f: closure () captures [borrow %0 *b]: () -> Int @4:27
       block: Int @4:29
         tail: binary +: Int @4:29
-          call builtin size<Int>: Int @4:29
-            receiver: borrow (receiver): &List<Int> @4:29
-              field 0 items: List<Int> @4:29
-                deref: Bag @4:29
-                  local %0 b: &Bag @4:29
+          call interface prism/collections/collection::Collection.size: Int @4:29
+            receiver: coerce upcast: Collection<Int> @4:29
+              share: List<Int> @4:29
+                field 0 items: List<Int> @4:29
+                  deref: Bag @4:29
+                    local %0 b: &Bag @4:29
           field 1 count: Int @4:44
             deref: Bag @4:44
               local %0 b: &Bag @4:44

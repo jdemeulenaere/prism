@@ -1,2 +1,2 @@
-panic: field accessed while borrowed
-  at main.prism:13:9
+panic: ConcurrentModificationException
+  at main.prism:12:5

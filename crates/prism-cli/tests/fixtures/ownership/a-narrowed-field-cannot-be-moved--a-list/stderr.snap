@@ -1,7 +1,0 @@
-error[E4017]: cannot move out of field 'nick' of 'u': its type 'List<Int>' is not 'Copy', and a move takes a whole value
-  --> main.prism:8:12
-    8 |     return u.nick
-      |            ^
-   = help: borrow it instead: '&u.nick'
-   = help: or clone it: 'u.nick.clone()'
-   = help: or take the value apart: 'val (nick) = u'

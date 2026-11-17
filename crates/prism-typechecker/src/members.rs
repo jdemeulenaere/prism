@@ -203,10 +203,10 @@ mod tests {
     #[test]
     fn the_member_scope_holds_the_members_of_built_in_types_only() {
         let members = test_members();
-        assert!(members.declares("size") && members.declares("toString"));
-        assert!(members.declares("length") && members.declares("add"));
-        // Members written in Prism are members too (D3 of `core-library-in-prism`).
-        assert!(members.declares("isEmpty") && members.declares("indices"));
+        assert!(members.declares("length") && members.declares("toString"));
+        // The collection interfaces' members are their own, not members of built-in types,
+        // since the flag day of `kotlin-collections`.
+        assert!(!members.declares("add"));
         // Functions and helpers are imported, not members.
         assert!(!members.declares("println") && !members.declares("listOf"));
         assert!(!members.declares("map") && !members.declares("forEach"));

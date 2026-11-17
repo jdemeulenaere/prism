@@ -1,12 +1,14 @@
 // expect: ok
-// run: 101
-import /prism/collections/list_of
+// run: 0
+// Since the flag day of `kotlin-collections` a list is a shared object that no field guard
+// covers: what the old list stopped with "field accessed while borrowed" runs as Kotlin runs it (D13).
+import /prism/collections/mutable_list_of
 import /prism/core
 
-struct Bag { var items: List<List<String>> }
+struct Bag { var items: MutableList<MutableList<String>> }
 // The loop walks an element of `bag.items` through `xs`, which holds no access of its own: the
 // caller's argument holds `bag.items`, which the element write takes exclusively.
-fun h(xs: &List<List<String>>, b: &Bag) {
-    for (x in xs[0]) { b.items[0] = listOf(); println(x) }
+fun h(xs: &MutableList<MutableList<String>>, b: &Bag) {
+    for (x in xs[0]) { b.items[0] = mutableListOf(); println(x) }
 }
-fun main() { val bag = Bag(listOf(listOf("a"))); h(bag.items, bag) }
+fun main() { val bag = Bag(mutableListOf(mutableListOf("a"))); h(bag.items, bag) }

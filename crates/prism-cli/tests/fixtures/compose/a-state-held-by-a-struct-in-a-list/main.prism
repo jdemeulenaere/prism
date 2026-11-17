@@ -4,7 +4,7 @@ import /prism/collections/list_of
 import /prism/compose/runtime/state
 import /prism/core
 
-struct Todo { val title: String, val done: MutableState<Bool> }
+class Todo(val title: String, val done: MutableState<Bool>)
 fun main() {
     val todos = listOf(Todo("a" + "b", mutableStateOf(false)), Todo("c" + "d", mutableStateOf(false)))
     todos[1].done.value = true

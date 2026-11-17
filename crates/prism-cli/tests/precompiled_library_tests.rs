@@ -429,7 +429,7 @@ fn a_cold_start_compiles_no_library_file() {
             .collect();
         let (library, own): (Vec<&str>, Vec<&str>) =
             files.iter().partition(|line| line.contains(" prism/"));
-        assert!(library.len() >= 5, "{}", stderr);
+        assert!(library.len() >= 4, "{}", stderr);
         assert!(
             library.iter().all(|line| line.starts_with("precompiled ")),
             "{}",

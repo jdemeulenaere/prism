@@ -1,0 +1,8 @@
+// expect: E4004
+// `MutableList<E>` is invariant: a list of strings is not given where a list of anything is
+// taken (as an argument, the scenario's `E4004`; a `val` of that type is `E4002`).
+fun take(ys: MutableList<Any>) {}
+
+fun f(xs: MutableList<String>) {
+    take(xs)
+}

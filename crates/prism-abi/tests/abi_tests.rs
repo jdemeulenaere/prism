@@ -326,12 +326,10 @@ mod tests {
 
     #[test]
     fn test_lists_are_recorded_structurally_and_hash_their_elements() {
-        // D2 of `collections`: `List` is built in, never bound to a declaration.
+        // Since the flag day of `kotlin-collections`, `List` is the interface of a member file,
+        // bound like any name (here, with no import, unbound).
         let ints = extract("public fun f(xs: List<Int>): Int = 1\n");
-        assert_eq!(
-            first_param(&ints),
-            &AbiType::List(Box::new(AbiType::Prim(prism_abi::PrimKind::Int)))
-        );
+        assert!(!matches!(first_param(&ints), AbiType::List(_)));
         assert_eq!(first_param(&ints).to_string(), "List<Int>");
         let nullable = extract("public fun f(xs: List<Int?>): Int = 1\n");
         assert_eq!(first_param(&nullable).to_string(), "List<Int?>");

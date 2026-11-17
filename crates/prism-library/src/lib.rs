@@ -174,6 +174,10 @@ pub const MODULES: &[(&str, &str)] = &[
         include_str!("../../../library/prism/collections/none.prism"),
     ),
     (
+        "prism/collections/reverse",
+        include_str!("../../../library/prism/collections/reverse.prism"),
+    ),
+    (
         "prism/collections/set",
         include_str!("../../../library/prism/collections/set.prism"),
     ),
@@ -188,6 +192,14 @@ pub const MODULES: &[(&str, &str)] = &[
     (
         "prism/collections/sum_of",
         include_str!("../../../library/prism/collections/sum_of.prism"),
+    ),
+    (
+        "prism/collections/to_list",
+        include_str!("../../../library/prism/collections/to_list.prism"),
+    ),
+    (
+        "prism/collections/vararg_list",
+        include_str!("../../../library/prism/collections/vararg_list.prism"),
     ),
     (
         "prism/text/case",
@@ -487,8 +499,7 @@ pub const NAME_MODULES: &[&str] = &[
 ];
 
 /// The member modules that every workspace file reads: those that declare members of the
-/// built-in types (`42.toString()`, `s.length`, and until the flag day of `kotlin-collections`
-/// the built-in list's `xs.size`), which any expression of the file may reach. The other member
+/// built-in types (`42.toString()`, `s.length`), which any expression of the file may reach. The other member
 /// modules, the declaration files of the collection interfaces, are read by a workspace file
 /// only when it can name one of their interfaces ([`names_a_collection`]): a program that names
 /// no collection pays nothing for them (the owner's decision of 2026-11-17 in
@@ -498,17 +509,18 @@ pub const MEMBERS_OF_BUILT_IN_TYPES: &[&str] = &[
     "prism/core/primitives",
     "prism/core/conversions",
     "prism/core/bits",
-    "prism/collections/list",
 ];
 
 /// Whether `source` can name one of the twelve collection interfaces of [`NAME_MODULES`]: each
 /// of `Iterator`, `MutableIterator`, `Iterable`, `MutableIterable`, `Collection`,
 /// `MutableCollection`, `List`, `MutableList`, `Set`, `MutableSet`, `Map` and `MutableMap`
-/// contains `Iter`, `Collection`, `List`, `Set` or `Map`. A text that holds one of them
-/// elsewhere (a comment, `MapView`) reads the files too, which is only work. A function of the
+/// contains `Iter`, `Collection`, `List`, `Set` or `Map`; and a file that declares a `vararg`
+/// parameter or an enum class (whose `entries` is a `List`) makes a `List` without naming it
+/// (D12 of `kotlin-collections`). A text that holds one of them elsewhere (a comment,
+/// `MapView`) reads the files too, which is only work. A function of the
 /// file's text, so a file's inputs are still read from the file itself.
 pub fn names_a_collection(source: &str) -> bool {
-    ["Iter", "Collection", "List", "Set", "Map"]
+    ["Iter", "Collection", "List", "Set", "Map", "vararg", "enum"]
         .iter()
         .any(|part| source.contains(part))
 }

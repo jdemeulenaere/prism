@@ -1,13 +1,13 @@
 // expect: ok
 // run: 101
-import /prism/collections/list_of
+import /prism/collections/mutable_list_of
 import /prism/core
 
-struct Bag { var items: List<String> }
-val Global: Bag = Bag(listOf("a", "b"))
+struct Bag { var items: MutableList<String> }
+val Global: Bag = Bag(mutableListOf("a", "b"))
 // `&mut Global.items` crosses the top-level value, a shared layer: it takes the field
 // exclusively, so the loop's shared access fails before `clear` could free `s`.
-fun evil(xs: &mut List<String>) {
+fun evil(xs: &mut MutableList<String>) {
     for (s in Global.items) {
         xs.clear()
         println(s)

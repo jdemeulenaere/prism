@@ -1,9 +1,9 @@
 module main
-fun main::h(_1: List<Int>): List<Int> @3:1
-  local _0: List<Int> (return)
-  local _1 s: List<Int> (argument)
+fun main::h(_1: Any): Any @3:1
+  local _0: Any (return)
+  local _1 s: Any (argument)
   bb0:
-    _0 = move _1 @3:34
+    _0 = share _1 @3:34
     drop _1 -> bb1 @3:1
   bb1:
     return @3:1

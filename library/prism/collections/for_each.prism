@@ -1,15 +1,17 @@
-// `forEach` and `forEachIndexed`: an action on each element of a list.
+// `forEach` and `forEachIndexed`: an action on each element of a collection.
 package prism.collections
 
+import {iterable, iterator}
+
 // Calls `action` on each element, in order.
-public fun <T> List<T>.forEach(action: (&T) -> Unit) {
+public fun <T> Iterable<T>.forEach(action: (T) -> Unit) {
     for (element in this) {
         action(element)
     }
 }
 
 // Calls `action` on each element, in order, with its index.
-public fun <T> List<T>.forEachIndexed(action: (Int, &T) -> Unit) {
+public fun <T> Iterable<T>.forEachIndexed(action: (Int, T) -> Unit) {
     var index = 0
     for (element in this) {
         action(index, element)

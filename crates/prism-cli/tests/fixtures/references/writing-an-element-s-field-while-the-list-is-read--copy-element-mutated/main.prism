@@ -3,8 +3,8 @@
 import /prism/collections/list_of
 import /prism/core
 
-struct P : Copy { var n: Int }
-mut fun P.bump() { n += 1 }
+class P(var n: Int)
+fun P.bump() { n += 1 }
 struct Bag { var items: List<P> }
 // Mutating a `Copy` element frees nothing: the loop only reads the list.
 fun f(a: &Bag, b: &Bag) { for (p in a.items) { b.items[0].bump(); println(p.n) } }

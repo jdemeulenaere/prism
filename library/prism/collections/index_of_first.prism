@@ -1,8 +1,10 @@
 // `indexOfFirst`: where the first element that satisfies a predicate is.
 package prism.collections
 
+import {iterable, iterator}
+
 // The index of the first element that satisfies `predicate`, or `-1`.
-public fun <T> List<T>.indexOfFirst(predicate: (&T) -> Bool): Int {
+public fun <T> Iterable<T>.indexOfFirst(predicate: (T) -> Boolean): Int {
     var index = 0
     for (element in this) {
         if (predicate(element)) {

@@ -51,8 +51,7 @@ impl ArrayListMember {
             interface.name.as_str(),
             member.name.as_str(),
         ) {
-            // `MutableList` is in `collection.prism` until the flag day (task 5.4).
-            ("prism/collections/collection", "MutableList", "get") => Some(ArrayListMember::Get),
+            ("prism/collections/list", "List", "get") => Some(ArrayListMember::Get),
             ("prism/collections/collection", "Collection", "size") => Some(ArrayListMember::Size),
             _ => None,
         }
@@ -68,7 +67,7 @@ pub(super) fn checks_index(module: &str, name: &str, kind: Option<&DispatchKind>
     }
     match kind {
         Some(DispatchKind::Interface { interface }) => {
-            interface.module == "prism/collections/collection" && interface.name == "MutableList"
+            interface.module == "prism/collections/list" && interface.name == "MutableList"
         }
         Some(_) => false,
         None => module == ARRAY_LIST_MODULE,

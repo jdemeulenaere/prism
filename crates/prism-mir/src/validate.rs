@@ -885,9 +885,10 @@ impl Validator<'_> {
         let element = BuiltinFunction::list_element_parameter().as_type();
         let (declared, result) = match builtin {
             BuiltinFunction::VarargList => (
-                vec![element.clone(); parameters.len()],
-                Type::List(Box::new(element)),
+                vec![Type::Nullable(Box::new(Type::Any)); parameters.len()],
+                Type::list_of(element),
             ),
+            BuiltinFunction::VarargSpread => (parameters.to_vec(), Type::list_of(element)),
             _ => match (
                 builtin.list_member_parameters(),
                 builtin.list_member_signature(),
@@ -908,6 +909,15 @@ impl Validator<'_> {
             return;
         }
         let result = result.substitute(type_arguments);
+        // A vararg's list in a generic class's body may be held as the word its member's
+        // declared type is there (`Any`), as any object is.
+        if matches!(
+            builtin,
+            BuiltinFunction::VarargList | BuiltinFunction::VarargSpread
+        ) && destination.is_word()
+        {
+            return;
+        }
         self.expect(
             Some(destination.clone()),
             &result,
@@ -1029,7 +1039,23 @@ impl Validator<'_> {
                 let left = self.operand_type(left, at);
                 let right = self.operand_type(right, at);
                 if let (Some(left), Some(right)) = (&left, &right) {
-                    if left != right {
+                    // An interface value is a word, held as an `Any` where its type is erased:
+                    // the two compare as words (D2 of `interfaces-and-inheritance`).
+                    let word = |ty: &Type| -> Type {
+                        match ty {
+                            Type::Reference { mutable, inner }
+                                if matches!(inner.as_ref(), Type::Interface { .. }) =>
+                            {
+                                Type::Reference {
+                                    mutable: *mutable,
+                                    inner: Box::new(Type::Any),
+                                }
+                            }
+                            Type::Interface { .. } => Type::Any,
+                            other => other.clone(),
+                        }
+                    };
+                    if left != right && word(left) != word(right) {
                         self.report(format!(
                             "{} compares or combines a {} and a {}",
                             at, left, right

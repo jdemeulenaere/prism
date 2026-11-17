@@ -5,7 +5,7 @@ import /prism/collections/join_to_string
 import /prism/collections/list_of
 import /prism/core
 
-struct Todo { val title: String, var done: Bool }
+class Todo(val title: String, var done: Bool)
 
 fun main() {
     val todos = listOf(Todo("a", true), Todo("b", false))

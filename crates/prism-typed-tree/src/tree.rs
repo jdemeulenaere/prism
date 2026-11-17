@@ -1004,11 +1004,17 @@ pub enum BuiltinFunction {
     /// `h.unbox()` of a `Heap<T>`, called with the box moved as its receiver: moves the contents
     /// out and frees the box (D6 of `heap-boxes`).
     Unbox,
-    /// The list of a vararg's elements, `e1, ..., en`, in order (D13 of `vararg`): the argument
-    /// a call passes its vararg parameter. Declared like `fun <T> varargList(e1: T, ..., en: T):
-    /// List<T>`, with as many parameters as the vararg has elements, so the elements are stored
-    /// values; its type argument is the element type.
+    /// The list of a vararg's elements, `e1, ..., en`, in order (D12 of `kotlin-collections`):
+    /// the argument a call passes its vararg parameter. Declared like `fun <T>
+    /// varargList(e1: Any?, ..., en: Any?): List<T>`, each element given as its word, with as
+    /// many parameters as the vararg has elements; its type argument is the element type. The
+    /// library builds it (`/prism/collections/vararg_list`): an `ArrayList` of exactly the
+    /// elements, or the shared empty list.
     VarargList,
+    /// The copy a spread argument `*elements` passes a vararg parameter (D12 of
+    /// `kotlin-collections`): declared like `fun <T> varargSpread(elements: Collection<T>):
+    /// List<T>`, a new list of the collection's elements, which the library builds.
+    VarargSpread,
     /// `xs.size` of a `List<T>`: its number of elements. Like every list member below, declared
     /// as an extension on `List<T>` ([`BuiltinFunction::list_member_signature`]) with the
     /// element type as its type argument (D6 of `collections`).
@@ -1142,6 +1148,7 @@ impl BuiltinFunction {
             BuiltinFunction::RcAllocate => "Rc",
             BuiltinFunction::Unbox => "unbox",
             BuiltinFunction::VarargList => "varargList",
+            BuiltinFunction::VarargSpread => "varargSpread",
             BuiltinFunction::ListSize => "size",
             BuiltinFunction::ListContains => "contains",
             BuiltinFunction::ListIndexOf => "indexOf",
@@ -1278,6 +1285,7 @@ impl BuiltinFunction {
                 | BuiltinFunction::HeapAllocate
                 | BuiltinFunction::RcAllocate
                 | BuiltinFunction::VarargList
+                | BuiltinFunction::VarargSpread
                 | BuiltinFunction::Remember
                 | BuiltinFunction::Key
                 | BuiltinFunction::StructurallyEqual

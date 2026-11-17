@@ -1,13 +1,14 @@
-// expect: ok
-// run: 101
-import /prism/collections/list_of
+// expect: E4006 E4048
+// Since the flag day of `kotlin-collections` an element has a word form, so a struct is no
+// element (`E4048`, D5): what this case ran, a struct's hooks inside a list, is not writable.
+import /prism/collections/mutable_list_of
 import /prism/core
 
 struct Item : Clone { val s: String }
 // The hook runs while `clone` walks the list, which its receiver's access holds.
-operator fun Item.clone(): Item { Global.items = listOf(); return Item(s.clone()) }
-struct Bag { var items: List<Item> }
-val Global: Bag = Bag(listOf(Item("a"), Item("b")))
+operator fun Item.clone(): Item { Global.items = mutableListOf(); return Item(s.clone()) }
+struct Bag { var items: MutableList<Item> }
+val Global: Bag = Bag(mutableListOf(Item("a"), Item("b")))
 fun main() {
     val c = Global.items.clone()
     println(c.size)

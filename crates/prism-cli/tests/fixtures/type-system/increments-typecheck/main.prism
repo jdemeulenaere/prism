@@ -1,7 +1,7 @@
 // expect: ok
 struct Counter { var count: Int }
 
-fun f(c: &Counter, xs: &mut List<Int>, i: Int) {
+fun f(c: &Counter, xs: &mut MutableList<Int>, i: Int) {
     var n = 0
     n++
     ++n

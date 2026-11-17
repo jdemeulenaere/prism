@@ -1,6 +1,7 @@
-// expect: E4018
-struct Todo : Clone { val title: String }
-struct Handle { val id: Int }
+// expect: E4006
+// Since the flag day of `kotlin-collections` a collection is shared, not cloned: `clone()` is `E4006` with help naming `toList()` (D11).
+data class Todo(val title: String)
+data class Handle(val id: Int)
 fun f(a: List<Todo>, b: List<Handle>) {
     val c = a.clone()
     val d = b.clone()

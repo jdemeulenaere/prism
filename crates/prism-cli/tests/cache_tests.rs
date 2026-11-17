@@ -654,15 +654,11 @@ fn instances_of_generic_members() {
         assert_success(&output);
         assert_eq!(String::from_utf8_lossy(&output.stdout), "true\n");
         let explained = all_lines(&output);
-        for instance in [
-            "prism/collections/list::List.isEmpty<String>",
-            "prism/collections/list::List.isNotEmpty<String>",
-            "prism/collections/list::List.indices<String>",
-            "lib/check::count<String>",
-        ] {
-            let line = format!("{} {}", verb, instance);
-            assert!(explained.contains(&line), "{}: {:?}", line, explained);
-        }
+        // `isEmpty`, `isNotEmpty` and `indices` are members of the collection interfaces since
+        // the flag day of `kotlin-collections`, compiled once: only the program's own generic
+        // has an instance.
+        let line = format!("{} lib/check::count<String>", verb);
+        assert!(explained.contains(&line), "{}: {:?}", line, explained);
     }
 }
 
@@ -1350,9 +1346,8 @@ fn explaining_a_warm_check() {
     // `println`: the library files the program reaches and no other. The program names no
     // collection, so it reads none of the interfaces' files (D-021, `kotlin-collections`).
     assert_eq!(
-        all[..6],
+        all[..5],
         lines(&[
-            "precompiled prism/collections/list.prism",
             "precompiled prism/core/bits.prism",
             "precompiled prism/core/conversions.prism",
             "precompiled prism/core/primitives.prism",
@@ -1388,7 +1383,6 @@ fn unreached_modules_are_not_parsed() {
     assert_eq!(
         all_explanation_lines(&output),
         lines(&[
-            "precompiled prism/collections/list.prism",
             "precompiled prism/core/bits.prism",
             "precompiled prism/core/conversions.prism",
             "precompiled prism/core/primitives.prism",
@@ -1417,7 +1411,6 @@ fn an_imported_module_is_parsed() {
     assert_eq!(
         all_explanation_lines(&output),
         lines(&[
-            "precompiled prism/collections/list.prism",
             "precompiled prism/compose/runtime/remember.prism",
             "precompiled prism/core/bits.prism",
             "precompiled prism/core/conversions.prism",
@@ -2389,8 +2382,10 @@ fn hook_instances_of_a_generic_type() {
             ),
             (
                 "app/main.prism",
-                "package app\nimport /prism/collections/list_of\nimport /lib/own\nfun <T> hold(x: T) {}\n\
-                 fun main() { hold(Owned(1)); val xs = listOf(Owned(\"a\")) }\n",
+                // A struct is no list element since the flag day of `kotlin-collections`: the
+                // second instance is a box's.
+                "package app\nimport /lib/own\nfun <T> hold(x: T) {}\n\
+                 fun main() { hold(Owned(1)); val xs = Heap(Owned(\"a\")) }\n",
             ),
         ],
     );

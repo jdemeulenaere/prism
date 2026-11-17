@@ -1,0 +1,6 @@
+// No intrinsic of the catalog is an operator since the built-in list's members left it (the
+// flag day of `kotlin-collections`): an intrinsic declared with a flag the catalog does not
+// give stands for the scenario's two forms, which named the list's members.
+package prism.core
+
+public intrinsic operator fun Byte.toByte(): Byte

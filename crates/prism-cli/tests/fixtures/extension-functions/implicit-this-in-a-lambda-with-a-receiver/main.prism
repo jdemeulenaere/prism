@@ -1,10 +1,10 @@
 // expect: ok
-import /prism/collections/list_of
+import /prism/collections/mutable_list_of
 
-struct Builder { var items: List<String> }
+struct Builder { var items: MutableList<String> }
 mut fun Builder.add(s: String) { items.add(s) }
 fun build(f: mut Builder.() -> Unit): Int {
-    var b = Builder(listOf())
+    var b = Builder(mutableListOf())
     b.f()
     return b.items.size
 }

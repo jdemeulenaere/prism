@@ -1,9 +1,10 @@
 // expect: ok
 // run: 0
+import /prism/collections/{reverse, to_list}
 import /prism/core
 
 fun <T> lastOf(vararg xs: T): T {
-    var list = xs
+    val list = xs.toMutableList()
     return list.removeLast()
 }
 

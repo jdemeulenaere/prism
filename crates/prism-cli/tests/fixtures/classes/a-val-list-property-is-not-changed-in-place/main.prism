@@ -1,4 +1,5 @@
-// expect: E4003
+// expect: E4006
+// Since the flag day of `kotlin-collections` a `List` is read-only and has no such member: `E4006`, as in Kotlin, with help naming the mutable form (D11).
 import /prism/collections/list_of
 
 class Model(val tags: List<Int>) {

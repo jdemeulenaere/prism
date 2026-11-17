@@ -1,12 +1,12 @@
 // expect: ok
-import /prism/collections/list_of
+import /prism/collections/{list_of, mutable_list_of}
 
-struct Todo { val title: String, var done: Bool }
+class Todo(val title: String, var done: Bool)
 fun f() {
-    var xs = listOf(1, 2)
-    for (x in &mut xs) {
-        *x += 1
+    val xs = mutableListOf(1, 2)
+    for (i in xs.indices) {
+        xs[i] += 1
     }
-    var todos = listOf(Todo("a", false))
-    for (t in &mut todos) t.done = true
+    val todos = listOf(Todo("a", false))
+    for (t in todos) t.done = true
 }

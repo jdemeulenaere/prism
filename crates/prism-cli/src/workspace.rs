@@ -1102,10 +1102,41 @@ mod tests {
         for path in graph.nodes.keys() {
             let mir = elaborate_file(&graph, &abis, path).unwrap();
             for id in mir.types.ids() {
+                // The library's classes, which a program reaches since the flag day of
+                // `kotlin-collections` (`ArrayList` and its iterator through `list.prism`), are
+                // known to other files by their ABI alone, some by name only: the program's
+                // types are the workspace's, compared here.
+                if id.module.starts_with("prism/") && mir.types.is_class(id) {
+                    continue;
+                }
                 if let (Some(file), Some(whole)) =
                     (mir.types.definition(id), program.definition(id))
                 {
-                    assert_eq!(file, whole, "{}::{}", id.module, id.name);
+                    // A class's contents are laid out by its own unit alone (D-016): its fields
+                    // are in declaration order in its own file's table and in its ABI's order in
+                    // every other, so a class compares as its set of fields (the owner's
+                    // library classes, `ArrayList` among them, are reached by every program
+                    // that names a list since the flag day of `kotlin-collections`).
+                    let normalized = |definition: &prism_typed_tree::TypeDef| match definition {
+                        prism_typed_tree::TypeDef::Struct { parameters, fields }
+                            if mir.types.is_class(id) =>
+                        {
+                            let mut fields = fields.clone();
+                            fields.sort_by(|a, b| a.0.cmp(&b.0));
+                            prism_typed_tree::TypeDef::Struct {
+                                parameters: parameters.clone(),
+                                fields,
+                            }
+                        }
+                        other => other.clone(),
+                    };
+                    assert_eq!(
+                        normalized(file),
+                        normalized(whole),
+                        "{}::{}",
+                        id.module,
+                        id.name
+                    );
                     compared += 1;
                 }
                 if let Some(marker) = mir.types.marker_entry(id) {
@@ -1219,7 +1250,9 @@ mod tests {
             modules.sort();
             modules
         };
-        assert_eq!(read(&printing), ["prism/collections/list.prism"]);
+        // Since the flag day of `kotlin-collections` a program that names no collection reads
+        // none of the collections' files, `list` included.
+        assert!(read(&printing).is_empty(), "{:?}", read(&printing));
         let named = read(&naming);
         for module in prism_library::NAME_MODULES {
             assert!(

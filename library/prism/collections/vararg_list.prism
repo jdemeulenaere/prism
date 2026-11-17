@@ -1,0 +1,69 @@
+// The lists a call builds for a vararg parameter (D12 of `kotlin-collections`), and the empty
+// list they share: a call of `f(1, 2)` passes `varargList` of an array of its arguments, a call
+// of `f(*xs)` passes `spreadList(xs)`, a copy, and a call with no argument the empty list. The
+// compiler calls the two functions itself; `list.prism` imports this file, so that a program
+// that can name a list links them.
+package prism.collections
+
+import /prism/core
+import /prism/core/primitives
+import {array, array_list, collection, iterator, list}
+
+// The list of exactly `elements`, which it takes: an `ArrayList` over the array, or the empty
+// list for none, allocating nothing more than the list object.
+internal fun varargList(elements: WordArray): List<Any?> {
+    val count = elements.size
+    if (count == 0) return EmptyList
+    val list = ArrayList<Any?>(0)
+    list.storage = elements
+    list.length = count
+    return list
+}
+
+// A new list of the elements of `elements`, in their order, or the empty list for none: a
+// spread copies its collection, so the callee never shares the caller's list.
+internal fun spreadList(elements: Collection<Any?>): List<Any?> {
+    if (elements.isEmpty()) return EmptyList
+    return ArrayList<Any?>(elements)
+}
+
+// The empty list, shared: `emptyList()`, `listOf()` and a vararg call with no argument give it.
+// Kotlin's `EmptyList`.
+internal object EmptyList : List<Nothing> {
+    override val size: Int get() = 0
+
+    override fun isEmpty(): Boolean = true
+
+    override fun contains(element: Nothing): Boolean = false
+
+    override fun containsAll(elements: Collection<Nothing>): Boolean = elements.isEmpty()
+
+    override fun get(index: Int): Nothing = prism_rt_raise_index_out_of_bounds(index, 0)
+
+    override fun indexOf(element: Nothing): Int = -1
+
+    override fun lastIndexOf(element: Nothing): Int = -1
+
+    override fun iterator(): Iterator<Nothing> = EmptyIterator
+
+    override fun equals(other: Any?): Boolean = other is List<*> && other.isEmpty()
+
+    override fun hashCode(): Int = 1
+
+    override fun toString(): String = "[]"
+}
+
+// The iterator of the empty list, shared.
+internal object EmptyIterator : Iterator<Nothing> {
+    override fun hasNext(): Boolean = false
+
+    override fun next(): Nothing = prism_rt_raise_no_such_element("")
+}
+
+// Raises `IndexOutOfBoundsException` for `index` in `0..<length`.
+@TrackCaller
+private external fun prism_rt_raise_index_out_of_bounds(index: Int, length: Int): Nothing
+
+// Raises `NoSuchElementException` with `message`.
+@TrackCaller
+private external fun prism_rt_raise_no_such_element(message: &String): Nothing

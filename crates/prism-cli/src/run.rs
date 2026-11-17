@@ -1479,7 +1479,7 @@ mod tests {
         assert_eq!(warm.compiled_functions, 0, "a warm run compiles nothing");
         assert_eq!(warm.plan, before.plan);
         let before = before.plan.unwrap();
-        // The two files' units alone: the program also reaches the four member files that every
+        // The two files' units alone: the program also reaches the three member files that every
         // workspace file reads and `/prism/core` (D3 of `standard-library`, D5 of
         // `explicit-file-imports`, D16 of `numeric-tower`), whose units it links nothing of
         // (`compilation-and-abi`, "A Library Unit Is Linked When Something of It Is"); neither
@@ -1498,7 +1498,7 @@ mod tests {
                 .iter()
                 .filter(|(_, outcome)| *outcome == CacheOutcome::Precompiled)
                 .count(),
-            5
+            4
         );
         assert_eq!(before.instances.len(), 2);
         assert!(before.changed_since(&before).is_empty());

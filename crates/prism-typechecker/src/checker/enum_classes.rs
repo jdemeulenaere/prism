@@ -20,10 +20,7 @@ use super::TypeChecker;
 use crate::error::TypeError;
 use crate::types::{NominalId, Type};
 use prism_ast::{CallArg, Expr, ExprKind, Span};
-use prism_typed_tree::{
-    Argument, BuiltinFunction, Call, Callee, ConstructKind, ExpressionId, ExpressionKind,
-    ParameterKind,
-};
+use prism_typed_tree::{Argument, BuiltinFunction, ConstructKind, ExpressionId, ExpressionKind};
 
 impl TypeChecker {
     /// The type of the property `member` of an enum class's value, `name` or `ordinal`.
@@ -156,10 +153,10 @@ impl TypeChecker {
         expected: Option<&Type>,
         span: Span,
     ) -> ExpressionId {
-        let element = match expected {
-            Some(Type::List(element)) => (**element).clone(),
-            _ => Type::Error,
-        };
+        let element = expected
+            .and_then(Type::list_element)
+            .cloned()
+            .unwrap_or(Type::Error);
         let elements: Vec<Argument> = args
             .iter()
             .map(|arg| {
@@ -167,26 +164,6 @@ impl TypeChecker {
                 Argument::Written(node)
             })
             .collect();
-        let count = elements.len();
-        let parameter = BuiltinFunction::list_element_parameter().as_type();
-        let names: Vec<String> = (1..=count).map(|i| format!("e{}", i)).collect();
-        let construction = Call {
-            callee: Callee::Builtin(BuiltinFunction::VarargList),
-            arguments: elements,
-            parameters: super::arguments::parameter_list(&names, &vec![parameter; count]),
-            parameter_kinds: vec![ParameterKind::Plain; count],
-            type_arguments: vec![element.clone()],
-            evaluation_order: (0..count).collect(),
-            has_receiver: false,
-            has_context: false,
-            is_compose: false,
-            operator: None,
-            keeps: Vec::new(),
-        };
-        self.add(
-            ExpressionKind::Call(construction),
-            Type::List(Box::new(element)),
-            span,
-        )
+        self.vararg_list(elements, element, span)
     }
 }

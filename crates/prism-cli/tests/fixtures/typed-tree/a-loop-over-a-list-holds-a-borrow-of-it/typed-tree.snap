@@ -1,21 +1,56 @@
 module main
 fun main::f(xs: List<Int>): Unit @4:1
   local %0 xs: List<Int> (parameter)
-  local %1 ys: List<Int> (var)
-  local %2 x: &Int (for)
-  local %3 y: &mut Int (for)
+  local %1 ys: List<Int> (val)
+  local %2 collection#1: List<Int> (val)
+  local %3 iterator#2: Iterator<Int> (val)
+  local %4 element#3: Any? (val)
+  local %5 x: Int (for)
+  local %6 collection#4: List<Int> (val)
+  local %7 iterator#5: Iterator<Int> (val)
+  local %8 element#6: Any? (val)
+  local %9 y: Int (for)
   block: Unit @4:22
     let %1 ys @5:5
       call prism/collections/list_of::listOf<Int>: List<Int> @5:14
         argument elements: call builtin varargList<Int>: List<Int> @5:21
-          argument e1: literal 1: Int @5:21
-    for #1 %2 x @6:5
-      list: borrow (iteration): &List<Int> @6:15
+          argument e1: coerce box: Any? @5:21
+            literal 1: Int @5:21
+    for #1 %5 x @6:5
+      protocol: collection %2 collection#1, iterator %3 iterator#2, element Int
+      iterable: share: List<Int> @6:15
         local %0 xs: List<Int> @6:15
+      iterator: call operator for interface prism/collections/iterable::Iterable.iterator: Iterator<Int> @6:15
+        receiver: coerce upcast: Iterable<Int> @6:15
+          share: List<Int> @6:15
+            local %2 collection#1: List<Int> @6:15
+      hasNext: call operator for interface prism/collections/iterator::Iterator.hasNext: Boolean @6:15
+        receiver: share: Iterator<Int> @6:15
+          local %3 iterator#2: Iterator<Int> @6:15
+      next: coerce unbox: Int @6:15
+        call interface prism/collections/iterator::Iterator.next: Any? @6:15
+          receiver: share: Iterator<Int> @6:15
+            local %3 iterator#2: Iterator<Int> @6:15
+      array list: word %4 element#3
+      element: coerce unbox: Int @6:15
+        local %4 element#3: Any? @6:15
       body: block: Unit @6:19
-    for #2 %3 y @7:5
-      mutable list: borrow mut (iteration): &mut List<Int> @7:15
-        deref: List<Int> @7:15
-          borrow mut (written): &mut List<Int> @7:15
-            local %1 ys: List<Int> @7:20
-      body: block: Unit @7:24
+    for #2 %9 y @7:5
+      protocol: collection %6 collection#4, iterator %7 iterator#5, element Int
+      iterable: share: List<Int> @7:15
+        local %1 ys: List<Int> @7:15
+      iterator: call operator for interface prism/collections/iterable::Iterable.iterator: Iterator<Int> @7:15
+        receiver: coerce upcast: Iterable<Int> @7:15
+          share: List<Int> @7:15
+            local %6 collection#4: List<Int> @7:15
+      hasNext: call operator for interface prism/collections/iterator::Iterator.hasNext: Boolean @7:15
+        receiver: share: Iterator<Int> @7:15
+          local %7 iterator#5: Iterator<Int> @7:15
+      next: coerce unbox: Int @7:15
+        call interface prism/collections/iterator::Iterator.next: Any? @7:15
+          receiver: share: Iterator<Int> @7:15
+            local %7 iterator#5: Iterator<Int> @7:15
+      array list: word %8 element#6
+      element: coerce unbox: Int @7:15
+        local %8 element#6: Any? @7:15
+      body: block: Unit @7:19

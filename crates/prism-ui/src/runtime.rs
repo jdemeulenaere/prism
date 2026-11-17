@@ -9,7 +9,7 @@ use crate::geometry::Constraints;
 use crate::modifier::ElementMirror;
 use prism_compose::Handle;
 use prism_runtime::errors::ErrorWord;
-use prism_runtime::{FunctionValue, PrismList, SharedString};
+use prism_runtime::{FunctionValue, SharedString};
 
 /// Calls a `() -> Unit` function value, giving the error word it returns (D12 of
 /// `error-returns`): every call of program code here does.
@@ -159,19 +159,19 @@ pub struct ParentDataMirror {
 /// # Safety
 ///
 /// `function` must be a live function value of type `MeasureScope.(&List<Measurable>,
-/// Constraints) -> MeasureResult`, and `list` must describe live `Measurable` words that stay
-/// untouched during the call.
+/// Constraints) -> MeasureResult`, and `list` must hold a live `ArrayList<Measurable>`, untouched
+/// during the call (D14 of `kotlin-collections`), or 0 for the Rust tests' policies.
 pub unsafe fn call_measure_policy(
     function: &FunctionValue,
     scope: &MeasureScopeMirror,
-    list: &PrismList,
+    list: &u64,
     constraints: &ConstraintsMirror,
 ) -> (MeasureResultMirror, ErrorWord) {
     let mut result = MeasureResultMirror::default();
     let error = function.call_with_addresses(
         (&mut result as *mut MeasureResultMirror).cast(),
         (scope as *const MeasureScopeMirror).cast(),
-        (list as *const PrismList).cast(),
+        (list as *const u64).cast(),
         (constraints as *const ConstraintsMirror).cast(),
     );
     (result, error)

@@ -1,9 +1,9 @@
 // expect: ok
 // run: 0
-import /prism/collections/list_of
+import /prism/collections/mutable_list_of
 import /prism/core
 
-struct Grid { var cells: List<Int> }
+struct Grid { var cells: MutableList<Int> }
 
 operator fun Grid.get(vararg at: Int): Int = cells[at.size]
 
@@ -12,7 +12,7 @@ operator mut fun Grid.set(vararg at: Int, value: Int) {
 }
 
 fun main() {
-    var g = Grid(listOf(0, 0, 0))
+    var g = Grid(mutableListOf(0, 0, 0))
     g[1, 1] = 5
     g[1, 1] += 2
     g[9] = 3

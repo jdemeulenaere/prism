@@ -1,9 +1,9 @@
 // expect: ok
 // run: 0
-import /prism/collections/list_of
+import /prism/collections/mutable_list_of
 import /prism/core
 
-struct Matrix { val columns: Int, var cells: List<Double> }
+struct Matrix { val columns: Int, var cells: MutableList<Double> }
 
 operator fun Matrix.get(row: Int, column: Int): Double = cells[row * columns + column]
 operator mut fun Matrix.set(row: Int, column: Int, value: Double) {
@@ -11,7 +11,7 @@ operator mut fun Matrix.set(row: Int, column: Int, value: Double) {
 }
 
 fun main() {
-    var m = Matrix(2, listOf(0.0, 0.0, 0.0, 0.0))
+    var m = Matrix(2, mutableListOf(0.0, 0.0, 0.0, 0.0))
     m[1, 0] = 2.5
     m[1, 0] += 1.0
     m[0, 1] = m[1, 0] * 2.0

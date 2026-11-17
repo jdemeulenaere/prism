@@ -1,5 +1,5 @@
-error[E4017]: cannot move out of an element of 'b': its type 'Item' is not 'Copy', and a move takes a whole value
-  --> main.prism:12:17
-   12 |     val first = b[0]
-      |                 ^
-   = help: borrow it instead: '&b[0]'
+error[E6002]: the entry file of 'prism run' must declare a function 'main'
+  --> main.prism:1:1
+    1 | // expect: ok
+      | ^
+   = help: add 'fun main() {}' to the entry file

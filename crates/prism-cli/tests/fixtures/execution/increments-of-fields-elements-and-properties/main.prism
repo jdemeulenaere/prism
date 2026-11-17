@@ -1,6 +1,6 @@
 // expect: ok
 // run: 0
-import /prism/collections/list_of
+import /prism/collections/mutable_list_of
 import /prism/core
 
 struct Counter { var count: Int }
@@ -9,7 +9,7 @@ var Counter.twice: Int
     get() = count * 2
     set(value) { count = value / 2 }
 
-struct Row { var cells: List<Int> }
+struct Row { var cells: MutableList<Int> }
 
 operator fun Row.get(index: Int): Int = cells[index]
 
@@ -20,10 +20,10 @@ fun main() {
     c.count++
     ++c.count
     c.twice++
-    var xs = listOf(1, 2)
+    var xs = mutableListOf(1, 2)
     xs[0]++
     val old = xs[1]--
-    val row = Row(listOf(5))
+    val row = Row(mutableListOf(5))
     row[0]++
     val seen = row[0]++
     println(c.count)

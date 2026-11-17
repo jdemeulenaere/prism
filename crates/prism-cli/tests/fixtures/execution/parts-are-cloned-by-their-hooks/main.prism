@@ -1,10 +1,12 @@
-// expect: ok
-// run: 0
+// expect: E4006 E4048
+// run: 1
+// Since the flag day of `kotlin-collections` an element has a word form, so a struct is no
+// element (`E4048`, D5): what this case ran, a struct's hooks inside a list, is not writable.
 import /prism/core
-import /prism/collections/list_of
+import /prism/collections/mutable_list_of
 
 struct Ticket : Clone { val id: Int }
 operator fun Ticket.clone(): Ticket { println("clone " + id.toString()); return Ticket(id + 100) }
 struct Pass : Clone { val ticket: Ticket, val owner: String }
 fun <T : Clone> copyOf(x: &T): T = x.clone()
-fun main() { val p = Pass(Ticket(2), "ada").clone(); println(p.ticket.id); val xs = listOf(Ticket(3), Ticket(4)).clone(); println(xs[1].id); val h = Heap(Ticket(5)).clone(); println(h.id); println(copyOf(&Ticket(6)).id) }
+fun main() { val p = Pass(Ticket(2), "ada").clone(); println(p.ticket.id); val xs = mutableListOf(Ticket(3), Ticket(4)).clone(); println(xs[1].id); val h = Heap(Ticket(5)).clone(); println(h.id); println(copyOf(&Ticket(6)).id) }

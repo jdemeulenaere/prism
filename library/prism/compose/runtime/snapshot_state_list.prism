@@ -1,7 +1,7 @@
 // The observable list, after Compose's `SnapshotStateList` and `mutableStateListOf`.
 package prism.compose.runtime
 
-import /prism/collections/{array_list, list, list_of}
+import /prism/collections/{array_list, list}
 import observer
 
 // An observable list, after Compose's `SnapshotStateList<T>`: a composable that reads it (its
@@ -21,10 +21,8 @@ public struct SnapshotStateList<T> {
 public fun <T : Any?> mutableStateListOf(vararg elements: T): SnapshotStateList<T> {
     prism_compose_check_create()
     val length = elements.size
-    val items = ArrayList<T>(length)
-    for (element in elements) {
-        items.add(element)
-    }
+    // The list the call built, which only this call holds (a spread copies): kept as it is.
+    val items = if (elements is ArrayList<*>) elements as ArrayList<T> else ArrayList<T>()
     return SnapshotStateList(items, length, Observer(prism_compose_observable_create()))
 }
 
@@ -77,7 +75,7 @@ public fun <T : Any?> SnapshotStateList<T>.count(predicate: (T) -> Bool): Int {
 // A copy of the list, as Compose's `toList` gives.
 public fun <T : Any?> SnapshotStateList<T>.toList(): List<T> {
     prism_compose_observable_read(observer.word)
-    var copy: List<T> = listOf()
+    val copy = ArrayList<T>(length)
     var index = 0
     while (index < length) {
         copy.add(items[index])

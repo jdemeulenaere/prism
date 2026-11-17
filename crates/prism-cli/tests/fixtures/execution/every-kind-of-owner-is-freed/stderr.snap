@@ -1,2 +1,2 @@
-panic: list index 2 out of range for size 2
+panic: IndexOutOfBoundsException: Index 2 out of bounds for length 2
   at main.prism:17:13

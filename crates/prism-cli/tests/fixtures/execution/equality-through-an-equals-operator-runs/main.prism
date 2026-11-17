@@ -3,10 +3,10 @@
 import /prism/collections/list_of
 import /prism/core
 
-struct User { val id: Int, val name: String }
+class User(val id: Int, val name: String) {
+    override fun equals(other: Any?): Boolean = other is User && id == other.id
+}
 struct Team { val lead: User, val size: Int }
-
-operator fun User.equals(other: &User): Bool = id == other.id
 
 fun main() {
     println(User(1, "a") == User(1, "b"))

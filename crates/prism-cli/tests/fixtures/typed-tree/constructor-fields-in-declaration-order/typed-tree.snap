@@ -6,5 +6,5 @@ fun main::f(n: List<Int>): User @3:1
   local %0 n: List<Int> (parameter)
   construct main::User (order: name, id): User @3:29
     field id: literal 1: Int @3:49
-    field name: move: List<Int> @3:41
+    field name: share: List<Int> @3:41
       local %0 n: List<Int> @3:41

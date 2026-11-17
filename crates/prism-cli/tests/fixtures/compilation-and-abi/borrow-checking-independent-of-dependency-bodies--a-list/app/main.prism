@@ -1,5 +1,7 @@
-// expect: E5001
+// expect: ok
 // entry: app/main.prism
+// Accepted since the flag day of `kotlin-collections`: a list is a shared object, so what the
+// old list rejected for its single owner compiles (D13).
 package app
 import /lib/text
 fun f(s: List<Int>): List<Int> = shout(s)

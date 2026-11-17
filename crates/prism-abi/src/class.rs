@@ -337,7 +337,7 @@ fn parameters(
             AbiParameter {
                 name: p.name.clone(),
                 ty: if p.is_vararg {
-                    AbiType::List(Box::new(lowered))
+                    AbiType::list_of(lowered)
                 } else {
                     lowered
                 },

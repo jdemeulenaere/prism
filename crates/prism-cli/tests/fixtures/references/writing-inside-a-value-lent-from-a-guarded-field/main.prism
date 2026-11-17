@@ -1,10 +1,10 @@
 // expect: ok
 // run: 0
-import /prism/collections/list_of
+import /prism/collections/mutable_list_of
 import /prism/core
 
-struct Sub { var name: String, var count: Int, var tags: List<String> }
-struct Model { var sub: Sub, var items: List<String> }
+struct Sub { var name: String, var count: Int, var tags: MutableList<String> }
+struct Model { var sub: Sub, var items: MutableList<String> }
 
 fun Sub.rename(n: String) { name = n }
 fun Sub.tag(t: String) { tags.add(t) }
@@ -21,7 +21,7 @@ fun edit(m: &Model) {
 }
 
 fun main() {
-    val m = Model(Sub("a", 0, listOf()), listOf())
+    val m = Model(Sub("a", 0, mutableListOf()), mutableListOf())
     m.sub.rename("x")
     rename(m.sub, "y")
     println(m.sub.name)

@@ -287,6 +287,17 @@ impl TypeChecker {
             // A member's receiver is the object, as every member's is (D13 of `generic-classes`,
             // D7 of `kotlin-collections`).
             _ if member => true,
+            // An extension on a class or interface takes the object, whatever its mode (an
+            // extension on a class takes no receiver mode, `E4044`).
+            _ if f.receiver.as_ref().is_some_and(|receiver| {
+                matches!(
+                    self.lower_type(&receiver.ty),
+                    Type::Class { .. } | Type::Interface { .. }
+                )
+            }) =>
+            {
+                true
+            }
             Convention::CompareTo
             | Convention::Equals
             | Convention::Contains

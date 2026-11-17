@@ -627,17 +627,19 @@ fn borrow_passed_where_a_value_is_expected() {
     assert_ok("fun f(a: &Int): Int = a\n");
     assert_ok("fun f(a: &Int) {\n    val x: Int = a\n}\n");
     assert_codes(
-        "fun g(s: List<Int>): Int = 1\nfun f(a: &List<Int>): Int = g(a)\n",
+        "fun g(s: Heap<Int>): Int = 1\nfun f(a: &Heap<Int>): Int = g(a)\n",
         &["E4017"],
     );
     // A string is shared out of the borrow (D10 of `strings-as-objects`).
     assert_ok("fun g(s: String): Int = 1\nfun f(a: &String): Int = g(a)\n");
-    assert_codes("fun f(a: &List<Int>): List<Int> = a\n", &["E4017"]);
+    assert_codes("fun f(a: &Heap<Int>): Heap<Int> = a\n", &["E4017"]);
     assert_codes(
-        "fun f(a: &List<Int>) {\n    val x: List<Int> = a\n}\n",
+        "fun f(a: &Heap<Int>) {\n    val x: Heap<Int> = a\n}\n",
         &["E4017"],
     );
     assert_ok("fun f(a: &String): String = a\n");
+    // A list is shared out of the borrow since the flag day of `kotlin-collections`.
+    assert_ok("fun f(a: &List<Int>) {\n    val x: List<Int> = a\n}\n");
 }
 
 #[test]
@@ -1032,7 +1034,7 @@ fn unannotated_extensions_are_inferred_per_receiver() {
 fn a_field_through_implicit_this_is_not_a_top_level_value() {
     // The field `id` hides the top-level `val id`, so returning it moves a field of `this`.
     assert_codes(
-        "val id = 1\nstruct User {\n    val id: List<Int>\n}\nfun User.key(): List<Int> = id\n",
+        "val id = 1\nstruct User {\n    val id: Heap<Int>\n}\nfun User.key(): Heap<Int> = id\n",
         &["E4017"],
     );
     // A string field is shared instead (D10 of `strings-as-objects`).

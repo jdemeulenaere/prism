@@ -1,10 +1,10 @@
 // expect: ok
 // run: 0
-import /prism/collections/list_of
+import /prism/collections/mutable_list_of
 import /prism/core
 
 fun main() {
-    var xs = listOf<Int>()
+    var xs = mutableListOf<Int>()
     for (i in 0..<1000000) xs.add(i)
     var sum = 0L
     for (x in xs) sum += x

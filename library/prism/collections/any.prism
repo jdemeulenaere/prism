@@ -1,8 +1,10 @@
-// `any`: whether some element of a list satisfies a predicate.
+// `any`: whether some element of a collection satisfies a predicate.
 package prism.collections
 
+import {iterable, iterator}
+
 // Whether some element satisfies `predicate`, calling it in order until one does.
-public fun <T> List<T>.any(predicate: (&T) -> Bool): Bool {
+public fun <T> Iterable<T>.any(predicate: (T) -> Boolean): Boolean {
     for (element in this) {
         if (predicate(element)) {
             return true

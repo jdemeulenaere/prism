@@ -833,6 +833,16 @@ impl TypeChecker {
         let mut parameters = Vec::new();
         for (index, p) in f.params.iter().enumerate() {
             let p_ty = self.parameter_type(p);
+            // A vararg's elements are a `List`'s, so they have a word form (D12 of
+            // `kotlin-collections`): `E4048` at the element type otherwise.
+            if let Some(element) = p.is_vararg.then(|| p_ty.list_element()).flatten() {
+                let element = element.clone();
+                self.check_inferred_object_arguments(
+                    &prism_typed_tree::NominalId::list_interface(),
+                    &[element],
+                    &[p.ty.span],
+                );
+            }
             let word_parameter = conventional_params
                 .as_ref()
                 .and_then(|params| params.get(index))

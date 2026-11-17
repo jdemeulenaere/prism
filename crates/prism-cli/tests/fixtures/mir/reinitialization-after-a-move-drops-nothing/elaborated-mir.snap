@@ -1,8 +1,8 @@
 module main
 phase elaborated
-fun main::take(_1: List<Int>): Unit @3:1
+fun main::take(_1: Any): Unit @3:1
   local _0: Unit (return)
-  local _1 s: List<Int> (argument)
+  local _1 s: Any (argument)
   bb0:
     _0 = const () @3:24
     drop _1 -> bb1 @3:1
@@ -10,38 +10,48 @@ fun main::take(_1: List<Int>): Unit @3:1
     return @3:1
 fun main::f(): Unit @4:1
   local _0: Unit (return)
-  local _1 s: List<Int> (user, var)
-  local _2: List<Int> (temporary)
-  local _3: List<Int> (temporary)
-  local _4: Unit (temporary)
-  local _5: List<Int> (temporary)
-  local _6: List<Int> (temporary)
+  local _1 s: Any (user, var)
+  local _2: Any (temporary)
+  local _3: Any? (temporary)
+  local _4: Any (temporary)
+  local _5: Unit (temporary)
+  local _6: Any (temporary)
+  local _7: Any (temporary)
+  local _8: Any? (temporary)
   bb0:
     storage_live _1 @4:11
     storage_live _2 @4:26
-    _2 = call builtin varargList<Int>(const 1) -> bb1 @4:26
+    storage_live _3 @4:26
+    _3 = box const 1 @4:26
+    _2 = call builtin varargList<Int>(move _3) -> bb1 @4:26
   bb1:
     _1 = call prism/collections/list_of::listOf<Int>(move _2) -> bb2 @4:19
   bb2:
+    storage_dead _3 @4:11
     storage_dead _2 @4:11
-    storage_live _3 @4:35
-    _3 = move _1 @4:35
-    storage_live _4 @4:30
-    _4 = call main::take(move _3) -> bb3 @4:30
+    storage_live _4 @4:35
+    _4 = share _1 @4:35
+    storage_live _5 @4:30
+    _5 = call main::take(move _4) -> bb3 @4:30
   bb3:
+    storage_dead _5 @4:30
     storage_dead _4 @4:30
-    storage_dead _3 @4:30
-    storage_live _5 @4:43
-    storage_live _6 @4:50
-    _6 = call builtin varargList<Int>(const 1) -> bb4 @4:50
+    storage_live _6 @4:43
+    storage_live _7 @4:50
+    storage_live _8 @4:50
+    _8 = box const 1 @4:50
+    _7 = call builtin varargList<Int>(move _8) -> bb4 @4:50
   bb4:
-    _5 = call prism/collections/list_of::listOf<Int>(move _6) -> bb5 @4:43
+    _6 = call prism/collections/list_of::listOf<Int>(move _7) -> bb5 @4:43
   bb5:
-    _1 = move _5 @4:39
-    storage_dead _6 @4:39
-    storage_dead _5 @4:39
-    _0 = const () @4:9
-    drop _1 -> bb6 @4:53
+    drop _1 -> bb6 @4:39
   bb6:
+    _1 = move _6 @4:39
+    storage_dead _8 @4:39
+    storage_dead _7 @4:39
+    storage_dead _6 @4:39
+    _0 = const () @4:9
+    drop _1 -> bb7 @4:53
+  bb7:
     storage_dead _1 @4:53
     return @4:1

@@ -6,7 +6,7 @@ fun main::f(s: List<Int>, n: Int): Unit @2:1
   local %3 b: Int (val)
   block: Unit @2:29
     let %2 a @3:5
-      move: List<Int> @3:13
+      share: List<Int> @3:13
         local %0 s: List<Int> @3:13
     let %3 b @4:5
       copy: Int @4:13

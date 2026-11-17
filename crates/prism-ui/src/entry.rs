@@ -18,6 +18,7 @@ use crate::runtime::{
     MeasuredSizeMirror, ParentDataMirror,
 };
 use crate::setters;
+use crate::thread::with_state;
 use prism_runtime::{SharedString, StringView};
 
 /// The value of `result`, or the runtime error it holds.
@@ -353,6 +354,7 @@ pub unsafe extern "C" fn prism_ui_run_app(
     height: i32,
     content: *mut u8,
     element_measurer: *const u8,
+    list_maker: *const u8,
 ) {
     let width = i64::from(width);
     let height = i64::from(height);
@@ -361,13 +363,27 @@ pub unsafe extern "C" fn prism_ui_run_app(
     // Held for the call, which borrows it: the app releases the registration when it ends.
     let element_measurer =
         HandlerId(prism_compose::handlers::register_held(element_measurer.cast()).word());
-    or_raise(run_app(
+    // The maker of the lists measure policies are lent (D14 of `kotlin-collections`), held
+    // likewise; given to the app only when no app runs, and let go here if none started.
+    if !list_maker.is_null()
+        && with_state(|state| state.app.is_none() && state.layout.list_maker.is_none())
+    {
+        let maker = HandlerId(prism_compose::handlers::register_held(list_maker.cast()).word());
+        with_state(|state| state.layout.list_maker = Some(maker));
+    }
+    let result = run_app(
         &StringView::of(*title).to_text(),
         width,
         height,
         content,
         element_measurer,
-    ))
+    );
+    if result.is_err() && with_state(|state| state.app.is_none()) {
+        if let Some(maker) = with_state(|state| state.layout.release_lists()) {
+            crate::handlers::release(maker);
+        }
+    }
+    or_raise(result)
 }
 
 #[cfg(test)]
@@ -518,6 +534,7 @@ mod tests {
                 10,
                 (&mut *content as *mut FunctionValue).cast(),
                 (&steps as *const FunctionValue).cast(),
+                std::ptr::null(),
             )
         };
         unreachable!()

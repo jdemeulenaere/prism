@@ -354,7 +354,7 @@ impl TypeChecker {
             }
             // A `vararg` parameter's value is a list of its written type.
             let filled = if vararg {
-                Type::List(Box::new(lowered.clone()))
+                Type::list_of(lowered.clone())
             } else {
                 lowered.clone()
             };
