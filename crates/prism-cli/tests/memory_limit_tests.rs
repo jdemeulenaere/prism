@@ -1,6 +1,6 @@
 //! The memory ceiling of a `prism` process (`crates/prism-cli/src/memory_limit.rs`): a program
 //! that grows without bound is ended with a message, so that a runaway run cannot take the
-//! machine's memory. The first of these tests is the incident of 2026-11-17 in small.
+//! machine's memory. The first of these tests is the incident of 2026-11-16 in small.
 
 use std::path::PathBuf;
 use std::process::Command;

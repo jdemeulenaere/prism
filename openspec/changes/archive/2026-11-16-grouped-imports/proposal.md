@@ -2,7 +2,7 @@
 
 ## Why
 
-A file imports every file it depends on, one line each (D-013), and the library is small files named after Compose's own (one component each), so a UI file's header is long: the counter example has 10 import lines, the todo screen 18 and the tour 39, most of them repeating one directory (`/prism/compose/ui/...`). The user decided on 2026-11-17 (D-022) that `import /prism/compose/material3/{button, text}` is shorthand for one import line per name of one directory. Each name is still one file, so a file's dependencies are still read from its text.
+A file imports every file it depends on, one line each (D-013), and the library is small files named after Compose's own (one component each), so a UI file's header is long: the counter example has 10 import lines, the todo screen 18 and the tour 39, most of them repeating one directory (`/prism/compose/ui/...`). The user decided on 2026-11-16 (D-022) that `import /prism/compose/material3/{button, text}` is shorthand for one import line per name of one directory. Each name is still one file, so a file's dependencies are still read from its text.
 
 ## What Changes
 

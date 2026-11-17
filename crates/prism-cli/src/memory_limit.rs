@@ -1,5 +1,5 @@
 //! A ceiling on the memory one `prism` process may use, so that a runaway program or a runaway
-//! compilation ends itself instead of the machine. On 2026-11-17 fourteen `prism` children of
+//! compilation ends itself instead of the machine. On 2026-11-16 fourteen `prism` children of
 //! one test run each grew past 1.4 GB and the user's machine ran out of memory.
 //!
 //! A thread reads the process's peak resident size every 50 ms and ends the process with a

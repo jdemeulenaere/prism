@@ -12,7 +12,7 @@ rustflags = ["-C", "force-frame-pointers=yes"]
 rustflags = ["-C", "force-frame-pointers=yes"]
 
 # This machine is shared with the user's own work and with several agents at once. On
-# 2026-11-17 four agents' builds and test runs, each on all fourteen cores, with one run's
+# 2026-11-16 four agents' builds and test runs, each on all fourteen cores, with one run's
 # programs growing without bound, took all of its memory. So a `cargo` invocation in this
 # repository builds with at most six `rustc` processes and runs at most four tests at a time
 # (each `prism` process also limits its own memory: `crates/prism-cli/src/memory_limit.rs`).

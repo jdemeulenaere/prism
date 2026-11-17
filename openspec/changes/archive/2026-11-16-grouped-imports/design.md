@@ -60,7 +60,7 @@ The formatter's meaning check already compares the expanded imports, sorted, wit
 
 A group where a file imports three or more files of one directory, in `examples/` and in `library/`; two lines stay two lines. The conversion is one commit, last, so that it is easy to redo over other changes that edit import blocks (`kotlin-collections` removes the collection interfaces' imports).
 
-### D9. A long group is filled (the owner's answer, 2026-11-17)
+### D9. A long group is filled (the owner's answer, 2026-11-16)
 
 A group that does not fit on one line is filled, as a paragraph is: the first line holds `import`, the directory, `{` and the names that fit after it; each later line is indented once (four columns) and holds the names that fit; a name that does not fit starts the next line; `}` follows the last name, on the last line, and the filled group has no trailing comma. When `import`, the directory, `{` and the first name do not fit, the first line ends with `{` and the names start on the next. A group written with a trailing comma, or holding a comment inside its braces, keeps the layout of "Breaking Lists" (one name per line when broken): the trailing comma is the author's request for that layout, and a comment stays beside its name, which filling around line comments would not keep simple. The fill is computed by the printer, not by the document renderer: an import line starts at the first column, so each line's width is known as it is filled, and the names are identifiers that never break.
 
@@ -95,12 +95,12 @@ On the owner's machine, release builds, `main` before the change against its hea
 - Cold start of the todo app to `main`: 195.5 M instructions before and after the conversion of the examples and the library (the precompiled library serves library files without parsing them); after the rebase over `kotlin-collections`, 201.8 M on `main` and 201.9 M at this change's head.
 - The whole `compile_timing` suite with `PRISM_ASSERT_TIMING=1`: no shape over its bound in instructions. Three are over their bound in time (`word-coercions` mir x4.6, `generic-overrides` type and mir x4.6), at the same figures on `main` before the change, on a machine 12 to 25 % busy: not this change's.
 
-## Owner's answers (2026-11-17)
+## Owner's answers (2026-11-16)
 
 - Sibling groups (`import {a, b}`), a group of one printed as a plain line, and a group sorting after the plain imports of its directory: accepted.
 - **A group that does not fit one line is filled, not broken one name per line**: names are packed up to the line width on continuation lines indented once, with the closing brace on the last line. The form exists to make import blocks short (the tour's 39 import lines became 7 groups but still 38 lines of text when broken one name per line). An author's trailing comma inside the braces keeps one name per line, by the formatter's existing rule. The reviewer implements this before archiving, with golden files and the idempotency case, and reformats the examples and the library with it.
 
-## Review (2026-11-17)
+## Review (2026-11-16)
 
 A fresh reviewer, who wrote none of the change, implemented the owner's answer and probed the rest.
 
