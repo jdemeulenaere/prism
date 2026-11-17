@@ -54,15 +54,27 @@ Prism syntax MUST provide Kotlin-like ergonomics while maintaining unambiguous, 
 - **THEN** the syntax parses deterministically without grammatical ambiguities
 
 ### Requirement: Memory Safety by Automatic Sharing
-The language MUST guarantee memory safety with no memory management in app code. A value is either immutable and copied, or an object that is shared: the compiler counts the references to each object and frees it when the last one goes away, and a collector that runs between frames frees cycles. Ownership and borrowing MUST stay inside the compiler, as the analysis that removes counting. There MUST be no tracing garbage collector and no lifetime annotations (`'a`).
+The language MUST guarantee memory safety with no memory management in app code but `@Weak`. A value is immutable and copied, or an object that is shared: the compiler counts its references and frees it with the last one. There MUST be no collector of any kind (D-024): a cycle the program never breaks is not freed, and a development run MUST report it. Ownership and borrowing MUST stay inside the compiler. There MUST be no lifetime annotations (`'a`).
 
 #### Scenario: Deterministic release of the last reference
 - **WHEN** the last reference to an object goes away, because its scope ends or the property that held it is overwritten
-- **THEN** the object is freed there, or right after the destruction it happened in, with no pause of a tracing collector
+- **THEN** the object is freed there, or right after the destruction it happened in, with no pause of a collector
+
+#### Scenario: A lambda stored in the object it captures
+- **WHEN** a class stores in one of its own properties a lambda that captures `this`, and the last other reference to the object goes away
+- **THEN** the object and the lambda are freed, with nothing written for it, and someone who still held the lambda would have kept the object
+
+#### Scenario: A cycle is reported, not collected
+- **WHEN** a development run drops its last reference to two objects that hold each other through references not marked `@Weak`
+- **THEN** no pass frees them, and the run reports the cycle: the types, where each object was created, the path around it and the reference to mark
 
 #### Scenario: No memory syntax in app code
 - **WHEN** app code shares one object between a list, a composable and a callback
 - **THEN** it writes no ownership, borrowing, cloning or lifetime syntax to do so
+
+#### Scenario: The one marker
+- **WHEN** a comment holds its parent and the parent holds its replies
+- **THEN** `@Weak val parent: Comment?` is what the program writes for the two to be freed, and it reads `null` once the parent is gone
 
 #### Scenario: While the migration runs
 - **WHEN** a stage of the migration to this model (`docs/design/memory-model.md`, decision D-004) is not implemented yet

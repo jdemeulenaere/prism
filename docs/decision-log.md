@@ -4,6 +4,22 @@ Major decisions by the owner (see [`north-star.md`](north-star.md)): those that 
 
 Newest first.
 
+## D-024 (2026-11-17): No cycle collector (the user's decision)
+
+The user: "I don't want a garbage collector." Asked how cycles should then be handled, with the stage 0 study's figures and four options (counting with development reports; counting with the exit report only; the narrow between-frames pass D-004 planned; ownership rules in user code), the user chose the first. This amends D-004 and founding invariant 5.
+
+- **Objects are freed by counting alone.** No pass of any kind frees a cycle, in any build. A cycle of objects that the program never breaks is not freed in a release build, as in Swift.
+- **The cycle Kotlin code makes most often is removed by the compiler**: a lambda stored in a property of the object it captures is part of that object. The property is not a counted reference to the object, and anyone else who holds the lambda holds the object. Kotlin's behaviour, nothing to write (`shared-function-values`).
+- **The others take one marker**, an annotation so that the source stays valid Kotlin: `@Weak val parent: Comment?` (reads `null` once the object is gone) and `@Weak { refresh() }` (a lambda that does not keep its object alive and does nothing once it is gone). `WeakReference` stays a library class, as on the JVM.
+- **Libraries break their own cycles at a lifecycle call** (a coroutine scope cancelled with its model, a navigation graph cleared when its host leaves), never from a destructor: the study found these two are the only cycles in its six programs, and that app code needs no change for them.
+- **Development runs report every cycle** when it becomes unreachable: the types, where each object was created, the path around it, and the reference to mark. It is the tracer of today's exit report run between frames on candidates of types that can be cyclic; it frees nothing and is not in a release build.
+
+Why it costs something, stated to the user before the choice: the stage 0 spikes (`design/studies/stage0-spikes.md`) found that ordinary Compose screens make no cycles (fourteen lambdas capturing a view-model in three samples, all freed), and that three idioms leak one model per visit of a screen: a lambda stored in the object it captures, the same lambda in a state the object holds, and a parent link. The first is removed by construction; the other two need `@Weak`, which a Kotlin original does not have. Gate 1 is reworded for it: `@Weak` is the one memory marker a port may need.
+
+Rejected by the user's choice: the candidate-based pass between frames (no marker in ports, but a collector); the exit report alone; ownership rules that make cycles impossible (memory rules back in app code). Considered and not offered as an option: counting references by ownership cluster so that a state holding a callback into its owner is not a counted cycle (a second count on every retain and release, and membership that moves with the data).
+
+What would reopen it: the blind porting test failing on leaks that `@Weak` would fix, at a rate the reports do not make acceptable.
+
 ## D-023 (2026-11-16): Data classes, enum classes, objects and sealed types, and where they differ from Kotlin
 
 Decided by `data-enum-sealed` (archived); recorded because users meet each of these.
