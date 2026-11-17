@@ -73,7 +73,7 @@ pub const MEMBER_MODULES: &[&str] = &[
 
 /// The member modules whose exported names are in scope in every workspace file without an
 /// import, below the file's own names and its imports' (D-021, the user's decision of
-/// 2026-11-17): the six declaration files of Kotlin's twelve collection interfaces
+/// 2026-11-16): the six declaration files of Kotlin's twelve collection interfaces
 /// (`Iterator`, `MutableIterator`, `Iterable`, `MutableIterable`, `Collection`,
 /// `MutableCollection`, `List`, `MutableList`, `Set`, `MutableSet`, `Map`, `MutableMap`).
 /// Nothing else of the library is in scope without an import.

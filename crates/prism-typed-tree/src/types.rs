@@ -13,7 +13,7 @@ pub const BUILTIN_MODULE: &str = "<builtin>";
 
 /// The library's member files whose exported names, Kotlin's twelve collection interfaces, are
 /// in scope in every workspace file without an import (D-021, the user's decision of
-/// 2026-11-17). `prism_library::NAME_MODULES` lists the same files, which `library_tests.rs`
+/// 2026-11-16). `prism_library::NAME_MODULES` lists the same files, which `library_tests.rs`
 /// checks. A typed tree's dump leaves their types out of its imported types, as it leaves out
 /// the compiler's own.
 pub const BUILT_IN_NAME_MODULES: &[&str] = &[

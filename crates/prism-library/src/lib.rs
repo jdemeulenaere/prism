@@ -470,7 +470,7 @@ pub const MAXIMUM_LINES: usize = 200;
 /// of `core-library-in-prism`).
 ///
 /// The six files of Kotlin's collection interfaces are member files too, by the user's decision
-/// D-021 (2026-11-17): [`NAME_MODULES`]. The list is pinned by `library_tests.rs`; nothing joins
+/// D-021 (2026-11-16): [`NAME_MODULES`]. The list is pinned by `library_tests.rs`; nothing joins
 /// it without the user's decision.
 pub const MEMBER_MODULES: &[&str] = &[
     "prism/core/primitives",
@@ -488,7 +488,7 @@ pub const MEMBER_MODULES: &[&str] = &[
 /// `MutableIterator`, `Iterable`, `MutableIterable`, `Collection`, `MutableCollection`, `List`,
 /// `MutableList`, `Set`, `MutableSet`, `Map`, `MutableMap`), are in scope in every workspace
 /// file without an import, below the file's own names and its imports' (D-021, the user's
-/// decision of 2026-11-17). Nothing else of the library is.
+/// decision of 2026-11-16). Nothing else of the library is.
 pub const NAME_MODULES: &[&str] = &[
     "prism/collections/iterator",
     "prism/collections/iterable",
@@ -502,7 +502,7 @@ pub const NAME_MODULES: &[&str] = &[
 /// built-in types (`42.toString()`, `s.length`), which any expression of the file may reach. The other member
 /// modules, the declaration files of the collection interfaces, are read by a workspace file
 /// only when it can name one of their interfaces ([`names_a_collection`]): a program that names
-/// no collection pays nothing for them (the owner's decision of 2026-11-17 in
+/// no collection pays nothing for them (the owner's decision of 2026-11-16 in
 /// `kotlin-collections`). A value of an interface type that a file reaches through an import
 /// brings its members with that import's signature, so it needs no member file.
 pub const MEMBERS_OF_BUILT_IN_TYPES: &[&str] = &[

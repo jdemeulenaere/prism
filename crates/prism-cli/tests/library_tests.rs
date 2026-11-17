@@ -320,7 +320,7 @@ fn every_declaration_says_what_it_does() {
 ///
 /// The lists are pinned: a member file is an input of every workspace file that its import
 /// lines do not name, the one exception to the zero-marker invariant, and the user decided
-/// exactly how far it goes (D-021, 2026-11-17). Extending it is a question for the user.
+/// exactly how far it goes (D-021, 2026-11-16). Extending it is a question for the user.
 #[test]
 fn the_member_modules_declare_members_of_built_in_types() {
     let library = Library::bundled();
@@ -337,7 +337,7 @@ fn the_member_modules_declare_members_of_built_in_types() {
             "prism/collections/set",
             "prism/collections/maps",
         ],
-        "the member files are the user's decision (D-021 in docs/decision-log.md, 2026-11-17: \
+        "the member files are the user's decision (D-021 in docs/decision-log.md, 2026-11-16: \
          the twelve collection interfaces of six declaration files, beside the members of the \
          built-in types, and nothing else); a file added here would be read by every program \
          without an import line naming it, which only the user may decide"
@@ -353,13 +353,13 @@ fn the_member_modules_declare_members_of_built_in_types() {
             "prism/collections/maps",
         ],
         "the files whose names are in scope without an import are the user's decision \
-         (D-021 in docs/decision-log.md, 2026-11-17): six declaration files, nothing else"
+         (D-021 in docs/decision-log.md, 2026-11-16): six declaration files, nothing else"
     );
     assert!(NAME_MODULES
         .iter()
         .all(|module| MEMBER_MODULES.contains(module)));
     // Every workspace file reads the members of the built-in types; the interfaces' files only
-    // a file that can name one of them (the owner's decision of 2026-11-17 in
+    // a file that can name one of them (the owner's decision of 2026-11-16 in
     // `kotlin-collections`: a program that names no collection pays nothing for them).
     assert_eq!(
         prism_library::MEMBERS_OF_BUILT_IN_TYPES,

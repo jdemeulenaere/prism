@@ -2,7 +2,7 @@
 // run: 0
 // entry: app/main.prism
 // The member files are read only by a file whose text can name a collection (the owner,
-// 2026-11-17): this file names none, and uses one whose type it infers from another file's
+// 2026-11-16): this file names none, and uses one whose type it infers from another file's
 // function, its members, its loop and its index.
 package app
 

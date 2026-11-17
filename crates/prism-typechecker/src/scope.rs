@@ -529,7 +529,7 @@ pub struct ScopeStack {
     overloaded: HashSet<String>,
     /// The built-in names: the twelve collection interfaces that the library's declaration
     /// member files give every workspace file without an import (D-021, the user's decision of
-    /// 2026-11-17; D2 of `kotlin-collections`). Below the imports: a name the file declares or
+    /// 2026-11-16; D2 of `kotlin-collections`). Below the imports: a name the file declares or
     /// imports hides the built-in one, as Kotlin's default imports are hidden.
     built_ins: HashMap<String, Symbol>,
     /// Whether [`Self::define_import`] is defining built-in names (while

@@ -1236,7 +1236,7 @@ mod tests {
 
     /// system-invariants: "Zero Mandatory Build Files and Zero Marker Files": a program that
     /// names no collection reads none of the collection interfaces' declaration files (the
-    /// owner's decision of 2026-11-17 in `kotlin-collections`), and one whose text names one
+    /// owner's decision of 2026-11-16 in `kotlin-collections`), and one whose text names one
     /// reads all six.
     #[test]
     fn the_collection_files_are_read_by_a_file_that_names_one() {
