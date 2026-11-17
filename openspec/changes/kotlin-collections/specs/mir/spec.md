@@ -26,7 +26,7 @@ A cast `x as C` to a class, `x` a binding or what a binding's shared borrow refe
 - **THEN** it prints what Kotlin prints, the failed cast ends the program with the class-cast error and releases what the frames hold once, and nothing leaks or is freed twice
 
 ### Requirement: Vararg Lists Are Built by the Library Before the Call
-A vararg's elements MUST be evaluated into operands in order, each the word of its element, then passed to one call of the built-in `varargList` writing a temporary of type `List<E>`, which the call takes in the vararg's place; the backend lowers that built-in to the array of the words and a call of the library's `/prism/collections/vararg_list::varargList`, which gives an `ArrayList` over the array or, for no element, the shared empty list. A spread MUST pass the built-in `varargSpread` of its collection, lowered to a call of the library's copy.
+A vararg's elements MUST be evaluated in order into the words of its elements, passed to one call of the built-in `varargList` writing a `List<E>` temporary that the call takes in the vararg's place; the backend lowers it to the array of the words and a call of `/prism/collections/vararg_list::varargList` (an `ArrayList` over the array, or the shared empty list for none). A spread MUST pass the built-in `varargSpread` of its collection, lowered to a call of the library's copy.
 
 #### Scenario: A vararg call in MIR
 - **WHEN** `prism dump-mir` runs on `fun sum(vararg xs: Int): Int = xs.size` and `fun f(): Int = sum(1, 2)`

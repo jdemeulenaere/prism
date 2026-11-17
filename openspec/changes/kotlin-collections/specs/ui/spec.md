@@ -14,7 +14,7 @@
 ## ADDED Requirements
 
 ### Requirement: Measurables and Placeables Are Their Nodes' Objects
-`Measurable` MUST be an interface and `Placeable` an abstract class, as Compose's, implemented by one object per node and per layout step of its chain, made when the node is created or its chain set and kept by the node; `measure` MUST return that object with its new size. A policy's list MUST be kept per depth and refilled, so that a layout pass allocates nothing.
+`Measurable` MUST be an interface and `Placeable` an abstract class, as Compose's, implemented by one object per node and per layout step of its chain, made when the node is created or its chain set and kept by the node; `measure` MUST return that object with its new size. A policy's list MUST be its node's ("A Node Keeps Its Children's List"), so that a layout pass allocates nothing.
 
 #### Scenario: Resizing lays out without allocating
 - **WHEN** `examples/apps/todo/large.prism` runs headless with the script `frame`, then `resize 801 600`, `frame`, `resize 800 600`, `frame`, under `--frame-stats`
@@ -27,6 +27,13 @@
 #### Scenario: A policy that keeps its list
 - **WHEN** a measure policy stores its `measurables` in a remembered `MutableList` holder and a later frame lays the node out again
 - **THEN** the kept list still holds the measurables it was given, unchanged by the later pass, and the program passes `--check-allocations`
+
+### Requirement: A Node Keeps Its Children's List
+The list of its children's measurables a node's policy is lent MUST be kept by the node and filled again only when its children changed since, as Compose's `childDelegates`: a pass that changes no children fills no list. A list the policy kept is let go by the node, which is lent a new one next.
+
+#### Scenario: Children that change between passes are lent as they are
+- **WHEN** a `Row` and a `Layout` whose policy places its children side by side each hold a keyed text per item of a state list, and clicks add an item, remove the first, swap the first and the last, then clear the list, the script dumping after each, headless under `--check-allocations`
+- **THEN** each dump lays out exactly the items of that moment in their order, in both layouts, and the program passes the allocation check
 
 ### Requirement: The Toolkit's Layouts Are Lent Their Children's Objects
 The toolkit's own layouts (`Box`, `Row`, `Column`, `Surface`, `Spacer`) MUST register their policies as lent their children's own `NodeMeasurable` objects (`&List<NodeMeasurable>`), which they read with no cast. Such a policy MUST never be called with a child that lacks its object: its measurement reports an error, as a raising policy's does.

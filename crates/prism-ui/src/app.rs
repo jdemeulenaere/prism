@@ -804,7 +804,7 @@ impl App {
             state.app = None;
             (
                 state.layout.element_measurer.take(),
-                state.layout.release_lists(),
+                state.layout.release_list_maker(),
             )
         });
         for handler in [element_measurer, list_maker].into_iter().flatten() {

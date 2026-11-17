@@ -31,8 +31,8 @@
 //! child of the innermost content frame's node, or the rest of the innermost step's chain,
 //! once; [`begin_placement`] and [`end_placement`] bracket `layout`'s placement block; and
 //! [`place`] positions what the frame measured. The children are lent to a policy as a
-//! `&List<Measurable>` over a buffer of their words, one buffer per depth of nested policies,
-//! reused across passes (D4). A step that did not place the rest of its chain is a misuse (D10
+//! `&List<Measurable>`: an `ArrayList` of their words the node keeps, filled again only when
+//! its children changed, as Compose's `childDelegates` (D14 of `kotlin-collections`). A step that did not place the rest of its chain is a misuse (D10
 //! of `layout-in-prism`).
 //!
 //! **Positions.** A content policy places children before the steps around it have placed
@@ -179,10 +179,6 @@ pub struct LayoutState {
     /// (`newMeasurableList` of `/prism/compose/ui/run_app`), held while the app runs; none for
     /// the Rust tests' layouts, whose policies read their children from the tree.
     pub list_maker: Option<crate::handle::HandlerId>,
-    /// The `ArrayList<Measurable>` lent to the policy running at each depth of nested policies,
-    /// made by the list maker and refilled before each call (D14 of `kotlin-collections`); 0
-    /// where none was made yet, or where a policy kept the list.
-    lists: Vec<u64>,
 }
 
 impl LayoutState {
@@ -282,8 +278,12 @@ struct PolicyCall {
     missing_measurable: bool,
     /// The chain position of the content.
     element: usize,
-    /// The depth of nested policies whose buffer and list the call is lent.
+    /// The depth of nested policies whose buffer holds the children's measurables.
     depth: usize,
+    /// Whether the node's list of its children's measurables is filled from the buffer before
+    /// the call: it was never filled, or the children changed since (D14 of
+    /// `kotlin-collections`); the buffer is filled only then.
+    refill: bool,
     /// The number of children lent, which the tests read.
     #[cfg_attr(not(test), allow(dead_code))]
     children: usize,
@@ -820,20 +820,26 @@ fn prepare_policy(state: &mut State, id: NodeId, c: Constraints) -> UiResult<Pol
     }
     let buffer = &mut layout.buffers[depth];
     buffer.clear();
+    // The node's list is lent as it is when its children did not change since it was filled
+    // (Compose's `childDelegatesDirty`): a pass that changes no children fills no list.
+    let (_, refill) = node.measurables.children();
     let mut child = node.first_child;
     let mut all_placed_before = true;
     let mut missing_measurable = false;
+    let mut children = 0;
     while let Some(current) = child {
+        children += 1;
         let node = tree.node(current).unwrap();
         // A `Measurable`: the child's own, at position 0, which a toolkit layout's policy reads
         // as a `NodeMeasurable` with no cast, so it is never lent one without.
         let measurable = node.measurables.own();
         missing_measurable |= lends_nodes && measurable == crate::node::ABSENT_MEASURABLE;
-        buffer.push(measurable);
+        if refill {
+            buffer.push(measurable);
+        }
         all_placed_before &= node.placed;
         child = node.next;
     }
-    let children = buffer.len();
     let composition = layout.composition;
     push_frame(
         state,
@@ -849,6 +855,7 @@ fn prepare_policy(state: &mut State, id: NodeId, c: Constraints) -> UiResult<Pol
         missing_measurable,
         element,
         depth,
+        refill,
         children,
         constraints: c,
         composition,
@@ -864,46 +871,56 @@ fn call_policy(id: NodeId, call: &PolicyCall) -> bool {
     }
     .scope();
     let constraints = ConstraintsMirror::from(call.constraints);
-    let list = match lent_list(call.depth) {
+    let list = match lent_list(id, call) {
         Ok(list) => list,
         Err(error) => return report_measurement_error(error),
     };
     let run = || {
         // SAFETY: the node was given the entry as a measure policy, tagged with the policy's
         // kind; the entry stays live during the call, since no pass runs during layout, and the
-        // list, which the state holds, is not refilled until the call returns (D4).
+        // list, which the node holds, is not refilled until the call returns (D4).
         unsafe { runtime::call_measure_policy(&call.function, &scope, &list, &constraints) }
     };
     let (_result, error): (MeasureResultMirror, _) = match call.composition {
         Some(composition) => runtime::run_handler(composition, run),
         None => run(),
     };
-    // A policy that kept its list (a count above the state's one) keeps it as it is: the
-    // state lets it go, and the next policy at this depth is lent a new one, so a kept list
-    // never changes under the program (D14 of `kotlin-collections`).
-    // SAFETY: `list` is the state's reference, live until it is released here.
+    // A policy that kept its list (a count above the node's one) keeps it as it is: the node
+    // lets it go, and its next measurement is lent a new one, so a kept list never changes
+    // under the program (D14 of `kotlin-collections`; Compose reuses it regardless).
+    // SAFETY: `list` is the node's reference, live until it is released here.
     let kept = list != 0
         && prism_runtime::reference_count(unsafe {
             (*prism_runtime::ObjectHeader::of(list as *mut u8)).count
         }) > 1;
-    if kept {
-        with_state(|state| state.layout.lists[call.depth] = 0);
+    if kept
+        && with_state(|state| {
+            state
+                .tree
+                .node_mut(id)
+                .is_some_and(|node| node.measurables.take_children(list))
+        })
+    {
+        // SAFETY: the node's reference, which it let go of.
         unsafe { prism_runtime::prism_rt_object_release(list as *mut u8) };
     }
     report_measurement_error(error)
 }
 
-/// The list lent to the policy at `depth`, holding the children the buffer of its depth lends,
-/// made first by the app's list maker if the depth has none (no state is borrowed while the
-/// maker runs); 0, an empty word, when no app gave a maker (the Rust tests' layouts).
-fn lent_list(depth: usize) -> Result<u64, prism_runtime::errors::ErrorWord> {
+/// The list of its children's measurables that the policy of `id` is lent: the one the node
+/// keeps, as it is when its children did not change since it was filled, else filled first
+/// from the buffer of the call's depth; made first by the app's list maker if the node has none
+/// (no state is borrowed while the maker runs); 0, an empty word, when no app gave a maker (the
+/// Rust tests' layouts). Compose's `childDelegates` of a node's `MeasurePassDelegate`, rebuilt
+/// when `childDelegatesDirty` (D14 of `kotlin-collections`).
+fn lent_list(id: NodeId, call: &PolicyCall) -> Result<u64, prism_runtime::errors::ErrorWord> {
     let (list, maker) = with_state(|state| {
-        let layout = &mut state.layout;
-        if layout.lists.len() <= depth {
-            layout.lists.resize(depth + 1, 0);
-        }
-        (layout.lists[depth], layout.list_maker)
+        let node = state.tree.node(id).unwrap();
+        (node.measurables.children().0, state.layout.list_maker)
     });
+    if !call.refill {
+        return Ok(list);
+    }
     let list = match (list, maker.and_then(crate::handlers::function)) {
         (0, Some(maker)) => {
             // SAFETY: the maker is `runApp`'s `() -> MutableList<Measurable>`, live while the
@@ -912,30 +929,32 @@ fn lent_list(depth: usize) -> Result<u64, prism_runtime::errors::ErrorWord> {
             if !error.is_none() {
                 return Err(error);
             }
-            with_state(|state| state.layout.lists[depth] = made);
+            with_state(|state| {
+                let node = state.tree.node_mut(id).unwrap();
+                node.measurables.set_children(made);
+            });
             made
         }
         (list, _) => list,
     };
     if list != 0 {
         with_state(|state| {
-            // SAFETY: the list is an `ArrayList` the maker made, which only the state holds
-            // and no code reads now; the buffer's words are the children's measurables, live.
+            // SAFETY: the list is an `ArrayList` the maker made, which only the node holds and
+            // no code reads now; the buffer's words are the children's measurables, live.
             unsafe {
-                prism_runtime::array_list_refill(list as *mut u8, &state.layout.buffers[depth])
+                prism_runtime::array_list_refill(list as *mut u8, &state.layout.buffers[call.depth])
             }
+            let node = state.tree.node_mut(id).unwrap();
+            node.measurables.children_filled();
         });
     }
     Ok(list)
 }
 
 impl LayoutState {
-    /// Lets go of the lists made for measure policies and of the list maker, when the app ends.
-    pub fn release_lists(&mut self) -> Option<crate::handle::HandlerId> {
-        for list in self.lists.drain(..).filter(|&list| list != 0) {
-            // SAFETY: each is the state's own reference to a live list.
-            unsafe { prism_runtime::prism_rt_object_release(list as *mut u8) };
-        }
+    /// Lets go of the list maker when the app ends: the lists it made are the nodes', released
+    /// with them (D14 of `kotlin-collections`).
+    pub fn release_list_maker(&mut self) -> Option<crate::handle::HandlerId> {
         self.list_maker.take()
     }
 }

@@ -186,6 +186,14 @@ pub struct Measurables {
     own: u64,
     /// By position from 1, the rest of the chain after each step; 0 where the node has none.
     rest: Vec<u64>,
+    /// The `ArrayList<Measurable>` its measure policy is lent, holding its children's own
+    /// measurables in order, or 0 where none was made yet or the policy kept the last one:
+    /// Compose's `_childDelegates` of the node's `MeasurePassDelegate` (D14 of
+    /// `kotlin-collections`), a counted reference the node holds.
+    children: u64,
+    /// Whether the children changed since `children` was filled: Compose's
+    /// `childDelegatesDirty`, set by [`Measurables::mark_children_dirty`].
+    children_dirty: bool,
 }
 
 impl Default for Measurables {
@@ -193,6 +201,8 @@ impl Default for Measurables {
         Self {
             own: ABSENT_MEASURABLE,
             rest: Vec::new(),
+            children: 0,
+            children_dirty: true,
         }
     }
 }
@@ -237,6 +247,47 @@ impl Measurables {
         release_word(old);
     }
 
+    /// The list of the children's measurables its policy is lent, or 0, and whether it must be
+    /// filled again before it is lent: when it was never filled or the children changed since.
+    pub fn children(&self) -> (u64, bool) {
+        (self.children, self.children_dirty || self.children == 0)
+    }
+
+    /// Holds `list`, a reference the caller gives up, as the list of the children's measurables,
+    /// still to be filled, releasing the one it replaces.
+    pub fn set_children(&mut self, list: u64) {
+        let old = std::mem::replace(&mut self.children, list);
+        self.children_dirty = true;
+        release_word(old);
+    }
+
+    /// Notes that the list of the children's measurables holds them as they are.
+    pub fn children_filled(&mut self) {
+        self.children_dirty = false;
+    }
+
+    /// Lets go of the list of the children's measurables, if it is `list`, and gives whether
+    /// it was: the node's reference is the caller's to release.
+    pub fn take_children(&mut self, list: u64) -> bool {
+        if self.children == list && list != 0 {
+            self.children = 0;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Notes that the node's children or a child's own measurable changed, so that the list
+    /// its policy is lent is filled again first: Compose's `markChildrenDirty`.
+    pub fn mark_children_dirty(&mut self) {
+        self.children_dirty = true;
+    }
+
+    /// Releases the list of the children's measurables, if any.
+    pub fn release_children(&mut self) {
+        release_word(std::mem::replace(&mut self.children, 0));
+    }
+
     /// The first position `chain` needs a measurable at that the node lacks: 0, then each
     /// layout step's position plus one.
     pub fn missing(&self, chain: &[ChainEntry]) -> Option<usize> {
@@ -255,6 +306,7 @@ impl Measurables {
 impl Drop for Measurables {
     fn drop(&mut self) {
         release_word(std::mem::replace(&mut self.own, ABSENT_MEASURABLE));
+        self.release_children();
         for word in self.rest.drain(..) {
             release_word(word);
         }

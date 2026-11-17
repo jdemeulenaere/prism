@@ -1,0 +1,55 @@
+// expect: ok
+// run: 0
+// headless: 400x300
+// events: events.txt
+import /prism/compose/layout/column
+import /prism/compose/material3/button
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/snapshot_state_list
+import /prism/collections/map
+import /prism/compose/ui/constraints
+import /prism/compose/ui/layout
+import /prism/compose/ui/measurable
+import /prism/compose/ui/measure_scope
+import /prism/compose/ui/placeable
+import /prism/compose/ui/run_app
+import /prism/core
+
+// What a policy keeps of the lists it is lent.
+class Holder {
+    var kept: List<Measurable>? = null
+}
+
+compose fun Screen() {
+    val items = remember { mutableStateListOf("a") }
+    val holder = remember { Holder() }
+    Column {
+        Layout(
+            content = {
+                for (item in items) {
+                    Text(item)
+                }
+            },
+        ) { measurables, constraints ->
+            // The first list lent is kept: its node lets it go, so a later pass, lent a new one
+            // with more children, leaves the kept one as it was.
+            val kept = holder.kept
+            if (kept == null) {
+                holder.kept = measurables
+            }
+            println("lent ${measurables.size}, kept ${holder.kept?.size}")
+            val placeables = measurables.map { it.measure(constraints) }
+            var y = 0
+            layout(constraints.maxWidth, 100) {
+                for (placeable in placeables) {
+                    placeable.place(0, y)
+                    y += placeable.height
+                }
+            }
+        }
+        Button(onClick = { items.add("b") }) { Text("add") }
+    }
+}
+
+fun main() { runApp(width = 400, height = 300) { Screen() } }

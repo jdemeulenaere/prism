@@ -159,12 +159,13 @@ pub fn set_measurable(node: NodeId, position: usize, word: u64) -> UiResult<()> 
         if held.measurables.missing(&held.chain) != Some(position) {
             return Err(NOT_A_MEASURABLE);
         }
-        state
-            .tree
-            .node_mut(node)
-            .unwrap()
-            .measurables
-            .set(position, word);
+        let held = state.tree.node_mut(node).unwrap();
+        held.measurables.set(position, word);
+        // The parent's policy is lent the node's own measurable (D14 of `kotlin-collections`).
+        if let Some(parent) = held.parent.filter(|_| position == 0) {
+            let parent = state.tree.node_mut(parent).unwrap();
+            parent.measurables.mark_children_dirty();
+        }
         Ok(())
     });
     if result.is_err() {

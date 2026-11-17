@@ -379,7 +379,7 @@ pub unsafe extern "C" fn prism_ui_run_app(
         element_measurer,
     );
     if result.is_err() && with_state(|state| state.app.is_none()) {
-        if let Some(maker) = with_state(|state| state.layout.release_lists()) {
+        if let Some(maker) = with_state(|state| state.layout.release_list_maker()) {
             crate::handlers::release(maker);
         }
     }

@@ -163,6 +163,10 @@ impl UiTree {
             Some(next) => self.node_mut(next).unwrap().previous = previous,
             None => self.node_mut(parent).unwrap().last_child = previous,
         }
+        self.node_mut(parent)
+            .unwrap()
+            .measurables
+            .mark_children_dirty();
         let node = self.node_mut(id).unwrap();
         node.parent = None;
         node.previous = None;
@@ -207,6 +211,10 @@ impl UiTree {
             Some(next) => self.node_mut(next).unwrap().previous = Some(id),
             None => self.node_mut(parent).unwrap().last_child = Some(id),
         }
+        self.node_mut(parent)
+            .unwrap()
+            .measurables
+            .mark_children_dirty();
         if let Some(old_parent) = old_parent.filter(|old| *old != parent) {
             self.mark_needs_measure(old_parent);
         }
@@ -255,6 +263,12 @@ impl UiTree {
         while let Some(child) = self.node(self.root).unwrap().first_child {
             self.release(child);
         }
+        // The root stays, and so would the list its policy was lent (D14 of
+        // `kotlin-collections`).
+        self.node_mut(self.root)
+            .unwrap()
+            .measurables
+            .release_children();
     }
 
     fn apply(&mut self, id: NodeId, update: Update) {

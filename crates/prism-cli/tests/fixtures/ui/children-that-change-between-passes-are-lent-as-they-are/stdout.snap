@@ -1,0 +1,61 @@
+window 400x300
+  column #1 0,0 96x80
+    row #2 0,0 48x20
+      text #3 0,0 8x20 "a"
+      text #4 8,0 16x20 "bb"
+      text #5 24,0 24x20 "ccc"
+    layout #6 0,20 48x20
+      text #7 0,20 8x20 "a"
+      text #8 8,20 16x20 "bb"
+      text #9 24,20 24x20 "ccc"
+    box #10 0,40 96x40 contentColor #FFFFFFFF background(#FF6750A4 RoundedCorner(50%)) clickable(Button)
+      row #11 0,40 96x40 arrangement Center alignment CenterVertically defaultMinSize(58x40) padding(24,8,24,8)
+        text #12 24,50 48x20 "change"
+window 400x300
+  column #1 0,0 96x80
+    row #2 0,0 80x20
+      text #3 0,0 8x20 "a"
+      text #4 8,0 16x20 "bb"
+      text #5 24,0 24x20 "ccc"
+      text #13 48,0 32x20 "dddd"
+    layout #6 0,20 80x20
+      text #7 0,20 8x20 "a"
+      text #8 8,20 16x20 "bb"
+      text #9 24,20 24x20 "ccc"
+      text #14 48,20 32x20 "dddd"
+    box #10 0,40 96x40 contentColor #FFFFFFFF background(#FF6750A4 RoundedCorner(50%)) clickable(Button)
+      row #11 0,40 96x40 arrangement Center alignment CenterVertically defaultMinSize(58x40) padding(24,8,24,8)
+        text #12 24,50 48x20 "change"
+window 400x300
+  column #1 0,0 96x80
+    row #2 0,0 72x20
+      text #4 0,0 16x20 "bb"
+      text #5 16,0 24x20 "ccc"
+      text #13 40,0 32x20 "dddd"
+    layout #6 0,20 72x20
+      text #8 0,20 16x20 "bb"
+      text #9 16,20 24x20 "ccc"
+      text #14 40,20 32x20 "dddd"
+    box #10 0,40 96x40 contentColor #FFFFFFFF background(#FF6750A4 RoundedCorner(50%)) clickable(Button)
+      row #11 0,40 96x40 arrangement Center alignment CenterVertically defaultMinSize(58x40) padding(24,8,24,8)
+        text #12 24,50 48x20 "change"
+window 400x300
+  column #1 0,0 96x80
+    row #2 0,0 72x20
+      text #13 0,0 32x20 "dddd"
+      text #5 32,0 24x20 "ccc"
+      text #4 56,0 16x20 "bb"
+    layout #6 0,20 72x20
+      text #14 0,20 32x20 "dddd"
+      text #9 32,20 24x20 "ccc"
+      text #8 56,20 16x20 "bb"
+    box #10 0,40 96x40 contentColor #FFFFFFFF background(#FF6750A4 RoundedCorner(50%)) clickable(Button)
+      row #11 0,40 96x40 arrangement Center alignment CenterVertically defaultMinSize(58x40) padding(24,8,24,8)
+        text #12 24,50 48x20 "change"
+window 400x300
+  column #1 0,0 96x40
+    row #2 0,0 0x0
+    layout #6 0,0 0x0
+    box #10 0,0 96x40 contentColor #FFFFFFFF background(#FF6750A4 RoundedCorner(50%)) clickable(Button)
+      row #11 0,0 96x40 arrangement Center alignment CenterVertically defaultMinSize(58x40) padding(24,8,24,8)
+        text #12 24,10 48x20 "change"

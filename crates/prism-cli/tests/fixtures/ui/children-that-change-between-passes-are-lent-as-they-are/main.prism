@@ -1,0 +1,81 @@
+// expect: ok
+// run: 0
+// headless: 400x300
+// events: events.txt
+import /prism/collections/map
+import /prism/compose/layout/column
+import /prism/compose/layout/row
+import /prism/compose/material3/button
+import /prism/compose/material3/text
+import /prism/compose/runtime/key
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/snapshot_state_list
+import /prism/compose/runtime/state
+import /prism/compose/ui/constraints
+import /prism/compose/ui/layout
+import /prism/compose/ui/measurable
+import /prism/compose/ui/measure_scope
+import /prism/compose/ui/placeable
+import /prism/compose/ui/run_app
+
+// A node keeps the list of its children's measurables its policy is lent and fills it again
+// only when its children changed (D14 of `kotlin-collections`): each pass after a change lays
+// out the children as they are, through a toolkit layout (`Row`) and through `Layout`'s policy.
+
+// Children side by side, each placed after the one before, as wide as they are together.
+compose fun Line(content: compose () -> Unit) {
+    Layout(content = content) { measurables, constraints ->
+        val placeables = measurables.map { it.measure(Constraints(0, constraints.maxWidth, 0, constraints.maxHeight)) }
+        var width = 0
+        var height = 0
+        for (placeable in placeables) {
+            width += placeable.width
+            if (placeable.height > height) {
+                height = placeable.height
+            }
+        }
+        layout(width, height) {
+            var x = 0
+            for (placeable in placeables) {
+                placeable.place(x, 0)
+                x += placeable.width
+            }
+        }
+    }
+}
+
+compose fun Screen() {
+    val items = remember { mutableStateListOf("a", "bb", "ccc") }
+    val step = remember { mutableStateOf(0) }
+    Column {
+        Row {
+            for (item in items) {
+                key(item.length) { Text(item) }
+            }
+        }
+        Line {
+            for (item in items) {
+                key(item.length) { Text(item) }
+            }
+        }
+        Button(
+            onClick = {
+                when (step.value % 4) {
+                    0 -> items.add("dddd")
+                    1 -> items.removeAt(0)
+                    2 -> {
+                        val first = items[0]
+                        items[0] = items[items.size - 1]
+                        items[items.size - 1] = first
+                    }
+                    else -> items.clear()
+                }
+                step.value = step.value + 1
+            },
+        ) {
+            Text("change")
+        }
+    }
+}
+
+fun main() { runApp(width = 400, height = 300) { Screen() } }
