@@ -2162,6 +2162,22 @@ fn range_loops(n: usize) -> String {
     format!("fun main() {{\n{body}    println(total)\n}}\n")
 }
 
+/// `n` `while` loops in one body, each reading its counter and a `var` of the body: a loop's
+/// test branches to its exit first, so that Cranelift's block order keeps each body beside its
+/// head (`loop_test` in `prism-mir`); with the iteration first, the single-pass register
+/// allocator kept every value a body read from its head live across every later loop.
+fn while_loops(n: usize) -> String {
+    let mut body = String::from("    var total = 0\n");
+    for i in 0..n {
+        writeln!(
+            body,
+            "    var i{i} = 0\n    while (i{i} < 3) {{ total += i{i} + {i}; i{i} += 1 }}"
+        )
+        .unwrap();
+    }
+    format!("fun main() {{\n{body}    println(total)\n}}\n")
+}
+
 /// `n` pairs of loops over one list: one reading its elements, one writing them through the
 /// indices (D6 and D13 of `kotlin-collections`; a `&mut` loop over a list before its flag day).
 fn list_loops(n: usize) -> String {
@@ -2955,6 +2971,7 @@ fn shapes() -> Vec<Shape> {
         shape("list-operations", true, SIZES, list_operations),
         shape("range-loops", true, SIZES, range_loops),
         shape("list-loops", true, SIZES, list_loops),
+        shape("while-loops", true, SIZES, while_loops),
         shape("list-element-types", true, SIZES, list_element_types),
         shape("nested-lists", true, DEPTHS, nested_lists),
         shape("contract-fingerprints", true, SIZES, contract_fingerprints),

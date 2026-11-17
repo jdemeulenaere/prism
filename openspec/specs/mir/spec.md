@@ -207,6 +207,10 @@ A `when` MUST evaluate its subject once. A `when` without guards whose patterns 
 - **WHEN** `fun next(): Int = 0` is declared and `fun f(c: Bool) { do { val s = "a"; if (c) continue; val x = next() } while (x > 0) }` is lowered
 - **THEN** the path of the `continue` keeps `s`, marks `x` live without assigning it, and jumps to the condition, after which `x` and `s` end on both edges; reading the unassigned `x` there is a read of an uninitialized value, which the borrow checker rejects with `E5002` (see `ownership`)
 
+#### Scenario: A loop's test branches to its exit first
+- **WHEN** `fun f(c: Bool) { var n = 0; while (c) n += 1 }` is lowered
+- **THEN** the loop's head switches on the negation of `c`, its zero target being the iteration and its other target the exit, so that the backend's branch has the exit as its first successor and lays each body out beside its head; a body of many loops then compiles in time linear in the loops (`compile_timing`'s `while-loops`)
+
 ### Requirement: Diverging Code Ends Its Block
 Code after an expression of type `Nothing` MUST NOT be lowered, and every block of a body MUST be reachable from its entry. A call whose callee returns `Nothing` MUST have no successor block.
 

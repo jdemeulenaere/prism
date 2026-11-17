@@ -1,0 +1,23 @@
+module main
+fun main::f(_1: Boolean): Unit @2:1
+  local _0: Unit (return)
+  local _1 c: Boolean (argument)
+  local _2 n: Int (user, var)
+  local _3: Boolean (temporary)
+  bb0:
+    storage_live _2 @2:18
+    _2 = const 0 @2:26
+    goto -> bb1 @2:29
+  bb1:
+    storage_live _3 @2:36
+    _3 = !copy _1 @2:36
+    switch move _3 [0 -> bb2, otherwise -> bb3] @2:36
+  bb2:
+    storage_dead _3 @2:36
+    _2 = copy _2 + const 1 @2:39
+    goto -> bb1 @2:29
+  bb3:
+    storage_dead _3 @2:36
+    _0 = const () @2:16
+    storage_dead _2 @2:46
+    return @2:1

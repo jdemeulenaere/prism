@@ -41,7 +41,7 @@ impl Builder<'_> {
         self.goto(header, span);
         self.current = Some(header);
         let index = self.open_protocol_loop(id, header);
-        let tested = self.branch_on(span, |builder, result| {
+        let tested = self.loop_test(span, |builder, result| {
             builder.expression_into(Some(result), protocol.has_next)
         });
         let Some((iteration, finished)) = tested else {

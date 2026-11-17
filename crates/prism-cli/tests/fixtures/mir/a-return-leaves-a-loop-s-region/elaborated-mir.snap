@@ -9,36 +9,41 @@ compose fun main::F(_1: Int): Unit @4:1
   local _0: Unit (return)
   local _1 n: Int (argument)
   local _2: Boolean (temporary)
-  local _3: Unit (temporary)
-  local _4: Boolean (temporary)
+  local _3: Boolean (temporary)
+  local _4: Unit (temporary)
+  local _5: Boolean (temporary)
   bb0:
     group_start g0 /* loop 0 */ @5:5
     goto -> bb1 @5:5
   bb1:
     storage_live _2 @5:12
+    storage_live _3 @5:12
     _2 = const true @5:12
-    switch move _2 [0 -> bb3, otherwise -> bb2] @5:12
+    _3 = !move _2 @5:12
+    switch move _3 [0 -> bb2, otherwise -> bb3] @5:12
   bb2:
+    storage_dead _3 @5:12
     storage_dead _2 @5:12
-    storage_live _3 @6:9
-    _3 = call compose main::A() -> bb4 @6:9
+    storage_live _4 @6:9
+    _4 = call compose main::A() -> bb4 @6:9
   bb3:
+    storage_dead _3 @5:12
     storage_dead _2 @5:12
     group_end g0 @5:5
     _0 = const () @4:23
     goto -> bb7 @4:1
   bb4:
-    storage_dead _3 @6:9
-    storage_live _4 @7:13
-    _4 = copy _1 > const 0 @7:13
-    switch move _4 [0 -> bb6, otherwise -> bb5] @7:13
+    storage_dead _4 @6:9
+    storage_live _5 @7:13
+    _5 = copy _1 > const 0 @7:13
+    switch move _5 [0 -> bb6, otherwise -> bb5] @7:13
   bb5:
-    storage_dead _4 @7:13
+    storage_dead _5 @7:13
     _0 = const () @7:22
     group_end g0 @7:22
     goto -> bb7 @7:22
   bb6:
-    storage_dead _4 @7:13
+    storage_dead _5 @7:13
     goto -> bb1 @5:5
   bb7:
     return @4:1

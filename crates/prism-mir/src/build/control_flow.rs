@@ -94,6 +94,103 @@ impl Builder<'_> {
         Some((on_true, on_false))
     }
 
+    /// The test at the head of a loop: evaluates a `Bool` into a result temporary with
+    /// `evaluate`, as [`Self::branch_on`] does, and returns the block of an iteration (`true`)
+    /// and the block of the exit (`false`), or `None` when the evaluation diverges.
+    ///
+    /// The switch is on the result's negation, so that the exit is the branch's first
+    /// successor. Cranelift lowers a body's blocks in the reverse postorder of a depth-first
+    /// walk that takes a branch's first successor first: a test whose first successor is the
+    /// iteration puts the loop's body after everything the exit reaches, the rest of the
+    /// function, and each later loop's body before it. The single-pass register allocator walks
+    /// the blocks in that order and keeps a value live from its last use to its definition in
+    /// that walk, whatever the control flow, so every value a body reads from its head stayed
+    /// live across every later loop of the function: quadratic in the loops of one body
+    /// (`compile_timing`'s `while-loops` and `list-loops`). The negation costs one instruction
+    /// a test.
+    pub(super) fn loop_test(
+        &mut self,
+        span: Span,
+        evaluate: impl FnOnce(&mut Self, &Place),
+    ) -> Option<(BlockId, BlockId)> {
+        self.current?;
+        self.push_scope(span);
+        let result = self.new_temporary(Type::Bool, span);
+        let done = self.new_temporary(Type::Bool, span);
+        self.push_scope(span);
+        evaluate(self, &Place::local(result));
+        self.pop_scope();
+        if self.current.is_none() {
+            self.pop_scope();
+            return None;
+        }
+        self.discard_scope();
+        self.assign(
+            Place::local(done),
+            Rvalue::Unary(
+                prism_typed_tree::UnaryOperator::Not,
+                Operand::Move(Place::local(result), span),
+            ),
+            span,
+        );
+        let (iteration, exit) =
+            self.switch_exit_first(Operand::Move(Place::local(done), span), span);
+        for block in [iteration, exit] {
+            self.current = Some(block);
+            self.push_statement(StatementKind::StorageDead(done), span);
+            self.push_statement(StatementKind::StorageDead(result), span);
+        }
+        self.current = None;
+        Some((iteration, exit))
+    }
+
+    /// [`Self::loop_test`] of the condition `condition`: a binding is negated where it lives
+    /// (D8), anything else is evaluated in the condition's temporary scope.
+    fn loop_test_on_expression(&mut self, condition: ExpressionId) -> Option<(BlockId, BlockId)> {
+        self.current?;
+        let span = self.expression(condition).span;
+        if let ExpressionKind::Local(binding) = self.expression(condition).kind {
+            let place = self.bindings[&binding].clone();
+            self.push_scope(span);
+            let done = self.new_temporary(Type::Bool, span);
+            self.discard_scope();
+            self.assign(
+                Place::local(done),
+                Rvalue::Unary(
+                    prism_typed_tree::UnaryOperator::Not,
+                    Operand::Copy(place, span),
+                ),
+                span,
+            );
+            let (iteration, exit) =
+                self.switch_exit_first(Operand::Move(Place::local(done), span), span);
+            for block in [iteration, exit] {
+                self.current = Some(block);
+                self.push_statement(StatementKind::StorageDead(done), span);
+            }
+            self.current = None;
+            return Some((iteration, exit));
+        }
+        self.loop_test(span, |builder, result| {
+            builder.expression_into(Some(result), condition)
+        })
+    }
+
+    /// Branches on the `Bool` operand `done`, a loop's test that is `true` when the loop ends,
+    /// with the exit as the branch's first successor ([`Self::loop_test`]): returns the block
+    /// of an iteration (`done` is `false`) and the block of the exit.
+    pub(super) fn switch_exit_first(&mut self, done: Operand, span: Span) -> (BlockId, BlockId) {
+        let iteration = self.new_block();
+        let exit = self.new_block();
+        let kind = TerminatorKind::SwitchInt {
+            value: done,
+            targets: vec![(0, iteration)],
+            otherwise: exit,
+        };
+        self.terminate(kind, span);
+        (iteration, exit)
+    }
+
     /// Branches on the `Bool` operand `value`, returning the `true` and `false` blocks.
     pub(super) fn switch_on_bool(&mut self, value: Operand, span: Span) -> (BlockId, BlockId) {
         let on_true = self.new_block();
@@ -1022,7 +1119,7 @@ impl Builder<'_> {
             body_scope: None,
             continues: Vec::new(),
         });
-        if let Some((on_true, on_false)) = self.branch_on_expression(condition) {
+        if let Some((on_true, on_false)) = self.loop_test_on_expression(condition) {
             self.current = Some(on_false);
             let exit = self.loop_exit(self.loops.len() - 1);
             self.goto(exit, span);
@@ -1529,7 +1626,7 @@ impl Builder<'_> {
         });
         let index = self.loops.len() - 1;
         // The header's borrows and result live in their own scope, ended before the branch.
-        let tested = self.branch_on(span, |builder, result| {
+        let tested = self.loop_test(span, |builder, result| {
             let receiver = builder.reborrow(borrowed, &collection, false, span);
             let cursor_ref = builder.borrow_cursor(cursor, &protocol.cursor, false, span);
             builder.emit_protocol_call(
