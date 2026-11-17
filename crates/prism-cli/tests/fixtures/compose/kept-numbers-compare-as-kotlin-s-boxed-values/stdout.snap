@@ -1,0 +1,22 @@
+false
+true
+false
+true
+read double NaN
+read float NaN
+false
+read double 0.0
+read float 0.0
+true
+read double -0.0
+read float -0.0
+true
+calc NaN
+calc 0.0
+calc -0.0
+show double NaN
+show double 0.0
+show double -0.0
+show float NaN
+show float 0.0
+show float -0.0

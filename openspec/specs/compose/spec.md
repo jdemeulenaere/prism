@@ -670,6 +670,13 @@ A `value =` write, or a compound assignment, whose new value is equal to the sta
 - **WHEN** `compose fun Show(n: &State<Int>, s: &State<String>) { println("show ${n.value} ${s.value}") }` is declared and `fun main() { val n = mutableStateOf(1); val s = mutableStateOf("a" + "b"); val c = composition { Show(n, s) }; n.value = 1; s.value = "a" + "b"; n.value += 0; println(c.recompose()) }` runs with `--check-allocations`
 - **THEN** stdout is `show 1 ab` and `false`, and the exit status is 0
 
+### Requirement: Kept Numbers Compare as Kotlin's Boxed Values
+A `Float` or `Double` that the runtime keeps and compares (a state's value, a `remember` key, a kept parameter) MUST compare as Kotlin compares boxed values: NaN equals NaN, and `0.0` differs from `-0.0`. A typed `a == b` between two such numbers MUST stay IEEE. For a kept parameter this deviates from Compose, whose `changed(Double)` skips from `0.0` to `-0.0` (`rationale.md`).
+
+#### Scenario: Kept numbers compare as Kotlin's boxed values
+- **WHEN** a program prints `nan == nan` and `0.0 == -0.0` for `Double` and `Float`, sets a read `mutableStateOf(nan)` to NaN, then to `0.0`, then to `-0.0`, recomposing after each, uses NaN, NaN, `0.0` and `-0.0` as one `remember` key in turn, and passes the same four values to a composable with a kept `Double` parameter and one with a `Float` one, under `--check-allocations`
+- **THEN** it prints `false` and `true` twice; the second write recomposes nothing and the next two recompose the reader; the key's calculation runs for NaN once, then for `0.0` and for `-0.0`; and each composable runs for NaN once, then for `0.0` and for `-0.0`
+
 ### Requirement: State Writes During a Pass Are Runtime Errors
 A write of a state, `update` or a change of a state list, run while a pass runs on the thread, MUST raise the runtime error `state written during composition`, located at the program's call (the library's state functions are annotated `@TrackCaller`).
 

@@ -334,9 +334,11 @@ pub enum EnvironmentFunction {
 /// compares the two words (`prism-runtime`'s `scalar_glue`).
 pub(crate) const IDENTITY_EQUALS: &str = "prism_rt_equals_64";
 
-/// The runtime's equality glue of `ty` when its values are one scalar that `==` compares by
-/// itself: an integer, a `Boolean` or a `Char` by its bits, an entry of an enum class by its
-/// ordinal, a `Float` or a `Double` as an IEEE number. A type descriptor names it rather than
+/// The runtime's equality glue of `ty` when its values are one scalar: an integer, a `Boolean`
+/// or a `Char` by its bits, an entry of an enum class by its ordinal, a `Float` or a `Double`
+/// as Kotlin compares boxed values (every NaN one value, `0.0` not `-0.0`), since what it
+/// compares is a kept value, never a typed `a == b` (`compose`, "Kept Numbers Compare as
+/// Kotlin's Boxed Values"). A type descriptor names it rather than
 /// the unit generating glue of its own, which every unit keeping such a value, each instance
 /// of a generic over one included, would compile again.
 pub(crate) fn scalar_equality(ty: &Type) -> Option<&'static str> {

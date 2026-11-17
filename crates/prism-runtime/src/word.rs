@@ -208,7 +208,7 @@ unsafe extern "C" fn integer_text(value: *const u8) -> *mut u8 {
 
 /// The bits of a `Float` as Kotlin's `equals` and `hashCode()` see them
 /// (`floatToIntBits`): every NaN is one value, and the two zeros are two.
-fn float_bits(bits: u32) -> u32 {
+pub(crate) fn float_bits(bits: u32) -> u32 {
     if f32::from_bits(bits).is_nan() {
         f32::NAN.to_bits()
     } else {
@@ -252,7 +252,7 @@ unsafe extern "C" fn long_text(value: *const u8) -> *mut u8 {
 
 /// The bits of `value` as Kotlin's boxed `equals` and `hashCode()` see them: every NaN is one
 /// value, and the two zeros are two.
-fn double_bits(value: f64) -> u64 {
+pub(crate) fn double_bits(value: f64) -> u64 {
     if value.is_nan() {
         f64::NAN.to_bits()
     } else {

@@ -536,7 +536,7 @@ The member file of `Any` MUST declare three `internal` functions that are the in
 - **THEN** the type checker emits `E4021`, saying that `Int` is not a `Comparable<Int>`, with help saying that numbers and strings implement `Comparable` once the collections land, and to compare them with `<` directly
 
 ### Requirement: The Precompiled Library Matches Its Sources
-For the target of the machine that built it, the precompiled library MUST hold, for every library file that passes its checks, exactly what compiling that file from its embedded source gives: its ABI and ABI hash, its summary, its generic records, its code and what its code needs of other units (`compilation-and-abi`, "A Library Unit Is Linked When Something of It Is"). The library's tests MUST compile every bundled file from its source and fail, naming the file, where an entry differs or is missing.
+For the target of the machine that built it, the precompiled library MUST hold, for every library file that passes its checks, exactly what compiling that file from its embedded source gives: its ABI and ABI hash, its summary, its generic records, its code and what its code needs of other units. The library's tests MUST compile every bundled file from its source and fail, naming the file, where an entry differs or is missing.
 
 #### Scenario: The shipped library is the library
 - **WHEN** a Rust test of `library_tests.rs` compiles every bundled library file from its source with the precompiled library disabled, and compares each result with the precompiled entry of that file

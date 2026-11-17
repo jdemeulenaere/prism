@@ -803,11 +803,7 @@ A value of type `&F` for a function type `F` MUST be the address of a function v
 - **THEN** the call of `onClick` in `main::Button` loads the descriptor from `onClick`'s address and calls through its slot, calling no compose runtime entry point
 
 ### Requirement: Kept Values and References Are Compared by Equality Glue
-Every type with a slot type record MUST have equality glue taking the two values' addresses and returning a `Bool` (scalars included): the type's `==`, except that a reference or a nullable of one compares its address, calling no glue of its referent type. Two function values MUST be equal exactly when they share a descriptor whose environment equality entry finds their environments equal, pointer captures compared by address and shares by allocation. The equality glue of a type whose values are one scalar (by its width: `Boolean` and `Byte`, `Short`, `Int`, `Char` and an enum class's entry, `Long`, `Float`, `Double`), of every function type and of a kept reference MUST be the runtime's, which every unit's records and comparisons name: no unit, an instance's included, generates it again.
-
-#### Scenario: Records name the runtime's glue of scalars, callbacks and references
-- **WHEN** a Rust test lowers a file declaring `compose fun Plus(onClick: &() -> Unit) {}` and `compose fun Screen(n: Int) { Button(onClick = { println(n) }) {} }`, and a file whose composable remembers a value and keeps an `Int`
-- **THEN** the equality entry of `main#type(&() -> Unit)` is `prism_rt_equals_64`, that of `main#type(() -> Unit)` is `prism_rt_function_value_equals_at`, that of `main#type(Int)` is `prism_rt_equals_32`, and neither unit has a function named `main#equals(...)` or `main#identity(...)` for them
+Every type with a slot type record MUST have equality glue taking the two values' addresses and returning a `Bool` (scalars included): the type's `==`, except that a reference or a nullable of one compares its address, calling no glue of its referent type. Two function values MUST be equal exactly when they share a descriptor whose environment equality entry finds their environments equal, pointer captures compared by address and shares by allocation.
 
 #### Scenario: A kept value that is never equal to itself
 - **WHEN** `struct D : Copy { val v: Double }`, `compose fun Show(d: D) { println("show") }`, `fun screen(v: Double): compose () -> Unit = { Show(D(v)) }` and `fun main() { val nan = 0.0 / 0.0; val c = composition(screen(nan)); c.setContent(screen(nan)); c.setContent(screen(1.0)); c.setContent(screen(1.0)) }` run
@@ -816,6 +812,13 @@ Every type with a slot type record MUST have equality glue taking the two values
 #### Scenario: A kept callback is compared by its address
 - **WHEN** `compose fun Plus(onClick: &() -> Unit) {}` is declared and `prism dump-clif main.prism` runs
 - **THEN** the unit defines `main#type(&() -> Unit)` with the size 8, a null drop entry and an equality entry comparing the two words, and `main::Plus` calls no environment equality entry
+
+### Requirement: The Runtime Gives the Equality Glue of Scalars, Callbacks and References
+The equality glue of a type whose values are one scalar (one function per width: `Boolean` and `Byte`, `Short`, `Int`, `Char` and an enum class's entry, `Long`, `Float`, `Double`), of every function type and of a kept reference MUST be the runtime's, which every unit's records and comparisons name: no unit, an instance's included, generates it again. A `Float` or `Double` compares as Kotlin's boxed values (`compose`, "Kept Numbers Compare as Kotlin's Boxed Values").
+
+#### Scenario: Records name the runtime's glue of scalars, callbacks and references
+- **WHEN** a Rust test lowers a file declaring `compose fun Plus(onClick: &() -> Unit) {}` and `compose fun Screen(n: Int) { Button(onClick = { println(n) }) {} }`, and a file whose composable remembers a value and keeps an `Int`
+- **THEN** the equality entry of `main#type(&() -> Unit)` is `prism_rt_equals_64`, that of `main#type(() -> Unit)` is `prism_rt_function_value_equals_at`, that of `main#type(Int)` is `prism_rt_equals_32`, and neither unit has a function named `main#equals(...)` or `main#identity(...)` for them
 
 ### Requirement: Caller-Tracking Functions Take Their Call's Location
 A call of a function annotated `@TrackCaller` MUST pass the location of the call as a hidden last argument, and inside such a function every located run-time error (an external's error, a field access conflict) and every call of another `@TrackCaller` function MUST use that location instead of its own.

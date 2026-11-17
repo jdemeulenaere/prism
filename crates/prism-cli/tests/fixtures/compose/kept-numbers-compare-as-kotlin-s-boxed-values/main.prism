@@ -1,0 +1,57 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/core
+
+compose fun ReadDouble(s: &State<Double>) { println("read double ${s.value}") }
+compose fun ReadFloat(s: &State<Float>) { println("read float ${s.value}") }
+compose fun ShowDouble(d: Double) { println("show double $d") }
+compose fun ShowFloat(f: Float) { println("show float $f") }
+
+fun keyed(k: Double): compose () -> Unit = {
+    val v = remember(k) {
+        println("calc $k")
+        1
+    }
+}
+fun showDouble(d: Double): compose () -> Unit = { ShowDouble(d) }
+fun showFloat(f: Float): compose () -> Unit = { ShowFloat(f) }
+
+fun main() {
+    val nan = 0.0 / 0.0
+    val fnan = 0.0f / 0.0f
+    // A typed comparison stays IEEE.
+    println(nan == nan)
+    println(0.0 == -0.0)
+    println(fnan == fnan)
+    println(0.0f == -0.0f)
+    // A state set to NaN again notifies nobody; from 0.0 to -0.0 it does.
+    val d = mutableStateOf(nan)
+    val f = mutableStateOf(fnan)
+    val states = composition { ReadDouble(d); ReadFloat(f) }
+    d.value = nan
+    f.value = fnan
+    println(states.recompose())
+    d.value = 0.0
+    f.value = 0.0f
+    println(states.recompose())
+    d.value = -0.0
+    f.value = -0.0f
+    println(states.recompose())
+    // NaN is one `remember` key; 0.0 and -0.0 are two.
+    val keys = composition(keyed(nan))
+    keys.setContent(keyed(nan))
+    keys.setContent(keyed(0.0))
+    keys.setContent(keyed(-0.0))
+    // A kept parameter skips on NaN then NaN, and runs again on 0.0 then -0.0.
+    val doubles = composition(showDouble(nan))
+    doubles.setContent(showDouble(nan))
+    doubles.setContent(showDouble(0.0))
+    doubles.setContent(showDouble(-0.0))
+    val floats = composition(showFloat(fnan))
+    floats.setContent(showFloat(fnan))
+    floats.setContent(showFloat(0.0f))
+    floats.setContent(showFloat(-0.0f))
+}
