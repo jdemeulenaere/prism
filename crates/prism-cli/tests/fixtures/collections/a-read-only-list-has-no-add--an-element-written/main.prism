@@ -1,0 +1,13 @@
+// expect: E4003
+// An element of a read-only list is not written (D11 of `kotlin-collections`): the help names
+// `MutableList`, for a local, a parameter and an element changed in place.
+import /prism/collections/list_of
+
+fun g(ys: List<Int>) {
+    ys[0]--
+}
+
+fun f() {
+    val xs = listOf(1)
+    xs[0] = 2
+}

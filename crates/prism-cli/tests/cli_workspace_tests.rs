@@ -1768,3 +1768,20 @@ fun main() {
     }
     fs::remove_dir_all(&temp).ok();
 }
+
+/// collections: "A read-only list has no add", for its elements (D11 of `kotlin-collections`):
+/// an element written through a `List`, read through the interface's `get` and unboxed, is
+/// `E4003` with help naming `MutableList`, not the string's.
+#[test]
+fn an_element_of_a_read_only_list_written_names_mutable_list() {
+    let case = Path::new(env!("CARGO_MANIFEST_DIR")).join(
+        "tests/fixtures/collections/a-read-only-list-has-no-add--an-element-written/main.prism",
+    );
+    let output = prism().arg("check").arg(&case).output().unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let help = "help: a 'List<Int>' is read-only: declare it a 'MutableList', built with \
+                'mutableListOf()', to write its elements";
+    assert_eq!(stderr.matches(help).count(), 2, "{}", stderr);
+    assert!(!stderr.contains("characters of a string"), "{}", stderr);
+}

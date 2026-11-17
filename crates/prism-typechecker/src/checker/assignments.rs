@@ -229,16 +229,22 @@ impl TypeChecker {
                     return (node, element_ty, writable);
                 }
                 if self.ty(node) != Type::Error {
-                    let help = if matches!(self.builder.kind(node), ExpressionKind::Call(_))
+                    // An element read through a generic interface is the call's word unboxed
+                    // (`List.get` of a `List<Int>`): the call names the indexed type.
+                    let read = match self.builder.kind(node) {
+                        ExpressionKind::Coerce { value, .. } => *value,
+                        _ => node,
+                    };
+                    let help = if matches!(self.builder.kind(read), ExpressionKind::Call(_))
                         && !matches!(
-                            self.builder.kind(node),
+                            self.builder.kind(read),
                             ExpressionKind::Call(Call {
                                 callee: Callee::Builtin(BuiltinFunction::StringCharacter),
                                 ..
                             })
                         ) {
                         // The receiver, the call's first argument, names the indexed type.
-                        let indexed = match self.builder.kind(node) {
+                        let indexed = match self.builder.kind(read) {
                             ExpressionKind::Call(call) => match call.arguments.first() {
                                 Some(Argument::Written(receiver)) => {
                                     Some(peel_indirection(&self.ty(*receiver)).clone())
