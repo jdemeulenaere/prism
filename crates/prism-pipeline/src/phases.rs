@@ -371,7 +371,7 @@ pub fn extract_abis_with(
                 .iter()
                 .filter_map(|module| abis.get(&prism_resolver::library_key(module)))
                 .collect();
-            Arc::new(MemberScope::from_abis(&modules))
+            member_scope(&modules)
         });
     Ok((
         ProgramAbis {
@@ -380,6 +380,35 @@ pub fn extract_abis_with(
         },
         definitions,
     ))
+}
+
+/// The member scope of the member files whose ABIs are `modules`: one this process built
+/// before for the same ABIs, so that the reloads of a `--watch` session, and the programs one
+/// process checks, share it and the tables its checkers install (D26 of
+/// `kotlin-collections`); built again when a member file's ABI changes. The scope is built
+/// from those ABIs alone, which their hashes identify. The last few are kept, for a process
+/// that checks programs against several libraries (the tests).
+fn member_scope(modules: &[&FileAbi]) -> Arc<MemberScope> {
+    type Key = Vec<(String, prism_abi::ContentHash)>;
+    const KEPT: usize = 4;
+    static BUILT: std::sync::Mutex<Vec<(Key, Arc<MemberScope>)>> =
+        std::sync::Mutex::new(Vec::new());
+    let key: Key = modules
+        .iter()
+        .map(|abi| (abi.module.clone(), abi.abi_hash))
+        .collect();
+    let mut built = BUILT
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some((_, scope)) = built.iter().find(|(built_for, _)| *built_for == key) {
+        return Arc::clone(scope);
+    }
+    let scope = Arc::new(MemberScope::from_abis(modules));
+    if built.len() == KEPT {
+        built.remove(0);
+    }
+    built.push((key, Arc::clone(&scope)));
+    scope
 }
 
 /// Phase 2 of one file: checks the file at `file_path` of `graph` against the ABIs of its direct

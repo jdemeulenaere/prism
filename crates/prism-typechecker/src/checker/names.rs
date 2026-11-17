@@ -409,6 +409,22 @@ impl TypeChecker {
 
     /// Records every struct and enum `ty` names, so `E4014` can name types that reached this
     /// file through an import's signature.
+    /// Records `id` among the nominal types known by the name `name`, after those known
+    /// before it. A shared table's entry that already lists it is not copied (D26 of
+    /// `kotlin-collections`).
+    pub(super) fn note_seen_nominal(&mut self, name: &str, id: &NominalId) {
+        if self
+            .seen_nominals
+            .get(name)
+            .is_some_and(|ids| ids.contains(id))
+        {
+            return;
+        }
+        self.seen_nominals
+            .get_or_insert_with(name.to_string(), Vec::new)
+            .push(id.clone());
+    }
+
     pub(super) fn record_nominals(&mut self, ty: &AbiType) {
         match ty {
             AbiType::Nominal {
@@ -422,10 +438,7 @@ impl TypeChecker {
                 let id = NominalId::new(module.clone(), name.clone());
                 self.types
                     .insert_marker(id.clone(), *marker, marker_parameters.clone());
-                let ids = self.seen_nominals.entry(name.clone()).or_default();
-                if !ids.contains(&id) {
-                    ids.push(id);
-                }
+                self.note_seen_nominal(name, &id);
                 args.iter().for_each(|a| self.record_nominals(a));
             }
             AbiType::Unbound { args, .. } => args.iter().for_each(|a| self.record_nominals(a)),

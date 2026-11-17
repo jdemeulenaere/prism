@@ -296,7 +296,7 @@ impl TypeChecker {
             }
         }
         let externals = self.externals.clone();
-        let tracked = self.track_caller.clone();
+        let tracked = self.track_caller.iter().cloned().collect();
         TypedFile {
             module: self.module_path.clone(),
             package: self.current_package.clone(),

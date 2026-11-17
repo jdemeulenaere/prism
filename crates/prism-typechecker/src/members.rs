@@ -11,6 +11,7 @@
 //! ABIs and done once. A file then pays a pointer copy to install it, plus one hash lookup on
 //! each member lookup its own and imported members miss.
 
+use crate::checker::shared_tables::SharedMemberTables;
 use crate::checker::{Extension, ReceiverKey, TypeChecker};
 use prism_abi::FileAbi;
 use std::collections::HashMap;
@@ -30,6 +31,13 @@ pub struct MemberScope {
     /// ([`crate::intrinsics::NAME_MODULES`]: D-021), which every checker the scope is
     /// installed in ingests below its imports.
     name_abis: Vec<FileAbi>,
+    /// The tables a checker writes when it ingests [`Self::name_abis`], built once and
+    /// installed by every checker that reads them (D26 of `kotlin-collections`), or `None`
+    /// when each checker must ingest them itself
+    /// ([`crate::checker::shared_tables::SharedMemberTables::build`]).
+    /// Built on first use, so that a program none of whose files can name a collection never
+    /// builds them.
+    shared_tables: std::sync::OnceLock<Option<SharedMemberTables>>,
 }
 
 impl MemberScope {
@@ -67,17 +75,33 @@ impl MemberScope {
                 });
                 abi
             })
-            .collect();
+            .collect::<Vec<FileAbi>>();
         Self {
             members,
             names,
             name_abis,
+            shared_tables: std::sync::OnceLock::new(),
         }
+    }
+
+    /// The tables of the member files that give built-in names, shared, when they are: built
+    /// by the first checker that reads them.
+    pub(crate) fn shared_tables(&self) -> Option<&SharedMemberTables> {
+        self.shared_tables
+            .get_or_init(|| SharedMemberTables::build(&self.name_abis))
+            .as_ref()
     }
 
     /// The ABIs of the member files that give built-in names (D-021).
     pub(crate) fn name_abis(&self) -> &[FileAbi] {
         &self.name_abis
+    }
+
+    /// Whether the member files that give built-in names are ingested once and shared by every
+    /// checker that reads them (D26 of `kotlin-collections`), rather than by each: building
+    /// the shared tables if no checker did yet.
+    pub fn shares_member_tables(&self) -> bool {
+        self.shared_tables().is_some()
     }
 
     /// Whether the scope has a member named `name`, on any receiver: one hash lookup.

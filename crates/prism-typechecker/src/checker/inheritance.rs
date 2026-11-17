@@ -566,7 +566,14 @@ impl TypeChecker {
         if !self.imported_keys_given {
             self.imported_keys_given = true;
             self.types.assign_all_member_keys();
-            retake = self.classes.keys().cloned().collect();
+            // The shared tables' classes were re-keyed when they were built, after their
+            // supertypes, which are theirs (D26 of `kotlin-collections`).
+            retake = self
+                .classes
+                .keys()
+                .filter(|id| !self.classes.is_in_base(*id))
+                .cloned()
+                .collect();
             retake.sort();
         } else {
             let mut done = std::collections::HashSet::new();
@@ -1016,7 +1023,14 @@ impl TypeChecker {
             .flat_map(|info| info.interfaces.iter().cloned())
             .collect();
         if self.classes.get(id).is_some_and(ClassInfo::is_interface) {
-            pending.extend(self.classes[id].interfaces.iter().cloned());
+            pending.extend(
+                self.classes
+                    .get(id)
+                    .expect("a known class")
+                    .interfaces
+                    .iter()
+                    .cloned(),
+            );
         }
         let mut seen = std::collections::HashSet::new();
         while let Some(interface) = pending.pop_front() {

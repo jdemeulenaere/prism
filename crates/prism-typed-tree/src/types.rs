@@ -3,9 +3,10 @@
 //! The rules over these types (lowering from annotations and ABIs, assignability, joins) live in
 //! the type checker; this module holds only the representation and its rendering.
 
+use crate::layered::{LayeredBTreeMap, LayeredBTreeSet};
 pub use prism_ast::ParameterKind;
 use prism_ast::TypeMarker;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::fmt;
 
 /// Module path of the compiler's built-in nominal types (such as `Range`).
@@ -298,40 +299,40 @@ pub struct NominalMarker {
 /// fields. The first definition and the first marker recorded for an id are kept.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TypeTable {
-    definitions: BTreeMap<NominalId, TypeDef>,
-    markers: BTreeMap<NominalId, NominalMarker>,
+    definitions: LayeredBTreeMap<NominalId, TypeDef>,
+    markers: LayeredBTreeMap<NominalId, NominalMarker>,
     /// The position of each field of a struct, or variant of an enum, by name (the first of a
     /// repeated name), so that a member is found in constant time however many there are.
-    member_indices: BTreeMap<NominalId, HashMap<String, usize>>,
+    member_indices: LayeredBTreeMap<NominalId, HashMap<String, usize>>,
     /// The structs and enums with an `equals` operator, which `==` calls wherever their values
     /// are compared (D6 of `operator-conventions`), from their declarations and ABI records.
-    equality_operators: std::collections::BTreeSet<NominalId>,
+    equality_operators: LayeredBTreeSet<NominalId>,
     /// The structs and enums with a drop hook, which their drop glue calls first, and with a
     /// clone hook, which their clone glue calls (D10 of `drop-and-clone-hooks`), from their
     /// declarations and ABI records.
-    drop_hooks: std::collections::BTreeSet<NominalId>,
-    clone_hooks: std::collections::BTreeSet<NominalId>,
+    drop_hooks: LayeredBTreeSet<NominalId>,
+    clone_hooks: LayeredBTreeSet<NominalId>,
     /// The structs annotated `@Keeper` (D6 of `compose-library-in-prism`), from their
     /// declarations and ABI records: their values returned by a call hold the borrows of the
     /// call's arguments (D12 of `composable-arguments-outlive`).
-    keepers: std::collections::BTreeSet<NominalId>,
+    keepers: LayeredBTreeSet<NominalId>,
     /// The index of each struct's field annotated `@Embedded` (D7 of `library-state`), from its
     /// declaration and ABI records: a borrow of the struct converts to a borrow of that field,
     /// and lookups that miss on the struct continue on the field's type. Only the type checker
     /// reads it.
-    embedded: BTreeMap<NominalId, usize>,
+    embedded: LayeredBTreeMap<NominalId, usize>,
     /// The classes (D2 of `classes`): each has a struct definition under its id, its contents,
     /// and its record here.
-    pub(crate) classes: BTreeMap<NominalId, ClassDef>,
+    pub(crate) classes: LayeredBTreeMap<NominalId, ClassDef>,
     /// The interfaces (D2 of `interfaces-and-inheritance`): a type without contents, whose
     /// record is all the table knows of it.
-    pub(crate) interfaces: BTreeMap<NominalId, crate::hierarchy::InterfaceDef>,
+    pub(crate) interfaces: LayeredBTreeMap<NominalId, crate::hierarchy::InterfaceDef>,
     /// The class tables computed so far, each from its superclass's (D10 of
     /// `interfaces-and-inheritance`); emptied whenever a hierarchy record changes.
     pub(crate) class_tables: crate::hierarchy::TableCache,
     /// The enum classes (D9 of `data-enum-sealed`): each has an enum definition under its id,
     /// whose variants are its entries, and its record here.
-    enum_classes: BTreeMap<NominalId, EnumClassDef>,
+    enum_classes: LayeredBTreeMap<NominalId, EnumClassDef>,
 }
 
 /// The record of an enum class (D9 of `data-enum-sealed`): what its static table needs beside
@@ -380,6 +381,29 @@ impl TypeTable {
         );
         table.insert_marker(range, Some(TypeMarker::Copy), Vec::new());
         table
+    }
+
+    /// The table with every record moved into the shared base of its layered tables (D26 of
+    /// `kotlin-collections`): a clone of it copies a pointer per table, reads what it holds
+    /// through the base, and records its own entries above it.
+    ///
+    /// A table layered over it does not key the records it shares
+    /// ([`Self::assign_all_member_keys`]), so the caller gives them their keys first.
+    pub fn frozen(self) -> Self {
+        Self {
+            definitions: self.definitions.frozen(),
+            markers: self.markers.frozen(),
+            member_indices: self.member_indices.frozen(),
+            equality_operators: self.equality_operators.frozen(),
+            drop_hooks: self.drop_hooks.frozen(),
+            clone_hooks: self.clone_hooks.frozen(),
+            keepers: self.keepers.frozen(),
+            embedded: self.embedded.frozen(),
+            classes: self.classes.frozen(),
+            interfaces: self.interfaces.frozen(),
+            class_tables: Default::default(),
+            enum_classes: self.enum_classes.frozen(),
+        }
     }
 
     /// Records that the struct definition of `id` is the contents of a class.
@@ -601,7 +625,7 @@ impl TypeTable {
         marker: Option<TypeMarker>,
         marker_parameters: Vec<u32>,
     ) {
-        self.markers.entry(id).or_insert(NominalMarker {
+        self.markers.insert_if_absent(id, || NominalMarker {
             marker,
             parameters: marker_parameters,
         });
@@ -964,16 +988,11 @@ impl TypeTable {
         !self.clone_hooks.is_empty() && self.reaches(ty, &self.clone_hooks, true)
     }
 
-    fn reaches_hook(&self, ty: &Type, hooks: &std::collections::BTreeSet<NominalId>) -> bool {
+    fn reaches_hook(&self, ty: &Type, hooks: &LayeredBTreeSet<NominalId>) -> bool {
         self.reaches(ty, hooks, false)
     }
 
-    fn reaches(
-        &self,
-        ty: &Type,
-        hooks: &std::collections::BTreeSet<NominalId>,
-        functions: bool,
-    ) -> bool {
+    fn reaches(&self, ty: &Type, hooks: &LayeredBTreeSet<NominalId>, functions: bool) -> bool {
         let mut seen = std::collections::HashSet::new();
         let mut pending = vec![ty.clone()];
         while let Some(ty) = pending.pop() {
@@ -1045,8 +1064,7 @@ impl TypeTable {
         self.keepers.extend(other.keepers.iter().cloned());
         for (id, record) in &other.enum_classes {
             self.enum_classes
-                .entry(id.clone())
-                .or_insert_with(|| record.clone());
+                .insert_if_absent(id.clone(), || record.clone());
         }
         for (id, class) in &other.classes {
             // The declaring file's record wins over an importer's view of the class, and
@@ -1094,9 +1112,7 @@ impl TypeTable {
             self.insert_definition(id.clone(), definition.clone());
         }
         for (id, marker) in &other.markers {
-            self.markers
-                .entry(id.clone())
-                .or_insert_with(|| marker.clone());
+            self.markers.insert_if_absent(id.clone(), || marker.clone());
         }
     }
 

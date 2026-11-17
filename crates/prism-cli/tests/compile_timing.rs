@@ -4074,6 +4074,102 @@ fn library_imports_cost_per_file() {
         .unwrap();
 }
 
+/// The most instructions per file that checking a small file naming a list may cost over
+/// checking one naming none (D26 of `kotlin-collections`): the list's own work, its parameter
+/// type and `size`, about 0.12 M in a release build. Each file ingesting the six declaration
+/// member files' definitions again, as before D26, cost about 1.4 M more.
+const NAMING_A_LIST_PER_FILE: f64 = 300_000.0;
+
+/// D26 of `kotlin-collections`: Phase 2 of `n` small workspace files that each name a list
+/// (`fun f(xs: List<Int>): Int = xs.size`) against `n` that name no collection, as the driver
+/// checks them: each checker installs the member scope, built once, which ingests the
+/// declaration member files' definitions once per process. The instructions per file of the
+/// first must stay within [`NAMING_A_LIST_PER_FILE`] of the second's, so that the member files'
+/// definitions are never ingested per file again (the small-files principle: an app of 300
+/// small files would pay it 300 times). Judged in instructions only, under
+/// `PRISM_ASSERT_TIMING=1`.
+fn member_files_benchmark() {
+    let member_abis = prism_cli::library_abis(prism_library::MEMBER_MODULES)
+        .unwrap_or_else(|error| panic!("{}", error.render()));
+    let members = std::sync::Arc::new(prism_typechecker::MemberScope::from_abis(
+        &member_abis.iter().collect::<Vec<_>>(),
+    ));
+    let files = 1024;
+    let parse = |source: &dyn Fn(usize) -> String| -> Vec<(bool, prism_ast::SourceFile)> {
+        (0..files)
+            .map(|i| {
+                let source = source(i);
+                (
+                    prism_library::names_a_collection(&source),
+                    prism_parser::parse_source(&source).unwrap(),
+                )
+            })
+            .collect()
+    };
+    let naming = parse(&|i| format!("fun f{i}(xs: List<Int>): Int = xs.size + {i}\n"));
+    let plain = parse(&|i| format!("fun f{i}(x: Int): Int = x.toString().length + {i}\n"));
+    assert!(naming.iter().all(|(names, _)| *names) && plain.iter().all(|(names, _)| !*names));
+    let check_all = |parsed: &[(bool, prism_ast::SourceFile)]| {
+        timed(|| {
+            for (i, (names, file)) in parsed.iter().enumerate() {
+                let mut checker = prism_typechecker::TypeChecker::new(None, format!("f{}", i))
+                    .with_members_for(std::sync::Arc::clone(&members), *names);
+                checker.check_module(file);
+                assert!(checker.errors.is_empty(), "{:?}", checker.errors);
+            }
+        })
+        .1
+    };
+    // The first check of a file naming a list builds the shared tables, once per process.
+    check_all(&naming[..1]);
+    let least = |costs: Vec<Cost>| costs.into_iter().reduce(Cost::least).unwrap();
+    let naming_cost = least((0..5).map(|_| check_all(&naming)).collect());
+    let plain_cost = least((0..5).map(|_| check_all(&plain)).collect());
+    println!(
+        "  {:<28} {:>12} {:>24}",
+        "files of 1024", "us per file", "instructions per file"
+    );
+    let mut per_file = Vec::new();
+    for (name, cost) in [("naming a list", naming_cost), ("naming none", plain_cost)] {
+        let instructions = cost.instructions.map(|count| count as f64 / files as f64);
+        println!(
+            "  {:<28} {:>12.2} {:>24}",
+            name,
+            cost.time.as_secs_f64() * 1e6 / files as f64,
+            instructions.map_or("-".to_string(), |count| format!("{:.0}", count))
+        );
+        per_file.push(instructions);
+    }
+    let Some((naming, plain)) = per_file[0].zip(per_file[1]) else {
+        return;
+    };
+    println!(
+        "  a list costs a file {:.0} instructions more (bound {:.0})",
+        naming - plain,
+        NAMING_A_LIST_PER_FILE
+    );
+    if std::env::var_os("PRISM_ASSERT_TIMING").is_some_and(|value| value == "1") {
+        assert!(
+            naming - plain <= NAMING_A_LIST_PER_FILE,
+            "a file that names a list costs {:.0} instructions more to check than one that names none, over the bound of {:.0}: are the member files' definitions ingested per file again?",
+            naming - plain,
+            NAMING_A_LIST_PER_FILE
+        );
+    }
+}
+
+#[test]
+#[ignore = "a benchmark: run it with --ignored --nocapture"]
+fn member_files_cost_per_file() {
+    let _turn = one_benchmark_at_a_time();
+    std::thread::Builder::new()
+        .stack_size(8 << 20)
+        .spawn(member_files_benchmark)
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
 /// The composed MIR of `source`, compiled as [`compile`] compiles it.
 fn composed_file(source: &str) -> prism_mir::MirFile {
     let file = prism_parser::parse_source(source).unwrap_or_else(|error| panic!("{:?}", error));

@@ -10,6 +10,7 @@ pub mod classes;
 pub mod dump;
 pub mod hierarchy;
 pub mod instantiation;
+pub mod layered;
 pub mod tree;
 pub mod types;
 pub mod validate;

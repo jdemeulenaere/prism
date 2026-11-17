@@ -522,7 +522,10 @@ impl TypeChecker {
                 .classes
                 .iter()
                 .filter(|(id, info)| {
+                    // Those given their forms already (the shared tables' classes, D26 of
+                    // `kotlin-collections`) are skipped by `give_override_forms` anyway.
                     !info.own
+                        && !self.override_forms_given.contains(*id)
                         && (info
                             .members
                             .values()
@@ -1315,10 +1318,7 @@ impl TypeChecker {
         self.member_owners.borrow_mut().clear();
         self.member_sets.borrow_mut().clear();
         self.table_positions.borrow_mut().clear();
-        let known = self.seen_nominals.entry(id.name.clone()).or_default();
-        if !known.contains(id) {
-            known.push(id.clone());
-        }
+        self.note_seen_nominal(&id.name, id);
         let class_arguments: Vec<Type> = class_parameters
             .iter()
             .map(TypeParameter::as_type)

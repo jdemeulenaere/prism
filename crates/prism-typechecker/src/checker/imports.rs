@@ -127,6 +127,15 @@ impl TypeChecker {
         }
     }
 
+    /// Whether the class or interface `module::name` is known with its record and its marker:
+    /// a definition of it that an import's ABI records is then skipped by
+    /// [`Self::ingest_class`], which records such a definition as a private type's, and which
+    /// keeps the first record of a class.
+    fn knows_class_for_its_members(&self, module: &str, name: &str) -> bool {
+        let id = NominalId::new(module.to_string(), name.to_string());
+        self.classes.contains_key(&id) && self.types.marker_entry(&id).is_some()
+    }
+
     // Also ownership (markers, receiver modes) and structs (field visibility and defaults).
     /// Ingests exported symbols from an imported file's Phase 1 FileAbi.
     ///
@@ -142,6 +151,21 @@ impl TypeChecker {
         // (D4 of `codegen-aggregates`): no name is defined, so a private type stays unnameable,
         // and using a member still needs its module imported (`E4014`).
         for definition in &abi.type_definitions {
+            // A class or interface this file already knows from a declaration it may see (a
+            // shared table's, or an earlier import's entry, D26 of `kotlin-collections`) gives
+            // nothing more: its record stays, and so do its marker and its flags when the
+            // definition sets none. Its conversion is skipped.
+            if matches!(definition.members, prism_abi::AbiTypeMembers::Class(_))
+                && !definition.equality
+                && !definition.drop_hook
+                && !definition.clone_hook
+                && !definition.keeper
+                && definition.embedded.is_none()
+                && definition.enum_class.is_none()
+                && self.knows_class_for_its_members(&definition.module, &definition.name)
+            {
+                continue;
+            }
             let (id, type_definition, marker) = crate::types::type_definition_from_abi(definition);
             // A type's `equals` operator is part of its definition (D6 of
             // `operator-conventions`).

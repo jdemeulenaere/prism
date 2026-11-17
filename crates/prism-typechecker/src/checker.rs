@@ -41,6 +41,7 @@ use crate::error::{MissingImplicitParameter, TypeError};
 use crate::scope::ScopeStack;
 use crate::types::{NominalId, Type, TypeParameter};
 use prism_ast::Span;
+use prism_typed_tree::layered::{LayeredHashMap, LayeredHashSet};
 use prism_typed_tree::{
     BuiltinFunction, DeclarationPath, ExpressionId, ExpressionKind, StatementId, TypeTable,
 };
@@ -79,6 +80,7 @@ mod overridable_properties;
 mod ownership;
 mod patterns;
 mod properties;
+pub(crate) mod shared_tables;
 mod smart_casts;
 mod statements;
 mod structs;
@@ -159,7 +161,7 @@ pub struct TypeChecker {
     /// whatever its receiver: a bare name that is none of them is looked for on no enclosing
     /// receiver, so resolving it costs one probe however many receivers enclose it (D10 of
     /// `classes`).
-    receiver_names: HashSet<String>,
+    receiver_names: LayeredHashSet<String>,
     overloaded_extensions: HashSet<(ReceiverKey, String)>,
     /// Whether some receiver and name has extensions in several layers (the file's own and
     /// an import's, say), so that a layer holding one extension does not settle a lookup.
@@ -185,7 +187,7 @@ pub struct TypeChecker {
     /// The names of the writable extension properties the file declares or imports, so that
     /// an assignment target looks a setter up only when one of its name exists (D4 of
     /// `writable-extension-properties`).
-    setter_names: HashSet<String>,
+    setter_names: LayeredHashSet<String>,
     /// Unannotated private top-level declarations and extensions, and how far their inference is.
     inference: HashMap<InferenceKey, Inference>,
     /// Declarations already reported as depending on themselves (`E4013`).
@@ -216,7 +218,7 @@ pub struct TypeChecker {
     drives_composition: HashSet<DeclarationPath>,
     /// The functions, externals and property accessors annotated `@TrackCaller` the file
     /// declares or imports, whose calls pass their location (D6 of `library-state`).
-    track_caller: HashSet<DeclarationPath>,
+    track_caller: LayeredHashSet<DeclarationPath>,
     /// The property getters annotated `@ObservableRead` the file declares or imports, whose
     /// results are durable for composables (D13 of `library-state`).
     observable_read: HashSet<DeclarationPath>,
@@ -239,7 +241,7 @@ pub struct TypeChecker {
     library_modules: HashSet<String>,
     /// Every struct and enum named by an ingested ABI, by bare name. Some are defined in modules
     /// the file does not import, which can be named in an `E4014` hint.
-    seen_nominals: HashMap<String, Vec<NominalId>>,
+    seen_nominals: LayeredHashMap<String, Vec<NominalId>>,
     /// The receivers upcast to the supertype that declares a member they inherit
     /// ([`TypeChecker::receiver_for_inherited`]): a member of a type known for its contents
     /// alone is used on them without `E4014`, since the file imports the subtype (owner's
@@ -249,7 +251,7 @@ pub struct TypeChecker {
     /// only because its exports reach the type (a private type of the import, or a type of a
     /// module it imports) is in the type table for layout only, and its members stay hidden
     /// (D4 of `codegen-aggregates`).
-    exported_nominals: HashSet<NominalId>,
+    exported_nominals: LayeredHashSet<NominalId>,
     /// The structs, the file's own and imported, with a field marked `private` or `package`:
     /// each field's effective visibility, the narrower of its own and its struct's, and the
     /// struct's package (D1 and D3 of `field-visibility`). A struct without such a field has
@@ -327,7 +329,7 @@ pub struct TypeChecker {
     shared_loop_variables: HashMap<Span, String>,
     /// The classes the file declares or was given, with their members and constructors (D9 of
     /// `classes`). A member is found by one hash probe of its class's table.
-    classes: HashMap<NominalId, classes::ClassInfo>,
+    classes: LayeredHashMap<NominalId, classes::ClassInfo>,
     /// The classes whose bodies enclose the body being checked, outermost first: where their
     /// private members are visible and their nested classes are named by their own names (D14
     /// and D15 of `classes`).
@@ -359,7 +361,7 @@ pub struct TypeChecker {
     pub(crate) delegation_targets: HashMap<(NominalId, usize), usize>,
     /// The names of the member functions that some known type overloads: only a call of
     /// such a name, or of a member that an extension's name meets, looks at a member set.
-    pub(crate) overloaded_member_names: std::collections::HashSet<String>,
+    pub(crate) overloaded_member_names: LayeredHashSet<String>,
     /// The position of each member key in the table of a class or an interface, by type: each
     /// table is ordered once per type, not once per call (D10 of `interfaces-and-inheritance`).
     table_positions: std::cell::RefCell<HashMap<NominalId, std::rc::Rc<HashMap<String, usize>>>>,
@@ -385,7 +387,7 @@ pub struct TypeChecker {
     /// The written signature of each override whose function takes the form of the member it
     /// overrides (D9 of `generic-classes`), by its path: its callers and its body check the
     /// written types, and its parameters and result are words where that member's are.
-    pub(crate) written_views: HashMap<DeclarationPath, Type>,
+    pub(crate) written_views: LayeredHashMap<DeclarationPath, Type>,
     /// The member functions of the classes and interfaces this file knows for their contents
     /// alone, by function key: each one's type, its form once the overrides' forms are given
     /// (task 10.1 of `generic-classes`), and whether it is an override.
@@ -396,7 +398,7 @@ pub struct TypeChecker {
     pub(crate) hidden_operator_members: HashSet<(NominalId, String)>,
     /// The classes and interfaces whose overrides have been given their forms (D9 of
     /// `generic-classes`): each is given them once, after its supertypes.
-    pub(crate) override_forms_given: HashSet<NominalId>,
+    pub(crate) override_forms_given: LayeredHashSet<NominalId>,
     /// The private members of this file's classes whose declared types use an `out` or `in`
     /// parameter against its variance, by class and key (a property's name, a function's
     /// `name()`): Kotlin's "private to this", used on `this` only (D8 of `generic-classes`).
@@ -455,7 +457,7 @@ impl TypeChecker {
             preinferred_places: HashMap::new(),
             synthesized_names: 0,
             statements_before: Vec::new(),
-            setter_names: HashSet::new(),
+            setter_names: LayeredHashSet::new(),
             inference: HashMap::new(),
             recursive_inference: HashSet::new(),
             own_extensions: HashMap::new(),
@@ -466,7 +468,7 @@ impl TypeChecker {
             externals: Vec::new(),
             fact_functions: HashMap::new(),
             drives_composition: HashSet::new(),
-            track_caller: HashSet::new(),
+            track_caller: LayeredHashSet::new(),
             observable_read: HashSet::new(),
             constants: HashSet::new(),
             increment_operator: None,
@@ -474,9 +476,9 @@ impl TypeChecker {
             direct_imports: HashSet::new(),
             in_library: false,
             library_modules: HashSet::new(),
-            seen_nominals: HashMap::new(),
+            seen_nominals: LayeredHashMap::new(),
             inherited_receivers: HashSet::new(),
-            exported_nominals: HashSet::new(),
+            exported_nominals: LayeredHashSet::new(),
             field_visibilities: HashMap::new(),
             field_defaults: HashMap::new(),
             in_field_defaults: false,
@@ -501,7 +503,7 @@ impl TypeChecker {
             ambiguous_variants: HashSet::new(),
             guard_bindings: Vec::new(),
             shared_loop_variables: HashMap::new(),
-            classes: HashMap::new(),
+            classes: LayeredHashMap::new(),
             class_scope: Vec::new(),
             member_registration: false,
             constructing: None,
@@ -520,10 +522,10 @@ impl TypeChecker {
             object_spans: HashMap::new(),
             narrowed_alternatives: HashMap::new(),
             rejected_generic_interfaces: HashSet::new(),
-            written_views: HashMap::new(),
+            written_views: LayeredHashMap::new(),
             hidden_member_signatures: HashMap::new(),
             hidden_operator_members: HashSet::new(),
-            override_forms_given: HashSet::new(),
+            override_forms_given: LayeredHashSet::new(),
             private_to_this: HashSet::new(),
             knows_generic_classes: None,
             imported_conventions_applied: false,
@@ -566,10 +568,26 @@ impl TypeChecker {
         members: std::sync::Arc<crate::members::MemberScope>,
         names: bool,
     ) -> Self {
-        // The collection interfaces' names, below the file's imports (D-021).
+        // The collection interfaces' names, below the file's imports (D-021): the tables their
+        // ingestion wrote once for every file, when the member files allow it (D26 of
+        // `kotlin-collections`), and the file's own ingestion otherwise.
         if names {
-            for abi in members.name_abis() {
-                self.ingest_built_in_abi(abi);
+            // The shared tables go below a new checker's entries only: one that ingested an
+            // import already ingests the member files' ABIs above it, as before.
+            let new = self.direct_imports.is_empty() && self.classes.is_empty();
+            match members.shared_tables().filter(|_| new) {
+                Some(shared) => {
+                    self.install_shared_tables(shared);
+                    for module in crate::intrinsics::NAME_MODULES {
+                        self.direct_imports.insert(module.to_string());
+                        self.library_modules.insert(module.to_string());
+                    }
+                }
+                None => {
+                    for abi in members.name_abis() {
+                        self.ingest_built_in_abi(abi);
+                    }
+                }
             }
         } else {
             for module in crate::intrinsics::NAME_MODULES {
@@ -595,11 +613,12 @@ impl TypeChecker {
     /// workspace file importing those modules sees them: for tests that build a checker
     /// directly (D11 of `explicit-library`).
     #[cfg(any(test, feature = "test-support"))]
-    pub fn with_library_imports(mut self) -> Self {
+    pub fn with_library_imports(self) -> Self {
+        let mut checker = self.with_members(crate::members::test_members());
         for abi in crate::members::test_library_imports() {
-            self.ingest_file_abi(abi);
+            checker.ingest_file_abi(abi);
         }
-        self.with_members(crate::members::test_members())
+        checker
     }
 
     /// The intrinsic extensions and properties this checker has ingested, which

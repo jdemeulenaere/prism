@@ -641,6 +641,42 @@ fn a_wrong_external_fails_the_library_check() {
     assert!(rendered.contains("prism/test.prism"), "{}", rendered);
 }
 
+/// The member files that give built-in names are ingested once per process (D26 of
+/// `kotlin-collections`): the bundled ones can be (each of their declarations public, their
+/// ingestion writing only the tables a file installs), and two programs whose member files
+/// have the same ABIs, as two reloads of a `--watch` session, share one member scope and so
+/// one set of tables. Were a member file to declare something that each file must ingest
+/// itself, every file that names a collection would pay for it again.
+#[test]
+fn the_member_files_tables_are_built_once_per_process() {
+    let dir = std::env::temp_dir().join(format!(
+        "prism_shared_member_tables_{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let scope_of = |source: &str| {
+        let entry = dir.join("main.prism");
+        std::fs::write(&entry, source).unwrap();
+        let graph = prism_resolver::DependencyGraph::from_entries_with_library(
+            &[&entry],
+            Library::bundled(),
+        )
+        .unwrap();
+        let (abis, _) = prism_pipeline::extract_abis(&graph)
+            .unwrap_or_else(|error| panic!("{}", error.render()));
+        abis.members
+            .expect("a workspace file reads the member scope")
+    };
+    let first = scope_of("fun size(xs: List<Int>): Int = xs.size\nfun main() {}\n");
+    let second = scope_of("fun first(xs: List<Int>): Int = xs[0]\nfun main() {}\n");
+    assert!(first.shares_member_tables());
+    assert!(std::sync::Arc::ptr_eq(&first, &second));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// package-resolution: "A diagnostic in a library file".
 #[test]
 fn a_diagnostic_in_a_library_file_names_its_module_path() {

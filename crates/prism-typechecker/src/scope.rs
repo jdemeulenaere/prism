@@ -531,7 +531,8 @@ pub struct ScopeStack {
     /// member files give every workspace file without an import (D-021, the user's decision of
     /// 2026-11-16; D2 of `kotlin-collections`). Below the imports: a name the file declares or
     /// imports hides the built-in one, as Kotlin's default imports are hidden.
-    built_ins: HashMap<String, Symbol>,
+    /// Shared by every file of a process once frozen (D26 of `kotlin-collections`).
+    built_ins: std::sync::Arc<HashMap<String, Symbol>>,
     /// Whether [`Self::define_import`] is defining built-in names (while
     /// [`crate::checker::TypeChecker::ingest_built_in_abi`] runs).
     defining_built_ins: bool,
@@ -586,7 +587,7 @@ impl ScopeStack {
             more_functions: HashMap::new(),
             imported_callables: HashMap::new(),
             overloaded: HashSet::new(),
-            built_ins: HashMap::new(),
+            built_ins: Default::default(),
             defining_built_ins: false,
         }
     }
@@ -596,7 +597,9 @@ impl ScopeStack {
     /// (D4 of `ui-toolkit`), which it contributes both.
     pub fn define_import(&mut self, module: &str, symbol: Symbol) {
         if self.defining_built_ins {
-            self.built_ins.entry(symbol.name.clone()).or_insert(symbol);
+            std::sync::Arc::make_mut(&mut self.built_ins)
+                .entry(symbol.name.clone())
+                .or_insert(symbol);
             return;
         }
         let visible = symbol.name.clone();
@@ -636,6 +639,28 @@ impl ScopeStack {
                 self.overloaded.insert(visible);
             }
         }
+    }
+
+    /// The built-in names, shared: what a frozen checker gives every file's scope (D26 of
+    /// `kotlin-collections`).
+    pub(crate) fn built_ins(&self) -> &std::sync::Arc<HashMap<String, Symbol>> {
+        &self.built_ins
+    }
+
+    /// Whether the scope holds nothing but built-in names, as a new one does.
+    pub(crate) fn is_empty_but_built_ins(&self) -> bool {
+        self.bindings.is_empty()
+            && self.levels.len() == 1
+            && self.levels[0].is_empty()
+            && self.imports.is_empty()
+            && self.more_functions.is_empty()
+            && self.imported_callables.is_empty()
+            && self.overloaded.is_empty()
+    }
+
+    /// Installs the shared built-in names `built_ins` below the imports.
+    pub(crate) fn set_built_ins(&mut self, built_ins: std::sync::Arc<HashMap<String, Symbol>>) {
+        self.built_ins = built_ins;
     }
 
     /// Makes [`Self::define_import`] define built-in names instead of imported ones, or stop.

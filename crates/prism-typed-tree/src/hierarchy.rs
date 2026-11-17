@@ -775,9 +775,26 @@ impl TypeTable {
     /// Gives every record of the table its members' keys ([`Self::assign_member_keys`]),
     /// each after its supertypes: what an importer does once the records of its imports are
     /// in, so that a record made from an ABI entry has the keys its own file gave it.
+    ///
+    /// The records of a shared base (D26 of `kotlin-collections`) were given theirs when it
+    /// was frozen ([`TypeTable::frozen`]), and their supertypes are among them, so they are
+    /// skipped: a file pays for the records it adds.
     pub fn assign_all_member_keys(&mut self) {
-        let mut ids: Vec<NominalId> = self.classes.keys().cloned().collect();
-        ids.extend(self.interfaces.keys().cloned());
+        let shared = |table: &TypeTable, id: &NominalId| {
+            table.classes.is_in_base(id) || table.interfaces.is_in_base(id)
+        };
+        let mut ids: Vec<NominalId> = self
+            .classes
+            .keys()
+            .filter(|id| !shared(self, id))
+            .cloned()
+            .collect();
+        ids.extend(
+            self.interfaces
+                .keys()
+                .filter(|id| !shared(self, id))
+                .cloned(),
+        );
         let mut done = std::collections::HashSet::new();
         for id in &ids {
             self.assign_keys_after_supertypes(id, &mut done);
@@ -790,7 +807,9 @@ impl TypeTable {
         id: &NominalId,
         done: &mut std::collections::HashSet<NominalId>,
     ) {
-        if !done.insert(id.clone()) {
+        // A shared base's record has its keys (D26 of `kotlin-collections`).
+        if self.classes.is_in_base(id) || self.interfaces.is_in_base(id) || !done.insert(id.clone())
+        {
             return;
         }
         let supertypes: Vec<NominalId> = match self.interfaces.get(id) {
