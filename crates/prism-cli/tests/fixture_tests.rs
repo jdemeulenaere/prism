@@ -1113,6 +1113,7 @@ const INSTANCE_SCENARIOS: &[&str] = &[
     "a-call-inside-an-instance-names-its-instance",
     "wrapping-and-unwrapping-a-nullable-argument",
     "dumping-the-instances-of-a-program",
+    "dumping-an-instance-that-reads-another-file-s-class",
     "a-closure-inside-a-generic-body",
     "instances-of-a-generic-composable",
 ];

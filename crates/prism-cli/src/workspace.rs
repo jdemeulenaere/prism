@@ -1073,7 +1073,9 @@ mod tests {
     }
 
     /// D13 of `instance-cache`: the program-wide table built from Phase 1a definitions agrees
-    /// with every elaborated file's table on every type both hold.
+    /// with every elaborated file's table on every type both hold, field by field and in order,
+    /// library classes included; a class's own file is the one exception, which holds every
+    /// property the program's view gives (D18 of `classes`).
     #[test]
     fn the_program_table_agrees_with_every_file_table() {
         let temp = create_temp_dir("program_table");
@@ -1085,58 +1087,60 @@ mod tests {
              public struct Pair<A, B>(val a: A, val b: B)\n\
              public enum Shape<T> : Clone { Dot, Point(T, Int) }\n\
              public struct Holder : Copy { val s: Secret, val n: Int }\n\
-             public fun holder(): Holder = Holder(Secret(1), 2)\n",
+             public fun holder(): Holder = Holder(Secret(1), 2)\n\
+             public class Account(public var zeta: Int, private val hidden: Int) {\n\
+             public val alpha: String = \"a\"\n}\n",
         )
         .unwrap();
         fs::write(
             temp.join("app/main.prism"),
             "package app\nimport /lib/shapes\nimport /prism/core\nstruct Thing(val p: Pair<Int, String>, val c: Chain)\n\
              enum Chain { End, Link(Int, Heap<Chain>) }\n\
-             fun main() { val s: Shape<Int> = Shape.Dot; println(holder().n) }\n",
+             fun main() { val s: Shape<Int> = Shape.Dot; println(holder().n); println(Account(1, 2).zeta) }\n",
         )
         .unwrap();
         let graph = DependencyGraph::from_entry(&temp.join("app/main.prism")).unwrap();
         let (abis, definitions) = extract_abis(&graph).unwrap();
         let program = crate::plan::program_types(&definitions);
         let mut compared = 0;
+        let (mut own_views, mut library_classes) = (0, 0);
         for path in graph.nodes.keys() {
             let mir = elaborate_file(&graph, &abis, path).unwrap();
             for id in mir.types.ids() {
-                // The library's classes, which a program reaches since the flag day of
-                // `kotlin-collections` (`ArrayList` and its iterator through `list.prism`), are
-                // known to other files by their ABI alone, some by name only: the program's
-                // types are the workspace's, compared here.
-                if id.module.starts_with("prism/") && mir.types.is_class(id) {
-                    continue;
-                }
                 if let (Some(file), Some(whole)) =
                     (mir.types.definition(id), program.definition(id))
                 {
-                    // A class's contents are laid out by its own unit alone (D-016): its fields
-                    // are in declaration order in its own file's table and in its ABI's order in
-                    // every other, so a class compares as its set of fields (the owner's
-                    // library classes, `ArrayList` among them, are reached by every program
-                    // that names a list since the flag day of `kotlin-collections`).
-                    let normalized = |definition: &prism_typed_tree::TypeDef| match definition {
-                        prism_typed_tree::TypeDef::Struct { parameters, fields }
-                            if mir.types.is_class(id) =>
-                        {
-                            let mut fields = fields.clone();
-                            fields.sort_by(|a, b| a.0.cmp(&b.0));
-                            prism_typed_tree::TypeDef::Struct {
-                                parameters: parameters.clone(),
-                                fields,
-                            }
+                    let declared_here = mir.types.class(id).is_some_and(|class| !class.imported);
+                    if declared_here {
+                        // A class's own file sees every stored property in declaration order,
+                        // private ones included, and lays the class out alone (D-016); the
+                        // program's table, like every importer, sees what its ABI entry gives,
+                        // in the entry's order (D18 of `classes`). No body is lowered against a
+                        // view it was not built with (`TypeTable::extend_keeping_from`), so each
+                        // property the program's view gives is one of the own view's.
+                        let (
+                            prism_typed_tree::TypeDef::Struct { fields: own, .. },
+                            prism_typed_tree::TypeDef::Struct { fields: seen, .. },
+                        ) = (file, whole)
+                        else {
+                            panic!("{}::{} is a class of no contents", id.module, id.name);
+                        };
+                        for field in seen {
+                            assert!(
+                                own.contains(field),
+                                "{}::{}: {:?}",
+                                id.module,
+                                id.name,
+                                field
+                            );
                         }
-                        other => other.clone(),
-                    };
-                    assert_eq!(
-                        normalized(file),
-                        normalized(whole),
-                        "{}::{}",
-                        id.module,
-                        id.name
-                    );
+                        own_views += 1;
+                    } else {
+                        assert_eq!(file, whole, "{}::{}", id.module, id.name);
+                    }
+                    if mir.types.is_class(id) && id.module.starts_with("prism/") {
+                        library_classes += 1;
+                    }
                     compared += 1;
                 }
                 if let Some(marker) = mir.types.marker_entry(id) {
@@ -1145,6 +1149,10 @@ mod tests {
             }
         }
         assert!(compared >= 6, "{}", compared);
+        // `Account` in its own file, and the library's classes the collections bring (an enum
+        // makes a file read them: its `entries` are a `List`), `ArrayList` among them.
+        assert!(own_views >= 2, "{}", own_views);
+        assert!(library_classes >= 2, "{}", library_classes);
         fs::remove_dir_all(&temp).ok();
     }
 

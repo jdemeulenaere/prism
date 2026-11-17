@@ -1,0 +1,10 @@
+package lib
+import holder
+
+// The class's properties in another order than its own file's, and one more there: the
+// instance's body indexes them as this file sees them.
+public fun <T> show(holder: Holder, extra: T): String {
+    holder.middle = holder.middle + 1L
+    holder.zeta = holder.zeta + "!"
+    return "${holder.zeta} ${holder.alpha} ${holder.middle}"
+}

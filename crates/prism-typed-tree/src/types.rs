@@ -1018,9 +1018,26 @@ impl TypeTable {
     }
 
     /// Adds the definitions and markers of `other` that this table does not record. Two tables
-    /// of one program never disagree about a type, since a [`NominalId`] is unique in a program
-    /// and every definition comes from the same declarations (D5 of `monomorphization`).
+    /// of one program never disagree about a struct or an enum, since a [`NominalId`] is unique
+    /// in a program and every definition comes from the same declarations (D5 of
+    /// `monomorphization`). A class is the exception: its own file sees all its stored
+    /// properties in declaration order, every other file the ones its ABI entry gives, in the
+    /// entry's order (D18 of `classes`); here the declaring file's view replaces an importer's.
     pub fn extend_from(&mut self, other: &TypeTable) {
+        self.extend(other, true);
+    }
+
+    /// [`TypeTable::extend_from`], keeping every class and interface this table already records
+    /// as it is. A body's field projections index a class's contents as the table it was built
+    /// with lists them, so a table that bodies were built with is extended only this way: an
+    /// instance unit's table is its generic's file's, extended with what its type arguments
+    /// reach (`kotlin-collections`: replacing an importer's view of a class by its declaring
+    /// file's made an instance read one property for another).
+    pub fn extend_keeping_from(&mut self, other: &TypeTable) {
+        self.extend(other, false);
+    }
+
+    fn extend(&mut self, other: &TypeTable, declaring_view_wins: bool) {
         self.equality_operators
             .extend(other.equality_operators.iter().cloned());
         self.drop_hooks.extend(other.drop_hooks.iter().cloned());
@@ -1036,7 +1053,7 @@ impl TypeTable {
             // brings the contents it describes: the two views list different properties
             // (D18 of `classes`).
             match self.classes.get(id) {
-                Some(existing) if !existing.imported || class.imported => {}
+                Some(existing) if !declaring_view_wins || !existing.imported || class.imported => {}
                 _ => {
                     self.classes.insert(id.clone(), class.clone());
                     if let Some(definition) = other.definitions.get(id) {
@@ -1047,7 +1064,8 @@ impl TypeTable {
         }
         for (id, interface) in &other.interfaces {
             match self.interfaces.get(id) {
-                Some(existing) if !existing.imported || interface.imported => {}
+                Some(existing)
+                    if !declaring_view_wins || !existing.imported || interface.imported => {}
                 _ => {
                     self.interfaces.insert(id.clone(), interface.clone());
                 }

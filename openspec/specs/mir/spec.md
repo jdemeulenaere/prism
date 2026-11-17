@@ -507,6 +507,10 @@ In an instance where a type parameter `T` has a nullable argument, `T?` is that 
 - **WHEN** `lib/box.prism` declares `public fun <T> keep(x: T): T = x`, and `app/main.prism` imports `/lib/box` and declares `fun main() { println(keep(1)); println(keep(true)) }`
 - **THEN** `prism dump-mir --instances app/main.prism` prints the bodies `fun lib/box::keep<Boolean>(_1: Boolean): Boolean` and then `fun lib/box::keep<Int>(_1: Int): Int`, the same text on every run, and exits with status 0
 
+#### Scenario: Dumping an instance that reads another file's class
+- **WHEN** `lib/holder.prism` declares `public class Holder(public var zeta: String, public val alpha: Int)` with a private property and `public var middle: Long`, `lib/show.prism` imports it and declares `public fun <T> show(holder: Holder, extra: T): String` reading and writing `zeta`, `alpha` and `middle`, and `app/main.prism` calls `show(h, h)` and `show(h, 1)` on a `Holder`
+- **THEN** `prism dump-mir --instances app/main.prism` prints both instances, each reading and writing the properties `show.prism` names, as `prism run` runs them: an instance's body indexes a class's properties as its generic's file sees them, whichever files its type arguments reach
+
 ### Requirement: Function Names and Variant Constructors as Values Are Adapter Closures
 A top-level function or a variant constructor read as a value MUST be lowered as a closure without captures, the next closure of the enclosing body. Its arguments MUST have the parameter types of the value's function type, and its body MUST call the function, or build the variant, with each argument converted to the declared parameter type, returning the result converted to the value's result type. MIR MUST hold no other function value.
 

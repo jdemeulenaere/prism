@@ -1,0 +1,5 @@
+package lib
+public class Holder(public var zeta: String, public val alpha: Int) {
+    private val hidden: Double = 0.5
+    public var middle: Long = 7L
+}

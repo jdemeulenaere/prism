@@ -5,6 +5,6 @@ allocation check: objects still live at exit: 6
   main::B, created at main.prism:15:13: 1
   main::B, created at main.prism:16:17: 1
   main::C, created at main.prism:14:13: 1
-  prism/collections/array_list::ArrayList, created at prism/collections/mutable_list_of.prism:19:12: 1
+  prism/collections/array_list::ArrayList, created at prism/collections/mutable_list_of.prism:21:12: 1
 allocation check: reference cycles: 1
-  prism/collections/array_list::ArrayList (prism/collections/mutable_list_of.prism:19:12) -> WordArray (the runtime) -> main::B (main.prism:15:13) -> main::C (main.prism:14:13) -> main::A (main.prism:13:13) -> prism/collections/array_list::ArrayList (prism/collections/mutable_list_of.prism:19:12)
+  prism/collections/array_list::ArrayList (prism/collections/mutable_list_of.prism:21:12) -> WordArray (the runtime) -> main::B (main.prism:15:13) -> main::C (main.prism:14:13) -> main::A (main.prism:13:13) -> prism/collections/array_list::ArrayList (prism/collections/mutable_list_of.prism:21:12)

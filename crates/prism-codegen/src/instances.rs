@@ -151,8 +151,9 @@ pub fn build_instance_unit(
     let mut table = record.types.clone();
     // The types the type arguments reach, as MIR has them: a class value the share of its
     // contents and an interface value a word (D2 of `classes`), whatever the program-wide table
-    // converted from Phase 1 says.
-    table.extend_from(
+    // converted from Phase 1 says. The generic's file's view of a class stays: its body's field
+    // projections index the class's contents as that view lists them.
+    table.extend_keeping_from(
         &types
             .restricted_to(&planned.type_arguments)
             .lowered_classes(),

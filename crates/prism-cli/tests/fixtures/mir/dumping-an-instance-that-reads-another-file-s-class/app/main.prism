@@ -1,0 +1,13 @@
+// expect: ok
+// entry: app/main.prism
+// run: 0
+package app
+import /lib/{holder, show}
+import /prism/core
+fun main() {
+    val h = Holder("first", 42)
+    // A type argument that reaches the class, so the instance's table is given its declaring
+    // file's view too.
+    println(show(h, h))
+    println(show(h, 1))
+}
