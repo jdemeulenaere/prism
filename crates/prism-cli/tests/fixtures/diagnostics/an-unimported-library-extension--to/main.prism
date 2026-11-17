@@ -1,0 +1,9 @@
+// expect: E4006
+// run: 1
+import /prism/core
+
+// `a to b` without `import /prism/core/pair`: the help names it, as for an unresolved
+// `listOf`.
+fun main() {
+    println("a" to 1)
+}

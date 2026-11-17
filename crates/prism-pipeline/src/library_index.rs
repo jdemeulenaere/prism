@@ -348,6 +348,15 @@ pub(crate) fn suggest_library_imports(library: &Library, errors: &mut [TypeError
             } => {
                 let receiver = type_constructor_name(target_type);
                 *import_suggestions = index.modules_extending(receiver.as_deref(), field_name);
+                // `a to b` calls the function `to` when the receiver has no `to` of its own
+                // (`/prism/core/pair`, until `to` is Kotlin's extension of any type).
+                if field_name == "to" {
+                    for module in index.modules_declaring("to") {
+                        if !import_suggestions.contains(&module) {
+                            import_suggestions.push(module);
+                        }
+                    }
+                }
             }
             // An operator function a library module declares (D3 of `operator-conventions`).
             TypeError::MissingOperatorFunction {

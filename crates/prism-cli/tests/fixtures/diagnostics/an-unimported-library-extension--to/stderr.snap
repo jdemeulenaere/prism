@@ -1,0 +1,6 @@
+error[E4006]: unknown field 'to' on type 'String'
+  --> main.prism:8:17
+    8 |     println("a" to 1)
+      |                 ^
+   = help: no field or extension function 'to' is declared on 'String' in this file or exported by its imports
+   = help: 'to' is declared by the library module '/prism/core/pair': add 'import /prism/core/pair'

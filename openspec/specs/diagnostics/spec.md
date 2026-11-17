@@ -46,6 +46,10 @@ When a bare name or a type named in an annotation (`E4001`), or a member or exte
 - **WHEN** a file without imports declares `fun f(xs: &List<Int>): Int = xs.sumOf { x -> x }` and `fun g(n: Int): Int = n.sumOf { x -> x }`, and another declares its own `struct Composition(val n: Int)` and `fun h(c: &Composition): Bool = c.recompose()`
 - **THEN** the `E4006` for `sumOf` in `f` carries help naming `import /prism/collections/sum_of`, and those in `g` and `h` carry none, since no library file declares `sumOf` on `Int` or `recompose` on the file's own `Composition`
 
+#### Scenario: An unimported library extension, to
+- **WHEN** a file importing only `/prism/core` prints `"a" to 1`
+- **THEN** the `E4006` for `to` carries help naming `import /prism/core/pair`, whose function `to` the infix word calls when the receiver has no `to` of its own
+
 #### Scenario: A name the library does not declare
 - **WHEN** a file without imports declares `fun main() { printn(1) }`
 - **THEN** `prism check` reports `E4001` for `printn` with no help naming an import
