@@ -4,6 +4,22 @@ Major decisions by the owner (see [`north-star.md`](north-star.md)): those that 
 
 Newest first.
 
+## D-025 (2026-11-17): Function values are shared objects of one word, and `inline` is the only marker
+
+Proposed by `shared-function-values` (`openspec/changes/shared-function-values/design.md`); recorded now because the count optimizer's convention change and the state library's port are built against it.
+
+- **A function value is a reference to a counted closure object**, one word, like a class instance: stored, passed twice, captured, a type argument, an `Any`. This replaces "function values stay two words" in the memory model: two words have no word form, so every function in a list or a state would be boxed beside its environment.
+- **A lambda that is only called allocates nothing.** It is built in its caller's frame and promoted to the heap by the share that keeps it; one without captures is a static object.
+- **`inline fun` is the only thing a signature says about keeping**, with Kotlin's meaning: its function parameters are called, not kept, and their lambdas use the caller's variables in place. Every other function parameter may be kept, as in Kotlin. `escaping` and the function reference type `&F` leave the language. Nothing is expanded at calls yet.
+- **A captured `var` that is assigned again is a shared cell**, as in Kotlin.
+- **`==` on function values** is the same lambda with equal captures; `===` on function types is an error, as on strings.
+- **A lambda stored in a property of the object it captures is part of that object** (D-024).
+- **A `return` without a label inside a lambda is an error** until non-local returns exist: today it leaves the lambda where Kotlin leaves the function.
+
+Order: after `count-optimizer` group 4 and after `state-objects` (state as shared objects; without it a kept lambda holds a pointer into a composition slot, which a shared lambda cannot).
+
+What would reverse the one-word choice: the call of a lent function value or the creation of a frame closure missing the bounds of the design's D14 by more than the two-word form costs today.
+
 ## D-024 (2026-11-17): No cycle collector (the user's decision)
 
 The user: "I don't want a garbage collector." Asked how cycles should then be handled, with the stage 0 study's figures and four options (counting with development reports; counting with the exit report only; the narrow between-frames pass D-004 planned; ownership rules in user code), the user chose the first. This amends D-004 and founding invariant 5.
