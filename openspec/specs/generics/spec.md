@@ -95,6 +95,10 @@ Without explicit type arguments, a call MUST infer them from the receiver, the e
 - **WHEN** `fun <T> remember(calc: () -> T): T = calc()` and `fun <T, R> map(x: T, f: (T) -> R): R = f(x)` are declared and `fun f(): Int { val n = remember { 0 }; return n }` and `fun g(): Int { val n = map("a") { s -> 1 }; return n }` are checked
 - **THEN** the file typechecks successfully, with `remember` instantiated with `Int`, and `map` with `String` and `Int`
 
+#### Scenario: Inference from closure results, a result of a subtype
+- **WHEN** `fun <T, R> Iterable<T>.expand(transform: (T) -> Iterable<R>): Int` and `fun <R> produce(make: () -> Iterable<R>): Iterable<R>` are declared and a program prints `listOf("ab", "c").expand { word -> listOf(word, word) }`, `listOf(1, 2, 3).expand { n -> setOf(n, n + 1) }` and `produce { listOf(4, 5) }` with `--check-allocations`
+- **THEN** it prints `4`, `6` and `[4, 5]`, as Kotlin: a lambda's result of a subtype solves `R` through the supertype's arguments, and a function giving a `List<R>` is a function giving an `Iterable<R>`, the same word
+
 #### Scenario: Conflicting arguments rejected
 - **WHEN** `fun <T> pick(a: T, b: T): T = a` is declared and `fun f(): Int = pick(1, "a")` is checked
 - **THEN** the type checker emits `E4004` at `"a"`
@@ -174,6 +178,10 @@ A call of a generic function, extension or default value with concrete type argu
 - **WHEN** `struct Point : Copy { val x: Int }` and `fun <T> pick(a: T, b: T, first: Bool): T = if (first) a else b` are declared and `fun main() { println(pick(1, 2, false)); println(pick("a", "b", true)); println(pick(Point(3), Point(4), true).x) }` runs
 - **THEN** the program prints `2`, `a` and `3`, and `prism run --check-allocations` reports no live allocation
 
+#### Scenario: One generic body run at several types, nullable type arguments
+- **WHEN** `fun <T : Any?> wrap(value: T): Any? = value` is declared and a program prints `wrap` of an `Int?` holding `null` and `3`, of `null`, of `"text"` and of a `String?` holding `null`, then `"a" to null` and a `Pair` of the two nullables, with `--check-allocations`
+- **THEN** it prints `null`, `3`, `null`, `text`, `null`, `(a, null)` and `(null, null)`, as Kotlin: a type parameter that may stand for a nullable is boxed to `Any?` as it is, and its instance at `null`'s type `Nothing?` boxes the null word
+
 #### Scenario: An imported generic API runs
 - **WHEN** `lib/box.prism` declares `public struct Box<T>(val v: T)`, `public fun <T> boxed(x: T): Box<T> = Box(x)` and `public fun <T> Box<T>.get(): &T = &v`, and `app/main.prism` imports `/lib/box` and declares `fun main() { val b = boxed("hi"); println(b.get()); println(boxed(2).v) }`
 - **THEN** `prism run --check-allocations app/main.prism` prints `hi` and `2` and exits with status 0
@@ -236,6 +244,10 @@ A generic function MAY be an overload. It MUST accept an argument for a paramete
 #### Scenario: A conflict is reported on the chosen candidate
 - **WHEN** `fun <T> same(a: &T, b: &T): Int = 1` and `fun same(a: &String, b: Int): Int = 2` are declared and `fun f(): Int = same("a", "b") + same("a", 1)` and `fun g(): Int = same(1, "b")` are checked
 - **THEN** `f` typechecks, its calls resolving to the first and the second function, and the type checker emits `E4004` at `"b"` in `g`, as it does for the generic function declared alone
+
+#### Scenario: A generic overload beside a plain one, what the receiver fixes
+- **WHEN** `fun <T> Iterable<T>.with(element: T): String = "one element"` and `fun <T> Iterable<T>.with(elements: Iterable<T>): String = "elements"` are declared and a program prints `xs.with(4)`, `xs.with(4 + 1)` and `xs.with(listOf(5, 6))` for `val xs = listOf(1, 2)`
+- **THEN** it prints `one element` twice and `elements`, as Kotlin chooses `plus`: a parameter that is a bare type parameter the receiver fixes (`T` is `Int`) takes only that type, and an integer literal never fits a type built around a type parameter; on a `List<List<Int>>`, where Kotlin widens `T` in `Iterable<T>`, the same call is `E4041`
 
 ### Requirement: Generic Classes and Interfaces Are Compiled Once
 A generic class or interface MUST have one layout, one descriptor, one set of tables and one compiled body per member, accessor, constructor and initializer, whatever type arguments the program uses, and its type arguments MUST NOT exist at run time. Using it at another type argument MUST compile nothing but the use.

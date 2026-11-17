@@ -918,9 +918,18 @@ impl Builder<'_> {
                 } else if value_kind.is_place() {
                     self.lower_reborrow(destination, value, ty, span);
                 } else {
+                    // Types that the later stages give one form (a function giving a `List<R>`
+                    // for one giving an `Iterable<R>`: an interface is an `Any`) convert by a
+                    // plain use.
+                    let same = self.expression(value).ty.lowered_classes() == ty.lowered_classes();
                     let operand = self.operand(value);
                     let destination = self.destination_or_temporary(destination, ty, span);
-                    self.assign(destination, Rvalue::Subtype(operand), span);
+                    let rvalue = if same {
+                        Rvalue::Use(operand)
+                    } else {
+                        Rvalue::Subtype(operand)
+                    };
+                    self.assign(destination, rvalue, span);
                 }
             }
             // The same reference or word, of the supertype (D2 of

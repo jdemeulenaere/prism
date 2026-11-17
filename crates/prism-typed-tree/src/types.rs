@@ -1979,6 +1979,16 @@ impl Type {
                     arguments: target_arguments,
                 },
             ) => {
+                // An interface value given for another interface it implements is the same
+                // word (an upcast, D2 of `interfaces-and-inheritance`): a function giving a
+                // `List<R>` is a function giving an `Iterable<R>`. Assignability is the
+                // caller's.
+                if id != target
+                    && matches!(self, Type::Interface { .. })
+                    && matches!(to, Type::Interface { .. })
+                {
+                    return true;
+                }
                 id == target
                     && arguments.len() == target_arguments.len()
                     && arguments

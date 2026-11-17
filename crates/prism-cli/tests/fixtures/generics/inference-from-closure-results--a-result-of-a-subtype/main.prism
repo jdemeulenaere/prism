@@ -1,0 +1,24 @@
+// expect: ok
+// run: 0
+import /prism/collections/list_of
+import /prism/collections/set_of
+import /prism/core
+
+// A lambda whose result is a subtype of the declared result's type (a `List<String>` for an
+// `Iterable<R>`) solves `R` through the supertype's arguments, as an argument does, and is a
+// function giving an `Iterable<String>`: the interface value is the same word.
+fun <T, R> Iterable<T>.expand(transform: (T) -> Iterable<R>): Int {
+    var count = 0
+    for (element in this) {
+        for (item in transform(element)) count += 1
+    }
+    return count
+}
+
+fun <R> produce(make: () -> Iterable<R>): Iterable<R> = make()
+
+fun main() {
+    println(listOf("ab", "c").expand { word -> listOf(word, word) })
+    println(listOf(1, 2, 3).expand { n -> setOf(n, n + 1) })
+    println(produce { listOf(4, 5) })
+}

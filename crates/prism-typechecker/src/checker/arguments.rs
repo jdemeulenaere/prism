@@ -562,6 +562,9 @@ impl TypeChecker {
         });
         if infer_return {
             if let Type::Fn { ret: found, .. } = self.ty(node) {
+                // A result of a subtype solves through its supertype's arguments, as an
+                // argument does (`flatMap { listOf(...) }` for a `(T) -> Iterable<R>`).
+                let found = self.supertype_found_for_pattern(&ret, &found);
                 state.unknowns.match_lower(&ret, &found, expr.span);
             }
         }
