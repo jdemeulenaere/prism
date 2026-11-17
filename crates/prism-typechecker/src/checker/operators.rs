@@ -131,8 +131,29 @@ impl TypeChecker {
             });
         }
         let mut layers = Vec::new();
-        let (lookup, reached) =
+        let (lookup, mut reached) =
             self.find_extension_through_indirection(receiver_ty.clone(), use_.name, &mut layers);
+        // An operator extension found on an ancestor of the receiver's class or interface
+        // receives the value as that ancestor, as a method call's does (`xs + ys` on a
+        // `List<Int>` calls `Iterable<T>.plus`).
+        if !matches!(lookup, ExtensionLookup::None) {
+            let value_type = super::ownership::peel_references(&receiver_ty).clone();
+            if let (
+                Type::Class { id, .. } | Type::Interface { id, .. },
+                Type::Class { id: owner, .. } | Type::Interface { id: owner, .. },
+            ) = (&value_type, &reached)
+            {
+                if id != owner && self.types.ancestors(id).contains(owner) {
+                    if let Some((upcast, target)) =
+                        self.upcast_to_owner(use_.receiver, &value_type, &reached.clone())
+                    {
+                        use_.receiver = upcast;
+                        use_.is_place = false;
+                        reached = target;
+                    }
+                }
+            }
+        }
         // Operator functions overloaded on their operands: the operands choose, as the
         // arguments of the call the operator spells (D9 of `overloads`).
         let several = matches!(lookup, ExtensionLookup::Overloaded);

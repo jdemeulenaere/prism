@@ -199,7 +199,13 @@ fn literal_preference(ty: &Type) -> u8 {
 fn literal_fits(expr: &Expr, ty: &Type) -> bool {
     let ty = super::ownership::peel_references(ty);
     if ty.mentions_parameter() {
-        return true;
+        // A type parameter, or its nullable, may stand for the literal's type; a constructor
+        // around one never does (`Iterable<T>` beside `T` for `xs + 4`).
+        let payload = match ty {
+            Type::Nullable(inner) => inner.as_ref(),
+            other => other,
+        };
+        return matches!(payload, Type::Parameter(_));
     }
     let single = super::numbers::single_literal_value(expr);
     let alone = match single {
@@ -833,7 +839,31 @@ impl TypeChecker {
             {
                 let candidates = self.candidates(source);
                 alive.retain(|(index, slots)| {
-                    let ty = slot_type(candidates[*index].parts().0, slots[position]);
+                    let candidate = &candidates[*index];
+                    let ty = slot_type(candidate.parts().0, slots[position]);
+                    // A parameter that is a generic extension's bare type parameter is what the
+                    // receiver fixes, as for a lambda's parameters below: `T` is an `Int` for
+                    // `xs + listOf(5)` on a `List<Int>`, so `plus(T)` does not take a list.
+                    // Only a bare one: Kotlin may widen `T` where it is a type argument (an
+                    // `Iterable<T>` of a `List<List<Int>>` takes a `List<Int>` as an
+                    // `Iterable<Any>`), which the call then leaves ambiguous rather than
+                    // choosing otherwise.
+                    let bare = match ty {
+                        Type::Nullable(inner) => inner.as_ref(),
+                        other => other,
+                    };
+                    let solved = match (candidate.extension, source) {
+                        (Some((extension, _)), Source::Extension { reached, .. })
+                            if candidate.is_generic() && matches!(bare, Type::Parameter(_)) =>
+                        {
+                            let mut unknowns =
+                                Unknowns::new(candidate.symbol.type_parameters().len());
+                            unknowns.match_exact(&extension.receiver, reached);
+                            Some(Self::with_parameters_solved(ty, &unknowns.partial()))
+                        }
+                        _ => None,
+                    };
+                    let ty = solved.as_ref().unwrap_or(ty);
                     let accepted = self.accepts(ty, &found, is_place);
                     if !accepted {
                         refusals[*index] = Some(format!(
