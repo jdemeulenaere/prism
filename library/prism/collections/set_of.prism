@@ -7,21 +7,24 @@ import /prism/core/primitives
 import {hash_set, list, set}
 
 // A read-only set of the elements.
-public fun <T> setOf(vararg elements: T): Set<T> = setOfElements(elements)
+public fun <T> setOf(vararg elements: T): Set<T> = setOfWords(elements) as LinkedHashSet<T>
 
 // A new set of the elements.
-public fun <T> mutableSetOf(vararg elements: T): MutableSet<T> = setOfElements(elements)
+public fun <T> mutableSetOf(vararg elements: T): MutableSet<T> =
+    setOfWords(elements) as LinkedHashSet<T>
 
 // A new `HashSet` of the elements.
-public fun <T> hashSetOf(vararg elements: T): HashSet<T> = setOfElements(elements)
+public fun <T> hashSetOf(vararg elements: T): HashSet<T> = setOfWords(elements) as LinkedHashSet<T>
 
 // A new `LinkedHashSet` of the elements.
-public fun <T> linkedSetOf(vararg elements: T): LinkedHashSet<T> = setOfElements(elements)
+public fun <T> linkedSetOf(vararg elements: T): LinkedHashSet<T> =
+    setOfWords(elements) as LinkedHashSet<T>
 
-// A new set of the elements of a vararg's list.
-private fun <T> setOfElements(elements: List<T>): LinkedHashSet<T> {
-    val set = LinkedHashSet<T>(elements.size)
-    for (element in elements) set.add(element)
+// A new set of the elements of a vararg's list, over their words: compiled once in the library
+// rather than once per element type of a program (an instance), since a set holds words.
+private fun setOfWords(elements: List<Any?>): LinkedHashSet<Any?> {
+    val set = LinkedHashSet<Any?>(elements.size)
+    for (index in 0..<elements.size) set.add(elements[index])
     return set
 }
 

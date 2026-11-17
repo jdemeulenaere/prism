@@ -6,15 +6,17 @@ import /prism/core/primitives
 import {array_list, collection, list}
 
 // A new list of the elements.
-public fun <T> mutableListOf(vararg elements: T): MutableList<T> = arrayListOfElements(elements)
+public fun <T> mutableListOf(vararg elements: T): MutableList<T> =
+    arrayListOfWords(elements) as ArrayList<T>
 
 // A new `ArrayList` of the elements.
-public fun <T> arrayListOf(vararg elements: T): ArrayList<T> = arrayListOfElements(elements)
+public fun <T> arrayListOf(vararg elements: T): ArrayList<T> =
+    arrayListOfWords(elements) as ArrayList<T>
 
 // The list a vararg call built for `elements`, which only this call holds (a spread copies), as
 // the `ArrayList` it is; a new one for no element, since the empty list is shared (D12 of
 // `kotlin-collections`).
-private fun <T> arrayListOfElements(elements: List<T>): ArrayList<T> {
-    if (elements is ArrayList<*>) return elements as ArrayList<T>
-    return ArrayList<T>()
+private fun arrayListOfWords(elements: List<Any?>): ArrayList<Any?> {
+    if (elements is ArrayList<*>) return elements as ArrayList<Any?>
+    return ArrayList<Any?>()
 }
