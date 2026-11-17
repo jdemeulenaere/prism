@@ -2135,7 +2135,7 @@ fn list_literal(n: usize) -> String {
 /// `n` statements of list member calls and element places on one list (D6 and D7 of
 /// `collections`).
 fn list_operations(n: usize) -> String {
-    let mut body = String::from("    var xs = listOf(0)\n    var total = 0\n");
+    let mut body = String::from("    val xs = mutableListOf(0)\n    var total = 0\n");
     for i in 0..n {
         match i % 4 {
             0 => writeln!(body, "    xs.add({i})").unwrap(),
@@ -2144,7 +2144,9 @@ fn list_operations(n: usize) -> String {
             _ => writeln!(body, "    if (xs.contains({i})) total += xs.indexOf({i})").unwrap(),
         }
     }
-    format!("fun main() {{\n{body}    println(total)\n}}\n")
+    format!(
+        "import /prism/collections/mutable_list_of\nfun main() {{\n{body}    println(total)\n}}\n"
+    )
 }
 
 /// `n` pairs of range loops, as [`list_loops`] has list loops: its baseline.

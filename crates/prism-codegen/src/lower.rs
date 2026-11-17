@@ -2997,8 +2997,10 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     }
                     _ => None,
                 };
+                // Each fast path is a join; past `IN_LINE_JOINS` of them in a body the call
+                // alone is made, so that Cranelift's SSA construction stays linear.
                 if let Some(test_class) = index_check {
-                    if result_temporary.is_none() && values.len() >= 2 {
+                    if result_temporary.is_none() && values.len() >= 2 && self.take_in_line_join() {
                         let owned = |position: usize| {
                             !matches!(
                                 arguments
@@ -3050,6 +3052,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 // `kotlin-collections`).
                 if let Callee::Dispatched(dispatch) = callee {
                     let member = array_lists::ArrayListMember::of(&dispatch.member, &dispatch.kind);
+                    let member = member.filter(|_| self.take_in_line_join());
                     if let (Some(member), false) = (member, self.is_memory(&result_type)) {
                         let receiver = values[0];
                         let consumed = !matches!(
