@@ -1240,7 +1240,12 @@ impl Validator<'_> {
                     // word: an instance of a generic function at `Any?` or at `Any` (D11 of
                     // `generic-classes`).
                     let same_word = found == *ty || (found == Type::Any && ty.is_word());
-                    if (found.is_word() && !same_word)
+                    // `null` alone, an instance at `Nothing?`, is the null word of an `Any?`.
+                    let null_alone = matches!(&found, Type::Nullable(inner) if **inner == Type::Nothing)
+                        && *ty != Type::Any;
+                    if null_alone {
+                        // The null word.
+                    } else if (found.is_word() && !same_word)
                         || (!found.is_word() && !found.has_word_form())
                         || (nullable && *ty == Type::Any)
                     {

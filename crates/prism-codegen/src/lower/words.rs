@@ -87,6 +87,10 @@ impl<M: Module> BodyLowering<'_, '_, M> {
                 })
             }
         };
+        // `null` alone (an instance at `Nothing?`) is the null word.
+        if *inner == Type::Nothing {
+            return Ok(self.builder.ins().iconst(types::I64, 0));
+        }
         // A nullable that is one word (a share's, a word's) is the word: `null` is 0 in both.
         if is_pointer(inner) {
             return value.scalar();

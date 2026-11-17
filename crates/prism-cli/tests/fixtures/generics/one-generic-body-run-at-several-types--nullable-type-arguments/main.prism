@@ -1,0 +1,21 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/pair
+
+// A type parameter that may stand for a nullable boxes its value to an `Any?` as it is, so its
+// instances at `Int?`, `String?` and `null`'s own type box a nullable or the null word.
+fun <T : Any?> wrap(value: T): Any? = value
+
+fun main() {
+    val missing: Int? = null
+    val present: Int? = 3
+    println(wrap(missing))
+    println(wrap(present))
+    println(wrap(null))
+    println(wrap("text"))
+    val name: String? = null
+    println(wrap(name))
+    println("a" to null)
+    println(Pair(missing, name))
+}

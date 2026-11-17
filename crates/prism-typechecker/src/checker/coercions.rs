@@ -155,10 +155,18 @@ impl TypeChecker {
             Type::Nullable(inner) => inner.as_ref(),
             other => other,
         };
+        // A type parameter that may stand for a nullable (bounded by `Any?`, or by nothing) is
+        // boxed to `Any?` as it is: its instance at `Int?` boxes an `Int?`, never into an `Any`.
+        let nullable_parameter = matches!(
+            &found,
+            Type::Parameter(parameter)
+                if parameter.upper_bound.as_deref().is_none_or(|bound| matches!(bound, Type::Nullable(_)))
+        ) && matches!(expected, Type::Nullable(_));
         let boxes = expected.is_word()
             && !found_payload.is_word()
             && *found_payload != Type::Nothing
-            && (matches!(found, Type::Nullable(_)) == matches!(expected, Type::Nullable(_)));
+            && (nullable_parameter
+                || matches!(found, Type::Nullable(_)) == matches!(expected, Type::Nullable(_)));
         if boxes {
             // What the type alone does not say: a share whose contents may carry loans has no
             // word form, since an `Any` holds no borrow (D4 and D5).
