@@ -1,0 +1,19 @@
+// expect: E4048
+// A struct holding an object given to the library's `mutableListOf` and `setOf`, inferred and
+// written: each call is checked against the imported signature, which gives `T` to an
+// interface, and never reaches the instance of the library's body (an internal error before).
+import /prism/collections/{mutable_list_of, set_of}
+
+open class Items(val n: Int)
+
+struct Holder {
+    val items: Items
+    val size: Int
+}
+
+fun f(): Int {
+    val inferred = mutableListOf(Holder(Items(2), 2))
+    val written = mutableListOf<Holder>()
+    val set = setOf(Holder(Items(3), 3))
+    return inferred.size + written.size + set.size
+}

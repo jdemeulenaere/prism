@@ -386,6 +386,62 @@ pub fn type_parameters_from_abi(parameters: &[AbiTypeParameter]) -> Vec<TypePara
         .collect()
 }
 
+/// The type parameters an ABI records for a function, each a word when it has a type bound or
+/// when the function's signature, `signature` (its parameters', receiver's and return types),
+/// gives it to a class or an interface (D4 of `generic-classes`), as the declaring file's
+/// checker decides it (`function_type_parameters`): so that a call from another file is
+/// checked against the signature alone, an inferred struct included.
+pub fn function_type_parameters_from_abi<'a>(
+    parameters: &[AbiTypeParameter],
+    signature: impl IntoIterator<Item = &'a AbiType>,
+) -> Vec<TypeParameter> {
+    let mut converted = type_parameters_from_abi(parameters);
+    if converted.iter().all(|parameter| parameter.is_word) {
+        return converted;
+    }
+    for ty in signature {
+        for parameter in converted.iter_mut().filter(|parameter| !parameter.is_word) {
+            parameter.is_word = abi_gives_to_object(ty, parameter.index);
+        }
+    }
+    converted
+}
+
+/// Whether `ty` gives the type parameter at `index` to a class or an interface: as one of its
+/// type arguments, bare or nullable, at any depth.
+fn abi_gives_to_object(ty: &AbiType, index: u32) -> bool {
+    let bare = |argument: &AbiType| {
+        let argument = match argument {
+            AbiType::Nullable(inner) => inner.as_ref(),
+            other => other,
+        };
+        matches!(argument, AbiType::Parameter { index: found, .. } if *found == index)
+    };
+    match ty {
+        AbiType::Nominal { kind, args, .. } => {
+            (matches!(kind, NominalKind::Class | NominalKind::Interface) && args.iter().any(bare))
+                || args
+                    .iter()
+                    .any(|argument| abi_gives_to_object(argument, index))
+        }
+        AbiType::Unbound { args, .. } => args.iter().any(|a| abi_gives_to_object(a, index)),
+        AbiType::Nullable(inner)
+        | AbiType::Ref { inner, .. }
+        | AbiType::Heap(inner)
+        | AbiType::Rc(inner)
+        | AbiType::List(inner) => abi_gives_to_object(inner, index),
+        AbiType::Fn { params, ret, .. } => {
+            params.iter().any(|param| abi_gives_to_object(param, index))
+                || abi_gives_to_object(ret, index)
+        }
+        AbiType::Prim(_)
+        | AbiType::Unit
+        | AbiType::Range
+        | AbiType::Parameter { .. }
+        | AbiType::Star => false,
+    }
+}
+
 /// Whether a class or interface `found` with `found_arguments` conforms, as a subtype, to its
 /// supertype `expected` with `expected_arguments` (D8 of `generic-classes`): the arguments
 /// `found` gives `expected`, substituted, compared one by one by the variance of `expected`'s

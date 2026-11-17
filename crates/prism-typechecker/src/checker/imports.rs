@@ -348,7 +348,15 @@ impl TypeChecker {
                     params,
                     return_type,
                 } => {
-                    let type_parameters = type_parameters_from_abi(type_parameters);
+                    let type_parameters = crate::types::function_type_parameters_from_abi(
+                        type_parameters,
+                        params.iter().map(|parameter| &parameter.ty).chain(
+                            receiver
+                                .iter()
+                                .map(|receiver| &receiver.ty)
+                                .chain([return_type]),
+                        ),
+                    );
                     let param_types = params
                         .iter()
                         .map(|parameter| type_from_abi(&parameter.ty, &type_parameters))
