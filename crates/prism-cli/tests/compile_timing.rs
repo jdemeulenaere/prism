@@ -2162,31 +2162,35 @@ fn range_loops(n: usize) -> String {
     format!("fun main() {{\n{body}    println(total)\n}}\n")
 }
 
-/// `n` loops over one list, each holding its borrow (D9 and D16 of `collections`).
+/// `n` pairs of loops over one list: one reading its elements, one writing them through the
+/// indices (D6 and D13 of `kotlin-collections`; a `&mut` loop over a list before its flag day).
 fn list_loops(n: usize) -> String {
-    let mut body = String::from("    var xs = listOf(1, 2, 3)\n    var total = 0\n");
+    let mut body = String::from("    val xs = mutableListOf(1, 2, 3)\n    var total = 0\n");
     for i in 0..n {
         writeln!(
             body,
-            "    for (x in xs) total += x + {i}\n    for (y in &mut xs) *y += 1"
+            "    for (x in xs) total += x + {i}\n    for (j in xs.indices) xs[j] += 1"
         )
         .unwrap();
     }
-    format!("fun main() {{\n{body}    println(total)\n}}\n")
+    format!(
+        "import /prism/collections/mutable_list_of\nfun main() {{\n{body}    println(total)\n}}\n"
+    )
 }
 
-/// Lists of `n` struct element types, each dropped, cloned and compared: `n` sets of list glue
-/// (D15 of `collections`).
+/// Lists of `n` element types, each dropped, copied and compared (D15 of `collections`): a
+/// data class each since `kotlin-collections` (D5: an element is an object), so one compiled
+/// `ArrayList` serves them all where the old list had `n` sets of glue.
 fn list_element_types(n: usize) -> String {
-    let mut source = String::new();
+    let mut source = String::from("import /prism/collections/to_list\n");
     for i in 0..n {
-        writeln!(source, "struct S{i} : Clone {{ val s: String }}").unwrap();
+        writeln!(source, "data class S{i}(val s: String)").unwrap();
     }
     source.push_str("fun main() {\n    var same = true\n");
     for i in 0..n {
         writeln!(
             source,
-            "    val l{i} = listOf(S{i}(\"a\".clone()))\n    same = same && l{i}.clone() == l{i}"
+            "    val l{i} = listOf(S{i}(\"a\"))\n    same = same && l{i}.toList() == l{i}"
         )
         .unwrap();
     }
@@ -2197,7 +2201,9 @@ fn list_element_types(n: usize) -> String {
 /// A list of lists nested `n` deep: glue `n` types deep.
 fn nested_lists(n: usize) -> String {
     let value = (0..n).fold("1".to_string(), |inner, _| format!("listOf({inner})"));
-    format!("fun main() {{\n    val xs = {value}\n    println(xs == xs.clone())\n}}\n")
+    format!(
+        "import /prism/collections/to_list\nfun main() {{\n    val xs = {value}\n    println(xs == xs.toList())\n}}\n"
+    )
 }
 
 /// `n` functions whose parameters are structs and enums nested eight deep, each reaching every
@@ -2254,19 +2260,18 @@ fn operator_uses(n: usize) -> String {
          operator fun V.compareTo(other: &V): Int = x - other.x\n\
          struct Id { val n: Int, val tag: String }\n\
          operator fun Id.equals(other: &Id): Bool = n == other.n\n\
-         struct Item { var count: Int }\n\
-         struct Bag { var items: List<Item> }\n\
-         operator fun Bag.get(index: Int): &Item = &items[index]\n\
-         operator mut fun Bag.get(index: Int): &mut Item = &mut items[index]\n\
+         class Item(var count: Int)\n\
+         struct Bag { val items: MutableList<Item> }\n\
+         operator fun Bag.get(index: Int): Item = items[index]\n\
          operator fun Bag.contains(count: Int): Bool = items.size > count\n\
          operator fun Bag.iterator(): Int = 0\n\
          operator fun Bag.hasNext(cursor: &Int): Bool = cursor < items.size\n\
-         operator fun Bag.next(cursor: &mut Int): &Item {\n\
+         operator fun Bag.next(cursor: &mut Int): Item {\n\
          \x20   val i: Int = cursor\n\
          \x20   *cursor = i + 1\n\
-         \x20   return &items[i]\n\
+         \x20   return items[i]\n\
          }\n\
-         struct Grid { val columns: Int, var cells: List<Int> }\n\
+         struct Grid { val columns: Int, val cells: MutableList<Int> }\n\
          operator fun Grid.get(row: Int, column: Int): Int = cells[row * columns + column]\n\
          operator mut fun Grid.set(row: Int, column: Int, value: Int) {\n\
          \x20   cells[row * columns + column] = value\n\
@@ -2288,8 +2293,8 @@ fn operator_uses(n: usize) -> String {
     }
     source.push_str(
         "fun main() {\n\
-         \x20   var b = Bag(listOf(Item(1)))\n\
-         \x20   var g = Grid(2, listOf(0, 0))\n\
+         \x20   var b = Bag(mutableListOf(Item(1)))\n\
+         \x20   var g = Grid(2, mutableListOf(0, 0))\n\
          \x20   println(f0(V(1, 2), &mut b, &mut g, &Id(1, \"a\"), &Id(1, \"b\")))\n\
          }\n",
     );
@@ -2311,7 +2316,7 @@ fn drop_hooks(n: usize) -> String {
              fun f{i}(): Int {{\n\
              \x20   val a = H{i}({i}, \"x\")\n\
              \x20   val b = a.clone()\n\
-             \x20   val xs = listOf(b.clone())\n\
+             \x20   val xs = listOf(Rc(b.clone()))\n\
              \x20   val w = W{i}(a, 1)\n\
              \x20   val r = when (&w.h) {{ H{i}(id = val k, name = _) -> k }}\n\
              \x20   return r + xs.size\n\
@@ -2328,10 +2333,10 @@ fn drop_hooks(n: usize) -> String {
 /// binding plan, the expanded signatures of the existing inference and the list constructions.
 fn vararg_calls(n: usize) -> String {
     let mut source = String::from(
-        "import /prism/collections/list\nimport /prism/core\n\
+        "import /prism/collections/to_list\nimport /prism/core\n\
          fun sum(vararg xs: Int, scale: Int = 1): Int = xs.size * scale\n\
          fun <T> bag(vararg xs: T, last: T): List<T> {\n\
-         \x20   var list = xs\n\
+         \x20   val list = xs.toMutableList()\n\
          \x20   list.add(last)\n\
          \x20   return list\n\
          }\n",
@@ -2403,8 +2408,9 @@ fn struct_field_defaults(n: usize) -> String {
 fn guarded_field_accesses(n: usize) -> String {
     let mut source = String::from(
         "import /prism/core\n\
-         struct Bag { var items: List<Int>, var name: String, var count: Int }\n\
-         fun first(b: &Bag): &Int = &b.items[0]\n",
+         import /prism/collections/mutable_list_of\n\
+         struct Bag { var items: MutableList<Int>, var name: String, var count: Int }\n\
+         fun first(b: &Bag): Int = b.items[0]\n",
     );
     for i in 0..n {
         writeln!(
@@ -2415,7 +2421,9 @@ fn guarded_field_accesses(n: usize) -> String {
         )
         .unwrap();
     }
-    source.push_str("fun main() { f0(Bag(listOf(1), \"a\", 0), Bag(listOf(1), \"b\", 0)) }\n");
+    source.push_str(
+        "fun main() { f0(Bag(mutableListOf(1), \"a\", 0), Bag(mutableListOf(1), \"b\", 0)) }\n",
+    );
     source
 }
 
@@ -2474,7 +2482,7 @@ fn field_visibility(n: usize) -> String {
 /// lowers each increment to a compound assignment: all linear in the file.
 fn kotlin_spellings(n: usize) -> String {
     let mut source =
-        String::from("@file:Suppress(\"unused\")\nstruct Counter { var count: Int }\n");
+        String::from("@file:Suppress(\"unused\")\nimport /prism/collections/mutable_list_of\nstruct Counter { var count: Int }\n");
     for i in 0..n {
         writeln!(
             source,
@@ -2482,14 +2490,14 @@ fn kotlin_spellings(n: usize) -> String {
              @OptIn(Experimental{i}::class)\n\
              @Suppress(\"UNUSED_PARAMETER\", \"unused\")\n\
              @Composable fun C{i}(on: Boolean, @Suppress(\"x\") content: @Composable () -> Unit) {{ if (on) {{ content() }} }}\n\
-             fun f{i}(xs: &mut List<Int>, c: &Counter): Int {{\n    var n = K{i}\n    n++\n    --n\n    \
+             fun f{i}(xs: MutableList<Int>, c: &Counter): Int {{\n    var n = K{i}\n    n++\n    --n\n    \
              c.count++\n    xs[0]--\n    val a = n++\n    return a + ++n + xs[n - n]++\n}}"
         )
         .unwrap();
     }
     writeln!(
         source,
-        "fun main() {{ var xs = listOf(1); val c = Counter(0); println(f{}(&mut xs, c)) }}",
+        "fun main() {{ val xs = mutableListOf(1); val c = Counter(0); println(f{}(xs, c)) }}",
         n - 1
     )
     .unwrap();
