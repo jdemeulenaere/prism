@@ -1,0 +1,23 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/collections/{list, list_of}
+interface Shape {
+    fun area(): Int
+}
+class Square(val side: Int) : Shape {
+    override fun area(): Int = side * side
+    override fun equals(other: Any?): Boolean = other is Square && other.side == side
+    override fun hashCode(): Int = side
+}
+data class Items(val n: Int)
+class Plain(val n: Int)
+struct Holder(val items: Items, val shape: Shape, val plain: Plain?, val size: Int)
+fun holder(n: Int): Holder = Holder(Items(n), Square(n), null, n)
+fun main() {
+    val xs = listOf(holder(2))
+    println(xs[0].size)
+    println(xs == listOf(holder(2)))
+    println(xs == listOf(holder(3)))
+    println(listOf(Holder(Items(2), Square(2), Plain(2), 2)) == listOf(Holder(Items(2), Square(2), Plain(2), 2)))
+}

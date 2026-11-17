@@ -149,7 +149,14 @@ pub fn build_instance_unit(
     types: &TypeTable,
 ) -> Option<InstanceUnit> {
     let mut table = record.types.clone();
-    table.extend_from(&types.restricted_to(&planned.type_arguments));
+    // The types the type arguments reach, as MIR has them: a class value the share of its
+    // contents and an interface value a word (D2 of `classes`), whatever the program-wide table
+    // converted from Phase 1 says.
+    table.extend_from(
+        &types
+            .restricted_to(&planned.type_arguments)
+            .lowered_classes(),
+    );
     let instances = record.instantiate(&planned.callee(), &planned.type_arguments, &table)?;
     let mut bodies = Arena::new();
     for instance in instances {

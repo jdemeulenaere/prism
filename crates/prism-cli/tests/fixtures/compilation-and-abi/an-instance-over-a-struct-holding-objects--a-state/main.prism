@@ -1,0 +1,18 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/compose/runtime/state
+interface Shape {
+    fun area(): Int
+}
+class Square(val side: Int) : Shape {
+    override fun area(): Int = side * side
+}
+class Items(val n: Int)
+struct Holder(val items: Items?, val shape: Shape, val size: Int)
+fun main() {
+    val state = mutableStateOf(Holder(Items(2), Square(2), 2))
+    state.value = Holder(null, Square(3), 3)
+    println(state.value.size)
+    println(state.value.shape.area())
+}

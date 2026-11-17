@@ -324,6 +324,10 @@ Phase 3 MUST build each instance from its generic's record and the definitions o
 - **WHEN** `lib/util.prism` declares `public struct Pair<A, B>(val a: A, val b: B)` and `public fun <T : Copy> twin(x: T): Pair<T, T> = Pair(x, x)`, `lib/box.prism` imports `/lib/util` and declares `public fun <T : Copy> first(x: T): T = twin(x).a`, and `app/main.prism` imports only `/lib/box` and declares `fun main() { println(first(7)) }`
 - **THEN** `prism run --check-allocations app/main.prism` prints `7`, compiling the instances `lib/box::first<Int>` and `lib/util::twin<Int>`
 
+#### Scenario: An instance over a struct holding objects
+- **WHEN** a file declares an interface `Shape`, a class `Square : Shape` overriding `equals`, a data class `Items(val n: Int)`, a class `Plain(val n: Int)` and `struct Holder(val items: Items, val shape: Shape, val plain: Plain?, val size: Int)`, and its `main` compares `listOf` of holders and keeps one in `mutableStateOf`, setting its value
+- **THEN** `prism run --check-allocations` prints what Kotlin prints: the instances lay out, drop and compare each object field as a reference, by its class's `equals` (`Items` and `Square` by value, `Plain` by identity)
+
 ### Requirement: Escaping Parameters in the ABI
 Phase 1 MUST record whether each parameter of an exported function, and each parameter of every function type in an exported signature, is `escaping`, and the ABI hash MUST cover it, so an importer obtains the flags the exporter declared and is re-checked when one changes.
 
