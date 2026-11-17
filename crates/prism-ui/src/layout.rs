@@ -284,6 +284,12 @@ struct PolicyCall {
     /// the call: it was never filled, or the children changed since (D14 of
     /// `kotlin-collections`); the buffer is filled only then.
     refill: bool,
+    /// The node's list of its children's measurables, read with the node's other fields when
+    /// the call is prepared (Compose's `childMeasurables`, read where `measure` starts): 0 when
+    /// the node has none yet.
+    list: u64,
+    /// The app's list maker, when the node has no list yet.
+    list_maker: Option<crate::handle::HandlerId>,
     /// The number of children lent, which the tests read.
     #[cfg_attr(not(test), allow(dead_code))]
     children: usize,
@@ -822,7 +828,7 @@ fn prepare_policy(state: &mut State, id: NodeId, c: Constraints) -> UiResult<Pol
     buffer.clear();
     // The node's list is lent as it is when its children did not change since it was filled
     // (Compose's `childDelegatesDirty`): a pass that changes no children fills no list.
-    let (_, refill) = node.measurables.children();
+    let (list, refill) = node.measurables.children();
     let mut child = node.first_child;
     let mut all_placed_before = true;
     let mut missing_measurable = false;
@@ -841,6 +847,7 @@ fn prepare_policy(state: &mut State, id: NodeId, c: Constraints) -> UiResult<Pol
         child = node.next;
     }
     let composition = layout.composition;
+    let list_maker = layout.list_maker;
     push_frame(
         state,
         id,
@@ -856,6 +863,8 @@ fn prepare_policy(state: &mut State, id: NodeId, c: Constraints) -> UiResult<Pol
         element,
         depth,
         refill,
+        list,
+        list_maker,
         children,
         constraints: c,
         composition,
@@ -913,15 +922,17 @@ fn call_policy(id: NodeId, call: &PolicyCall) -> bool {
 /// (no state is borrowed while the maker runs); 0, an empty word, when no app gave a maker (the
 /// Rust tests' layouts). Compose's `childDelegates` of a node's `MeasurePassDelegate`, rebuilt
 /// when `childDelegatesDirty` (D14 of `kotlin-collections`).
+///
+/// The node's list and the maker were read when the call was prepared, so a pass that changes
+/// no children borrows no state here.
 fn lent_list(id: NodeId, call: &PolicyCall) -> Result<u64, prism_runtime::errors::ErrorWord> {
-    let (list, maker) = with_state(|state| {
-        let node = state.tree.node(id).unwrap();
-        (node.measurables.children().0, state.layout.list_maker)
-    });
     if !call.refill {
-        return Ok(list);
+        return Ok(call.list);
     }
-    let list = match (list, maker.and_then(crate::handlers::function)) {
+    let list = match (
+        call.list,
+        call.list_maker.and_then(crate::handlers::function),
+    ) {
         (0, Some(maker)) => {
             // SAFETY: the maker is `runApp`'s `() -> MutableList<Measurable>`, live while the
             // app runs.
