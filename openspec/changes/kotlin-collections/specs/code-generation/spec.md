@@ -12,11 +12,11 @@ The runtime MUST provide one array object, the standard header, a 32-bit length 
 - **THEN** it is never freed, and an `ArrayList` made with no capacity allocates nothing until its first `add`
 
 ### Requirement: ArrayList Reads and Loops Are Inline After a Class Test
-A `for` loop, `xs[i]` or `xs.size` on a receiver whose static type is an interface `ArrayList` implements MUST compare the object's class id with `ArrayList`'s and, when equal, run inline (the index loop with its modification checks, the bounds-checked load), and otherwise the interface call; both MUST give the same results and errors.
+A `for` loop, `xs[i]` or `xs.size` on a receiver whose static type is an interface `ArrayList` implements MUST compare the object's class id with `ArrayList`'s and, when equal, run inline (the loop's step: the count's check and the load after the array's own bounds check, the head having tested the length; `xs[i]`: the bounds check against the length and the load), and otherwise the interface call; both MUST give the same results and errors.
 
 #### Scenario: Two forms of one loop
 - **WHEN** `prism dump-mir` and `prism dump-clif` run on `fun f(xs: MutableList<Int>): Int { var s = 0; for (x in xs) s += x; return s + xs[0] + xs.size }`
-- **THEN** the MIR's loop branches on the built-in `isArrayList` (`mir`, "For Loops Over Interfaces Branch on ArrayList") and its read and size are interface calls, which the IR branches on a class test of `xs` into an inline load after the bounds check against the length and the length's load, and the interface call otherwise
+- **THEN** the MIR's loop branches on the built-in `isArrayList` (`mir`, "For Loops Over Interfaces Branch on ArrayList") and its read and size are interface calls, which the IR branches on a class test of `xs` into an inline load after the bounds check against the length and the length's load, and the interface call otherwise; the loop's step loads the count, compares it with the one read before the loop, and loads the element after the array's bounds check, with no other compare
 
 ### Requirement: Word Equality, Hash and Text Reach Overrides From Generated Code
 `==`, `hashCode()` and `toString()` on words in generated code MUST test identical words, immediates and null inline and call an object's descriptor entry from generated code, so that an error raised by a user's `equals`, `hashCode` or `toString` unwinds like any other; only the runtime's own Rust callers keep the protected call that ends the program on an error.

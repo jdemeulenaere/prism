@@ -1,0 +1,58 @@
+// expect: ok
+// run: 101
+import /prism/collections/array_list
+import /prism/collections/list_of
+import /prism/collections/mutable_list_of
+import /prism/core
+
+// The loop's two forms (D6 and D25 of `kotlin-collections`) over what each takes: an empty
+// `ArrayList` and the shared `EmptyList` (the protocol), objects read through a list of the
+// program's (the protocol's word, unboxed once), and the endings Kotlin gives a list changed
+// during its loop: removing the second-to-last element ends the loop, removing the last raises.
+class Item(val name: String)
+
+class Shelf(private val items: ArrayList<Item>) : List<Item> {
+    override val size: Int get() = items.size
+    override fun isEmpty(): Boolean = items.isEmpty()
+    override fun contains(element: Item): Boolean = items.contains(element)
+    override fun containsAll(elements: Collection<Item>): Boolean = items.containsAll(elements)
+    override fun iterator(): Iterator<Item> = items.iterator()
+    override fun get(index: Int): Item = items[index]
+    override fun indexOf(element: Item): Int = items.indexOf(element)
+    override fun lastIndexOf(element: Item): Int = items.lastIndexOf(element)
+}
+
+fun names(xs: List<Item>): String {
+    var text = ""
+    for (x in xs) text += x.name
+    return text
+}
+
+fun count(xs: Iterable<String>): Int {
+    var n = 0
+    for (x in xs) n += x.length
+    return n
+}
+
+fun main() {
+    println(count(ArrayList<String>()))
+    println(count(emptyList<String>()))
+    println(count(listOf("ab", "c")))
+    val items = ArrayList<Item>()
+    items.add(Item("a"))
+    items.add(Item("b"))
+    println(names(items))
+    println(names(Shelf(items)))
+    val xs = mutableListOf(1, 2, 3)
+    for (x in xs) {
+        print(x)
+        if (x == 2) xs.removeAt(1)
+    }
+    println()
+    val ys = mutableListOf(1, 2, 3)
+    for (y in ys) {
+        print(y)
+        if (y == 3) ys.removeAt(2)
+    }
+    println()
+}

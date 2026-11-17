@@ -1396,6 +1396,10 @@ pub struct ArrayListIteration {
     pub word: LocalId,
     /// `word` read as the variable's type, evaluated into the variable.
     pub element: ExpressionId,
+    /// The call of `next()` giving the element's word, inside the protocol's `next` (its
+    /// unbox's operand, or `next` itself for an `Any?` element): the protocol's form writes it
+    /// into `word`, so that both forms bind the variable through `element`.
+    pub next_word: ExpressionId,
 }
 
 impl IterationProtocol {

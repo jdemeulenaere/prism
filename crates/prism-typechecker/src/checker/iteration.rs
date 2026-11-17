@@ -113,7 +113,8 @@ impl TypeChecker {
             ),
         );
         let element = self.ty(next);
-        let array_list = self.array_list_iteration(&collection_ty, &iterator_ty, &element, span);
+        let array_list =
+            self.array_list_iteration(&collection_ty, &iterator_ty, &element, next, span);
         let protocol = IterationProtocol {
             collection,
             iterator,
@@ -130,17 +131,27 @@ impl TypeChecker {
     /// `element` (D6 of `kotlin-collections`), when `collection` is `ArrayList` or an interface
     /// it implements and its `iterator()` gives an interface (`iterator`), which an `ArrayList`
     /// can stand for in the iterator's local: a hidden `val` holding each element's word, which
-    /// the MIR writes, and its read as `element`, moved out, as `next()`'s result is read.
-    /// `None` for any other type, which the protocol alone iterates. A comparison of names per
-    /// loop.
+    /// the MIR writes, its read as `element`, moved out, as `next()`'s result is read, and the
+    /// word `next()` itself gives (`next`'s call inside its unbox), which the protocol's form
+    /// writes into the same `val`, so that both forms read the element once. `None` for any
+    /// other type, which the protocol alone iterates. A comparison of names per loop.
     fn array_list_iteration(
         &mut self,
         collection: &Type,
         iterator: &Type,
         element: &Type,
+        next: ExpressionId,
         span: prism_ast::Span,
     ) -> Option<ArrayListIteration> {
         if !matches!(iterator, Type::Interface { .. }) {
+            return None;
+        }
+        // `next()` of a generic interface gives a word, unboxed to the element type.
+        let next_word = match self.builder.kind(next) {
+            prism_typed_tree::ExpressionKind::Coerce { value, kind } if kind.is_unbox() => *value,
+            _ => next,
+        };
+        if self.ty(next_word) != super::generic_members::nullable_any() {
             return None;
         }
         let (Type::Class { id, .. } | Type::Interface { id, .. }) =
@@ -169,7 +180,11 @@ impl TypeChecker {
             let moved = self.add(prism_typed_tree::ExpressionKind::Move { place }, ty, span);
             self.read_word(moved, element, false, span)
         };
-        Some(ArrayListIteration { word, element })
+        Some(ArrayListIteration {
+            word,
+            element,
+            next_word,
+        })
     }
 
     /// Binds a hidden `val` of the loop, named `<role>#<n>`, which no source can name.

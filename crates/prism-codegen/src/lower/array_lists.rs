@@ -315,20 +315,19 @@ impl<M: Module> BodyLowering<'_, '_, M> {
             BuiltinFunction::ArrayListNext => {
                 let cursor = self.operand(argument(1)?, span)?.scalar()?;
                 let expected = self.operand(argument(2)?, span)?.scalar()?;
-                // Java's `ArrayList.Itr.next`: the count first, then the cursor against the
-                // length.
+                // Java's `ArrayList.Itr.next`: the count first. Its cursor check against the
+                // length (`NoSuchElementException`) is not made: the loop's test found the
+                // cursor below the length the count was read with, every change of the length
+                // changes the count, and the cursor only steps by one, so once the count is
+                // unchanged the cursor is inside the list. The read keeps the array's own
+                // bounds check, which holds whatever the list did: the words past the length
+                // are null (D25 of `kotlin-collections`).
                 let modifications = self.array_list_int(list, ARRAY_LIST_MODIFICATIONS_OFFSET);
                 let changed = self
                     .builder
                     .ins()
                     .icmp(IntCC::NotEqual, modifications, expected);
                 self.raise_concurrent_modification_if(changed, span)?;
-                let length = self.array_list_int(list, ARRAY_LIST_LENGTH_OFFSET);
-                let past =
-                    self.builder
-                        .ins()
-                        .icmp(IntCC::UnsignedGreaterThanOrEqual, cursor, length);
-                self.raise_concurrent_modification_if(past, span)?;
                 self.array_list_element(list, cursor, lent, span)
             }
             other => Err(BackendError::new(format!(

@@ -1,7 +1,7 @@
 //! `for` loops over Kotlin's iteration protocol (D6 of `kotlin-collections`).
 
 use super::{Builder, LoopContext};
-use crate::mir::{BorrowOrigin, Callee, Constant, LocalId, Operand, Place, Rvalue};
+use crate::mir::{BorrowOrigin, Callee, Constant, LocalId, Operand, Place, Rvalue, StatementKind};
 use prism_ast::Span;
 use prism_typed_tree::{
     ArrayListIteration, BinaryOperator, BuiltinFunction, ExpressionId, IterationProtocol,
@@ -67,13 +67,17 @@ impl Builder<'_> {
     }
 
     /// The loop of `protocol` over the value of the local `collection`, in two forms with one
-    /// body (D6 of `kotlin-collections`): when the object is an `ArrayList` (the built-in
-    /// `ArrayListTest`, which reads its class id), the loop walks it by index as Java's
-    /// `ArrayList.Itr` does, the count of changes read once into `expected`, the length tested
-    /// against the cursor before each iteration, and `ArrayListNext` raising
-    /// `ConcurrentModificationException` when the count moved or the cursor passed the length;
-    /// any other object takes the protocol, its iterator made only then. `fast` is tested at
-    /// the loop's start, before each test and before each element, so the body is built once.
+    /// body (D6 of `kotlin-collections`, its shape D25): when the object is an `ArrayList` (the
+    /// built-in `ArrayListTest`, which reads its class id, once), the loop walks it by index as
+    /// Java's `ArrayList.Itr` does: the count of changes read once into `expected`, the cursor
+    /// against the length at the head of each iteration, and `ArrayListNext` raising
+    /// `ConcurrentModificationException` when the count moved; any other object takes the
+    /// protocol, its iterator made only then. `fast` is tested once an iteration, at the head,
+    /// and each form's test switches to the exit first ([`Self::loop_test`]). Both forms write
+    /// the element's word into the one hidden local `array_list.word` (on the protocol's form,
+    /// `next()`'s word before its unbox), which `array_list.element` then reads into the
+    /// variable: the element is read, and the body built, once. On an `ArrayList` the
+    /// iterator's local holds the zero word, which nothing reads and whose drop does nothing.
     #[allow(clippy::too_many_arguments)]
     fn lower_array_list_for(
         &mut self,
@@ -133,7 +137,7 @@ impl Builder<'_> {
         let cursor = self.new_temporary(Type::Int, span);
         let expected = self.new_temporary(Type::Int, span);
         let length = self.new_temporary(Type::Int, span);
-        let has_next = self.new_temporary(Type::Bool, span);
+        let done = self.new_temporary(Type::Bool, span);
         call(self, BuiltinFunction::ArrayListTest, Vec::new(), fast);
         self.assign(
             Place::local(cursor),
@@ -146,10 +150,10 @@ impl Builder<'_> {
             span,
         );
         // The iterator is live on both paths, so that every path through the loop sees one
-        // storage state: on an `ArrayList` it holds a share of the collection, never read,
-        // released with it when the loop ends, so that no path drops a value never written.
+        // storage state; on an `ArrayList` it holds the zero word, never read, whose drop
+        // when the loop ends tests it and releases nothing (no count pair a loop).
         let iterator = self.declare_binding(protocol.iterator, span);
-        let started = self.new_block();
+        let header = self.new_block();
         let (on_array_list, on_other) =
             self.switch_on_bool(Operand::Copy(Place::local(fast), span), span);
         self.current = Some(on_array_list);
@@ -159,80 +163,62 @@ impl Builder<'_> {
             Vec::new(),
             expected,
         );
-        // The iterator is an interface's word; a collection of class type is shared and upcast.
-        let collection_ty = self.local_type(collection).clone();
-        if *self.local_type(iterator) == collection_ty {
-            self.assign(
-                Place::local(iterator),
-                Rvalue::Share(Place::local(collection)),
-                span,
-            );
-        } else {
-            let shared = self.new_temporary(collection_ty, span);
-            self.assign(
-                Place::local(shared),
-                Rvalue::Share(Place::local(collection)),
-                span,
-            );
-            self.assign(
-                Place::local(iterator),
-                Rvalue::Subtype(Operand::Move(Place::local(shared), span)),
-                span,
-            );
-        }
-        self.goto(started, span);
+        let iterator_ty = self.local_type(iterator).clone();
+        self.assign(
+            Place::local(iterator),
+            Rvalue::Use(Operand::Constant(Constant::Null(iterator_ty))),
+            span,
+        );
+        self.goto(header, span);
         self.current = Some(on_other);
         self.push_scope(span);
         self.expression_into(Some(&Place::local(iterator)), protocol.iterator_call);
         self.pop_scope();
         if self.current.is_some() {
-            self.goto(started, span);
+            self.goto(header, span);
         }
-        self.current = Some(started);
-        let header = self.new_block();
-        self.goto(header, span);
         self.current = Some(header);
         let index = self.open_protocol_loop(id, header);
-        // `hasNext()`: the cursor against the length, or the iterator's.
-        let tested = self.new_block();
         let (test_array_list, test_other) =
             self.switch_on_bool(Operand::Copy(Place::local(fast), span), span);
+        // `hasNext()` of an `ArrayList`: the cursor against the length, the exit first.
         self.current = Some(test_array_list);
         call(self, BuiltinFunction::ArrayListLength, Vec::new(), length);
         self.assign(
-            Place::local(has_next),
+            Place::local(done),
             Rvalue::Binary(
-                BinaryOperator::NotEqual,
+                BinaryOperator::Equal,
                 Operand::Copy(Place::local(cursor), span),
                 Operand::Copy(Place::local(length), span),
             ),
             span,
         );
-        self.goto(tested, span);
-        self.current = Some(test_other);
-        self.push_scope(span);
-        self.expression_into(Some(&Place::local(has_next)), protocol.has_next);
-        self.pop_scope();
-        if self.current.is_some() {
-            self.goto(tested, span);
-        }
-        self.current = Some(tested);
-        let (iteration, finished) =
-            self.switch_on_bool(Operand::Copy(Place::local(has_next), span), span);
+        let (next_array_list, finished) =
+            self.switch_exit_first(Operand::Copy(Place::local(done), span), span);
         self.current = Some(finished);
         let exit = self.loop_exit(index);
         self.goto(exit, span);
-        self.current = Some(iteration);
+        // The iterator's `hasNext()`.
+        self.current = Some(test_other);
+        let next_other = match self.loop_test(span, |builder, result| {
+            builder.expression_into(Some(result), protocol.has_next)
+        }) {
+            Some((next_other, finished)) => {
+                self.current = Some(finished);
+                self.goto(exit, span);
+                Some(next_other)
+            }
+            None => None,
+        };
+        // The iteration's scope, its variable and the element's word, live on both paths.
+        self.current = Some(next_array_list);
         let body_exit = self.block_exit_span(body);
         self.push_block_scope(body_exit);
         let variable_local = self.declare_binding(variable, span);
-        // `next()`: the element at the cursor, read as the variable's type, or the iterator's.
-        let bound = self.new_block();
-        let (next_array_list, next_other) =
-            self.switch_on_bool(Operand::Copy(Place::local(fast), span), span);
-        self.current = Some(next_array_list);
         self.push_scope(span);
         let word = self.declare_binding(array_list.word, span);
+        let bound = self.new_block();
+        // `next()` of an `ArrayList`: the word at the cursor, after the count's check.
         call(
             self,
             BuiltinFunction::ArrayListNext,
@@ -251,19 +237,22 @@ impl Builder<'_> {
             ),
             span,
         );
-        self.expression_into(Some(&Place::local(variable_local)), array_list.element);
-        self.pop_scope();
-        if self.current.is_some() {
-            self.goto(bound, span);
-        }
-        self.current = Some(next_other);
-        self.push_scope(span);
-        self.expression_into(Some(&Place::local(variable_local)), protocol.next);
-        self.pop_scope();
-        if self.current.is_some() {
-            self.goto(bound, span);
+        self.goto(bound, span);
+        // The iterator's `next()`, its word before the unbox.
+        if let Some(next_other) = next_other {
+            self.current = Some(next_other);
+            self.push_statement(StatementKind::StorageLive(variable_local), span);
+            self.push_statement(StatementKind::StorageLive(word), span);
+            self.push_scope(span);
+            self.expression_into(Some(&Place::local(word)), array_list.next_word);
+            self.pop_scope();
+            if self.current.is_some() {
+                self.goto(bound, span);
+            }
         }
         self.current = Some(bound);
+        self.expression_into(Some(&Place::local(variable_local)), array_list.element);
+        self.pop_scope();
         self.expression_into(None, body);
         self.pop_scope();
         if self.current.is_some() {

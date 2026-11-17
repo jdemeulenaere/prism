@@ -28,8 +28,12 @@ use std::collections::{HashMap, HashSet};
 /// How many of the variables last given a local of one type a local may share.
 const REUSE_CANDIDATES: usize = 16;
 
-/// How many blocks a local may be live in and still share a variable.
-const SHARED_LIVE_BLOCKS: usize = 16;
+/// How many blocks a local may be live in and still share a variable: enough for the locals
+/// of a loop over a collection, whose two forms (D6 of `kotlin-collections`) span about twenty
+/// blocks, so that a body of many such loops does not give each loop's cursor, count and test
+/// a variable of its own (`compile_timing`'s `list-loops`: its `lower` stage grew x6.4 per x4
+/// at 16, x4.6 at 32, the same at 64).
+const SHARED_LIVE_BLOCKS: usize = 32;
 
 /// What [`shared_variables`] decides for the candidates: the variable each shares, by index
 /// into `types`.

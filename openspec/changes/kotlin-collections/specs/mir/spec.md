@@ -8,11 +8,11 @@ A `WordArray` or `IntArray` read, write and `size` MUST be MIR rvalues and state
 - **THEN** the body holds an `array_get` and an `array_set` statement, and no call of a list built-in
 
 ### Requirement: For Loops Over Interfaces Branch on ArrayList
-A `for` loop whose iterable's static type is `ArrayList` or an interface it implements MUST evaluate the iterable once, test its class (`isArrayList`), and build one loop with one body whose start, test and step branch on the test: on an `ArrayList`, the count read once (`arrayListModifications`), the cursor against `arrayListLength`, and `arrayListNext` with the checks of "Changing a Collection While Iterating It Raises"; otherwise the protocol. The variable MUST be fresh each iteration.
+A `for` loop whose iterable's static type is `ArrayList` or an interface it implements MUST evaluate the iterable once, test its class once (`isArrayList`) and build one loop whose head branches on it once an iteration: `arrayListLength` and `arrayListNext` on an `ArrayList`, else `hasNext()` and `next()`; each test switching to the exit first, both writing one word unboxed once into a variable fresh each iteration.
 
 #### Scenario: The two loops in MIR
 - **WHEN** `prism dump-mir` runs on `fun f(xs: Iterable<String>): Int { var n = 0; for (s in xs) n += s.length; return n }`
-- **THEN** after the iterable's local, a call of the built-in `isArrayList` decides between the built-in `arrayListModifications` and the interface call of `iterator`, the loop's test between `arrayListLength` against the cursor and `hasNext`, and its step between `arrayListNext` with the cursor and the count and the interface call of `next`, before one body
+- **THEN** after the iterable's local, a call of the built-in `isArrayList` decides between the built-in `arrayListModifications` with `const null` for the iterator and the interface call of `iterator`; the loop's head switches on the test once, to `arrayListLength` compared with the cursor or to `hasNext` negated, each switching to the exit first; the steps, `arrayListNext` with the cursor and the count or the interface call of `next`, write one local, which one `unbox` reads before the body
 
 ### Requirement: A Cast Read Through at Once Is a Borrow
 A cast `x as C` to a class, `x` a binding or what a binding's shared borrow refers to, used only to read a `Copy` property as a value, MUST be lowered as a shared borrow of `x`, an unbox of it into a `&C` (the class test, no count) and the property copied at once into a temporary: no share, no drop. Every other use of a cast's result MUST take its share as before.
