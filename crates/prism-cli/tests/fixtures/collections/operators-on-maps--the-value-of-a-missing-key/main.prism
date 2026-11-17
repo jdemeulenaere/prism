@@ -1,0 +1,10 @@
+// expect: ok
+// run: 101
+import /prism/collections/get_or_put
+import /prism/collections/map_of
+import /prism/core/pair
+import /prism/core
+
+fun main() {
+    println(mapOf("a" to 1).getValue("b"))
+}

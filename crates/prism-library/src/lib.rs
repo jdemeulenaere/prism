@@ -82,6 +82,14 @@ pub const MODULES: &[(&str, &str)] = &[
         include_str!("../../../library/prism/collections/array_list_iterator.prism"),
     ),
     (
+        "prism/collections/associate",
+        include_str!("../../../library/prism/collections/associate.prism"),
+    ),
+    (
+        "prism/collections/chunked",
+        include_str!("../../../library/prism/collections/chunked.prism"),
+    ),
+    (
         "prism/collections/collection",
         include_str!("../../../library/prism/collections/collection.prism"),
     ),
@@ -92,6 +100,10 @@ pub const MODULES: &[(&str, &str)] = &[
     (
         "prism/collections/count",
         include_str!("../../../library/prism/collections/count.prism"),
+    ),
+    (
+        "prism/collections/distinct",
+        include_str!("../../../library/prism/collections/distinct.prism"),
     ),
     (
         "prism/collections/element_at",
@@ -110,12 +122,24 @@ pub const MODULES: &[(&str, &str)] = &[
         include_str!("../../../library/prism/collections/first.prism"),
     ),
     (
+        "prism/collections/flat_map",
+        include_str!("../../../library/prism/collections/flat_map.prism"),
+    ),
+    (
         "prism/collections/fold",
         include_str!("../../../library/prism/collections/fold.prism"),
     ),
     (
         "prism/collections/for_each",
         include_str!("../../../library/prism/collections/for_each.prism"),
+    ),
+    (
+        "prism/collections/get_or_put",
+        include_str!("../../../library/prism/collections/get_or_put.prism"),
+    ),
+    (
+        "prism/collections/group_by",
+        include_str!("../../../library/prism/collections/group_by.prism"),
     ),
     (
         "prism/collections/hash_index",
@@ -178,6 +202,10 @@ pub const MODULES: &[(&str, &str)] = &[
         include_str!("../../../library/prism/collections/map_text.prism"),
     ),
     (
+        "prism/collections/map_values",
+        include_str!("../../../library/prism/collections/map_values.prism"),
+    ),
+    (
         "prism/collections/maps",
         include_str!("../../../library/prism/collections/maps.prism"),
     ),
@@ -190,8 +218,24 @@ pub const MODULES: &[(&str, &str)] = &[
         include_str!("../../../library/prism/collections/none.prism"),
     ),
     (
+        "prism/collections/plus",
+        include_str!("../../../library/prism/collections/plus.prism"),
+    ),
+    (
+        "prism/collections/reduce",
+        include_str!("../../../library/prism/collections/reduce.prism"),
+    ),
+    (
+        "prism/collections/remove_all",
+        include_str!("../../../library/prism/collections/remove_all.prism"),
+    ),
+    (
         "prism/collections/reverse",
         include_str!("../../../library/prism/collections/reverse.prism"),
+    ),
+    (
+        "prism/collections/reversed",
+        include_str!("../../../library/prism/collections/reversed.prism"),
     ),
     (
         "prism/collections/set",
@@ -214,12 +258,28 @@ pub const MODULES: &[(&str, &str)] = &[
         include_str!("../../../library/prism/collections/sum_of.prism"),
     ),
     (
+        "prism/collections/take",
+        include_str!("../../../library/prism/collections/take.prism"),
+    ),
+    (
         "prism/collections/to_list",
         include_str!("../../../library/prism/collections/to_list.prism"),
     ),
     (
+        "prism/collections/to_map",
+        include_str!("../../../library/prism/collections/to_map.prism"),
+    ),
+    (
         "prism/collections/vararg_list",
         include_str!("../../../library/prism/collections/vararg_list.prism"),
+    ),
+    (
+        "prism/collections/with_index",
+        include_str!("../../../library/prism/collections/with_index.prism"),
+    ),
+    (
+        "prism/collections/zip",
+        include_str!("../../../library/prism/collections/zip.prism"),
     ),
     (
         "prism/text/case",

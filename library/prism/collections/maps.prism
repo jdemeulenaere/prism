@@ -3,6 +3,7 @@
 package prism.collections
 
 import collection
+import iterator
 import set
 
 // Keys, each with one value.
@@ -11,6 +12,13 @@ public interface Map<K, out V> {
     public interface Entry<out K, out V> {
         public val key: K
         public val value: V
+
+        // The key, for `val (key, value) = entry`. Kotlin's `component1` and `component2` are
+        // extensions; members here, as the map's `iterator()` is.
+        public operator fun component1(): K = key
+
+        // The value, for `val (key, value) = entry`.
+        public operator fun component2(): V = value
     }
 
     public val size: Int
@@ -32,6 +40,11 @@ public interface Map<K, out V> {
     public val values: Collection<V>
 
     public val entries: Set<Map.Entry<K, V>>
+
+    // The entries in order, for `for ((key, value) in map)`. Kotlin's `iterator()` of a map is
+    // an extension; a member here, so that a file that names no map loops over one it reaches
+    // (D-021 reads this file only on a mention).
+    public operator fun iterator(): Iterator<Map.Entry<K, V>> = entries.iterator()
 }
 
 // A map whose keys and values can be changed. Its `keys`, `values` and `entries` are views:

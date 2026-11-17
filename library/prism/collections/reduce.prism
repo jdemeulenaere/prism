@@ -1,0 +1,60 @@
+// `reduce`, `reduceIndexed`, `reduceOrNull` and `reduceRight`, as Kotlin's: an operation applied
+// along a collection from its first (or last) element.
+package prism.collections
+
+import {iterable, iterator, list}
+
+// `operation` applied to the first two elements, then to its result and the next element, and
+// so on: the last result, or the one element. An empty collection raises
+// `UnsupportedOperationException`.
+@TrackCaller
+public fun <T> Iterable<T>.reduce(operation: (T, T) -> T): T {
+    val cursor = iterator()
+    if (!cursor.hasNext())
+        prism_rt_raise_unsupported_operation("Empty collection can't be reduced.")
+    var accumulator = cursor.next()
+    while (cursor.hasNext()) accumulator = operation(accumulator, cursor.next())
+    return accumulator
+}
+
+// As `reduce`, `operation` also given the index of the element it adds.
+@TrackCaller
+public fun <T> Iterable<T>.reduceIndexed(operation: (Int, T, T) -> T): T {
+    val cursor = iterator()
+    if (!cursor.hasNext())
+        prism_rt_raise_unsupported_operation("Empty collection can't be reduced.")
+    var index = 1
+    var accumulator = cursor.next()
+    while (cursor.hasNext()) {
+        accumulator = operation(index, accumulator, cursor.next())
+        index += 1
+    }
+    return accumulator
+}
+
+// As `reduce`, or `null` for an empty collection.
+public fun <T> Iterable<T>.reduceOrNull(operation: (T, T) -> T): T? {
+    val cursor = iterator()
+    if (!cursor.hasNext()) return null
+    var accumulator = cursor.next()
+    while (cursor.hasNext()) accumulator = operation(accumulator, cursor.next())
+    return accumulator
+}
+
+// `operation` applied to the last two elements, then to each earlier element and its result:
+// the last result, or the one element. An empty list raises `UnsupportedOperationException`.
+@TrackCaller
+public fun <T> List<T>.reduceRight(operation: (T, T) -> T): T {
+    if (isEmpty()) prism_rt_raise_unsupported_operation("Empty list can't be reduced.")
+    var index = size - 1
+    var accumulator = get(index)
+    while (index > 0) {
+        index -= 1
+        accumulator = operation(get(index), accumulator)
+    }
+    return accumulator
+}
+
+// Raises `UnsupportedOperationException` with `message`.
+@TrackCaller
+private external fun prism_rt_raise_unsupported_operation(message: &String): Nothing

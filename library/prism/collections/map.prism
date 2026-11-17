@@ -1,4 +1,5 @@
-// `map`: a list of what a function gives for each element.
+// `map`, `mapIndexed`, `mapNotNull` and `mapIndexedNotNull`, as Kotlin's: a list of what a
+// function gives for each element.
 package prism.collections
 
 import {array_list, iterable, iterator, list}
@@ -8,6 +9,39 @@ public fun <T, R> Iterable<T>.map(transform: (T) -> R): List<R> {
     val result = ArrayList<R>()
     for (element in this) {
         result.add(transform(element))
+    }
+    return result
+}
+
+// A list of what `transform` gives for each element and its index, in order.
+public fun <T, R> Iterable<T>.mapIndexed(transform: (Int, T) -> R): List<R> {
+    val result = ArrayList<R>()
+    var index = 0
+    for (element in this) {
+        result.add(transform(index, element))
+        index += 1
+    }
+    return result
+}
+
+// A list of what `transform` gives for each element, leaving out each `null`.
+public fun <T, R : Any> Iterable<T>.mapNotNull(transform: (T) -> R?): List<R> {
+    val result = ArrayList<R>()
+    for (element in this) {
+        val mapped = transform(element)
+        if (mapped != null) result.add(mapped)
+    }
+    return result
+}
+
+// A list of what `transform` gives for each element and its index, leaving out each `null`.
+public fun <T, R : Any> Iterable<T>.mapIndexedNotNull(transform: (Int, T) -> R?): List<R> {
+    val result = ArrayList<R>()
+    var index = 0
+    for (element in this) {
+        val mapped = transform(index, element)
+        if (mapped != null) result.add(mapped)
+        index += 1
     }
     return result
 }

@@ -1,0 +1,29 @@
+// `withIndex` and `IndexedValue`, as Kotlin's: each element with its index, walked lazily.
+package prism.collections
+
+import {iterable, iterator}
+
+// An element and its index, Kotlin's data class: printed `IndexedValue(index=0, value=a)`.
+public data class IndexedValue<out T>(public val index: Int, public val value: T)
+
+// The elements of `source` with their indices, each walk a new one over `source`.
+public class IndexingIterable<out T>(private val source: Iterable<T>) : Iterable<IndexedValue<T>> {
+    override fun iterator(): Iterator<IndexedValue<T>> = IndexingIterator(source.iterator())
+}
+
+// A walk over the elements of a source walk with their indices.
+public class IndexingIterator<out T>(private val source: Iterator<T>) : Iterator<IndexedValue<T>> {
+    private var index: Int = 0
+
+    override fun hasNext(): Boolean = source.hasNext()
+
+    override fun next(): IndexedValue<T> {
+        val value = IndexedValue(index, source.next())
+        index += 1
+        return value
+    }
+}
+
+// The elements with their indices, for `for ((index, value) in xs.withIndex())`: a view that
+// walks the collection as it is when walked.
+public fun <T> Iterable<T>.withIndex(): Iterable<IndexedValue<T>> = IndexingIterable(this)

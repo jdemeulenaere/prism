@@ -369,10 +369,11 @@ fn planning_finds_the_instances_instantiation_finds() {
             units.into_iter().map(|unit| unit.symbol).collect();
         // Planning also finds the hook instances of generic types the bodies hold, which no
         // call names (D11 of `drop-and-clone-hooks`): beside them, it finds exactly what
-        // instantiation finds.
+        // instantiation finds. A function a call names may be called `drop` too (Kotlin's
+        // `Iterable<T>.drop(n)`), which the name alone does not tell from a hook.
         let calls: std::collections::BTreeSet<String> = planned
             .iter()
-            .filter(|symbol| !is_hook_instance(symbol))
+            .filter(|symbol| !is_hook_instance(symbol) || expected.contains(*symbol))
             .cloned()
             .collect();
         assert_eq!(calls, expected, "{}", entry.display());

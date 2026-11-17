@@ -1,0 +1,19 @@
+{4=[pear, plum, kiwi, date], 3=[fig, fig]}
+{p=[4, 4], f=[3, 3], k=[4], d=[4]}
+([pear, plum, kiwi, date], [fig, fig])
+([], [])
+{pear=4, fig=3, plum=4, kiwi=4, date=4}
+{p=plum, f=fig, k=kiwi, d=date}
+{4=date!, 3=fig!}
+{pear=4, fig=3, plum=4, kiwi=4, date=4}
+[pear, fig, plum, kiwi, date]
+[pear, fig]
+[pear, fig, plum, kiwi, date]
+[3, 1, 2]
+[pear, fig, plum, kiwi, date, lime]
+[]
+{a=3, b=2}
+[(a, 3), (b, 2)]
+{a=3, b=2, c=4}
+{a=3, b=2}
+true

@@ -109,6 +109,30 @@ The library MUST declare Kotlin's operators of D8 of `kotlin-collections` as gen
 - **WHEN** a program imports `/prism/collections/first`, `last`, `single`, `element_at`, `find` and `index_of_first` and prints `first`, `firstOrNull`, `last`, `lastOrNull`, `single` and `singleOrNull` (each with and without a predicate), `getOrNull`, `getOrElse`, `elementAt`, `elementAtOrNull`, `elementAtOrElse`, `find`, `findLast`, `indexOfLast`, `indexOf` and `lastIndexOf` of a list, a set and an empty list, and the elements a list's `last { }` tried
 - **THEN** each line is what Kotlin 2.1 prints, a list's `last { }` trying its elements from the end; an empty collection's `first()` raises `NoSuchElementException: List is empty.` for a list and `Collection is empty.` for a set, no match `Collection contains no element matching the predicate.` (`List contains ...` for a list's `last`), two elements' `single()` `IllegalArgumentException: List has more than one element.`, and a set's `elementAt` past its end `IndexOutOfBoundsException: Collection doesn't contain element at index 5.`, each at the caller's line
 
+#### Scenario: Transforming elements
+- **WHEN** a program prints `map`, `mapIndexed`, `mapNotNull`, `mapIndexedNotNull`, `filterNot`, `filterIndexed`, `filterNotNull`, `flatMap` (a lambda giving a list), `flatten` of a list of lists, `zip` (with and without a transform), `unzip`, `zipWithNext` (with and without a transform, and of an empty list), a `for ((index, value) in words.withIndex())` loop, `reversed()` of a list, a set and an empty list, and the receiver after them
+- **THEN** each line is what Kotlin 2.1 prints and the receiver is unchanged
+
+#### Scenario: Slicing elements
+- **WHEN** a program prints `take`, `takeWhile`, `takeLast`, `takeLastWhile`, `drop`, `dropWhile`, `dropLast` and `dropLastWhile` with counts of zero, within and past the size, of an empty list too, then `chunked` (with and without a transform), `windowed` with a step, with `partialWindows` and with a transform, of a list and a set
+- **THEN** each line is what Kotlin 2.1 prints; a negative count raises `IllegalArgumentException: Requested element count -1 is less than zero.`, `chunked(0)` `size 0 must be greater than zero.` and `windowed(0, 2)` `Both size 0 and step 2 must be greater than zero.`, at the caller's line
+
+#### Scenario: Grouping elements
+- **WHEN** a program prints `groupBy` (with and without a value transform), `partition`, `associate`, `associateBy` (with and without a value transform), `associateWith`, `distinct`, `distinctBy`, `toSet`, `toMutableSet` and one added to, `toMap` of pairs with a repeated key, a map's `toList` and `toMutableMap`, and a set compared with a list's `toSet()`
+- **THEN** each line is what Kotlin 2.1 prints, keys in the order they first appear and a later value of a key replacing an earlier one
+
+#### Scenario: Folding elements
+- **WHEN** a program prints `reduce`, `reduceIndexed`, `reduceOrNull` (of an empty list too), `reduceRight`, `fold`, `foldIndexed`, `foldRight`, and `joinToString` with each of Kotlin's parameters (`separator`, `prefix`, `postfix`, `limit`, `truncated`, `transform`) by position and by name, of `null` elements, `Double`s and an empty list
+- **THEN** each line is what Kotlin 2.1 prints; `reduce` of an empty collection raises `UnsupportedOperationException: Empty collection can't be reduced.` (`Empty list can't be reduced.` for `reduceRight`)
+
+#### Scenario: Operators on maps
+- **WHEN** a program loops `for ((name, age) in ages)` and `for (entry in ages)` over a `mutableMapOf`, destructures an entry, and prints `getOrPut` of a present and a missing key, `getOrElse`, `getValue`, `getOrDefault`, `containsValue`, `mapValues`, `mapKeys`, `filter`, `filterNot`, `filterKeys`, `filterValues`, `map`, `forEach` with an entry, with a key and a value and with a destructured entry, a map of lists grown by `getOrPut`, and `getOrPut` of a key whose value is `null`
+- **THEN** each line is what Kotlin 2.1 prints, in insertion order; `getValue` of a missing key raises `NoSuchElementException: Key b is missing in the map.`
+
+#### Scenario: Adding and removing elements
+- **WHEN** a program prints `+` and `-` of an element and of a collection on a list and on a set, `total += 2` on a `var` of a `List`, and `removeAll`, `retainAll` and `removeIf` with a predicate on a mutable list and a mutable set
+- **THEN** each line is what Kotlin 2.1 prints: a set's `+` and `-` give a set, `-` of an element removes its first occurrence, and each mutator answers whether it removed anything
+
 #### Scenario: A filtered list leaves its source
 - **WHEN** `fun main() { val names = listOf("a", "bb", "c"); val short = names.filter { it.length == 1 }; println("$names $short") }` runs
 - **THEN** stdout is `[a, bb, c] [a, c]`

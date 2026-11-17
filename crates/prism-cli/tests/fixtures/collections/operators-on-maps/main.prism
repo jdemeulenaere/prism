@@ -1,0 +1,51 @@
+// expect: ok
+// run: 0
+import /prism/collections/first
+import /prism/collections/get_or_put
+import /prism/collections/map_of
+import /prism/collections/map_values
+import /prism/collections/mutable_list_of
+import /prism/core
+import /prism/core/pair
+
+// Kotlin's loops over a map and its operators, entries visited in insertion order; each line
+// checked against Kotlin 2.1.10.
+fun main() {
+    val ages = mutableMapOf("ann" to 31, "bob" to 25, "cy" to 40)
+    for ((name, age) in ages) {
+        println("$name is $age")
+    }
+    for (entry in ages) {
+        println(entry.key + "=" + entry.value)
+    }
+    val (key, value) = ages.entries.first()
+    println("$key $value")
+    println(ages.getOrPut("bob") { 0 })
+    println(ages.getOrPut("dee") { 19 })
+    println(ages)
+    println(ages.getOrElse("eve") { -1 })
+    println(ages.getValue("cy"))
+    println(ages.getOrDefault("zed", 7))
+    println(ages.containsValue(40))
+    println(ages.mapValues { entry -> entry.value + 1 })
+    println(ages.mapKeys { entry -> entry.key.length })
+    println(ages.filter { entry -> entry.value > 30 })
+    println(ages.filterNot { entry -> entry.value > 30 })
+    println(ages.filterKeys { k -> k.length == 3 })
+    println(ages.filterValues { v -> v < 30 })
+    println(ages.map { entry -> entry.key + entry.value })
+    ages.forEach { entry -> print(entry.key + " ") }
+    println()
+    ages.forEach { name, age -> print("$name:$age ") }
+    println()
+    ages.forEach { (name, age) -> print("$age/$name ") }
+    println()
+    val counts = mutableMapOf<String, MutableList<Int>>()
+    for (n in 1..6) {
+        counts.getOrPut(if (n % 2 == 0) "even" else "odd") { mutableListOf() }.add(n)
+    }
+    println(counts)
+    val nulls = mutableMapOf<String, Int?>("a" to null)
+    println(nulls.getOrPut("a") { 5 })
+    println(nulls)
+}

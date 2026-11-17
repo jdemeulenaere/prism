@@ -1,0 +1,9 @@
+// expect: ok
+// run: 101
+import /prism/collections/list_of
+import /prism/collections/take
+import /prism/core
+
+fun main() {
+    println(listOf(1, 2).take(-1))
+}

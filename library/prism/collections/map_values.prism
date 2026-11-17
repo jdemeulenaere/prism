@@ -1,0 +1,74 @@
+// `mapValues`, `mapKeys`, `filter`, `filterNot`, `filterKeys`, `filterValues`, `map` and
+// `forEach` of a map, as Kotlin's: a map's entries visited in order, into a new map or list.
+package prism.collections
+
+import {array_list, collection, iterable, iterator, linked_hash_map, list, maps, set}
+
+// The keys, each with what `transform` gives for its entry.
+public fun <K, V, R> Map<K, V>.mapValues(transform: (Map.Entry<K, V>) -> R): Map<K, R> {
+    val result = LinkedHashMap<K, R>()
+    for (entry in entries) result.put(entry.key, transform(entry))
+    return result
+}
+
+// The values, each under what `transform` gives for its entry; a later value replaces an
+// earlier one of an equal key.
+public fun <K, V, R> Map<K, V>.mapKeys(transform: (Map.Entry<K, V>) -> R): Map<R, V> {
+    val result = LinkedHashMap<R, V>()
+    for (entry in entries) result.put(transform(entry), entry.value)
+    return result
+}
+
+// The entries that satisfy `predicate`, as a new map.
+public fun <K, V> Map<K, V>.filter(predicate: (Map.Entry<K, V>) -> Boolean): Map<K, V> {
+    val result = LinkedHashMap<K, V>()
+    for (entry in entries) {
+        if (predicate(entry)) result.put(entry.key, entry.value)
+    }
+    return result
+}
+
+// The entries that do not satisfy `predicate`, as a new map.
+public fun <K, V> Map<K, V>.filterNot(predicate: (Map.Entry<K, V>) -> Boolean): Map<K, V> {
+    val result = LinkedHashMap<K, V>()
+    for (entry in entries) {
+        if (!predicate(entry)) result.put(entry.key, entry.value)
+    }
+    return result
+}
+
+// The entries whose key satisfies `predicate`, as a new map.
+public fun <K, V> Map<K, V>.filterKeys(predicate: (K) -> Boolean): Map<K, V> {
+    val result = LinkedHashMap<K, V>()
+    for (entry in entries) {
+        if (predicate(entry.key)) result.put(entry.key, entry.value)
+    }
+    return result
+}
+
+// The entries whose value satisfies `predicate`, as a new map.
+public fun <K, V> Map<K, V>.filterValues(predicate: (V) -> Boolean): Map<K, V> {
+    val result = LinkedHashMap<K, V>()
+    for (entry in entries) {
+        if (predicate(entry.value)) result.put(entry.key, entry.value)
+    }
+    return result
+}
+
+// A list of what `transform` gives for each entry, in order.
+public fun <K, V, R> Map<K, V>.map(transform: (Map.Entry<K, V>) -> R): List<R> {
+    val result = ArrayList<R>()
+    for (entry in entries) result.add(transform(entry))
+    return result
+}
+
+// Calls `action` on each entry, in order.
+public fun <K, V> Map<K, V>.forEach(action: (Map.Entry<K, V>) -> Unit) {
+    for (entry in entries) action(entry)
+}
+
+// Calls `action` on each key and its value, in order: Java's `Map.forEach`, which Kotlin on
+// the JVM calls for a lambda of two parameters.
+public fun <K, V> Map<K, V>.forEach(action: (K, V) -> Unit) {
+    for (entry in entries) action(entry.key, entry.value)
+}

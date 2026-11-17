@@ -1,5 +1,8 @@
 // expect: E4004
-import /prism/collections/join_to_string
 
-// `transform` has no default, so the separator alone leaves it missing.
-fun f(xs: &List<String>): String = xs.joinToString(",")
+// `transform` has no default, so the separator alone leaves it missing. (The library's
+// `joinToString` was this function until its `transform` became Kotlin's optional one.)
+fun joined(xs: List<String>, separator: String = ", ", transform: (String) -> String): String =
+    separator
+
+fun f(xs: List<String>): String = joined(xs, ",")

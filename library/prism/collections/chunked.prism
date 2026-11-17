@@ -1,0 +1,72 @@
+// `chunked` and `windowed`, as Kotlin's: the elements of a collection in lists of a size.
+package prism.collections
+
+import /prism/core/primitives
+import {array_list, collection, iterable, iterator, list}
+
+// The elements in lists of `size`, the last one shorter when the elements run out. A `size`
+// that is not positive raises `IllegalArgumentException`.
+@TrackCaller
+public fun <T> Iterable<T>.chunked(size: Int): List<List<T>> = windowed(size, size, true)
+
+// What `transform` gives for each list of `chunked(size)`.
+@TrackCaller
+public fun <T, R> Iterable<T>.chunked(size: Int, transform: (List<T>) -> R): List<R> =
+    windowed(size, size, true, transform)
+
+// The lists of `size` elements starting at every `step`th element; the shorter ones at the end
+// too when `partialWindows`. A `size` or a `step` that is not positive raises
+// `IllegalArgumentException`.
+@TrackCaller
+public fun <T> Iterable<T>.windowed(
+    size: Int,
+    step: Int = 1,
+    partialWindows: Boolean = false,
+): List<List<T>> {
+    checkWindow(size, step)
+    val elements = ArrayList<T>()
+    for (element in this) elements.add(element)
+    val count = elements.size
+    val result = ArrayList<List<T>>()
+    var index = 0
+    while (index < count) {
+        val windowSize = if (size < count - index) size else count - index
+        if (windowSize < size && !partialWindows) break
+        val window = ArrayList<T>()
+        for (offset in 0..<windowSize) window.add(elements.get(index + offset))
+        result.add(window)
+        index += step
+    }
+    return result
+}
+
+// What `transform` gives for each list of `windowed(size, step, partialWindows)`.
+@TrackCaller
+public fun <T, R> Iterable<T>.windowed(
+    size: Int,
+    step: Int = 1,
+    partialWindows: Boolean = false,
+    transform: (List<T>) -> R,
+): List<R> {
+    val result = ArrayList<R>()
+    for (window in windowed(size, step, partialWindows)) result.add(transform(window))
+    return result
+}
+
+// Raises Kotlin's `IllegalArgumentException` for a window's size or step that is not positive.
+@TrackCaller
+private fun checkWindow(size: Int, step: Int) {
+    if (size <= 0 || step <= 0) {
+        if (size != step) {
+            prism_rt_raise_illegal_argument(
+                "Both size " + size.toString() + " and step " + step.toString() +
+                        " must be greater than zero.",
+            )
+        }
+        prism_rt_raise_illegal_argument("size " + size.toString() + " must be greater than zero.")
+    }
+}
+
+// Raises `IllegalArgumentException` with `message`.
+@TrackCaller
+private external fun prism_rt_raise_illegal_argument(message: &String): Nothing

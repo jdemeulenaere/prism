@@ -1,0 +1,40 @@
+// `getOrPut`, `getOrElse` and `getValue` of a map, as Kotlin's: a key's value, or what to do
+// when the map has none.
+package prism.collections
+
+import /prism/core/primitives
+import maps
+
+// The value of `key`; when the map has none, or `null`, what `defaultValue` gives, which is
+// put first.
+public fun <K, V> MutableMap<K, V>.getOrPut(key: K, defaultValue: () -> V): V {
+    val value = get(key)
+    if (value != null) return value
+    val answer = defaultValue()
+    put(key, answer)
+    return answer
+}
+
+// The value of `key`, or what `defaultValue` gives when the map has none, or `null`.
+public fun <K, V> Map<K, V>.getOrElse(key: K, defaultValue: () -> V): V {
+    val value = get(key)
+    if (value != null) return value
+    return defaultValue()
+}
+
+// The value of `key`; a key the map does not have raises `NoSuchElementException`.
+@TrackCaller
+public fun <K, V> Map<K, V>.getValue(key: K): V {
+    val value = get(key)
+    if (value != null) return value
+    if (!containsKey(key)) {
+        prism_rt_raise_no_such_element("Key " + "$key" + " is missing in the map.")
+    }
+    // The key's value is `null`, which `V` holds.
+    val word: Any? = value
+    return word as V
+}
+
+// Raises `NoSuchElementException` with `message`.
+@TrackCaller
+private external fun prism_rt_raise_no_such_element(message: &String): Nothing

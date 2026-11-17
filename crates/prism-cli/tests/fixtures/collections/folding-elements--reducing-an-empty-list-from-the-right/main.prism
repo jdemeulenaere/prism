@@ -1,0 +1,9 @@
+// expect: ok
+// run: 101
+import /prism/collections/list_of
+import /prism/collections/reduce
+import /prism/core
+
+fun main() {
+    println(listOf<String>().reduceRight { a, b -> a + b })
+}

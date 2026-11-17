@@ -1,0 +1,27 @@
+// `toMap`, `toMutableMap` and a map's `toList`, as Kotlin's: maps of pairs and pairs of maps.
+package prism.collections
+
+import /prism/core/pair
+import {array_list, collection, iterable, iterator, linked_hash_map, list, maps, set}
+
+// A map of the pairs, a later pair's value replacing an earlier one's of an equal key, in the
+// order the keys first appear.
+public fun <K, V> Iterable<Pair<K, V>>.toMap(): Map<K, V> {
+    val result = LinkedHashMap<K, V>()
+    for (pair in this) result.put(pair.first, pair.second)
+    return result
+}
+
+// A new mutable map of the keys and values, in their order.
+public fun <K, V> Map<K, V>.toMutableMap(): MutableMap<K, V> {
+    val result = LinkedHashMap<K, V>()
+    for (entry in entries) result.put(entry.key, entry.value)
+    return result
+}
+
+// The keys and values as pairs, in their order.
+public fun <K, V> Map<K, V>.toList(): List<Pair<K, V>> {
+    val result = ArrayList<Pair<K, V>>()
+    for (entry in entries) result.add(Pair(entry.key, entry.value))
+    return result
+}

@@ -1,0 +1,42 @@
+// expect: ok
+// run: 0
+import /prism/collections/chunked
+import /prism/collections/list_of
+import /prism/collections/set_of
+import /prism/collections/take
+import /prism/core
+
+// Kotlin's operators that give the first or last elements of a collection, or the rest, or
+// lists of a size; each line checked against Kotlin 2.1.10.
+fun main() {
+    val xs = listOf(1, 2, 3, 4, 5, 6, 7)
+    val none = listOf<Int>()
+    println(xs.take(3))
+    println(xs.take(0))
+    println(xs.take(10))
+    println(setOf("a", "b", "c").take(2))
+    println(xs.takeWhile { x -> x < 4 })
+    println(xs.takeLast(2))
+    println(xs.takeLast(9))
+    println(xs.takeLastWhile { x -> x > 5 })
+    println(xs.drop(5))
+    println(xs.drop(0))
+    println(xs.drop(9))
+    println(xs.dropWhile { x -> x < 6 })
+    println(xs.dropLast(5))
+    println(xs.dropLast(9))
+    println(xs.dropLastWhile { x -> x > 2 })
+    println(none.take(2))
+    println(none.dropLast(1))
+    println(xs.chunked(3))
+    println(xs.chunked(7))
+    println(xs.chunked(2) { chunk -> chunk.size })
+    println(none.chunked(2))
+    println(xs.windowed(3))
+    println(xs.windowed(3, 2))
+    println(xs.windowed(3, 2, true))
+    println(xs.windowed(5, 3, partialWindows = true))
+    println(xs.windowed(2) { window -> window[0] * window[1] })
+    println(setOf(1, 2, 3).windowed(2, 1))
+    println(xs)
+}

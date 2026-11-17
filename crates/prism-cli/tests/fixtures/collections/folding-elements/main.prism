@@ -1,0 +1,36 @@
+// expect: ok
+// run: 0
+import /prism/collections/fold
+import /prism/collections/join_to_string
+import /prism/collections/list_of
+import /prism/collections/reduce
+import /prism/collections/set_of
+import /prism/core
+
+// Kotlin's operators that fold a collection into one value, and `joinToString` with Kotlin's
+// parameters and defaults; each line checked against Kotlin 2.1.10.
+fun main() {
+    val xs = listOf(3, 1, 4, 1, 5)
+    val words = listOf("a", "bb", "ccc")
+    println(xs.reduce { a, b -> a * 10 + b })
+    println(listOf(7).reduce { a, b -> a + b })
+    println(xs.reduceIndexed { i, a, b -> a + i * b })
+    println(xs.reduceOrNull { a, b -> a + b })
+    println(listOf<Int>().reduceOrNull { a, b -> a + b })
+    println(words.reduceRight { w, acc -> acc + w })
+    println(xs.fold(100) { acc, x -> acc - x })
+    println(words.foldIndexed("") { i, acc, w -> acc + i + w })
+    println(words.foldRight("|") { w, acc -> acc + w })
+    println(xs.joinToString())
+    println(xs.joinToString(""))
+    println(xs.joinToString(separator = "; ", prefix = "<", postfix = ">"))
+    println(xs.joinToString(limit = 3))
+    println(xs.joinToString("-", limit = 2, truncated = "and more"))
+    println(xs.joinToString(limit = 0))
+    println(xs.joinToString(limit = 5))
+    println(words.joinToString { w -> w.length.toString() })
+    println(words.joinToString("/", "[", "]") { w -> w + w })
+    println(listOf("x", null, "z").joinToString())
+    println(setOf(1.5, 2.0).joinToString(" "))
+    println(listOf<Int>().joinToString(prefix = "(", postfix = ")"))
+}

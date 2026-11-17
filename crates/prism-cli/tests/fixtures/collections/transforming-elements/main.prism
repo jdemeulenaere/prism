@@ -1,0 +1,44 @@
+// expect: ok
+// run: 0
+import /prism/collections/filter
+import /prism/collections/flat_map
+import /prism/collections/list_of
+import /prism/collections/map
+import /prism/collections/reversed
+import /prism/collections/set_of
+import /prism/collections/with_index
+import /prism/collections/zip
+import /prism/core
+import /prism/core/pair
+
+// Kotlin's operators that give a new list of what they make of the elements; each line
+// checked against Kotlin 2.1.10.
+fun main() {
+    val xs = listOf(3, 1, 4, 1, 5)
+    val words = listOf("ab", "c", "def")
+    val none = listOf<Int>()
+    println(xs.map { x -> x * 2 })
+    println(words.mapIndexed { i, w -> "$i:$w" })
+    println(words.mapNotNull { w -> if (w.length > 1) w.length else null })
+    println(xs.mapIndexedNotNull { i, x -> if (i % 2 == 0) x else null })
+    println(xs.filterNot { x -> x == 1 })
+    println(xs.filterIndexed { i, x -> i > 1 && x > 1 })
+    println(listOf("a", null, "b", null).filterNotNull())
+    println(listOf<String?>(null).filterNotNull())
+    println(words.flatMap { w -> listOf(w, w + w) })
+    println(listOf(listOf(1, 2), listOf<Int>(), listOf(3)).flatten())
+    println(xs.zip(words))
+    println(words.zip(xs) { w, x -> w.length + x })
+    println(listOf(1 to "one", 2 to "two").unzip())
+    println(xs.zipWithNext())
+    println(xs.zipWithNext { a, b -> b - a })
+    println(none.zipWithNext())
+    for ((index, value) in words.withIndex()) {
+        println("$index=$value")
+    }
+    println(words.withIndex().map { v -> v.toString() })
+    println(xs.reversed())
+    println(setOf(1, 2, 3).reversed())
+    println(none.reversed())
+    println(xs)
+}

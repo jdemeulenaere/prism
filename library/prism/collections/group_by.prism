@@ -1,0 +1,58 @@
+// `groupBy` and `partition`, as Kotlin's: the elements of a collection sorted into groups.
+package prism.collections
+
+import /prism/core/pair
+import {array_list, iterable, iterator, linked_hash_map, list, maps}
+
+// The elements by the key `keySelector` gives each, in a map whose keys keep the order they
+// were first given, each with the list of its elements in order.
+public fun <T, K> Iterable<T>.groupBy(keySelector: (T) -> K): Map<K, List<T>> {
+    val groups = LinkedHashMap<K, MutableList<T>>()
+    for (element in this) {
+        val key = keySelector(element)
+        val group = groups.get(key)
+        if (group == null) {
+            val created = ArrayList<T>()
+            created.add(element)
+            groups.put(key, created)
+        } else {
+            group.add(element)
+        }
+    }
+    return groups as Map<K, List<T>>
+}
+
+// What `valueTransform` gives for each element, by the key `keySelector` gives it, in a map
+// whose keys keep the order they were first given.
+public fun <T, K, V> Iterable<T>.groupBy(
+    keySelector: (T) -> K,
+    valueTransform: (T) -> V,
+): Map<K, List<V>> {
+    val groups = LinkedHashMap<K, MutableList<V>>()
+    for (element in this) {
+        val key = keySelector(element)
+        val group = groups.get(key)
+        if (group == null) {
+            val created = ArrayList<V>()
+            created.add(valueTransform(element))
+            groups.put(key, created)
+        } else {
+            group.add(valueTransform(element))
+        }
+    }
+    return groups as Map<K, List<V>>
+}
+
+// The elements that satisfy `predicate` and those that do not, each list in order.
+public fun <T> Iterable<T>.partition(predicate: (T) -> Boolean): Pair<List<T>, List<T>> {
+    val first = ArrayList<T>()
+    val second = ArrayList<T>()
+    for (element in this) {
+        if (predicate(element)) {
+            first.add(element)
+        } else {
+            second.add(element)
+        }
+    }
+    return Pair(first, second)
+}

@@ -1,0 +1,2 @@
+panic: UnsupportedOperationException: Empty collection can't be reduced.
+  at main.prism:8:13

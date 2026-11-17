@@ -1,0 +1,69 @@
+// `zip`, `unzip` and `zipWithNext`, as Kotlin's: elements of two collections, or neighbours of
+// one, in pairs.
+package prism.collections
+
+import /prism/core/pair
+import {array_list, iterable, iterator, list}
+
+// The pairs of the elements of this collection and `other` at the same position, as many as the
+// shorter has.
+public fun <T, R> Iterable<T>.zip(other: Iterable<R>): List<Pair<T, R>> {
+    val result = ArrayList<Pair<T, R>>()
+    val others = other.iterator()
+    for (element in this) {
+        if (!others.hasNext()) break
+        result.add(Pair(element, others.next()))
+    }
+    return result
+}
+
+// What `transform` gives for the elements of this collection and `other` at the same
+// position, as many as the shorter has.
+public fun <T, R, V> Iterable<T>.zip(other: Iterable<R>, transform: (T, R) -> V): List<V> {
+    val result = ArrayList<V>()
+    val others = other.iterator()
+    for (element in this) {
+        if (!others.hasNext()) break
+        result.add(transform(element, others.next()))
+    }
+    return result
+}
+
+// The list of the pairs' firsts and the list of their seconds.
+public fun <T, R> Iterable<Pair<T, R>>.unzip(): Pair<List<T>, List<R>> {
+    val firsts = ArrayList<T>()
+    val seconds = ArrayList<R>()
+    for (pair in this) {
+        firsts.add(pair.first)
+        seconds.add(pair.second)
+    }
+    return Pair(firsts, seconds)
+}
+
+// The pairs of each element and the next one.
+public fun <T> Iterable<T>.zipWithNext(): List<Pair<T, T>> {
+    val result = ArrayList<Pair<T, T>>()
+    val cursor = iterator()
+    if (!cursor.hasNext()) return result
+    var current = cursor.next()
+    while (cursor.hasNext()) {
+        val next = cursor.next()
+        result.add(Pair(current, next))
+        current = next
+    }
+    return result
+}
+
+// What `transform` gives for each element and the next one.
+public fun <T, R> Iterable<T>.zipWithNext(transform: (T, T) -> R): List<R> {
+    val result = ArrayList<R>()
+    val cursor = iterator()
+    if (!cursor.hasNext()) return result
+    var current = cursor.next()
+    while (cursor.hasNext()) {
+        val next = cursor.next()
+        result.add(transform(current, next))
+        current = next
+    }
+    return result
+}

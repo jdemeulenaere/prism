@@ -1,0 +1,111 @@
+// `take`, `takeWhile`, `takeLast`, `takeLastWhile`, `drop`, `dropWhile`, `dropLast` and
+// `dropLastWhile`, as Kotlin's: the first or last elements of a collection, or the rest.
+package prism.collections
+
+import /prism/core/primitives
+import {array_list, iterable, iterator, list}
+
+// The first `n` elements, or all of them when there are fewer. A negative `n` raises
+// `IllegalArgumentException`.
+@TrackCaller
+public fun <T> Iterable<T>.take(n: Int): List<T> {
+    checkCount(n)
+    val result = ArrayList<T>()
+    if (n == 0) return result
+    for (element in this) {
+        result.add(element)
+        if (result.size == n) break
+    }
+    return result
+}
+
+// The elements before the first that does not satisfy `predicate`.
+public fun <T> Iterable<T>.takeWhile(predicate: (T) -> Boolean): List<T> {
+    val result = ArrayList<T>()
+    for (element in this) {
+        if (!predicate(element)) break
+        result.add(element)
+    }
+    return result
+}
+
+// The last `n` elements, or all of them when there are fewer. A negative `n` raises
+// `IllegalArgumentException`.
+@TrackCaller
+public fun <T> List<T>.takeLast(n: Int): List<T> {
+    checkCount(n)
+    val result = ArrayList<T>()
+    val start = if (n >= size) 0 else size - n
+    for (index in start..<size) result.add(get(index))
+    return result
+}
+
+// The elements after the last that does not satisfy `predicate`.
+public fun <T> List<T>.takeLastWhile(predicate: (T) -> Boolean): List<T> {
+    var start = size
+    while (start > 0 && predicate(get(start - 1))) start -= 1
+    val result = ArrayList<T>()
+    for (index in start..<size) result.add(get(index))
+    return result
+}
+
+// The elements after the first `n`. A negative `n` raises `IllegalArgumentException`.
+@TrackCaller
+public fun <T> Iterable<T>.drop(n: Int): List<T> {
+    checkCount(n)
+    val result = ArrayList<T>()
+    var skipped = 0
+    for (element in this) {
+        if (skipped < n) {
+            skipped += 1
+        } else {
+            result.add(element)
+        }
+    }
+    return result
+}
+
+// The elements from the first that does not satisfy `predicate` on.
+public fun <T> Iterable<T>.dropWhile(predicate: (T) -> Boolean): List<T> {
+    val result = ArrayList<T>()
+    var dropping = true
+    for (element in this) {
+        if (dropping && predicate(element)) continue
+        dropping = false
+        result.add(element)
+    }
+    return result
+}
+
+// The elements before the last `n`. A negative `n` raises `IllegalArgumentException`.
+@TrackCaller
+public fun <T> List<T>.dropLast(n: Int): List<T> {
+    checkCount(n)
+    val result = ArrayList<T>()
+    val end = if (n >= size) 0 else size - n
+    for (index in 0..<end) result.add(get(index))
+    return result
+}
+
+// The elements up to the last that does not satisfy `predicate`.
+public fun <T> List<T>.dropLastWhile(predicate: (T) -> Boolean): List<T> {
+    var end = size
+    while (end > 0 && predicate(get(end - 1))) end -= 1
+    val result = ArrayList<T>()
+    for (index in 0..<end) result.add(get(index))
+    return result
+}
+
+// Raises Kotlin's `IllegalArgumentException` for a negative element count.
+@TrackCaller
+private fun checkCount(n: Int) {
+    if (n < 0) {
+        prism_rt_raise_illegal_argument(
+            "Requested element count " + n.toString() + " is less than zero.",
+        )
+    }
+}
+
+// Raises `IllegalArgumentException` with `message`.
+@TrackCaller
+private external fun prism_rt_raise_illegal_argument(message: &String): Nothing

@@ -1,21 +1,33 @@
-// `joinToString`: the texts of the elements, with a separator between them.
+// `joinToString`, as Kotlin's: the texts of the elements, with a separator between them, a
+// prefix and a postfix around them, and at most `limit` of them.
 package prism.collections
 
+import /prism/core/primitives
 import {iterable, iterator}
 
-// The texts `transform` gives for the elements, in order, with `separator` between them.
+// The elements' texts in order: `transform`'s for each when given, else the element's own
+// (`null` for a null one), `separator` between them, `prefix` before and `postfix` after. With
+// a `limit` of zero or more, the elements past the first `limit` are left out and `truncated`
+// stands after the last separator in their place.
 public fun <T> Iterable<T>.joinToString(
-    separator: &String = ", ",
-    transform: (T) -> String,
+    separator: String = ", ",
+    prefix: String = "",
+    postfix: String = "",
+    limit: Int = -1,
+    truncated: String = "...",
+    transform: ((T) -> String)? = null,
 ): String {
-    var text = ""
-    var first = true
+    var text = prefix
+    var count = 0
     for (element in this) {
-        if (!first) {
-            text = text + separator
+        count += 1
+        if (count > 1) text = text + separator
+        if (limit < 0 || count <= limit) {
+            text = text + if (transform != null) transform(element) else "$element"
+        } else {
+            break
         }
-        text = text + transform(element)
-        first = false
     }
-    return text
+    if (limit >= 0 && count > limit) text = text + truncated
+    return text + postfix
 }

@@ -1,0 +1,51 @@
+// `removeAll`, `retainAll` and `removeIf` with a predicate, as Kotlin's: a mutable collection's
+// elements removed by a test, each answering whether the collection changed.
+package prism.collections
+
+import {collection, iterable, iterator, list}
+
+// Removes the elements that satisfy `predicate`; whether any was removed.
+public fun <T> MutableList<T>.removeAll(predicate: (T) -> Boolean): Boolean =
+    filterInPlace(predicate, true)
+
+// Keeps only the elements that satisfy `predicate`; whether any was removed.
+public fun <T> MutableList<T>.retainAll(predicate: (T) -> Boolean): Boolean =
+    filterInPlace(predicate, false)
+
+// Removes the elements that satisfy `predicate`, Java's `removeIf`; whether any was removed.
+public fun <T> MutableCollection<T>.removeIf(predicate: (T) -> Boolean): Boolean {
+    var removed = false
+    val cursor = iterator()
+    while (cursor.hasNext()) {
+        if (predicate(cursor.next())) {
+            cursor.remove()
+            removed = true
+        }
+    }
+    return removed
+}
+
+// Keeps the elements for which `predicate` is not `removing`, in order, as Kotlin's
+// `filterInPlace` over a random-access list: the kept ones move down, then the rest is removed
+// from the end.
+private fun <T> MutableList<T>.filterInPlace(
+    predicate: (T) -> Boolean,
+    removing: Boolean,
+): Boolean {
+    var kept = 0
+    for (index in 0..<size) {
+        val element = get(index)
+        if (predicate(element) == removing) continue
+        if (kept != index) set(kept, element)
+        kept += 1
+    }
+    if (kept < size) {
+        var last = size - 1
+        while (last >= kept) {
+            removeAt(last)
+            last -= 1
+        }
+        return true
+    }
+    return false
+}

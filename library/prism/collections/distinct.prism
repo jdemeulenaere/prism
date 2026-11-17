@@ -1,0 +1,34 @@
+// `distinct`, `distinctBy`, `toSet` and `toMutableSet`, as Kotlin's: the elements
+// of a collection without repeats, in the order they first appear.
+package prism.collections
+
+import {array_list, hash_set, iterable, iterator, list, set}
+
+// The elements without repeats (by `==`), in the order they first appear.
+public fun <T> Iterable<T>.distinct(): List<T> {
+    val seen = LinkedHashSet<T>()
+    for (element in this) seen.add(element)
+    val result = ArrayList<T>()
+    for (element in seen) result.add(element)
+    return result
+}
+
+// The elements whose key `selector` gives has not appeared before, in order.
+public fun <T, K : Any?> Iterable<T>.distinctBy(selector: (T) -> K): List<T> {
+    val keys = HashSet<K>()
+    val result = ArrayList<T>()
+    for (element in this) {
+        if (keys.add(selector(element))) result.add(element)
+    }
+    return result
+}
+
+// A set of the elements, in the order they first appear.
+public fun <T> Iterable<T>.toSet(): Set<T> = toMutableSet()
+
+// A new mutable set of the elements, in the order they first appear.
+public fun <T> Iterable<T>.toMutableSet(): MutableSet<T> {
+    val result = LinkedHashSet<T>()
+    for (element in this) result.add(element)
+    return result
+}

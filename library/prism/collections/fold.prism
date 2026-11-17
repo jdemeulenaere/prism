@@ -1,7 +1,8 @@
-// `fold`: an operation applied along a collection from an initial value.
+// `fold`, `foldIndexed` and `foldRight`, as Kotlin's: an operation applied along a collection
+// from an initial value.
 package prism.collections
 
-import {iterable, iterator}
+import {iterable, iterator, list}
 
 // `operation` applied to `initial` and the first element, then to its result and the next
 // element, and so on: the last result, or `initial` for an empty collection.
@@ -9,6 +10,29 @@ public fun <T, R> Iterable<T>.fold(initial: R, operation: (R, T) -> R): R {
     var accumulator = initial
     for (element in this) {
         accumulator = operation(accumulator, element)
+    }
+    return accumulator
+}
+
+// As `fold`, `operation` also given each element's index.
+public fun <T, R> Iterable<T>.foldIndexed(initial: R, operation: (Int, R, T) -> R): R {
+    var accumulator = initial
+    var index = 0
+    for (element in this) {
+        accumulator = operation(index, accumulator, element)
+        index += 1
+    }
+    return accumulator
+}
+
+// `operation` applied to the last element and `initial`, then to each earlier element and its
+// result: the last result, or `initial` for an empty list.
+public fun <T, R> List<T>.foldRight(initial: R, operation: (T, R) -> R): R {
+    var accumulator = initial
+    var index = size - 1
+    while (index >= 0) {
+        accumulator = operation(get(index), accumulator)
+        index -= 1
     }
     return accumulator
 }

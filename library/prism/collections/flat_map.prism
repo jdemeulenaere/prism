@@ -1,0 +1,25 @@
+// `flatMap` and `flatten`, as Kotlin's: one list of the elements of several collections.
+package prism.collections
+
+import {array_list, iterable, iterator, list}
+
+// One list of the elements of what `transform` gives for each element, in order.
+public fun <T, R> Iterable<T>.flatMap(transform: (T) -> Iterable<R>): List<R> {
+    val result = ArrayList<R>()
+    for (element in this) {
+        for (item in transform(element)) result.add(item)
+    }
+    return result
+}
+
+// One list of the elements of each list, in order. Kotlin's is on `Iterable<Iterable<T>>`, which
+// a `List<List<Int>>` is through `Iterable`'s `out` variance; Prism matches a receiver's type
+// arguments exactly, so this one takes lists of lists, the common case, until receivers are
+// matched by variance.
+public fun <T> Iterable<List<T>>.flatten(): List<T> {
+    val result = ArrayList<T>()
+    for (collection in this) {
+        for (item in collection) result.add(item)
+    }
+    return result
+}
