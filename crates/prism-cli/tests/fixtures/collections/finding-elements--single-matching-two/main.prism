@@ -1,0 +1,9 @@
+// expect: ok
+// run: 101
+import /prism/collections/set_of
+import /prism/collections/single
+import /prism/core
+
+fun main() {
+    println(setOf(1, 2, 3).single { x -> x > 1 })
+}

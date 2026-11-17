@@ -1,0 +1,58 @@
+// `getOrNull`, `getOrElse`, `elementAt`, `elementAtOrNull` and `elementAtOrElse`, as Kotlin's:
+// an element by its index, with what an index outside the collection gives.
+package prism.collections
+
+import /prism/core/primitives
+import {iterable, iterator, list}
+
+// The element at `index`, or `null` outside `0..<size`.
+public fun <T> List<T>.getOrNull(index: Int): T? =
+    if (index >= 0 && index < size) get(index) else null
+
+// The element at `index`, or what `defaultValue` gives for the index outside `0..<size`.
+public fun <T> List<T>.getOrElse(index: Int, defaultValue: (Int) -> T): T =
+    if (index >= 0 && index < size) get(index) else defaultValue(index)
+
+// The element at `index`: a list's `get`, which raises `IndexOutOfBoundsException` outside
+// `0..<size`; any other collection raises it past its end too.
+@TrackCaller
+public fun <T> Iterable<T>.elementAt(index: Int): T {
+    if (this is List<*>) return (this as List<T>).get(index)
+    if (index >= 0) {
+        var position = 0
+        for (element in this) {
+            if (position == index) return element
+            position += 1
+        }
+    }
+    prism_rt_raise_index_out_of_bounds_message(
+        "Collection doesn't contain element at index " + index.toString() + ".",
+    )
+}
+
+// The element at `index`, or `null` when the collection has none there.
+public fun <T> Iterable<T>.elementAtOrNull(index: Int): T? {
+    if (index < 0) return null
+    var position = 0
+    for (element in this) {
+        if (position == index) return element
+        position += 1
+    }
+    return null
+}
+
+// The element at `index`, or what `defaultValue` gives for an index the collection has none at.
+public fun <T> Iterable<T>.elementAtOrElse(index: Int, defaultValue: (Int) -> T): T {
+    if (index >= 0) {
+        var position = 0
+        for (element in this) {
+            if (position == index) return element
+            position += 1
+        }
+    }
+    return defaultValue(index)
+}
+
+// Raises `IndexOutOfBoundsException` with `message`.
+@TrackCaller
+private external fun prism_rt_raise_index_out_of_bounds_message(message: &String): Nothing

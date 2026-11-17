@@ -1,0 +1,2 @@
+panic: IllegalArgumentException: List has more than one element.
+  at main.prism:8:13

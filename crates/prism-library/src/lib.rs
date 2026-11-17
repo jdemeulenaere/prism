@@ -94,8 +94,16 @@ pub const MODULES: &[(&str, &str)] = &[
         include_str!("../../../library/prism/collections/count.prism"),
     ),
     (
+        "prism/collections/element_at",
+        include_str!("../../../library/prism/collections/element_at.prism"),
+    ),
+    (
         "prism/collections/filter",
         include_str!("../../../library/prism/collections/filter.prism"),
+    ),
+    (
+        "prism/collections/find",
+        include_str!("../../../library/prism/collections/find.prism"),
     ),
     (
         "prism/collections/first",
@@ -140,6 +148,10 @@ pub const MODULES: &[(&str, &str)] = &[
     (
         "prism/collections/join_to_string",
         include_str!("../../../library/prism/collections/join_to_string.prism"),
+    ),
+    (
+        "prism/collections/last",
+        include_str!("../../../library/prism/collections/last.prism"),
     ),
     (
         "prism/collections/linked_hash_map",
@@ -192,6 +204,10 @@ pub const MODULES: &[(&str, &str)] = &[
     (
         "prism/collections/set_text",
         include_str!("../../../library/prism/collections/set_text.prism"),
+    ),
+    (
+        "prism/collections/single",
+        include_str!("../../../library/prism/collections/single.prism"),
     ),
     (
         "prism/collections/sum_of",

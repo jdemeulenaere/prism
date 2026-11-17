@@ -1,0 +1,2 @@
+panic: NoSuchElementException: Collection is empty.
+  at main.prism:8:13

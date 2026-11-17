@@ -1,0 +1,9 @@
+// expect: ok
+// run: 101
+import /prism/collections/last
+import /prism/collections/set_of
+import /prism/core
+
+fun main() {
+    println(setOf<Int>().last())
+}

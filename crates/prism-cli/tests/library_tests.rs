@@ -107,6 +107,10 @@ fn the_files_of_each_directory() {
             "to_list",
             "reverse",
             "vararg_list",
+            "find",
+            "element_at",
+            "single",
+            "last",
             "first",
         ])
     );

@@ -295,6 +295,37 @@ pub unsafe extern "C" fn prism_rt_raise_illegal_state(
     raise_with_message(PanicKind::IllegalState, message, location)
 }
 
+/// Raises `IndexOutOfBoundsException: <message>` at `location`, as
+/// [`prism_rt_raise_no_such_element`] does its kind: `elementAt` past the end of a collection
+/// that is not a list (`Collection doesn't contain element at index 5.`).
+///
+/// # Safety
+///
+/// As for [`prism_rt_raise_no_such_element`].
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_raise_index_out_of_bounds_message(
+    message: *const *const u8,
+    location: *const Location,
+) -> ! {
+    raise_with_message(PanicKind::IndexOutOfBounds, message, location)
+}
+
+/// Raises `IllegalArgumentException: <message>` at `location`, as
+/// [`prism_rt_raise_no_such_element`] does its kind: the collection operators' argument checks
+/// (`single()` of two elements, `take(-1)`, `chunked(0)`; the twelfth implementer of
+/// `kotlin-collections`).
+///
+/// # Safety
+///
+/// As for [`prism_rt_raise_no_such_element`].
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_raise_illegal_argument(
+    message: *const *const u8,
+    location: *const Location,
+) -> ! {
+    raise_with_message(PanicKind::IllegalArgument, message, location)
+}
+
 /// Raises an error of `kind` holding another reference to the string `message` refers to.
 unsafe fn raise_with_message(
     kind: PanicKind,
@@ -552,6 +583,11 @@ pub unsafe fn report_text(word: ErrorWord) -> String {
                 _ => NegativeCount::Repeat,
             };
             negative_count_text(error.words[0] as i64, what)
+        }
+        PanicKind::IndexOutOfBounds if error.flags & HOLDS_STRING != 0 => {
+            crate::string::StringView::of(error.words[0] as *const u8)
+                .to_text()
+                .into_owned()
         }
         PanicKind::IndexOutOfBounds => format!(
             "Index {} out of bounds for length {}",

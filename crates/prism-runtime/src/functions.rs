@@ -13,9 +13,11 @@ use crate::array::{
 };
 use crate::errors::{
     prism_rt_fatal, prism_rt_raise, prism_rt_raise_class_cast,
-    prism_rt_raise_concurrent_modification, prism_rt_raise_illegal_state,
-    prism_rt_raise_index_out_of_bounds, prism_rt_raise_list_empty, prism_rt_raise_list_index,
-    prism_rt_raise_no_such_element, prism_rt_raise_unsupported_operation,
+    prism_rt_raise_concurrent_modification, prism_rt_raise_illegal_argument,
+    prism_rt_raise_illegal_state, prism_rt_raise_index_out_of_bounds,
+    prism_rt_raise_index_out_of_bounds_message, prism_rt_raise_list_empty,
+    prism_rt_raise_list_index, prism_rt_raise_no_such_element,
+    prism_rt_raise_unsupported_operation,
 };
 use crate::function_value::{prism_rt_empty_environments_equal, prism_rt_function_value_equals_at};
 use crate::list::{
@@ -209,6 +211,22 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
     RuntimeFunction {
         name: "prism_rt_raise_illegal_state",
         address: RuntimeAddress(prism_rt_raise_illegal_state as *const u8),
+        parameters: &[Pointer, Pointer],
+        result: None,
+        never_returns: true,
+        raises: true,
+    },
+    RuntimeFunction {
+        name: "prism_rt_raise_index_out_of_bounds_message",
+        address: RuntimeAddress(prism_rt_raise_index_out_of_bounds_message as *const u8),
+        parameters: &[Pointer, Pointer],
+        result: None,
+        never_returns: true,
+        raises: true,
+    },
+    RuntimeFunction {
+        name: "prism_rt_raise_illegal_argument",
+        address: RuntimeAddress(prism_rt_raise_illegal_argument as *const u8),
         parameters: &[Pointer, Pointer],
         result: None,
         never_returns: true,

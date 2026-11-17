@@ -1,7 +1,8 @@
-// `indexOfFirst`: where the first element that satisfies a predicate is.
+// `indexOfFirst`, `indexOfLast`, `indexOf` and `lastIndexOf` of any collection, as Kotlin's:
+// where elements are. A list's own `indexOf` and `lastIndexOf` are its members.
 package prism.collections
 
-import {iterable, iterator}
+import {iterable, iterator, list}
 
 // The index of the first element that satisfies `predicate`, or `-1`.
 public fun <T> Iterable<T>.indexOfFirst(predicate: (T) -> Boolean): Int {
@@ -13,4 +14,46 @@ public fun <T> Iterable<T>.indexOfFirst(predicate: (T) -> Boolean): Int {
         index += 1
     }
     return -1
+}
+
+// The index of the last element that satisfies `predicate`, or `-1`.
+public fun <T> Iterable<T>.indexOfLast(predicate: (T) -> Boolean): Int {
+    var last = -1
+    var index = 0
+    for (element in this) {
+        if (predicate(element)) last = index
+        index += 1
+    }
+    return last
+}
+
+// The index of the last element that satisfies `predicate`, tried from the end, or `-1`.
+public fun <T> List<T>.indexOfLast(predicate: (T) -> Boolean): Int {
+    var index = size - 1
+    while (index >= 0) {
+        if (predicate(get(index))) return index
+        index -= 1
+    }
+    return -1
+}
+
+// The index of the first element equal to `element`, or `-1`.
+public fun <T> Iterable<T>.indexOf(element: T): Int {
+    var index = 0
+    for (item in this) {
+        if (item == element) return index
+        index += 1
+    }
+    return -1
+}
+
+// The index of the last element equal to `element`, or `-1`.
+public fun <T> Iterable<T>.lastIndexOf(element: T): Int {
+    var last = -1
+    var index = 0
+    for (item in this) {
+        if (item == element) last = index
+        index += 1
+    }
+    return last
 }

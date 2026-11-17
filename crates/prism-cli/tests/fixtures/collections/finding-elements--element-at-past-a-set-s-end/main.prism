@@ -1,0 +1,9 @@
+// expect: ok
+// run: 101
+import /prism/collections/element_at
+import /prism/collections/set_of
+import /prism/core
+
+fun main() {
+    println(setOf(1, 2, 3).elementAt(5))
+}

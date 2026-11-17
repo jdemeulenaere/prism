@@ -1,0 +1,33 @@
+// `find` and `findLast`, as Kotlin's: the first or the last element that satisfies a predicate,
+// or `null`.
+package prism.collections
+
+import {iterable, iterator, list}
+
+// The first element that satisfies `predicate`, or `null` when none does.
+public fun <T> Iterable<T>.find(predicate: (T) -> Boolean): T? {
+    for (element in this) {
+        if (predicate(element)) return element
+    }
+    return null
+}
+
+// The last element that satisfies `predicate`, walking the whole collection, or `null`.
+public fun <T> Iterable<T>.findLast(predicate: (T) -> Boolean): T? {
+    var last: T? = null
+    for (element in this) {
+        if (predicate(element)) last = element
+    }
+    return last
+}
+
+// The last element that satisfies `predicate`, tried from the end, or `null`.
+public fun <T> List<T>.findLast(predicate: (T) -> Boolean): T? {
+    var index = size - 1
+    while (index >= 0) {
+        val element = get(index)
+        if (predicate(element)) return element
+        index -= 1
+    }
+    return null
+}

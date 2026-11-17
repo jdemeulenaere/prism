@@ -1,0 +1,90 @@
+// `last` and `lastOrNull`, as Kotlin's: the last element of a collection, or the last that
+// satisfies a predicate. A list's are read from its end; any other collection's walk it all.
+package prism.collections
+
+import {iterable, iterator, list}
+
+// The last element. An empty collection raises `NoSuchElementException`: `List is empty.` for
+// a list, `Collection is empty.` for any other.
+@TrackCaller
+public fun <T> Iterable<T>.last(): T {
+    if (this is List<*>) return (this as List<T>).last()
+    val cursor = iterator()
+    if (!cursor.hasNext()) prism_rt_raise_no_such_element("Collection is empty.")
+    var last = cursor.next()
+    while (cursor.hasNext()) last = cursor.next()
+    return last
+}
+
+// The last element; an empty list raises `NoSuchElementException: List is empty.`.
+@TrackCaller
+public fun <T> List<T>.last(): T {
+    if (isEmpty()) prism_rt_raise_no_such_element("List is empty.")
+    return get(size - 1)
+}
+
+// The last element that satisfies `predicate`, walking the whole collection; none raises
+// `NoSuchElementException`.
+@TrackCaller
+public fun <T> Iterable<T>.last(predicate: (T) -> Boolean): T {
+    var last: Any? = null
+    var found = false
+    for (element in this) {
+        if (predicate(element)) {
+            last = element
+            found = true
+        }
+    }
+    if (!found) {
+        prism_rt_raise_no_such_element("Collection contains no element matching the predicate.")
+    }
+    return last as T
+}
+
+// The last element that satisfies `predicate`, tried from the end; none raises
+// `NoSuchElementException`.
+@TrackCaller
+public fun <T> List<T>.last(predicate: (T) -> Boolean): T {
+    var index = size - 1
+    while (index >= 0) {
+        val element = get(index)
+        if (predicate(element)) return element
+        index -= 1
+    }
+    prism_rt_raise_no_such_element("List contains no element matching the predicate.")
+}
+
+// The last element, or `null` for an empty collection.
+public fun <T> Iterable<T>.lastOrNull(): T? {
+    if (this is List<*>) return (this as List<T>).lastOrNull()
+    var last: T? = null
+    for (element in this) last = element
+    return last
+}
+
+// The last element, or `null` for an empty list.
+public fun <T> List<T>.lastOrNull(): T? = if (isEmpty()) null else get(size - 1)
+
+// The last element that satisfies `predicate`, walking the whole collection, or `null`.
+public fun <T> Iterable<T>.lastOrNull(predicate: (T) -> Boolean): T? {
+    var last: T? = null
+    for (element in this) {
+        if (predicate(element)) last = element
+    }
+    return last
+}
+
+// The last element that satisfies `predicate`, tried from the end, or `null`.
+public fun <T> List<T>.lastOrNull(predicate: (T) -> Boolean): T? {
+    var index = size - 1
+    while (index >= 0) {
+        val element = get(index)
+        if (predicate(element)) return element
+        index -= 1
+    }
+    return null
+}
+
+// Raises `NoSuchElementException` with `message`.
+@TrackCaller
+private external fun prism_rt_raise_no_such_element(message: &String): Nothing

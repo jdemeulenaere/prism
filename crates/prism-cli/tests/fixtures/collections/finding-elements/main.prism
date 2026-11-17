@@ -1,0 +1,59 @@
+// expect: ok
+// run: 0
+import /prism/collections/element_at
+import /prism/collections/find
+import /prism/collections/first
+import /prism/collections/index_of_first
+import /prism/collections/last
+import /prism/collections/list_of
+import /prism/collections/mutable_list_of
+import /prism/collections/set_of
+import /prism/collections/single
+import /prism/core
+
+// Kotlin's element finders on lists, sets and empty ones, with and without a predicate; each
+// line checked against Kotlin 2.1.10.
+fun main() {
+    val xs = listOf(3, 1, 4, 1, 5)
+    val words = setOf("pear", "fig", "plum")
+    val none = listOf<Int>()
+    println(xs.first())
+    println(xs.first { x -> x > 3 })
+    println(words.first())
+    println(none.firstOrNull())
+    println(xs.firstOrNull { x -> x > 9 })
+    println(words.firstOrNull { w -> w.length == 3 })
+    println(xs.last())
+    println(xs.last { x -> x < 4 })
+    println(words.last())
+    println(words.last { w -> w.length == 4 })
+    println(none.lastOrNull())
+    println(xs.lastOrNull { x -> x > 9 })
+    println(words.lastOrNull { w -> w.length > 3 })
+    println(listOf(7).single())
+    println(xs.single { x -> x == 4 })
+    println(xs.singleOrNull())
+    println(none.singleOrNull())
+    println(xs.singleOrNull { x -> x == 1 })
+    println(words.singleOrNull { w -> w.length == 3 })
+    println(xs.getOrNull(4))
+    println(xs.getOrNull(5))
+    println(xs.getOrNull(-1))
+    println(xs.getOrElse(9) { index -> index * 10 })
+    println(xs.elementAt(2))
+    println(words.elementAt(1))
+    println(words.elementAtOrNull(3))
+    println(words.elementAtOrElse(5) { index -> "none at $index" })
+    println(xs.find { x -> x % 2 == 0 })
+    println(xs.findLast { x -> x == 1 })
+    println(words.findLast { w -> w.length == 4 })
+    println(none.find { x -> x > 0 })
+    println(xs.indexOfFirst { x -> x == 1 })
+    println(xs.indexOfLast { x -> x == 1 })
+    println(words.indexOfLast { w -> w.length == 4 })
+    println(words.indexOf("fig"))
+    println(words.lastIndexOf("kiwi"))
+    val tried = mutableListOf<Int>()
+    println(xs.last { x -> tried.add(x); x == 1 })
+    println(tried)
+}
