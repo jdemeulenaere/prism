@@ -490,6 +490,8 @@ After the switch, `List<T>` is the interface: a word whose class is any `List`. 
 
 A `vararg xs: T` parameter is a `List<T>` (Kotlin: `Array<out T>`, or `IntArray` for `Int`): the caller builds an `ArrayList` of exactly its arguments (one allocation for the object and one for its array; none for no argument, which passes `EmptyList`), and the callee reads it as a `List`. A spread `*ys` accepts any `Collection<T>` and **copies** it into the list being built (Kotlin copies an array spread), so the callee never shares a caller's mutable list: `listOf(*ys)` is a new list where it gave `ys` back. A named vararg argument is a spread, as today.
 
+**As built** (the eighth implementer, accepted by the owner): the call's elements are one built-in MIR call, `varargList`, of their words, which the backend lowers to the word array and a call of `/prism/collections/vararg_list::varargList`; a spread is the built-in `varargSpread`, a call of the library's copy. The delta scenarios of `mir` and `typed-tree` say so.
+
 Rejected: **an array type for varargs** (`Array<out T>`): a user type this packet does not add (Non-Goals), and a `vararg` read as a `List` is what Kotlin code does with it (`size`, `[i]`, `for`, `toList()`, operators); `val a: IntArray = xs` is the rejection that remains, listed. **Passing the spread list itself**: a callee that keeps its vararg would see the caller's later changes, which Kotlin never shows.
 
 ### D13. Fixtures, snapshots and scenarios: converted, never deleted
