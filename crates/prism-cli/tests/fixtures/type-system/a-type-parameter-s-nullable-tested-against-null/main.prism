@@ -1,0 +1,31 @@
+// expect: ok
+// run: 0
+import /prism/collections/list_of
+import /prism/collections/mutable_list_of
+import /prism/core
+
+// A `T?` of a type parameter bounded by `Any` is compared with `null` as its word, which is
+// `null` exactly when it is: the test narrows it to `T`, as it narrows an unbounded `T?`.
+fun <T : Any> orFirst(value: T?, fallback: T): T {
+    if (value != null) return value
+    return fallback
+}
+
+fun <T : Any> present(values: List<T?>): List<T> {
+    val result = mutableListOf<T>()
+    for (value in values) {
+        if (value == null) continue
+        result.add(value)
+    }
+    return result
+}
+
+fun <T : Any> describe(value: T?): String = if (null != value) "some $value" else "none"
+
+fun main() {
+    println(orFirst(null, "b"))
+    println(orFirst("a", "b"))
+    println(present(listOf(1, null, 2, null)))
+    println(describe(3))
+    println(describe<String>(null))
+}

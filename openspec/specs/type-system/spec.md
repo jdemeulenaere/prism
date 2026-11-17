@@ -1393,6 +1393,10 @@ A place whose declared type is the type expected of it, the left operand of `?:`
 - **WHEN** `fun f(a: String?): Int = if (!(a == null)) a.length else 0` is checked
 - **THEN** the file typechecks
 
+#### Scenario: A type parameter's nullable tested against null
+- **WHEN** `fun <T : Any> orFirst(value: T?, fallback: T): T { if (value != null) return value; return fallback }`, a loop that adds each element of a `List<T?>` but those `== null` to a `MutableList<T>`, and `fun <T : Any> describe(value: T?): String = if (null != value) "some $value" else "none"` are run
+- **THEN** each typechecks and prints what Kotlin prints: the test narrows the `T?`, which it compares as its word, to `T`
+
 #### Scenario: A fact of one branch does not hold in the other
 - **WHEN** `fun f(a: String?): Int = if (a != null) 0 else a.length` or `fun g(a: String?, b: String?): Int = if (a != null || b != null) a.length else 0` is checked
 - **THEN** the type checker emits `E4006` for `a.length` in each

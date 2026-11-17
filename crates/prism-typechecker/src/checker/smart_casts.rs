@@ -373,13 +373,17 @@ impl TypeChecker {
     /// reads, and for a safe navigation every stable receiver of its chain.
     pub(super) fn non_null_facts(&mut self, id: ExpressionId) -> FactList {
         match self.builder.kind(id) {
-            ExpressionKind::Move { place } | ExpressionKind::Copy { place } => {
+            ExpressionKind::Move { place }
+            | ExpressionKind::Copy { place }
+            | ExpressionKind::Share { place } => {
                 let place = *place;
                 self.non_null_facts(place)
             }
+            // A nullable's word is `null` exactly when the nullable is: a `T?` of a type
+            // parameter bounded by `Any` compared with `null` is boxed to `Any?` first.
             ExpressionKind::Coerce {
                 value,
-                kind: CoercionKind::Subtype,
+                kind: CoercionKind::Subtype | CoercionKind::Box | CoercionKind::Upcast,
             } => {
                 let value = *value;
                 self.non_null_facts(value)
