@@ -1,0 +1,28 @@
+// `sum` and `average` of a collection of `Int`s, as Kotlin's.
+//
+// Kotlin declares one `sum()` and one `average()` per number type (`Iterable<Int>`,
+// `Iterable<Long>`, `Iterable<Double>`, ...), extensions that differ by their receiver's type
+// argument alone, which Prism does not overload until `generics-surface`: the `Int` ones are
+// here; for other numbers, `sumOf { it }` and `fold` give the sum.
+package prism.collections
+
+import /prism/core/conversions
+import {iterable, iterator}
+
+// The sum of the elements, `0` for none. A sum past `Int`'s range wraps, as `+` does.
+public fun Iterable<Int>.sum(): Int {
+    var total = 0
+    for (element in this) total += element
+    return total
+}
+
+// The mean of the elements, `NaN` for none.
+public fun Iterable<Int>.average(): Double {
+    var total = 0.0
+    var count = 0
+    for (element in this) {
+        total += element.toDouble()
+        count += 1
+    }
+    return if (count == 0) 0.0 / 0.0 else total / count.toDouble()
+}

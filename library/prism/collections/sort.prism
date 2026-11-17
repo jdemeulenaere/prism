@@ -1,0 +1,89 @@
+// The collections' sorting (D8 of `kotlin-collections`): a stable merge sort of the words of a
+// runtime array, insertion sort below 17 words, compiled once for every element type; and the
+// natural order of words, Kotlin's `compareValues`.
+package prism.collections
+
+import /prism/core/comparable
+import array
+
+// Sorts the first `size` words of `words` by `compare`, keeping the order of the words it
+// finds equal, as Kotlin's sorts do.
+internal fun sortWords(words: WordArray, size: Int, compare: (Any?, Any?) -> Int) {
+    if (size < 2) return
+    mergeSort(words, WordArray(size), 0, size, compare)
+}
+
+// Kotlin's `compareValues` of two words: `null` first, then the receiver's `compareTo`. A word
+// that is not comparable raises its class-cast error. Numbers, characters, booleans and strings
+// are compared by the runtime until their descriptors carry `Comparable` (task 3.5).
+internal fun compareWords(a: Any?, b: Any?): Int {
+    if (a === b) return 0
+    if (a == null) return -1
+    if (b == null) return 1
+    if (a is Comparable<*>) return (a as Comparable<Any?>).compareTo(b)
+    return prism_rt_compare_scalar_words(a, b)
+}
+
+// Sorts the words `from..<to` of `words`, `buffer` holding a copy of them while two sorted
+// halves merge.
+private fun mergeSort(
+    words: WordArray,
+    buffer: WordArray,
+    from: Int,
+    to: Int,
+    compare: &(Any?, Any?) -> Int,
+) {
+    if (to - from <= 16) {
+        insertionSort(words, from, to, compare)
+        return
+    }
+    val middle = from + (to - from) / 2
+    mergeSort(words, buffer, from, middle, compare)
+    mergeSort(words, buffer, middle, to, compare)
+    // Halves already in order need no merge.
+    if (compare(words.get(middle - 1), words.get(middle)) <= 0) return
+    words.copyInto(buffer, from, from, to)
+    var left = from
+    var right = middle
+    var index = from
+    while (left < middle && right < to) {
+        // The left one first when equal: stable.
+        if (compare(buffer.get(right), buffer.get(left)) < 0) {
+            words.set(index, buffer.get(right))
+            right += 1
+        } else {
+            words.set(index, buffer.get(left))
+            left += 1
+        }
+        index += 1
+    }
+    while (left < middle) {
+        words.set(index, buffer.get(left))
+        left += 1
+        index += 1
+    }
+    while (right < to) {
+        words.set(index, buffer.get(right))
+        right += 1
+        index += 1
+    }
+}
+
+// Sorts the words `from..<to` of `words` by moving each down past the greater ones before it.
+private fun insertionSort(words: WordArray, from: Int, to: Int, compare: &(Any?, Any?) -> Int) {
+    var next = from + 1
+    while (next < to) {
+        val word = words.get(next)
+        var index = next - 1
+        while (index >= from && compare(words.get(index), word) > 0) {
+            words.set(index + 1, words.get(index))
+            index -= 1
+        }
+        words.set(index + 1, word)
+        next += 1
+    }
+}
+
+// `compareTo` of two words of a number, a character, a boolean or a string; another kind
+// raises its class-cast error to `Comparable`.
+private external fun prism_rt_compare_scalar_words(a: &Any, b: &Any): Int

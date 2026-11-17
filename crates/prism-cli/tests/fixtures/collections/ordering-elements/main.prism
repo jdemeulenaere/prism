@@ -1,0 +1,69 @@
+// expect: ok
+// run: 0
+import /prism/collections/list_of
+import /prism/collections/map
+import /prism/collections/min_max
+import /prism/collections/mutable_list_of
+import /prism/collections/set_of
+import /prism/collections/sort_in_place
+import /prism/collections/sorted
+import /prism/collections/take
+import /prism/core
+import /prism/core/comparable
+import /prism/core/comparator
+
+class Version(val major: Int, val minor: Int) : Comparable<Version> {
+    override fun compareTo(other: Version): Int =
+        if (major != other.major) major - other.major else minor - other.minor
+
+    override fun toString(): String = "$major.$minor"
+}
+
+class P(val name: String, val n: Int) {
+    override fun toString(): String = name
+}
+
+// Kotlin's sorts, stable, and the least and greatest elements, of numbers, strings, characters
+// and a `Comparable` class; each line checked against Kotlin 2.1.10.
+fun main() {
+    val xs = listOf(3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5, 8, 9, 7, 9, 3, 2, 3, 8, 4)
+    println(xs.sorted())
+    println(xs.sortedDescending())
+    println(listOf("pear", "Fig", "apple", "fig").sorted())
+    println(listOf(2.5, -0.0, 0.0, -1.0).sorted())
+    println(setOf('c', 'a', 'b').sorted())
+    println(listOf(9L, -3L, 4L).sortedDescending())
+    val ps = listOf(P("b", 1), P("a", 1), P("c", 0), P("d", 1))
+    println(ps.sortedBy { p -> p.n }.map { p -> p.name })
+    println(ps.sortedByDescending { p -> p.n })
+    println(ps.sortedBy { p -> p.name })
+    println(ps.sortedWith(Comparator<P> { a, b -> b.name.length - a.name.length }))
+    println(listOf(Version(1, 2), Version(0, 9), Version(1, 0)).sorted())
+    val many = mutableListOf<Int>()
+    for (i in 0..<40) many.add((i * 37) % 23)
+    println(many.sortedBy { x -> x % 5 })
+    many.sort()
+    println(many)
+    many.sortDescending()
+    println(many.take(5))
+    val words = mutableListOf("kiwi", "fig", "banana", "date")
+    words.sortBy { w -> w.length }
+    println(words)
+    words.sortByDescending { w -> w.length }
+    println(words)
+    words.sortWith(Comparator<String> { a, b -> a.compareTo(b) })
+    println(words)
+    println(xs.min())
+    println(xs.max())
+    println(listOf<Int>().minOrNull())
+    println(listOf("b", "a", "c").maxOrNull())
+    println(listOf(1.0, 0.0 / 0.0, 0.5).min())
+    println(listOf(1.0, 0.0 / 0.0, 0.5).maxOrNull())
+    println(ps.minBy { p -> p.n })
+    println(ps.maxBy { p -> p.n })
+    println(ps.minByOrNull { p -> p.name.length })
+    println(listOf<P>().maxByOrNull { p -> p.n })
+    println(ps.minOf { p -> p.name })
+    println(ps.maxOf { p -> p.n * 10 })
+    println(listOf(Version(1, 2), Version(0, 9)).max())
+}

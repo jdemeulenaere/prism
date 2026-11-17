@@ -1,7 +1,7 @@
 // `count`: how many elements of a collection satisfy a predicate.
 package prism.collections
 
-import {iterable, iterator}
+import {collection, iterable, iterator}
 
 // The number of elements that satisfy `predicate`.
 public fun <T> Iterable<T>.count(predicate: (T) -> Boolean): Int {
@@ -11,5 +11,13 @@ public fun <T> Iterable<T>.count(predicate: (T) -> Boolean): Int {
             count += 1
         }
     }
+    return count
+}
+
+// The number of elements, walking them; a collection's is its `size`.
+public fun <T> Iterable<T>.count(): Int {
+    if (this is Collection<*>) return (this as Collection<T>).size
+    var count = 0
+    for (element in this) count += 1
     return count
 }

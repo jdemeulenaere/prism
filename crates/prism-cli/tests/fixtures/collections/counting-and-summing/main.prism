@@ -1,0 +1,32 @@
+// expect: ok
+// run: 0
+import /prism/collections/any
+import /prism/collections/count
+import /prism/collections/list_of
+import /prism/collections/none
+import /prism/collections/set_of
+import /prism/collections/sum
+import /prism/collections/to_list
+import /prism/core
+
+// Kotlin's `count()`, `any()` and `none()` without a predicate, `sum()` and `average()` of
+// `Int`s, and a range's `toList()`; each line checked against Kotlin 2.1.10.
+fun main() {
+    val xs = listOf(3, 1, 4)
+    val none = listOf<Int>()
+    println(xs.count())
+    println(setOf("a", "b").count())
+    println(xs.any())
+    println(none.any())
+    println(xs.none())
+    println(none.none())
+    println(xs.sum())
+    println(none.sum())
+    println(listOf(2147483647, 1).sum())
+    println(xs.average())
+    println(none.average())
+    println((0..4).toList())
+    println((0..<3).toList())
+    println((3..1).toList())
+    println(xs.indices.toList())
+}

@@ -210,6 +210,10 @@ pub const MODULES: &[(&str, &str)] = &[
         include_str!("../../../library/prism/collections/maps.prism"),
     ),
     (
+        "prism/collections/min_max",
+        include_str!("../../../library/prism/collections/min_max.prism"),
+    ),
+    (
         "prism/collections/mutable_list_of",
         include_str!("../../../library/prism/collections/mutable_list_of.prism"),
     ),
@@ -252,6 +256,22 @@ pub const MODULES: &[(&str, &str)] = &[
     (
         "prism/collections/single",
         include_str!("../../../library/prism/collections/single.prism"),
+    ),
+    (
+        "prism/collections/sort",
+        include_str!("../../../library/prism/collections/sort.prism"),
+    ),
+    (
+        "prism/collections/sort_in_place",
+        include_str!("../../../library/prism/collections/sort_in_place.prism"),
+    ),
+    (
+        "prism/collections/sorted",
+        include_str!("../../../library/prism/collections/sorted.prism"),
+    ),
+    (
+        "prism/collections/sum",
+        include_str!("../../../library/prism/collections/sum.prism"),
     ),
     (
         "prism/collections/sum_of",

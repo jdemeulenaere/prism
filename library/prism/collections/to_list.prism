@@ -1,4 +1,4 @@
-// `toList` and `toMutableList`: copies of a collection's elements.
+// `toList` and `toMutableList`: copies of a collection's elements, or of a range's integers.
 package prism.collections
 
 import {array_list, collection, iterable, iterator, list}
@@ -10,5 +10,12 @@ public fun <T> Iterable<T>.toList(): List<T> = toMutableList()
 public fun <T> Iterable<T>.toMutableList(): MutableList<T> {
     val result = ArrayList<T>()
     for (element in this) result.add(element)
+    return result
+}
+
+// A new list of the range's integers, in order.
+public fun Range.toList(): List<Int> {
+    val result = ArrayList<Int>()
+    for (value in this) result.add(value)
     return result
 }

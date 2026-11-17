@@ -193,6 +193,49 @@ pub unsafe extern "C" fn compare_string(receiver: u64, other: u64) -> i32 {
     crate::string::compare::compare(StringView::of(left), StringView::of(right))
 }
 
+/// `compareTo` of two words of a scalar or a string, as the receiver's kind's `Comparable`
+/// gives it: the collections' sorting and `min`/`max` compare elements that are not objects
+/// through it (the twelfth implementer of `kotlin-collections`), until the descriptors carry
+/// their `Comparable` tables (task 3.5). A word of any other kind raises the class-cast error
+/// to `Comparable`, as Kotlin's sort of elements that are not comparable does on the JVM.
+///
+/// # Safety
+///
+/// `receiver` and `other` must point at words whose references, if any, are live; the caller
+/// keeps both.
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_compare_scalar_words(
+    receiver: *const u64,
+    other: *const u64,
+) -> i32 {
+    let (receiver, other) = (*receiver, *other);
+    if is_narrow(receiver) {
+        let compare = match id_of(tag_of(receiver)) {
+            INT => compare_int,
+            SHORT => compare_short,
+            BYTE => compare_byte,
+            CHAR => compare_char,
+            BOOLEAN => compare_boolean,
+            FLOAT => compare_float,
+            _ => not_comparable(receiver, std::ptr::null(), "Comparable"),
+        };
+        return compare(receiver, other);
+    }
+    if is_reference(receiver) {
+        let held = (*ObjectHeader::of(receiver as *mut u8)).descriptor;
+        if std::ptr::eq(held, &LONG_DESCRIPTOR) {
+            return compare_long(receiver, other);
+        }
+        if std::ptr::eq(held, &DOUBLE_DESCRIPTOR) {
+            return compare_double(receiver, other);
+        }
+        if std::ptr::eq(held, &prism_rt_string_descriptor) {
+            return compare_string(receiver, other);
+        }
+    }
+    not_comparable(receiver, std::ptr::null(), "Comparable")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

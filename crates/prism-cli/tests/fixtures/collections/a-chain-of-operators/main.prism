@@ -1,0 +1,23 @@
+// expect: ok
+// run: 0
+import /prism/collections/filter
+import /prism/collections/group_by
+import /prism/collections/join_to_string
+import /prism/collections/list_of
+import /prism/collections/map
+import /prism/collections/map_values
+import /prism/collections/sorted
+import /prism/collections/sum_of
+import /prism/core
+
+class P(val name: String, val n: Int)
+
+// The delta scenario "A chain of operators", as Kotlin writes it; checked against Kotlin
+// 2.1.10 (`sortedBy` is stable).
+fun main() {
+    val ps = listOf(P("b", 1), P("a", 1), P("c", 0), P("d", 1))
+    println(ps.sortedBy { it.n }.map { it.name })
+    println(ps.filter { it.n == 1 }.joinToString("-") { it.name })
+    println(ps.groupBy { it.n }.mapValues { it.value.size })
+    println(ps.sumOf { it.n })
+}

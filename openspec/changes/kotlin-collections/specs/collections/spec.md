@@ -133,6 +133,14 @@ The library MUST declare Kotlin's operators of D8 of `kotlin-collections` as gen
 - **WHEN** a program prints `+` and `-` of an element and of a collection on a list and on a set, `total += 2` on a `var` of a `List`, and `removeAll`, `retainAll` and `removeIf` with a predicate on a mutable list and a mutable set
 - **THEN** each line is what Kotlin 2.1 prints: a set's `+` and `-` give a set, `-` of an element removes its first occurrence, and each mutator answers whether it removed anything
 
+#### Scenario: Ordering elements
+- **WHEN** a program prints `sorted` and `sortedDescending` of `Int`s, `String`s, `Double`s (with `-0.0`), `Char`s, `Long`s and a class implementing `Comparable`, `sortedBy`, `sortedByDescending` and `sortedWith` of a list of objects with equal keys, a mutable list sorted in place by `sort`, `sortDescending`, `sortBy`, `sortByDescending` and `sortWith`, and `min`, `max`, `minOrNull`, `maxOrNull` (with a `NaN`), `minBy`, `maxBy`, `minByOrNull`, `maxByOrNull`, `minOf` and `maxOf`
+- **THEN** each line is what Kotlin 2.1 prints: the sorts are stable, `NaN` is the least and the greatest of `Double`s; `min()` of an empty list raises `NoSuchElementException`. Until task 3.5 makes the scalars `Comparable` to the checker, these take elements of any type and compare them by their natural order when they run, a class that is not comparable raising a class-cast error to `Comparable` where Kotlin rejects the call
+
+#### Scenario: Counting and summing
+- **WHEN** a program prints `count()`, `any()` and `none()` without a predicate of a list, a set and an empty list, `sum()` and `average()` of `Int`s (an empty list's, and a sum past `Int`'s range), and `toList()` of `0..4`, `0..<3`, `3..1` and a list's `indices`
+- **THEN** each line is what Kotlin 2.1 prints; the sum wraps, and an empty list's average is `NaN`
+
 #### Scenario: A filtered list leaves its source
 - **WHEN** `fun main() { val names = listOf("a", "bb", "c"); val short = names.filter { it.length == 1 }; println("$names $short") }` runs
 - **THEN** stdout is `[a, bb, c] [a, c]`

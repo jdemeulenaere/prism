@@ -1,0 +1,9 @@
+// expect: ok
+// run: 101
+import /prism/collections/list_of
+import /prism/collections/min_max
+import /prism/core
+
+fun main() {
+    println(listOf<Int>().min())
+}

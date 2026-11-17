@@ -1,0 +1,61 @@
+// `sort`, `sortDescending`, `sortBy`, `sortByDescending` and `sortWith` of a mutable list, as
+// Kotlin's: the elements put in order in place, equal ones in the order they had (stable). As
+// the JVM's `ArrayList.sort`, a list changed while it is sorted raises
+// `ConcurrentModificationException`. The bounds of `sorted.prism` apply.
+package prism.collections
+
+import /prism/core/comparator
+import {array_list, collection, list, sort}
+
+// Sorts the elements in their natural order.
+@TrackCaller
+public fun <T> MutableList<T>.sort() {
+    sortByWords { a, b -> compareWords(a, b) }
+}
+
+// Sorts the elements in the reverse of their natural order.
+@TrackCaller
+public fun <T> MutableList<T>.sortDescending() {
+    sortByWords { a, b -> compareWords(b, a) }
+}
+
+// Sorts the elements in the natural order of what `selector` gives for each.
+@TrackCaller
+public fun <T, R : Any?> MutableList<T>.sortBy(selector: (T) -> R) {
+    sortByWords { a, b -> compareWords(selector(a as T), selector(b as T)) }
+}
+
+// Sorts the elements in the reverse natural order of what `selector` gives for each.
+@TrackCaller
+public fun <T, R : Any?> MutableList<T>.sortByDescending(selector: (T) -> R) {
+    sortByWords { a, b -> compareWords(selector(b as T), selector(a as T)) }
+}
+
+// Sorts the elements in the order of `comparator`.
+@TrackCaller
+public fun <T> MutableList<T>.sortWith(comparator: Comparator<T>) {
+    sortByWords { a, b -> comparator.compare(a as T, b as T) }
+}
+
+// Sorts the elements by `compare` over their words: an `ArrayList`'s array in place, any other
+// list's elements copied, sorted and written back.
+@TrackCaller
+private fun <T> MutableList<T>.sortByWords(compare: (Any?, Any?) -> Int) {
+    if (size < 2) return
+    if (this is ArrayList<*>) {
+        val list = this as ArrayList<T>
+        val expected = list.modifications
+        sortWords(list.storage, list.length, compare)
+        if (list.modifications != expected) prism_rt_raise_concurrent_modification()
+        list.modifications += 1
+        return
+    }
+    val copy = ArrayList<T>()
+    for (element in this) copy.add(element)
+    sortWords(copy.storage, copy.length, compare)
+    for (index in 0..<copy.length) set(index, copy.get(index))
+}
+
+// Raises `ConcurrentModificationException` at its caller.
+@TrackCaller
+private external fun prism_rt_raise_concurrent_modification(): Nothing
