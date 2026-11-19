@@ -1,0 +1,17 @@
+// expect: ok
+// run: 0
+import /prism/collections/for_each
+import /prism/collections/list_of
+import /prism/core
+import /prism/core/comparator
+
+fun main() {
+    listOf(3, 1).forEach {
+        val c = object : Comparator<Int> {
+            override fun compare(a: Int, b: Int): Int {
+                return a - b
+            }
+        }
+        println(c.compare(it, 1))
+    }
+}

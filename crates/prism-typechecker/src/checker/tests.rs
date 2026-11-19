@@ -320,9 +320,10 @@ fn test_when_diverging_branch_with_nothing() {
             WhenBranch {
                 patterns: vec![value_pattern(expr(ExprKind::Literal(Literal::Int(0))))],
                 guard: None,
-                body: expr(ExprKind::Return(Some(Box::new(expr(ExprKind::Literal(
-                    Literal::Int(99),
-                )))))),
+                body: expr(ExprKind::Return(
+                    None,
+                    Some(Box::new(expr(ExprKind::Literal(Literal::Int(99))))),
+                )),
                 span: Span::dummy(),
             },
             WhenBranch {
@@ -1106,9 +1107,10 @@ fn test_exhaustive_enum_when_without_else() {
 #[test]
 fn test_top_level_return_rejected() {
     let mut checker = TypeChecker::new(None, "<test>");
-    let ret_expr = expr(ExprKind::Return(Some(Box::new(expr(ExprKind::Literal(
-        Literal::Int(42),
-    ))))));
+    let ret_expr = expr(ExprKind::Return(
+        None,
+        Some(Box::new(expr(ExprKind::Literal(Literal::Int(42))))),
+    ));
     infer(&mut checker, &ret_expr);
     assert!(checker.errors.iter().any(|e| e.code() == "E4005"));
 }
@@ -1466,7 +1468,8 @@ fn returning_a_value_from_a_block_body_without_a_return_type() {
         matches!(&errors[..], [TypeError::ReturnTypeMismatch { help: Some(help), .. }]
             if help == "a block body without a return type returns 'Unit'; declare the type it returns")
     );
-    let errors = check_source("fun h() {\n    val k: () -> Int = { return \"s\" }\n}\n");
+    let errors =
+        check_source("fun run(f: () -> Int) {}\nfun h() {\n    run { return@run \"s\" }\n}\n");
     assert!(
         matches!(
             &errors[..],

@@ -394,7 +394,7 @@ mod tests {
         let file = parse_source(src).expect("Failed to parse indexing");
         if let Declaration::Function(f) = &file.declarations[0] {
             if let Some(FunctionBody::Block(b)) = &f.body {
-                if let ExprKind::Return(Some(val)) = &expr_of(&items(b)[0]).kind {
+                if let ExprKind::Return(_, Some(val)) = &expr_of(&items(b)[0]).kind {
                     if let ExprKind::Index { target, indices } = &val.kind {
                         assert_eq!(target.to_string(), "list");
                         assert_eq!(indices.len(), 1);
@@ -405,6 +405,47 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// syntax: "Return with a label".
+    #[test]
+    fn return_with_a_label() {
+        let source = r#"
+            fun test(xs: List<Int>) {
+                xs.forEach { return@forEach }
+                xs.map { return@map 0 }
+            }
+        "#;
+        let file = parse_source(source).expect("a labelled return parses");
+        let Declaration::Function(function) = &file.declarations[0] else {
+            panic!("expected a function");
+        };
+        let Some(FunctionBody::Block(block)) = &function.body else {
+            panic!("expected a block body");
+        };
+        let returns: Vec<String> = items(block)
+            .iter()
+            .map(|item| {
+                let ExprKind::Call { args, .. } = &expr_of(item).kind else {
+                    panic!("expected a call");
+                };
+                let ExprKind::Closure { body, .. } = &args[0].value.kind else {
+                    panic!("expected a lambda");
+                };
+                let statements = items(body);
+                let ExprKind::Return(label, value) = &expr_of(&statements[0]).kind else {
+                    panic!("expected a return");
+                };
+                format!(
+                    "{} {}",
+                    label.as_ref().map_or("-", |label| label.name.as_str()),
+                    value
+                        .as_ref()
+                        .map_or("-".to_string(), |value| value.to_string())
+                )
+            })
+            .collect();
+        assert_eq!(returns, ["forEach -", "map 0"]);
     }
 
     #[test]
@@ -420,7 +461,10 @@ mod tests {
         if let Declaration::Function(f) = &file1.declarations[0] {
             if let Some(FunctionBody::Block(b)) = &f.body {
                 assert_eq!(items(b).len(), 2);
-                assert!(matches!(expr_of(&items(b)[0]).kind, ExprKind::Return(None)));
+                assert!(matches!(
+                    expr_of(&items(b)[0]).kind,
+                    ExprKind::Return(None, None)
+                ));
                 assert!(matches!(expr_of(&items(b)[1]).kind, ExprKind::Call { .. }));
             }
         }
@@ -435,7 +479,7 @@ mod tests {
         if let Declaration::Function(f) = &file2.declarations[0] {
             if let Some(FunctionBody::Block(b)) = &f.body {
                 assert_eq!(items(b).len(), 1);
-                if let ExprKind::Return(Some(val)) = &expr_of(&items(b)[0]).kind {
+                if let ExprKind::Return(_, Some(val)) = &expr_of(&items(b)[0]).kind {
                     assert_eq!(val.to_string(), "42");
                 } else {
                     panic!("Expected Return(Some(42))");
@@ -531,7 +575,7 @@ mod tests {
             assert_eq!(f.params.len(), 2);
             assert_eq!(f.params[1].name, "compose");
             if let Some(FunctionBody::Block(b)) = &f.body {
-                if let ExprKind::Return(Some(val)) = &expr_of(&items(b)[0]).kind {
+                if let ExprKind::Return(_, Some(val)) = &expr_of(&items(b)[0]).kind {
                     if let ExprKind::Call { callee, args, .. } = &val.kind {
                         if let ExprKind::MemberAccess { member, .. } = &callee.kind {
                             assert_eq!(member, "compose");
@@ -698,7 +742,7 @@ mod tests {
 
     #[test]
     fn test_bare_return_before_non_expression_token() {
-        let bare_return = |e: &Expr| matches!(e.kind, ExprKind::Return(None));
+        let bare_return = |e: &Expr| matches!(e.kind, ExprKind::Return(None, None));
 
         let file = parse_source("fun f(c: Boolean) { if (c) return else g() }").unwrap();
         let Declaration::Function(f) = &file.declarations[0] else {

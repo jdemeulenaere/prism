@@ -1,0 +1,5 @@
+error[E4005]: 'return' without a label inside a lambda
+  --> main.prism:7:20
+    7 |         if (x > 1) return
+      |                    ^
+   = help: a lambda that is not passed to a named function has no label: make its result its last expression; a 'return' leaves the innermost lambda only, until non-local returns exist

@@ -1,0 +1,12 @@
+// expect: E4005
+// run: 1
+import /prism/compose/layout/column
+import /prism/compose/material3/text
+
+@Composable
+fun Screen(show: Boolean) {
+    Column {
+        if (!show) return
+        Text("shown")
+    }
+}

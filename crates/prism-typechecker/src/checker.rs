@@ -277,6 +277,9 @@ pub struct TypeChecker {
     /// The argument lists (by address) whose spreads a call's binding accepted or reported
     /// (D5 of `vararg`); `infer_call_expr` reports the spreads of any other list.
     bound_spreads: HashSet<usize>,
+    /// The label of each lambda written as an argument of a call of a named function, by where
+    /// the lambda starts: the function's name, which a `return@label` in the lambda names.
+    lambda_labels: HashMap<usize, String>,
     /// Accumulated semantic errors.
     pub errors: Vec<TypeError>,
     /// The annotations naming a type that is neither built in, a type parameter in scope, nor
@@ -489,6 +492,7 @@ impl TypeChecker {
             struct_defaults: HashMap::new(),
             default_inputs: None,
             bound_spreads: HashSet::new(),
+            lambda_labels: HashMap::new(),
             type_parameter_scope: Vec::new(),
             generic_callee: false,
             errors: Vec::new(),

@@ -460,6 +460,37 @@ A value whose type is incompatible with the return type of its enclosing functio
 - **WHEN** `struct User { val name: String }` is declared and `fun f(): User = User` is checked
 - **THEN** the type checker emits `E4002` stating that `User` is a type, not a value
 
+### Requirement: A Return Inside a Lambda Names the Lambda
+A `return` inside a lambda MUST be written with the lambda's label, `return@label`, the label being the name of the function the lambda is written as an argument of (`return@forEach` in `xs.forEach { ... }`, `return@Column` in `Column { ... }`). It leaves that lambda, and its value is checked against the lambda's result. A `return` without a label inside a lambda MUST be rejected with `E4005`, with a help that writes the labelled form: in Kotlin it leaves the enclosing function, which no lambda can do until non-local returns exist, and before this requirement it left the lambda silently. A label that is not the innermost lambda's (an outer lambda's, the enclosing function's, any label outside a lambda) MUST be rejected with `E4005` too, since it also asks for a non-local return. A lambda that is not written as an argument of a named function (`val f = { ... }`) has no label: its result is its last expression. A member of an object expression written inside a lambda is a function of its own, and its `return` takes no label.
+
+#### Scenario: A return without a label inside a lambda
+- **WHEN** `fun f(xs: List<Int>) { xs.forEach { if (it > 1) return } }` is checked
+- **THEN** the type checker emits `E4005` for the `return`, and its help writes `return@forEach`
+
+#### Scenario: A return without a label in a nested lambda
+- **WHEN** `fun f(xs: List<List<Int>>) { xs.forEach { row -> row.forEach { if (it > 1) return } } }` is checked
+- **THEN** the type checker emits `E4005`, and its help writes `return@forEach`
+
+#### Scenario: A return without a label in a lambda of a composable
+- **WHEN** `@Composable fun Screen(show: Boolean) { Column { if (!show) return; Text("shown") } }` is checked
+- **THEN** the type checker emits `E4005`, and its help writes `return@Column`
+
+#### Scenario: A labelled return leaves the lambda
+- **WHEN** `fun count(xs: List<Int>): Int { var n = 0; xs.forEach { if (it > 1) return@forEach; n += 1 }; return n }` is called with `listOf(1, 2, 3, 1)`, and `xs.map { if (it > 1) return@map 0; it }` is printed for the same list
+- **THEN** the results are `2` and `[1, 0, 0, 1]`: each `return@label` ends one call of the lambda, with its value
+
+#### Scenario: A label that is not the innermost lambda's
+- **WHEN** `rows.forEach { row -> row.map { if (it > 1) return@forEach; it } }`, `fun f(xs: List<Int>) { xs.forEach { return@f } }` and `fun g() { return@g }` are checked
+- **THEN** the type checker emits `E4005` for each: the first two name something outside the innermost lambda, with a help that writes `return@map` and `return@forEach`, and the third is in no lambda
+
+#### Scenario: A lambda without a label
+- **WHEN** `val f = { x: Int -> if (x > 1) return; println(x) }` is checked in a function body
+- **THEN** the type checker emits `E4005`, with a help saying that the lambda has no label and that its result is its last expression
+
+#### Scenario: A return in an object expression inside a lambda
+- **WHEN** `xs.forEach { val c = object : Comparator<Int> { override fun compare(a: Int, b: Int): Int { return a - b } }; println(c.compare(it, 1)) }` is run
+- **THEN** it compiles: the `return` leaves `compare`
+
 ### Requirement: Closure Parameter Inference
 A closure parameter MUST get its type from the expected function type, or from its own type annotation if the grammar allows one. A closure parameter with neither MUST be rejected with a cannot-infer error (`E4013`) naming the parameter.
 
@@ -1549,7 +1580,7 @@ A local that a lambda assigns MUST never be narrowed: a read of it that a fact n
 - **THEN** the type checker emits `E4006` for the first `s.length` only
 
 #### Scenario: A fact learned in a lambda stays there
-- **WHEN** with that `run`, `fun f(s: String?): Int { run { if (s == null) return }; return s.length }` is checked
+- **WHEN** with that `run`, `fun f(s: String?): Int { run { if (s == null) return@run }; return s.length }` is checked
 - **THEN** the type checker emits `E4006` for `s.length`
 
 ### Requirement: Functions Annotated With Facts

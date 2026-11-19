@@ -686,7 +686,7 @@ impl TypeChecker {
 
             ExprKind::Index { target, indices } => self.infer_index(target, indices, expr.span).0,
 
-            ExprKind::Return(opt_expr) => {
+            ExprKind::Return(label, opt_expr) => {
                 if !self.in_function {
                     self.errors.push(TypeError::ReturnTypeMismatch {
                         expected: Type::Unit,
@@ -695,6 +695,21 @@ impl TypeChecker {
                         help: None,
                     });
                     return self.error_node(Vec::new(), expr.span);
+                }
+                // A `return` leaves the innermost lambda only, and says so by its label: without
+                // one it would leave the enclosing function, as in Kotlin, which no lambda can do
+                // until non-local returns exist. The value is still checked, against the lambda's
+                // result, so that one mistake gives one error.
+                let in_lambda = self.builder.in_closure();
+                let lambda = self.builder.closure_label();
+                let written = label.as_ref().map(|label| label.name.as_str());
+                if (in_lambda || written.is_some()) && (written.is_none() || written != lambda) {
+                    self.errors.push(TypeError::ReturnInLambda {
+                        written: written.map(str::to_string),
+                        lambda: lambda.map(str::to_string),
+                        in_lambda,
+                        span: label.as_ref().map_or(expr.span, |label| label.span),
+                    });
                 }
                 let expected = self.current_expected_return.clone();
                 let value = if let Some(e) = opt_expr {
@@ -797,7 +812,7 @@ impl TypeChecker {
                 // A lambda is composable by its expected type, and without one only when it is
                 // marked `@Composable` (D6 of `kotlin-spellings`).
                 let is_compose = expr.is_composable_lambda();
-                let prev = self.enter_closure(is_compose, None, Some(missing));
+                let prev = self.enter_closure(is_compose, None, Some(missing), expr.span);
 
                 // Without an expected function type, only a parameter that writes its type has
                 // one (D11 of `overloads`); nothing gives the others a type (D6 of

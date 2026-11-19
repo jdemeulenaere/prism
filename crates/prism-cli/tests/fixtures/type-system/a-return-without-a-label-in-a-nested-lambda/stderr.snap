@@ -1,0 +1,5 @@
+error[E4005]: 'return' without a label inside a lambda
+  --> main.prism:7:35
+    7 |         row.forEach { if (it > 1) return }
+      |                                   ^
+   = help: write 'return@forEach' to leave the lambda; a 'return' leaves the innermost lambda only, until non-local returns exist

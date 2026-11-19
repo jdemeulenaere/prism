@@ -90,7 +90,7 @@ fn is_open_ended(expression: &Expr) -> bool {
             Some(else_branch) => !matches!(else_branch.kind, ExprKind::Block(_)),
             None => !matches!(then_branch.kind, ExprKind::Block(_)),
         },
-        ExprKind::Return(value) => value.is_some(),
+        ExprKind::Return(_, value) => value.is_some(),
         ExprKind::Unary { expr, .. } => is_open_ended(expr),
         ExprKind::Binary { right, .. } => is_open_ended(right),
         _ => false,
@@ -255,10 +255,16 @@ impl<'a> Printer<'a> {
                     close_offset,
                 )
             }
-            ExprKind::Return(value) => match value {
-                Some(value) => concat(vec![text("return "), self.expression(value)]),
-                None => text("return"),
-            },
+            ExprKind::Return(label, value) => {
+                let keyword = match label {
+                    Some(label) => format!("return@{}", label.name),
+                    None => "return".to_string(),
+                };
+                match value {
+                    Some(value) => concat(vec![text(keyword + " "), self.expression(value)]),
+                    None => text(keyword),
+                }
+            }
             ExprKind::Closure {
                 params,
                 arrow,
@@ -665,7 +671,7 @@ impl<'a> Printer<'a> {
                     | ExprKind::TypeTest { .. }
                     | ExprKind::Cast { .. }
                     | ExprKind::If { .. }
-                    | ExprKind::Return(_)
+                    | ExprKind::Return(..)
             )
             || matches!(root.kind, ExprKind::Literal(_))
                 && self.literal_text(root).starts_with('-');

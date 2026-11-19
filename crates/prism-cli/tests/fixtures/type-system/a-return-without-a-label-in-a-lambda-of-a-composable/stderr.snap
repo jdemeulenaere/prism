@@ -1,0 +1,5 @@
+error[E4005]: 'return' without a label inside a lambda
+  --> main.prism:9:20
+    9 |         if (!show) return
+      |                    ^
+   = help: write 'return@Column' to leave the lambda; a 'return' leaves the innermost lambda only, until non-local returns exist

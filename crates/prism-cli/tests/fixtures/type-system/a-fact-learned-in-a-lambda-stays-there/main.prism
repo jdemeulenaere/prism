@@ -4,6 +4,6 @@ fun run(f: () -> Unit) {
 }
 
 fun f(s: String?): Int {
-    run { if (s == null) return }
+    run { if (s == null) return@run }
     return s.length
 }

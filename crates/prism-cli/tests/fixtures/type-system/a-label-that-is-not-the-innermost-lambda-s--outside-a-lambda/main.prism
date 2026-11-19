@@ -1,0 +1,5 @@
+// expect: E4005
+// run: 1
+fun g() {
+    return@g
+}

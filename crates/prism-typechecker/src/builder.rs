@@ -22,6 +22,9 @@ struct OpenClosure {
     captures: Vec<Capture>,
     /// The bindings in `captures`, so that recording a use does not cost the captures.
     captured: HashSet<LocalId>,
+    /// The label a `return@label` names the closure by: the name of the function the lambda is
+    /// passed to, when it is passed to one.
+    label: Option<String>,
 }
 
 /// The arenas of the body being checked, and its open closures and loops.
@@ -193,12 +196,18 @@ impl BodyBuilder {
         !self.closures.is_empty()
     }
 
-    pub(crate) fn open_closure(&mut self) {
+    /// The label of the innermost open closure (`forEach` in `xs.forEach { ... }`).
+    pub(crate) fn closure_label(&self) -> Option<&str> {
+        self.closures.last()?.label.as_deref()
+    }
+
+    pub(crate) fn open_closure(&mut self, label: Option<String>) {
         self.opened_closures += 1;
         self.closures.push(OpenClosure {
             first_local: self.body.locals.len(),
             captures: Vec::new(),
             captured: HashSet::new(),
+            label,
         });
     }
 

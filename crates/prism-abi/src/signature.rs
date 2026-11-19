@@ -2122,8 +2122,12 @@ fn hash_expr_span_free(expr: &Expr, hasher: &mut DeterministicHasher) {
                 hash_expr_span_free(&branch.body, hasher);
             }
         }
-        ExprKind::Return(val) => {
+        ExprKind::Return(label, val) => {
             hasher.write_u8(20);
+            if let Some(label) = label {
+                hasher.write_u8(2);
+                hasher.write_str(&label.name);
+            }
             if let Some(v) = val {
                 hasher.write_u8(1);
                 hash_expr_span_free(v, hasher);

@@ -259,6 +259,10 @@ The parser MUST recognize newlines as expression and statement delimiters, parsi
 - **WHEN** a function block contains `return` followed by a newline and subsequent expression `42`
 - **THEN** `return` parses as returning unit `()`, and `42` parses as a separate statement
 
+#### Scenario: Return with a label
+- **WHEN** code contains `return@forEach\n` or `return@map 0\n`
+- **THEN** they parse as a `return` with the label `forEach` and no value, and with the label `map` and the value `0`: a label is the `@name` written against the keyword, without a space. Which lambda a label names is `type-system`'s ("A Return Inside a Lambda Names the Lambda")
+
 #### Scenario: Return with expression on same line
 - **WHEN** code contains `return 42\n`
 - **THEN** `42` parses as the returned value expression of `return`

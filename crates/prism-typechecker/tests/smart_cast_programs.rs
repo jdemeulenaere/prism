@@ -399,6 +399,31 @@ struct Printer {
 }
 
 impl Printer {
+    /// Writes the label of the lambda passed to `label` on every `return` of the lines from
+    /// `start` that has none: those of the lambda's own body, since a lambda nested in it has
+    /// labelled its own. A `return` leaves the innermost lambda only, and says so by its label
+    /// (`type-system`, "A Return Inside a Lambda Names the Lambda").
+    fn label_returns(&mut self, start: usize, label: &str) {
+        for line in &mut self.lines[start..] {
+            let mut labelled = String::with_capacity(line.len());
+            let mut rest = line.as_str();
+            while let Some(at) = rest.find("return") {
+                let end = at + "return".len();
+                labelled.push_str(&rest[..end]);
+                let before = rest[..at].chars().next_back();
+                let after = rest[end..].chars().next();
+                let is_word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+                if !is_word(before) && !is_word(after) && after != Some('@') {
+                    labelled.push('@');
+                    labelled.push_str(label);
+                }
+                rest = &rest[end..];
+            }
+            labelled.push_str(rest);
+            *line = labelled;
+        }
+    }
+
     fn line(&mut self, depth: usize, text: String) {
         self.lines.push(format!("{}{}", "    ".repeat(depth), text));
     }
@@ -513,17 +538,21 @@ impl Printer {
                 self.line(depth, "}".to_string());
             }
             Statement::Run(body, twice) => {
-                self.line(
-                    depth,
-                    format!("{} {{", if *twice { "twice" } else { "run" }),
-                );
+                let label = if *twice { "twice" } else { "run" };
+                self.line(depth, format!("{} {{", label));
+                let start = self.lines.len();
                 self.block(depth + 1, body);
+                self.label_returns(start, label);
                 self.line(depth, "}".to_string());
             }
+            // A stored lambda has no label, so its body is a `run` of its own, which a
+            // `return@run` leaves: the same as leaving the stored lambda.
             Statement::Lambda(index, body) => {
-                self.line(depth, format!("val g{} = {{", index));
+                self.line(depth, format!("val g{} = {{ run {{", index));
+                let start = self.lines.len();
                 self.block(depth + 1, body);
-                self.line(depth, "}".to_string());
+                self.label_returns(start, "run");
+                self.line(depth, "} }".to_string());
             }
             Statement::Call(index) => self.line(depth, format!("g{}()", index)),
             Statement::WhenConditions(branches, otherwise) => {

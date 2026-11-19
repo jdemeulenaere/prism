@@ -1,0 +1,9 @@
+// expect: E4005
+// run: 1
+import /prism/collections/for_each
+
+fun f(xs: List<List<Int>>) {
+    xs.forEach { row ->
+        row.forEach { if (it > 1) return }
+    }
+}

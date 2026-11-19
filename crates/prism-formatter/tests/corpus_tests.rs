@@ -217,7 +217,7 @@ fn with_comments_everywhere(source: &str) -> Option<String> {
             break;
         }
         out.push_str(&source[copied..token.span.start]);
-        if !is_template_text_level(&token.kind) {
+        if !is_template_text_level(&token.kind) && !is_return_label(&tokens, index) {
             if token.is_preceded_by_newline {
                 out.push_str(&format!("// line {}\n", index));
             }
@@ -228,6 +228,16 @@ fn with_comments_everywhere(source: &str) -> Option<String> {
     }
     out.push_str(&source[copied..]);
     Some(out)
+}
+
+/// Whether token `index` is the label of a `return@label`: the `@name` written against the
+/// keyword, which anything inserted between them would turn into an annotation of what follows
+/// (`syntax`, "Return with a label").
+fn is_return_label(tokens: &[Token], index: usize) -> bool {
+    index > 0
+        && matches!(tokens[index].kind, TokenKind::Annotation { .. })
+        && tokens[index - 1].kind == TokenKind::Return
+        && tokens[index - 1].span.end == tokens[index].span.start
 }
 
 /// Whether a token sits at the text level of a string template, where anything inserted before
@@ -247,13 +257,16 @@ fn is_template_text_level(kind: &TokenKind) -> bool {
 fn squeezed(source: &str) -> Option<String> {
     let tokens = Lexer::new(source).tokenize_all();
     let mut out = String::new();
-    for token in &tokens {
+    for (index, token) in tokens.iter().enumerate() {
         match token.kind {
             TokenKind::Eof => break,
             TokenKind::Error(_) => return None,
             _ => {}
         }
-        if !out.is_empty() && !is_template_text_level(&token.kind) {
+        if !out.is_empty()
+            && !is_template_text_level(&token.kind)
+            && !is_return_label(&tokens, index)
+        {
             out.push(if token.is_preceded_by_newline {
                 '\n'
             } else {

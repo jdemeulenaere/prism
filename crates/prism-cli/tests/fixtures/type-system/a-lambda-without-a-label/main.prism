@@ -1,0 +1,11 @@
+// expect: E4005
+// run: 1
+import /prism/core
+
+fun f() {
+    val show = { x: Int ->
+        if (x > 1) return
+        println(x)
+    }
+    show(1)
+}

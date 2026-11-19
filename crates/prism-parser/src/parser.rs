@@ -4657,7 +4657,32 @@ impl Parser {
     }
 
     fn parse_return(&mut self) -> Result<Expr, ParseError> {
-        let start = self.expect(TokenKind::Return)?.span;
+        let mut start = self.expect(TokenKind::Return)?.span;
+        // `return@label`: the label is written against the keyword, so the lexer's annotation
+        // token directly after `return` is the label and never an annotation of what follows.
+        let mut label = None;
+        if self.peek().span.start == start.end {
+            if let TokenKind::Annotation {
+                target,
+                name,
+                arguments,
+            } = self.peek_kind()
+            {
+                let span = self.peek().span;
+                if target.is_some() || arguments.is_some() {
+                    return Err(ParseError::new(
+                        "Expected a label after 'return@': write 'return@label', and a space before the returned value",
+                        span,
+                    ));
+                }
+                label = Some(Box::new(ReturnLabel {
+                    name: name.clone(),
+                    span,
+                }));
+                self.bump();
+                start = start.merge(span);
+            }
+        }
         // A value must start on the same line; anything else (`}`, `else`,
         // `,`, `)`, a newline...) ends a bare `return`.
         let has_value = !self.at_line_break() && Self::starts_expr(self.peek_kind());
@@ -4665,9 +4690,12 @@ impl Parser {
         if has_value {
             let val = self.parse_expr(Precedence::Lowest)?;
             let span = start.merge(val.span);
-            Ok(Expr::new(ExprKind::Return(Some(Box::new(val))), span))
+            Ok(Expr::new(
+                ExprKind::Return(label, Some(Box::new(val))),
+                span,
+            ))
         } else {
-            Ok(Expr::new(ExprKind::Return(None), start))
+            Ok(Expr::new(ExprKind::Return(label, None), start))
         }
     }
 

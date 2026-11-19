@@ -1,0 +1,5 @@
+error[E4005]: 'return@g' is not inside a lambda
+  --> main.prism:4:11
+    4 |     return@g
+      |           ^
+   = help: a label names the lambda a 'return' leaves, by the function the lambda is passed to; write 'return' to leave this function

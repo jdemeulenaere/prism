@@ -130,7 +130,7 @@ impl Reader<'_> {
             }),
             ExprKind::Block(_)
             | ExprKind::When { .. }
-            | ExprKind::Return(_)
+            | ExprKind::Return(..)
             | ExprKind::Break
             | ExprKind::Continue
             | ExprKind::Closure { .. }

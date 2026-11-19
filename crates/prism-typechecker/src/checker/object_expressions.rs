@@ -442,7 +442,7 @@ impl FreeNames<'_> {
                     }
                 });
             }
-            ExprKind::Return(value) => {
+            ExprKind::Return(_, value) => {
                 if let Some(value) = value {
                     self.expression(value);
                 }

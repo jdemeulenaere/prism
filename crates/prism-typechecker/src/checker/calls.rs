@@ -33,6 +33,7 @@ impl TypeChecker {
         span: Span,
         expected: Option<Type>,
     ) -> ExpressionId {
+        self.label_lambda_arguments(callee, args);
         if !args.iter().any(|arg| arg.is_spread) {
             return self.infer_call(callee, type_arguments, args, span, expected);
         }
@@ -47,6 +48,23 @@ impl TypeChecker {
             self.reject_spreads(args);
         }
         id
+    }
+
+    /// Records, for each lambda written as an argument of a call of a named function, that
+    /// name as the lambda's label (`forEach` for `xs.forEach { ... }`), which a `return@label`
+    /// in its body names. One entry per lambda argument, by where the lambda starts.
+    fn label_lambda_arguments(&mut self, callee: &Expr, args: &[CallArg]) {
+        let name = match &callee.kind {
+            ExprKind::Ident(name) => name,
+            ExprKind::MemberAccess { member, .. } => member,
+            _ => return,
+        };
+        for arg in args {
+            if matches!(arg.value.kind, ExprKind::Closure { .. }) {
+                self.lambda_labels
+                    .insert(arg.value.span.start, name.clone());
+            }
+        }
     }
 
     // Also ownership (`Heap(value)`, `Rc(value)`) and compose (`remember`).

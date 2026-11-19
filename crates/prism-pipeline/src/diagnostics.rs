@@ -709,6 +709,20 @@ pub fn format_type_error(path: &Path, source: Option<&str>, err: &TypeError) -> 
         TypeError::ReturnTypeMismatch { .. } => {
             out.push_str("   = help: return a value of the declared return type, or change the declared return type\n");
         }
+        TypeError::ReturnInLambda {
+            lambda, in_lambda, ..
+        } => match (lambda, in_lambda) {
+            (Some(lambda), _) => out.push_str(&format!(
+                "   = help: write 'return@{}' to leave the lambda; a 'return' leaves the innermost lambda only, until non-local returns exist\n",
+                lambda
+            )),
+            (None, true) => out.push_str(
+                "   = help: a lambda that is not passed to a named function has no label: make its result its last expression; a 'return' leaves the innermost lambda only, until non-local returns exist\n",
+            ),
+            (None, false) => out.push_str(
+                "   = help: a label names the lambda a 'return' leaves, by the function the lambda is passed to; write 'return' to leave this function\n",
+            ),
+        },
         TypeError::MissingReturnType { .. } => {
             out.push_str("   = help: declare the type it returns, as in ': Int', or write a block body, which returns 'Unit'; public and package functions with an expression body declare their return type for ABI extraction\n");
         }

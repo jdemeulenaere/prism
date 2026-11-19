@@ -530,7 +530,10 @@ fn erase_expression(expression: &mut Expr) {
                 erase_expression(&mut branch.body);
             }
         }
-        ExprKind::Return(value) => {
+        ExprKind::Return(label, value) => {
+            if let Some(label) = label {
+                erase(&mut label.span);
+            }
             if let Some(value) = value {
                 erase_expression(value);
             }

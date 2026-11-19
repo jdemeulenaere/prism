@@ -279,6 +279,19 @@ pub enum TypeError {
         help: Option<String>,
     },
 
+    /// E4005: A `return` that names no lambda it can leave. Without a label inside a lambda it
+    /// would have to leave the enclosing function, which no lambda can do until non-local
+    /// returns exist (`written` is `None`); with a label, the label is not the innermost
+    /// lambda's. `lambda` is the label of the innermost lambda around the `return`: the name of
+    /// the function it is passed to, `None` for a lambda passed to no named function, or
+    /// outside every lambda.
+    ReturnInLambda {
+        written: Option<String>,
+        lambda: Option<String>,
+        in_lambda: bool,
+        span: Span,
+    },
+
     /// E4006: Struct field not found or field access attempted on a non-struct type, or a method
     /// call `x.name()` with neither a field nor a visible extension function `name`.
     UnknownField {
@@ -942,6 +955,7 @@ impl TypeError {
             TypeError::ClosureParameterCount { .. } => "E4004",
             TypeError::ArgumentTypeMismatch { .. } => "E4004",
             TypeError::ReturnTypeMismatch { .. } => "E4005",
+            TypeError::ReturnInLambda { .. } => "E4005",
             TypeError::UnknownField { .. } => "E4006",
             TypeError::VisibilityViolation { .. }
             | TypeError::InternalDeclaration { .. }
@@ -1027,6 +1041,7 @@ impl TypeError {
             TypeError::BuiltinFunctionAsValue { span, .. } => *span,
             TypeError::ArgumentTypeMismatch { span, .. } => *span,
             TypeError::ReturnTypeMismatch { span, .. } => *span,
+            TypeError::ReturnInLambda { span, .. } => *span,
             TypeError::UnknownField { span, .. } => *span,
             TypeError::VisibilityViolation { span, .. }
             | TypeError::InternalDeclaration { span, .. }
@@ -1318,6 +1333,23 @@ impl TypeError {
                     "return type mismatch: expected '{}', found '{}'",
                     expected, found
                 )
+            }
+            TypeError::ReturnInLambda { written: None, .. } => {
+                "'return' without a label inside a lambda".to_string()
+            }
+            TypeError::ReturnInLambda {
+                written: Some(written),
+                in_lambda,
+                ..
+            } => {
+                if *in_lambda {
+                    format!(
+                        "'return@{}' does not name the lambda it is written in",
+                        written
+                    )
+                } else {
+                    format!("'return@{}' is not inside a lambda", written)
+                }
             }
             TypeError::UnknownField {
                 target_type,

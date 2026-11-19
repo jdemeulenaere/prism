@@ -146,7 +146,7 @@ impl TypeChecker {
             ClosureReturn::Expected(ret) => Some(ret),
             ClosureReturn::Inferred | ClosureReturn::InferredReferent => None,
         };
-        let prev = self.enter_closure(is_compose, expected_return.cloned(), missing);
+        let prev = self.enter_closure(is_compose, expected_return.cloned(), missing, span);
         let mut parameters = Vec::new();
         let mut receiver_context = None;
         for (index, ((name, parameter_span, kind), param_ty)) in
@@ -221,6 +221,7 @@ impl TypeChecker {
         is_compose: bool,
         expected_return: Option<Type>,
         missing_implicit_parameter: Option<MissingImplicitParameter>,
+        span: Span,
     ) -> EnclosingClosureContext {
         self.env.enter_scope();
         self.push_compose_context(is_compose);
@@ -233,7 +234,10 @@ impl TypeChecker {
                 missing_implicit_parameter,
             ),
         };
-        self.builder.open_closure();
+        // The label a `return@label` in the body names: the call this lambda is an argument of
+        // recorded it (`label_lambda_arguments`).
+        let label = self.lambda_labels.get(&span.start).cloned();
+        self.builder.open_closure(label);
         // A lambda's body may run later, more than once or not at all (D7 of `smart-casts`).
         self.builder.flow.enter_lambda();
         saved

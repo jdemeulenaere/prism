@@ -1,0 +1,5 @@
+error[E4005]: 'return@forEach' does not name the lambda it is written in
+  --> main.prism:10:31
+   10 |             if (it > 1) return@forEach
+      |                               ^
+   = help: write 'return@map' to leave the lambda; a 'return' leaves the innermost lambda only, until non-local returns exist

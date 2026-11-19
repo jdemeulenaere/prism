@@ -1,0 +1,24 @@
+// expect: ok
+// run: 0
+import /prism/collections/for_each
+import /prism/collections/list_of
+import /prism/collections/map
+import /prism/core
+
+fun count(xs: List<Int>): Int {
+    var n = 0
+    xs.forEach {
+        if (it > 1) return@forEach
+        n += 1
+    }
+    return n
+}
+
+fun main() {
+    val xs = listOf(1, 2, 3, 1)
+    println(count(xs))
+    println(xs.map {
+        if (it > 1) return@map 0
+        it
+    })
+}

@@ -398,7 +398,10 @@ pub enum ExprKind {
         target: Option<Box<Expr>>,
         branches: Vec<WhenBranch>,
     },
-    Return(Option<Box<Expr>>),
+    /// `return`, `return value`, `return@label` and `return@label value`. The label names the
+    /// lambda the `return` leaves, by the function the lambda is passed to (`return@forEach`).
+    /// Boxed, so that the rare label does not grow every expression.
+    Return(Option<Box<ReturnLabel>>, Option<Box<Expr>>),
     /// `break`: leaves the innermost enclosing loop. It has type `Nothing`.
     Break,
     /// `continue`: starts the next iteration of the innermost enclosing loop. It has type
@@ -467,6 +470,13 @@ pub enum TemplatePart {
     Text(String),
     /// A `$name` or `${...}` part.
     Expression(Expr),
+}
+
+/// The label of a `return@label`: its name and where it is written, `@` included.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ReturnLabel {
+    pub name: String,
+    pub span: Span,
 }
 
 /// A parameter of a closure `{ a, b -> ... }`: its name and where it is declared.
@@ -665,8 +675,16 @@ impl fmt::Display for Expr {
             ExprKind::Cast { expr, ty, safe } => {
                 write!(f, "({} {} {})", expr, if *safe { "as?" } else { "as" }, ty)
             }
-            ExprKind::Return(Some(val)) => write!(f, "return {}", val),
-            ExprKind::Return(None) => write!(f, "return"),
+            ExprKind::Return(label, value) => {
+                write!(f, "return")?;
+                if let Some(label) = label {
+                    write!(f, "@{}", label.name)?;
+                }
+                match value {
+                    Some(value) => write!(f, " {}", value),
+                    None => Ok(()),
+                }
+            }
             ExprKind::Break => write!(f, "break"),
             ExprKind::Continue => write!(f, "continue"),
             ExprKind::Closure {
