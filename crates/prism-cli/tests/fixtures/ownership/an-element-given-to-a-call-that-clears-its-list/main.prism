@@ -1,0 +1,17 @@
+// expect: ok
+// run: 0
+import /prism/collections/mutable_list_of
+import /prism/core
+
+class Child(val id: Int)
+
+// The callee clears the list its argument was read from: the caller holds the element.
+fun clearing(xs: MutableList<Child>, c: Child): Int {
+    xs.clear()
+    return c.id
+}
+
+fun main() {
+    val xs = mutableListOf(Child(7))
+    println(clearing(xs, xs[0]))
+}

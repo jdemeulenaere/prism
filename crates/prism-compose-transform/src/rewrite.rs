@@ -287,6 +287,7 @@ impl<'a> Rewriter<'a> {
                 destination,
                 target: Some(next),
                 is_compose: false,
+                owned_parameters: prism_mir::OwnedParameters::None,
             },
             span,
         );
@@ -670,6 +671,7 @@ impl<'a> Rewriter<'a> {
                 destination,
                 target,
                 is_compose,
+                owned_parameters,
             } if builtin.is_compose_runtime() => {
                 let call = IntrinsicCall {
                     builtin,
@@ -715,6 +717,7 @@ impl<'a> Rewriter<'a> {
                             destination,
                             target,
                             is_compose,
+                            owned_parameters,
                         },
                         span,
                     );
@@ -729,6 +732,7 @@ impl<'a> Rewriter<'a> {
                 destination,
                 target,
                 is_compose: true,
+                owned_parameters,
             } if self.body.is_compose => {
                 let wrapped = self.start_call_site_group(span);
                 let words = self.change_words(&arguments, span);
@@ -762,6 +766,7 @@ impl<'a> Rewriter<'a> {
                         destination,
                         target: call_target,
                         is_compose: true,
+                        owned_parameters,
                     },
                     span,
                 );

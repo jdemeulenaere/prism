@@ -649,7 +649,9 @@ fn string_operations_give_their_results() {
         assert_eq!(texts, ["-42", "1.0E7", "true", "é"]);
         for (word, expected) in [("two", 2), ("one", 1), ("three", 0)] {
             // The callee owns its `String` parameter and releases it.
-            assert_eq!(pick(SharedString::new(word).into_owned()), expected);
+            // `pick` is lent its string (D3 of `count-optimizer`).
+            let word = SharedString::new(word);
+            assert_eq!(pick(word.reference()), expected);
         }
     });
 }
@@ -1865,8 +1867,9 @@ fn shadow_slot(ir: &str) -> Option<String> {
 }
 
 /// code-generation: "A frame and its records in the IR dump" (D2 to D6 of `error-unwinding`):
-/// `f` links a frame recording `t` and `s`, sets the record of `t` after the concatenation and
-/// clears it before `t`'s drop, and unlinks before it returns.
+/// `f` links a frame recording `t` and not the lent `s` (D7 of `count-optimizer`), sets the
+/// record of `t` after the concatenation and clears it before `t`'s drop, and unlinks before it
+/// returns.
 #[test]
 fn a_frame_and_its_records_in_the_ir_dump() {
     let file =
@@ -1875,10 +1878,10 @@ fn a_frame_and_its_records_in_the_ir_dump() {
     let ir = function_ir(&dump, "main::f");
     let slot = shadow_slot(ir).unwrap_or_else(|| panic!("no frame linked in\n{}", ir));
     assert!(ir.contains("symbol %\"main#shadow"), "{}", ir);
-    // Two records after the link and the table: words 2 and 3, `t` first (descending rank).
+    // One record after the link and the table, word 2: `t`. The lent `s` has none.
     let record = |index: usize| format!("stack_addr.i64 {}+{}", slot, 8 * (2 + index));
-    assert!(ir.contains(&record(0)) && ir.contains(&record(1)), "{}", ir);
-    assert!(!ir.contains(&record(2)), "{}", ir);
+    assert!(ir.contains(&record(0)), "{}", ir);
+    assert!(!ir.contains(&record(1)), "{}", ir);
     // The record of `t` is set once the concatenation wrote it.
     let lines: Vec<&str> = ir.lines().map(str::trim).collect();
     let concatenate = lines
@@ -1932,56 +1935,93 @@ fn no_frame_without_a_value_to_release() {
     }
 }
 
-/// code-generation: "A temporary moved before anything can raise": `f` keeps no record for
-/// the concatenation, which `take` owns from the call on, so it links no frame.
+/// code-generation: "A temporary moved before anything can raise": `take` neither records nor
+/// releases `s`, which it is lent; `f` records the concatenation's temporary across the call
+/// and releases it after the call, the one case where the lent convention moves a record from
+/// the callee to the caller (D3 of `count-optimizer`).
 #[test]
 fn a_temporary_moved_before_anything_can_raise() {
     let file =
         lower_source("fun take(s: String): Int = s.length\nfun f(): Int = take(\"a\" + \"b\")\n");
     let dump = crate::dump::dump_file(&file).expect("it lowers");
+    let take = function_ir(&dump, "main::take");
+    assert!(!take.contains("prism_rt_shadow_head"), "{}", take);
+    assert!(!take.contains("#shadow"), "{}", take);
+    assert!(!take.contains("prism_rt_object_release"), "{}", take);
     let ir = function_ir(&dump, "main::f");
-    let Some(frame) = shadow_slot(ir) else {
-        return;
-    };
-    // The concatenation's result, `vR = call fnC(...)`, a reference (D1 of
-    // `strings-as-objects`), is given to `take` as it is: never stored, so no record holds it.
+    let slot = shadow_slot(ir).unwrap_or_else(|| panic!("no frame linked in\n{}", ir));
+    // The concatenation's result, `vR = call fnC(...)`, is stored in its record once it is
+    // made, and so held across the call of `take`.
     let lines: Vec<&str> = ir.lines().map(str::trim).collect();
     let concatenate = lines
         .iter()
         .find(|line| line.contains("= %\"prism_rt_string_concatenate\""))
         .and_then(|line| line.split(" = ").next())
         .expect("the concatenation's import");
-    let result = lines
+    let concatenation = lines
         .iter()
-        .find(|line| line.contains(&format!("= call {}(", concatenate)))
-        .and_then(|line| line.split(" = ").next())
+        .position(|line| line.contains(&format!("= call {}(", concatenate)))
         .expect("the concatenation");
-    let _ = frame;
-    for line in &lines {
-        let Some(rest) = line.strip_prefix("store notrap ") else {
-            continue;
-        };
-        let stored = rest
-            .trim_start_matches("aligned ")
-            .split(", ")
-            .next()
-            .unwrap_or("");
-        assert!(
-            stored != result,
-            "the concatenation's temporary is stored:\n{}",
-            ir
-        );
-    }
+    assert!(
+        lines[concatenation..]
+            .iter()
+            .take(6)
+            .any(|line| line.contains(&format!("stack_addr.i64 {}+", slot))),
+        "the concatenation's temporary is not recorded:\n{}",
+        ir
+    );
+    // It is released in `f`, after the call: in line, through the runtime where it was the
+    // last reference.
+    assert!(ir.contains("prism_rt_object_release"), "{}", ir);
 }
 
-/// code-generation: "An argument released by an error at the entry": `name` links its frame
+/// The lowering before the lent convention kept no record for a temporary its callee owned;
+/// what is left of that test: a single-owner temporary moved into a call is still never stored.
+#[test]
+fn a_single_owner_temporary_moved_before_anything_can_raise() {
+    let file = lower_source(
+        "fun take(s: Heap<Int>): Int = 1\nfun make(): Heap<Int> = Heap(1)\nfun f(): Int = take(make())\n",
+    );
+    let dump = crate::dump::dump_file(&file).expect("it lowers");
+    let ir = function_ir(&dump, "main::f");
+    assert!(!ir.contains("#shadow"), "{}", ir);
+}
+
+/// code-generation: "A lent argument is not recorded" (D7 of `count-optimizer`): `name` links
+/// no frame and defines no table, and retains `s` once for its result.
+#[test]
+fn a_lent_argument_is_not_recorded() {
+    let file = lower_source("fun name(s: String): String = s\n");
+    let dump = crate::dump::dump_file(&file).expect("it lowers");
+    let ir = function_ir(&dump, "main::name");
+    assert!(!ir.contains("prism_rt_shadow_head"), "{}", ir);
+    assert!(!ir.contains("#shadow"), "{}", ir);
+    assert_eq!(ir.matches("iconst.i64 0x0001_0000\n").count(), 1, "{}", ir);
+    assert!(!ir.contains("prism_rt_object_release"), "{}", ir);
+}
+
+/// code-generation: "A member of a class links no frame" (D7 of `count-optimizer`): the
+/// receiver is lent, so `bump` holds nothing to release.
+#[test]
+fn a_member_of_a_class_links_no_frame() {
+    let file = lower_source(
+        "class Counter { var count: Int = 0; fun bump(by: Int): Int { count += by; return count } }\n",
+    );
+    let dump = crate::dump::dump_file(&file).expect("it lowers");
+    let ir = function_ir(&dump, "main::main.Counter.bump");
+    assert!(!ir.contains("prism_rt_shadow_head"), "{}", ir);
+    assert!(!ir.contains("#shadow"), "{}", ir);
+    assert!(!ir.contains("prism_rt_object_release"), "{}", ir);
+}
+
+/// code-generation: "An argument released by an error at the entry": `size` links its frame
 /// only in the cold block where its stack check fails, and its other path stores nothing for
 /// it.
 #[test]
 fn an_argument_released_by_an_error_at_the_entry() {
-    let file = lower_source("fun name(s: String): String = s\n");
+    let file = lower_source("struct Label { val text: String }\nfun size(l: Label): Int = 1\n");
     let dump = crate::dump::dump_file(&file).expect("it lowers");
-    let ir = function_ir(&dump, "main::name");
+    let ir = function_ir(&dump, "main::size");
     let slot = shadow_slot(ir).unwrap_or_else(|| panic!("no frame linked in\n{}", ir));
     // Every use of the frame's slot is in cold blocks.
     let mut cold = false;

@@ -1,0 +1,14 @@
+// expect: ok
+
+// `use` is lent `n`: it neither drops nor records it. `f` holds the argument in a temporary
+// that owns a share, passes an uncounted copy of it, and drops the temporary once the call
+// returned (`count-optimizer`, D3 and D4).
+class Node(val id: Int)
+
+fun use(n: Node): Int = n.id
+
+fun f(): Int {
+    val n = Node(1)
+    val m = n
+    return use(m)
+}

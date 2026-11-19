@@ -12,8 +12,8 @@
 //! word operations, which reach their descriptors' entries. A `Copy` struct is compared by its
 //! equality, hashed and printed as a nested data class would be.
 //!
-//! Like any member, each takes its receiver, and `equals` its argument, as owned values, and
-//! releases them before it returns.
+//! Like any member, each is lent its receiver, and `equals` its argument (D3 of
+//! `count-optimizer`): it releases neither.
 //!
 //! Compile-time cost: one function per generated member, linear in the properties.
 
@@ -190,9 +190,9 @@ impl<M: Module> UnitContext<'_, M> {
         // properties), for about 0.06 ms of compile time per class.
         if let (Some(table), 0, false) = (table, data.inherited & member.bit(), lent) {
             let entry = match member {
-                DataMember::Equals => "prism_rt_data_equals_owned",
-                DataMember::HashCode => "prism_rt_data_hash_owned",
-                DataMember::ToString => "prism_rt_data_text_owned",
+                DataMember::Equals => "prism_rt_data_equals_member",
+                DataMember::HashCode => "prism_rt_data_hash_member",
+                DataMember::ToString => "prism_rt_data_text_member",
             };
             let config = self.module.target_config();
             let mut builder = FunctionBuilder::new(&mut function, builder_context);
@@ -284,11 +284,6 @@ impl<M: Module> UnitContext<'_, M> {
                 .ins()
                 .load(pointer, MemFlagsData::trusted(), slot, 0);
             if lent {
-                let retain = self.runtime_function("prism_rt_word_retain")?;
-                let retain = self.module.declare_func_in_func(retain, builder.func);
-                for argument in &arguments {
-                    builder.ins().call(retain, &[*argument]);
-                }
                 let signature = builder.func.signature.clone();
                 let signature = builder.import_signature(signature);
                 let call = builder.ins().call_indirect(signature, code, &arguments);
@@ -331,14 +326,13 @@ impl<M: Module> UnitContext<'_, M> {
         }
         // Glue that compares, hashes or prints a property of the class's own type (a data
         // class holding itself through a `var`) calls itself: it checks the stack as a body
-        // does, releasing what it owns, so the recursion raises "stack overflow".
+        // does, so the recursion raises "stack overflow". It owns nothing to release: its
+        // operands are lent (D3 of `count-optimizer`).
         if recursive {
-            let owned: &[Value] = if lent { &[] } else { &arguments };
-            self.data_table_stack_check(&mut builder, owned)?;
+            self.data_table_stack_check(&mut builder, &[])?;
         }
-        // The member `equals` owns its operands: it calls its lent form, which compares in
-        // place, through the protected call, releases them, and raises an error an override
-        // raised then, holding nothing (D4).
+        // The member `equals` calls its lent form, which compares in place, through the
+        // protected call, and raises an error an override raised (D4).
         if member == DataMember::Equals && !lent {
             let (this, other) = (arguments[0], arguments[1]);
             let lent_signature = builder.func.signature.clone();
@@ -349,10 +343,6 @@ impl<M: Module> UnitContext<'_, M> {
             let code = builder.ins().func_addr(pointer, lent_function);
             let (word, result) =
                 crate::errors::protected_call(&mut builder, self, code, &[this, other])?;
-            let release = self.runtime_function("prism_rt_word_release")?;
-            let release = self.module.declare_func_in_func(release, builder.func);
-            builder.ins().call(release, &[this]);
-            builder.ins().call(release, &[other]);
             crate::errors::raise_if_error(&mut builder, self, word)?;
             let result = builder.ins().ireduce(types::I8, result);
             builder.ins().return_(&[result]);
@@ -421,10 +411,6 @@ impl<M: Module> UnitContext<'_, M> {
                     properties(lowering, object)
                         .map(|reads| reads.into_iter().map(|(_, read)| read).collect::<Vec<_>>())
                 })?;
-                if !lent {
-                    lowering.release(this)?;
-                    lowering.release(other)?;
-                }
                 lowering.builder.ins().return_(&[result]);
             }
             DataMember::HashCode => {
@@ -445,7 +431,6 @@ impl<M: Module> UnitContext<'_, M> {
                     Some(hash) => hash,
                     None => lowering.builder.ins().iconst(types::I32, 0),
                 };
-                lowering.release(this)?;
                 let nothing = lowering.builder.ins().iconst(lowering.context.pointer, 0);
                 lowering.call("prism_rt_raise_pending_releasing", &[nothing])?;
                 lowering.builder.ins().return_(&[hash]);
@@ -468,7 +453,6 @@ impl<M: Module> UnitContext<'_, M> {
                 text.push(')');
                 parts.push(lowering.literal(&text)?);
                 let string = lowering.template(&parts)?;
-                lowering.release(this)?;
                 lowering.call("prism_rt_raise_pending_releasing", &[string])?;
                 lowering.builder.ins().return_(&[string]);
             }

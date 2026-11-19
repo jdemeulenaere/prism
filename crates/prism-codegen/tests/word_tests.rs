@@ -355,14 +355,13 @@ fn every_kind_of_word_against_every_kind_of_type() {
             assert_eq!(count_word(word), ONE_REFERENCE);
         }
 
-        // Safe casts that consume the word: the share itself for a word of the type, and
-        // `null` for any other, whose reference is given up.
+        // Safe casts of a word the function is lent (D3 of `count-optimizer`): one more
+        // reference to the share for a word of the type, which the caller owns, and `null`
+        // for any other.
         let as_share: extern "C" fn(u64) -> u64 = std::mem::transmute(address(&program, "asShare"));
         let as_todo: extern "C" fn(u64) -> u64 = std::mem::transmute(address(&program, "asTodo"));
         let as_any: extern "C" fn(u64) -> u64 = std::mem::transmute(address(&program, "asAny"));
         for (name, word) in words {
-            // One more reference, which the cast consumes.
-            prism_runtime::prism_rt_word_retain(word);
             let share = as_share(word);
             assert_eq!(
                 share,
@@ -371,7 +370,6 @@ fn every_kind_of_word_against_every_kind_of_type() {
                 name
             );
             prism_rt_word_release(share);
-            prism_runtime::prism_rt_word_retain(word);
             let todo = as_todo(word);
             assert_eq!(
                 todo,
@@ -380,8 +378,7 @@ fn every_kind_of_word_against_every_kind_of_type() {
                 name
             );
             prism_rt_word_release(todo);
-            // Every word but `null` is an `Any`.
-            prism_runtime::prism_rt_word_retain(word);
+            // Every word but `null` is an `Any`: one more reference to it, released below.
             assert_eq!(as_any(word), word, "asAny of {}", name);
             prism_rt_word_release(word);
         }
@@ -493,13 +490,14 @@ fn tracing_visits_words_that_are_references() {
         d: u64,
     }
     VISITS.lock().unwrap().clear();
-    // SAFETY: the signatures are those of the functions above; `build` consumes the share it
-    // is given, and the slot is live until its release.
+    // SAFETY: the signatures are those of the functions above; `build` is lent the share it
+    // is given and takes one of its own for the slot, which is live until its release.
     unsafe {
         let share: extern "C" fn() -> u64 = std::mem::transmute(address(&program, "share"));
         let build: extern "C" fn(u64) -> *mut u8 = std::mem::transmute(address(&program, "build"));
         let given = share();
         let object = build(given);
+        prism_rt_word_release(given);
         let slot = &*(object as *const Slot);
         assert_eq!(slot.a, narrow(BOOLEAN, 1));
         assert_eq!(slot.b, 0);

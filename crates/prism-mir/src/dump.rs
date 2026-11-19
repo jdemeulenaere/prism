@@ -794,6 +794,7 @@ pub(crate) mod tests {
             body_key: None,
             requests_instances: false,
             lent_locals: Vec::new(),
+            owned_arguments: crate::OwnedParameters::None,
             caller_location: false,
             span: span(1, 1),
         };

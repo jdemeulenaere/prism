@@ -29,3 +29,28 @@ A body MUST link its shadow frame and set the records of the arguments it owns (
 #### Scenario: A lent argument is not recorded
 - **WHEN** `fun name(s: String): String = s` is declared and `prism dump-clif main.prism` runs
 - **THEN** `name` links no shadow frame, defines no table, and retains `s` once for its result
+
+### Requirement: A Share Is a Pointer to the Contents of a Counted Allocation
+An `Rc<T>` value MUST be a non-null pointer to the contents of one object, made by the runtime where the share is constructed. Reads through a share MUST be those of a box. `Rc<T>?` MUST stay one pointer, `null` being 0. A clone MUST add one reference to the count word in place, with no glue. Dropping a share MUST call `prism_rt_object_release` with it, or `prism_rt_object_release_at`, the one drop glue of every `Rc` type, with its place's address.
+
+#### Scenario: Share glue in the IR dump
+- **WHEN** `prism dump-clif main.prism` runs on a file declaring `struct Todo { val title: String }` and `fun f(t: Rc<Todo>): Int { val u = t.clone(); return 1 }`
+- **THEN** `main::f` adds 65536 to the count word, 16 bytes before the contents, in place, and drops the clone `u` by subtracting it in place, with a call of `prism_rt_object_release` only where the count was one; its parameter is lent and never released; the dump prints no `main#clone(Rc<main::Todo>)`, no `main#drop(Rc<main::Todo>)` and no `main#drop(main::Todo)`
+
+### Requirement: Words Are Retained in Place and Released by the Runtime
+Cloning an `Any` held in a local MUST, when the word is a reference, add one reference to its object's count word in place, and copy the word. Dropping one MUST test the word in place and call `prism_rt_object_release` only when it is a reference: `null` and an immediate MUST cost no call. The drop, clone and equality glue of the type `Any` MUST be the runtime's `prism_rt_word_release_at`, `prism_rt_word_clone_at` and `prism_rt_word_equals_at`: no unit generates glue for `Any` itself.
+
+#### Scenario: Counting a word in the IR dump
+- **WHEN** `fun f(x: &Any): Any { val y = x.clone(); return y }`, `fun g(x: &Any) { val y = x.clone() }` and `fun h(x: Any) {}` are declared and `prism dump-clif main.prism` runs
+- **THEN** `f` adds 65536 to the 8 bytes found 16 before the address in the word, on a path taken only when the word is a reference (not 0, bit 0 clear); `g` calls `prism_rt_object_release` once with its clone, on such a path too; `h`, which is lent its parameter, calls no release; and the dump prints no `main#drop(Any)` and no `main#clone(Any)`
+
+#### Scenario: Glue of a list of words
+- **WHEN** `fun f(xs: List<Any?>): List<Any?> = xs.clone()` is declared and `prism dump-clif main.prism` runs
+- **THEN** `main#clone(List<Any?>)` and `main#drop(List<Any?>)` call `prism_rt_word_clone_at` and `prism_rt_word_release_at` for each element, and no other glue
+
+### Requirement: Sharing and Releasing a String
+A share of a string place MUST load the reference and add one reference to its object's count word in place, with no call, after a test for `null` when the place is a `String?`. A drop of a string MUST call `prism_rt_object_release`, or `prism_rt_object_release_at` as drop glue. No unit MUST generate drop, clone or equality glue for `String` itself.
+
+#### Scenario: A share is counted in place
+- **WHEN** `fun twice(s: String): String { val t = s; return t + s }` is declared and `prism dump-clif main.prism` runs
+- **THEN** the body of `twice` adds to a count word in place where `t` is initialized, calls the runtime's concatenation once and its object release for `t` alone, since `s` is lent, and calls no clone function

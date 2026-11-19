@@ -1,0 +1,7 @@
+// expect: ok
+
+// A struct is a single-owner value: `size` owns `l` and drops it, as the elaborated MIR does
+// (`count-optimizer`, D1).
+struct Label { val text: String }
+
+fun size(l: Label): Int = 1

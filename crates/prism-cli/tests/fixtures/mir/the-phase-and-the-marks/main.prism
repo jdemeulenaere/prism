@@ -1,0 +1,6 @@
+// expect: ok
+
+// The dump starts with `phase counted` and marks the lent `n` of `use`.
+class Node(val id: Int)
+
+fun use(n: Node): Int = n.id

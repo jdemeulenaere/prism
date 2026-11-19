@@ -1,0 +1,20 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Child(val id: Int)
+
+class Holder(var child: Child)
+
+// The callee replaces the property its argument was read from: the caller holds a reference
+// to the old child until `replace` returns.
+fun replace(h: Holder, c: Child): Int {
+    h.child = Child(9)
+    return c.id
+}
+
+fun main() {
+    val h = Holder(Child(1))
+    println(replace(h, h.child))
+    println(h.child.id)
+}

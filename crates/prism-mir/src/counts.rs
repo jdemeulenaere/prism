@@ -24,11 +24,87 @@ use std::sync::{Mutex, OnceLock};
 /// share (`Rc<_>`), a string, an array, a word (`Any`, an interface value, a class's type
 /// parameter, a function's bounded one), or the nullable of one. Every other type that needs a
 /// drop is single-owner, and the pass never touches its drops.
+///
+/// A type a call declares for a parameter is read as its body has it: a class type as the
+/// share of its contents, an interface type and a class's type parameter as the word they are
+/// lowered to (`Type::lowered_classes`), so that a caller and its callee decide alike what is
+/// lent (D3).
 pub fn is_counted(ty: &Type) -> bool {
+    let object = |ty: &Type| {
+        matches!(
+            ty,
+            Type::Rc(_) | Type::Class { .. } | Type::Interface { .. }
+        ) || ty.is_class_parameter()
+    };
     match ty {
-        Type::Rc(_) => true,
-        Type::Nullable(inner) if matches!(**inner, Type::Rc(_)) => true,
-        other => other.is_counted_reference(),
+        Type::Nullable(inner) if object(inner) => true,
+        other => object(other) || other.is_counted_reference(),
+    }
+}
+
+/// Whether `callee` is a Prism body, which takes its counted parameters by the fixed
+/// conventions (D3): lent, but for what a constructor or an initializer of a class owns. An
+/// external, a built-in and a composer operation keep their own conventions, entry by entry:
+/// what a call moves to one of them is theirs.
+pub fn follows_conventions(callee: &Callee) -> bool {
+    matches!(
+        callee,
+        Callee::Function(_) | Callee::Value(..) | Callee::Default { .. } | Callee::Dispatched(_)
+    )
+}
+
+/// Whether a parameter declared `ty` by a callee called with `type_arguments` is of a counted
+/// type, as the callee's body, or its instance for those arguments, has it.
+fn counted_parameter(ty: &Type, type_arguments: &[Type]) -> bool {
+    if type_arguments.is_empty() {
+        is_counted(ty)
+    } else {
+        is_counted(&ty.substitute(type_arguments))
+    }
+}
+
+/// Whether the call `call` lends its argument `index` (D3, D4): the callee is a Prism body
+/// that does not own the parameter, whose type is counted. The caller then holds the
+/// reference for the whole call, and releases it after the call when it owns it.
+pub fn lends_argument(call: &TerminatorKind, index: usize) -> bool {
+    let TerminatorKind::Call {
+        callee,
+        arguments,
+        parameters,
+        type_arguments,
+        owned_parameters,
+        ..
+    } = call
+    else {
+        return false;
+    };
+    follows_conventions(callee)
+        && !owned_parameters.owns(index, arguments.len())
+        && parameters
+            .get(index)
+            .is_some_and(|ty| counted_parameter(ty, type_arguments))
+}
+
+/// Whether argument local `local` of `body` is lent to it (D3): a counted parameter or
+/// receiver the body does not own, which it neither releases nor records.
+pub fn is_lent_argument(body: &Body, local: LocalId) -> bool {
+    let index = local.0 as usize;
+    index >= 1
+        && index <= body.argument_count
+        && !body.owned_arguments.owns(index - 1, body.argument_count)
+        && is_counted(&body.locals[local].ty)
+}
+
+/// The lent arguments of `body` (D3), marked in `lent`, which is given its length when there
+/// is one: in every mode, since a convention is no removal.
+fn mark_lent_arguments(body: &Body, lent: &mut Vec<bool>) {
+    for index in 1..=body.argument_count {
+        if is_lent_argument(body, LocalId(index as u32)) {
+            if lent.is_empty() {
+                lent.resize(body.locals.len(), false);
+            }
+            lent[index] = true;
+        }
     }
 }
 
@@ -518,14 +594,18 @@ pub fn lent_locals_in(
     decisions: &Decisions,
 ) -> Vec<bool> {
     let body = &file.bodies[id];
+    let mut lent = Vec::new();
+    mark_lent_arguments(body, &mut lent);
     if mode.is_naive() || !(mode.enables(Rule::Fusion) || mode.enables(Rule::Immediates)) {
-        return Vec::new();
+        return lent;
     }
     let fused = fuse(file, id, body, continued, mode, decisions);
     if fused.is_empty() {
-        return Vec::new();
+        return lent;
     }
-    let mut lent = vec![false; body.locals.len()];
+    if lent.is_empty() {
+        lent.resize(body.locals.len(), false);
+    }
     for fusion in fused {
         lent[fusion.local.0 as usize] = true;
     }
@@ -539,16 +619,22 @@ pub fn count_body<'a>(
     decisions: &Decisions,
 ) -> Cow<'a, Body> {
     let body = &file.bodies[id];
-    if mode.is_naive() || !(mode.enables(Rule::Fusion) || mode.enables(Rule::Immediates)) {
-        return Cow::Borrowed(body);
-    }
-    let continued = continued_blocks(body);
-    let fused = fuse(file, id, body, &continued, mode, decisions);
-    if fused.is_empty() {
+    let fused =
+        if mode.is_naive() || !(mode.enables(Rule::Fusion) || mode.enables(Rule::Immediates)) {
+            Vec::new()
+        } else {
+            let continued = continued_blocks(body);
+            fuse(file, id, body, &continued, mode, decisions)
+        };
+    let mut lent = Vec::new();
+    mark_lent_arguments(body, &mut lent);
+    if fused.is_empty() && lent.is_empty() && !lends_some_argument(body) {
         return Cow::Borrowed(body);
     }
     let mut counted = body.clone();
-    counted.lent_locals = vec![false; counted.locals.len()];
+    lent.resize(counted.locals.len(), false);
+    counted.lent_locals = lent;
+    apply_conventions(&mut counted, &file.types);
     for fusion in fused {
         counted.lent_locals[fusion.local.0 as usize] = true;
         if let Some((block, index)) = fusion.share {
@@ -566,6 +652,298 @@ pub fn count_body<'a>(
         }
     }
     Cow::Owned(counted)
+}
+
+/// Whether some call of `body` lends an argument it moves: what the conventions rewrite.
+fn lends_some_argument(body: &Body) -> bool {
+    body.blocks
+        .iter()
+        .any(|(_, data)| match &data.terminator.kind {
+            call @ TerminatorKind::Call {
+                callee, arguments, ..
+            } if follows_conventions(callee) => {
+                arguments.iter().enumerate().any(|(index, argument)| {
+                    matches!(argument, Operand::Move(..)) && lends_argument(call, index)
+                })
+            }
+            _ => false,
+        })
+}
+
+/// Whether `place` is a lent argument of `body`, or its payload, reached without a reference.
+fn is_lent_argument_place(body: &Body, place: &Place) -> bool {
+    !place.projections.contains(&Projection::Deref) && is_lent_argument(body, place.local)
+}
+
+/// Writes the conventions of D3 and D4 into `body`, whose lent arguments are marked: what the
+/// backend does when it lowers the composed body with the pass's lent set.
+///
+/// - **Callee**: a drop of a lent argument is deleted, and a move of one into an owned
+///   position is a move of a share of it.
+/// - **Caller**: an argument a call lends is passed as an uncounted copy; what the caller
+///   owned of it (a temporary's share, an owned result) is dropped once the call returned, in
+///   blocks of their own on the call's return edge. A lent local passed on, and a literal, hold
+///   no count to drop.
+fn apply_conventions(body: &mut Body, types: &TypeTable) {
+    // The locals from here on are the shares this function makes.
+    let first_share = body.locals.len();
+    for index in 0..body.blocks.len() {
+        let block = BlockId(index as u32);
+        // Callee: drops of lent arguments.
+        if let TerminatorKind::Drop { place, target } = &body.blocks[block].terminator.kind {
+            if place.projections.is_empty() && body.is_lent(place.local) {
+                body.blocks[block].terminator.kind = TerminatorKind::Goto(*target);
+            }
+        }
+        // Callee: moves of lent arguments in statements.
+        let mut statement = 0;
+        while statement < body.blocks[block].statements.len() {
+            let span = body.blocks[block].statements[statement].span;
+            let mut moved: Vec<Place> = Vec::new();
+            if let StatementKind::Assign(_, rvalue) = &body.blocks[block].statements[statement].kind
+            {
+                if let Rvalue::Use(Operand::Move(place, _)) = &**rvalue {
+                    if is_lent_argument_place(body, place) {
+                        let place = place.clone();
+                        if let StatementKind::Assign(_, rvalue) =
+                            &mut body.blocks[block].statements[statement].kind
+                        {
+                            **rvalue = Rvalue::Share(place);
+                        }
+                        statement += 1;
+                        continue;
+                    }
+                }
+                for place in rvalue_moves(rvalue) {
+                    if is_lent_argument_place(body, place) {
+                        moved.push(place.clone());
+                    }
+                }
+            }
+            for place in moved {
+                let share = share_of(body, types, &place, span);
+                if let StatementKind::Assign(_, rvalue) =
+                    &mut body.blocks[block].statements[statement].kind
+                {
+                    replace_move(rvalue, &place, share);
+                }
+                let statements = &mut body.blocks[block].statements;
+                statements.insert(
+                    statement + 1,
+                    Statement {
+                        kind: StatementKind::StorageDead(share),
+                        span,
+                    },
+                );
+                statements.insert(
+                    statement,
+                    Statement {
+                        kind: StatementKind::Assign(
+                            Place::local(share),
+                            Box::new(Rvalue::Share(place)),
+                        ),
+                        span,
+                    },
+                );
+                statements.insert(
+                    statement,
+                    Statement {
+                        kind: StatementKind::StorageLive(share),
+                        span,
+                    },
+                );
+                statement += 2;
+            }
+            // Past the statement and the ends of the shares' storage after it.
+            statement += 1;
+            while matches!(
+                body.blocks[block].statements.get(statement),
+                Some(Statement {
+                    kind: StatementKind::StorageDead(local),
+                    ..
+                }) if local.0 as usize >= first_share
+            ) {
+                statement += 1;
+            }
+        }
+        // The call: what it lends, and what it moves of the lent arguments into owned
+        // positions.
+        let span = body.blocks[block].terminator.span;
+        let mut held: Vec<Place> = Vec::new();
+        let mut shared: Vec<(usize, Place)> = Vec::new();
+        if let call @ TerminatorKind::Call { arguments, .. } = &body.blocks[block].terminator.kind {
+            for (position, argument) in arguments.iter().enumerate() {
+                let Operand::Move(place, _) = argument else {
+                    continue;
+                };
+                if lends_argument(call, position) {
+                    if !(body.is_lent(place.local)
+                        && !place.projections.contains(&Projection::Deref))
+                    {
+                        held.push(place.clone());
+                    }
+                } else if is_lent_argument_place(body, place) {
+                    shared.push((position, place.clone()));
+                }
+            }
+        } else {
+            continue;
+        }
+        for (position, place) in shared {
+            let share = share_of(body, types, &place, span);
+            body.blocks[block].statements.push(Statement {
+                kind: StatementKind::StorageLive(share),
+                span,
+            });
+            body.blocks[block].statements.push(Statement {
+                kind: StatementKind::Assign(Place::local(share), Box::new(Rvalue::Share(place))),
+                span,
+            });
+            if let TerminatorKind::Call { arguments, .. } = &mut body.blocks[block].terminator.kind
+            {
+                arguments[position] = Operand::Move(Place::local(share), span);
+            }
+        }
+        // The drops of what the call was lent, on its return edge.
+        let mut next = match &body.blocks[block].terminator.kind {
+            TerminatorKind::Call { target, .. } => *target,
+            _ => None,
+        };
+        if let Some(target) = next {
+            let mut entry = target;
+            for place in held.iter().rev() {
+                entry = body.blocks.alloc(BasicBlock {
+                    statements: Vec::new(),
+                    terminator: Terminator {
+                        kind: TerminatorKind::Drop {
+                            place: place.clone(),
+                            target: entry,
+                        },
+                        span,
+                    },
+                });
+            }
+            next = Some(entry);
+        }
+        if let call @ TerminatorKind::Call { .. } = &mut body.blocks[block].terminator.kind {
+            let lends: Vec<bool> = match &*call {
+                TerminatorKind::Call { arguments, .. } => (0..arguments.len())
+                    .map(|position| lends_argument(call, position))
+                    .collect(),
+                _ => Vec::new(),
+            };
+            if let TerminatorKind::Call {
+                arguments, target, ..
+            } = call
+            {
+                for (position, argument) in arguments.iter_mut().enumerate() {
+                    if let (true, Operand::Move(place, read)) = (lends[position], &*argument) {
+                        *argument = Operand::Copy(place.clone(), *read);
+                    }
+                }
+                *target = next;
+            }
+        }
+    }
+}
+
+/// The places `rvalue` moves out of.
+fn rvalue_moves(rvalue: &Rvalue) -> Vec<&Place> {
+    let mut operands: Vec<&Operand> = Vec::new();
+    match rvalue {
+        Rvalue::Use(operand)
+        | Rvalue::Unary(_, operand)
+        | Rvalue::WrapNullable(operand)
+        | Rvalue::Subtype(operand)
+        | Rvalue::Box(operand)
+        | Rvalue::Unbox(operand)
+        | Rvalue::UnboxOrNull(operand)
+        | Rvalue::IsType(operand, _)
+        | Rvalue::Convert(operand)
+        | Rvalue::Keep(operand) => operands.push(operand),
+        Rvalue::Binary(_, left, right) | Rvalue::Bits(_, left, right) => {
+            operands.push(left);
+            operands.push(right);
+        }
+        Rvalue::Aggregate(_, parts) => operands.extend(parts.iter()),
+        Rvalue::Template(_) => operands.extend(rvalue.template_operands()),
+        Rvalue::Closure { captures, .. } => {
+            for capture in captures {
+                if let crate::Capture::Owned(operand) = capture {
+                    operands.push(operand);
+                }
+            }
+        }
+        Rvalue::Borrow { .. } | Rvalue::Discriminant(_) | Rvalue::Share(_) => {}
+    }
+    operands
+        .into_iter()
+        .filter_map(|operand| match operand {
+            Operand::Move(place, _) => Some(place),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A new temporary of `body` for a share of `place`.
+fn share_of(body: &mut Body, types: &TypeTable, place: &Place, span: prism_ast::Span) -> LocalId {
+    let ty = place.ty(body, types);
+    let scope_rank = body.locals[place.local].scope_rank;
+    let local = body.locals.alloc(crate::LocalDeclaration {
+        ty,
+        kind: LocalKind::Temporary,
+        mutable: false,
+        name: None,
+        binding: None,
+        parameter_kind: crate::ParameterKind::Plain,
+        span,
+        scope_rank,
+    });
+    body.lent_locals.push(false);
+    local
+}
+
+/// Replaces the moves of `place` in `rvalue` by moves of `share`.
+fn replace_move(rvalue: &mut Rvalue, place: &Place, share: LocalId) {
+    let replace = |operand: &mut Operand| {
+        if let Operand::Move(moved, read) = operand {
+            if moved == place {
+                *operand = Operand::Move(Place::local(share), *read);
+            }
+        }
+    };
+    match rvalue {
+        Rvalue::Use(operand)
+        | Rvalue::Unary(_, operand)
+        | Rvalue::WrapNullable(operand)
+        | Rvalue::Subtype(operand)
+        | Rvalue::Box(operand)
+        | Rvalue::Unbox(operand)
+        | Rvalue::UnboxOrNull(operand)
+        | Rvalue::IsType(operand, _)
+        | Rvalue::Convert(operand)
+        | Rvalue::Keep(operand) => replace(operand),
+        Rvalue::Binary(_, left, right) | Rvalue::Bits(_, left, right) => {
+            replace(left);
+            replace(right);
+        }
+        Rvalue::Aggregate(_, parts) => parts.iter_mut().for_each(replace),
+        Rvalue::Template(parts) => {
+            for part in parts {
+                if let TemplatePart::Value(operand) = part {
+                    replace(operand);
+                }
+            }
+        }
+        Rvalue::Closure { captures, .. } => {
+            for capture in captures {
+                if let crate::Capture::Owned(operand) = capture {
+                    replace(operand);
+                }
+            }
+        }
+        Rvalue::Borrow { .. } | Rvalue::Discriminant(_) | Rvalue::Share(_) => {}
+    }
 }
 
 /// What makes a temporary a candidate of R2 (D6): a share of a place, a word made from a
@@ -1771,6 +2149,30 @@ fn check_lent(file: &MirFile, body: &Body, recorded: Option<&[bool]>) -> Vec<Str
                     violations.push(format!("bb{} releases the lent {}", block.0, name));
                 }
             }
+        }
+        // A lent argument is the caller's for the whole call (D3): nothing the body does to it
+        // is a rule's to re-derive, but that it is never written, released or moved into an
+        // owned position.
+        if is_lent_argument(body, local) {
+            for (block, index, touch) in mentions(body, local) {
+                let is_drop = index == body.blocks[block].statements.len()
+                    && matches!(
+                        body.blocks[block].terminator.kind,
+                        TerminatorKind::Drop { .. }
+                    );
+                match touch {
+                    Touch::Move if !is_drop => violations.push(format!(
+                        "bb{}[{}] moves the lent {} into an owned position",
+                        block.0, index, name
+                    )),
+                    Touch::Write | Touch::WriteNull => violations.push(format!(
+                        "bb{}[{}] writes the lent argument {}",
+                        block.0, index, name
+                    )),
+                    _ => {}
+                }
+            }
+            continue;
         }
         let mut found = mentions(body, local);
         // A borrow of the lent local held by a temporary is used for it: the borrow's uses are

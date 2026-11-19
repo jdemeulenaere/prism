@@ -647,9 +647,10 @@ fn a_share_is_counted_in_place() {
         "{}",
         twice
     );
+    // `t` is released; `s` is lent (D3 of `count-optimizer`).
     let releases = calls_of(twice, "prism_rt_object_release").len()
         + calls_of(twice, "prism_rt_object_release_at").len();
-    assert!(releases >= 2, "{}", twice);
+    assert_eq!(releases, 1, "{}", twice);
     assert!(!twice.contains("clone"), "{}", twice);
     fs::remove_dir_all(&directory).ok();
 }
@@ -910,7 +911,7 @@ fn share_glue_in_the_ir_dump() {
     let directory = single_file(
         "share_glue",
         "struct Todo { val title: String }\n\
-         fun f(t: Rc<Todo>): Rc<Todo> { val u = t.clone(); return u }\n",
+         fun f(t: Rc<Todo>): Int { val u = t.clone(); return 1 }\n",
     );
     let dump = prism(&["dump-clif", "main.prism"], &directory);
     assert_eq!(dump.status.code(), Some(0), "{}", stderr(&dump));
@@ -3414,7 +3415,8 @@ fn counting_a_word_in_the_ir_dump() {
     let dump = clif_of(
         "word_counts",
         &[],
-        "fun f(x: &Any): Any { val y = x.clone(); return y }\nfun g(x: Any) {}\n",
+        "fun f(x: &Any): Any { val y = x.clone(); return y }\n\
+         fun g(x: &Any) { val y = x.clone() }\nfun h(x: Any) {}\n",
     );
     let f = function_blocks(&dump, "main::f");
     // The test of the word: rotated right by one bit, it is positive only for a reference,
@@ -3432,8 +3434,14 @@ fn counting_a_word_in_the_ir_dump() {
     assert!(!retain.contains("rotr"), "{}", retain);
     assert!(f.find("rotr").unwrap() < f.find("0x0001_0000\n").unwrap());
     assert!(!function_ir(&dump, "main::f").contains("prism_rt_word_clone_at"));
-    // `g`: the same test, then one call of the object release entry with the parameter, in
-    // the block the branch leads to. `null` and an immediate take the other branch.
+    // `h` is lent its parameter and releases nothing (D3 of `count-optimizer`).
+    assert!(
+        !function_ir(&dump, "main::h").contains("prism_rt_object_release"),
+        "{}",
+        function_ir(&dump, "main::h")
+    );
+    // `g`: the same test, then one call of the object release entry with the clone, in the
+    // block the branch leads to. `null` and an immediate take the other branch.
     let g = function_ir(&dump, "main::g");
     assert!(calls_directly(g, "prism_rt_object_release"), "{}", g);
     assert!(!g.contains("prism_rt_word_release"), "{}", g);
@@ -3928,13 +3936,13 @@ fn equality_of_data_objects_in_the_ir_dump() {
     assert!(lent.contains("prism_rt_string_equals"), "{}", lent);
     assert!(lent.contains("icmp eq"), "{}", lent);
     let equals = function_ir(&dump, "main::main.P.equals");
-    assert!(equals.contains("prism_rt_data_equals_owned"), "{}", equals);
+    assert!(equals.contains("prism_rt_data_equals_member"), "{}", equals);
     assert!(equals.contains("data-table(P)"), "{}", equals);
     assert!(!dump.contains("prism_rt_word_equals"), "{}", dump);
     assert!(!dump.contains("P.copy"), "{}", dump);
     assert!(!dump.contains("P.component1"), "{}", dump);
     let hash = function_ir(&dump, "main::main.P.hashCode");
-    assert!(hash.contains("prism_rt_data_hash_owned"), "{}", hash);
+    assert!(hash.contains("prism_rt_data_hash_member"), "{}", hash);
 }
 
 /// classes: "Identity Is Not Tested on a Data Class of Values" (`data-enum-sealed` D5): the

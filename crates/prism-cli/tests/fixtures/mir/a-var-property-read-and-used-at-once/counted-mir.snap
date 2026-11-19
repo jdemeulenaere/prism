@@ -38,7 +38,7 @@ fun main::Holder(_1: Rc<Child>, _2: Long): Rc<Holder> @7:1
     return @7:1
 fun main::f(_1: Rc<Holder>): Int @9:1
   local _0: Int (return)
-  local _1 h: Rc<Holder> (argument)
+  local _1 h: Rc<Holder> (argument, lent)
   local _2: Rc<Child> (temporary, lent)
   bb0:
     storage_live _2 @9:25
@@ -48,6 +48,6 @@ fun main::f(_1: Rc<Holder>): Int @9:1
     goto -> bb1 @9:25
   bb1:
     storage_dead _2 @9:25
-    drop _1 -> bb2 @9:1
+    goto -> bb2 @9:1
   bb2:
     return @9:1

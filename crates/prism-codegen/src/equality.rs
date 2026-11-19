@@ -492,8 +492,8 @@ impl<'r, 'b, 'm, M: Module> Comparison<'r, 'b, 'm, M> {
     /// Joins what the object `left` says of `right`, a class value or `null`, by D15 of
     /// `interfaces-and-inheritance`: not equal when its descriptor's equality entry is null,
     /// which means that its class does not override `equals`; otherwise the call of position 0
-    /// of its class table, the override, which takes its receiver and its argument as owned
-    /// values: one more reference to each.
+    /// of its class table, the override, which is lent its receiver and its argument (D3 of
+    /// `count-optimizer`).
     fn call_equality_entry(&mut self, left: Value, right: Value) -> Result<(), BackendError> {
         self.flush();
         let pointer = self.context.pointer;
@@ -509,17 +509,6 @@ impl<'r, 'b, 'm, M: Module> Comparison<'r, 'b, 'm, M> {
         let unequal = self.builder.ins().iconst(types::I8, 0);
         self.if_both_present(has_entry, unequal, |comparison| {
             comparison.flush();
-            crate::glue::retain_share(comparison.builder, left);
-            let retain = comparison.builder.create_block();
-            let retained = comparison.builder.create_block();
-            comparison
-                .builder
-                .ins()
-                .brif(right, retain, &[], retained, &[]);
-            comparison.builder.switch_to_block(retain);
-            crate::glue::retain_share(comparison.builder, right);
-            comparison.builder.ins().jump(retained, &[]);
-            comparison.builder.switch_to_block(retained);
             let slot = comparison.builder.ins().load(
                 pointer,
                 flags,

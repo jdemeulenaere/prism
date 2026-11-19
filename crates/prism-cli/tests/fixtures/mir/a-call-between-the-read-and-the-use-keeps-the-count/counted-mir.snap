@@ -43,7 +43,7 @@ fun main::g(): Unit @8:1
     return @8:1
 fun main::f(_1: Rc<Holder>): Int @10:1
   local _0: Int (return)
-  local _1 h: Rc<Holder> (argument)
+  local _1 h: Rc<Holder> (argument, lent)
   local _2 c: Rc<Child> (user)
   local _3: Unit (temporary)
   bb0:
@@ -58,6 +58,6 @@ fun main::f(_1: Rc<Holder>): Int @10:1
     drop _2 -> bb2 @13:5
   bb2:
     storage_dead _2 @13:5
-    drop _1 -> bb3 @10:1
+    goto -> bb3 @10:1
   bb3:
     return @10:1

@@ -97,6 +97,7 @@ pub(crate) fn restart_body(
                 destination: Place::local(*local),
                 target: Some(prism_mir::BlockId((index + 1) as u32)),
                 is_compose: false,
+                owned_parameters: prism_mir::OwnedParameters::None,
             },
             span,
         ));
@@ -110,8 +111,9 @@ pub(crate) fn restart_body(
         let (word, shift) = bit_position(index);
         constants[word] |= SAME << shift;
     }
-    // A kept string is read as another reference to it, which the call is given (D13 of
-    // `strings-as-objects`).
+    // A kept string is read as another reference to it (D13 of `strings-as-objects`), which the
+    // call is lent and the restart function releases once it returned (D4 of
+    // `count-optimizer`).
     let mut arguments: Vec<Operand> = kept
         .iter()
         .zip(&parameter_types)
@@ -158,6 +160,7 @@ pub(crate) fn restart_body(
             destination: Place::return_place(),
             target: Some(prism_mir::BlockId((call_block + 1) as u32)),
             is_compose: true,
+            owned_parameters: prism_mir::OwnedParameters::None,
         },
         span,
     ));
@@ -188,6 +191,7 @@ pub(crate) fn restart_body(
         body_key: None,
         requests_instances: false,
         lent_locals: Vec::new(),
+        owned_arguments: prism_mir::OwnedParameters::None,
         caller_location: false,
         span,
     };

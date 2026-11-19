@@ -582,17 +582,14 @@ fn call_step(call: &StepCall) -> bool {
                     &call.measurable,
                     &constraints,
                 ),
-                // A `Modifier.layout` step owns its `Measurable` parameter, a share of the
-                // node's.
-                None => {
-                    prism_runtime::prism_rt_word_retain(call.measurable);
-                    runtime::call_layout_modifier(
-                        &call.function,
-                        &scope,
-                        call.measurable,
-                        &constraints,
-                    )
-                }
+                // A `Modifier.layout` step is lent its `Measurable` parameter, which the node
+                // holds for the whole call (D3 of `count-optimizer`).
+                None => runtime::call_layout_modifier(
+                    &call.function,
+                    &scope,
+                    call.measurable,
+                    &constraints,
+                ),
             }
         }
     };

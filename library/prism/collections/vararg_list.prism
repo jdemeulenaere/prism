@@ -9,13 +9,12 @@ import /prism/core
 import /prism/core/primitives
 import {array, array_list, collection, iterator, list}
 
-// The list of exactly `elements`, which it takes: an `ArrayList` over the array, or the empty
-// list for none, allocating nothing more than the list object.
-internal fun varargList(elements: WordArray): List<Any?> {
-    val count = elements.size
+// The list of the `count` elements of a vararg, which the caller writes into its array once it
+// is made: an `ArrayList` of that length over an array of that size, or the empty list for
+// none. Nothing is passed to it, so nothing changes hands across the call.
+internal fun varargList(count: Int): List<Any?> {
     if (count == 0) return EmptyList
-    val list = ArrayList<Any?>(0)
-    list.storage = elements
+    val list = ArrayList<Any?>(count)
     list.length = count
     return list
 }

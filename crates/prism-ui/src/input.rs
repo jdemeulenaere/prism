@@ -48,7 +48,7 @@ pub enum Action {
     Click(HandlerId),
     /// `onValueChange(value)` of a `toggleable`.
     Toggle(HandlerId, bool),
-    /// `onValueChange(value)` of a text field, the new value moved into the call.
+    /// `onValueChange(value)` of a text field, the new value lent to the call.
     Text(HandlerId, NodeText),
 }
 

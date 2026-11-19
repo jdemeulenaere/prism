@@ -35,6 +35,7 @@ impl MirFile {
                 types: &self.types,
                 name: self.body_name(id),
                 violations: Vec::new(),
+                lent_copies: Vec::new(),
             };
             validator.body(id);
             violations.extend(validator.violations);
@@ -49,6 +50,10 @@ struct Validator<'a> {
     types: &'a TypeTable,
     name: String,
     violations: Vec<String>,
+    /// In counted MIR, the places the call being validated passes as uncounted copies for
+    /// the parameters it lends (D2 and D4 of `count-optimizer`): the one copy of a counted
+    /// value an operand may be.
+    lent_copies: Vec<Place>,
 }
 
 impl Validator<'_> {
@@ -316,7 +321,7 @@ impl Validator<'_> {
         match operand {
             Operand::Copy(place, _) => {
                 let ty = self.place_type(place, at)?;
-                if !self.types.is_copy(&ty) {
+                if !self.types.is_copy(&ty) && !self.lent_copies.contains(place) {
                     self.report(format!("{} copies a {}, which is not Copy", at, ty));
                 }
                 Some(ty)
@@ -481,6 +486,7 @@ impl Validator<'_> {
     }
 
     fn block(&mut self, block: BlockId, data: &BasicBlock) {
+        self.lent_copies.clear();
         self.drop_flags(block, data);
         for (index, statement) in data.statements.iter().enumerate() {
             let at = format!("bb{}[{}]", block.0, index);
@@ -592,6 +598,19 @@ impl Validator<'_> {
             }
         }
         let at = format!("bb{}[terminator]", block.0);
+        // What the call lends, which counted MIR passes as uncounted copies.
+        self.lent_copies.clear();
+        if self.file.phase == MirPhase::Counted {
+            if let TerminatorKind::Call { arguments, .. } = &data.terminator.kind {
+                for (index, argument) in arguments.iter().enumerate() {
+                    if let Operand::Copy(place, _) = argument {
+                        if crate::counts::lends_argument(&data.terminator.kind, index) {
+                            self.lent_copies.push(place.clone());
+                        }
+                    }
+                }
+            }
+        }
         match &data.terminator.kind {
             TerminatorKind::Goto(_) | TerminatorKind::Return | TerminatorKind::Unreachable => {}
             TerminatorKind::Remembered {
@@ -1830,6 +1849,7 @@ mod tests {
             destination: Place::local(LocalId(2)),
             target: None,
             is_compose: false,
+            owned_parameters: crate::OwnedParameters::None,
         });
         assert_reports(&file, "operand 0 has type Int, expected String");
         assert_reports(&file, "has a String destination and no successor");
@@ -1857,6 +1877,7 @@ mod tests {
             destination: Place::local(LocalId(2)),
             target: Some(BlockId(1)),
             is_compose: false,
+            owned_parameters: crate::OwnedParameters::None,
         });
         assert_reports(
             &file,
@@ -1884,6 +1905,7 @@ mod tests {
                 destination: Place::local(LocalId(2)),
                 target: Some(BlockId(1)),
                 is_compose: false,
+                owned_parameters: crate::OwnedParameters::None,
             })
         };
         let mut file = small_file();
@@ -2182,6 +2204,7 @@ mod tests {
                 destination: Place::return_place(),
                 target: Some(BlockId(target)),
                 is_compose: false,
+                owned_parameters: crate::OwnedParameters::None,
             })
         };
         let mut blocks = prism_typed_tree::Arena::new();

@@ -1,0 +1,24 @@
+module main
+fun main::Node(_1: Int, _2: Long): Rc<Node> @4:1
+  local _0: Rc<Node> (return)
+  local _1 id: Int (argument)
+  local _2 #location: Long (argument)
+  local _3 this: Rc<Node> (user)
+  bb0:
+    storage_live _3 @4:7
+    _3 = call builtin object(Node) -> bb1 @4:7
+  bb1:
+    (*_3).id = copy _1 @4:12
+    _0 = move _3 @4:7
+    drop _3 -> bb2 @4:1
+  bb2:
+    storage_dead _3 @4:1
+    return @4:1
+fun main::use(_1: Rc<Node>): Int @6:1
+  local _0: Int (return)
+  local _1 n: Rc<Node> (argument)
+  bb0:
+    _0 = copy (*_1).id @6:25
+    drop _1 -> bb1 @6:1
+  bb1:
+    return @6:1

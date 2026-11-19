@@ -247,3 +247,61 @@ fn a_fusion_across_a_call_is_reported_by_the_checker() {
         report
     );
 }
+
+/// Task 4.1 of `count-optimizer` (D3): what a constructor, an initializer and a member own of
+/// their parameters is written on each body and on each call of it, from the declaration's
+/// kind, and the pass lends the rest.
+#[test]
+fn owned_parameters_follow_the_declaration_kind() {
+    use prism_mir::OwnedParameters;
+    let file = lower_source(
+        "class Child(val id: Int)\n\
+         open class Base(val child: Child)\n\
+         class Derived(child: Child, val other: Child) : Base(child) {\n    fun take(c: Child): Int = c.id\n}\n\
+         fun make(c: Child): Derived = Derived(c, c)\n",
+    );
+    let owned = |name: &str| file.bodies[body_id(&file, name)].owned_arguments;
+    assert_eq!(owned("Base"), OwnedParameters::All);
+    assert_eq!(owned("Base#init"), OwnedParameters::AllButLast);
+    assert_eq!(owned("Derived"), OwnedParameters::All);
+    assert_eq!(owned("take"), OwnedParameters::None);
+    assert_eq!(owned("make"), OwnedParameters::None);
+    // The calls of `name`: what each says its callee owns.
+    let calls = |name: &str| -> Vec<OwnedParameters> {
+        file.bodies
+            .iter()
+            .flat_map(|(_, body)| body.blocks.iter())
+            .filter_map(|(_, block)| match &block.terminator.kind {
+                TerminatorKind::Call {
+                    callee: prism_mir::Callee::Function(path),
+                    owned_parameters,
+                    ..
+                } if path.name == name => Some(*owned_parameters),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(calls("Derived"), [OwnedParameters::All]);
+    assert!(!calls("Base#init").is_empty());
+    assert!(calls("Base#init")
+        .iter()
+        .all(|owned| *owned == OwnedParameters::AllButLast));
+    // The pass lends every counted argument a body does not own: the object an initializer
+    // is given, a member's receiver and parameter, a function's parameter.
+    let counted = count_file(&file, &Mode::naive(), &Decisions::default());
+    let lent = |name: &str| -> Vec<bool> {
+        let body = &counted.bodies[body_id(&counted, name)];
+        (1..=body.argument_count)
+            .map(|index| body.is_lent(prism_mir::LocalId(index as u32)))
+            .collect()
+    };
+    assert_eq!(lent("Base#init"), [false, true]);
+    assert_eq!(lent("take"), [true, true]);
+    assert_eq!(lent("make"), [true]);
+    assert!(lent("Derived").iter().all(|lent| !lent));
+    for (id, _) in counted.bodies.iter() {
+        let recorded = crate::record_candidates(&counted.bodies[id], &counted.types);
+        let report = verify_counted(&counted, id, Some(&recorded), &crate::external_raises);
+        assert!(report.is_empty(), "{}", report.join("\n"));
+    }
+}

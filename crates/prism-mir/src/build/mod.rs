@@ -613,6 +613,14 @@ impl<'a> Builder<'a> {
             });
         }
         let blocks = merge_blocks(built);
+        // What a constructor or an initializer of a class owns of its arguments, from its
+        // declaration (D3 of `count-optimizer`).
+        let owned_arguments = match &self.owner {
+            BodyOwner::Function(path) if self.argument_count > 0 => {
+                crate::OwnedParameters::of_function(self.types, path)
+            }
+            _ => crate::OwnedParameters::None,
+        };
         let mut body = Body {
             owner: self.owner,
             is_compose: self.is_compose,
@@ -631,6 +639,7 @@ impl<'a> Builder<'a> {
             body_key: None,
             requests_instances: false,
             lent_locals: Vec::new(),
+            owned_arguments,
             caller_location: self.caller_location,
             span: self.span,
         };

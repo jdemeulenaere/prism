@@ -438,6 +438,14 @@ impl Builder<'_> {
         let bracket = (returns && self.brackets_call(&callee, &destination))
             .then(|| self.begin_call_bracket(access_scope, &destination, span));
         let target = returns.then(|| self.new_block());
+        // What a constructor or an initializer of a class owns of its parameters, from its
+        // declaration (D3 of `count-optimizer`).
+        let owned_parameters = match &callee {
+            Callee::Function(path) if !arguments.is_empty() => {
+                crate::OwnedParameters::of_function(self.types, path)
+            }
+            _ => crate::OwnedParameters::None,
+        };
         let kind = TerminatorKind::Call {
             callee,
             arguments,
@@ -447,6 +455,7 @@ impl Builder<'_> {
             destination: destination.clone(),
             target,
             is_compose,
+            owned_parameters,
         };
         self.terminate(kind, span);
         self.current = target;

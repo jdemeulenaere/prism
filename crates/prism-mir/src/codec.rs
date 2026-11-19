@@ -1286,6 +1286,24 @@ impl Codec for BodyOwner {
     }
 }
 
+impl Codec for crate::OwnedParameters {
+    fn encode(&self, encoder: &mut Encoder) {
+        encoder.u8(match self {
+            crate::OwnedParameters::None => 0,
+            crate::OwnedParameters::All => 1,
+            crate::OwnedParameters::AllButLast => 2,
+        });
+    }
+    fn decode(decoder: &mut Decoder) -> Option<Self> {
+        Some(match decoder.u8()? {
+            0 => crate::OwnedParameters::None,
+            1 => crate::OwnedParameters::All,
+            2 => crate::OwnedParameters::AllButLast,
+            _ => return None,
+        })
+    }
+}
+
 impl Codec for CaptureMode {
     fn encode(&self, encoder: &mut Encoder) {
         encoder.u8(match self {
@@ -2239,6 +2257,7 @@ impl Codec for TerminatorKind {
                 destination,
                 target,
                 is_compose,
+                owned_parameters,
             } => {
                 encoder.u8(2);
                 callee.encode(encoder);
@@ -2249,6 +2268,7 @@ impl Codec for TerminatorKind {
                 destination.encode(encoder);
                 target.encode(encoder);
                 is_compose.encode(encoder);
+                owned_parameters.encode(encoder);
             }
             TerminatorKind::Drop { place, target } => {
                 encoder.u8(3);
@@ -2290,6 +2310,7 @@ impl Codec for TerminatorKind {
                 destination: decoder.decode()?,
                 target: decoder.decode()?,
                 is_compose: decoder.decode()?,
+                owned_parameters: decoder.decode()?,
             },
             3 => TerminatorKind::Drop {
                 place: decoder.decode()?,
@@ -2362,6 +2383,7 @@ impl Codec for Body {
             // is that of the blocks alone.
             requests_instances: _,
             lent_locals: _,
+            owned_arguments,
             caller_location,
             span,
         } = self;
@@ -2381,6 +2403,7 @@ impl Codec for Body {
         body_key.encode(encoder);
         explicit_groups.encode(encoder);
         caller_location.encode(encoder);
+        owned_arguments.encode(encoder);
         span.encode(encoder);
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -2403,6 +2426,7 @@ impl Codec for Body {
             requests_instances: false,
             lent_locals: Vec::new(),
             caller_location: decoder.decode()?,
+            owned_arguments: decoder.decode()?,
             span: decoder.decode()?,
         };
         body.requests_instances = body.scan_requests_instances();

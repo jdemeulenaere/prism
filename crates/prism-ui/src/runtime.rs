@@ -30,7 +30,8 @@ pub unsafe fn call_with_bool(function: &FunctionValue, value: bool) -> ErrorWord
     function.call_with_bool(value)
 }
 
-/// Calls a `(String) -> Unit` function value with `value`, which the callee owns from then on.
+/// Calls a `(String) -> Unit` function value with `value`, which the callee is lent and which
+/// is released once the call returned.
 ///
 /// # Safety
 ///
@@ -213,7 +214,8 @@ pub unsafe fn call_element_measurer(
 /// # Safety
 ///
 /// `function` must be a live function value of type `MeasureScope.(Measurable, Constraints) ->
-/// MeasureResult`, and `measurable` a reference the caller gives up, or an immediate.
+/// MeasureResult`, and `measurable` a reference the caller holds for the whole call, or an
+/// immediate.
 pub unsafe fn call_layout_modifier(
     function: &FunctionValue,
     scope: &MeasureScopeMirror,

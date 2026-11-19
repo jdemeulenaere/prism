@@ -152,6 +152,50 @@ impl BodyOwner {
     }
 }
 
+/// Which parameters of a function are owned by it (D3 of `count-optimizer`): the value
+/// parameters of a class's constructors and initializers, which are stored. Every other counted
+/// parameter of a Prism body, and every receiver, is lent by the caller. It is a fact of the
+/// declaration's kind, never of a body: the MIR builder writes it on the body and on each call
+/// of it, from the declaration the path names in the file's own type table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum OwnedParameters {
+    /// A function, a member, an accessor, a closure, a generator: nothing is owned.
+    #[default]
+    None,
+    /// A constructor, the function named like its class: every parameter.
+    All,
+    /// An initializer `Class#init`: every parameter but the last, the object it initializes.
+    AllButLast,
+}
+
+impl OwnedParameters {
+    /// What the function `path` owns of its parameters, `types` being the table of the file
+    /// that declares or calls it (which names the class of a constructor it declares or calls).
+    pub fn of_function(types: &TypeTable, path: &DeclarationPath) -> Self {
+        if path.receiver.is_some() {
+            OwnedParameters::None
+        } else if path.name.ends_with("#init") {
+            OwnedParameters::AllButLast
+        } else if types.is_class(&prism_typed_tree::NominalId::new(
+            path.module.as_str(),
+            path.name.as_str(),
+        )) {
+            OwnedParameters::All
+        } else {
+            OwnedParameters::None
+        }
+    }
+
+    /// Whether parameter `index` of `count` is owned.
+    pub fn owns(self, index: usize, count: usize) -> bool {
+        match self {
+            OwnedParameters::None => false,
+            OwnedParameters::All => true,
+            OwnedParameters::AllButLast => index + 1 < count,
+        }
+    }
+}
+
 /// The control-flow graph of one body.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Body {
@@ -218,6 +262,9 @@ pub struct Body {
     /// body built, decoded, instantiated or composed is. A lent local is never dropped, never
     /// recorded in a shadow frame and never moved into an owned position.
     pub lent_locals: Vec<bool>,
+    /// Which of its arguments the body owns (D3 of `count-optimizer`): those of a constructor
+    /// or an initializer of a class, from its declaration's kind.
+    pub owned_arguments: OwnedParameters,
     pub span: Span,
 }
 
@@ -562,6 +609,10 @@ pub enum TerminatorKind {
         destination: Place,
         target: Option<BlockId>,
         is_compose: bool,
+        /// Which parameters the callee owns (D3 of `count-optimizer`): those of a constructor
+        /// or an initializer of a class, from the callee's declaration. What is passed for
+        /// any other counted parameter of a Prism callee is lent to it.
+        owned_parameters: OwnedParameters,
     },
     /// Drops the value of `place` and continues at `target`. As lowered, drops are not refined
     /// by moves (D6); in elaborated MIR a drop runs only where its value is present.

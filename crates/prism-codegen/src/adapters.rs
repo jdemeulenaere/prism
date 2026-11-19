@@ -3,16 +3,14 @@
 //! `toString`, so that the runtime's word operations (`==` on words, `println`, templates, a
 //! call through `Any`) reach the override.
 //!
-//! An adapter has its entry's C signature. It takes one more reference to the object, and for
-//! `equals` to the other word, since the member takes its receiver and its argument as owned
-//! values while the runtime only lends them; loads the position from the object's own class
-//! table, and calls it. One adapter per member serves every class of the unit, so a unit has at
+//! An adapter has its entry's C signature. It lends on what the runtime lends it, the object
+//! and for `equals` the other word, since the member is lent its receiver and its argument (D3
+//! of `count-optimizer`); loads the position from the object's own class table, and calls it. One adapter per member serves every class of the unit, so a unit has at
 //! most three, declared when a descriptor first needs one. An error the member raises is left
 //! pending for the word operation that called the entry, which raises it (D9 of
 //! `kotlin-collections`).
 
 use crate::error::BackendError;
-use crate::glue::retain_share;
 use crate::representation::signature;
 use crate::unit::UnitContext;
 use cranelift_codegen::ir::{
@@ -105,9 +103,6 @@ impl<M: Module> UnitContext<'_, M> {
             UserFuncName::user(0, id.as_u32()),
             self.adapter_signature(member),
         );
-        let retain = self.runtime_function("prism_rt_word_retain")?;
-        let retain = self.module.declare_func_in_func(retain, &mut function);
-        function.dfg.ext_funcs[retain].colocated = false;
         let pointer = self.pointer;
         let (parameters, result) = member.member_types();
         let member_signature = signature(&parameters, &result, self.call_conv, pointer);
@@ -120,10 +115,6 @@ impl<M: Module> UnitContext<'_, M> {
         // The object is the first argument; the text entry returns the string the override
         // returned, which the entry's caller owns.
         let object = values[0];
-        retain_share(&mut builder, object);
-        if member == AnyMember::Equals {
-            builder.ins().call(retain, &[values[1]]);
-        }
         let flags = MemFlagsData::trusted();
         let descriptor = builder.ins().load(pointer, flags, object, -8);
         let offset = prism_object::CLASS_TABLE_OFFSET + 8 * member.position();

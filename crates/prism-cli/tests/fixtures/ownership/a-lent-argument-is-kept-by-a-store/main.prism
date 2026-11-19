@@ -1,0 +1,21 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Node(val id: Int)
+
+class Holder {
+    var node: Node? = null
+}
+
+// `keep` is lent `h` and `n`: it takes a share of `n` for the property, and releases nothing.
+fun keep(h: Holder, n: Node) {
+    h.node = n
+}
+
+fun main() {
+    val h = Holder()
+    val n = Node(5)
+    keep(h, n)
+    println(n.id + (h.node?.id ?: 0))
+}

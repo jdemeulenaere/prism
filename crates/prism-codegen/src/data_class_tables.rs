@@ -262,10 +262,11 @@ impl<M: Module> UnitContext<'_, M> {
         // The runtime's walk calls the members of the properties' objects, which may be this
         // one's again (a data class holding itself through a `var`): the member checks the
         // stack, as a body does on entry, so the recursion stops with "stack overflow" here
-        // before the runtime's own frames run out of stack. It releases the shares it was
-        // given first. A class whose properties run no code needs no check.
+        // before the runtime's own frames run out of stack. It owns nothing to release first:
+        // its operands are lent (D3 of `count-optimizer`). A class whose properties run no
+        // code needs no check.
         if recursive {
-            self.data_table_stack_check(builder, arguments)?;
+            self.data_table_stack_check(builder, &[])?;
         }
         let function = self.runtime_function(entry)?;
         let function = self.module.declare_func_in_func(function, builder.func);
@@ -279,13 +280,6 @@ impl<M: Module> UnitContext<'_, M> {
             let identical = builder.create_block();
             builder.ins().brif(same, identical, &[], compare, &[]);
             builder.switch_to_block(identical);
-            if entry == "prism_rt_data_equals_owned" {
-                // The owned form releases its two shares of the one object.
-                let release = self.runtime_function("prism_rt_word_release")?;
-                let release = self.module.declare_func_in_func(release, builder.func);
-                builder.ins().call(release, &[arguments[0]]);
-                builder.ins().call(release, &[arguments[1]]);
-            }
             let one = builder.ins().iconst(types::I8, 1);
             builder.ins().return_(&[one]);
             builder.switch_to_block(compare);

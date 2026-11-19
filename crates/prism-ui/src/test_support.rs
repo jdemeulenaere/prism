@@ -156,9 +156,9 @@ unsafe extern "C" fn call_bool(environment: *mut u8, value: u8) -> u64 {
     0
 }
 
-/// Takes the string the caller gave, as closure code owns its parameters, and releases it.
+/// Reads the string the caller lends, as closure code is lent its parameters.
 unsafe extern "C" fn call_text(environment: *mut u8, value: *mut u8) -> u64 {
-    let value = SharedString::from_owned(value);
+    let value = SharedString::from_borrowed(value);
     ((*(environment as *const TextEnvironment)).body)(&value.to_text());
     0
 }

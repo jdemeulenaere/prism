@@ -1,0 +1,10 @@
+module main
+phase counted
+fun main::size(_1: Label): Int @7:1
+  local _0: Int (return)
+  local _1 l: Label (argument)
+  bb0:
+    _0 = const 1 @7:27
+    drop _1 -> bb1 @7:1
+  bb1:
+    return @7:1

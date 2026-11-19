@@ -215,10 +215,17 @@ pub(crate) fn crossing_locals(
                     destination,
                     ..
                 } => {
-                    // The callee owns what the call moves from the call on.
-                    for argument in arguments {
+                    // The callee owns what the call moves from the call on, but what it is
+                    // lent: the caller holds that across the call and releases it after
+                    // (D4 of `count-optimizer`).
+                    let lends = prism_mir::counts::follows_conventions(callee);
+                    for (index, argument) in arguments.iter().enumerate() {
                         if let Operand::Move(place, _) = argument {
-                            pending.settle(place);
+                            if !(lends
+                                && prism_mir::counts::lends_argument(&terminator.kind, index))
+                            {
+                                pending.settle(place);
+                            }
                         }
                     }
                     let raises = match callee {
@@ -227,6 +234,13 @@ pub(crate) fn crossing_locals(
                     };
                     if raises {
                         pending.mark(&mut crossing);
+                    }
+                    if lends {
+                        for argument in arguments {
+                            if let Operand::Move(place, _) = argument {
+                                pending.settle(place);
+                            }
+                        }
                     }
                     if destination.projections.is_empty() {
                         pending.push(destination.local);

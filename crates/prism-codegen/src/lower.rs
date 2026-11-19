@@ -203,6 +203,11 @@ pub(crate) struct BodyLowering<'a, 'm, M: Module> {
     /// uncounted copy and a drop of one does nothing, which is what the counted MIR the pass
     /// would write says, without the copy of the body that writing it costs.
     lent: Vec<bool>,
+    /// Which parameters the callee of the call being lowered owns (D3 of `count-optimizer`).
+    owned_parameters: prism_mir::OwnedParameters,
+    /// The places the call being lowered lends from: what the caller holds across the call
+    /// and releases once it returned (D4 of `count-optimizer`).
+    held: Vec<Place>,
     /// The MIR blocks no path from `bb0` reaches: never lowered.
     unreached: Vec<bool>,
     /// The cold blocks of inline checks that raise, filled once the body is lowered so that
@@ -291,6 +296,8 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             replaced: HashMap::new(),
             framed: HashSet::new(),
             lent,
+            owned_parameters: prism_mir::OwnedParameters::None,
+            held: Vec::new(),
             unreached: unreached_blocks(body),
             deferred_raises: Vec::new(),
             records: Vec::new(),
@@ -1141,6 +1148,10 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         }
         for operand in operands {
             if let Operand::Move(place, _) = operand {
+                // What a call is lent stays the caller's, and recorded, until the call returned.
+                if self.held.contains(place) {
+                    continue;
+                }
                 if let Some(local) = crate::shadow::owned_local(place) {
                     self.clear_record(local)?;
                 }
@@ -1510,6 +1521,9 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
 
     fn operand(&mut self, operand: &Operand, span: Span) -> Result<Lowered, BackendError> {
         Ok(match operand {
+            // A lent argument moved into an owned position is shared: the callee takes a
+            // reference of its own only where it keeps the value (D3 of `count-optimizer`).
+            Operand::Move(place, _) if self.is_lent_argument_place(place) => self.share(place)?,
             Operand::Copy(place, read) | Operand::Move(place, read) => {
                 // An element read here is checked at the read (D8 of `collections`).
                 let outer = std::mem::replace(&mut self.span, *read);
@@ -2237,6 +2251,82 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         Ok(())
     }
 
+    /// Another reference to the object at `place` (D3 of `classes`): the word is loaded and
+    /// its object's count grows by one, in place, unless the word is `null`.
+    fn share(&mut self, place: &Place) -> Result<Lowered, BackendError> {
+        let place_type = place.ty(self.body, self.types());
+        let nullable = matches!(place_type, Type::Nullable(_));
+        let shared = self.read_place(place)?.scalar()?;
+        // A word, which an interface value is: retained when it holds an object (D3 of
+        // `interfaces-and-inheritance`).
+        if place_type.is_word() {
+            self.retain_word(shared);
+            return Ok(Lowered::Scalar(shared));
+        }
+        if nullable {
+            let retain = self.builder.create_block();
+            let done = self.builder.create_block();
+            self.builder.ins().brif(shared, retain, &[], done, &[]);
+            self.builder.switch_to_block(retain);
+            crate::glue::retain_share(&mut self.builder, shared);
+            self.builder.ins().jump(done, &[]);
+            self.builder.switch_to_block(done);
+        } else {
+            crate::glue::retain_share(&mut self.builder, shared);
+        }
+        Ok(Lowered::Scalar(shared))
+    }
+
+    /// Whether `place` is a lent argument of the body, or its payload: a reference the
+    /// caller holds for the whole call (D3 of `count-optimizer`).
+    fn is_lent_argument_place(&self, place: &Place) -> bool {
+        !place.projections.contains(&Projection::Deref)
+            && prism_mir::counts::is_lent_argument(self.body, place.local)
+            && self.is_lent(place.local)
+    }
+
+    /// The value of the argument `argument` of a call that lends it (D4 of
+    /// `count-optimizer`): the reference itself, which the caller goes on holding. What it
+    /// moves is held across the call and released after it (`self.held`); a literal and a
+    /// lent local hold no count to release.
+    fn lent_argument(&mut self, argument: &Operand, span: Span) -> Result<Lowered, BackendError> {
+        match argument {
+            Operand::Constant(Constant::String(text)) => {
+                Ok(Lowered::Scalar(self.borrowed_string_literal(text)?))
+            }
+            Operand::Move(place, read) => {
+                let outer = std::mem::replace(&mut self.span, *read);
+                let value = self.read_place(place);
+                self.span = outer;
+                let lent =
+                    !place.projections.contains(&Projection::Deref) && self.is_lent(place.local);
+                if !lent {
+                    self.held.push(place.clone());
+                }
+                value
+            }
+            other => self.argument(other, span),
+        }
+    }
+
+    /// Releases what the call just lowered was lent, once it returned (D4 of
+    /// `count-optimizer`): each as a drop of its place would, its record cleared first.
+    fn release_held(&mut self) -> Result<(), BackendError> {
+        if self.held.is_empty() {
+            return Ok(());
+        }
+        for place in std::mem::take(&mut self.held) {
+            if self.shadow.is_some() {
+                if let Some(local) = crate::shadow::owned_local(&place) {
+                    self.clear_record(local)?;
+                }
+            }
+            let ty = place.ty(self.body, self.types());
+            self.drop_value(&place, &ty)?;
+        }
+        Ok(())
+    }
+
     fn rvalue(
         &mut self,
         destination: &Place,
@@ -2251,29 +2341,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             Rvalue::Discriminant(place) => Ok(Lowered::Scalar(self.discriminant(place)?)),
             // Another reference to the object at the place (D3 of `classes`): the word is
             // loaded and its object's count grows by one, in place, unless the word is `null`.
-            Rvalue::Share(place) => {
-                let place_type = place.ty(self.body, self.types());
-                let nullable = matches!(place_type, Type::Nullable(_));
-                let shared = self.read_place(place)?.scalar()?;
-                // A word, which an interface value is: retained when it holds an object (D3
-                // of `interfaces-and-inheritance`).
-                if place_type.is_word() {
-                    self.retain_word(shared);
-                    return Ok(Lowered::Scalar(shared));
-                }
-                if nullable {
-                    let retain = self.builder.create_block();
-                    let done = self.builder.create_block();
-                    self.builder.ins().brif(shared, retain, &[], done, &[]);
-                    self.builder.switch_to_block(retain);
-                    crate::glue::retain_share(&mut self.builder, shared);
-                    self.builder.ins().jump(done, &[]);
-                    self.builder.switch_to_block(done);
-                } else {
-                    crate::glue::retain_share(&mut self.builder, shared);
-                }
-                Ok(Lowered::Scalar(shared))
-            }
+            Rvalue::Share(place) => self.share(place),
             Rvalue::Binary(operator, left, right) => {
                 let ty = self
                     .operand_type(left)
@@ -2959,8 +3027,24 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 if let Some((_, environment)) = function_value {
                     values.push(environment);
                 }
-                for argument in arguments {
-                    match self.argument(argument, span)? {
+                // A Prism body is lent what it does not own of its counted parameters (D3 of
+                // `count-optimizer`); an external keeps its entry's convention.
+                let lends = prism_mir::counts::follows_conventions(callee);
+                let owned_parameters = self.owned_parameters;
+                let lent = |index: usize| {
+                    lends
+                        && !owned_parameters.owns(index, arguments.len())
+                        && parameters
+                            .get(index)
+                            .is_some_and(prism_mir::counts::is_counted)
+                };
+                for (index, argument) in arguments.iter().enumerate() {
+                    let value = if lent(index) {
+                        self.lent_argument(argument, span)?
+                    } else {
+                        self.argument(argument, span)?
+                    };
+                    match value {
                         Lowered::Empty => {}
                         Lowered::Scalar(value) | Lowered::Memory(value) => values.push(value),
                     }
@@ -3001,13 +3085,16 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 // alone is made, so that Cranelift's SSA construction stays linear.
                 if let Some(test_class) = index_check {
                     if result_temporary.is_none() && values.len() >= 2 && self.take_in_line_join() {
+                        // The members lend what the fast path reads (D3 of
+                        // `count-optimizer`): it consumes nothing of the caller's.
                         let owned = |position: usize| {
-                            !matches!(
-                                arguments
-                                    .get(position)
-                                    .and_then(|argument| self.operand_type(argument)),
-                                Some(Type::Reference { .. }) | None
-                            )
+                            !lent(position)
+                                && !matches!(
+                                    arguments
+                                        .get(position)
+                                        .and_then(|argument| self.operand_type(argument)),
+                                    Some(Type::Reference { .. }) | None
+                                )
                         };
                         let consumed_list = owned(0);
                         let consumed_word = (values.len() == 3 && owned(2)).then(|| values[2]);
@@ -3031,10 +3118,11 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                         && !self.is_memory(&result_type)
                     {
                         let receiver = values[0];
-                        let consumed = !matches!(
-                            arguments.first().and_then(|first| self.operand_type(first)),
-                            Some(Type::Reference { .. })
-                        );
+                        let consumed = !lent(0)
+                            && !matches!(
+                                arguments.first().and_then(|first| self.operand_type(first)),
+                                Some(Type::Reference { .. })
+                            );
                         self.clear_moved_operands(arguments)?;
                         let value = self.array_list_member(
                             array_lists::ArrayListMember::Get,
@@ -3055,10 +3143,11 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     let member = member.filter(|_| self.take_in_line_join());
                     if let (Some(member), false) = (member, self.is_memory(&result_type)) {
                         let receiver = values[0];
-                        let consumed = !matches!(
-                            arguments.first().and_then(|first| self.operand_type(first)),
-                            Some(Type::Reference { .. })
-                        );
+                        let consumed = !lent(0)
+                            && !matches!(
+                                arguments.first().and_then(|first| self.operand_type(first)),
+                                Some(Type::Reference { .. })
+                            );
                         let code = |lowering: &mut Self| {
                             lowering.dispatched_code(dispatch, receiver, span)
                         };
@@ -3710,6 +3799,11 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         if let (Some(destination), Some(_)) = (self.pending_destination.take(), target) {
             self.set_record(&destination)?;
         }
+        // A call that never returns leaves what it was lent to its frame's records.
+        match target {
+            Some(_) => self.release_held()?,
+            None => self.held.clear(),
+        }
         match target {
             Some(target) => self.go_to(target),
             // The callee returns `Nothing`.
@@ -3893,11 +3987,14 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
     }
 
     /// The list a vararg's call passes (D12 of `kotlin-collections`), which the library builds:
-    /// `varargList`'s words, every one evaluated, moved into a new word array, which
-    /// `/prism/collections/vararg_list::varargList` makes an `ArrayList` of (or gives the shared
-    /// empty list for none); a spread's collection given to `spreadList`, which copies it. The
-    /// library's functions are called through their slots, as any call of another unit's
-    /// function; their file is linked because `list.prism` imports it.
+    /// `/prism/collections/vararg_list::varargList` makes an `ArrayList` of the number of
+    /// words (or gives the shared empty list for none), and the words, every one evaluated
+    /// before the call, are moved into its array once it returned; a spread's collection is
+    /// lent to `spreadList`, which copies it, and released after the call. Nothing is given
+    /// up before a call that can raise: the library's functions are lent what they take, as
+    /// every Prism body is (D3 of `count-optimizer`). They are called through their slots, as
+    /// any call of another unit's function; their file is linked because `list.prism` imports
+    /// it.
     fn vararg_call(
         &mut self,
         builtin: BuiltinFunction,
@@ -3906,25 +4003,15 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         span: Span,
     ) -> Result<(), BackendError> {
         let pointer = self.pointer();
+        let mut vararg_words = Vec::new();
         let (name, value, parameter) = if builtin == BuiltinFunction::VarargList {
             let mut words = Vec::with_capacity(arguments.len());
             for argument in arguments {
                 words.push(self.operand(argument, span)?.scalar()?);
             }
-            let kind = self
-                .builder
-                .ins()
-                .iconst(types::I32, i64::from(prism_runtime::ARRAY_WORD_KIND));
             let size = self.builder.ins().iconst(INT, words.len() as i64);
-            let record = self.location_record(span)?;
-            let array = self.call_runtime("prism_rt_array_new", &[kind, size, record])?[0];
-            for (index, word) in words.into_iter().enumerate() {
-                let offset = prism_runtime::ARRAY_ELEMENTS_OFFSET + 8 * index;
-                self.builder
-                    .ins()
-                    .store(aligned(), word, array, offset as i32);
-            }
-            ("varargList", array, Type::WordArray)
+            vararg_words = words;
+            ("varargList", size, Type::Int)
         } else {
             let argument = arguments
                 .first()
@@ -3935,9 +4022,6 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 .ok_or_else(|| BackendError::new("varargSpread of an untyped operand"))?;
             ("spreadList", collection, ty)
         };
-        // The library function owns what the call moved from here on (D4 of
-        // `error-unwinding`).
-        self.clear_moved_operands(arguments)?;
         let path = DeclarationPath {
             module: VARARG_LIST_MODULE.to_string(),
             receiver: None,
@@ -3956,6 +4040,30 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             .ins()
             .call_indirect(signature, target, &[value]);
         let list = self.builder.inst_results(call)[0];
+        // What the call moved is given up only now that the library's function returned: an
+        // error it raises finds every operand still recorded (D4 of `error-unwinding`).
+        self.clear_moved_operands(arguments)?;
+        if builtin == BuiltinFunction::VarargList {
+            // The words move into the list's array, which the library made of their number.
+            if !vararg_words.is_empty() {
+                let array = self.builder.ins().load(
+                    pointer,
+                    aligned(),
+                    list,
+                    prism_object::ARRAY_LIST_STORAGE_OFFSET as i32,
+                );
+                for (index, word) in vararg_words.into_iter().enumerate() {
+                    let offset = prism_runtime::ARRAY_ELEMENTS_OFFSET + 8 * index;
+                    self.builder
+                        .ins()
+                        .store(aligned(), word, array, offset as i32);
+                }
+            }
+        } else if let Some(Operand::Move(place, _)) = arguments.first() {
+            // The collection the spread moved was lent to `spreadList`, which copied it.
+            let ty = place.ty(self.body, self.types());
+            self.drop_value(place, &ty)?;
+        }
         self.write_place(destination, Lowered::Scalar(list), false)
     }
 
@@ -4290,11 +4398,13 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 type_arguments,
                 destination,
                 target,
+                owned_parameters,
                 ..
             } => {
                 if self.shadow.is_some() {
                     self.pending_destination = Some(destination.clone());
                 }
+                self.owned_parameters = *owned_parameters;
                 self.call(
                     callee,
                     arguments,
@@ -4383,49 +4493,49 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     self.go_to(*target);
                     return Ok(());
                 }
-                // A word is tested where it is dropped: `null` and an immediate own nothing,
-                // and a reference is released as a share's is (D10 of `uniform-words`).
-                if ty.is_word() {
-                    let location = self.location(place)?;
-                    let word = self.read_location(location, &ty)?.scalar()?;
-                    self.release_word(word)?;
-                    self.go_to(*target);
-                    return Ok(());
-                }
-                // A share, a string or an array is one counted reference, or `null` for its
-                // nullable: released in line, through the runtime only when it was the last
-                // reference, which destroys the object as its descriptor says (D6 of
-                // `object-headers`).
-                if let Some(nullable) = counted_pointer(&ty) {
-                    let location = self.location(place)?;
-                    let reference = self.read_location(location, &ty)?.scalar()?;
-                    self.release_counted(reference, nullable)?;
-                    self.go_to(*target);
-                    return Ok(());
-                }
-                if self.context.glue(GlueKind::Drop, &ty)?.is_some() {
-                    // Glue takes the value's address: a box in a variable is spilled first. A
-                    // share in a variable is released by its reference, without a spill (D6 of
-                    // `object-headers`).
-                    let address = match self.location(place)? {
-                        Location::Memory(address) => address,
-                        location if matches!(ty, Type::Rc(_)) => {
-                            let shared = self.read_location(location, &ty)?.scalar()?;
-                            self.call_runtime(crate::glue::RELEASE, &[shared])?;
-                            self.go_to(*target);
-                            return Ok(());
-                        }
-                        location => {
-                            let value = self.read_location(location, &ty)?;
-                            let temporary = self.temporary(&ty)?;
-                            self.write_location(Location::Memory(temporary), &ty, value, false)?;
-                            temporary
-                        }
-                    };
-                    self.call_glue(GlueKind::Drop, &ty, &[address])?;
-                }
+                self.drop_value(place, &ty)?;
                 self.go_to(*target);
             }
+        }
+        Ok(())
+    }
+
+    /// Drops the value of type `ty` at `place`: what a drop of the place runs.
+    fn drop_value(&mut self, place: &Place, ty: &Type) -> Result<(), BackendError> {
+        // A word is tested where it is dropped: `null` and an immediate own nothing, and a
+        // reference is released as a share's is (D10 of `uniform-words`).
+        if ty.is_word() {
+            let location = self.location(place)?;
+            let word = self.read_location(location, ty)?.scalar()?;
+            return self.release_word(word);
+        }
+        // A share, a string or an array is one counted reference, or `null` for its nullable:
+        // released in line, through the runtime only when it was the last reference, which
+        // destroys the object as its descriptor says (D6 of `object-headers`).
+        if let Some(nullable) = counted_pointer(ty) {
+            let location = self.location(place)?;
+            let reference = self.read_location(location, ty)?.scalar()?;
+            return self.release_counted(reference, nullable);
+        }
+        if self.context.glue(GlueKind::Drop, ty)?.is_some() {
+            // Glue takes the value's address: a box in a variable is spilled first. A share in
+            // a variable is released by its reference, without a spill (D6 of
+            // `object-headers`).
+            let address = match self.location(place)? {
+                Location::Memory(address) => address,
+                location if matches!(ty, Type::Rc(_)) => {
+                    let shared = self.read_location(location, ty)?.scalar()?;
+                    self.call_runtime(crate::glue::RELEASE, &[shared])?;
+                    return Ok(());
+                }
+                location => {
+                    let value = self.read_location(location, ty)?;
+                    let temporary = self.temporary(ty)?;
+                    self.write_location(Location::Memory(temporary), ty, value, false)?;
+                    temporary
+                }
+            };
+            self.call_glue(GlueKind::Drop, ty, &[address])?;
         }
         Ok(())
     }

@@ -1123,6 +1123,9 @@ const INSTANCE_SCENARIOS: &[&str] = &[
 const COUNTED_SCENARIOS: &[&str] = &[
     "a-var-property-read-and-used-at-once",
     "a-call-between-the-read-and-the-use-keeps-the-count",
+    "a-naive-caller-and-a-lent-callee",
+    "single-owner-values-keep-their-drops",
+    "the-phase-and-the-marks",
 ];
 
 /// The scenarios of the `mir` spec whose cases must hold a `composed-mir.snap`: those of
@@ -1782,7 +1785,9 @@ impl CountTally {
         };
         let before = shares(composed);
         self.shares += before;
-        self.fused_shares += before - shares(counted);
+        // The conventions add a share where a lent argument is moved into an owned position
+        // (D3 of `count-optimizer`), so the difference is a floor of what fusion removed.
+        self.fused_shares += before.saturating_sub(shares(counted));
         for (_, body) in composed.bodies.iter() {
             if !body.type_parameters.is_empty() {
                 continue;

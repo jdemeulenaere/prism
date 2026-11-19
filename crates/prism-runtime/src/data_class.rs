@@ -184,32 +184,31 @@ pub unsafe extern "C" fn prism_rt_data_equals(
     1
 }
 
-/// [`prism_rt_data_equals`] as the member `equals` takes its operands: owned, and released.
+/// [`prism_rt_data_equals`] as the member `equals`, which is lent its operands (D3 of
+/// `count-optimizer`) and raises the error an override left pending.
 ///
 /// # Safety
 ///
-/// As for [`prism_rt_data_equals`], each word a share the call owns.
+/// As for [`prism_rt_data_equals`].
 #[no_mangle]
-pub unsafe extern "C" fn prism_rt_data_equals_owned(
+pub unsafe extern "C" fn prism_rt_data_equals_member(
     table: *const DataClassTable,
     this: u64,
     other: u64,
 ) -> u8 {
     let equal = prism_rt_data_equals(table, this, other);
-    prism_rt_word_release(this);
-    prism_rt_word_release(other);
     crate::pending::raise_pending();
     equal
 }
 
-/// `hashCode()` of the data class of `table` on the object `this`, which the call owns and
-/// releases: `h = hash(p1)`, then `h = 31 * h + hash(pk)`.
+/// `hashCode()` of the data class of `table` on the object `this`, which the call is lent (D3
+/// of `count-optimizer`): `h = hash(p1)`, then `h = 31 * h + hash(pk)`.
 ///
 /// # Safety
 ///
-/// `table` must be a data class's table and `this` a share of a live object of that class.
+/// `table` must be a data class's table and `this` a live object of that class.
 #[no_mangle]
-pub unsafe extern "C" fn prism_rt_data_hash_owned(table: *const DataClassTable, this: u64) -> i32 {
+pub unsafe extern "C" fn prism_rt_data_hash_member(table: *const DataClassTable, this: u64) -> i32 {
     let object = this as *const u8;
     let mut hash: i32 = 0;
     // `h = hash(p1)` is `31 * 0 + hash(p1)`: every property is folded in the same way.
@@ -238,7 +237,6 @@ pub unsafe extern "C" fn prism_rt_data_hash_owned(table: *const DataClassTable, 
             break;
         }
     }
-    prism_rt_word_release(this);
     crate::pending::raise_pending();
     hash
 }
@@ -300,7 +298,7 @@ unsafe fn value_part(kind: u32, value: *const u8) -> (TemplatePart, Option<*mut 
 /// `table` must be a data class's table, with its names, and `this` a share of a live object
 /// of that class.
 #[no_mangle]
-pub unsafe extern "C" fn prism_rt_data_text_owned(
+pub unsafe extern "C" fn prism_rt_data_text_member(
     table: *const DataClassTable,
     this: u64,
 ) -> *mut u8 {
@@ -351,7 +349,6 @@ pub unsafe extern "C" fn prism_rt_data_text_owned(
     for string in made.into_iter().filter(|string| !string.is_null()) {
         prism_rt_word_release(string as u64);
     }
-    prism_rt_word_release(this);
     // The Rust values go before the raise, which does not run their destructors.
     drop(parts);
     crate::pending::raise_pending();

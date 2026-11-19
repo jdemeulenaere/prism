@@ -145,16 +145,20 @@ impl FunctionValue {
         crate::unwind::protected_call2(code, self.environment as u64, u64::from(value)).0
     }
 
-    /// Calls the value as a `(String) -> Unit` function with `value`, whose reference the
-    /// callee owns from then on and releases (D18 of `strings-as-objects`).
+    /// Calls the value as a `(String) -> Unit` function with `value`, which the callee is lent
+    /// (D3 of `count-optimizer`): the reference is held for the whole call and released once
+    /// it returned, or raised.
     ///
     /// # Safety
     ///
     /// The value must be a live function value of type `(String) -> Unit`.
     pub unsafe fn call_with_string(&self, value: SharedString) -> ErrorWord {
         let code = (*(*self.descriptor).slot).load(Ordering::Acquire);
-        let reference = value.into_owned();
-        crate::unwind::protected_call2(code, self.environment as u64, reference as u64).0
+        let error =
+            crate::unwind::protected_call2(code, self.environment as u64, value.reference() as u64)
+                .0;
+        drop(value);
+        error
     }
 
     /// Calls the value as a function of three parameters held in memory whose result is held
@@ -402,7 +406,8 @@ mod tests {
     }
 
     unsafe extern "C" fn take_string(_: *mut u8, value: *mut u8) -> u64 {
-        let value = SharedString::from_owned(value);
+        // Closure code is lent its parameters.
+        let value = SharedString::from_borrowed(value);
         STRING.with(|length| length.set(value.view().length()));
         0
     }
