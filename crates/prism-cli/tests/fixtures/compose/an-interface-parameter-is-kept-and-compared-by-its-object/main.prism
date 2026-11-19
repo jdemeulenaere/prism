@@ -1,0 +1,43 @@
+// expect: ok
+// run: 0
+// compose, "Parameters That Can Be Kept" and "Objects and Enum Values Are Kept": a parameter of
+// an interface type, a generic one included, of `Any?` and of a collection interface is kept by
+// a share of its object, so its composable is skippable: it skips for the same object and runs
+// for another one.
+import /prism/collections/list_of
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/state
+import /prism/core
+interface Named { val name: String }
+interface Holder<out T> { val item: T }
+class Person(override val name: String) : Named
+class Box<T>(override val item: T) : Holder<T>
+compose fun ShowNamed(x: Named) { println("named ${x.name}") }
+compose fun ShowHolder(x: Holder<Int>) { println("holder ${x.item}") }
+compose fun ShowAny(x: Any?) { println("any ${x ?: "null"}") }
+compose fun ShowList(x: List<Int>) { println("list ${x.size}") }
+compose fun Screen(tick: &State<Int>, named: Named, holder: Holder<Int>, any: Any?, list: List<Int>) {
+    println("screen ${tick.value}")
+    ShowNamed(named)
+    ShowHolder(holder)
+    ShowAny(any)
+    ShowList(list)
+}
+fun main() {
+    val tick = mutableStateOf(0)
+    val ada = Person("Ada")
+    val one = Box(1)
+    val items = listOf(1, 2)
+    val pick = mutableStateOf(0)
+    val c = composition {
+        if (pick.value == 0) {
+            Screen(tick, ada, one, null, items)
+        } else {
+            Screen(tick, Person("Grace"), Box(2), 7, listOf(1, 2, 3))
+        }
+    }
+    tick.value = 1
+    println(c.recompose())
+    pick.value = 1
+    println(c.recompose())
+}

@@ -19,8 +19,15 @@ use prism_typed_tree::{Type, TypeTable};
 /// reference, kept as its address (D8 of `composable-arguments-outlive`).
 pub fn is_keepable(ty: &Type, types: &TypeTable) -> bool {
     // An object of a class, a data class included, is kept by a share and compared by
-    // identity, or by `==` for a data class of values (D8 of `data-enum-sealed`).
-    if is_shared_reference(ty) || ty.is_string_value() || types.is_object_reference(ty) {
+    // identity, or by `==` for a data class of values (D8 of `data-enum-sealed`). A value of
+    // an interface type, a word, is kept by a share of its object and compared by the word's
+    // `==`, which is identity unless its class declares `equals` (compose, "Parameters That
+    // Can Be Kept").
+    if is_shared_reference(ty)
+        || ty.is_string_value()
+        || types.is_object_reference(ty)
+        || ty.is_word()
+    {
         return true;
     }
     types.is_copy(ty) && ty.reference_outside_functions().is_none() && !is_reference(ty)
@@ -34,7 +41,7 @@ pub fn is_kept_by_share(ty: &Type) -> bool {
         Type::Nullable(inner) => inner.as_ref(),
         other => other,
     };
-    ty.is_string_value() || matches!(payload, Type::Rc(_))
+    ty.is_string_value() || matches!(payload, Type::Rc(_)) || ty.is_word()
 }
 
 /// Whether `ty` is a shared borrow `&T` or a nullable `(&T)?` of one.
@@ -129,6 +136,8 @@ mod tests {
             shared(Type::String).nullable(),
             shared(function(false)),
             shared(function(false)).nullable(),
+            Type::Any,
+            Type::Any.nullable(),
         ];
         for ty in &keepable {
             assert!(is_keepable(ty, &types), "{} can be kept", ty);

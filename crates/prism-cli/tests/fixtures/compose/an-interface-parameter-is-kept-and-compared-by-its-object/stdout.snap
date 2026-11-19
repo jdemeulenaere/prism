@@ -1,0 +1,13 @@
+screen 0
+named Ada
+holder 1
+any null
+list 2
+screen 1
+true
+screen 1
+named Grace
+holder 2
+any 7
+list 3
+true
