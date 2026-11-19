@@ -10,11 +10,15 @@ Each group is one commit or a few, green on its own (`cargo fmt --all -- --check
 
 ## 2. The plain fix: interface-typed parameters are kept (D9)
 
-- [ ] 2.1 `prism-compose-transform/src/stability.rs`: a word is keepable and kept by a share; `prism-codegen/src/lower.rs`: a kept word is read back with the word retain
-- [ ] 2.2 A fixture from real source under `compose` ("Parameters That Can Be Kept"): composables taking an interface, a generic interface, `Any?` and a `List<Int>` are `skippable`, skip for the same object and run for another, under the allocation check; the scenario added to the main spec in the same commit
-- [ ] 2.3 The dumps this moves (`dump-mir --composed` headers gaining `skippable`), blessed and read
+- [x] 2.1 `prism-compose-transform/src/stability.rs`: a word is keepable and kept by a share; `prism-codegen/src/lower.rs`: a kept word is read back with the word retain
+- [x] 2.2 A fixture from real source under `compose` ("Parameters That Can Be Kept"): composables taking an interface, a generic interface, `Any?` and a `List<Int>` are `skippable`, skip for the same object and run for another, under the allocation check; the scenario added to the main spec in the same commit
+- [x] 2.3 What it moved: no dump; one `stdout.snap` (`vararg-parameters/elements-and-later-parameters--composable`: a composable with a vararg, a `List<String>`, now skips for equal elements), read and explained in the case
 
 ## 3. The state library (D1 to D5)
+
+Groups 3 and 4 are started on the local branch `state-objects-wip`, not green: `design.md`, "Status". Group 3 does not land before Open Question 4 is settled.
+
+- [ ] 3.0 A reload sees a changed type argument of a remembered value (Open Question 4), with `compose/changing-a-remembered-type-resets-that-state-only` and `hot-reload/a-changed-state-type-keeps-old-handles-with-old-code` unchanged
 
 - [ ] 3.1 `state.prism`, `snapshot_mutation_policy.prism`, `snapshot_state_list.prism`, `state_list_iterator.prism`; the two new files in `prism-library`'s table
 - [ ] 3.2 One program first (the counter, then the todo app, headless, under the allocation check), then the examples' sessions; the todo model imports `count` and `index_of_first`

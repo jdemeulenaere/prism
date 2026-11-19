@@ -128,10 +128,42 @@ The rules of `kotlin-collections` D13, applied to state:
 | A state read in typed code, machine instructions | 292 | 110 | met (bound: +6) |
 | A state write, new value, no reader | 967 | 475 | met (bound: +6) |
 | Instances of the state family and the state list in the example apps | 24 (todo), 5 (counter) | 4 (todo: `mutableStateOf` for three types, `mutableStateListOf`), 1 (counter) | **missed**: the factories are generic functions, compiled per type until `generic-functions-once`; no member is instantiated |
-| Todo cold start, instructions to `main` | 219.2 M | to be measured at the end (218.0 M against 224.3 M from a shell) | expected **missed**: see below |
-| Frame records | see Context | to be measured at the end | |
+| Todo cold start, instructions to `main` (`cold_start_timing`) | 219.2 M | 212.1 M (todo-warm 83.8 M, list 216.5 M, map-set 238.6 M, println 41.7 M) | **missed** by 5.1 M: see below |
+| Counter click, frame instructions (allocations) | 67,639 (3) | 66,083 (2) | lighter; one allocation fewer (no `Rc` for the new `Int`) |
+| Todo toggle, back to back / paced | 3,947,417 (3) / 3,953,444 (3) | 4,100,518 (3) / 4,106,136 (3) | **missed**: +3.9 % (+5.5 % of the record); see below |
+| Todo typing, back to back / paced | 6,484,392 (3) / 6,504,842 (3) | 6,522,360 (4) / 6,525,963 (4) | instructions +0.6 %; **allocations missed**: one more, the loop's iterator (D5) |
+| Counter empty click, todo empty click | 9,840 (0), 1,491,654 (0) | 9,840 (0), 1,491,654 (0) | equal |
+| Todo resize | 19,526,032 (0) | 19,523,977 (0) | equal (the open miss of `main`, unchanged) |
+
+The "after" column is the library of group 3 as it stands on the branch `state-objects-wip` (see "Status"), measured on 2026-11-20 with `PRISM_ASSERT_TIMING=1`; no record and no bound was edited.
+
+**The toggle frame is heavier by 153,000 instructions**, 153 per item of the 1,000: the frame recomposes `LeftCount`, whose `todos.count { !it.done.value }` was an instance of the state list's own `count` (an index loop over the `ArrayList`, direct calls) and is now the collection operator `Iterable.count` over the list's iterator: two interface calls per element (`hasNext`, `next`), each retaining and releasing its receiver, and inside `next` a call of `validateModification` and of `ArrayList.get` with its bounds check. The state read inside the predicate got cheaper and does not make up for it. Where to take it back, in order of expected yield: `StateListIterator.next` reading the list's array and length directly, as `ArrayListIterator` does (the library, a few lines); `count-optimizer`'s lent receivers (no retain and release around a member call); the index loop of `kotlin-collections` D6 for a class that wraps an `ArrayList`.
+
+**The typing frame allocates once more**: `for (todo in list.items)` in `TodoScreen` makes a `StateListIterator`, where the cursor protocol kept an `Int`. Compose allocates the same iterator. Nothing in the library removes it; a frame-allocated iterator needs escape analysis or `inline` iteration.
 
 **The cold start does not come down as the plan expected.** The plan's figure was 31.1 M for 24 instances. Measured here from a shell, the same binary environment for both: 25 instances cost 224.3 M, 13 cost 222.1 M, 7 cost 218.0 M. So an instance of this size costs about 0.35 to 0.7 M, the whole state family about 6 M, and the todo app's distance to its bound (12 M) is not made of state instances. The remaining 7 instances are 4 state factories, 2 collection operators and `mutableListOf`.
+
+## Status (2026-11-20): where the work stopped, and why
+
+Done and green on the branch: this packet, and D9 as a plain fix (`Keep composable parameters of interface types`; `cargo test --workspace` 6,369 passed, one new fixture).
+
+Written and not merged, on the local branch `state-objects-wip` (one commit on top of the tested head, **not green**): the library of D1 to D5 (`state.prism`, `snapshot_mutation_policy.prism`, `snapshot_state_list.prism`, `state_list_iterator.prism`, the two new files in `prism-library`'s table), the todo model's two imports, the mechanical conversion of D8's first rule (`&` dropped before `State`, `MutableState` and `SnapshotStateList` in 91 files: 85 fixtures and examples, 6 Rust test sources), and the first seven converted cases. With it the precompiled library builds without a warning, both example apps run their sessions with unchanged output under the allocation check, and `fixture_tests` reads 4,210 passed, 43 failed. The other test binaries were not run on it.
+
+The 43, by kind (each is a decision of D8, none a surprise except the last two):
+
+| Kind | Cases | What D8 says |
+|---|---|---|
+| A struct, a `Composition`, a `Modifier` or a function type as a state's value | 12 | `E4048`, or a data class where the fields are `val`s (`classes/the-settings-form-s-state-holder`, `compilation-and-abi/an-instance-over-a-struct-holding-objects--a-state`) |
+| An ownership or borrow error about a state that is now accepted (`E5001`, `E5005`, `field accessed while borrowed`) | 7 | accepted programs, each with its line |
+| Keeper cases where the state was the borrowed value (`E5005`) | 2 | the same case over a single-owner struct: the keeper is their point |
+| `update`, the state list's own `count` and `indexOfFirst` (imports), a private field of the old struct | 5 | rewritten in Kotlin's form |
+| The location of `state written during composition` | 4 | D6 |
+| Dumps and reports naming the state's type (`composed-mir`, `mir`, `typed-tree`, slot dumps, a leak report, two error texts) | 11 | bless and read |
+| **A reload that changes a remembered state's type argument** | 2 | **a finding: below** |
+
+**Finding: a remembered state whose type argument changes under `--watch` is no longer reset.** `compose/changing-a-remembered-type-resets-that-state-only` and `hot-reload/a-changed-state-type-keeps-old-handles-with-old-code` edit `remember { mutableStateOf(0) }` into a state of a `String`. The slot's type was `MutableState<Int>`, then `MutableState<String>`: two records, so the slot was reset ("State Whose Type Changed Is Reset"). An interface type is a word from MIR on, so both are the slot type `Any`, the old object stays, and the new code reads an `Int` as a `String`: `panic: class cast: String cannot be cast to Int`. The same is true today of any remembered generic class (`remember { ArrayList<Int>() }` edited to `ArrayList<String>()`); state makes it the common case. This must be fixed before the library lands, in the compiler and for every generic class: see Open Question 4. It is the reason the work stopped before group 3 was green.
+
+**Observed, not changed:** the content of `composition { ... }` in a plain function still holds borrows of what it names (`fun show(s: MutableState<Int>): Composition = composition { println(s.value) }` is `E5008`, as it is for any class value today): that is the keeper machinery, which `shared-function-values` removes. A lambda that escapes a function (`fun counter(): () -> Int { val n = mutableStateOf(0); return { n.value += 1; n.value } }`) is accepted.
 
 ## Risks / Trade-offs
 
@@ -163,3 +195,5 @@ The rules of `kotlin-collections` D13, applied to state:
 1. **Member caller tracking before or after archiving.** Recommended: implement `ROADMAP.md`'s "`@TrackCaller` on member functions" as the next change and restore the two scenarios; do not hold `shared-function-values` for it.
 2. **How an interface-typed parameter is compared.** The word's `==` (built; a data class of `var`s behind an interface compares by `equals`) or identity always (Compose's strong skipping for an unstable type; a string or a boxed number behind `Any` then never skips). Recommended: identity for a word whose object is not a string or a box, decided in the runtime's word comparison used for kept slots; one function, reversible.
 3. **Whether `mutableStateOf` gets its default value back now** at 0.7 M per state type. Recommended: no; with `generic-functions-once`.
+4. **How a reload sees that a remembered value's type argument changed** (the finding in "Status"). Options: (a) the slot record of a `remember` carries a fingerprint of the value's source type, type arguments included, computed where the typed tree is lowered (one hash per `remember`, no run-time cost outside a reload), so a changed type argument resets that slot, as the spec says; (b) a reload that changes the type of any remembered value runs `main` again, as a layout change does; (c) accept the class-cast error. Recommended: (a), as its own plain-fix-sized change before group 3 lands; (b) loses the state the spec promises to keep; (c) turns an edit into a crash.
+5. **The toggle frame's 3.9 %** ("Costs and bounds"). Recommended: the direct read in `StateListIterator.next` first, measured; if the frame is still over its record, hold group 3 until `count-optimizer`'s lent receivers land and measure again, rather than recording a heavier frame.
