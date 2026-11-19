@@ -82,6 +82,29 @@ Phases overlap where their work is disjoint. Self-hosting the compiler in Prism 
 - `ROADMAP.md` is the backlog of follow-ups from Milestones 1 and 2. It is not the plan; this file is. It will be triaged once the memory model is decided, since much of it will no longer apply.
 - `docs/decisions-for-review.md` and `docs/milestone-2-review-notes.md` are frozen history of the time when decisions waited for the user.
 
+## The order of the open packets (2026-11-20)
+
+Eleven change packets are open. Two agents at most work at a time, so the order is two lines of work that do not touch the same code, and a third that waits for capacity.
+
+**The memory-model line** (each needs the one before):
+
+1. `count-optimizer`, group 4 onward: lent parameters. In progress.
+2. `state-objects`: state as shared classes behind Kotlin's interfaces. In progress. Removes 22 of the todo app's 24 generic instances; prerequisite of 3 and 5.
+3. `shared-function-values` (D-025): callbacks as shared objects, `inline` as the only marker, a lambda in its own object as a part of it.
+4. `generic-functions-once`: its functions without lambdas can land after 2; the higher-order ones after 3.
+5. `property-delegation`: `by`, after 2 (`lazy` after 3).
+6. `inline-functions`: non-local returns and `reified`, after 3 and 4.
+7. `weak-references` (its lambda form after 3) and `cycle-reports` (D-024).
+8. `sound-casts`, whose first task is a count that may stop it.
+
+**The surface line** (independent of the first):
+
+- `kotlin-collections`: what is left (scalars `Comparable`, 82 cases to run a `main`, the string functions, the generator against Kotlin, the old list's deletion), then its review and archive.
+- `exceptions-surface`: `throw` and `try` over the unwinding that exists.
+- `rust-packages`: the first usable piece of Rust interop; `rust-data-and-errors` follows `exceptions-surface`.
+
+**Open misses on `main`** (bounds untouched): the todo app's cold start, 218.8 M instructions of 207 M (2 and 4 pay it); the resize frame, +9.60% over its record (1 and 8 pay most of it).
+
 ## Questions waiting for the user
 
 None open. Answered on 2026-11-16 (D-021, D-022):
