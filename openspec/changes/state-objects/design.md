@@ -1,0 +1,165 @@
+# Design: state-objects
+
+## Context
+
+**Baseline.** `main` at `9a1f85ba` (2026-11-19). Every figure below was measured on that commit, release build, on the reference machine, before any change.
+
+`State<T>` is a struct holding `stored: Rc<T>` and an `Observer` (the number of an observation record of the compose runtime, released by the struct's drop hook); `MutableState<T>` is a struct embedding it (`@Embedded`); `value`, its setter, `update`, `drop` and `replace` are generic extension functions, instantiated for each `T` in each program. A read lends `&T` into the `Rc` (`@ObservableRead`), so a write hands the replaced value to the runtime, which keeps it until the compositions that read it have recomposed (`keepForReaders`). A state is single-owner: `remember { mutableStateOf(0) }` lends a value kept in a composition slot, and a lambda the composition keeps captures it by a pointer into that slot (`CaptureMode::Pointer`, the durability analysis, `E4037`). `SnapshotStateList<T>` is a struct over an `ArrayList<T>` with extension functions and the old cursor protocol for `for`.
+
+**Probed on `main` before designing** (programs in the scratch directory, run with `main`'s release binary): a generic interface with a property, a second one overriding it as `var`, a generic class implementing it, a factory function, `remember { factory(0) }`, a lambda kept by `Button(onClick = { count.value += 1 })`, an `object` implementing a generic interface over `Any?` and cast to it over `T`, a `Double` and a data class as values: all compile and run under the allocation check today. A struct or a function type as the value is `E4048` with the help the brief asks for ("a function value is not an object until function values are shared ..."). So **no compiler crate changes for the state library itself**.
+
+**Two things the probes showed that the brief did not expect.**
+
+1. A composable with a parameter of an **interface** type was not skippable: `stability::is_keepable` accepted a class (`Rc<contents>`) and not a word, although `compose` "Parameters That Can Be Kept" and "Objects and Enum Values Are Kept" both say an interface type is kept. With states as interfaces, every `Label(count: State<Int>)` would have stopped skipping. Fixed as a plain fix in its own commit (D9).
+2. `@TrackCaller` is honoured on functions, externals and accessors of extension properties, and is silently ignored on a member (`ROADMAP.md`, "`@TrackCaller` on member functions"). A member setter cannot report `state written during composition` at the program's write (D6).
+
+**Measured on `main`.**
+
+| | |
+|---|---|
+| Instances, todo app (`prism check --explain-cache`) | 25: 15 of the state family (`mutableStateOf`, `MutableState.value`, `value#set`, `State.drop`, `State.replace`, each for `Boolean`, `Filter`, `String`), 9 of the state list over `Rc<Todo>` (`mutableStateListOf`, `add`, `count`, `hasNext`, `indexOfFirst`, `iterator`, `next`, `removeAt`... ), `mutableListOf<Rc<Todo>>` |
+| Instances, counter | 5, all the state family's, for `Int` |
+| `cold_start_timing` (instructions to `main`) | todo 219.2 M (bound 207 M, the open miss), todo-warm 86.1 M, list 223.1 M, map-set 245.6 M, println 41.6 M |
+| `app_frame_timing`, instructions of the median frame (allocations) | counter click 67,639 (3); todo toggle 3,947,417 (3), paced 3,953,444 (3); todo typing 6,484,392 (3), paced 6,504,842 (3); counter empty click 9,840 (0); todo empty click 1,491,654 (0); todo resize 19,526,032 (0), the open miss (+9.61 % of its record) |
+| A state read in typed code, `sum += s.value` over `&MutableState<Int>`, machine instructions per read (a loop of 1,000,000, the empty loop subtracted, `instructions of main`) | 292 |
+| A state write, `s.value = i`, a new value each time, no reader | 967 |
+
+The read is that heavy today because the getter lends a borrow: the caller opens and closes an access window around it (two calls of `prism_rt_access_depth`, a shadow frame) and the write allocates an `Rc` and hands the old one to the runtime.
+
+## Goals / Non-Goals
+
+**Goals.** Kotlin's and Compose's state surface, as library classes over the runtime's observation entries. A state is a reference: shared by `remember`, by a lambda, by a property. No instance of a state member in any program. No cycle through observation. Reads and writes cheaper than today's.
+
+**Non-Goals.** Snapshots (isolation, `merge`, `Snapshot.withMutableSnapshot`), `derivedStateOf`, `mutableIntStateOf` and the other primitive states, `SnapshotStateMap`, `rememberSaveable`. `by` delegation. Deleting the durability analysis, `CaptureMode::Pointer`, `@ObservableRead`, `@Embedded` and `keepForReaders` (`shared-function-values` group 7): they lose their only library users here and nothing else. `@TrackCaller` on members (its own change, D6). Compiling `mutableStateOf` itself once (`generic-functions-once`).
+
+## Decisions
+
+### D1. Compose's declarations, in Compose's files
+
+`library/prism/compose/runtime/state.prism`, after `SnapshotState.kt`:
+
+```kotlin
+public interface State<out T> { public val value: T }
+public interface MutableState<T> : State<T> { override var value: T }
+public interface SnapshotMutableState<T> : MutableState<T> { public val policy: SnapshotMutationPolicy<T> }
+public fun <T> mutableStateOf(value: T): MutableState<T>
+public fun <T> mutableStateOf(value: T, policy: SnapshotMutationPolicy<T>): MutableState<T>
+internal class SnapshotMutableStateImpl<T>(value: T, override val policy: SnapshotMutationPolicy<T>) : SnapshotMutableState<T>
+```
+
+`snapshot_mutation_policy.prism`, after `SnapshotMutationPolicy.kt`: `interface SnapshotMutationPolicy<T> { fun equivalent(a: T, b: T): Boolean }` and `structuralEqualityPolicy()`, `referentialEqualityPolicy()`, `neverEqualPolicy()`, each an `object : SnapshotMutationPolicy<Any?>` cast to the policy of `T`, as in Compose.
+
+Left out, each with its reason in the file: `MutableState.component1/2` (`component2` is `(T) -> Unit`, a function type over a type parameter: `shared-function-values` D13); `SnapshotMutationPolicy.merge` (no snapshots); `toString` keeps Compose's form `MutableState(value=...)@hash`.
+
+`MutableState.update` is **removed**: Compose has none, and its one property (invalidating whatever the result) is `neverEqualPolicy()`. Four fixtures use it.
+
+*Compile time:* three interfaces, one class and three objects, compiled when the compiler is built. A program pays for the ABI of two more precompiled files (`snapshot_mutation_policy`, and `state_list_iterator` when it uses the list).
+
+### D2. The value is a word of the object, and a read gives the value
+
+`SnapshotMutableStateImpl` holds `current: T` in a property. `T` has a word form (D-020): an `Int`, a `Boolean`, an enum class entry are immediates; a `String` or an object is a reference; a `Long` or a `Double` is boxed, one allocation per write, as the `Rc` was. The getter registers the read and returns `current`: a copy of a number, a share of an object. The setter stores the new word and releases the old one.
+
+What goes: the `Rc<T>` per value (a write of an `Int`, a `Boolean` or an enum entry allocates nothing now), the borrow a read lent, the access window around a read, `keepForReaders` (a reader holds a share of what it read, so nothing has to be kept for it), and `@ObservableRead` on the getter.
+
+What a program can no longer write: a state of a struct, an enum, the old `List` value or a function type (`E4048`, whose help names the data class and says that a function value is an object once function values are shared); `&s.value`; `s.value.clone()` to move a value out (the read is already a share). What it can now write: `todos.value.add(x)` on a state of a `MutableList` (it changes the list and invalidates nothing, as in Kotlin, where the fix is the same: `mutableStateListOf`).
+
+*Compile time:* none in a program; one generic class body instead of five generic functions per `T`.
+
+### D3. The policy is carried; `mutableStateOf` is two overloads until generic functions are compiled once
+
+The policy is one word of the object and one interface call per write (not per read). It is cheap to carry, so it is carried, with Compose's default.
+
+Written with a default value (`policy: SnapshotMutationPolicy<T> = structuralEqualityPolicy()`), every state type cost a program three instances (`mutableStateOf<T>`, its default's function, `structuralEqualityPolicy<T>`): measured, the todo app showed 13 instances and 222.1 M instructions to `main` from a shell against 224.3 M on `main` the same way. Written as two overloads, the one-argument one naming the policy object itself, it is one instance per type: 7 instances and 218.0 M. Call sites are the same in both forms (`mutableStateOf(0)`, `mutableStateOf(0, neverEqualPolicy<Int>())`, `policy =` by name). The default comes back with `generic-functions-once`, when the function is compiled once anyway. `StructuralEqualityPolicy` is `internal` for this, where Compose's is `private`.
+
+A policy passed as an argument needs its type argument (`neverEqualPolicy<Int>()`): Prism does not infer a type argument from a sibling argument's expected type (the compile-speed principle); Kotlin writes `neverEqualPolicy()`.
+
+### D4. Observation: a record the runtime owns, named by a number (D-024)
+
+Nothing changes in `prism-compose`. An observation record is an entry of the runtime's arena (`observation.rs`), holding the handles of the restart scopes that read it since its last write. A handle is a generation-checked index, not a counted reference: a scope that left its composition is skipped by a write and pruned when the record's list grows, and a write forgets every registration. The state object holds the record's number in an `Observer` property; the object's destruction runs `Observer`'s drop hook, which releases the record.
+
+So there are three kinds of link and none is a counted reference toward a holder: state to record (a number), record to scope (a handle), composition slot or lambda or property to state (a counted share, downward). A state never refers to a composition, a scope or a reader, so no cycle can form through observation. A cycle through a state's *value* (a state holding an object that holds the state) is the program's, and `cycle-reports` names it.
+
+`Observer` is the one struct with a drop hook left under the state library. When stage 7 removes single-owner structs, the record is released by the class's descriptor instead; nothing in this design depends on which.
+
+### D5. `SnapshotStateList<T>` is a class implementing `MutableList<T>`
+
+After `SnapshotStateList.kt`, without the persistent list and the state record: the elements are in one `ArrayList<T>`; every read member registers the read and delegates; every write member checks the pass, delegates and invalidates; `addAll`, `remove`, `removeAll` and `retainAll` invalidate only when the list changed, as Compose's `conditionalUpdate` does. `toList()` and `removeRange` are Compose's own extras. `listIterator` and `subList` are not in Prism's `MutableList` yet, so `SubList` is not ported.
+
+`iterator()` returns a `StateListIterator` (its own file, after the class of that name): it checks the list's structural count on `next()` and `remove()` (`ConcurrentModificationException`), and removes through the list so that readers are told. An `ArrayList` iterator would remove behind the observation's back.
+
+`indexOfFirst`, `count { }`, `filter`, `map` and the rest are no longer members of the state list: they are the collection operators over `Iterable<T>` and `List<T>`, imported from `/prism/collections/...` like for any list (the todo app's model gains `count` and `index_of_first`). They are instances of the collection functions until `generic-functions-once`.
+
+**Cost stated:** a `for` loop over a state list allocates its iterator, one object per loop, where the cursor protocol allocated nothing; and each element costs two interface calls (`hasNext`, `next`) where the old protocol was two direct calls of instances. The frame records measure it (see "Costs and bounds").
+
+### D6. Run-time errors of the state rules: where they are located
+
+`mutableStateOf` and `mutableStateListOf` are functions, annotated `@TrackCaller` as today: `state created during composition outside remember` is located at the program's call.
+
+A write is now a member (`value`'s setter, `add`, `removeAt`, ...), reached through an interface table, and `@TrackCaller` does not reach members: **`state written during composition` is located at the check in the library's setter**, not at the program's write. This is a regression of a diagnostic and the delta says so (`compose`, "State Writes During a Pass Are Runtime Errors"). The fix is the item already in `ROADMAP.md` (a hidden location parameter in every override of a tracked member, through class and interface tables), which the collections need for `IndexOutOfBoundsException` too. It is a compiler change with an ABI consequence, so it is a change of its own; see Open Question 1.
+
+### D7. `remember`, captures and parameters: what the compiler already does for an object
+
+`remember { mutableStateOf(0) }` keeps a share of the object in its slot and gives a share to the body, as for any class value ("Class Values Given to Composables Are Kept by Reference"). A lambda captures the local by sharing ("Closures the Composition Keeps Capture Class Values by Reference"). A composable takes `State<Int>`, kept by a share and compared by identity (D9). The durability analysis never sees a state: it classifies references and single-owner values, and a state is neither.
+
+`&State<Int>` as a parameter type still parses and still means a borrow of a reference, but a borrow of a `MutableState<Int>` does not convert to a borrow of a `State<Int>` (`E4004`): the fixtures and scenarios drop the `&`, which is Kotlin's signature.
+
+### D8. Fixtures, scenarios and dumps: converted, never deleted
+
+The rules of `kotlin-collections` D13, applied to state:
+
+- **`&State<T>`, `&MutableState<T>`, `&SnapshotStateList<T>` parameters** lose the `&`; the case's intent and expected output stay.
+- **A case rejected for a state's single ownership** (`E5001` on a moved state, `E4037` on a state captured from a frame, `E5005`/`E4017` on a value borrowed from a state, `E4003` on a write through a read-only borrow of the value) becomes an accepted program: `// expect: ok`, a `main` that runs what it declares, a `stdout.snap`, under the allocation check, with one comment line saying which rule made it an error before.
+- **A case with a struct as the state's value** becomes a data class when its fields are `val`s; where the struct was the point (a drop hook on the value, a `var` field written through the borrow) the case expects `E4048`.
+- **A case with a function type as the state's value** expects `E4048`, whose help says that a function value is an object once function values are shared.
+- **`update`** becomes a write of the transformed value, with `neverEqualPolicy` where the case relied on invalidating whatever the result.
+- **Dumps** are blessed per spec and read. Expected kinds of difference: a state's type is the interface (a word) where it was a struct; a read is an interface call returning a value where it was a call returning a reference plus an access; a write is an interface call; slot dumps name the class; composables taking a state by interface are `skippable` through D9. Any other difference is a finding.
+- **Scenarios elsewhere are read, not rewritten**, by one requirement of `compose` ("Scenarios Written Before States Were Objects").
+
+### D9. A plain fix on the way: interface-typed parameters are kept
+
+`compose` says a parameter of "a class, interface, object or data class type" is kept by a share and compared by identity (by `==` for a data class of `val`s). The transform kept classes only. The fix: `is_keepable` and `is_kept_by_share` accept a word (`Any`, `Any?`, which an interface type lowers to); the kept parameter is read back with the word retain. It is compared by the word's `==`: identity for an object whose class declares no `equals` (every state), `equals` otherwise. For a data class with `var` properties reached through an interface this is `==` where the typed rule says identity; see Open Question 2. Its own commit, with a fixture from real source.
+
+*Compile time:* one more test per parameter type.
+
+## Costs and bounds
+
+| Bound (a ceiling) | Before | After | |
+|---|---|---|---|
+| A state read in typed code, machine instructions | 292 | 110 | met (bound: +6) |
+| A state write, new value, no reader | 967 | 475 | met (bound: +6) |
+| Instances of the state family and the state list in the example apps | 24 (todo), 5 (counter) | 4 (todo: `mutableStateOf` for three types, `mutableStateListOf`), 1 (counter) | **missed**: the factories are generic functions, compiled per type until `generic-functions-once`; no member is instantiated |
+| Todo cold start, instructions to `main` | 219.2 M | to be measured at the end (218.0 M against 224.3 M from a shell) | expected **missed**: see below |
+| Frame records | see Context | to be measured at the end | |
+
+**The cold start does not come down as the plan expected.** The plan's figure was 31.1 M for 24 instances. Measured here from a shell, the same binary environment for both: 25 instances cost 224.3 M, 13 cost 222.1 M, 7 cost 218.0 M. So an instance of this size costs about 0.35 to 0.7 M, the whole state family about 6 M, and the todo app's distance to its bound (12 M) is not made of state instances. The remaining 7 instances are 4 state factories, 2 collection operators and `mutableListOf`.
+
+## Risks / Trade-offs
+
+- **The diagnostic of D6** is worse until members track callers.
+- **A loop over a state list allocates** (D5). If the frame records show it, the todo app's screen is where; the fix is not in the library (Compose allocates the same iterator) but in the compiler (`inline-functions`, or an index loop for a class that declares one).
+- **Interface dispatch on every read and write.** Measured above: still 2.6 times lighter than the borrow it replaces. `count-optimizer`'s lent parameters remove the retain and release of the receiver around each call.
+- **`==` of a boxed `Double` through the policy** is Kotlin's boxed equality (NaN equals NaN), which is what "Kept Numbers Compare as Kotlin's Boxed Values" asks.
+
+## What a reviewer should attack
+
+1. D4: any path on which the runtime could hold a counted reference to a state or a state to a scope; a record released twice or never (an object destroyed during a pass, a state in a top-level value, a reload).
+2. D5: every `MutableList` member of the state list against Compose's, for a read that does not register and a write that does not invalidate or does not check the pass; the iterator after `remove()`, after the list changed, on an empty list.
+3. D9: a word that is an immediate, a string or `null` kept as a parameter (retain and release must both test the tag), and a restart reading it back.
+4. D8's conversions: a case whose intent was lost by dropping `&` or by becoming accepted.
+5. D2: a program that relied on a read lending storage that outlives a write (the old "kept for readers") and now reads a share.
+
+## The decisions I am least sure of
+
+- **D6**: shipping the library before member caller tracking. The alternative order (tracking first) delays the prerequisite of `shared-function-values` by a compiler change.
+- **D3's two overloads**: a deviation in the declaration for 0.7 M per state type, to be undone later.
+- **D9's `==`** for words (Open Question 2).
+
+## Migration Plan
+
+1. The packet. 2. The plain fix of D9. 3. The library (D1 to D5) with the examples and the fixtures of `compose`, `standard-library`, `example-apps`, then the other specs' fixtures and the inline sources of the Rust tests. 4. Dumps blessed per spec and read. 5. Measurements, documents, archive. Nothing is deleted from the compiler.
+
+## Open Questions
+
+1. **Member caller tracking before or after archiving.** Recommended: implement `ROADMAP.md`'s "`@TrackCaller` on member functions" as the next change and restore the two scenarios; do not hold `shared-function-values` for it.
+2. **How an interface-typed parameter is compared.** The word's `==` (built; a data class of `var`s behind an interface compares by `equals`) or identity always (Compose's strong skipping for an unstable type; a string or a boxed number behind `Any` then never skips). Recommended: identity for a word whose object is not a string or a box, decided in the runtime's word comparison used for kept slots; one function, reversible.
+3. **Whether `mutableStateOf` gets its default value back now** at 0.7 M per state type. Recommended: no; with `generic-functions-once`.
