@@ -1591,6 +1591,7 @@ dependencies = [
  "prism-typechecker",
  "prism-typed-tree",
  "prism-ui",
+ "rustc-hash",
 ]
 
 [[package]]

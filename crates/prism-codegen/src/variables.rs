@@ -23,7 +23,7 @@ use prism_mir::{
     Body, Callee, Capture, LocalId, Operand, Place, Projection, Rvalue, StatementKind,
     TerminatorKind,
 };
-use std::collections::{HashMap, HashSet};
+use rustc_hash::{FxHashMap, FxHashSet};
 
 /// How many of the variables last given a local of one type a local may share.
 const REUSE_CANDIDATES: usize = 16;
@@ -59,18 +59,20 @@ pub(crate) fn shared_variables(
     // wholly written there (live into the block).
     let mut mentions: Vec<Vec<(LocalId, bool)>> = vec![Vec::new(); count];
     let mut predecessors: Vec<Vec<usize>> = vec![Vec::new(); count];
+    // The block each candidate was last noted in, plus one: a local's first mention in a block
+    // decides whether it is read first there, with no map per block.
+    let mut noted_in: Vec<u32> = vec![0; candidates.len()];
     for (block, data) in body.blocks.iter() {
         let index = block.0 as usize;
-        let mut seen: HashMap<LocalId, bool> = HashMap::new();
+        let stamp = block.0 + 1;
         let mut order = Vec::new();
         let mut note = |local: LocalId, written: bool| {
-            if candidates[local.0 as usize].is_none() {
+            let noted = &mut noted_in[local.0 as usize];
+            if candidates[local.0 as usize].is_none() || *noted == stamp {
                 return;
             }
-            seen.entry(local).or_insert_with(|| {
-                order.push(local);
-                !written
-            });
+            *noted = stamp;
+            order.push((local, !written));
         };
         for statement in &data.statements {
             match &statement.kind {
@@ -137,26 +139,26 @@ pub(crate) fn shared_variables(
             }
             TerminatorKind::Goto(_) | TerminatorKind::Return | TerminatorKind::Unreachable => {}
         }
-        mentions[index] = order
-            .into_iter()
-            .map(|local| (local, seen[&local]))
-            .collect();
+        mentions[index] = order;
         for successor in data.terminator.kind.successors() {
             predecessors[successor.0 as usize].push(index);
         }
     }
-    // Each candidate's blocks: its mentions, then the blocks it is live into or through.
-    let mut blocks: Vec<HashSet<usize>> = vec![HashSet::new(); candidates.len()];
-    let mut writes: Vec<HashSet<usize>> = vec![HashSet::new(); candidates.len()];
+    // Each candidate's blocks, without repeats: its mentions (each block notes a local once),
+    // then the blocks it is live into or through. Sets as short vectors: a local with more than
+    // [`SHARED_LIVE_BLOCKS`] blocks is long-lived and is not walked, so that every set a walk
+    // searches holds at most about twice that many blocks.
+    let mut blocks: Vec<Vec<usize>> = vec![Vec::new(); candidates.len()];
+    let mut writes: Vec<Vec<usize>> = vec![Vec::new(); candidates.len()];
     let mut exposed: Vec<Vec<usize>> = vec![Vec::new(); candidates.len()];
     for (block, mentioned) in mentions.iter().enumerate() {
         for (local, read_first) in mentioned {
             let local = local.0 as usize;
-            blocks[local].insert(block);
+            blocks[local].push(block);
             if *read_first {
                 exposed[local].push(block);
             } else {
-                writes[local].insert(block);
+                writes[local].push(block);
             }
         }
     }
@@ -165,32 +167,36 @@ pub(crate) fn shared_variables(
     // of many locals live to its end, which its own variable does not.
     let mut long_lived = vec![false; candidates.len()];
     for local in 0..candidates.len() {
+        if blocks[local].len() > SHARED_LIVE_BLOCKS {
+            long_lived[local] = true;
+            continue;
+        }
         let mut pending = std::mem::take(&mut exposed[local]);
-        let mut visited: HashSet<usize> = pending.iter().copied().collect();
+        let mut visited: Vec<usize> = pending.clone();
         'walk: while let Some(block) = pending.pop() {
             for &predecessor in &predecessors[block] {
-                blocks[local].insert(predecessor);
+                if !blocks[local].contains(&predecessor) {
+                    blocks[local].push(predecessor);
+                }
                 if blocks[local].len() > SHARED_LIVE_BLOCKS {
                     long_lived[local] = true;
                     break 'walk;
                 }
                 // A block that writes the local first ends its live range going back.
-                if !writes[local].contains(&predecessor) && visited.insert(predecessor) {
+                if !writes[local].contains(&predecessor) && !visited.contains(&predecessor) {
+                    visited.push(predecessor);
                     pending.push(predecessor);
                 }
             }
-        }
-        if blocks[local].len() > SHARED_LIVE_BLOCKS {
-            long_lived[local] = true;
         }
     }
     // A variable of the local's type that no local given one occupies in its blocks, among the
     // few last given one; otherwise a new variable. Looking at only those keeps the assignment
     // linear when many locals live at once, and finds the variables of the loop or statement
     // just before, whose blocks are behind.
-    let mut occupied: Vec<HashSet<usize>> = vec![HashSet::new(); count];
+    let mut occupied: Vec<FxHashSet<usize>> = vec![FxHashSet::default(); count];
     let mut types: Vec<MachineType> = Vec::new();
-    let mut recent: HashMap<MachineType, Vec<usize>> = HashMap::new();
+    let mut recent: FxHashMap<MachineType, Vec<usize>> = FxHashMap::default();
     let mut classes = vec![None; candidates.len()];
     for (local, machine) in candidates.iter().enumerate() {
         let Some(machine) = machine else {

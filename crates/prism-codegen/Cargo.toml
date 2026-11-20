@@ -27,6 +27,9 @@ cranelift-frontend = "=0.136.2"
 cranelift-module = "=0.136.2"
 cranelift-jit = "=0.136.2"
 cranelift-native = "=0.136.2"
+# A fast hasher for the backend's maps of small integer keys (blocks, locals, classes), which
+# the standard SipHash made a sixth of the lowering of a loop. Cranelift already depends on it.
+rustc-hash = "2.1"
 
 [dev-dependencies]
 prism-parser = { path = "../prism-parser" }
