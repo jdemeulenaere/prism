@@ -107,28 +107,37 @@ impl Builder<'_> {
         span: Span,
     ) {
         // `builtin(&list, more...)` into `destination`, the borrow of the local `list` in a
-        // scope of its own.
+        // scope of its own; a local that is itself a borrow of the list (the in-line forms'
+        // `walked`) is passed as it is.
         let call = |builder: &mut Self,
                     builtin: BuiltinFunction,
                     list: LocalId,
                     more: Vec<Operand>,
                     destination: LocalId| {
-            let shared = Type::Reference {
-                mutable: false,
-                inner: Box::new(builder.local_type(list).clone()),
-            };
             builder.push_scope(span);
-            let receiver = builder.new_temporary(shared.clone(), span);
-            builder.assign(
-                Place::local(receiver),
-                Rvalue::Borrow {
-                    mutable: false,
-                    origin: BorrowOrigin::Receiver,
-                    place: Place::local(list),
-                },
-                span,
-            );
-            let mut arguments = vec![Operand::Move(Place::local(receiver), span)];
+            let (receiver, shared) = match builder.local_type(list) {
+                shared @ Type::Reference { .. } => {
+                    (Operand::Copy(Place::local(list), span), shared.clone())
+                }
+                ty => {
+                    let shared = Type::Reference {
+                        mutable: false,
+                        inner: Box::new(ty.clone()),
+                    };
+                    let receiver = builder.new_temporary(shared.clone(), span);
+                    builder.assign(
+                        Place::local(receiver),
+                        Rvalue::Borrow {
+                            mutable: false,
+                            origin: BorrowOrigin::Receiver,
+                            place: Place::local(list),
+                        },
+                        span,
+                    );
+                    (Operand::Move(Place::local(receiver), span), shared)
+                }
+            };
+            let mut arguments = vec![receiver];
             let mut parameters = vec![shared];
             for _ in &more {
                 parameters.push(Type::Int);
@@ -180,6 +189,34 @@ impl Builder<'_> {
         // storage state; on an `ArrayList` it holds the zero word, never read, whose drop
         // when the loop ends tests it and releases nothing (no count pair a loop).
         let iterator = self.declare_binding(protocol.iterator, span);
+        // The list both in-line forms walk, borrowed once when the loop starts: the collection
+        // itself on an `ArrayList`, the list a state list hands out (owned by the iterator's
+        // local) on a state list. Their steps are then one block, written once.
+        let shared_step =
+            forms == Forms::All && self.local_type(collection) == self.local_type(iterator);
+        let walked = shared_step.then(|| {
+            let shared = Type::Reference {
+                mutable: false,
+                inner: Box::new(self.local_type(collection).clone()),
+            };
+            self.new_temporary(shared, span)
+        });
+        let walk = |builder: &mut Self, list: LocalId| {
+            if let Some(walked) = walked {
+                builder.assign(
+                    Place::local(walked),
+                    Rvalue::Borrow {
+                        mutable: false,
+                        origin: BorrowOrigin::Receiver,
+                        place: Place::local(list),
+                    },
+                    span,
+                );
+            }
+        };
+        // Borrowed before the forms part, so that it is live and written on every path into
+        // the loop; the state list's form borrows its list in its place.
+        walk(self, collection);
         let header = self.new_block();
         // The blocks that start the `ArrayList` form, the state list's and the protocol's.
         let (on_array_list, on_listed, on_protocol) = match forms {
@@ -242,6 +279,7 @@ impl Builder<'_> {
                     Vec::new(),
                     limit.expect("the state list's form has its length"),
                 );
+                walk(self, iterator);
                 self.goto(header, span);
             }
         }
@@ -333,7 +371,23 @@ impl Builder<'_> {
         });
         // The iteration's scope and its variable, live on every path: the first form's block
         // declares the variable, the others' make it live.
-        let firsts = [next_array_list, next_listed, next_protocol];
+        // With one walked list, both in-line forms' tests jump to one step; otherwise each
+        // form walks its own local.
+        let steps: Vec<(BlockId, LocalId)> = match (walked, next_array_list, next_listed) {
+            (Some(walked), Some(array_list), Some(listed)) => {
+                let step = self.new_block();
+                for test in [array_list, listed] {
+                    self.current = Some(test);
+                    self.goto(step, span);
+                }
+                vec![(step, walked)]
+            }
+            _ => [(next_array_list, collection), (next_listed, iterator)]
+                .into_iter()
+                .filter_map(|(block, list)| block.map(|block| (block, list)))
+                .collect(),
+        };
+        let firsts = [steps.first().map(|(block, _)| *block), next_protocol];
         let Some(first) = firsts.iter().flatten().next().copied() else {
             self.current = None;
             self.close_loop();
@@ -390,12 +444,10 @@ impl Builder<'_> {
                 span,
             );
         };
-        for (block, list) in [(next_array_list, collection), (next_listed, iterator)] {
-            if let Some(block) = block {
-                bind(self, block, &|builder: &mut Self, word: LocalId| {
-                    next(builder, list, word)
-                });
-            }
+        for (block, list) in steps {
+            bind(self, block, &|builder: &mut Self, word: LocalId| {
+                next(builder, list, word)
+            });
         }
         // The iterator's `next()`, its word before the unbox.
         if let Some(block) = next_protocol {
