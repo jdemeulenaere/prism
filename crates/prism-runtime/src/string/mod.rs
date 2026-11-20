@@ -113,7 +113,7 @@ mod tests {
         let _lock = test_lock();
         start_tracking(true);
         let table = unsafe { &*crate::object::prism_rt_runtime_table() };
-        assert_eq!(table.version, 2);
+        assert_eq!(table.version, 3);
         let text = "héllo 🚀";
         unsafe {
             let string = (table.string_from_utf8)(text.as_ptr(), text.len());

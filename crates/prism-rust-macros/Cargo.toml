@@ -1,0 +1,17 @@
+[package]
+# `#[prism::export]` (D2 of `rust-packages`), re-exported by the `prism` crate.
+name = "prism-macros"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[lib]
+proc-macro = true
+path = "src/lib.rs"
+
+[dependencies]
+# At the versions `Cargo.lock` holds, so that a user's crate builds offline.
+syn = { version = "2", features = ["full", "visit-mut"] }
+quote = "1"
+proc-macro2 = "1"

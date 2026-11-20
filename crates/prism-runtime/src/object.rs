@@ -482,6 +482,7 @@ static RUNTIME_TABLE: RuntimeTable = RuntimeTable {
     string_from_utf16: crate::string::table_string_from_utf16,
     string_utf8: crate::string::table_string_utf8,
     string_to_utf8: crate::string::table_string_to_utf8,
+    raise_foreign_panic: crate::errors::table_raise_foreign_panic,
 };
 
 /// The runtime table: a static of this crate, valid for as long as the process runs.

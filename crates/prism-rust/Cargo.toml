@@ -1,0 +1,24 @@
+[package]
+# What a Rust crate depends on to export functions to Prism (`rust-packages`):
+# `prism = { path = ".../crates/prism-rust" }` and `#[prism::export]`.
+name = "prism"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[lib]
+name = "prism"
+path = "src/lib.rs"
+
+[dependencies]
+# The runtime table and the record format, without the runtime: the library never links it
+# (D5 of `rust-packages`).
+prism-object = { path = "../prism-object" }
+prism-macros = { path = "../prism-rust-macros" }
+
+[dev-dependencies]
+# The tests call shims by hand, with the runtime's own table, and read their records back with
+# the compiler's reader.
+prism-runtime = { path = "../prism-runtime" }
+prism-bindings = { path = "../prism-bindings" }

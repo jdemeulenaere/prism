@@ -1,0 +1,13 @@
+[package]
+name = "prism-bindings"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+# Binding records of Rust modules (`rust-packages`): their format, read from a built library
+# without loading it, their hashes, and the Prism declarations they give.
+[dependencies]
+prism-object = { path = "../prism-object" }
+prism-abi = { path = "../prism-abi" }
+prism-lexer = { path = "../prism-lexer" }

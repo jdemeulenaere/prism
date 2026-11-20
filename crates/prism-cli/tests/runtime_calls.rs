@@ -142,7 +142,15 @@ const CONVERSIONS: &[(&str, &str, usize, Kind)] = &[
     (
         "prism-object/src/lib.rs",
         "RuntimeTable",
-        9,
+        10,
+        Kind::NotGenerated,
+    ),
+    // The initialization entry of a Rust library a program imports (D16 of `rust-packages`),
+    // which the loader calls: Rust code of that library.
+    (
+        "prism-object/src/foreign.rs",
+        "LibraryInit",
+        1,
         Kind::NotGenerated,
     ),
     // The text measurer of a layout pass: a trait object, not a function.

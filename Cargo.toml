@@ -22,7 +22,13 @@ members = [
     "crates/prism-compose-transform",
     "crates/prism-ui",
     "crates/prism-desktop",
+    "crates/prism-bindings",
+    "crates/prism-rust",
+    "crates/prism-rust-macros",
 ]
+# Rust crates that Prism programs import are built by the compiler, each through a generated
+# crate of its own (D4 of `rust-packages`), never as members of this workspace.
+exclude = ["examples/rust", "crates/prism-cli/tests/rust"]
 
 [workspace.package]
 version = "0.1.0"

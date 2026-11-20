@@ -345,6 +345,30 @@ unsafe fn raise_with_message(
     crate::unwind::raise(word)
 }
 
+/// The runtime table's `raise_foreign_panic` (D12 of `rust-packages`): raises
+/// `RustPanicException: <message>` at `location`, the error taking `message`'s reference, as the
+/// last action of a foreign function's shim.
+///
+/// # Safety
+///
+/// `message` must be a reference to a live string that the caller gives up; `location` must be
+/// null or a caller location record valid for the run. The caller's frames down to generated code
+/// must hold nothing that needs a drop.
+pub(crate) unsafe extern "C" fn table_raise_foreign_panic(
+    message: *mut u8,
+    location: *const Location,
+) -> ! {
+    let word = make(
+        PanicKind::RustPanic,
+        HOLDS_STRING,
+        std::ptr::null(),
+        0,
+        [message as u64, 0],
+        location,
+    );
+    crate::unwind::raise(word)
+}
+
 /// Raises `ConcurrentModificationException` at `location` (D10 of `kotlin-collections`): a
 /// collection changed while an iterator, a loop or a key's `equals` ran.
 ///
@@ -597,6 +621,11 @@ pub unsafe fn report_text(word: ErrorWord) -> String {
             "IllegalArgumentException: {}",
             crate::string::StringView::of(error.words[0] as *const u8).to_text()
         ),
+        PanicKind::RustPanic if error.flags & HOLDS_STRING != 0 => {
+            crate::string::StringView::of(error.words[0] as *const u8)
+                .to_text()
+                .into_owned()
+        }
         PanicKind::NumberFormat
         | PanicKind::NoSuchElement
         | PanicKind::UnsupportedOperation

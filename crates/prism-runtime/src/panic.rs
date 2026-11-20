@@ -170,11 +170,15 @@ pub enum PanicKind {
     /// an object of a class a reload changed; no detail. Kotlin's
     /// `NoWhenBranchMatchedException` (D12 of `data-enum-sealed`).
     NoWhenBranchMatched = 32,
+    /// A panic in a Rust function a program called, caught by its shim (D12 and D17 of
+    /// `rust-packages`); the detail is the panic's message. Reported at the Prism call. It
+    /// becomes the exception class `RustPanicException` with `rust-data-and-errors`.
+    RustPanic = 33,
 }
 
 impl PanicKind {
     /// Every kind, in code order.
-    pub const ALL: [PanicKind; 29] = [
+    pub const ALL: [PanicKind; 30] = [
         PanicKind::DivisionByZero,
         PanicKind::ValueReadDuringInitialization,
         PanicKind::Unreachable,
@@ -204,6 +208,7 @@ impl PanicKind {
         PanicKind::UnsupportedOperation,
         PanicKind::IllegalState,
         PanicKind::NoWhenBranchMatched,
+        PanicKind::RustPanic,
     ];
 
     /// The kind with code `code`.
@@ -268,6 +273,7 @@ pub fn panic_message(kind: PanicKind, detail: &str) -> String {
         PanicKind::IllegalState if detail.is_empty() => "IllegalStateException".to_string(),
         PanicKind::IllegalState => format!("IllegalStateException: {}", detail),
         PanicKind::NoWhenBranchMatched => "NoWhenBranchMatchedException".to_string(),
+        PanicKind::RustPanic => format!("RustPanicException: {}", detail),
     }
 }
 
@@ -526,6 +532,11 @@ mod tests {
                 PanicKind::NoWhenBranchMatched,
                 "",
                 "NoWhenBranchMatchedException",
+            ),
+            (
+                PanicKind::RustPanic,
+                "no such user",
+                "RustPanicException: no such user",
             ),
         ];
 

@@ -56,6 +56,7 @@
 #![cfg_attr(not(test), no_std)]
 
 pub mod data_class;
+pub mod foreign;
 
 /// The version of the object layout: the header, the count word and the fields of
 /// [`TypeDescriptor`], [`Location`] and [`RuntimeTable`] that exist. It changes with any
@@ -63,7 +64,7 @@ pub mod data_class;
 pub const OBJECT_LAYOUT_VERSION: u32 = 5;
 
 /// The version of the [`RuntimeTable`]: it rises by one with each entry appended.
-pub const RUNTIME_TABLE_VERSION: u32 = 2;
+pub const RUNTIME_TABLE_VERSION: u32 = 3;
 
 /// The size of an object's header, in bytes: the contents start this far after the count word.
 pub const HEADER_SIZE: usize = 16;
@@ -782,6 +783,11 @@ pub struct RuntimeTable {
     /// at `buffer`, as much as fits, and gives its byte length.
     pub string_to_utf8:
         unsafe extern "C" fn(string: *const u8, buffer: *mut u8, capacity: usize) -> usize,
+    /// Version 3 (D12 of `rust-packages`): raises the run-time error `RustPanicException:
+    /// <message>` at `location`, the error taking the reference to the string `message`, and
+    /// unwinds to the nearest protected call. Called by a foreign function's shim as its last
+    /// action, from a frame that holds nothing that needs a drop; never returns.
+    pub raise_foreign_panic: unsafe extern "C" fn(message: *mut u8, location: *const Location) -> !,
 }
 
 impl RuntimeTable {
@@ -876,10 +882,11 @@ mod tests {
         assert_eq!(offset_of!(RuntimeTable, string_from_utf16), 56);
         assert_eq!(offset_of!(RuntimeTable, string_utf8), 64);
         assert_eq!(offset_of!(RuntimeTable, string_to_utf8), 72);
-        assert_eq!(size_of::<RuntimeTable>(), 80);
+        assert_eq!(offset_of!(RuntimeTable, raise_foreign_panic), 80);
+        assert_eq!(size_of::<RuntimeTable>(), 88);
 
         assert_eq!(OBJECT_LAYOUT_VERSION, 5);
-        assert_eq!(RUNTIME_TABLE_VERSION, 2);
+        assert_eq!(RUNTIME_TABLE_VERSION, 3);
         assert_eq!(offset_of!(StringContents, bytes), 0);
         assert_eq!(offset_of!(StringContents, length), 4);
 
@@ -1044,6 +1051,9 @@ mod tests {
         unsafe extern "C" fn copy(_: *const u8, _: *mut u8, _: usize) -> usize {
             0
         }
+        unsafe extern "C" fn raise(_: *mut u8, _: *const Location) -> ! {
+            panic!("not called")
+        }
         let table = RuntimeTable {
             version: 3,
             object_layout: OBJECT_LAYOUT_VERSION,
@@ -1056,6 +1066,7 @@ mod tests {
             string_from_utf16: make_wide,
             string_utf8: lend,
             string_to_utf8: copy,
+            raise_foreign_panic: raise,
         };
         assert!(table.is_compatible(1, OBJECT_LAYOUT_VERSION));
         assert!(table.is_compatible(3, OBJECT_LAYOUT_VERSION));

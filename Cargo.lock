@@ -1495,6 +1495,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "prism"
+version = "0.1.0"
+dependencies = [
+ "prism-bindings",
+ "prism-macros",
+ "prism-object",
+ "prism-runtime",
+]
+
+[[package]]
 name = "prism-abi"
 version = "0.1.0"
 dependencies = [
@@ -1506,6 +1516,15 @@ dependencies = [
 [[package]]
 name = "prism-ast"
 version = "0.1.0"
+
+[[package]]
+name = "prism-bindings"
+version = "0.1.0"
+dependencies = [
+ "prism-abi",
+ "prism-lexer",
+ "prism-object",
+]
 
 [[package]]
 name = "prism-borrowck"
@@ -1632,6 +1651,15 @@ version = "0.1.0"
 dependencies = [
  "prism-library",
  "prism-pipeline",
+]
+
+[[package]]
+name = "prism-macros"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]

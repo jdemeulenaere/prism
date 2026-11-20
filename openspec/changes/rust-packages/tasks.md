@@ -6,11 +6,11 @@ Each group is one commit or a few, green on its own (`cargo fmt --all -- --check
 - [x] 1.1 Reread `docs/design/interop.md` sections 1, 2, 5 and 6 and `design.md` against `main`; write the MODIFIED deltas the proposal lists; verify `openspec validate rust-packages --strict`
 
 ## 2. The Rust crates
-- [ ] 2.1 `crates/prism-rust` (the conversion traits with their record constants, the runtime table's handle) and `crates/prism-rust-macros` (`#[export]` on a `pub fn` over D2's types; an unsupported type is a compile error that names it)
-- [ ] 2.2 Rust tests: a crate's records read back from its own section; a shim called by hand with numbers, a lent string, a returned `String`, a panic
+- [x] 2.1 `crates/prism-rust` (the conversion traits with their record constants, the runtime table's handle) and `crates/prism-rust-macros` (`#[export]` on a `pub fn` over D2's types; an unsupported type is a compile error that names it)
+- [x] 2.2 Rust tests: a crate's records read back from its own section; a shim called by hand with numbers, a lent string, a returned `String`, a panic
 
 ## 3. Records in the compiler
-- [ ] 3.1 `crates/prism-bindings`: the record's format with a version, the object-file reader, the canonical record and the per-item hashes
+- [x] 3.1 `crates/prism-bindings`: the record's format with a version, the object-file reader, the canonical record and the per-item hashes
 - [ ] 3.2 `prism bindings <directory>` prints the module as Prism declarations
 
 ## 4. The Rust module
