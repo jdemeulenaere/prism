@@ -558,6 +558,19 @@ pub unsafe extern "C" fn prism_rt_word_equals_at(left: *const u64, right: *const
     prism_rt_word_equals(*left, *right)
 }
 
+/// [`prism_rt_word_identical`] of the words at `left` and `right`: how a composition compares
+/// a kept value of an interface type, `Any` or `Any?` with the one it holds, as Compose's
+/// strong skipping compares a value of an unstable type, by identity, except that a string and
+/// a box of a number compare by value (`compose`, "Parameters That Can Be Kept").
+///
+/// # Safety
+///
+/// Both must hold words [`prism_rt_word_equals`] accepts.
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_word_identical_at(left: *const u64, right: *const u64) -> u8 {
+    prism_rt_word_identical(*left, *right)
+}
+
 /// `hashCode()` of the word at `value` (D11), an `Int`:
 ///
 /// - 1231 or 1237 for a `Boolean` and the code for a `Char`, as Kotlin; the payload for the

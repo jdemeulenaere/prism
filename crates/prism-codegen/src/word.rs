@@ -60,6 +60,9 @@ pub(crate) const CLONE_AT: &str = "prism_rt_word_clone_at";
 pub(crate) const EQUALS: &str = "prism_rt_word_equals";
 /// The equality glue of `Any` and `Any?`.
 pub(crate) const EQUALS_AT: &str = "prism_rt_word_equals_at";
+/// How a kept word is compared: by identity, a string and a box of a number by value
+/// (`compose`, "Parameters That Can Be Kept").
+pub(crate) const IDENTICAL_AT: &str = "prism_rt_word_identical_at";
 /// The out-of-line test of a word for an object of a descriptor.
 pub(crate) const IS: &str = "prism_rt_word_is";
 /// The raise of a failed cast.

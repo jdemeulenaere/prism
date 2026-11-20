@@ -483,7 +483,7 @@ In a loop that a `continue` targets, each composable call and each `remember` ma
 - **THEN** the type checker reports an argument type mismatch (`E4004`)
 
 ### Requirement: Parameters That Can Be Kept
-A parameter, receiver and context ones included, MUST be keepable when its type is `Copy` without borrows by declared markers (a type parameter only if bounded by `Copy`), a `String`, an enum class, or a class, interface, object or data class type, each kept as a reference to it, or a shared reference `&T` to any type, a function type included, each also nullable. A by-value parameter of any other type (an owned function value, composable content) and a `&mut` reference MUST NOT be keepable.
+A parameter, receiver and context ones included, MUST be keepable when its type is `Copy` without borrows by declared markers (a type parameter only if bounded by `Copy`), a `String`, an enum class, or a class, interface, object or data class type, each kept as a reference to it, or a shared reference `&T` to any type, a function type included, each also nullable. A by-value parameter of any other type (an owned function value, composable content) and a `&mut` reference MUST NOT be keepable. A kept value of an interface type, `Any` or `Any?`, and a closure's captured value of one, MUST be compared by identity, except that a string and a box of a number compare by value.
 
 #### Scenario: Which composables are skippable
 - **WHEN** `prism dump-mir --composed` runs on a file declaring `struct Point : Copy { val x: Int }`, `class Model(val n: Int)`, `enum class Mode { On, Off }` and the composables `A(n: Int, p: Point)`, `B(s: String)`, `C(r: &Int)`, `D(content: compose () -> Unit)`, `<T> E(x: T)`, `<T : Copy> F(x: T)`, `G(onClick: escaping () -> Unit)`, `H(): Int`, `I(s: &State<Int>, m: &MutableState<String>)`, `J(onClick: &() -> Unit)`, `K(s: MutableState<Int>)`, `L(s: (&String)?, p: &Point)`, `M(r: &mut Int)` and `N(m: Model, mode: Mode?)`
@@ -491,7 +491,11 @@ A parameter, receiver and context ones included, MUST be keepable when its type 
 
 #### Scenario: An interface parameter is kept and compared by its object
 - **WHEN** `interface Named { val name: String }`, `interface Holder<out T> { val item: T }`, classes implementing them and the composables `ShowNamed(x: Named)`, `ShowHolder(x: Holder<Int>)`, `ShowAny(x: Any?)` and `ShowList(x: List<Int>)`, each printing its argument, are called by a `Screen` that reads a state, first with one object each, then again after the state is written, then with other objects, with `--check-allocations`
-- **THEN** the four run on the first pass, skip on the second, where only `Screen` runs, and run on the third; the exit status is 0: a value of an interface type is a word, kept by a share of its object and compared by the word's `==`, which is identity for an object whose class declares no `equals`
+- **THEN** the four run on the first pass, skip on the second, where only `Screen` runs, and run on the third; the exit status is 0: a value of an interface type is a word, kept by a share of its object and compared by identity
+
+#### Scenario: A kept word is compared by identity
+- **WHEN** a composition reads a state `t` and calls `ShowList(x: List<Int>)` with one list while `t < 2` and a new `listOf(1, 2)` on every later pass, `ShowAny(x: Any?)` with `"ab"`, then `"a" + "b"`, then a `Long` of the same value on the third and fourth passes, and `ShowAny(t > 0)`, each printing its argument
+- **THEN** the second pass runs only `ShowAny(true)`, the third runs `ShowList` and `ShowAny` with the `Long`, and the fourth runs only `ShowList`: a kept value of an interface type, `Any` or `Any?` is compared by identity, as Compose's strong skipping compares a value of an unstable type, except a string and a box of a number, compared by value; an immediate is its value
 
 #### Scenario: A handler owning a String kept by its handle
 - **WHEN** `compose fun Plus(onClick: &() -> Unit) { println("plus") }` and `compose fun Screen(tick: &State<Int>) { println("screen ${tick.value}"); val s = "a" + "b"; Plus(onClick = { println(s) }) }` are declared and `fun main() { val tick = mutableStateOf(0); val c = composition { Screen(tick) }; tick.value = 1; println(c.recompose()) }` runs with `--check-allocations`

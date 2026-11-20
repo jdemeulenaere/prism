@@ -1042,6 +1042,17 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
                         all = lowering.builder.ins().band(all, equal);
                         continue;
                     }
+                    // A word, which an interface value is, as a kept word is compared.
+                    if field.ty.is_word() {
+                        let glue = Glue::Runtime(crate::word::IDENTICAL_AT);
+                        let reference = lowering
+                            .context
+                            .glue_reference(glue, lowering.builder.func)?;
+                        let call = lowering.builder.ins().call(reference, &[left, right]);
+                        let equal = lowering.builder.inst_results(call)[0];
+                        all = lowering.builder.ins().band(all, equal);
+                        continue;
+                    }
                     let (left, right) = match representation(&field.ty, pointer) {
                         Some(Representation::Scalar(machine)) => (
                             Compared::Scalar(lowering.builder.ins().load(machine, flags, left, 0)),

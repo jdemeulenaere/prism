@@ -983,6 +983,14 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         raises: true,
     },
     RuntimeFunction {
+        name: "prism_rt_word_identical_at",
+        address: RuntimeAddress(crate::word::prism_rt_word_identical_at as *const u8),
+        parameters: &[Pointer, Pointer],
+        result: Some(I8),
+        never_returns: false,
+        raises: false,
+    },
+    RuntimeFunction {
         name: "prism_rt_word_hash",
         address: RuntimeAddress(prism_rt_word_hash as *const u8),
         parameters: &[Pointer],

@@ -1,0 +1,29 @@
+// expect: ok
+// run: 0
+import /prism/collections/list_of
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/state
+import /prism/core
+
+compose fun ShowList(x: List<Int>) { println("list ${x.size}") }
+compose fun ShowAny(x: Any?) { println("any $x") }
+
+fun main() {
+    val tick = mutableStateOf(0)
+    val same = listOf(1, 2)
+    val c = composition {
+        val t = tick.value
+        println("pass $t")
+        val list = if (t < 2) same else listOf(1, 2)
+        val any: Any? = if (t == 0) "ab" else if (t == 1) "a" + "b" else 5000000000L + t / 4
+        ShowList(list)
+        ShowAny(any)
+        ShowAny(t > 0)
+    }
+    tick.value = 1
+    println(c.recompose())
+    tick.value = 2
+    println(c.recompose())
+    tick.value = 3
+    println(c.recompose())
+}

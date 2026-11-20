@@ -267,8 +267,9 @@ pub(crate) fn kotlin_string_hash(text: &str) -> i32 {
 
 /// Whether a closure of environment `environment` is comparable: each capture is a pointer, a
 /// share, an owned `Copy` value or a string, compared by `==` (D9 of `compose-transform`, D7 of
-/// `composable-arguments-outlive`, D13 of `strings-as-objects`). A comparable closure's
-/// descriptor has an environment equality entry.
+/// `composable-arguments-outlive`, D13 of `strings-as-objects`), or a word, compared as a kept
+/// word is, by identity, a string and a box of a number by value (`compose`, "Parameters
+/// That Can Be Kept"). A comparable closure's descriptor has an environment equality entry.
 pub(crate) fn is_comparable_environment(
     environment: &crate::layout::EnvironmentLayout,
     types: &prism_typed_tree::TypeTable,
@@ -277,6 +278,7 @@ pub(crate) fn is_comparable_environment(
         && environment.captures.iter().all(|field| {
             !field.owned
                 || matches!(field.ty, Type::Rc(_))
+                || field.ty.is_word()
                 || field.ty.is_string_value()
                 || field.ty.is_array()
                 || types.is_copy(&field.ty)
@@ -1224,6 +1226,11 @@ impl<'m, M: Module> UnitContext<'m, M> {
         };
         let equals = if !entries.equals {
             None
+        } else if matches!(shared, Type::Any) {
+            // A kept word, which an interface value is, compares by identity, a string and a
+            // box of a number by value, as Compose's strong skipping compares a value of an
+            // unstable type (`compose`, "Parameters That Can Be Kept").
+            Some(self.runtime_function(crate::word::IDENTICAL_AT)?)
         } else if identity || kept_by_identity {
             // A kept reference, and a share compared by identity, compare their word: the
             // runtime's glue of 8-byte values, which no unit generates again.

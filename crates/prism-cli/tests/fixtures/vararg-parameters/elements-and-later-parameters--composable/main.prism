@@ -1,8 +1,9 @@
 // expect: ok
 // run: 0
 // `Labels` is skippable: its vararg is a `List<String>`, an interface value, kept by a share
-// and compared by `==`, so the second pass skips both calls (compose, "Parameters That Can Be
-// Kept").
+// and compared by identity (compose, "Parameters That Can Be Kept"). Each call with elements
+// makes a new list, so the second pass runs it again; the call without elements passes the
+// one shared empty list and skips.
 import /prism/compose/runtime/composition
 import /prism/compose/runtime/state
 import /prism/core
