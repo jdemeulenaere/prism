@@ -486,8 +486,8 @@ In a loop that a `continue` targets, each composable call and each `remember` ma
 A parameter, receiver and context ones included, MUST be keepable when its type is `Copy` without borrows by declared markers (a type parameter only if bounded by `Copy`), a `String`, an enum class, or a class, interface, object or data class type, each kept as a reference to it, or a shared reference `&T` to any type, a function type included, each also nullable. A by-value parameter of any other type (an owned function value, composable content) and a `&mut` reference MUST NOT be keepable. A kept value of an interface type, `Any` or `Any?`, and a closure's captured value of one, MUST be compared by identity, except that a string and a box of a number compare by value.
 
 #### Scenario: Which composables are skippable
-- **WHEN** `prism dump-mir --composed` runs on a file declaring `struct Point : Copy { val x: Int }`, `class Model(val n: Int)`, `enum class Mode { On, Off }` and the composables `A(n: Int, p: Point)`, `B(s: String)`, `C(r: &Int)`, `D(content: compose () -> Unit)`, `<T> E(x: T)`, `<T : Copy> F(x: T)`, `G(onClick: escaping () -> Unit)`, `H(): Int`, `I(s: &State<Int>, m: &MutableState<String>)`, `J(onClick: &() -> Unit)`, `K(s: MutableState<Int>)`, `L(s: (&String)?, p: &Point)`, `M(r: &mut Int)` and `N(m: Model, mode: Mode?)`
-- **THEN** the headers of `A`, `B`, `C`, `F`, `I`, `J`, `L` and `N` are marked `skippable`, and those of the others are not
+- **WHEN** `prism dump-mir --composed` runs on a file declaring `struct Point : Copy { val x: Int }`, `class Model(val n: Int)`, `enum class Mode { On, Off }` and the composables `A(n: Int, p: Point)`, `B(s: String)`, `C(r: &Int)`, `D(content: compose () -> Unit)`, `<T> E(x: T)`, `<T : Copy> F(x: T)`, `G(onClick: escaping () -> Unit)`, `H(): Int`, `I(s: State<Int>, m: MutableState<String>)`, `J(onClick: &() -> Unit)`, `K(s: MutableState<Int>)`, `L(s: (&String)?, p: &Point)`, `M(r: &mut Int)` and `N(m: Model, mode: Mode?)`
+- **THEN** the headers of `A`, `B`, `C`, `F`, `I`, `J`, `K`, `L` and `N` are marked `skippable`, and those of the others are not: a state is an interface value, kept by a share
 
 #### Scenario: An interface parameter is kept and compared by its object
 - **WHEN** `interface Named { val name: String }`, `interface Holder<out T> { val item: T }`, classes implementing them and the composables `ShowNamed(x: Named)`, `ShowHolder(x: Holder<Int>)`, `ShowAny(x: Any?)` and `ShowList(x: List<Int>)`, each printing its argument, are called by a `Screen` that reads a state, first with one object each, then again after the state is written, then with other objects, with `--check-allocations`
@@ -621,11 +621,15 @@ The compose transform MUST visit each composable body once, before instances are
 - **THEN** the time of each shape grows roughly linearly with its size
 
 ### Requirement: Creating a State
-`mutableStateOf(value)`, a library function, MUST create a state holding `value`, moved into the state's own field, with a new observation record of the compose runtime, and return the `MutableState<T>` that owns both.
+`mutableStateOf(value)`, a library function, MUST create an object of the library's state class holding `value` as a word, with a new observation record of the compose runtime that the object releases when it is destroyed, and return it as a `MutableState<T>`. The runtime MUST hold no counted reference to the object, and the object none to a reader.
 
 #### Scenario: A state of a list
-- **WHEN** `struct Todo { val title: String }` and `fun main() { val todos = mutableStateOf(listOf(Todo("a"))); println(todos.value.size) }` run with `--check-allocations`
+- **WHEN** `data class Todo(val title: String)` and `fun main() { val todos = mutableStateOf(listOf(Todo("a"))); println(todos.value.size) }` run with `--check-allocations`
 - **THEN** stdout is `1`, and the exit status is 0
+
+#### Scenario: A state read by a composition and dropped first
+- **WHEN** `compose fun Show(s: State<Int>) { println("show ${s.value}") }` is declared and `fun main() { val c = composition { val s = remember { mutableStateOf(1) }; Show(s) }; println("done") }` runs with `--check-allocations`
+- **THEN** stdout is `show 1` and `done`, and the exit status is 0: the composition frees the state with its slot, and the state its record
 
 ### Requirement: Reading a Copy Value
 For a `Copy` `T`, `s.value` MUST read a copy of the state's value through the getter, in any context, ending the getter's access once the copy is made.
@@ -633,13 +637,6 @@ For a `Copy` `T`, `s.value` MUST read a copy of the state's value through the ge
 #### Scenario: Reading a counter outside composition
 - **WHEN** `fun main() { val count = mutableStateOf(41); val n = count.value + 1; println(n) }` runs
 - **THEN** stdout is `42`
-
-### Requirement: Updating a State With a Closure
-`s.update(transform)` on a `MutableState<T>` MUST call `transform` with a borrow of the state's value and write its result as the setter does, outside a pass, invalidating the state's readers whatever the result.
-
-#### Scenario: Updating a counter
-- **WHEN** `fun main() { val count = mutableStateOf(4); count.update { it * it }; println(count.value) }` runs
-- **THEN** stdout is `16`
 
 ### Requirement: Reads During a Pass Register Their Scope
 A read of a state during a pass (`s.value`, or a borrow of it) MUST register the innermost restart scope of the pass as a reader of the state, whether the read is in a composable, a content lambda or a plain function called from composition. A read outside a pass MUST register nothing.
@@ -672,10 +669,10 @@ A write of a state (`value =`, a compound assignment, `update`, or a change of a
 - **THEN** stdout is `count 1`, `count 2` and `true`, one per line, and the exit status is 0
 
 ### Requirement: Equal Value Writes Invalidate Nothing
-A `value =` write, or a compound assignment, whose new value is equal to the state's value by `structurallyEqual` (`==` of its type, and for function values their closure and captures) MUST keep the old value, drop the new one and invalidate nothing. A write of a type without equality, `update` and a change of a state list MUST always invalidate.
+A `value =` write, or a compound assignment, whose new value the state's policy finds equivalent to the held one (`==` by default, Kotlin's boxed equality for a `Float` or a `Double`) MUST keep the old value, release the new one and invalidate nothing. A change of a state list MUST always invalidate, except an `addAll`, `remove`, `removeAll` or `retainAll` that changes nothing.
 
 #### Scenario: An equal write recomposes nothing
-- **WHEN** `compose fun Show(n: &State<Int>, s: &State<String>) { println("show ${n.value} ${s.value}") }` is declared and `fun main() { val n = mutableStateOf(1); val s = mutableStateOf("a" + "b"); val c = composition { Show(n, s) }; n.value = 1; s.value = "a" + "b"; n.value += 0; println(c.recompose()) }` runs with `--check-allocations`
+- **WHEN** `compose fun Show(n: State<Int>, s: State<String>) { println("show ${n.value} ${s.value}") }` is declared and `fun main() { val n = mutableStateOf(1); val s = mutableStateOf("a" + "b"); val c = composition { Show(n, s) }; n.value = 1; s.value = "a" + "b"; n.value += 0; println(c.recompose()) }` runs with `--check-allocations`
 - **THEN** stdout is `show 1 ab` and `false`, and the exit status is 0
 
 ### Requirement: Kept Numbers Compare as Kotlin's Boxed Values
@@ -686,11 +683,15 @@ A `Float` or `Double` that the runtime keeps and compares (a state's value, a `r
 - **THEN** it prints `false` and `true` twice; the second write recomposes nothing and the next two recompose the reader; the key's calculation runs for NaN once, then for `0.0` and for `-0.0`; and each composable runs for NaN once, then for `0.0` and for `-0.0`
 
 ### Requirement: State Writes During a Pass Are Runtime Errors
-A write of a state, `update` or a change of a state list, run while a pass runs on the thread, MUST raise the runtime error `state written during composition`, located at the program's call (the library's state functions are annotated `@TrackCaller`).
+A write of a state or a change of a state list, run while a pass runs on the thread, MUST raise the runtime error `state written during composition`. A write of a state's `value` MUST be located at the program's write, which `MutableState`'s setter, marked `@TrackCaller`, passes to every implementation (standard-library, "Library Annotations"). A change of a state list is a member of `MutableList`, which does not track its caller, and MUST be located at the check in `/prism/compose/runtime/snapshot_state_list.prism`.
 
 #### Scenario: A plain function writes during composition
-- **WHEN** `fun reset(s: &MutableState<Int>) { s.value = 0 }` and `compose fun Bad(s: &MutableState<Int>) { reset(s) }` are declared and `fun main() { val s = mutableStateOf(1); val c = composition { Bad(s) } }` runs
-- **THEN** stderr is `panic: state written during composition` and the location of `s.value = 0`, and the exit status is 101
+- **WHEN** `fun reset(s: MutableState<Int>) { s.value = 0 }` and `compose fun Bad(s: MutableState<Int>) { reset(s) }` are declared and `fun main() { val s = mutableStateOf(1); val c = composition { Bad(s) } }` runs
+- **THEN** stderr is `panic: state written during composition` and `  at main.prism:` followed by the line and column of `s.value = 0`, and the exit status is 101
+
+#### Scenario: A state list changed during a pass
+- **WHEN** `compose fun Bad(s: SnapshotStateList<Int>) { s.remove(1) }` (or `addAll`, `removeAll`, `retainAll`) is composed over `mutableStateListOf(1, 2)`
+- **THEN** stderr is `panic: state written during composition` at the check in `snapshot_state_list.prism`, the list is unchanged, and the exit status is 101
 
 ### Requirement: State Created During a Pass Outside Remember Is a Runtime Error
 Creating a state while a pass runs, outside a `remember` calculation and outside a top-level value's initializer, MUST raise the runtime error `state created during composition outside remember`, at the call of `mutableStateOf`.
@@ -828,23 +829,8 @@ Finding the scopes a reload invalidates MUST take time linear in the live groups
 - **WHEN** `compose fun Child() { val s = remember { mutableStateOf("a" + "b") }; println(s.value) }` and `compose fun Parent(show: &State<Bool>) { if (show.value) { Child() } }` are declared and `fun main() { val show = mutableStateOf(true); val c = composition { Parent(show) }; show.value = false; println(c.recompose()); print(c.dump()) }` runs with `--check-allocations`
 - **THEN** stdout is `ab`, `true` and a dump with no group for `Child`, and the exit status is 0
 
-### Requirement: State Objects Are Owned Values
-`MutableState<T>` and `State<T>` MUST be move-only for every `T`, neither `Copy` nor `Clone`, and invariant in `T`. A state object MUST own its value, in its own field, and one observation record of the compose runtime, released by its drop hook. `==` of two state objects MUST be true only for the same state.
-
-#### Scenario: A state held by a struct in a list
-- **WHEN** `struct Todo { val title: String, val done: MutableState<Bool> }` is declared and `fun main() { val todos = listOf(Todo("a" + "b", mutableStateOf(false)), Todo("c" + "d", mutableStateOf(false))); todos[1].done.value = true; println(todos[0].done.value); println(todos[1].done.value) }` runs with `--check-allocations`
-- **THEN** stdout is `false` and `true`, one per line, and the exit status is 0: each state is freed once, with its item
-
-#### Scenario: Assigning a state moves it
-- **WHEN** `fun main() { val s = mutableStateOf(1); val t = s; println(s.value) }` is checked
-- **THEN** the borrow checker emits `E5001` at `s` in `println(s.value)`
-
-#### Scenario: States compare by identity
-- **WHEN** `fun main() { val a = mutableStateOf(1); val b = mutableStateOf(1); println(a == b); println(a == a) }` runs
-- **THEN** stdout is `false` and `true`, one per line
-
 ### Requirement: The Compose Runtime Module
-The bundled module `/prism/compose/runtime` MUST declare `Composition`, `composition`, `setContent`, `recompose` and `dump`, `remember`, `key`, `currentComposer`, `RecomposeScope`, `currentRecomposeScope`, `invalidate`, the state library `State`, `MutableState`, `mutableStateOf`, `value`, `update`, `SnapshotStateList` and `mutableStateListOf`, and `SideEffect`. A file MUST use them only after importing the module, and a file that does not import it MAY declare any of those names as its own.
+The bundled module `/prism/compose/runtime` MUST declare `Composition`, `composition`, `setContent`, `recompose` and `dump`, `remember`, `key`, `currentComposer`, `RecomposeScope`, `currentRecomposeScope`, `invalidate`, the state library `State`, `MutableState`, `SnapshotMutableState`, `mutableStateOf`, `SnapshotMutationPolicy` and its three policies, `SnapshotStateList` and `mutableStateListOf`, and `SideEffect`. A file MUST use them only after importing their files, and a file that does not MAY declare any of those names as its own.
 
 #### Scenario: Compose primitives are imported
 - **WHEN** a file declaring `import /prism/compose/runtime` declares `compose fun Counter() { val id = remember { 7 }; val s = currentRecomposeScope() }` and `fun main() { val c = composition { Counter() } }`, and the same declarations are checked without the import
@@ -859,15 +845,15 @@ The bundled module `/prism/compose/runtime` MUST declare `Composition`, `composi
 - **THEN** it runs and prints `2`: the call resolves to the file's own `mutableStateOf`
 
 ### Requirement: Hooks of Values a Composition Releases Run After the Pass
-A remembered or kept value with a drop hook that a pass releases MUST run its hook when the pass releases it, after the pass has ended, in the release order. A state's value with a drop hook MUST run it when the state drops its value: at once when no composition has read it since it was last written, else once every composition that read it has ended its next pass (standard-library, "Observable Reads"). Such hooks run outside composition, as handlers do.
+A remembered or kept value with a drop hook that a pass releases MUST run its hook when the pass releases it, after the pass has ended, in the release order. Such hooks run outside composition, as handlers do. A state's value is an object and has no hook of its own.
 
 #### Scenario: A remembered value's hook runs when its group leaves
-- **WHEN** `struct Noisy { val name: String }`, `operator mut fun Noisy.drop() { println("drop " + name) }`, `val Visible: MutableState<Bool> = mutableStateOf(true)` and `compose fun Kept() { val n = remember { Noisy("kept") }; println("composed " + n.name) }` are declared, and `fun main() { val c = composition { if (Visible.value) { Kept() } }; Visible.value = false; c.recompose(); println("done") }` runs with `--check-allocations`
+- **WHEN** `struct Noisy { val name: String }`, `operator mut fun Noisy.drop() { println("drop " + name) }`, `val Visible: MutableState<Boolean> = mutableStateOf(true)` and `compose fun Kept() { val n = remember { Noisy("kept") }; println("composed " + n.name) }` are declared, and `fun main() { val c = composition { if (Visible.value) { Kept() } }; Visible.value = false; c.recompose(); println("done") }` runs with `--check-allocations`
 - **THEN** it prints `composed kept`, `drop kept` and `done`, and exits with status 0
 
 #### Scenario: A state's value runs its hook when its cell is freed
-- **WHEN** with that `Noisy` and `Visible`, `compose fun Held() { val s = remember { mutableStateOf(Noisy("held")) }; println("composed") }` and `fun dispose(c: Composition) {}` are declared, and `fun main() { val c = composition { if (Visible.value) { Held() } }; Visible.value = false; c.recompose(); println("removed"); dispose(c); println("done") }` runs with `--check-allocations`
-- **THEN** it prints `composed`, `drop held`, `removed` and `done`: no composition read the state, so the pass that removes `Held` drops it with its value while it releases the group
+- **WHEN** with that `Noisy`, `compose fun Held() { val s = remember { mutableStateOf(Noisy("held")) }; println("composed") }` is checked
+- **THEN** the type checker emits `E4048` at `mutableStateOf`: a struct, with or without a hook, is not a state's value
 
 ### Requirement: Hooks Run During a Pass Follow the Pass's Rules
 A hook that runs while a pass runs, for a value dropped in a composable body or in a function it calls, MUST obey the rules of the pass: writing a state there MUST end the program with `state written during composition`, located at the write in the hook.
@@ -951,7 +937,7 @@ Keeping, comparing and releasing a kept temporary, closure or share MUST take ti
 - **THEN** the counting allocator of the test records no allocation and no free during the last 98 passes
 
 ### Requirement: Writing a State's Value
-`s.value = v` on a `MutableState<T>`, reached by value or through any reference, MUST call the library's setter, which moves `v` into the state and drops the old value, for every `T`. A compound assignment `s.value op= e` MUST read the value through the getter, compute `value op e` and write the result through the setter, evaluating `s` once, for `Copy` and non-`Copy` values alike.
+`s.value = v` on a `MutableState<T>` MUST call the state's setter, a member, which stores `v` in the object and releases the value it replaces, unless the state's policy finds them equivalent. A compound assignment `s.value op= e` MUST read through the getter, compute `value op e` and write the result through the setter, evaluating `s` once.
 
 #### Scenario: Compound assignment through a handle
 - **WHEN** `fun main() { val count = mutableStateOf(1); count.value += 2; count.value *= 5; println(count.value) }` runs
@@ -962,70 +948,57 @@ Keeping, comparing and releasing a kept temporary, closure or share MUST take ti
 - **THEN** stdout is `cd`, and the exit status is 0
 
 #### Scenario: Writing through a shared borrow
-- **WHEN** `fun reset(s: &MutableState<Int>) { s.value = 0 }` is declared and `fun main() { val count = mutableStateOf(5); reset(count); println(count.value) }` runs
-- **THEN** stdout is `0`
+- **WHEN** `fun reset(s: MutableState<Int>) { s.value = 0 }` is declared and `fun main() { val count = mutableStateOf(5); reset(count); println(count.value) }` runs
+- **THEN** stdout is `0`: the parameter is a reference to the state, as in Kotlin, where it was a borrow
 
 #### Scenario: Compound assignment of a String state
 - **WHEN** `fun main() { val s = mutableStateOf("a"); s.value += "x"; println(s.value) }` runs with `--check-allocations`
-- **THEN** stdout is `ax`, and the exit status is 0: the getter lends the old value, `+` makes a new one and the setter writes it
+- **THEN** stdout is `ax`, and the exit status is 0
 
 #### Scenario: A borrowing closure stored in a state rejected
-- **WHEN** `fun f(s: &MutableState<() -> Int>, r: &String) { s.value = { r.length + 1 } }` is checked
-- **THEN** the borrow checker emits `E5007` at the closure, labelling the capture of `r`: the setter's parameter is of a type parameter, which holds no borrow
+- **WHEN** `fun f(s: MutableState<() -> Int>, r: &String) { s.value = { r.length + 1 } }` is checked
+- **THEN** the type checker emits `E4048` at `MutableState<() -> Int>`: a function type is no type argument of a class until function values are shared
 
 #### Scenario: A handler stored in a state owns its captures
-- **WHEN** `fun main() { val n = 2; val s = mutableStateOf({ 0 }); s.value = { n * 3 }; val f = &s.value; println(f()) }` runs with `--check-allocations`
-- **THEN** stdout is `6`, and the exit status is 0
-
-### Requirement: A State's Value Is Lent by Its Getter
-`s.value` MUST call the library's `@ObservableRead` getter, which lends the value: it MAY be read in place, borrowed, iterated and given to composables; outside a pass its access lasts to the end of the reading statement or its `val` block. Moving the value out MUST be `E4017`.
-
-#### Scenario: Iterating a list state in a composable
-- **WHEN** `struct Todo { val title: String }` and `compose fun Todos(todos: &State<List<Todo>>) { println("count ${todos.value.size}"); for (todo in todos.value) { println(todo.title) } }` are declared and `fun main() { val todos = mutableStateOf(listOf(Todo("a"), Todo("b"))); val c = composition { Todos(todos) } }` runs with `--check-allocations`
-- **THEN** stdout is `count 2`, `a` and `b`, one per line, and the exit status is 0
-
-#### Scenario: Safe navigation through a nullable state's value
-- **WHEN** `fun main() { val name = mutableStateOf<String?>("a" + "b"); println(name.value?.length ?: 0); name.value = null; println(name.value?.length ?: 0) }` runs with `--check-allocations`
-- **THEN** stdout is `2` and `0`, one per line, and the exit status is 0
-
-#### Scenario: Moving a state's value out rejected
-- **WHEN** `fun take(t: String) {}` and `compose fun C(s: &State<String>) { take(s.value) }` are checked
-- **THEN** the type checker emits `E4017` at `s.value`, with help suggesting `s.value.clone()`
-
-#### Scenario: A borrowed value keeps its state borrowed
-- **WHEN** `fun take(s: MutableState<List<Int>>) {}` is declared and `fun f() { val s = mutableStateOf(listOf(1)); val items = &s.value; take(s); println(items.size) }` is checked
-- **THEN** the borrow checker emits `E5005` at `s` in `take(s)`, labelling the borrow and its later use
-
-#### Scenario: A conflicting write while the value is borrowed
-- **WHEN** `fun f(a: &MutableState<List<Int>>, b: &MutableState<List<Int>>) { val items = a.value; b.value = listOf(); println(items.size) }` is declared and `fun main() { val s = mutableStateOf(listOf(1)); f(s, s) }` runs
-- **THEN** stderr is `panic: field accessed while borrowed` and the location of `b.value = listOf()`, and the exit status is 101
-
-### Requirement: A State's Value Is Not Changed in Place
-Changing a state's value in place through `value` (a `mut fun` call or a mutable borrow) MUST be `E4003`, as for any property whose getter lends a borrow, with help suggesting a new value through the setter. A `var` field of the value stays writable through the borrow, as through any reference, without invalidating the readers.
-
-#### Scenario: Changing a list state in place rejected
-- **WHEN** `fun add(todos: &MutableState<List<Int>>) { todos.value.add(1) }` is checked
-- **THEN** the type checker emits `E4003`, saying that the getter of `value` lends it shared, with help suggesting a new value through its setter or a type whose functions change it in place
+- **WHEN** `fun main() { val n = 2; val s = mutableStateOf({ 0 }); s.value = { n * 3 } }` is checked
+- **THEN** the type checker emits `E4048` at `mutableStateOf`, whose help says that a function value is not an object until function values are shared
 
 ### Requirement: State Lists
-`mutableStateListOf(vararg elements)` MUST create a `SnapshotStateList<T>`, a list whose reads (`size`, `isEmpty`, `get`, `indexOfFirst`, `count`, iteration and `toList()`) register the current restart scope as states do, and whose changes (`add`, `removeAt`, `remove`, `clear`, `set`) invalidate its readers, and are `state written during composition` while a pass runs.
+`mutableStateListOf(vararg elements)` MUST create a `SnapshotStateList<T>`, a class implementing `MutableList<T>`: every read member (`size`, `isEmpty`, `get`, `contains`, `indexOf`, `iterator()`, `toList()`) MUST register the current restart scope as a state read does, and every change (`add`, `addAll`, `remove`, `removeAt`, `removeAll`, `retainAll`, `removeRange`, `clear`, `set`) MUST invalidate its readers and be `state written during composition` while a pass runs. As in Compose, a call that leaves the list as it was (`addAll` of nothing, `remove` of an absent element, `removeAll` or `retainAll` that removes nothing, `set` of an element equal to the one held) MUST change nothing and invalidate nothing, and `toString()` MUST register no read. Compose's `SnapshotStateListTests` and the state tests of its `SnapshotTests` that need no snapshot, no thread and no member Prism's lists do not have MUST hold, each as a case named after its test, expecting what the Kotlin test asserts.
+
+#### Scenario: Compose's state list tests
+- **WHEN** each test of Compose's `SnapshotStateListTests` that reaches what Prism's `MutableList` has (creation, `size`, `contains`, `containsAll`, `get` in and out of bounds, `isEmpty`, iteration, `remove()` through an iterator, `lastIndexOf`, `indexOf`, `add`, `remove`, `removeAll`, `removeAt`, `retainAll`, `set`, `reverse`, `sort`, `toString` and the reads it registers, the same value written, `forEach`) runs as a program
+- **THEN** each prints what the Kotlin test asserts, and raises where it asserts an exception
+
+#### Scenario: A change that leaves a state list as it was
+- **WHEN** a loop over `mutableStateListOf(1, 2, 3)`, which a composition reads, calls `addAll(listOf<Int>())`, `addAll(1, listOf<Int>())` and `removeRange(2, 2)` at its first element, and `main` then calls `removeRange(1, 0)`
+- **THEN** the loop prints every element without `ConcurrentModificationException`, `recompose()` gives `false`, and `removeRange(1, 0)` raises `IllegalArgumentException`, as Java's `subList` range check does
+
+#### Scenario: Compose's state tests
+- **WHEN** the mutable state tests of Compose's `SnapshotTests` that need no snapshot (creation, a read and a write outside a snapshot, a write of the held value under `referentialEqualityPolicy` and `neverEqualPolicy`, `toString` and the reads it registers) run as programs
+- **THEN** each prints what the Kotlin test asserts
 
 #### Scenario: Adding to a state list recomposes its reader
-- **WHEN** `compose fun Count(s: &SnapshotStateList<Int>) { println("count ${s.size}") }` is declared and `fun main() { val s = mutableStateListOf(1); val c = composition { Count(s) }; s.add(2); println(c.recompose()); s.removeAt(0); println(c.recompose()) }` runs with `--check-allocations`
+- **WHEN** `compose fun Count(s: SnapshotStateList<Int>) { println("count ${s.size}") }` is declared and `fun main() { val s = mutableStateListOf(1); val c = composition { Count(s) }; s.add(2); println(c.recompose()); s.removeAt(0); println(c.recompose()) }` runs with `--check-allocations`
 - **THEN** stdout is `count 1`, `count 2`, `true`, `count 1` and `true`, one per line, and the exit status is 0
 
-### Requirement: A Replaced Value Is Dropped After the Write
-A write of a state MUST drop the value it replaces once the state holds the new one, outside any access to the state, so that a drop hook of the old value that reads the state sees the new value, and one that writes it replaces the value again.
+#### Scenario: A collection operator reads a state list
+- **WHEN** a file importing `/prism/collections/count` declares `compose fun Evens(s: SnapshotStateList<Int>) { println("evens ${s.count { it % 2 == 0 }}") }` and `fun main() { val s = mutableStateListOf(1, 2); val c = composition { Evens(s) }; s.add(4); println(c.recompose()) }` runs with `--check-allocations`
+- **THEN** stdout is `evens 1`, `evens 2` and `true`, one per line, and the exit status is 0
 
-#### Scenario: A replaced value's hook reads and writes its state
-- **WHEN** `struct Item { val n: Int }`, `val S: MutableState<Item> = mutableStateOf(Item(1))` and `operator mut fun Item.drop() { if (n == 1) { println("drop 1, the state holds ${S.value.n}"); S.value = Item(3) } else { println("drop $n") } }` are declared and `fun main() { S.value = Item(2); println("after the write ${S.value.n}") }` runs with `--check-allocations`
-- **THEN** stdout is `drop 1, the state holds 2`, `drop 2`, `after the write 3` and `drop 3`, one per line, and the exit status is 0: the hook of the replaced value runs after the write, and its own write replaces the value again
+#### Scenario: A state list changed while it is iterated
+- **WHEN** `fun main() { val s = mutableStateListOf(1, 2, 3); for (x in s) { if (x == 1) s.add(4) } }` runs
+- **THEN** stderr starts with `panic: ConcurrentModificationException`, and the exit status is 101
+
+#### Scenario: Removing through the iterator tells the readers
+- **WHEN** `compose fun Count(s: SnapshotStateList<Int>) { println("count ${s.size}") }` is declared and `main` composes it over `mutableStateListOf(1, 2, 3)`, removes the even elements through `s.iterator()`'s `remove()` and prints what `recompose` returns
+- **THEN** stdout is `count 3`, `count 2` and `true`, one per line
 
 ### Requirement: State List Elements Are Indexed
-A `SnapshotStateList<T>`'s `get` and `set` MUST be operators, so that `list[i]` reads an element and `list[i] = v` replaces one, through any reference to the list.
+A `SnapshotStateList<T>`'s `get` and `set` MUST be `MutableList`'s operators, so that `list[i]` reads an element and `list[i] = v` replaces one, through any reference to the list.
 
 #### Scenario: A state list element written by index
-- **WHEN** `compose fun First(s: &SnapshotStateList<Int>) { println("first ${s[0]}") }` is declared and `fun main() { val s = mutableStateListOf(1, 2); val c = composition { First(s) }; s[0] = 5; s[1] += 1; println(c.recompose()); println(s[1]) }` runs with `--check-allocations`
+- **WHEN** `compose fun First(s: SnapshotStateList<Int>) { println("first ${s[0]}") }` is declared and `fun main() { val s = mutableStateListOf(1, 2); val c = composition { First(s) }; s[0] = 5; s[1] += 1; println(c.recompose()); println(s[1]) }` runs with `--check-allocations`
 - **THEN** stdout is `first 1`, `first 5`, `true` and `3`, one per line, and the exit status is 0
 
 ### Requirement: Composables Are Spelled @Composable
@@ -1140,3 +1113,88 @@ A composable parameter of a class, interface, object or data class type, or its 
 #### Scenario: An enum parameter
 - **WHEN** `enum class Filter { All, Done }` and a composable `Chip(f: Filter)` printing `chip` are composed with `Filter.All`, then with `Filter.All`, then with `Filter.Done`
 - **THEN** `chip` is printed on the first and third passes only
+
+### Requirement: State Objects Are Shared Objects
+`State<out T>` and `MutableState<T> : State<T>` MUST be interfaces of the library, implemented by one class, so a state is a reference to a shared object: usable after it was assigned, passed or captured, storable in a property of a class or a data class and in a collection, and a `MutableState<T>` MUST be usable where a `State<T>` is expected. `==` of two states MUST be true only for the same object.
+
+#### Scenario: A state held twice
+- **WHEN** `fun main() { val s = mutableStateOf(1); val t = s; t.value = 2; println(s.value); println(s == t); println(s == mutableStateOf(2)) }` runs with `--check-allocations`
+- **THEN** stdout is `2`, `true` and `false`, one per line, and the exit status is 0
+
+#### Scenario: A state held by a class in a list
+- **WHEN** `class Todo(val title: String) { val done: MutableState<Boolean> = mutableStateOf(false) }` is declared and `fun main() { val todos = listOf(Todo("a"), Todo("b")); todos[1].done.value = true; println(todos[0].done.value); println(todos[1].done.value) }` runs with `--check-allocations`
+- **THEN** stdout is `false` and `true`, one per line, and the exit status is 0
+
+#### Scenario: A mutable state read as a state
+- **WHEN** `fun show(s: State<Int>): String = "n = ${s.value}"` is declared and `fun main() { val s = mutableStateOf(3); println(show(s)) }` runs
+- **THEN** stdout is `n = 3`
+
+#### Scenario: A read-only state is not written
+- **WHEN** `fun f(s: State<Int>) { s.value = 1 }` is checked
+- **THEN** the type checker emits `E4003`: `value` of `State` is a `val`
+
+### Requirement: A Kept Lambda Captures a State by Sharing
+A lambda that a composition keeps, or that a program stores, MUST capture a state it names by sharing the object, whether the state is remembered, a local of a plain function, a parameter or a property; a write through the lambda MUST be seen by every other holder, and the state MUST be freed with its last holder.
+
+#### Scenario: A remembered state written by a kept handler
+- **WHEN** a headless app composes `compose fun Counter() { val count = remember { mutableStateOf(0) }; Button(onClick = { count.value += 1 }) { Text("Count: ${count.value}") } }` under `--check-allocations` with the script `click "Count: 0"`, `click "Count: 1"` and `dump`
+- **THEN** the dump shows the text `Count: 2`, and the exit status is 0
+
+#### Scenario: A state of a frame captured by a lambda that outlives it
+- **WHEN** `fun counter(): () -> Int { val n = mutableStateOf(0); return { n.value += 1; n.value } }` is declared and `fun main() { val next = counter(); next(); println(next()) }` runs with `--check-allocations`
+- **THEN** stdout is `2`, and the exit status is 0
+
+### Requirement: A State's Value Is Given by Its Getter
+`s.value` MUST call the state's getter, a member, which registers the read and returns the value: a copy of a number, a `Boolean` or an enum entry, and another reference to a string or an object. The value read MUST stay valid whatever is written to the state afterwards, and no read MUST open an access to the state.
+
+#### Scenario: A value read before a write
+- **WHEN** `fun main() { val name = mutableStateOf("a" + "b"); val before = name.value; name.value = "c" + "d"; println(before); println(name.value) }` runs with `--check-allocations`
+- **THEN** stdout is `ab` and `cd`, one per line, and the exit status is 0
+
+#### Scenario: Safe navigation through a nullable state's value
+- **WHEN** `fun main() { val name = mutableStateOf<String?>("a" + "b"); println(name.value?.length ?: 0); name.value = null; println(name.value?.length ?: 0) }` runs with `--check-allocations`
+- **THEN** stdout is `2` and `0`, one per line, and the exit status is 0
+
+#### Scenario: One state written through two parameters
+- **WHEN** `fun f(a: MutableState<List<Int>>, b: MutableState<List<Int>>) { val items = a.value; b.value = listOf(); println(items.size) }` is declared and `fun main() { val s = mutableStateOf(listOf(1)); f(s, s); println(s.value.size) }` runs with `--check-allocations`
+- **THEN** stdout is `1` and `0`, one per line, and the exit status is 0
+
+### Requirement: A State's Value Has a Word Form
+The type argument of `State`, `MutableState` and `SnapshotStateList` MUST have a word form, as for any generic class: a number, a `Boolean`, a `String`, an enum class, a class, a data class, an interface or a collection, each also nullable. A struct MUST be `E4048` with help naming a data class, and a function type MUST be `E4048` with help saying that a function value is an object once function values are shared.
+
+#### Scenario: A struct as a state's value rejected
+- **WHEN** `struct Point { val x: Int }` and `fun main() { val p = mutableStateOf(Point(1)) }` are checked
+- **THEN** the type checker emits `E4048` at `mutableStateOf`, with help suggesting a data class
+
+#### Scenario: A function as a state's value waits for shared function values
+- **WHEN** `fun main() { val s = mutableStateOf({ 0 }) }` is checked
+- **THEN** the type checker emits `E4048`, whose help says that a function value is not an object until function values are shared
+
+#### Scenario: A data class as a state's value
+- **WHEN** `data class Point(val x: Int)` is declared and `fun main() { val p = mutableStateOf(Point(1)); p.value = p.value.copy(x = 2); println(p.value.x) }` runs with `--check-allocations`
+- **THEN** stdout is `2`, and the exit status is 0
+
+### Requirement: Mutation Policies
+`mutableStateOf(value, policy)` MUST create a state whose writes `policy` compares, a `SnapshotMutationPolicy<T>` with `equivalent(a, b)`; `mutableStateOf(value)` MUST use `structuralEqualityPolicy()` (`==`). `referentialEqualityPolicy()` MUST compare by `===` and `neverEqualPolicy()` MUST find no two values equivalent, as Compose's do. A write of a value the policy finds equivalent to the held one MUST change nothing and invalidate nothing.
+
+#### Scenario: The three policies
+- **WHEN** `data class P(val x: Int)` and `compose fun Show(s: State<P>) { println("show ${s.value.x}") }` are declared, and `main` composes `Show` once for each of `mutableStateOf(P(1))`, `mutableStateOf(P(1), referentialEqualityPolicy<P>())` and `mutableStateOf(P(1), neverEqualPolicy<P>())`, writes `P(1)` to each and prints what each composition's `recompose` returns
+- **THEN** after the three `show 1` lines it prints `false`, then `show 1` and `true`, then `show 1` and `true`
+
+### Requirement: Scenarios Written Before States Were Objects
+A scenario of any spec written before this requirement MUST be read with a state as a shared object: `&State<T>`, `&MutableState<T>` and `&SnapshotStateList<T>` as the same types without `&`, a struct as a state's value as a data class of the same properties, `&s.value` and `s.value.clone()` as `s.value`, and `s.update(f)` as `s.value = f(s.value)`. A scenario that expects an ownership or borrow error about a state or its value is superseded by the requirements above.
+
+#### Scenario: An older scenario read today
+- **WHEN** a scenario declares `compose fun Label(count: &State<Int>) { println("label ${count.value}") }` and gives it a `MutableState<Int>`
+- **THEN** its fixture declares `compose fun Label(count: State<Int>)`, and the scenario's expected output is unchanged
+
+### Requirement: A Loop Over a State List Walks Its List
+A `for` loop over a `SnapshotStateList<T>`, through the class or an interface, a collection operator's loop included, MUST make no iterator and call no interface member per element. It MUST register the read once, when the loop starts, and do what Compose's `StateListIterator` does: test each step against the size the list had when the loop started, raise `ConcurrentModificationException` from the step after a structural change, and read each element from the list.
+
+#### Scenario: A loop over a state list ends as Compose's iterator does
+- **WHEN** a loop over `mutableStateListOf(1, 2, 3)` adds an element during its last iteration, and a loop over `mutableStateListOf(1, 2, 3, 4)` removes its last two elements during its second
+- **THEN** the first loop ends after `3` without an error, in a `for` over the class, over a `MutableList` parameter and in `count { }`, where the same edit of an `ArrayList` raises `ConcurrentModificationException`; and the second raises `ConcurrentModificationException`, at the loop, where the same edit of an `ArrayList` ends the loop after `2` without an error, as Kotlin's iterator does
+
+#### Scenario: A composable looping over a state list recomposes when it changes
+- **WHEN** `compose fun Sum(s: SnapshotStateList<Int>)` sums `s` with a `for` loop and `compose fun Odds(s: SnapshotStateList<Int>)` prints `s.count { it % 2 == 1 }`, each is composed over `mutableStateListOf(1, 2)`, and `main` adds `3`, sets `s[0] = 10` and recomposes each after each change, then once more
+- **THEN** stdout is `sum 3`, `odds 1`, `sum 6`, `true`, `odds 2`, `true`, `sum 15`, `true`, `odds 1`, `true` and `false`, one per line, and the run reports no leak

@@ -821,11 +821,11 @@ The equality glue of a type whose values are one scalar (one function per width:
 - **THEN** the equality entry of `main#type(&() -> Unit)` is `prism_rt_equals_64`, that of `main#type(() -> Unit)` is `prism_rt_function_value_equals_at`, that of `main#type(Int)` is `prism_rt_equals_32`, and neither unit has a function named `main#equals(...)` or `main#identity(...)` for them
 
 ### Requirement: Caller-Tracking Functions Take Their Call's Location
-A call of a function annotated `@TrackCaller` MUST pass the location of the call as a hidden last argument, and inside such a function every located run-time error (an external's error, a field access conflict) and every call of another `@TrackCaller` function MUST use that location instead of its own.
+A call of a function annotated `@TrackCaller`, or of a member that tracks its caller (standard-library, "Library Annotations"), MUST pass the location of the call as a hidden last argument, and inside such a function every located run-time error (an external's error, a field access conflict) and every call of another function or member that tracks its caller MUST use that location instead of its own. A call through a class or an interface table MUST pass it as the last argument of the indirect call, a register argument where the platform's convention gives one: no store to memory, and nothing more for a call of a member that does not track its caller.
 
 #### Scenario: A state written during composition is located at the program's write
-- **WHEN** `fun reset(s: &MutableState<Int>) { s.value = 0 }` and `compose fun Bad(s: &MutableState<Int>) { reset(s) }` are declared in `app/main.prism`, `s.value = 0` starting at line 6, column 36, and `fun main() { val s = mutableStateOf(1); val c = composition { Bad(s) } }` runs
-- **THEN** stderr is exactly `panic: state written during composition` and `  at app/main.prism:6:36`, each followed by a newline, and the exit status is 101
+- **WHEN** `fun reset(s: MutableState<Int>) { s.value = 0 }` and `compose fun Bad(s: MutableState<Int>) { reset(s) }` are declared in `app/main.prism`, `s.value = 0` starting at line 7, column 35, and `fun main() { val s = mutableStateOf(1); val c = composition { Bad(s) } }` runs
+- **THEN** stderr is exactly `panic: state written during composition` and `  at app/main.prism:7:35`, each followed by a newline, and the exit status is 101: the write is a call of `MutableState.value#set` through the interface's table, which passes its location to `SnapshotMutableStateImpl`'s setter
 
 ### Requirement: Small Allocations Come from a Per-Thread Pool
 The runtime's allocation functions MUST serve a request of 1 to 1,024 bytes aligned to at most 16 from the calling thread's pool: free lists of blocks by size class, every 16 bytes up to 256 and four classes per doubling above (320 to 1,024), carved from 64 KiB chunks obtained from the system, each holding blocks of one class. A block MUST be aligned to 16 and have no header: its free finds its class from the size it is given. Any other request MUST go to the system allocator.
@@ -953,14 +953,14 @@ The object header, the count word's constants, the type descriptor, the creation
 
 #### Scenario: The layout crate's types
 - **WHEN** a Rust test of `prism-object` reads the sizes and field offsets of its types, its version constants and its own `Cargo.toml`
-- **THEN** the header is 16 bytes with the count word at 0 and the descriptor's address at 8, the descriptor is 120 bytes with the offsets of "Type Descriptors Describe a Type to the Runtime", the layout version is 2 and the table version is 1, and the manifest lists no dependency
+- **THEN** the header is 16 bytes with the count word at 0 and the descriptor's address at 8, the descriptor is 128 bytes with the offsets of "Type Descriptors Describe a Type to the Runtime", the layout version is 5 and the table version is 2, and the manifest lists no dependency
 
 ### Requirement: Type Descriptors Describe a Type to the Runtime
-A type descriptor MUST be static read-only data of 120 bytes aligned to 8, laid out as `prism-object`'s `TypeDescriptor`: the type's size at offset 0, its alignment at 8 and a flags word at 12; its drop, trace, equality, hash and text entries at 16, 24, 32, 40 and 48, each null when absent; its directory word at 56, 0 for a type without tables; its name's address and length at 64 and 72; its 256-bit type fingerprint at 80; and a 32-bit tag word at 112, 0 unless its values are narrow immediates.
+A type descriptor MUST be static read-only data of 128 bytes aligned to 8, laid out as `prism-object`'s `TypeDescriptor`: the type's size at offset 0, its alignment at 8 and a flags word at 12; its drop, trace, equality, hash and text entries at 16, 24, 32, 40 and 48, each null when absent; its directory word at 56, 0 for a type without tables; its name's address and length at 64 and 72; its 256-bit type fingerprint at 80; a 32-bit tag word at 112, 0 unless its values are narrow immediates; and its iteration entry at 120, the address of the function-table slot of the member annotated `@IterationList` of a class that declares one (standard-library, "Library Annotations"), null for every other type.
 
 #### Scenario: The record matches the runtime's
 - **WHEN** a Rust test lowers a file declaring `struct Todo { val title: String }` and `fun make(): Rc<Todo> = Rc(Todo("a"))`, and reads the data `main#type(main::Todo)` as `prism-object`'s `TypeDescriptor`
-- **THEN** the data is 120 bytes, with the size 32, the alignment 8, the flags 1, the name `main::Todo`, the fingerprint of `main::Todo`, a drop entry that is `main#drop(main::Todo)`, an equality entry that is `main#equals(main::Todo)`, null trace, hash and text words, a directory word of 0, and a tag word of 0
+- **THEN** the data is 128 bytes, with the size 32, the alignment 8, the flags 1, the name `main::Todo`, the fingerprint of `main::Todo`, a drop entry that is `main#drop(main::Todo)`, an equality entry that is `main#equals(main::Todo)`, null trace, hash and text words, a directory word of 0, a tag word of 0 and a null iteration entry
 
 ### Requirement: Descriptors Flag Types That Can Be in No Cycle
 Bit 0 of a descriptor's flags MUST be set exactly when a value of the type can hold neither a share, a word nor a function value, in its fields, payloads, nullables, boxes and list elements: such a value is part of no reference cycle, and nothing needs to trace it. Bit 1 MUST be set exactly for a box: an object that stands for a number and has no identity. The other bits of the flags MUST be zero.
@@ -1291,7 +1291,7 @@ A unit's artifact MUST list the id and the fingerprint of each class it declares
 - **THEN** linking fails with a backend error that names `a::First` and `b::Second` and says that one of them must be renamed, and no code of the second unit runs
 
 ### Requirement: A Class's Tables Sit at Fixed Offsets Around Its Descriptor
-A class that is not abstract MUST have, in the unit that declares it, one data object holding its descriptor at the address `D` that its objects' headers hold, and around it: at `D + 120` its depth and its table's length, 32 bits each; at `D + 128` a display of eight ids, the class's ancestors from the outermost at index 0 to the class itself at its depth, zero beyond; from `D + 192` its class table; and before `D` its interface directory. An abstract class and an interface MUST have none.
+A class that is not abstract MUST have, in the unit that declares it, one data object holding its descriptor at the address `D` that its objects' headers hold, and around it: at `D + 128` its depth and its table's length, 32 bits each; at `D + 136` a display of eight ids, the class's ancestors from the outermost at index 0 to the class itself at its depth, zero beyond; from `D + 200` its class table; and before `D` its interface directory. An abstract class and an interface MUST have none.
 
 #### Scenario: The record of a subclass
 - **WHEN** a Rust test lowers a file declaring `interface Named { fun id(): Int }`, `open class Shape { open fun area(): Int = 0 }` and `class Circle : Shape(), Named { override fun area(): Int = 3; override fun id(): Int = 1 }`, and reads `main#type(main::Circle)` as `prism-object`'s tables record
@@ -1316,7 +1316,7 @@ A virtual call MUST load the descriptor from the receiver's header, the slot add
 
 #### Scenario: A virtual call in the IR dump
 - **WHEN** `open class Shape { open fun area(): Int = 0; fun fixed(): Int = 1 }` and `fun f(s: Shape): Int = s.area() + s.fixed()` are declared and `prism dump-clif main.prism` runs
-- **THEN** the call of `area` in `f` is a load of the 8 bytes before the receiver's address, a load at offset 216 of that address, a load through the result and an indirect call; and the call of `fixed` loads its code from the slot of `main::Shape.fixed`
+- **THEN** the call of `area` in `f` is a load of the 8 bytes before the receiver's address, a load at offset 224 of that address, a load through the result and an indirect call; and the call of `fixed` loads its code from the slot of `main::Shape.fixed`
 
 ### Requirement: Interface Calls Check the Receiver and Probe the Directory
 An interface call MUST, in this order: take the descriptor from the header of the receiver word, or from the runtime's registry in a cold block when bit 0 of the word is set; fail when the directory word is 0; compute the entry from the interface's id and the directory word; fail when the entry's id is not the interface's; then load the table from the entry, the slot from the table at the member's position and the code from the slot. Failing MUST raise the failed cast from a cold block.
@@ -1334,7 +1334,7 @@ A test or cast to a class at a depth below 8 MUST compare the id at that index o
 
 #### Scenario: Tests in the IR dump
 - **WHEN** `interface Named`, `open class Shape`, `class Circle : Shape(), Named` and `fun f(s: Shape, a: Any?): Boolean = s is Circle || a is Shape || a is Named` are declared and `prism dump-clif main.prism` runs
-- **THEN** the test of `s` is two loads and one comparison with the id of `main::Circle`, at offset 136 of the descriptor; the tests of `a` first compare the word with 0 and test its bit 0; and no test calls the runtime
+- **THEN** the test of `s` is two loads and one comparison with the id of `main::Circle`, at offset 144 of the descriptor; the tests of `a` first compare the word with 0 and test its bit 0; and no test calls the runtime
 
 #### Scenario: A class deeper than the display
 - **WHEN** a chain of ten classes `C0` to `C9`, each extending the one before, is declared and `fun main() { val a: Any = C9(); println(a is C8); println(a is C9); val b: Any = C7(); println(b is C8); println((a as C0) === a) }` runs with `--check-allocations`
@@ -1352,7 +1352,7 @@ A class whose table holds, at position 0, 1 or 2, a function other than the defa
 
 #### Scenario: Equality in the IR dump
 - **WHEN** `class Leaf(val id: Int)`, `public open class Node(val id: Int)` and `fun f(a: Leaf, b: Leaf, c: Node, d: Node): Boolean = a == b || c == d` are declared and `prism dump-clif main.prism` runs
-- **THEN** `a == b` is one comparison of two words, and `c == d` loads the word at offset 32 of the descriptor of `c`, compares `c` and `d` on the path where it is null, and calls through offset 192 on the other
+- **THEN** `a == b` is one comparison of two words, and `c == d` loads the word at offset 32 of the descriptor of `c`, compares `c` and `d` on the path where it is null, and calls through offset 200 on the other
 
 ### Requirement: A Subclass Reaches Its Own Part Through a Base Cell
 The contents of an object of a subclass MUST be its superclass's contents followed, at the next multiple of 8, by the stored properties the subclass declares. A unit MUST reach such a property at a constant offset when it declares the superclass, and otherwise at the offset in a 4-byte cell of its data, `<unit>#base(<superclass>)`, zero in the artifact, plus a constant. Nothing else of a unit MUST depend on the size or the private properties of another unit's class.
@@ -1595,3 +1595,10 @@ An object's instance and an enum class's entry table MUST live in top-level stor
 #### Scenario: Reading an object in a loop
 - **WHEN** `object Counter { var n: Int = 0 }` and `fun bump() { Counter.n += 1 }` are declared and `prism dump-clif main.prism` runs
 - **THEN** `bump` tests the storage's state byte, loads the instance and writes its field, and calls no retain or release
+
+### Requirement: A Loop Over a State List Calls the Member Its Descriptor Names
+A loop's `iterationForm` MUST tell an `ArrayList` (its class id at its display depth), an object whose descriptor's iteration entry is set, and any other word apart, in line. `iterationList` MUST call the code of that entry's slot indirectly with the object, lent as a member's receiver is, as a virtual call does; an error the member raises unwinds as any call's. The class's tables fingerprint MUST cover the entry (hot-reload, "A Reload That Changes a Class's Tables Runs main Again").
+
+#### Scenario: A loop over a state list makes no iterator
+- **WHEN** the todo app's typing frame runs, whose `TodoScreen` loops over the state list `list.items` with a `for`
+- **THEN** the frame allocates 3 objects, as before state lists were classes, and `app_frame_timing` reads that count: the loop makes no `StateListIterator`

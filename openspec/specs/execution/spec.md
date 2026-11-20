@@ -1265,11 +1265,11 @@ A program assigning writable extension properties MUST run each assignment as on
 - **THEN** stdout is `get`, `set 3` and `set 7`, one per line, and the exit status is 0
 
 ### Requirement: State Errors Are Located Where They Happen
-The runtime errors of state, `state written during composition` and `state created during composition outside remember`, raised by the state library, and `field accessed while borrowed` for its values, MUST be raised with the location of the program's access, write or creation that failed, and uncaught MUST end the program as every runtime error does (execution, "Runtime Errors End the Program").
+`state created during composition outside remember` MUST be raised with the location of the program's call of `mutableStateOf` or `mutableStateListOf`. `state written during composition` from a write of a state's `value` MUST be located at the program's write: the setter is a member that tracks its caller (standard-library, "Library Annotations"). A change of a state list during a pass MUST be located at the check in the library's member until `MutableList`'s members track their caller. Uncaught, both MUST end the program as every runtime error does (execution, "Runtime Errors End the Program").
 
 #### Scenario: Location of a write during composition
-- **WHEN** `main.prism` declares `val Count: MutableState<Int> = mutableStateOf(0)`, `fun bump() { Count.value = 1 }` with the write on line 8 at column 5, and `compose fun Screen() { bump() }`, and `fun main() { val c = composition { Screen() } }` runs
-- **THEN** stderr is exactly `panic: state written during composition` and `  at main.prism:8:5`, each followed by a newline, and the exit status is 101
+- **WHEN** `main.prism` declares `val Count: MutableState<Int> = mutableStateOf(0)`, `fun bump() { Count.value = 1 }` and `compose fun Screen() { bump() }`, and `fun main() { val c = composition { Screen() } }` runs
+- **THEN** stderr is `panic: state written during composition` and `  at main.prism:` followed by the line and column of `Count.value = 1`, and the exit status is 101
 
 #### Scenario: Location of a creation during composition
 - **WHEN** `app/main.prism` creates a state during a pass outside `remember` with `val s = mutableStateOf(0)` in a composable on line 10, `mutableStateOf(0)` starting at column 13
