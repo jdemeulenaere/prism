@@ -11,7 +11,7 @@
 
 use crate::tree::{
     Body, BuiltinFunction, Call, Callee, CompoundFunction, ExpressionKind, ForIteration,
-    FunctionItem, Item, Pattern, ProtocolCall, StatementKind, TypedFile,
+    FunctionItem, Item, Pattern, ProtocolCall, StatementKind, TypedFile, WrittenOf,
 };
 use crate::types::Type;
 
@@ -129,6 +129,24 @@ fn lower_pattern(pattern: &mut Pattern) {
 }
 
 fn lower_body(body: &mut Body) {
+    // The written types of the closures and of the locals they capture, which their
+    // contracts cover.
+    let mut written = Vec::new();
+    for (id, expression) in body.expressions.iter() {
+        if let ExpressionKind::Closure { captures, .. } = &expression.kind {
+            if expression.ty.mentions_class() {
+                written.push((WrittenOf::Closure(id), expression.ty.clone()));
+            }
+            for capture in captures {
+                let ty = &body.locals[capture.local].ty;
+                let of = WrittenOf::Local(capture.local);
+                if ty.mentions_class() && !written.iter().any(|(key, _)| *key == of) {
+                    written.push((of, ty.clone()));
+                }
+            }
+        }
+    }
+    body.written_closures = written;
     for (_, local) in body.locals.iter_mut() {
         lower(&mut local.ty);
     }

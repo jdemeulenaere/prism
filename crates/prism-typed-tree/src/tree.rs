@@ -393,6 +393,28 @@ pub struct Body {
     /// lowered types forget an interface's identity and every class's type arguments, which a
     /// reload's slot contracts compare (`hot-reload`, "Slots Record the Contract of Their Code").
     pub written_signature: Option<Box<[Type]>>,
+    /// The types as written of the body's closures (their function types) and of the locals
+    /// they capture, where they name a class or an interface, kept by
+    /// [`TypedFile::lower_classes`]: a closure's slot contract covers them, as a function's
+    /// covers [`Self::written_signature`].
+    pub written_closures: Vec<(WrittenOf, Type)>,
+}
+
+/// What a type of [`Body::written_closures`] is the type of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WrittenOf {
+    Closure(ExpressionId),
+    Local(LocalId),
+}
+
+impl Body {
+    /// The type of `of` as written, when [`Self::written_closures`] keeps it.
+    pub fn written(&self, of: WrittenOf) -> Option<&Type> {
+        self.written_closures
+            .iter()
+            .find(|(key, _)| *key == of)
+            .map(|(_, ty)| ty)
+    }
 }
 
 impl Body {
@@ -407,6 +429,7 @@ impl Body {
             defaults: Vec::new(),
             value: None,
             written_signature: None,
+            written_closures: Vec::new(),
         }
     }
 

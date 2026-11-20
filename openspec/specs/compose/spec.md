@@ -763,7 +763,7 @@ After a reload, a slot whose type fingerprint differs from the type the new code
 
 #### Scenario: Changing a remembered list's type argument resets it
 - **WHEN** a headless app run under `--watch` shows `First: ${items.firstOrNull() ?: 0} of ${n.value}` for `val items = remember { mutableListOf<Int>() }` and a remembered `mutableStateOf(0)`, a button adding `7` and incrementing the state, the script clicks it, dumps, edits the list to `remember { mutableListOf<String>() }` shown with `?: "none"`, a button adding `"x"`, dumps, clicks and dumps
-- **THEN** the dumps show `First: 7 of 1`, `First: none of 1` and `First: x of 2`: the list was reset and the state kept
+- **THEN** the dumps show `First: 7 of 1`, `First: none of 1` and `First: x of 2`: the list was reset and the state kept; and stderr notes that the captures of the `remember` calculation and of the handler changed, since their types name the list's type argument
 
 ### Requirement: Inserted Composable Calls Keep Their Siblings' State
 After a reload that adds a composable call, the new call MUST create its groups, and its siblings MUST keep their groups, slots and nodes wherever their keys match.

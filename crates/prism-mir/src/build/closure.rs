@@ -20,7 +20,7 @@ use prism_ast::Span;
 use prism_typed_tree::ParameterKind;
 use prism_typed_tree::{
     CaptureMode as TreeCaptureMode, CaptureProjection, DeclarationPath, ExpressionId,
-    ExpressionKind, NominalId, Type,
+    ExpressionKind, NominalId, Type, WrittenOf,
 };
 
 /// The MIR projection of a step of a captured path.
@@ -125,7 +125,24 @@ impl Builder<'_> {
             closure.capture_widenings.clear();
         }
         closure.lower_value(*body);
-        let lowered = closure.finish();
+        let mut lowered = closure.finish();
+        // Its function type and its captures' types as written, where one names a class or
+        // an interface (`hot-reload`, "Slots Record the Contract of Their Code").
+        let written_of = std::iter::once(WrittenOf::Closure(id)).chain(
+            captures
+                .iter()
+                .map(|capture| WrittenOf::Local(capture.local)),
+        );
+        if written_of.clone().any(|of| self.tree.written(of).is_some()) {
+            let written = written_of
+                .map(|of| match (of, self.tree.written(of)) {
+                    (_, Some(written)) => written.clone(),
+                    (WrittenOf::Local(local), None) => self.tree.locals[local].ty.clone(),
+                    (WrittenOf::Closure(_), None) => ty.clone(),
+                })
+                .collect();
+            lowered.written_signature = Some(written);
+        }
         self.bodies.fill(closure_id, lowered);
         // A borrowed capture is its path's place; an owned one moves or copies it out (D2 of
         // `escaping-closures`), which the enclosing body then no longer drops when it moves a

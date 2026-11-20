@@ -257,8 +257,9 @@ pub struct Body {
     /// last argument is the location of the call running it, a word, which its located
     /// run-time errors and its calls of other such functions use instead of their own.
     pub caller_location: bool,
-    /// The types of a function's arguments and result, or of a top-level value, as the
-    /// program wrote them, when one of them names a class or an interface: a slot contract
+    /// The types of a function's arguments and result, of a top-level value, or of the
+    /// locals a closure takes and captures, as the program wrote them, when one of them names
+    /// a class or an interface: a slot contract
     /// covers them, since the lowered types forget an interface's identity and a class's type
     /// arguments (`hot-reload`, "Slots Record the Contract of Their Code"). `None` for any other
     /// body.
