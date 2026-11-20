@@ -1133,6 +1133,22 @@ A composable parameter of a class, interface, object or data class type, or its 
 - **WHEN** `fun f(s: State<Int>) { s.value = 1 }` is checked
 - **THEN** the type checker emits `E4003`: `value` of `State` is a `val`
 
+#### Scenario: Assigning a state moves it
+- **WHEN** `fun main() { val s = mutableStateOf(1); val t = s; t.value = 2; println(s.value); println(s == t) }` runs (an `E5001` before states were objects; the name is kept)
+- **THEN** stdout is `2` and `true`: `t` is another reference to the same state
+
+#### Scenario: States compare by identity
+- **WHEN** `fun main() { val a = mutableStateOf(1); val b = mutableStateOf(1); println(a == b); println(a == a) }` runs
+- **THEN** stdout is `false` and `true`
+
+#### Scenario: A state held by a struct in a list
+- **WHEN** a class `Todo(val title: String, val done: MutableState<Bool>)` is held twice in a `listOf`, and `main` writes `todos[1].done.value = true` and prints both states
+- **THEN** stdout is `false` and `true`
+
+#### Scenario: Updating a counter
+- **WHEN** `fun main() { val count = mutableStateOf(4); count.value = count.value * count.value; println(count.value) }` runs (the update `MutableState.update` gave before it left the library)
+- **THEN** stdout is `16`
+
 ### Requirement: A Kept Lambda Captures a State by Sharing
 A lambda that a composition keeps, or that a program stores, MUST capture a state it names by sharing the object, whether the state is remembered, a local of a plain function, a parameter or a property; a write through the lambda MUST be seen by every other holder, and the state MUST be freed with its last holder.
 
@@ -1159,6 +1175,26 @@ A lambda that a composition keeps, or that a program stores, MUST capture a stat
 - **WHEN** `fun f(a: MutableState<List<Int>>, b: MutableState<List<Int>>) { val items = a.value; b.value = listOf(); println(items.size) }` is declared and `fun main() { val s = mutableStateOf(listOf(1)); f(s, s); println(s.value.size) }` runs with `--check-allocations`
 - **THEN** stdout is `1` and `0`, one per line, and the exit status is 0
 
+#### Scenario: A borrowed value keeps its state borrowed
+- **WHEN** `fun take(s: MutableState<List<Int>>) { s.value = listOf() }` is declared and `val s = mutableStateOf(listOf(1)); val items = s.value; take(s); println(items.size); println(s.value.size)` runs (an `E5005` while the getter lent a borrow; the name is kept)
+- **THEN** stdout is `1` and `0`: `items` is a share of the old list
+
+#### Scenario: A conflicting write while the value is borrowed
+- **WHEN** `fun f(a: MutableState<List<Int>>, b: MutableState<List<Int>>) { val items = a.value; b.value = listOf(); println(items.size) }` is called with one state twice
+- **THEN** stdout is `1`, as in Kotlin, where the run-time error `field accessed while borrowed` was raised before
+
+#### Scenario: Moving a state's value out rejected
+- **WHEN** `compose fun C(s: State<String>) { take(s.value) }` passes the value to `fun take(t: String)`, and `main` composes it and prints `composed`
+- **THEN** the program compiles and prints `composed`: a read gives a share (an error before; the name is kept)
+
+#### Scenario: Iterating a list state in a composable
+- **WHEN** `compose fun Todos(todos: State<List<Todo>>)` prints `count ${todos.value.size}` and each title in a `for` over `todos.value`, composed over two items
+- **THEN** stdout is `count 2`, `a` and `b`
+
+#### Scenario: Changing a list state in place rejected
+- **WHEN** `fun add(todos: MutableState<List<Int>>) { todos.value.add(1) }` is checked
+- **THEN** it is `E4006`: a `List` is read-only and has no `add`, as in Kotlin
+
 ### Requirement: A State's Value Has a Word Form
 The type argument of `State`, `MutableState` and `SnapshotStateList` MUST have a word form, as for any generic class: a number, a `Boolean`, a `String`, an enum class, a class, a data class, an interface or a collection, each also nullable. A struct MUST be `E4048` with help naming a data class, and a function type MUST be `E4048` with help saying that a function value is an object once function values are shared.
 
@@ -1173,6 +1209,10 @@ The type argument of `State`, `MutableState` and `SnapshotStateList` MUST have a
 #### Scenario: A data class as a state's value
 - **WHEN** `data class Point(val x: Int)` is declared and `fun main() { val p = mutableStateOf(Point(1)); p.value = p.value.copy(x = 2); println(p.value.x) }` runs with `--check-allocations`
 - **THEN** stdout is `2`, and the exit status is 0
+
+#### Scenario: A replaced value's hook reads and writes its state
+- **WHEN** a top-level `MutableState<Item>` holds a struct `Item` with a drop hook that reads and writes the state
+- **THEN** the program is `E4048`: a state's value is an object, and a struct with a hook is none
 
 ### Requirement: Mutation Policies
 `mutableStateOf(value, policy)` MUST create a state whose writes `policy` compares, a `SnapshotMutationPolicy<T>` with `equivalent(a, b)`; `mutableStateOf(value)` MUST use `structuralEqualityPolicy()` (`==`). `referentialEqualityPolicy()` MUST compare by `===` and `neverEqualPolicy()` MUST find no two values equivalent, as Compose's do. A write of a value the policy finds equivalent to the held one MUST change nothing and invalidate nothing.
