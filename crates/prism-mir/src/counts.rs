@@ -607,7 +607,7 @@ pub fn lent_locals_in(
         return (lent, None);
     }
     let lending = may_lend(body, mode);
-    let Some(scan) = scan(body, lending || mode.enables(Rule::LastUse)) else {
+    let Some(scan) = scan(body, lending) else {
         return (lent, None);
     };
     let fused = fuse(file, id, body, continued, mode, decisions, &scan);
@@ -641,7 +641,10 @@ pub fn lent_locals_in(
 }
 
 /// R3's decisions written into `body`: each share a move of the local it shares, each drop of
-/// that local a goto. The rest of the body, its runs included, is unchanged.
+/// that local a goto. The rest of the body, its runs included, is unchanged. The backend lowers
+/// such a copy of a composed body, which costs about a fourteenth of the body's lowering
+/// (`compile_timing`'s `durable-arguments`): a lowering that reads the decisions in place, as
+/// it reads the lent set, is the follow-up (`design.md`, "The fifth implementer").
 fn apply_hand_ons(body: &mut Body, handed: &[HandOn]) {
     for hand_on in handed {
         let (block, index) = hand_on.share;
@@ -668,7 +671,7 @@ pub fn count_body<'a>(
     let body = &file.bodies[id];
     let lending = may_lend(body, mode);
     let mut handed = Vec::new();
-    let (fused, lendings) = match scan(body, lending || mode.enables(Rule::LastUse)) {
+    let (fused, lendings) = match scan(body, lending) {
         Some(scan) if !mode.is_naive() => {
             let continued = continued_blocks(body);
             let fused = fuse(file, id, body, &continued, mode, decisions, &scan);
@@ -767,6 +770,8 @@ struct Scan {
     opens: bool,
     /// Whether some statement shares a place.
     shares: bool,
+    /// Whether some statement shares a whole local into a temporary: a candidate of R3.
+    shares_whole: bool,
 }
 
 /// The pre-scan of `body`, or none when it holds no counted local a rule could make lent,
@@ -787,6 +792,7 @@ fn scan(body: &Body, lending: bool) -> Option<Scan> {
         exposed: vec![false; if lending { count } else { 0 }],
         opens: false,
         shares: false,
+        shares_whole: false,
     };
     let mut buffer: Vec<(LocalId, Touch)> = Vec::new();
     let tally = |scan: &mut Scan, touches: &[(LocalId, Touch)]| {
@@ -806,9 +812,14 @@ fn scan(body: &Body, lending: bool) -> Option<Scan> {
             tally(&mut scan, &buffer);
             if let StatementKind::Assign(_, rvalue) = &statement.kind {
                 match &**rvalue {
-                    Rvalue::Share(_) => {
+                    Rvalue::Share(of) => {
                         scan.shares = true;
                         scan.opens = true;
+                        if of.projections.is_empty()
+                            && statement_destination_is_temporary(body, statement)
+                        {
+                            scan.shares_whole = true;
+                        }
                     }
                     Rvalue::Box(_) => scan.opens = true,
                     Rvalue::Borrow {
@@ -1794,8 +1805,9 @@ fn alias_root(roots: &[u32], local: LocalId) -> LocalId {
 
 /// The aliases of the body's locals (see [`alias_root`]), by local index, `0` for none: one pass
 /// over the body's statements and calls, for R3 alone. A lent local is one of `lent`.
-fn alias_roots(body: &Body, lent: &[bool]) -> Vec<u32> {
+fn alias_roots(body: &Body, lent: &[bool]) -> (Vec<u32>, Vec<bool>) {
     let mut roots = vec![0u32; body.locals.len()];
+    let mut exposed = vec![false; body.locals.len()];
     let is_lent = |local: LocalId| lent.get(local.0 as usize).copied().unwrap_or(false);
     let link = |roots: &mut Vec<u32>, alias: LocalId, of: LocalId| {
         let root = alias_root(roots, of);
@@ -1808,6 +1820,21 @@ fn alias_roots(body: &Body, lent: &[bool]) -> Vec<u32> {
             let StatementKind::Assign(place, rvalue) = &statement.kind else {
                 continue;
             };
+            match &**rvalue {
+                Rvalue::Borrow {
+                    mutable: true,
+                    place: of,
+                    ..
+                } => exposed[of.local.0 as usize] = true,
+                Rvalue::Closure { captures, .. } => {
+                    for capture in captures {
+                        if let Capture::Borrowed(of) | Capture::Pointer(of) = capture {
+                            exposed[of.local.0 as usize] = true;
+                        }
+                    }
+                }
+                _ => {}
+            }
             let Some(destination) = place.as_local() else {
                 continue;
             };
@@ -1839,13 +1866,20 @@ fn alias_roots(body: &Body, lent: &[bool]) -> Vec<u32> {
             }
         }
     }
-    roots
+    (roots, exposed)
 }
 
 /// Whether R3 could hand a local on in `body`: the rule is on and some statement shares a
-/// place. A body that fails this is not walked for it.
+/// whole local into a temporary, which the pre-scan saw. A body that fails this is not walked
+/// for it.
 fn may_hand_on(mode: &Mode, scan: &Scan) -> bool {
-    mode.enables(Rule::LastUse) && !mode.is_naive() && scan.shares
+    mode.enables(Rule::LastUse) && !mode.is_naive() && scan.shares_whole
+}
+
+/// Whether `statement` writes a whole temporary of `body`.
+fn statement_destination_is_temporary(body: &Body, statement: &Statement) -> bool {
+    matches!(&statement.kind, StatementKind::Assign(place, _)
+        if place.as_local().is_some_and(|local| body.locals[local].kind == LocalKind::Temporary))
 }
 
 /// R3 of D6, last-use moves, first cut: a share `t = share L` of a whole owned local `L` (a
@@ -1868,31 +1902,14 @@ fn hand_on(
     lent: &[bool],
 ) -> Vec<HandOn> {
     let is_lent = |local: LocalId| lent.get(local.0 as usize).copied().unwrap_or(false);
+    let (roots, exposed) = alias_roots(body, lent);
     let candidate = |local: LocalId| {
         let declaration = &body.locals[local];
         matches!(declaration.kind, LocalKind::User | LocalKind::Temporary)
             && !is_lent(local)
-            && !scan.exposed.get(local.0 as usize).copied().unwrap_or(true)
+            && !exposed[local.0 as usize]
             && is_counted(&declaration.ty)
     };
-    // Whether any share could be one: a share of a whole candidate into a temporary written
-    // once, which the alias table is built for.
-    let shares_a_local = body.blocks.iter().any(|(_, data)| {
-        data.statements.iter().any(|statement| {
-            matches!(&statement.kind, StatementKind::Assign(place, rvalue)
-            if matches!(&**rvalue, Rvalue::Share(of)
-                if of.projections.is_empty() && candidate(of.local))
-            && place.as_local().is_some_and(|t| {
-                body.locals[t].kind == LocalKind::Temporary
-                    && scan.writes[t.0 as usize] == 1
-                    && !is_lent(t)
-            }))
-        })
-    });
-    if !shares_a_local {
-        return Vec::new();
-    }
-    let roots = alias_roots(body, lent);
     let mut pending: Vec<Option<PendingHandOn>> = (0..body.locals.len()).map(|_| None).collect();
     // The locals with a pending share in the current run, cleared when it ends.
     let mut opened: Vec<LocalId> = Vec::new();
