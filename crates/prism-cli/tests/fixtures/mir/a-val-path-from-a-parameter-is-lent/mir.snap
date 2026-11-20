@@ -1,0 +1,89 @@
+module main
+fun main::Child(_1: Int, _2: Long): Rc<Child> @6:1
+  local _0: Rc<Child> (return)
+  local _1 id: Int (argument)
+  local _2 #location: Long (argument)
+  local _3 this: Rc<Child> (user)
+  bb0:
+    storage_live _3 @6:7
+    _3 = call builtin object(Child) -> bb1 @6:7
+  bb1:
+    (*_3).id = copy _1 @6:13
+    _0 = move _3 @6:7
+    drop _3 -> bb2 @6:1
+  bb2:
+    storage_dead _3 @6:1
+    return @6:1
+fun main::Holder(_1: Rc<Child>, _2: Rc<Child>, _3: Long): Rc<Holder> @8:1
+  local _0: Rc<Holder> (return)
+  local _1 child: Rc<Child> (argument)
+  local _2 fixed: Rc<Child> (argument)
+  local _3 #location: Long (argument)
+  local _4 this: Rc<Holder> (user)
+  local _5: Rc<Child>? (temporary)
+  local _6: Rc<Child> (temporary)
+  local _7: Rc<Child>? (temporary)
+  local _8: Rc<Child> (temporary)
+  bb0:
+    storage_live _4 @8:7
+    _4 = call builtin object(Holder) -> bb1 @8:7
+  bb1:
+    storage_live _5 @8:14
+    storage_live _6 @8:14
+    _6 = share _1 @8:14
+    _5 = wrap move _6 @8:14
+    (*_4).child = move _5 @8:14
+    storage_dead _6 @8:14
+    storage_dead _5 @8:14
+    storage_live _7 @8:32
+    storage_live _8 @8:32
+    _8 = share _2 @8:32
+    _7 = wrap move _8 @8:32
+    (*_4).fixed = move _7 @8:32
+    storage_dead _8 @8:32
+    storage_dead _7 @8:32
+    _0 = move _4 @8:7
+    drop _4 -> bb2 @8:1
+  bb2:
+    storage_dead _4 @8:1
+    drop _2 -> bb3 @8:1
+  bb3:
+    drop _1 -> bb4 @8:1
+  bb4:
+    return @8:1
+fun main::use(_1: Rc<Child>): Int @10:1
+  local _0: Int (return)
+  local _1 c: Rc<Child> (argument)
+  bb0:
+    _0 = copy (*_1).id @10:26
+    drop _1 -> bb1 @10:1
+  bb1:
+    return @10:1
+fun main::f(_1: Rc<Holder>): Int @12:1
+  local _0: Int (return)
+  local _1 h: Rc<Holder> (argument)
+  local _2: Int (temporary)
+  local _3: Rc<Child> (temporary)
+  local _4: Int (temporary)
+  local _5: Rc<Child> (temporary)
+  bb0:
+    storage_live _2 @12:25
+    storage_live _3 @12:29
+    check initialized (*_1).fixed /* fixed of main::Holder */ @12:29
+    _3 = share ((*_1).fixed as payload) @12:29
+    _2 = call main::use(move _3) -> bb1 @12:25
+  bb1:
+    storage_live _4 @12:40
+    storage_live _5 @12:44
+    check initialized (*_1).child /* child of main::Holder */ @12:44
+    _5 = share ((*_1).child as payload) @12:44
+    _4 = call main::use(move _5) -> bb2 @12:40
+  bb2:
+    storage_dead _5 @12:40
+    _0 = move _2 + move _4 @12:25
+    storage_dead _4 @12:25
+    storage_dead _3 @12:25
+    storage_dead _2 @12:25
+    drop _1 -> bb3 @12:1
+  bb3:
+    return @12:1

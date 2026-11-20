@@ -1,0 +1,12 @@
+// expect: ok
+
+// The second argument assigns `v`, in another run of blocks than the read of the first: the
+// first argument is a share of `v`, dropped after the call (`count-optimizer`, D5).
+class Child(val id: Int)
+
+fun two(a: Child, b: Int): Int = a.id + b
+
+fun f(c: Boolean): Int {
+    var v = Child(1)
+    return two(v, if (c) { v = Child(2); 1 } else 0)
+}

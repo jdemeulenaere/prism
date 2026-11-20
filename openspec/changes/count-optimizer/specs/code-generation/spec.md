@@ -52,5 +52,5 @@ Cloning an `Any` held in a local MUST, when the word is a reference, add one ref
 A share of a string place MUST load the reference and add one reference to its object's count word in place, with no call, after a test for `null` when the place is a `String?`. A drop of a string MUST call `prism_rt_object_release`, or `prism_rt_object_release_at` as drop glue. No unit MUST generate drop, clone or equality glue for `String` itself.
 
 #### Scenario: A share is counted in place
-- **WHEN** `fun twice(s: String): String { val t = s; return t + s }` is declared and `prism dump-clif main.prism` runs
-- **THEN** the body of `twice` adds to a count word in place where `t` is initialized, calls the runtime's concatenation once and its object release for `t` alone, since `s` is lent, and calls no clone function
+- **WHEN** `fun twice(s: String): String { var t = s; t = t + s; return t }` is declared and `prism dump-clif main.prism` runs
+- **THEN** the body of `twice` adds to a count word in place where `t` is initialized, calls the runtime's concatenation once and its object release where the string `t` holds is replaced and where `t` is dropped, and calls no clone function; `s` is lent and never released (a `val t = s` would be a lent copy of it, with no count at all)

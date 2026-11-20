@@ -1,0 +1,12 @@
+// expect: ok
+
+// `h` is lent and `fixed` is a `val`: the first argument is an uncounted copy. `child` is a
+// `var`, which anyone holding the object may replace during the call: the second argument is a
+// share, dropped after the call (`count-optimizer`, D5 and R1).
+class Child(val id: Int)
+
+class Holder(var child: Child, val fixed: Child)
+
+fun use(c: Child): Int = c.id
+
+fun f(h: Holder): Int = use(h.fixed) + use(h.child)

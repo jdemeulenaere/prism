@@ -1,0 +1,28 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Child(val id: Int)
+
+open class Base {
+    open val child: Child = Child(1)
+}
+
+class Changing : Base() {
+    override var child: Child = Child(2)
+}
+
+// An `open val` overridden by a `var`, read through a base-typed reference during a call that
+// assigns it: the read is the accessor's call, whose result the caller owns, never a lent
+// field of the base.
+fun during(c: Child, change: () -> Unit): Int {
+    change()
+    return c.id
+}
+
+fun main() {
+    val changing = Changing()
+    val base: Base = changing
+    println(during(base.child) { changing.child = Child(9) })
+    println(base.child.id)
+}

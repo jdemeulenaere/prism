@@ -634,7 +634,7 @@ fn drop_glue_in_the_ir_dump() {
 fn a_share_is_counted_in_place() {
     let directory = single_file(
         "string_share",
-        "fun twice(s: String): String { val t = s; return t + s }\n",
+        "fun twice(s: String): String { var t = s; t = t + s; return t }\n",
     );
     let dump = prism(&["dump-clif", "main.prism"], &directory);
     assert_eq!(dump.status.code(), Some(0), "{}", stderr(&dump));
@@ -647,10 +647,11 @@ fn a_share_is_counted_in_place() {
         "{}",
         twice
     );
-    // `t` is released; `s` is lent (D3 of `count-optimizer`).
+    // What `t` holds is released where it is replaced and where `t` is dropped; `s` is lent
+    // (D3 of `count-optimizer`).
     let releases = calls_of(twice, "prism_rt_object_release").len()
         + calls_of(twice, "prism_rt_object_release_at").len();
-    assert_eq!(releases, 1, "{}", twice);
+    assert_eq!(releases, 2, "{}", twice);
     assert!(!twice.contains("clone"), "{}", twice);
     fs::remove_dir_all(&directory).ok();
 }

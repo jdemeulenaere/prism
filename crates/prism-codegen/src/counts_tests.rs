@@ -227,9 +227,18 @@ fn a_fusion_across_a_call_is_reported_by_the_checker() {
         "{}",
         sound.dump()
     );
-    assert!(!sound.bodies[body_id(&sound, "main")]
-        .lent_locals
-        .contains(&true));
+    // `main` lends `h` to `change` and `read` from its own local (R1), and no string: the
+    // read of the `var` property `name` keeps its count across the call of `change`.
+    let main = &sound.bodies[body_id(&sound, "main")];
+    assert!(
+        !main
+            .locals
+            .iter()
+            .any(|(local, declaration)| main.is_lent(local)
+                && declaration.ty == prism_typed_tree::Type::String),
+        "{}",
+        sound.dump()
+    );
     for name in ["read", "main"] {
         assert_eq!(check(&sound, name), "", "{}", sound.dump());
     }
@@ -299,6 +308,73 @@ fn owned_parameters_follow_the_declaration_kind() {
     assert_eq!(lent("take"), [true, true]);
     assert_eq!(lent("make"), [true]);
     assert!(lent("Derived").iter().all(|lent| !lent));
+    for (id, _) in counted.bodies.iter() {
+        let recorded = crate::record_candidates(&counted.bodies[id], &counted.types);
+        let report = verify_counted(&counted, id, Some(&recorded), &crate::external_raises);
+        assert!(report.is_empty(), "{}", report.join("\n"));
+    }
+}
+
+/// Task 5.1 of `count-optimizer` (D5, R1): which reads are lent without a count, by root and
+/// by projection, accepted and rejected. Each function's name says what its body tests; the
+/// number is how many of its locals, arguments aside, the pass makes lent.
+#[test]
+fn stable_places_are_lent_and_others_retained() {
+    let file = lower_source(
+        "class Child(val id: Int)\n\
+         class Holder(var child: Child, val fixed: Child)\n\
+         class Outer(val holder: Holder, var other: Holder)\n\
+         struct Pair { val first: Child, var second: Child }\n\
+         fun use(c: Child): Int = c.id\n\
+         fun aValOfAParameter(h: Holder): Int = use(h.fixed)\n\
+         fun aVarOfAParameter(h: Holder): Int = use(h.child)\n\
+         fun aValPathOfTwoObjects(o: Outer): Int = use(o.holder.fixed)\n\
+         fun aValBehindAVar(o: Outer): Int = use(o.other.fixed)\n\
+         fun theParameterItself(c: Child): Int = use(c)\n\
+         fun aLocal(): Int { val c = Child(1); return use(c) }\n\
+         fun aValOfALocal(): Int { val h = Holder(Child(1), Child(2)); return use(h.fixed) }\n\
+         fun aVarOfALocal(): Int { val h = Holder(Child(1), Child(2)); return use(h.child) }\n\
+         fun aValFieldOfAStruct(p: &Pair): Int { val q = Pair(Child(1), Child(2)); return use(q.first) }\n\
+         fun aVarFieldOfAStruct(): Int { val q = Pair(Child(1), Child(2)); return use(q.second) }\n\
+         fun aBindingOfAVal(h: Holder): Int { val c = h.fixed; return c.id + use(c) }\n\
+         fun aBindingOfAVar(h: Holder): Int { val c = h.child; return c.id + use(c) }\n\
+         fun aBindingReturned(h: Holder): Child { val c = h.fixed; return c }\n\
+         fun anOwnedResult(): Int = use(Child(3))\n",
+    );
+    let counted = count_file(&file, &Mode::all(), &Decisions::default());
+    let lent = |name: &str| -> usize {
+        let body = &counted.bodies[body_id(&counted, name)];
+        body.locals
+            .iter()
+            .filter(|(local, _)| local.0 as usize > body.argument_count && body.is_lent(*local))
+            .count()
+    };
+    for (name, expected) in [
+        // Root (a), a lent parameter, and its `val` paths.
+        ("theParameterItself", 1),
+        ("aValOfAParameter", 1),
+        ("aValPathOfTwoObjects", 1),
+        // A `var` on the path is retained: read from the `var`, the value holds its count.
+        ("aVarOfAParameter", 0),
+        // What is read through a `val` of that retained value is lent from the temporary
+        // that holds it for the call.
+        ("aValBehindAVar", 1),
+        // Root (c), a local of the body, unchanged from the read to the call.
+        ("aLocal", 1),
+        ("aValOfALocal", 1),
+        ("aVarOfALocal", 0),
+        ("aValFieldOfAStruct", 1),
+        ("aVarFieldOfAStruct", 0),
+        // R1(b): a binding of a stable place of a parameter is lent for its whole scope, and
+        // so is what is read from it; one of a `var` holds its count, and lends from it.
+        ("aBindingOfAVal", 2),
+        ("aBindingOfAVar", 1),
+        ("aBindingReturned", 1),
+        // An owned result is the caller's to release: nothing to lend.
+        ("anOwnedResult", 0),
+    ] {
+        assert_eq!(lent(name), expected, "{} in\n{}", name, counted.dump());
+    }
     for (id, _) in counted.bodies.iter() {
         let recorded = crate::record_candidates(&counted.bodies[id], &counted.types);
         let report = verify_counted(&counted, id, Some(&recorded), &crate::external_raises);

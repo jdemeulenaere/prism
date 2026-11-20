@@ -1,0 +1,69 @@
+module main
+phase counted
+fun main::Child(_1: Int, _2: Long): Rc<Child> @5:1
+  local _0: Rc<Child> (return)
+  local _1 id: Int (argument)
+  local _2 #location: Long (argument)
+  local _3 this: Rc<Child> (user)
+  bb0:
+    storage_live _3 @5:7
+    _3 = call builtin object(Child) -> bb1 @5:7
+  bb1:
+    (*_3).id = copy _1 @5:13
+    _0 = move _3 @5:7
+    storage_dead _3 @5:1
+    return @5:1
+fun main::two(_1: Rc<Child>, _2: Int): Int @7:1
+  local _0: Int (return)
+  local _1 a: Rc<Child> (argument, lent)
+  local _2 b: Int (argument)
+  bb0:
+    _0 = copy (*_1).id + copy _2 @7:34
+    goto -> bb1 @7:1
+  bb1:
+    return @7:1
+fun main::f(_1: Boolean): Int @9:1
+  local _0: Int (return)
+  local _1 c: Boolean (argument)
+  local _2 v: Rc<Child> (user, var)
+  local _3: Rc<Child> (temporary)
+  local _4: Int (temporary)
+  local _5: Rc<Child> (temporary)
+  local _6: Rc<Child> (temporary)
+  bb0:
+    storage_live _2 @10:5
+    _2 = call main::Child(const 1, const caller_location) -> bb1 @10:13
+  bb1:
+    storage_live _3 @11:16
+    _3 = share _2 @11:16
+    storage_live _4 @11:19
+    switch copy _1 [0 -> bb3, otherwise -> bb2] @11:23
+  bb2:
+    storage_live _5 @11:32
+    _5 = call main::Child(const 2, const caller_location) -> bb4 @11:32
+  bb3:
+    _4 = const 0 @11:51
+    goto -> bb7 @11:19
+  bb4:
+    storage_live _6 @11:28
+    _6 = share _2 @11:28
+    drop _2 -> bb5 @11:28
+  bb5:
+    _2 = move _5 @11:28
+    drop _6 -> bb6 @11:28
+  bb6:
+    storage_dead _6 @11:28
+    storage_dead _5 @11:28
+    _4 = const 1 @11:42
+    goto -> bb7 @11:19
+  bb7:
+    _0 = call main::two(copy _3, move _4) -> bb10 @11:12
+  bb8:
+    storage_dead _4 @11:5
+    storage_dead _3 @11:5
+    drop _2 -> bb9 @11:5
+  bb9:
+    storage_dead _2 @11:5
+    return @9:1
+  bb10:
+    drop _3 -> bb8 @11:12

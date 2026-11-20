@@ -1,0 +1,24 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Child(val id: Int)
+
+class Holder(val fixed: Child)
+
+class Unwrap(h: Holder) {
+    val id: Int = h.fixed.id
+}
+
+// The second argument's constructor is given the holder the first argument was read from, and
+// drops it: the first argument must not be lent from a root the same call gives away.
+fun both(c: Child, u: Unwrap): Int = c.id + u.id
+
+fun make(): Int {
+    val l = Holder(Child(4))
+    return both(l.fixed, Unwrap(l))
+}
+
+fun main() {
+    println(make())
+}

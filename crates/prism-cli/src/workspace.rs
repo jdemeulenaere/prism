@@ -831,12 +831,18 @@ pub fn dump_composed_mir(entry: &Path) -> Result<MirDump, WorkspaceError> {
 /// `count-optimizer`): its composed MIR through the count pass in the run's counting mode,
 /// every compiled body as the backend lowers it.
 pub fn dump_counted_mir(entry: &Path) -> Result<MirDump, WorkspaceError> {
+    dump_counted_mir_in(entry, prism_mir::counts::run_mode())
+}
+
+/// [`dump_counted_mir`] in the counting mode `mode`: the naive mode is the reference the
+/// removals are checked against (D4 of `count-optimizer`).
+pub fn dump_counted_mir_in(
+    entry: &Path,
+    mode: &prism_mir::counts::Mode,
+) -> Result<MirDump, WorkspaceError> {
     let (_, composed) = compose_entry(entry)?;
-    let counted = prism_mir::counts::count_file(
-        &composed,
-        prism_mir::counts::run_mode(),
-        &prism_mir::counts::Decisions::default(),
-    );
+    let counted =
+        prism_mir::counts::count_file(&composed, mode, &prism_mir::counts::Decisions::default());
     Ok(MirDump {
         text: counted.dump(),
         mir: counted,

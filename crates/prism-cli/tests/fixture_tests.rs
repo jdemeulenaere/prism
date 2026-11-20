@@ -89,6 +89,10 @@
 //! through the count pass. Every `mir` case of the scenarios whose THEN describes counted MIR
 //! (`COUNTED_SCENARIOS`) must hold one (`count-optimizer`).
 //!
+//! A case may also hold `naive-counted-mir.snap`, the same dump in the naive counting mode
+//! (`PRISM_COUNTS=naive`), the reference under the conventions with every removal off: the cases
+//! of the scenarios that describe it (`NAIVE_COUNTED_SCENARIOS`) must.
+//!
 //! A case may also hold `instances-mir.snap`: the expected output of `prism dump-mir
 //! --instances` on its entry (`prism_cli::dump_instance_mir`), the elaborated MIR of every
 //! instance of a generic the program from that entry needs, which needs a program without type
@@ -1126,7 +1130,13 @@ const COUNTED_SCENARIOS: &[&str] = &[
     "a-naive-caller-and-a-lent-callee",
     "single-owner-values-keep-their-drops",
     "the-phase-and-the-marks",
+    "a-val-path-from-a-parameter-is-lent",
+    "a-local-written-in-the-argument-list-is-retained",
 ];
+
+/// The scenarios of the `mir` spec whose cases must hold a `naive-counted-mir.snap`, the
+/// counted MIR in the naive mode (`count-optimizer` D4): those whose THEN describes it.
+const NAIVE_COUNTED_SCENARIOS: &[&str] = &["a-naive-caller-and-a-lent-callee"];
 
 /// The scenarios of the `mir` spec whose cases must hold a `composed-mir.snap`: those of
 /// "Composed MIR", "Skippable Bodies Keep, Compare and Skip", "Root Content Adapters" and
@@ -1229,6 +1239,20 @@ const SNAPSHOTS: &[Snapshot] = &[
         },
         dump: |entry| {
             prism_cli::dump_counted_mir(entry)
+                .map(|dump| dump.text)
+                .map_err(|err| err.render())
+        },
+    },
+    Snapshot {
+        file: "naive-counted-mir.snap",
+        required_for: |spec, dir| {
+            spec == "mir"
+                && NAIVE_COUNTED_SCENARIOS
+                    .iter()
+                    .any(|scenario| dir.split("--").next() == Some(scenario))
+        },
+        dump: |entry| {
+            prism_cli::dump_counted_mir_in(entry, &prism_mir::counts::Mode::naive())
                 .map(|dump| dump.text)
                 .map_err(|err| err.render())
         },

@@ -1,0 +1,19 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Child(val id: Int)
+
+class Holder(var child: Child)
+
+// The callee calls a lambda that assigns the property its argument was read from.
+fun during(c: Child, change: () -> Unit): Int {
+    change()
+    return c.id
+}
+
+fun main() {
+    val h = Holder(Child(1))
+    println(during(h.child) { h.child = Child(9) })
+    println(h.child.id)
+}

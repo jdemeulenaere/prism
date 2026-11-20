@@ -1,0 +1,30 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Child(val id: Int)
+
+class Holder(val fixed: Child)
+
+// `c` is read from a `val` of a lent parameter: where it is only read it holds no count, and
+// where it is returned it is shared, so the result outlives the holder.
+fun pick(h: Holder, keep: Boolean): Child {
+    val c = h.fixed
+    if (keep) return c
+    return Child(c.id + 1)
+}
+
+fun first(): Child {
+    val h = Holder(Child(1))
+    return pick(h, true)
+}
+
+fun second(): Child {
+    val h = Holder(Child(1))
+    return pick(h, false)
+}
+
+fun main() {
+    println(first().id)
+    println(second().id)
+}

@@ -1,0 +1,22 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Child(val id: Int)
+
+class Middle(val child: Child)
+
+class Holder(var middle: Middle)
+
+// A `val` path through three objects whose middle one is replaced in a `var` property of the
+// first during the call: unstable from the `var` on, so the caller holds the old child.
+fun replace(h: Holder, c: Child): Int {
+    h.middle = Middle(Child(9))
+    return c.id
+}
+
+fun main() {
+    val h = Holder(Middle(Child(1)))
+    println(replace(h, h.middle.child))
+    println(h.middle.child.id)
+}

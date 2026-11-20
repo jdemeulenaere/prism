@@ -1611,3 +1611,59 @@ fn the_toolkit_s_layouts_read_their_children_without_a_cast() {
         }
     }
 }
+
+/// `count-optimizer` D5, the proof obligation "no Rust code writes a `val` property of a Prism
+/// object after construction": the properties of Prism classes that the runtimes and the
+/// backend's hand-written code write into, each of which must be declared `var`. A value read
+/// through a `val` property is lent to a call without a count, which a write behind the
+/// compiler's back would turn into a use after free.
+///
+/// The table is the inventory of 2026-11-20 (every raw store of `prism-runtime`, `prism-ui`,
+/// `prism-compose`, `prism-desktop`, `prism-object` and of the backend outside the lowering of
+/// assignments): the one class whose layout Rust mirrors is `ArrayList`
+/// (`prism_object::ArrayListContents`), written by `prism_runtime::array::array_list_refill`
+/// for the toolkit's lent lists. Everything else Rust writes is a header, an array's
+/// elements, a box, a list value, an environment, a slot or a `Copy` struct behind an
+/// out-pointer. Add a row with any new write into a class's contents (a new field of the
+/// mirror, whose size `prism-object`'s own test pins, is one).
+#[test]
+fn the_properties_rust_writes_are_vars() {
+    const WRITTEN: &[(&str, &str, &str)] = &[
+        (
+            "collections/array_list.prism",
+            "storage",
+            "array_list_refill",
+        ),
+        (
+            "collections/array_list.prism",
+            "length",
+            "array_list_refill",
+        ),
+        (
+            "collections/array_list.prism",
+            "modifications",
+            "array_list_refill",
+        ),
+    ];
+    for (file, property, writer) in WRITTEN {
+        let source = std::fs::read_to_string(library_directory().join(file))
+            .unwrap_or_else(|error| panic!("{}: {}", file, error));
+        let declared_var = source.lines().any(|line| {
+            let line = line.trim_start();
+            let declaration = line
+                .strip_prefix("internal var ")
+                .or_else(|| line.strip_prefix("public var "))
+                .or_else(|| line.strip_prefix("private var "))
+                .or_else(|| line.strip_prefix("var "));
+            declaration.is_some_and(|rest| {
+                rest.strip_prefix(property)
+                    .is_some_and(|after| after.starts_with(':') || after.starts_with(' '))
+            })
+        });
+        assert!(
+            declared_var,
+            "`{}` of {} is written by `{}` and must be declared `var`",
+            property, file, writer
+        );
+    }
+}

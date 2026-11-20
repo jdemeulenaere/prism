@@ -600,7 +600,8 @@ pub fn lent_locals_in(
         return lent;
     }
     let fused = fuse(file, id, body, continued, mode, decisions);
-    if fused.is_empty() {
+    let lendings = lend(file, id, body, continued, mode, decisions, &fused);
+    if fused.is_empty() && lendings.is_empty() {
         return lent;
     }
     if lent.is_empty() {
@@ -608,6 +609,9 @@ pub fn lent_locals_in(
     }
     for fusion in fused {
         lent[fusion.local.0 as usize] = true;
+    }
+    for lending in lendings {
+        lent[lending.local.0 as usize] = true;
     }
     lent
 }
@@ -619,39 +623,339 @@ pub fn count_body<'a>(
     decisions: &Decisions,
 ) -> Cow<'a, Body> {
     let body = &file.bodies[id];
-    let fused =
-        if mode.is_naive() || !(mode.enables(Rule::Fusion) || mode.enables(Rule::Immediates)) {
-            Vec::new()
-        } else {
-            let continued = continued_blocks(body);
-            fuse(file, id, body, &continued, mode, decisions)
-        };
+    let (fused, lendings) = if mode.is_naive() {
+        (Vec::new(), Vec::new())
+    } else {
+        let continued = continued_blocks(body);
+        let fused = fuse(file, id, body, &continued, mode, decisions);
+        let lendings = lend(file, id, body, &continued, mode, decisions, &fused);
+        (fused, lendings)
+    };
     let mut lent = Vec::new();
     mark_lent_arguments(body, &mut lent);
-    if fused.is_empty() && lent.is_empty() && !lends_some_argument(body) {
+    if fused.is_empty() && lendings.is_empty() && lent.is_empty() && !lends_some_argument(body) {
         return Cow::Borrowed(body);
     }
     let mut counted = body.clone();
     lent.resize(counted.locals.len(), false);
     counted.lent_locals = lent;
-    apply_conventions(&mut counted, &file.types);
+    // The removals first, at the positions their walks saw: the conventions insert statements
+    // and blocks.
+    let uncounted = |counted: &mut Body, (block, index): (BlockId, usize)| {
+        let statement = &mut counted.blocks[block].statements[index];
+        let span = statement.span;
+        if let StatementKind::Assign(_, rvalue) = &mut statement.kind {
+            if let Rvalue::Share(place) = &**rvalue {
+                **rvalue = Rvalue::Use(Operand::Copy(place.clone(), span));
+            }
+        }
+    };
     for fusion in fused {
         counted.lent_locals[fusion.local.0 as usize] = true;
-        if let Some((block, index)) = fusion.share {
-            let statement = &mut counted.blocks[block].statements[index];
-            let span = statement.span;
-            if let StatementKind::Assign(_, rvalue) = &mut statement.kind {
-                if let Rvalue::Share(place) = &**rvalue {
-                    **rvalue = Rvalue::Use(Operand::Copy(place.clone(), span));
-                }
-            }
+        if let Some(share) = fusion.share {
+            uncounted(&mut counted, share);
         }
         let terminator = &mut counted.blocks[fusion.drop].terminator;
         if let TerminatorKind::Drop { target, .. } = terminator.kind {
             terminator.kind = TerminatorKind::Goto(target);
         }
     }
+    for lending in lendings {
+        counted.lent_locals[lending.local.0 as usize] = true;
+        uncounted(&mut counted, lending.share);
+    }
+    apply_conventions(&mut counted, &file.types);
     Cow::Owned(counted)
+}
+
+/// A decided lending (R1 of D6): the local made lent, and its share statement, turned into an
+/// uncounted copy.
+struct Lending {
+    local: LocalId,
+    share: (BlockId, usize),
+}
+
+/// Whether the projections of `place` keep what its root holds reachable and unchanged
+/// whatever code runs (D5): the contents of a class's object, a `val` field, a nullable's
+/// payload, an enum's payload. A `var` field, an element, the referent of a reference or of a
+/// box are not: anyone holding the object may write them. Nor are the contents of a user's
+/// `Rc<S>`, which a `&mut` to them can replace whole, `val` fields included; no source can
+/// write the contents of a class's object whole.
+fn stable_projections(body: &Body, types: &TypeTable, place: &Place) -> bool {
+    let mut ty = body.locals[place.local].ty.clone();
+    for projection in &place.projections {
+        let stable = match (projection, &ty) {
+            (Projection::Deref, Type::Rc(contents)) => types.is_class_contents(contents),
+            (Projection::Field(index), Type::Struct { id, .. }) => types
+                .struct_fields(id)
+                .and_then(|fields| fields.get(*index))
+                .is_some_and(|(_, is_var, _)| !*is_var),
+            (Projection::Payload, Type::Nullable(_)) => true,
+            (Projection::VariantField { .. }, Type::Enum { .. }) => true,
+            _ => false,
+        };
+        if !stable {
+            return false;
+        }
+        match crate::types::projection_type(&ty, *projection, types) {
+            Some(next) => ty = next,
+            None => return false,
+        }
+    }
+    true
+}
+
+/// Whether `local` is a root that lives, unchanged, for the whole body (D5, (a) and (b)): a
+/// lent argument, or a capture the closure owns, that the body never writes or moves.
+fn lives_for_the_body(body: &Body, local: LocalId, writes: &[u32], moves: &[u32]) -> bool {
+    let index = local.0 as usize;
+    if writes[index] != 0 || moves[index] != 0 {
+        return false;
+    }
+    if is_lent_argument(body, local) {
+        return true;
+    }
+    let first_capture = body.argument_count + 1;
+    index >= first_capture
+        && index < first_capture + body.capture_count
+        && body.capture_modes.get(index - first_capture) == Some(&CaptureMode::Owned)
+}
+
+/// R1 of D6, lent arguments and lent locals from stable places (D5), in one pre-scan of the
+/// body and one walk of each run:
+///
+/// - (a) a temporary `t = share P` whose only use is as an argument a call of the same run
+///   lends, `P` being stable at the call, is an uncounted copy: the caller holds no count of
+///   its own for the call, and releases nothing after it;
+/// - (b) a local `x = share P` written once and never moved, `P` being rooted at a lent
+///   argument or an owned capture, which live for the whole body, is an uncounted copy that
+///   is never dropped.
+///
+/// A root that is a local of the body is stable from the read to the call when it is not
+/// exposed (no `&mut` of a place rooted at it, no capture of it by borrow or by pointer) and
+/// nothing between them, nor another argument of the call, writes it whole or in part, moves
+/// it, drops it or takes it apart. Positions are counted along the walk, so each test is a
+/// comparison: the walk is linear in the body's statements.
+fn lend(
+    file: &MirFile,
+    id: BodyId,
+    body: &Body,
+    continued: &[bool],
+    mode: &Mode,
+    decisions: &Decisions,
+    fused: &[Fusion],
+) -> Vec<Lending> {
+    if !mode.enables(Rule::Lent) {
+        return Vec::new();
+    }
+    let types = &file.types;
+    let count = body.locals.len();
+    // Most bodies share nothing into a counted temporary or binding: nothing to walk.
+    if !body.locals.iter().any(|(_, declaration)| {
+        matches!(declaration.kind, LocalKind::Temporary | LocalKind::User)
+            && is_counted(&declaration.ty)
+    }) {
+        return Vec::new();
+    }
+    // The pre-scan: each local's mentions, whole writes and moves (a drop is no move), and
+    // the exposed locals.
+    let mut total = vec![0u32; count];
+    let mut writes = vec![0u32; count];
+    let mut moves = vec![0u32; count];
+    let mut exposed = vec![false; count];
+    let mut shares = false;
+    let mut buffer: Vec<(LocalId, Touch)> = Vec::new();
+    let mut tally = |touches: &[(LocalId, Touch)]| {
+        for (local, touch) in touches {
+            let index = local.0 as usize;
+            total[index] += 1;
+            match touch {
+                Touch::Write | Touch::WriteNull => writes[index] += 1,
+                Touch::Move => moves[index] += 1,
+                Touch::Use => {}
+            }
+        }
+    };
+    for (_, data) in body.blocks.iter() {
+        for statement in &data.statements {
+            statement_touches_into(statement, &mut buffer);
+            tally(&buffer);
+            if let StatementKind::Assign(_, rvalue) = &statement.kind {
+                match &**rvalue {
+                    Rvalue::Share(_) => shares = true,
+                    Rvalue::Borrow {
+                        mutable: true,
+                        place,
+                        ..
+                    } => exposed[place.local.0 as usize] = true,
+                    Rvalue::Closure { captures, .. } => {
+                        for capture in captures {
+                            if let Capture::Borrowed(place) | Capture::Pointer(place) = capture {
+                                exposed[place.local.0 as usize] = true;
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        terminator_touches_into(&data.terminator.kind, &mut buffer);
+        tally(&buffer);
+    }
+    if !shares {
+        return Vec::new();
+    }
+    let mut is_fused = vec![false; count];
+    for fusion in fused {
+        is_fused[fusion.local.0 as usize] = true;
+    }
+    let mut lendings = Vec::new();
+    // The position of the last change of each local (a write whole or in part, a move, a drop,
+    // a destructuring), along the walk; and each candidate temporary's share.
+    let mut changed = vec![0u32; count];
+    let mut shared: Vec<Option<(u32, BlockId, usize)>> = vec![None; count];
+    let mut now = 0u32;
+    let change = |changed: &mut [u32], place: &Place, now: u32| {
+        if !place.projections.contains(&Projection::Deref) {
+            changed[place.local.0 as usize] = now;
+        }
+    };
+    for index in 0..body.blocks.len() {
+        if continued[index] {
+            continue;
+        }
+        let run_start = now + 1;
+        let mut block = BlockId(index as u32);
+        loop {
+            let data = &body.blocks[block];
+            for (index, statement) in data.statements.iter().enumerate() {
+                now += 1;
+                match &statement.kind {
+                    StatementKind::Assign(place, rvalue) => {
+                        for moved in rvalue_moves(rvalue) {
+                            change(&mut changed, moved, now);
+                        }
+                        change(&mut changed, place, now);
+                        let (Some(local), Rvalue::Share(source)) = (place.as_local(), &**rvalue)
+                        else {
+                            continue;
+                        };
+                        let slot = local.0 as usize;
+                        let declaration = &body.locals[local];
+                        if writes[slot] != 1 || is_fused[slot] || !is_counted(&declaration.ty) {
+                            continue;
+                        }
+                        match declaration.kind {
+                            // (a): decided at the call that moves it.
+                            LocalKind::Temporary if total[slot] == 2 && moves[slot] == 1 => {
+                                shared[slot] = Some((now, block, index));
+                            }
+                            // (b): decided here, from the pre-scan's facts.
+                            LocalKind::User
+                                if moves[slot] == 0
+                                    && !exposed[slot]
+                                    && lives_for_the_body(body, source.local, &writes, &moves)
+                                    && stable_projections(body, types, source)
+                                    && decisions.decide(mode, Rule::Lent, || {
+                                        describe(file, id, body, (block, Some(index)))
+                                    }) =>
+                            {
+                                lendings.push(Lending {
+                                    local,
+                                    share: (block, index),
+                                });
+                            }
+                            _ => {}
+                        }
+                    }
+                    StatementKind::Destructure { source, parts, .. } => {
+                        changed[source.0 as usize] = now;
+                        for (_, part) in parts {
+                            changed[part.0 as usize] = now;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            now += 1;
+            match &data.terminator.kind {
+                call @ TerminatorKind::Call {
+                    callee,
+                    arguments,
+                    destination,
+                    ..
+                } => {
+                    if follows_conventions(callee) {
+                        for (position, argument) in arguments.iter().enumerate() {
+                            let Operand::Move(place, _) = argument else {
+                                continue;
+                            };
+                            let Some(temporary) = place.as_local() else {
+                                continue;
+                            };
+                            let Some((at, share_block, share_index)) = shared[temporary.0 as usize]
+                            else {
+                                continue;
+                            };
+                            if at < run_start || !lends_argument(call, position) {
+                                continue;
+                            }
+                            let StatementKind::Assign(_, rvalue) =
+                                &body.blocks[share_block].statements[share_index].kind
+                            else {
+                                continue;
+                            };
+                            let Rvalue::Share(source) = &**rvalue else {
+                                continue;
+                            };
+                            let root = source.local;
+                            let slot = root.0 as usize;
+                            let stable_root = lives_for_the_body(body, root, &writes, &moves)
+                                || (matches!(
+                                    body.locals[root].kind,
+                                    LocalKind::User | LocalKind::Temporary
+                                ) && !exposed[slot]
+                                    && !is_fused[slot]
+                                    && changed[slot] <= at
+                                    && destination.local != root
+                                    && !arguments.iter().any(|other| {
+                                        matches!(other, Operand::Move(moved, _)
+                                            if moved.local == root
+                                                && !moved.projections.contains(&Projection::Deref))
+                                    }));
+                            if stable_root
+                                && stable_projections(body, types, source)
+                                && decisions.decide(mode, Rule::Lent, || {
+                                    describe(file, id, body, (share_block, Some(share_index)))
+                                })
+                            {
+                                lendings.push(Lending {
+                                    local: temporary,
+                                    share: (share_block, share_index),
+                                });
+                            }
+                        }
+                    }
+                    for argument in arguments {
+                        if let Operand::Move(place, _) = argument {
+                            change(&mut changed, place, now);
+                        }
+                    }
+                    change(&mut changed, destination, now);
+                }
+                TerminatorKind::Drop { place, .. } => change(&mut changed, place, now),
+                TerminatorKind::Remembered { destination, .. } => {
+                    change(&mut changed, destination, now)
+                }
+                _ => {}
+            }
+            match data.terminator.kind.successors().as_slice() {
+                [next] if continued[next.0 as usize] => block = *next,
+                _ => break,
+            }
+        }
+    }
+    lendings
 }
 
 /// Whether some call of `body` lends an argument it moves: what the conventions rewrite.
@@ -2118,6 +2422,232 @@ fn mentions(body: &Body, local: LocalId) -> Vec<(BlockId, usize, Touch)> {
 /// a counted place (a fused share, R2); and every mention of it lies in the run of that write,
 /// after it, with no code point between the write and its last mention, which alone may be
 /// the operand of a built-in that reads its operands before it releases (D6).
+/// Whether `local`, when it is not the root of a place reached through a reference, is
+/// changed by `statement`: written whole or in part, moved out of, or taken apart.
+fn statement_changes(statement: &Statement, local: LocalId) -> bool {
+    let rooted =
+        |place: &Place| place.local == local && !place.projections.contains(&Projection::Deref);
+    match &statement.kind {
+        StatementKind::Assign(place, rvalue) => {
+            rooted(place) || rvalue_moves(rvalue).into_iter().any(rooted)
+        }
+        StatementKind::Destructure { source, parts, .. } => {
+            *source == local || parts.iter().any(|(_, part)| *part == local)
+        }
+        _ => false,
+    }
+}
+
+/// [`statement_changes`] for a terminator: a move by a call, a call's destination, a drop, a
+/// remembered value.
+fn terminator_changes(terminator: &TerminatorKind, local: LocalId) -> bool {
+    let rooted =
+        |place: &Place| place.local == local && !place.projections.contains(&Projection::Deref);
+    match terminator {
+        TerminatorKind::Call {
+            arguments,
+            destination,
+            ..
+        } => {
+            rooted(destination)
+                || arguments
+                    .iter()
+                    .any(|argument| matches!(argument, Operand::Move(place, _) if rooted(place)))
+        }
+        TerminatorKind::Drop { place, .. } => rooted(place),
+        TerminatorKind::Remembered { destination, .. } => rooted(destination),
+        _ => false,
+    }
+}
+
+/// Whether every projection of `source` is the contents of a share, a `val` field or a
+/// payload: the checker's own reading of D5's paths.
+fn simply_stable_path(file: &MirFile, body: &Body, source: &Place) -> bool {
+    let mut ty = body.locals[source.local].ty.clone();
+    for projection in &source.projections {
+        let stable = match (projection, &ty) {
+            (Projection::Deref, Type::Rc(contents)) => file.types.is_class_contents(contents),
+            (Projection::Field(index), Type::Struct { id, .. }) => {
+                match file
+                    .types
+                    .struct_fields(id)
+                    .and_then(|fields| fields.get(*index))
+                {
+                    Some((_, is_var, _)) => !*is_var,
+                    None => false,
+                }
+            }
+            (Projection::Payload, Type::Nullable(_)) => true,
+            (Projection::VariantField { .. }, Type::Enum { .. }) => true,
+            _ => false,
+        };
+        if !stable {
+            return false;
+        }
+        match crate::types::projection_type(&ty, *projection, &file.types) {
+            Some(next) => ty = next,
+            None => return false,
+        }
+    }
+    true
+}
+
+/// Whether `root` is a lent argument or an owned capture that nothing of the body changes: the
+/// checker's own reading of D5's roots (a) and (b).
+fn simply_lives_for_the_body(body: &Body, root: LocalId) -> bool {
+    let index = root.0 as usize;
+    let first_capture = body.argument_count + 1;
+    let owned_capture = index >= first_capture
+        && index < first_capture + body.capture_count
+        && body.capture_modes.get(index - first_capture) == Some(&CaptureMode::Owned);
+    (is_lent_argument(body, root) || owned_capture)
+        && !body.blocks.iter().any(|(_, data)| {
+            data.statements
+                .iter()
+                .any(|statement| statement_changes(statement, root))
+                || terminator_changes(&data.terminator.kind, root)
+        })
+}
+
+/// The checker's own reading of D5, by scans of the whole body: whether the lent `local`,
+/// written at `write` by an uncounted copy of `source`, is a copy of a stable place.
+///
+/// The path must be stable (the contents of a share, `val` fields, payloads). Then either the
+/// root lives unchanged for the whole body (a lent argument, an owned capture, never written
+/// or moved), or the lent local's one other mention is as the argument a call of the write's
+/// run lends, and the root is a local of the body that nothing exposes and nothing changes
+/// from the write to the call, the call included.
+fn simply_stable(
+    file: &MirFile,
+    body: &Body,
+    local: LocalId,
+    source: &Place,
+    write: (BlockId, usize),
+    runs: &[Vec<BlockId>],
+    run_of: &[(usize, usize)],
+) -> bool {
+    if !simply_stable_path(file, body, source) {
+        return false;
+    }
+    let root = source.local;
+    // A root that lives for the whole body.
+    if simply_lives_for_the_body(body, root) {
+        return true;
+    }
+    // A local root, stable from the write to the one call the lent local is lent to.
+    if !matches!(
+        body.locals[root].kind,
+        LocalKind::User | LocalKind::Temporary
+    ) {
+        return false;
+    }
+    let exposed = body.blocks.iter().any(|(_, data)| {
+        data.statements
+            .iter()
+            .any(|statement| match &statement.kind {
+                StatementKind::Assign(_, rvalue) => match &**rvalue {
+                    Rvalue::Borrow {
+                        mutable: true,
+                        place,
+                        ..
+                    } => place.local == root,
+                    Rvalue::Closure { captures, .. } => captures.iter().any(|capture| {
+                        matches!(capture, Capture::Borrowed(place) | Capture::Pointer(place)
+                        if place.local == root)
+                    }),
+                    _ => false,
+                },
+                _ => false,
+            })
+    });
+    if exposed {
+        return false;
+    }
+    // A lent root must itself live for the whole body, as a copy of a place that does: a fused
+    // temporary's window ends at the first code point.
+    if body.is_lent(root) {
+        let writes: Vec<&Place> = body
+            .blocks
+            .iter()
+            .flat_map(|(_, data)| data.statements.iter())
+            .filter_map(|statement| match &statement.kind {
+                StatementKind::Assign(place, rvalue) if place.as_local() == Some(root) => {
+                    match &**rvalue {
+                        Rvalue::Use(Operand::Copy(copied, _)) => Some(copied),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            })
+            .collect();
+        let [copied] = writes.as_slice() else {
+            return false;
+        };
+        let written_elsewhere = mentions(body, root)
+            .iter()
+            .filter(|(_, _, touch)| matches!(touch, Touch::Write | Touch::WriteNull))
+            .count()
+            != 1;
+        if written_elsewhere
+            || !simply_stable_path(file, body, copied)
+            || !simply_lives_for_the_body(body, copied.local)
+        {
+            return false;
+        }
+    }
+    let uses: Vec<(BlockId, usize, Touch)> = mentions(body, local)
+        .into_iter()
+        .filter(|(_, _, touch)| *touch != Touch::Write)
+        .collect();
+    let [(call_block, call_index, Touch::Use)] = uses.as_slice() else {
+        return false;
+    };
+    let data = &body.blocks[*call_block];
+    if *call_index != data.statements.len() {
+        return false;
+    }
+    let lends = match &data.terminator.kind {
+        call @ TerminatorKind::Call { arguments, .. } => {
+            arguments.iter().enumerate().any(|(position, argument)| {
+                matches!(argument, Operand::Copy(place, _) if place.as_local() == Some(local))
+                    && lends_argument(call, position)
+            }) && arguments
+                .iter()
+                .filter(|argument| argument.place().is_some_and(|place| place.local == local))
+                .count()
+                == 1
+        }
+        _ => false,
+    };
+    if !lends || terminator_changes(&data.terminator.kind, root) {
+        return false;
+    }
+    // Nothing changes the root from the write to the call, in one run.
+    let (run_index, write_position) = run_of[write.0 .0 as usize];
+    let (call_run, call_position) = run_of[call_block.0 as usize];
+    if call_run != run_index || (call_position, *call_index) <= (write_position, write.1) {
+        return false;
+    }
+    for (position, block) in runs[run_index]
+        .iter()
+        .enumerate()
+        .skip(write_position)
+        .take(call_position - write_position + 1)
+    {
+        let data = &body.blocks[*block];
+        for (index, statement) in data.statements.iter().enumerate() {
+            let after_write = (position, index) > (write_position, write.1);
+            if after_write && statement_changes(statement, root) {
+                return false;
+            }
+        }
+        if position < call_position && terminator_changes(&data.terminator.kind, root) {
+            return false;
+        }
+    }
+    true
+}
+
 fn check_lent(file: &MirFile, body: &Body, recorded: Option<&[bool]>) -> Vec<String> {
     let mut violations = Vec::new();
     let runs = runs(body);
@@ -2240,6 +2770,27 @@ fn check_lent(file: &MirFile, body: &Body, recorded: Option<&[bool]>) -> Vec<Str
                 write_block.0, write_index, name
             ));
             continue;
+        }
+        // R1 (D5): a copy of a stable place needs no window without code, re-derived by scans
+        // of the whole body.
+        if let Some(Statement {
+            kind: StatementKind::Assign(_, rvalue),
+            ..
+        }) = body.blocks[*write_block].statements.get(*write_index)
+        {
+            if let Rvalue::Use(Operand::Copy(source, _)) = &**rvalue {
+                if simply_stable(
+                    file,
+                    body,
+                    local,
+                    source,
+                    (*write_block, *write_index),
+                    &runs,
+                    &run_of,
+                ) {
+                    continue;
+                }
+            }
         }
         // Each mention in the write's run, after the write.
         let (run_index, write_position) = run_of[write_block.0 as usize];
