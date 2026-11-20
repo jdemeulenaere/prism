@@ -19,6 +19,9 @@ public interface State<out T> {
 // to the old one. Compose's `component1` and `component2` wait for function types over a type
 // parameter (`shared-function-values`).
 public interface MutableState<T> : State<T> {
+    // The setter tracks its caller, which every implementation's setter receives: `state
+    // written during composition` names the program's write (`state-objects` D10).
+    @TrackCaller
     override var value: T
 }
 
@@ -65,8 +68,7 @@ internal class SnapshotMutableStateImpl<T>(
             return current
         }
         set(value) {
-            // Located here, not at the program's write, until members track their caller
-            // (`state-objects` D6).
+            // Located at the program's write, which `MutableState`'s setter passes (D10).
             prism_compose_check_write()
             if (!policy.equivalent(current, value)) {
                 current = value

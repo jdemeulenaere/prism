@@ -76,6 +76,33 @@ A scenario of any spec written before this requirement MUST be read with a state
 
 ## MODIFIED Requirements
 
+### Requirement: Parameters That Can Be Kept
+A parameter, receiver and context ones included, MUST be keepable when its type is `Copy` without borrows by declared markers (a type parameter only if bounded by `Copy`), a `String`, an enum class, or a class, interface, object or data class type, each kept as a reference to it, or a shared reference `&T` to any type, a function type included, each also nullable. A by-value parameter of any other type (an owned function value, composable content) and a `&mut` reference MUST NOT be keepable. A kept value of an interface type, `Any` or `Any?`, and a closure's captured value of one, MUST be compared by identity, except that a string and a box of a number compare by value.
+
+#### Scenario: Which composables are skippable
+- **WHEN** `prism dump-mir --composed` runs on a file declaring `struct Point : Copy { val x: Int }`, `class Model(val n: Int)`, `enum class Mode { On, Off }` and the composables `A(n: Int, p: Point)`, `B(s: String)`, `C(r: &Int)`, `D(content: compose () -> Unit)`, `<T> E(x: T)`, `<T : Copy> F(x: T)`, `G(onClick: escaping () -> Unit)`, `H(): Int`, `I(s: State<Int>, m: MutableState<String>)`, `J(onClick: &() -> Unit)`, `K(s: MutableState<Int>)`, `L(s: (&String)?, p: &Point)`, `M(r: &mut Int)` and `N(m: Model, mode: Mode?)`
+- **THEN** the headers of `A`, `B`, `C`, `F`, `I`, `J`, `K`, `L` and `N` are marked `skippable`, and those of the others are not: a state is an interface value, kept by a share
+
+#### Scenario: An interface parameter is kept and compared by its object
+- **WHEN** `interface Named { val name: String }`, `interface Holder<out T> { val item: T }`, classes implementing them and the composables `ShowNamed(x: Named)`, `ShowHolder(x: Holder<Int>)`, `ShowAny(x: Any?)` and `ShowList(x: List<Int>)`, each printing its argument, are called by a `Screen` that reads a state, first with one object each, then again after the state is written, then with other objects, with `--check-allocations`
+- **THEN** the four run on the first pass, skip on the second, where only `Screen` runs, and run on the third; the exit status is 0: a value of an interface type is a word, kept by a share of its object and compared by identity
+
+#### Scenario: A kept word is compared by identity
+- **WHEN** a composition reads a state `t` and calls `ShowList(x: List<Int>)` with one list while `t < 2` and a new `listOf(1, 2)` on every later pass, `ShowAny(x: Any?)` with `"ab"`, then `"a" + "b"`, then a `Long` of the same value on the third and fourth passes, and `ShowAny(t > 0)`, each printing its argument
+- **THEN** the second pass runs only `ShowAny(true)`, the third runs `ShowList` and `ShowAny` with the `Long`, and the fourth runs only `ShowList`: a kept value of an interface type, `Any` or `Any?` is compared by identity, as Compose's strong skipping compares a value of an unstable type, except a string and a box of a number, compared by value; an immediate is its value
+
+#### Scenario: A handler owning a String kept by its handle
+- **WHEN** `compose fun Plus(onClick: &() -> Unit) { println("plus") }` and `compose fun Screen(tick: &State<Int>) { println("screen ${tick.value}"); val s = "a" + "b"; Plus(onClick = { println(s) }) }` are declared and `fun main() { val tick = mutableStateOf(0); val c = composition { Screen(tick) }; tick.value = 1; println(c.recompose()) }` runs with `--check-allocations`
+- **THEN** stdout is `screen 0`, `plus`, `screen 1` and `true`, one per line, and the exit status is 0: the rebuilt closure holds a string equal to the kept one's, so it is equal to the kept closure, which stays, and `Plus` is skipped
+
+#### Scenario: A plain function parameter makes a composable skippable
+- **WHEN** `prism dump-mir --composed` runs on a file declaring the composables `N(f: &() -> Int)`, `O(f: (&() -> Int)?)`, `P(f: compose () -> Int)`, `Q(n: Int, f: &(Int) -> Bool)` and `R(f: () -> Int)`
+- **THEN** the headers of `N`, `O` and `Q` are marked `skippable`, since a function reference is kept by its address, and those of `P` and `R`, whose function values are owned by the call, are not
+
+#### Scenario: A string parameter is kept and compared with ==
+- **WHEN** `compose fun Label(text: String) { println("label $text") }` and `compose fun Screen(n: &MutableState<Int>) { println("screen"); Label("n is ${n.value / 10}") }` are declared and `fun main() { val n = mutableStateOf(1); val c = composition { Screen(n) }; n.value = 2; c.recompose(); n.value = 10; c.recompose() }` runs with `--check-allocations`
+- **THEN** stdout is `screen`, `label n is 0`, `screen`, `screen` and `label n is 1`, one per line, and the exit status is 0: the second pass gives an equal string and `Label` is skipped
+
 ### Requirement: Creating a State
 `mutableStateOf(value)`, a library function, MUST create an object of the library's state class holding `value` as a word, with a new observation record of the compose runtime that the object releases when it is destroyed, and return it as a `MutableState<T>`. The runtime MUST hold no counted reference to the object, and the object none to a reader.
 
@@ -122,11 +149,11 @@ A `value =` write, or a compound assignment, whose new value the state's policy 
 - **THEN** stdout is `show 1 ab` and `false`, and the exit status is 0
 
 ### Requirement: State Writes During a Pass Are Runtime Errors
-A write of a state or a change of a state list, run while a pass runs on the thread, MUST raise the runtime error `state written during composition`. Until member functions track their caller (`ROADMAP.md`), the error MUST be located at the check in the library's member, the line of `/prism/compose/runtime/state.prism` or `snapshot_state_list.prism` that raises.
+A write of a state or a change of a state list, run while a pass runs on the thread, MUST raise the runtime error `state written during composition`. A write of a state's `value` MUST be located at the program's write, which `MutableState`'s setter, marked `@TrackCaller`, passes to every implementation (standard-library, "Library Annotations"). A change of a state list is a member of `MutableList`, which does not track its caller, and MUST be located at the check in `/prism/compose/runtime/snapshot_state_list.prism`.
 
 #### Scenario: A plain function writes during composition
 - **WHEN** `fun reset(s: MutableState<Int>) { s.value = 0 }` and `compose fun Bad(s: MutableState<Int>) { reset(s) }` are declared and `fun main() { val s = mutableStateOf(1); val c = composition { Bad(s) } }` runs
-- **THEN** stderr is `panic: state written during composition` and a location in `prism/compose/runtime/state.prism`, and the exit status is 101
+- **THEN** stderr is `panic: state written during composition` and `  at main.prism:` followed by the line and column of `s.value = 0`, and the exit status is 101
 
 ### Requirement: State Lists
 `mutableStateListOf(vararg elements)` MUST create a `SnapshotStateList<T>`, a class implementing `MutableList<T>`: every read member (`size`, `isEmpty`, `get`, `contains`, `indexOf`, `iterator()`, `toList()`) MUST register the current restart scope as a state read does, and every change (`add`, `addAll`, `remove`, `removeAt`, `removeAll`, `retainAll`, `removeRange`, `clear`, `set`) MUST invalidate its readers and be `state written during composition` while a pass runs.

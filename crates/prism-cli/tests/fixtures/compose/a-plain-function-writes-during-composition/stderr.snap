@@ -1,2 +1,2 @@
 panic: state written during composition
-  at prism/compose/runtime/state.prism:70:13
+  at main.prism:7:5

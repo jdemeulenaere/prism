@@ -26,3 +26,18 @@
 #### Scenario: No state member is compiled for a program
 - **WHEN** `prism check --explain-cache` runs on `examples/apps/counter/main.prism` and `examples/apps/todo/main.prism`
 - **THEN** no `instantiate` line names a member of `State`, `MutableState` or `SnapshotStateList`; the lines that name the state library are `mutableStateOf` and `mutableStateListOf`, one per type argument
+
+### Requirement: Library Annotations
+The library MAY use eight annotations: `@ExplicitGroupsComposable` on a `compose fun`, `@Keeper` on a struct, `@DrivesComposition`, `@Asserts` and `@TrueForNull` on a function, `@Embedded` on a `val` field, `@TrackCaller` on a function, external or property, a member function or a member property of a class or an interface included, and `@ObservableRead` on a property lending a reference. A `@Keeper` struct MUST hold the borrows of the arguments of the call returning it; calling a `@DrivesComposition` function in composable code MUST be `E4030`. A member that tracks its caller MUST receive its call's location through every call of it, a call through a class or an interface table included: `@TrackCaller` on a member marks the function, or the getter and the setter of a property, that the declaration introduces (the first declaration of it in its hierarchy), and every override of a marked member tracks its caller, whatever it writes, its default accessors included; a mark on an override of a member that does not track its caller changes nothing.
+
+#### Scenario: A keeper declared by its annotation
+- **WHEN** a library test module `/prism/test` declares `@Keeper public struct Holder(private val n: Int)` and `@DrivesComposition public fun hold(content: () -> Unit): Holder = Holder(1)`, and a workspace file importing it declares `struct Counter(val n: Int, val name: String)`, `fun consume(s: Counter) {}` and `fun main() { val s = Counter(0, "c"); val h = hold { println(s.name) }; consume(s); val k = h }`
+- **THEN** the borrow checker emits `E5005` at `s` in `consume(s)`, labelling the content's borrow of `s` and the later use of `h`
+
+#### Scenario: A function that drives compositions
+- **WHEN** a library test module `/prism/test` declares `@DrivesComposition public fun drive(): Unit {}`, and a workspace file importing it declares `compose fun Screen() { drive() }` and `fun later() { drive() }`
+- **THEN** the type checker emits `E4030` at `drive` in `Screen`, and accepts `later`
+
+#### Scenario: A state's setter tracks its caller
+- **WHEN** `prism abi` prints the ABI of `/prism/compose/runtime/state`
+- **THEN** `MutableState`'s property `value` is marked `@TrackCaller`, and a write of it during a pass is located at the program's write (compose, "State Writes During a Pass Are Runtime Errors")

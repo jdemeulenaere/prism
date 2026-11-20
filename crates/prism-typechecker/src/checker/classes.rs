@@ -768,6 +768,7 @@ impl TypeChecker {
                                 is_override: parameter.modifiers.is_override,
                                 is_final: parameter.modifiers.is_final,
                                 has_body: true,
+                                tracks_caller: false,
                             },
                             setter_visibility: visibility,
                             is_var: modifier.is_var,
@@ -1070,6 +1071,7 @@ impl TypeChecker {
                                 // A data class's generated `equals`, `hashCode` and
                                 // `toString` have glue for a body (D2 of `data-enum-sealed`).
                                 has_body: declaration.body.is_some() || member.generated.is_some(),
+                                tracks_caller: declaration.tracks_caller(),
                             },
                             extension,
                             written,
@@ -1262,6 +1264,7 @@ impl TypeChecker {
                 } else {
                     !property.modifiers.is_abstract
                 },
+                tracks_caller: property.tracks_caller(),
             },
             setter_visibility,
             is_var: property.is_var,

@@ -1,0 +1,80 @@
+module prism/test
+fun prism/test::Strict(_1: Long): Rc<Strict> @10:1
+  local _0: Rc<Strict> (return)
+  local _1 #location: Long (argument)
+  local _2 this: Rc<Strict> (user)
+  bb0:
+    storage_live _2 @10:14
+    _2 = call builtin object(Strict) -> bb1 @10:14
+  bb1:
+    _0 = move _2 @10:14
+    drop _2 -> bb2 @10:1
+  bb2:
+    storage_dead _2 @10:1
+    return @10:1
+fun prism/test::Strict.read(_1: Rc<Strict>, _2: Int, _3: Long): Int @11:5
+  local _0: Int (return)
+  local _1 this: Rc<Strict> (argument)
+  local _2 n: Int (argument)
+  local _3 #location: Long (argument)
+  local _4: Boolean (temporary)
+  local _5: Nothing (temporary)
+  bb0:
+    storage_live _4 @12:13
+    _4 = copy _2 < const 0 @12:13
+    switch move _4 [0 -> bb2, otherwise -> bb1] @12:13
+  bb1:
+    storage_dead _4 @12:13
+    storage_live _5 @12:20
+    _5 = call prism/test::raise_illegal_argument(const "negative", const caller_location) @12:20
+  bb2:
+    storage_dead _4 @12:13
+    _0 = copy _2 @13:16
+    drop _1 -> bb3 @11:5
+  bb3:
+    return @11:5
+fun prism/test::Gauge(_1: Long): Rc<Gauge> @17:1
+  local _0: Rc<Gauge> (return)
+  local _1 #location: Long (argument)
+  local _2 this: Rc<Gauge> (user)
+  bb0:
+    storage_live _2 @17:14
+    _2 = call builtin object(Gauge) -> bb1 @17:14
+  bb1:
+    (*_2).level = const 0 @18:5
+    _0 = move _2 @17:14
+    drop _2 -> bb2 @17:1
+  bb2:
+    storage_dead _2 @17:1
+    return @17:1
+fun prism/test::Gauge.level#set(_1: Rc<Gauge>, _2: Int, _3: Long): Unit @20:9
+  local _0: Unit (return)
+  local _1 this: Rc<Gauge> (argument)
+  local _2 value: Int (argument)
+  local _3 #location: Long (argument)
+  local _4: Boolean (temporary)
+  local _5: Nothing (temporary)
+  bb0:
+    storage_live _4 @21:17
+    _4 = copy _2 < const 0 @21:17
+    switch move _4 [0 -> bb2, otherwise -> bb1] @21:17
+  bb1:
+    storage_dead _4 @21:17
+    storage_live _5 @21:28
+    _5 = call prism/test::raise_illegal_argument(const "negative", const caller_location) @21:28
+  bb2:
+    storage_dead _4 @21:17
+    (*_1).level = copy _2 @22:13
+    _0 = const () @20:20
+    drop _1 -> bb3 @20:9
+  bb3:
+    return @20:9
+fun prism/test::raise_illegal_argument(_1: String, _2: Long): Nothing @29:1
+  local _0: Nothing (return)
+  local _1 message: String (argument)
+  local _2 #location: Long (argument)
+  local _3: &String (temporary)
+  bb0:
+    storage_live _3 @31:37
+    _3 = &_1 (argument) @31:37
+    _0 = call external prism/test::prism_rt_raise_illegal_argument(move _3, const caller_location) @31:5

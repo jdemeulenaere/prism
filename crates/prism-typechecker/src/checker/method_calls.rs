@@ -1411,6 +1411,13 @@ impl TypeChecker {
                         if !self.fact_functions.is_empty() {
                             fact_path = Some(path.clone());
                         }
+                        // A member that tracks its caller is passed the call's location
+                        // (`state-objects` D10).
+                        if let Some((id, key)) = Self::member_key(extension, member) {
+                            if self.member_tracks_caller(&id, &key) {
+                                self.track_caller.insert(path.clone());
+                            }
+                        }
                         // An open member dispatches (D9 of `interfaces-and-inheritance`).
                         self.member_callee(extension, member, path, receiver_argument)
                     }

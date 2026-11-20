@@ -1239,6 +1239,107 @@ impl TypeChecker {
         class
     }
 
+    // --- Members that track their caller (`state-objects` D10).
+
+    /// Whether the member keyed `key` of the class or interface `id` (a function key, a
+    /// property's name for its getter, `name#set` for its setter) receives its call's location:
+    /// whether the declaration that introduces it, the first in the hierarchy above `id` to
+    /// declare that function or accessor, is annotated `@TrackCaller`. An override is bound
+    /// by its introducer, so a call through any table and the code it reaches agree on the
+    /// hidden argument; a mark on an override changes nothing.
+    pub(super) fn member_tracks_caller(&self, id: &NominalId, key: &str) -> bool {
+        let (table_key, setter) = match key.strip_suffix(prism_ast::decl::SETTER_SUFFIX) {
+            Some(property) => (property, true),
+            None => (key, false),
+        };
+        self.introducer_tracks_caller(id, table_key, setter, 0)
+    }
+
+    fn introducer_tracks_caller(
+        &self,
+        id: &NominalId,
+        table_key: &str,
+        setter: bool,
+        depth: usize,
+    ) -> bool {
+        // A hierarchy is acyclic once checked; the bound only guards one that is not yet.
+        if depth > 64 {
+            return false;
+        }
+        let Some(info) = self.classes.get(id) else {
+            return false;
+        };
+        let supertypes = info.superclass.iter().chain(info.interfaces.iter());
+        for supertype in supertypes {
+            if self.declares_accessor(supertype, table_key, setter, depth + 1) {
+                return self.introducer_tracks_caller(supertype, table_key, setter, depth + 1);
+            }
+        }
+        match info.members.get(table_key) {
+            Some(Member::Function(function)) => !setter && function.modifiers.tracks_caller,
+            Some(Member::Property(property)) => {
+                property.modifiers.tracks_caller && (!setter || property.is_var)
+            }
+            None => false,
+        }
+    }
+
+    /// Whether the class or interface `id`, or a type above it, declares the function or the
+    /// accessor `table_key` names: a setter only on a `var`.
+    fn declares_accessor(
+        &self,
+        id: &NominalId,
+        table_key: &str,
+        setter: bool,
+        depth: usize,
+    ) -> bool {
+        if depth > 64 {
+            return false;
+        }
+        let Some(info) = self.classes.get(id) else {
+            return false;
+        };
+        match info.members.get(table_key) {
+            Some(Member::Function(_)) if !setter => return true,
+            Some(Member::Property(property)) if !setter || property.is_var => return true,
+            _ => {}
+        }
+        info.superclass
+            .iter()
+            .chain(info.interfaces.iter())
+            .any(|supertype| self.declares_accessor(supertype, table_key, setter, depth + 1))
+    }
+
+    /// Whether `name` is a property of the class or interface `id`: its getter's key is its
+    /// name.
+    pub(super) fn is_member_property(&self, id: &NominalId, name: &str) -> bool {
+        self.classes
+            .get(id)
+            .is_some_and(|info| matches!(info.members.get(name), Some(Member::Property(_))))
+    }
+
+    /// The table key of the member `member` (`name#set` for a setter) a call of `extension`
+    /// names, as [`Self::member_callee`] keys it, with the class or interface it is a member
+    /// of.
+    pub(super) fn member_key(
+        extension: &super::extensions::Extension,
+        member: &str,
+    ) -> Option<(NominalId, String)> {
+        let id = match &extension.receiver {
+            Type::Class { id, .. } | Type::Interface { id, .. } => id.clone(),
+            _ => return None,
+        };
+        let key = if extension.property || member.ends_with(prism_ast::decl::SETTER_SUFFIX) {
+            member.to_string()
+        } else {
+            prism_typed_tree::hierarchy::function_key_of(
+                member,
+                extension.symbol.signature().as_ref(),
+            )
+        };
+        Some((id, key))
+    }
+
     // --- Calls (D9).
 
     /// The callee of a call of the member `extension` named `member` (`name#set` for a
@@ -1263,15 +1364,10 @@ impl TypeChecker {
         if self.builder.super_receivers.contains(&receiver) {
             return direct;
         }
-        let key = if extension.property || member.ends_with(prism_ast::decl::SETTER_SUFFIX) {
-            member.to_string()
-        } else {
-            // An overload's key carries the parameter types its symbol carries (D2 of
-            // `class-constructors-and-overloads`).
-            prism_typed_tree::hierarchy::function_key_of(
-                member,
-                extension.symbol.signature().as_ref(),
-            )
+        // An overload's key carries the parameter types its symbol carries (D2 of
+        // `class-constructors-and-overloads`).
+        let Some((_, key)) = Self::member_key(extension, member) else {
+            return direct;
         };
         let Some(info) = self.classes.get(&id) else {
             return direct;

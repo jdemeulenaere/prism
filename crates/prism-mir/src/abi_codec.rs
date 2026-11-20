@@ -332,12 +332,14 @@ impl Codec for AbiModifiers {
             is_override,
             is_final,
             has_body,
+            tracks_caller,
         } = self;
         is_open.encode(encoder);
         is_abstract.encode(encoder);
         is_override.encode(encoder);
         is_final.encode(encoder);
         has_body.encode(encoder);
+        tracks_caller.encode(encoder);
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
         Some(AbiModifiers {
@@ -346,6 +348,7 @@ impl Codec for AbiModifiers {
             is_override: decoder.decode()?,
             is_final: decoder.decode()?,
             has_body: decoder.decode()?,
+            tracks_caller: decoder.decode()?,
         })
     }
 }
@@ -888,6 +891,7 @@ mod tests {
             is_override: true,
             is_final: false,
             has_body: true,
+            tracks_caller: true,
         };
         let class = AbiClass {
             kind: ClassKind::FunInterface,

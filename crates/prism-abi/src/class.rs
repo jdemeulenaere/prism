@@ -34,16 +34,21 @@ pub struct AbiModifiers {
     /// Whether the declaration gives a body: a function's, or a property's initializer or
     /// getter. A member without one is abstract.
     pub has_body: bool,
+    /// Whether the declaration is annotated `@TrackCaller` (`state-objects` D10): a function
+    /// or an accessor that it introduces, and every override of one, receives its call's
+    /// location, which every call of it passes, through a class or an interface table too.
+    pub tracks_caller: bool,
 }
 
 impl AbiModifiers {
-    fn of(modifiers: &Modifiers, has_body: bool) -> Self {
+    fn of(modifiers: &Modifiers, has_body: bool, tracks_caller: bool) -> Self {
         AbiModifiers {
             is_open: modifiers.is_open,
             is_abstract: modifiers.is_abstract,
             is_override: modifiers.is_override,
             is_final: modifiers.is_final,
             has_body,
+            tracks_caller,
         }
     }
 
@@ -53,12 +58,14 @@ impl AbiModifiers {
             | u8::from(self.is_override) << 2
             | u8::from(self.is_final) << 3
             | u8::from(self.has_body) << 4
+            | u8::from(self.tracks_caller) << 6
     }
 
     /// The modifiers as written, each followed by a space, for `prism abi`.
     fn text(&self) -> String {
         let mut text = String::new();
         for (set, word) in [
+            (self.tracks_caller, "@TrackCaller "),
             (self.is_open, "open "),
             (self.is_abstract, "abstract "),
             (self.is_final, "final "),
@@ -388,6 +395,7 @@ fn property(
             } else {
                 !property.modifiers.is_abstract
             },
+            property.tracks_caller(),
         ),
     }
 }
@@ -483,7 +491,7 @@ impl AbiClass {
                     }
                     properties.push(AbiProperty {
                         visibility,
-                        modifiers: AbiModifiers::of(&parameter.modifiers, true),
+                        modifiers: AbiModifiers::of(&parameter.modifiers, true, false),
                         name: parameter.param.name.clone(),
                         is_var: modifier.is_var,
                         ty: Some(lower(&parameter.param.ty)),
@@ -561,6 +569,7 @@ impl AbiClass {
                         modifiers: AbiModifiers::of(
                             &member.modifiers,
                             function.body.is_some() || member.generated.is_some(),
+                            function.tracks_caller(),
                         ),
                         name: function.name.clone(),
                         is_compose: function.is_compose,

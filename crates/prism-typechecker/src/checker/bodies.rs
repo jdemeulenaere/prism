@@ -728,6 +728,20 @@ impl TypeChecker {
             .with_signature(self.own_extension_signature(f, receiver_ty, &context_ty)),
             _ => self.own_function_path(f),
         };
+        // A member, or an accessor, that tracks its caller receives the call's location
+        // (`state-objects` D10).
+        if let Some(Type::Class { id, .. } | Type::Interface { id, .. }) = &path.receiver {
+            let key = if path.name.ends_with(prism_ast::decl::SETTER_SUFFIX)
+                || self.is_member_property(id, &path.name)
+            {
+                path.name.clone()
+            } else {
+                prism_typed_tree::hierarchy::function_key_of(&path.name, path.signature.as_deref())
+            };
+            if self.member_tracks_caller(id, &key) {
+                self.track_caller.insert(path.clone());
+            }
+        }
         let previous = self.start_body(path.clone());
         let prev_in_func = self.in_function;
         self.in_function = true;

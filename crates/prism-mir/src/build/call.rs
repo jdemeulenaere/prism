@@ -414,12 +414,17 @@ impl Builder<'_> {
         // `library-state`).
         let (mut arguments, mut parameters, mut parameter_kinds) =
             (arguments, parameters, parameter_kinds);
-        if let Callee::Function(path) | Callee::External(path) = &callee {
-            if self.file.tracked.contains(path) {
-                arguments.push(Operand::Constant(Constant::CallerLocation));
-                parameters.push(Type::Long);
-                parameter_kinds.push(ParameterKind::Plain);
-            }
+        // A member that tracks its caller is passed it through its table too: every override
+        // of it receives it (`state-objects` D10).
+        let tracked = match &callee {
+            Callee::Function(path) | Callee::External(path) => Some(path),
+            Callee::Dispatched(dispatch) => Some(&dispatch.member),
+            _ => None,
+        };
+        if tracked.is_some_and(|path| self.file.tracked.contains(path)) {
+            arguments.push(Operand::Constant(Constant::CallerLocation));
+            parameters.push(Type::Long);
+            parameter_kinds.push(ParameterKind::Plain);
         }
         // The object a constructor allocates is created where the constructor was called
         // (D12 of `classes`).

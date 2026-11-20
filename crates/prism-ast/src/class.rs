@@ -357,6 +357,14 @@ pub struct SecondaryConstructor {
 }
 
 impl PropertyDecl {
+    /// Whether it is annotated `@TrackCaller`: the accessors the declaration introduces track
+    /// their caller (`state-objects` D10).
+    pub fn tracks_caller(&self) -> bool {
+        self.annotations
+            .iter()
+            .any(|annotation| annotation.name == crate::decl::TRACK_CALLER_ANNOTATION)
+    }
+
     /// Whether the property takes room in its object (D11 of `classes`): one of its accessors
     /// is the default one, or a written accessor names `field`.
     pub fn is_stored(&self) -> bool {

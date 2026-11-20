@@ -1,0 +1,7 @@
+// expect: ok
+// library: lib
+import /prism/test
+
+fun measure(m: Meter, n: Int): Int = m.read(n)
+fun direct(s: Strict, n: Int): Int = s.read(n)
+fun fill(g: Gauge) { g.level = 3 }

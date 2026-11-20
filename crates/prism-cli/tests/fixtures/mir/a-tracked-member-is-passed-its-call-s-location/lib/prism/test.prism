@@ -1,0 +1,31 @@
+package prism
+
+import /prism/core
+
+public interface Meter {
+    @TrackCaller
+    public fun read(n: Int): Int
+}
+
+public class Strict : Meter {
+    override fun read(n: Int): Int {
+        if (n < 0) raise_illegal_argument("negative")
+        return n
+    }
+}
+
+public class Gauge {
+    @TrackCaller
+    public var level: Int = 0
+        set(value) {
+            if (value < 0) raise_illegal_argument("negative")
+            field = value
+        }
+}
+
+@TrackCaller
+private external fun prism_rt_raise_illegal_argument(message: &String): Nothing
+
+@TrackCaller
+private fun raise_illegal_argument(message: String): Nothing =
+    prism_rt_raise_illegal_argument(message)
