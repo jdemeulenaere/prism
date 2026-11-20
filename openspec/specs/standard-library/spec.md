@@ -117,6 +117,10 @@ A workspace file declaring anything `external` or `intrinsic`, or carrying one o
 - **WHEN** a workspace file declares `@Keeper struct S(val n: Int)` or `@TrackCaller fun f(): Int = 1`
 - **THEN** `prism check` reports `E3002` at the `@` of each
 
+#### Scenario: Annotations on class members outside the bundled library rejected
+- **WHEN** a workspace file declares a class whose member function is annotated `@TrackCaller`
+- **THEN** `prism check` reports `E3002` at the member's `@`, as for a top-level declaration
+
 ### Requirement: Library Annotations
 The library MAY use eight annotations: `@ExplicitGroupsComposable` on a `compose fun`, `@Keeper` on a struct, `@DrivesComposition`, `@Asserts` and `@TrueForNull` on a function, `@Embedded` on a `val` field, `@TrackCaller` on a function, external or property, and `@ObservableRead` on a property lending a reference. A `@Keeper` struct MUST hold the borrows of the arguments of the call returning it; calling a `@DrivesComposition` function in composable code MUST be `E4030`.
 

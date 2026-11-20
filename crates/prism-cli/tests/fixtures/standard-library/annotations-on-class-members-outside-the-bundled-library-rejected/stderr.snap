@@ -1,0 +1,5 @@
+error[E3002]: annotation '@TrackCaller' outside the bundled library
+  --> main.prism:6:5
+    6 |     @TrackCaller
+      |     ^
+   = help: only the bundled library may write annotations

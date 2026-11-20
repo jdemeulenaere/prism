@@ -1,0 +1,12 @@
+// expect: E3002
+// run: 1
+class Counter {
+    var count: Int = 0
+
+    @TrackCaller
+    fun increment() {
+        count += 1
+    }
+}
+
+fun main() {}

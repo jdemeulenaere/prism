@@ -1452,19 +1452,45 @@ impl FileAbi {
             // The first `external` or `intrinsic` modifier, or annotation of the library's own
             // (D2 of `compose-library-in-prism`, D8 of `kotlin-spellings`), in source order.
             // The parser lets those annotations stand before declarations and fields only.
-            let library_annotation = |annotations: &'_ [prism_ast::Annotation]| {
+            fn library_annotation(
+                annotations: &[prism_ast::Annotation],
+            ) -> Option<(String, prism_ast::Span)> {
                 annotations
                     .iter()
                     .find(|annotation| prism_ast::is_library_annotation(&annotation.name))
                     .map(|annotation| (format!("@{}", annotation.name), annotation.span))
-            };
+            }
+            // A class's members, and those of the classes and objects it nests, carry them as
+            // declarations do (`@TrackCaller` on a member, `state-objects` D10).
+            fn member_annotation(
+                class: &prism_ast::ClassDecl,
+            ) -> Option<(String, prism_ast::Span)> {
+                class.members.iter().find_map(|member| match member {
+                    prism_ast::ClassMember::Property(property) => {
+                        library_annotation(&property.annotations)
+                    }
+                    prism_ast::ClassMember::Function(function) => {
+                        library_annotation(&function.function.annotations)
+                    }
+                    prism_ast::ClassMember::Constructor(constructor) => {
+                        library_annotation(&constructor.annotations)
+                    }
+                    prism_ast::ClassMember::Class(nested) => {
+                        library_annotation(&nested.annotations)
+                            .or_else(|| member_annotation(nested))
+                    }
+                    prism_ast::ClassMember::Init(_) => None,
+                })
+            }
             let first = file.declarations.iter().find_map(|declaration| {
-                // A struct field's annotations count too (D7 of `library-state`).
+                // A struct field's annotations count too (D7 of `library-state`), and a class
+                // member's.
                 let field_annotation = || match declaration {
                     Declaration::Struct(structure) => structure
                         .fields
                         .iter()
                         .find_map(|field| library_annotation(&field.annotations)),
+                    Declaration::Class(class) => member_annotation(class),
                     _ => None,
                 };
                 let annotation =
