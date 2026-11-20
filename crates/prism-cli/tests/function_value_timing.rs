@@ -34,7 +34,8 @@
 //! cargo test --release -p prism-cli --test function_value_timing -- --ignored --nocapture
 //! ```
 //!
-//! It fails on a bound only under `PRISM_ASSERT_TIMING=1`.
+//! It fails on a bound only under `PRISM_ASSERT_TIMING=1`. `PRISM_TIMING_BINARY=<path>` measures
+//! another build of `prism` on the same programs, for a baseline.
 
 use std::path::Path;
 use std::process::Command;
@@ -56,13 +57,21 @@ struct Run {
     instructions: u64,
 }
 
+/// The `prism` binary measured: this build's, or the one `PRISM_TIMING_BINARY` names, to read
+/// the same rows on another commit's build.
+fn prism_binary() -> std::path::PathBuf {
+    std::env::var_os("PRISM_TIMING_BINARY")
+        .map(Into::into)
+        .unwrap_or_else(|| env!("CARGO_BIN_EXE_prism").into())
+}
+
 fn program_path(program: &str) -> String {
     format!("tests/benchmarks/function_value_{}.prism", program)
 }
 
 fn run_once(root: &Path, program: &str) -> Run {
     let start = Instant::now();
-    let output = Command::new(env!("CARGO_BIN_EXE_prism"))
+    let output = Command::new(prism_binary())
         .env("PRISM_CACHE", "off")
         .env("PRISM_INSTRUCTION_STATS", "1")
         .args(["run", "--timings", &program_path(program)])
@@ -90,7 +99,7 @@ fn run_once(root: &Path, program: &str) -> Run {
 
 /// The allocations `main` made, under the allocation check, which must find nothing live.
 fn allocations(root: &Path, program: &str) -> u64 {
-    let output = Command::new(env!("CARGO_BIN_EXE_prism"))
+    let output = Command::new(prism_binary())
         .env("PRISM_CACHE", "off")
         .env("PRISM_INSTRUCTION_STATS", "1")
         .args([
@@ -317,7 +326,7 @@ fn instructions_to_main(directory: &Path, name: &str, source: &str) -> u64 {
     std::fs::write(&file, source).expect("the program is written");
     (0..5)
         .map(|_| {
-            let output = Command::new(env!("CARGO_BIN_EXE_prism"))
+            let output = Command::new(prism_binary())
                 .env("PRISM_CACHE", "off")
                 .env("PRISM_INSTRUCTION_STATS", "1")
                 .args(["run", "--timings", "--headless"])
