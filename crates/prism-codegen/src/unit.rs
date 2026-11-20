@@ -1488,10 +1488,9 @@ impl<'m, M: Module> UnitContext<'m, M> {
         bytes[DESCRIPTOR_ALIGNMENT_OFFSET..][..4]
             .copy_from_slice(&environment.align.max(8).to_le_bytes());
         bytes[DESCRIPTOR_FLAGS_OFFSET..][..4].copy_from_slice(&flags.to_le_bytes());
-        let mut hasher = prism_abi::DeterministicHasher::new();
-        hasher.write_str("closure");
-        hasher.write_str(&symbol);
-        bytes[DESCRIPTOR_FINGERPRINT_OFFSET..][..32].copy_from_slice(&hasher.finish().0);
+        // The fingerprint stays zero: nothing matches a closure's descriptor against another
+        // (a function type has no word form), and hashing a symbol for each closure is work
+        // the stress shapes of `compile_timing` show.
         let mut table_flags = 0u32;
         if environment.kind == EnvironmentKind::Frame {
             table_flags |= closure::BORROWING;
@@ -1509,9 +1508,10 @@ impl<'m, M: Module> UnitContext<'m, M> {
         }
         // Only an object on the heap is ever named: by the leak report.
         let heap = environment.kind == EnvironmentKind::Allocated;
-        let name = match written {
-            Type::Nullable(inner) => inner.to_string(),
-            other => other.to_string(),
+        let name = match (heap, written) {
+            (false, _) => String::new(),
+            (true, Type::Nullable(inner)) => inner.to_string(),
+            (true, other) => other.to_string(),
         };
         if heap {
             bytes[DESCRIPTOR_NAME_LENGTH_OFFSET..][..8]

@@ -198,6 +198,10 @@ pub(crate) struct BodyLowering<'a, 'm, M: Module> {
     /// environment is built in this frame and copied only when it is kept (D10 of
     /// `composable-arguments-outlive`).
     framed: HashMap<LocalId, bool>,
+    /// The locals assigned once, the value of a closure that captures nothing or only borrows:
+    /// a static object or one in this frame, which owns nothing. Their drop does nothing and
+    /// they need no record (D2 of `shared-function-values`: nothing at the end of the scope).
+    unowning: HashSet<LocalId>,
     /// The body's lent locals, by local index, as the count pass decided them
     /// (`prism_mir::counts::lent_locals`, D2 of `count-optimizer`): a share into one is an
     /// uncounted copy and a drop of one does nothing, which is what the counted MIR the pass
@@ -295,6 +299,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             failure_words: None,
             replaced: HashMap::new(),
             framed: HashMap::new(),
+            unowning: HashSet::new(),
             lent,
             owned_parameters: prism_mir::OwnedParameters::None,
             held: Vec::new(),
@@ -307,7 +312,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             current_block: prism_mir::BlockId(0),
             linking: false,
         };
-        lowering.framed = lowering.framed_closures();
+        (lowering.framed, lowering.unowning) = lowering.framed_closures();
         lowering.lower_body()?;
         let config = lowering.context.module.target_config();
         lowering.builder.seal_all_blocks();
@@ -326,19 +331,33 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
     /// of `shared-function-values`). Each with whether its object owns counted captures,
     /// which it gives up when it is not kept: by the composition, by its drop, or by its
     /// record when an error unwinds its frame.
-    fn framed_closures(&self) -> HashMap<LocalId, bool> {
+    ///
+    /// And, beside them, the locals that own nothing ([`Self::unowning`]): written once in the
+    /// whole body, by a closure value that is static or borrows, and never borrowed, so that
+    /// nothing else can be stored in them.
+    fn framed_closures(&self) -> (HashMap<LocalId, bool>, HashSet<LocalId>) {
         let mut closures: HashMap<LocalId, (BodyId, usize)> = HashMap::new();
         let mut kept = HashSet::new();
+        // How many times each local is written at all, up to two.
+        let mut written = vec![0u8; self.body.locals.len()];
         for (_, block) in self.body.blocks.iter() {
             for statement in &block.statements {
                 let StatementKind::Assign(place, rvalue) = &statement.kind else {
                     continue;
                 };
+                let count = &mut written[place.local.0 as usize];
+                *count = count.saturating_add(1);
                 if let Rvalue::Closure { body, .. } = rvalue.as_ref() {
                     if let Some(local) = place.as_local() {
                         closures.entry(local).or_insert((*body, 0)).1 += 1;
                     }
                 }
+            }
+            if let TerminatorKind::Call { destination, .. }
+            | TerminatorKind::Remembered { destination, .. } = &block.terminator.kind
+            {
+                let count = &mut written[destination.local.0 as usize];
+                *count = count.saturating_add(1);
             }
             if let TerminatorKind::Call {
                 callee: Callee::Composer(prism_mir::ComposerOperation::KeepValue(_)),
@@ -353,24 +372,42 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 }
             }
         }
-        closures
-            .into_iter()
-            .filter(|(local, (_, assignments))| {
-                *assignments == 1
-                    && kept.contains(local)
-                    && self.body.locals[*local].kind == LocalKind::Temporary
-            })
-            .filter_map(|(local, (body, _))| {
-                let layout = self
-                    .context
-                    .layouts
-                    .environment_layout(&self.context.file.bodies[body])
-                    .ok()?;
-                (layout.kind == EnvironmentKind::Allocated
-                    && crate::unit::is_keepable_environment(&layout, self.types()))
-                .then(|| (local, layout.counts()))
-            })
-            .collect()
+        let mut framed = HashMap::new();
+        let mut unowning = HashSet::new();
+        for (local, (body, assignments)) in closures {
+            if assignments != 1 {
+                continue;
+            }
+            // A closure owns something exactly when a capture is owned or a pointer, which
+            // its capture modes say without a layout.
+            let closure = &self.context.file.bodies[body];
+            let owns = closure.capture_modes.iter().any(|mode| {
+                matches!(
+                    mode,
+                    prism_mir::CaptureMode::Owned | prism_mir::CaptureMode::Pointer
+                )
+            });
+            let kind = self.body.locals[local].kind;
+            if owns {
+                if !kept.contains(&local) || kind != LocalKind::Temporary {
+                    continue;
+                }
+                let Ok(layout) = self.context.layouts.environment_layout(closure) else {
+                    continue;
+                };
+                if layout.kind == EnvironmentKind::Allocated
+                    && crate::unit::is_keepable_environment(&layout, self.types())
+                {
+                    framed.insert(local, layout.counts());
+                }
+            } else if written[local.0 as usize] == 1
+                && matches!(kind, LocalKind::Temporary | LocalKind::User)
+                && !self.borrowed.contains(&local)
+            {
+                unowning.insert(local);
+            }
+        }
+        (framed, unowning)
     }
 
     fn types(&self) -> &prism_typed_tree::TypeTable {
@@ -913,7 +950,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             // A candidate of the composition that owns nothing needs no record; one that owns
             // counted captures gives them up when an error unwinds its frame.
             let framed = self.framed.get(&local).copied();
-            if !wanted || framed == Some(false) {
+            if !wanted || framed == Some(false) || self.unowning.contains(&local) {
                 continue;
             }
             let kind = match storage {
@@ -4534,6 +4571,14 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         if let Some(nullable) = counted_pointer(ty) {
             let location = self.location(place)?;
             let reference = self.read_location(location, ty)?.scalar()?;
+            // A local that only ever holds a static closure or one in this frame owns
+            // nothing: its release would change nothing (D2 of `shared-function-values`).
+            if place
+                .as_local()
+                .is_some_and(|local| self.unowning.contains(&local))
+            {
+                return Ok(());
+            }
             // A candidate of the composition dropped on a path that never reaches it gives
             // up the captures its frame object owns (D10 of `shared-function-values`).
             if place
