@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 /// The version of the state file's format.
-const STATE_VERSION: u32 = 1;
+const STATE_VERSION: u32 = 2;
 
 /// The extension of a dynamic library on the host.
 const LIBRARY_EXTENSION: &str = std::env::consts::DLL_EXTENSION;
@@ -430,11 +430,18 @@ impl RustBuild {
             .map(|text| dep_info_files(&text))
             .unwrap_or_default();
         for directory in crates {
-            inputs.push(directory.join("Cargo.toml"));
-            if directory.join("Cargo.lock").is_file() {
-                inputs.push(directory.join("Cargo.lock"));
+            for file in [
+                "Cargo.toml",
+                "Cargo.lock",
+                "rust-toolchain.toml",
+                "rust-toolchain",
+            ] {
+                if file == "Cargo.toml" || directory.join(file).is_file() {
+                    inputs.push(directory.join(file));
+                }
             }
         }
+        inputs.extend(toolchain_inputs());
         inputs.sort();
         inputs.dedup();
         let library_time = stamp(&built).map(|stamp| stamp.modified).unwrap_or(0);
@@ -461,6 +468,34 @@ impl RustBuild {
             inputs,
         })
     }
+}
+
+/// The files that identify the Rust toolchain a build used, stamped like the sources so that a
+/// library is never loaded after the toolchain changed, without starting `rustc -V` on each run
+/// (D15 as corrected): the `rustc` that `RUSTC` or `PATH` names, and under rustup its settings
+/// and its directory of toolchains, which an install or an update rewrites.
+fn toolchain_inputs() -> Vec<PathBuf> {
+    let mut inputs = Vec::new();
+    let rustc = std::env::var_os("RUSTC")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| {
+            std::env::split_paths(&std::env::var_os("PATH")?)
+                .map(|directory| directory.join("rustc"))
+                .find(|path| path.is_file())
+        });
+    inputs.extend(rustc);
+    let rustup = std::env::var_os("RUSTUP_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".rustup")));
+    if let Some(rustup) = rustup {
+        for path in [rustup.join("settings.toml"), rustup.join("toolchains")] {
+            if path.exists() {
+                inputs.push(path);
+            }
+        }
+    }
+    inputs
 }
 
 /// Writes `contents` to `path` unless it already holds them, so that cargo sees no change.
