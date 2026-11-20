@@ -10,8 +10,8 @@
 //! class, and is compared and printed, never laid out.
 
 use crate::tree::{
-    Body, Call, CompoundFunction, ExpressionKind, ForIteration, Item, Pattern, ProtocolCall,
-    StatementKind, TypedFile,
+    Body, BuiltinFunction, Call, Callee, CompoundFunction, ExpressionKind, ForIteration,
+    FunctionItem, Item, Pattern, ProtocolCall, StatementKind, TypedFile,
 };
 use crate::types::Type;
 
@@ -49,7 +49,50 @@ fn lower_parameters(parameters: &mut [(Option<String>, Type)]) {
 
 fn lower_call(call: &mut Call) {
     lower_parameters(&mut call.parameters);
+    // `remember` keeps its value's type as written after its other type arguments: its slot's
+    // fingerprint tells `MutableState<Int>` from `MutableState<String>`, both a word once
+    // lowered (`compose`, "State Whose Type Changed Is Reset").
+    let written = match (&call.callee, call.type_arguments.first()) {
+        (Callee::Builtin(BuiltinFunction::Remember), Some(value)) if value.mentions_class() => {
+            Some(value.clone())
+        }
+        _ => None,
+    };
     lower_all(&mut call.type_arguments);
+    call.type_arguments.extend(written);
+}
+
+/// The types of `function`'s arguments and result as written, when one of them names a class
+/// or an interface ([`crate::Body::written_signature`]). A receiver over its type's own
+/// parameters (a member's, `G<T>`, or a generic extension's) is left out: its arguments are
+/// the callee's type parameters, words to every caller, so it tells callers nothing its
+/// representation forgets, and a class that gains a type parameter keeps its members'
+/// contracts, as its tables do.
+fn written_function_signature(function: &FunctionItem) -> Option<Box<[Type]>> {
+    let over_parameters = |ty: &Type| match ty {
+        Type::Class { arguments, .. } | Type::Interface { arguments, .. } => arguments
+            .iter()
+            .all(|argument| matches!(argument, Type::Parameter(_))),
+        _ => false,
+    };
+    let written: Vec<Type> = function
+        .context
+        .iter()
+        .map(|context| context.1.clone())
+        .chain(
+            function
+                .receiver
+                .iter()
+                .map(|(_, ty)| ty.clone())
+                .filter(|ty| !over_parameters(ty)),
+        )
+        .chain(function.parameters.iter().map(|(_, ty)| ty.clone()))
+        .chain(std::iter::once(function.return_type.clone()))
+        .collect();
+    written
+        .iter()
+        .any(Type::mentions_class)
+        .then(|| written.into_boxed_slice())
 }
 
 fn lower_protocol_call(call: &mut ProtocolCall) {
@@ -161,6 +204,9 @@ impl TypedFile {
         for item in &mut file.items {
             match item {
                 Item::Function(function) => {
+                    if let Some(written) = written_function_signature(function) {
+                        file.bodies[function.body].written_signature = Some(written);
+                    }
                     if let Some((_, receiver)) = &mut function.receiver {
                         lower(receiver);
                     }
@@ -182,7 +228,13 @@ impl TypedFile {
                         lower_all(payloads);
                     }
                 }
-                Item::Value(value) => lower(&mut value.ty),
+                Item::Value(value) => {
+                    if value.ty.mentions_class() {
+                        file.bodies[value.body].written_signature =
+                            Some(vec![value.ty.clone()].into_boxed_slice());
+                    }
+                    lower(&mut value.ty)
+                }
                 Item::Class(class) => {
                     for property in &mut class.properties {
                         lower(&mut property.ty);

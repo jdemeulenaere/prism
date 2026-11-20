@@ -71,7 +71,7 @@ A frame that is already running when a reload is applied MUST continue in the co
 - **THEN** stdout holds `2` and `3`
 
 ### Requirement: Slots Record the Contract of Their Code
-Each slot of the function table MUST record the contract of the code it holds: the type fingerprints of its parameter and result types and, for a closure's code, its environment's captures with their modes, type fingerprints and paths (`t.id`). A type fingerprint MUST be a structural hash of the type. It covers the names, markers, drop and clone hooks' presence, type arguments, fields, variants and payloads of every struct and enum the type reaches, with type arguments substituted.
+Each slot of the function table MUST record the contract of the code it holds: the type fingerprints of its parameter and result types and, for a closure's code, its environment's captures with their modes, type fingerprints and paths (`t.id`). A type fingerprint MUST be a structural hash of the type. It covers the names, markers, drop and clone hooks' presence, type arguments, fields, variants and payloads of every struct and enum the type reaches, with type arguments substituted. A parameter, result or top-level value whose type names a class or an interface MUST be fingerprinted as written, the interface and every type argument included, although its representation is the same word for every one of them.
 
 #### Scenario: A changed field type keeps old values with old code
 - **WHEN** `struct P { val x: Int }`, `fun show(p: &P) { println(p.x) }` and `fun main() { val p = P(1); show(p); show(p) }` run under `after line 1: edit main.prism main.prism.v2`, where `main.prism.v2` declares `struct P { val x: Double }`, `fun show(p: &P) { println(p.x + 0.5) }` and `fun main() { val p = P(1.0); show(p); show(p) }`
@@ -80,6 +80,10 @@ Each slot of the function table MUST record the contract of the code it holds: t
 #### Scenario: A changed state type keeps old handles with old code
 - **WHEN** `val Count: MutableState<Int> = mutableStateOf(1)` and `fun main() { var i = 0; while (i < 3) { Count.value += 1; println(Count.value); i += 1 } }` run with `--check-allocations` under `after line 1: edit main.prism main.prism.v2`, where `main.prism.v2` declares `val Count: MutableState<String> = mutableStateOf("a")` and a `main` that writes it
 - **THEN** stdout holds `2`, `3` and `4`, stderr notes that the signatures of `main::Count#init` and `main::Count#get` changed, and the session exits with status 0: the running `main` keeps the handle of its `MutableState<Int>` cell
+
+#### Scenario: A changed type argument keeps old code on its values
+- **WHEN** `val Items: MutableList<Int> = mutableListOf(1)` and a `main` that adds `i` to it and prints `Items.first() + i` three times run under `after line 1: edit main.prism main.prism.v2`, where `main.prism.v2` declares `val Items: MutableList<String> = mutableListOf("a")` and a `main` that adds `"b"`
+- **THEN** stdout holds `1`, `2` and `3`, stderr notes that the signatures of `main::Items#init` and `main::Items#get` changed, and the session exits with status 0
 
 #### Scenario: Adding a drop hook changes the contracts that mention its type
 - **WHEN** `struct T { val id: Int }`, `fun show(t: &T) { println(t.id) }` and `fun main() { val t = T(1); show(t); show(t) }` run under `after line 1: edit main.prism main.prism.v2`, where `main.prism.v2` adds `operator mut fun T.drop() {}` and `show` prints `t.id * 10`

@@ -183,7 +183,13 @@ impl CodeUnit {
                 contract: Some(contract),
             });
             if let BodyOwner::Value(path) = &body.owner {
-                let accessor = context.accessor(path, body.return_type(), &mut builder_context)?;
+                // The value's type as written, which its accessor's contract covers.
+                let written = body
+                    .written_signature
+                    .as_ref()
+                    .and_then(|written| written.first());
+                let accessor =
+                    context.accessor(path, body.return_type(), written, &mut builder_context)?;
                 functions.push(accessor);
             }
         }
@@ -346,6 +352,10 @@ struct PendingDescriptor {
     id: DataId,
     symbol: String,
     entries: DescriptorEntries,
+    /// For the record of a slot whose type names a class or an interface
+    /// ([`UnitContext::slot_descriptor`]), that type as written: the record is keyed by it,
+    /// laid out by its representation and fingerprinted by it.
+    written: bool,
 }
 
 // The layout of `prism_object::TypeDescriptor`, which generated records are written to byte by
@@ -919,6 +929,30 @@ impl<'m, M: Module> UnitContext<'m, M> {
         ty: &Type,
         entries: DescriptorEntries,
     ) -> Result<DataId, BackendError> {
+        self.descriptor_of(ty, entries, false)
+    }
+
+    /// The record of a remembered value's slot whose type is `written`, as the program wrote
+    /// it: [`Self::type_descriptor`] of its representation, except that a type naming a class
+    /// or an interface gets a record of its own, `<unit>#slot(<type>)`, whose fingerprint
+    /// covers what the representation forgets, an interface's identity and the type
+    /// arguments (`MutableState<Int>` and `MutableState<String>` are both a word), so that a
+    /// reload that changes them resets the slot (`compose`, "State Whose Type Changed Is
+    /// Reset").
+    pub fn slot_descriptor(
+        &mut self,
+        written: &Type,
+        entries: DescriptorEntries,
+    ) -> Result<DataId, BackendError> {
+        self.descriptor_of(written, entries, written.mentions_class())
+    }
+
+    fn descriptor_of(
+        &mut self,
+        ty: &Type,
+        entries: DescriptorEntries,
+        written: bool,
+    ) -> Result<DataId, BackendError> {
         if let Some(pending) = self.type_descriptors.get_mut(ty) {
             pending.entries = pending.entries.union(entries);
             return Ok(pending.id);
@@ -929,7 +963,11 @@ impl<'m, M: Module> UnitContext<'m, M> {
                 ty
             )));
         }
-        let symbol = format!("{}#type({})", self.name, crate::glue::qualified_name(ty));
+        let symbol = if written {
+            format!("{}#slot({})", self.name, ty.qualified())
+        } else {
+            format!("{}#type({})", self.name, crate::glue::qualified_name(ty))
+        };
         let id = self
             .module
             .declare_data(&symbol, Linkage::Local, false, false)?;
@@ -944,6 +982,7 @@ impl<'m, M: Module> UnitContext<'m, M> {
                 id,
                 symbol,
                 entries,
+                written,
             },
         );
         Ok(id)
@@ -1095,7 +1134,13 @@ impl<'m, M: Module> UnitContext<'m, M> {
             .collect();
         pending.sort_by(|a, b| a.1.symbol.cmp(&b.1.symbol));
         for (ty, pending) in pending {
-            self.define_type_descriptor(&ty, &pending)?;
+            if pending.written {
+                let fingerprint = self.fingerprints.written_fingerprint(&ty);
+                self.define_type_descriptor(&ty.lowered_classes(), &pending, fingerprint)?;
+            } else {
+                let fingerprint = self.fingerprints.fingerprint(&ty);
+                self.define_type_descriptor(&ty, &pending, fingerprint)?;
+            }
         }
         Ok(())
     }
@@ -1104,6 +1149,7 @@ impl<'m, M: Module> UnitContext<'m, M> {
         &mut self,
         ty: &Type,
         pending: &PendingDescriptor,
+        fingerprint: ContentHash,
     ) -> Result<(), BackendError> {
         // The contents of a class (D19 of `classes`): the record of its objects, which are
         // compared by identity, so it has no equality entry. One of another unit's class is
@@ -1125,7 +1171,6 @@ impl<'m, M: Module> UnitContext<'m, M> {
         };
         let name = crate::glue::qualified_name(ty);
         let text = self.text(&name)?;
-        let fingerprint = self.fingerprints.fingerprint(ty);
         // A kept reference is its address: one word, no drop, compared by it, never through its
         // referent (D8 of `composable-arguments-outlive`).
         let identity = crate::representation::is_identity_type(ty);
@@ -1436,6 +1481,7 @@ impl<'m, M: Module> UnitContext<'m, M> {
         &mut self,
         path: &DeclarationPath,
         ty: &Type,
+        written: Option<&Type>,
         builder_context: &mut FunctionBuilderContext,
     ) -> Result<LoweredFunction, BackendError> {
         let layout = self.layouts.layout(ty).map_err(|construct| {
@@ -1450,7 +1496,7 @@ impl<'m, M: Module> UnitContext<'m, M> {
             align: layout.align,
             type_fingerprint,
         });
-        let contract = accessor_contract(ty, &mut self.fingerprints);
+        let contract = accessor_contract(written.unwrap_or(ty), &mut self.fingerprints);
         let initializer = self.slot(&initializer_symbol(path))?;
         let symbol = accessor_symbol(path);
         let mut accessor_signature = ir::Signature::new(self.call_conv);

@@ -932,6 +932,13 @@ impl<'a> Rewriter<'a> {
         span: Span,
     ) {
         let value_type = type_arguments[0].clone();
+        // The value's type as written, after the keys' types, where it names a class or an
+        // interface: the slot's type, whose fingerprint tells `MutableState<Int>` from
+        // `MutableState<String>` (`compose`, "State Whose Type Changed Is Reset").
+        let slot_type = type_arguments
+            .get(arguments.len())
+            .cloned()
+            .unwrap_or_else(|| value_type.clone());
         let calculation = arguments.pop().expect("a calculation");
         let calculation = self.held_in_local(calculation, parameters.last().unwrap(), span);
         let changed = self.temporary(Type::Bool);
@@ -972,7 +979,7 @@ impl<'a> Rewriter<'a> {
         self.terminate(
             TerminatorKind::Remembered {
                 composer,
-                slot_type: value_type.clone(),
+                slot_type: slot_type.clone(),
                 destination: destination.clone(),
                 found: done,
                 missing: compute,
@@ -1022,7 +1029,7 @@ impl<'a> Rewriter<'a> {
             Operand::Move(Place::local(value), span)
         };
         self.operation(
-            ComposerOperation::SetSlot(value_type.clone()),
+            ComposerOperation::SetSlot(slot_type),
             vec![composer, operand],
             vec![Type::Long, value_type],
             stored,

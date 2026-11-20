@@ -387,6 +387,12 @@ pub struct Body {
     pub defaults: Vec<Option<ExpressionId>>,
     /// The function's body or the `val`'s initializer; `None` for a function without a body.
     pub value: Option<ExpressionId>,
+    /// The types of the function's arguments (its context, receiver and declared parameters)
+    /// and then its result, or the `val`'s type alone, as the program wrote them, kept by
+    /// [`TypedFile::lower_classes`] when one of them names a class or an interface: the
+    /// lowered types forget an interface's identity and every class's type arguments, which a
+    /// reload's slot contracts compare (`hot-reload`, "Slots Record the Contract of Their Code").
+    pub written_signature: Option<Box<[Type]>>,
 }
 
 impl Body {
@@ -400,6 +406,7 @@ impl Body {
             parameters: Vec::new(),
             defaults: Vec::new(),
             value: None,
+            written_signature: None,
         }
     }
 
@@ -1038,7 +1045,10 @@ pub enum BuiltinFunction {
     /// `remember(keys..., calculation)`, a composable: the kept value of its slot, or the
     /// calculation's result when the slot is new or a key changed (D12). Typed by a rule: up to
     /// three keys, each of a type parameter of its own bounded by `Copy`, before the
-    /// calculation; its type arguments are the value's type, then the keys' types.
+    /// calculation; its type arguments are the value's type, then the keys' types, and, once
+    /// the class types are lowered ([`TypedFile::lower_classes`]) where the value's type names
+    /// a class or an interface, that type as written: the slot's type fingerprint covers it
+    /// (`compose`, "State Whose Type Changed Is Reset").
     Remember,
     /// `key(value) { content }`, a composable: composes `content` in a movable group whose
     /// data key is `value` (D13).

@@ -1,0 +1,6 @@
+import /prism/collections/first
+import /prism/collections/mutable_list_of
+import /prism/core
+
+val Items: MutableList<String> = mutableListOf("a")
+fun main() { var i = 0; while (i < 3) { Items.add("b"); println(Items.first() + i); i += 1 } }

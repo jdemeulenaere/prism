@@ -64,6 +64,7 @@ pub(crate) fn body_with_edges(successors: &[&[u32]]) -> Body {
         lent_locals: Vec::new(),
         owned_arguments: prism_mir::OwnedParameters::None,
         caller_location: false,
+        written_signature: None,
         span: Span::dummy(),
     }
 }

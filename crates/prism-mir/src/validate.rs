@@ -635,12 +635,14 @@ impl Validator<'_> {
                 }
                 let found = self.operand_type(composer, &at);
                 self.expect(found, &Type::Long, &format!("{} composer", at));
-                // A value that is not `Copy` is lent from its slot (D6 of `owned-state`).
+                // A value that is not `Copy` is lent from its slot (D6 of `owned-state`). The
+                // slot's type is written; the value has its representation.
+                let slot_type = slot_type.lowered_classes();
                 let destination = self.place_type(destination, &at).map(|ty| match ty {
-                    Type::Reference { inner, .. } if inner.as_ref() == slot_type => *inner,
+                    Type::Reference { inner, .. } if *inner == slot_type => *inner,
                     other => other,
                 });
-                self.expect(destination, slot_type, &format!("{} destination", at));
+                self.expect(destination, &slot_type, &format!("{} destination", at));
             }
             TerminatorKind::SwitchInt { value, .. } => {
                 if let Some(ty) = self.operand_type(value, &at) {

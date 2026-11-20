@@ -186,7 +186,8 @@ fn lower_function(
             }
         }
         builder.lower_value(value);
-        let body = builder.finish();
+        let mut body = builder.finish();
+        body.written_signature = tree.written_signature.as_deref().map(<[Type]>::to_vec);
         bodies.fill(id, body);
     }
     // A default value reads the context, the receiver and the earlier parameters.
@@ -222,7 +223,8 @@ fn lower_value(file: &TypedFile, types: &TypeTable, bodies: &mut BodySlots, valu
     let mut builder = Builder::new(file, types, bodies, tree, id, owner, value.span);
     builder.set_return_type(value.ty.clone(), value.span);
     builder.lower_value(initializer);
-    let body = builder.finish();
+    let mut body = builder.finish();
+    body.written_signature = tree.written_signature.as_deref().map(<[Type]>::to_vec);
     bodies.fill(id, body);
 }
 
@@ -641,6 +643,7 @@ impl<'a> Builder<'a> {
             lent_locals: Vec::new(),
             owned_arguments,
             caller_location: self.caller_location,
+            written_signature: None,
             span: self.span,
         };
         // Read while the blocks are at hand, so a file's summary need not visit them again.

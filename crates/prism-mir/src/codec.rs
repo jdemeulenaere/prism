@@ -2385,6 +2385,7 @@ impl Codec for Body {
             lent_locals: _,
             owned_arguments,
             caller_location,
+            written_signature,
             span,
         } = self;
         owner.encode(encoder);
@@ -2404,6 +2405,7 @@ impl Codec for Body {
         explicit_groups.encode(encoder);
         caller_location.encode(encoder);
         owned_arguments.encode(encoder);
+        written_signature.encode(encoder);
         span.encode(encoder);
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -2427,6 +2429,7 @@ impl Codec for Body {
             lent_locals: Vec::new(),
             caller_location: decoder.decode()?,
             owned_arguments: decoder.decode()?,
+            written_signature: decoder.decode()?,
             span: decoder.decode()?,
         };
         body.requests_instances = body.scan_requests_instances();

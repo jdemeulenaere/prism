@@ -257,6 +257,12 @@ pub struct Body {
     /// last argument is the location of the call running it, a word, which its located
     /// run-time errors and its calls of other such functions use instead of their own.
     pub caller_location: bool,
+    /// The types of a function's arguments and result, or of a top-level value, as the
+    /// program wrote them, when one of them names a class or an interface: a slot contract
+    /// covers them, since the lowered types forget an interface's identity and a class's type
+    /// arguments (`hot-reload`, "Slots Record the Contract of Their Code"). `None` for any other
+    /// body.
+    pub written_signature: Option<Vec<Type>>,
     /// The locals that hold a counted reference without a count of their own, by local index
     /// (D2 of `count-optimizer`): set by the count pass alone, and empty before it, which every
     /// body built, decoded, instantiated or composed is. A lent local is never dropped, never
@@ -624,7 +630,11 @@ pub enum TerminatorKind {
     Unreachable,
     /// Reads the slot at the composer's cursor (D19 of `compose-transform`): when it holds a
     /// value of `slot_type`, copies it to `destination`, moves the cursor past it and continues
-    /// at `found`; otherwise continues at `missing`. Only in composed MIR.
+    /// at `found`; otherwise continues at `missing`. Only in composed MIR. `slot_type` is the
+    /// type as the program wrote it, its class types not lowered, so that its record's
+    /// fingerprint covers an interface's identity and the type arguments; the value has its
+    /// representation, [`Type::lowered_classes`] (`compose`, "State Whose Type Changed Is
+    /// Reset").
     Remembered {
         composer: Operand,
         slot_type: Type,
@@ -1035,7 +1045,8 @@ pub enum ComposerOperation {
     /// `(composer, value moved) -> Bool`: compares the value with the slot at the cursor,
     /// storing it when it differs.
     Changed(Type),
-    /// `(composer, value moved)`: stores the value in the slot at the cursor.
+    /// `(composer, value moved)`: stores the value in the slot at the cursor; the slot's type
+    /// as written, as [`TerminatorKind::Remembered`]'s.
     SetSlot(Type),
     /// `(composer, value moved, passed bits) -> Int`: keeps an argument of a skippable body in
     /// the slot at the cursor by the change bits its caller passed: compared when uncertain,

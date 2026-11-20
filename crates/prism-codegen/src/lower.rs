@@ -3618,9 +3618,12 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             }
             Operation::Changed(ty) | Operation::SetSlot(ty) => {
                 let composer = word(self, 0)?;
-                let record = self.context.type_descriptor(ty, DescriptorEntries::SLOT)?;
+                // A remembered value's slot type is written (`compose`, "State Whose Type
+                // Changed Is Reset"); its value has the representation.
+                let record = self.context.slot_descriptor(ty, DescriptorEntries::SLOT)?;
                 let record = self.data(record);
-                let value = self.slot_value(&arguments[1], ty, span)?;
+                let representation = ty.lowered_classes();
+                let value = self.slot_value(&arguments[1], &representation, span)?;
                 if let Operation::Changed(_) = operation {
                     let result =
                         self.call_runtime("prism_compose_changed", &[composer, record, value])?;
@@ -3765,10 +3768,13 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         span: Span,
     ) -> Result<(), BackendError> {
         let composer = self.operand(composer, span)?.scalar()?;
+        // The slot's type as written, which its record's fingerprint covers; the value has
+        // its representation (`compose`, "State Whose Type Changed Is Reset").
         let record = self
             .context
-            .type_descriptor(slot_type, DescriptorEntries::SLOT)?;
+            .slot_descriptor(slot_type, DescriptorEntries::SLOT)?;
         let record = self.data(record);
+        let slot_type = &slot_type.lowered_classes();
         let address = self.call_runtime("prism_compose_slot", &[composer, record])?[0];
         let present = self.builder.create_block();
         self.builder

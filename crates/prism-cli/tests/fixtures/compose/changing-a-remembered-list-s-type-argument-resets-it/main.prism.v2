@@ -1,0 +1,19 @@
+import /prism/collections/first
+import /prism/collections/mutable_list_of
+import /prism/compose/layout/column
+import /prism/compose/material3/button
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/compose/ui/run_app
+
+compose fun Items() {
+    val items = remember { mutableListOf<String>() }
+    val n = remember { mutableStateOf(0) }
+    Text("First: ${items.firstOrNull() ?: "none"} of ${n.value}")
+    Button(onClick = { items.add("x"); n.value += 1 }) { Text("+") }
+}
+compose fun Screen() {
+    Column { Items() }
+}
+fun main() { runApp(width = 400, height = 300) { Screen() } }

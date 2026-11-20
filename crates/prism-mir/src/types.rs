@@ -207,6 +207,7 @@ mod tests {
             lent_locals: Vec::new(),
             owned_arguments: crate::OwnedParameters::None,
             caller_location: false,
+            written_signature: None,
             span: Span::dummy(),
         }
     }

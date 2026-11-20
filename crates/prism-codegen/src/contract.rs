@@ -76,6 +76,26 @@ impl<'t> TypeFingerprints<'t> {
         hash
     }
 
+    /// The fingerprint of `ty` as the program wrote it, before its class types were lowered:
+    /// its representation's fingerprint and, when it names a class or an interface, its
+    /// qualified text, which holds the interfaces' identities and every type argument that
+    /// the representation forgets (`MutableState<Int>` and `MutableState<String>` are both a
+    /// word). A remembered value's slot is described by it, so a reload that changes the
+    /// value's type arguments resets the slot (`compose`, "State Whose Type Changed Is
+    /// Reset"), and a slot contract covers it (`hot-reload`, "Slots Record the Contract of
+    /// Their Code").
+    pub fn written_fingerprint(&mut self, ty: &Type) -> ContentHash {
+        if !ty.mentions_class() {
+            return self.fingerprint(ty);
+        }
+        let representation = self.fingerprint(&ty.lowered_classes());
+        let mut hasher = DeterministicHasher::new();
+        hasher.write_str("written");
+        hasher.write_hash(&representation);
+        hasher.write_str(&ty.qualified());
+        hasher.finish()
+    }
+
     /// Writes `ty` into `hasher`, and returns the lowest position of `stack` it refers back to,
     /// or `usize::MAX` when it refers to no definition being hashed. Adds to `cycles` the
     /// definitions on the cycles it reaches.
@@ -391,6 +411,13 @@ pub fn slot_contract(
         hasher.write_hash(&fingerprints.fingerprint(&body.locals[local].ty));
     }
     hasher.write_hash(&fingerprints.fingerprint(body.return_type()));
+    // The types as written, where the lowered ones forget an interface or a type argument.
+    if let Some(written) = &body.written_signature {
+        hasher.write_str("written");
+        for ty in written {
+            hasher.write_hash(&fingerprints.written_fingerprint(ty));
+        }
+    }
     if body.owner.is_closure() {
         hasher.write_u64(body.capture_count as u64);
         for index in 0..body.capture_count {
@@ -424,13 +451,15 @@ pub fn slot_contract(
     hasher.finish()
 }
 
-/// The contract of the accessor of a top-level value of type `ty` (D8 of `hot-reload`): it
-/// takes nothing and returns the address of storage laid out for `ty`.
+/// The contract of the accessor of a top-level value of type `ty`, as written (D8 of
+/// `hot-reload`): it takes nothing and returns the address of storage laid out for `ty`.
 pub fn accessor_contract(ty: &Type, fingerprints: &mut TypeFingerprints) -> ContentHash {
     let mut hasher = DeterministicHasher::new();
     hasher.write_str("contract");
     hasher.write_u8(BodyKind::Accessor.tag());
-    hasher.write_hash(&fingerprints.fingerprint(ty));
+    // The type as written, where it names a class or an interface (`hot-reload`, "Slots
+    // Record the Contract of Their Code").
+    hasher.write_hash(&fingerprints.written_fingerprint(ty));
     hasher.finish()
 }
 

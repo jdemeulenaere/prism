@@ -193,6 +193,7 @@ pub(crate) fn restart_body(
         lent_locals: Vec::new(),
         owned_arguments: prism_mir::OwnedParameters::None,
         caller_location: false,
+        written_signature: None,
         span,
     };
     // The call of a generic composable names its type parameters.

@@ -755,11 +755,15 @@ A group whose key matches after a reload MUST keep its slots. A remembered value
 - **THEN** the dump holds the text node reading `Count: 2`
 
 ### Requirement: State Whose Type Changed Is Reset
-After a reload, a slot whose type fingerprint differs from the type the new code reads MUST be discarded at the end of the pass, dropping its value and the states it owns, and the new code MUST compute its value again. Every other slot MUST keep its value.
+After a reload, a slot whose type fingerprint differs from the type the new code reads MUST be discarded at the end of the pass, dropping its value and the states it owns, and the new code MUST compute its value again. Every other slot MUST keep its value. A remembered value's slot MUST be fingerprinted by its type as written, the interface and every type argument included, so that `MutableList<Int>` and `MutableList<String>`, the same word, are different slot types.
 
 #### Scenario: Changing a remembered type resets that state only
 - **WHEN** `compose fun Screen() { Column { Counter(); Likes() } }` runs headless under `--watch` and `--check-allocations`, `Likes` remembering its own `mutableStateOf(0)` shown as `Likes: <n>` with a `like` button, the script clicks `+` twice and `like` once, edits `Counter`'s state to `remember { mutableStateOf("") }` shown as `Name: ${c.value}`, and dumps
 - **THEN** the dump shows `Name: ` and `Likes: 1`, and the session exits with status 0: the old state was freed
+
+#### Scenario: Changing a remembered list's type argument resets it
+- **WHEN** a headless app run under `--watch` shows `First: ${items.firstOrNull() ?: 0} of ${n.value}` for `val items = remember { mutableListOf<Int>() }` and a remembered `mutableStateOf(0)`, a button adding `7` and incrementing the state, the script clicks it, dumps, edits the list to `remember { mutableListOf<String>() }` shown with `?: "none"`, a button adding `"x"`, dumps, clicks and dumps
+- **THEN** the dumps show `First: 7 of 1`, `First: none of 1` and `First: x of 2`: the list was reset and the state kept
 
 ### Requirement: Inserted Composable Calls Keep Their Siblings' State
 After a reload that adds a composable call, the new call MUST create its groups, and its siblings MUST keep their groups, slots and nodes wherever their keys match.

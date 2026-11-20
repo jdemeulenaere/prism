@@ -34,6 +34,11 @@ pub fn instantiate(body: &Body, type_arguments: &[Type], types: &TypeTable) -> B
     for (_, local) in result.locals.iter_mut() {
         local.ty = local.ty.substitute(type_arguments);
     }
+    if let Some(written) = &mut result.written_signature {
+        for ty in written {
+            *ty = ty.substitute(type_arguments);
+        }
+    }
     let blocks: Vec<BasicBlock> = body
         .blocks
         .iter()
