@@ -645,8 +645,18 @@ pub fn count_body<'a>(
         let statement = &mut counted.blocks[block].statements[index];
         let span = statement.span;
         if let StatementKind::Assign(_, rvalue) = &mut statement.kind {
-            if let Rvalue::Share(place) = &**rvalue {
-                **rvalue = Rvalue::Use(Operand::Copy(place.clone(), span));
+            match &**rvalue {
+                Rvalue::Share(place) => {
+                    **rvalue = Rvalue::Use(Operand::Copy(place.clone(), span));
+                }
+                // A lent temporary handed to another (a receiver's upcast).
+                Rvalue::Use(Operand::Move(place, read)) => {
+                    **rvalue = Rvalue::Use(Operand::Copy(place.clone(), *read));
+                }
+                Rvalue::Subtype(Operand::Move(place, read)) => {
+                    **rvalue = Rvalue::Subtype(Operand::Copy(place.clone(), *read));
+                }
+                _ => {}
             }
         }
     };
@@ -662,17 +672,20 @@ pub fn count_body<'a>(
     }
     for lending in lendings {
         counted.lent_locals[lending.local.0 as usize] = true;
-        uncounted(&mut counted, lending.share);
+        if let Some(write) = lending.write {
+            uncounted(&mut counted, write);
+        }
     }
     apply_conventions(&mut counted, &file.types);
     Cow::Owned(counted)
 }
 
-/// A decided lending (R1 of D6): the local made lent, and its share statement, turned into an
-/// uncounted copy.
+/// A decided lending (R1 of D6): the local made lent, and the statement that writes it, a
+/// share or a move of another lent temporary, turned into an uncounted copy; none for a word
+/// made from a known immediate, which is written as it was.
 struct Lending {
     local: LocalId,
-    share: (BlockId, usize),
+    write: Option<(BlockId, usize)>,
 }
 
 /// Whether the projections of `place` keep what its root holds reachable and unchanged
@@ -814,6 +827,11 @@ fn lend(
     // a destructuring), along the walk; and each candidate temporary's share.
     let mut changed = vec![0u32; count];
     let mut shared: Vec<Option<(u32, BlockId, usize)>> = vec![None; count];
+    // A candidate temporary moved whole into another one (a receiver's upcast): the temporary
+    // it came from and the statement of the move. The newer one stands for the share.
+    let mut handed: Vec<Option<(LocalId, BlockId, usize)>> = vec![None; count];
+    // The temporaries that hold a word made from a known immediate, which owns nothing.
+    let mut immediate = vec![false; count];
     let mut now = 0u32;
     let change = |changed: &mut [u32], place: &Place, now: u32| {
         if !place.projections.contains(&Projection::Deref) {
@@ -836,8 +854,7 @@ fn lend(
                             change(&mut changed, moved, now);
                         }
                         change(&mut changed, place, now);
-                        let (Some(local), Rvalue::Share(source)) = (place.as_local(), &**rvalue)
-                        else {
+                        let Some(local) = place.as_local() else {
                             continue;
                         };
                         let slot = local.0 as usize;
@@ -845,6 +862,37 @@ fn lend(
                         if writes[slot] != 1 || is_fused[slot] || !is_counted(&declaration.ty) {
                             continue;
                         }
+                        let passed_on = declaration.kind == LocalKind::Temporary
+                            && total[slot] == 2
+                            && moves[slot] == 1;
+                        let source = match &**rvalue {
+                            Rvalue::Share(source) => source,
+                            // A candidate handed whole to another temporary of the run.
+                            Rvalue::Use(Operand::Move(moved, _))
+                            | Rvalue::Subtype(Operand::Move(moved, _))
+                                if passed_on =>
+                            {
+                                if let Some(from) = moved.as_local() {
+                                    if let Some((at, _, _)) = shared[from.0 as usize] {
+                                        if at >= run_start {
+                                            shared[slot] = shared[from.0 as usize];
+                                            handed[slot] = Some((from, block, index));
+                                        }
+                                    }
+                                }
+                                continue;
+                            }
+                            // A word that owns nothing: lent wherever it is passed.
+                            rvalue
+                                if passed_on
+                                    && mode.enables(Rule::Immediates)
+                                    && is_known_immediate(body, types, rvalue) =>
+                            {
+                                immediate[slot] = true;
+                                continue;
+                            }
+                            _ => continue,
+                        };
                         match declaration.kind {
                             // (a): decided at the call that moves it.
                             LocalKind::Temporary if total[slot] == 2 && moves[slot] == 1 => {
@@ -852,7 +900,8 @@ fn lend(
                             }
                             // (b): decided here, from the pre-scan's facts.
                             LocalKind::User
-                                if moves[slot] == 0
+                                if matches!(&**rvalue, Rvalue::Share(_))
+                                    && moves[slot] == 0
                                     && !exposed[slot]
                                     && lives_for_the_body(body, source.local, &writes, &moves)
                                     && stable_projections(body, types, source)
@@ -862,7 +911,7 @@ fn lend(
                             {
                                 lendings.push(Lending {
                                     local,
-                                    share: (block, index),
+                                    write: Some((block, index)),
                                 });
                             }
                             _ => {}
@@ -893,6 +942,21 @@ fn lend(
                             let Some(temporary) = place.as_local() else {
                                 continue;
                             };
+                            // A word made from an immediate owns nothing: no count to hold
+                            // for the call, no record, nothing to release after it.
+                            if immediate[temporary.0 as usize] {
+                                if lends_argument(call, position)
+                                    && decisions.decide(mode, Rule::Immediates, || {
+                                        describe(file, id, body, (block, None))
+                                    })
+                                {
+                                    lendings.push(Lending {
+                                        local: temporary,
+                                        write: None,
+                                    });
+                                }
+                                continue;
+                            }
                             let Some((at, share_block, share_index)) = shared[temporary.0 as usize]
                             else {
                                 continue;
@@ -929,9 +993,20 @@ fn lend(
                                     describe(file, id, body, (share_block, Some(share_index)))
                                 })
                             {
+                                // The temporaries the share was handed through, then its own.
+                                let mut local = temporary;
+                                while let Some((from, hop_block, hop_index)) =
+                                    handed[local.0 as usize]
+                                {
+                                    lendings.push(Lending {
+                                        local,
+                                        write: Some((hop_block, hop_index)),
+                                    });
+                                    local = from;
+                                }
                                 lendings.push(Lending {
-                                    local: temporary,
-                                    share: (share_block, share_index),
+                                    local,
+                                    write: Some((share_block, share_index)),
                                 });
                             }
                         }
@@ -2526,6 +2601,71 @@ fn simply_stable(
     runs: &[Vec<BlockId>],
     run_of: &[(usize, usize)],
 ) -> bool {
+    // A copy of a lent temporary that has no other use is that temporary under another name
+    // (a receiver's upcast): the place is what the first of them copies, and the use is the
+    // last one's.
+    let copy_of = |lent: LocalId| -> Option<(&Place, (BlockId, usize))> {
+        let mut found = None;
+        for (block, data) in body.blocks.iter() {
+            for (index, statement) in data.statements.iter().enumerate() {
+                if let StatementKind::Assign(place, rvalue) = &statement.kind {
+                    if place.as_local() == Some(lent) {
+                        match &**rvalue {
+                            Rvalue::Use(Operand::Copy(copied, _))
+                            | Rvalue::Subtype(Operand::Copy(copied, _))
+                                if found.is_none() =>
+                            {
+                                found = Some((copied, (block, index)));
+                            }
+                            _ => return None,
+                        }
+                    }
+                }
+            }
+        }
+        found
+    };
+    let single_use = |lent: LocalId| -> Option<(BlockId, usize)> {
+        let uses: Vec<(BlockId, usize, Touch)> = mentions(body, lent)
+            .into_iter()
+            .filter(|(_, _, touch)| *touch != Touch::Write)
+            .collect();
+        match uses.as_slice() {
+            [(block, index, Touch::Use)] => Some((*block, *index)),
+            _ => None,
+        }
+    };
+    let (mut source, mut write) = (source, write);
+    while let Some(from) = source.as_local() {
+        if !body.is_lent(from) || is_lent_argument(body, from) || single_use(from) != Some(write) {
+            break;
+        }
+        match copy_of(from) {
+            Some((copied, at)) => {
+                source = copied;
+                write = at;
+            }
+            None => return false,
+        }
+    }
+    let mut local = local;
+    while let Some((block, index)) = single_use(local) {
+        let next = match body.blocks[block].statements.get(index) {
+            Some(Statement {
+                kind: StatementKind::Assign(place, rvalue),
+                ..
+            }) => match (&**rvalue, place.as_local()) {
+                (
+                    Rvalue::Use(Operand::Copy(copied, _))
+                    | Rvalue::Subtype(Operand::Copy(copied, _)),
+                    Some(next),
+                ) if copied.as_local() == Some(local) && body.is_lent(next) => next,
+                _ => break,
+            },
+            _ => break,
+        };
+        local = next;
+    }
     if !simply_stable_path(file, body, source) {
         return false;
     }
@@ -2758,7 +2898,7 @@ fn check_lent(file: &MirFile, body: &Body, recorded: Option<&[bool]>) -> Vec<Str
         // that gives it without a count.
         let written = match body.blocks[*write_block].statements.get(*write_index) {
             Some(write) => matches!(&write.kind, StatementKind::Assign(_, rvalue)
-                if matches!(**rvalue, Rvalue::Use(Operand::Copy(..)))
+                if matches!(**rvalue, Rvalue::Use(Operand::Copy(..)) | Rvalue::Subtype(Operand::Copy(..)))
                     || is_known_immediate(body, &file.types, rvalue)),
             None => matches!(&body.blocks[*write_block].terminator.kind,
                 TerminatorKind::Call { callee: Callee::Builtin(builtin), .. }
@@ -2772,13 +2912,19 @@ fn check_lent(file: &MirFile, body: &Body, recorded: Option<&[bool]>) -> Vec<Str
             continue;
         }
         // R1 (D5): a copy of a stable place needs no window without code, re-derived by scans
-        // of the whole body.
+        // of the whole body. A word made from a known immediate owns nothing, wherever it is
+        // used.
         if let Some(Statement {
             kind: StatementKind::Assign(_, rvalue),
             ..
         }) = body.blocks[*write_block].statements.get(*write_index)
         {
-            if let Rvalue::Use(Operand::Copy(source, _)) = &**rvalue {
+            if is_known_immediate(body, &file.types, rvalue) {
+                continue;
+            }
+            if let Rvalue::Use(Operand::Copy(source, _))
+            | Rvalue::Subtype(Operand::Copy(source, _)) = &**rvalue
+            {
                 if simply_stable(
                     file,
                     body,

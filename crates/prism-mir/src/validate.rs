@@ -505,7 +505,9 @@ impl Validator<'_> {
                         }
                         continue;
                     }
-                    let Rvalue::Use(Operand::Copy(source, _)) = &**rvalue else {
+                    let (Rvalue::Use(Operand::Copy(source, _))
+                    | Rvalue::Subtype(Operand::Copy(source, _))) = &**rvalue
+                    else {
                         self.report(format!(
                             "{} writes the lent _{} other than by a copy",
                             at, place.local.0
@@ -518,6 +520,15 @@ impl Validator<'_> {
                         if !crate::counts::is_counted(ty) {
                             self.report(format!("{} lends a {}, which is not counted", at, ty));
                         }
+                    }
+                    // An upcast of a lent temporary is typed as any upcast is.
+                    if matches!(**rvalue, Rvalue::Subtype(_)) {
+                        self.lent_copies.push(source.clone());
+                        if let Some(ty) = target {
+                            self.rvalue(rvalue, &ty, &at);
+                        }
+                        self.lent_copies.clear();
+                        continue;
                     }
                     if let Some(ty) = target {
                         self.expect(found, &ty, &format!("{} rvalue", at));
