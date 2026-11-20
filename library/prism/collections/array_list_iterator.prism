@@ -26,7 +26,7 @@ internal class ArrayListIterator<E>(private val list: ArrayList<E>) : MutableIte
     }
 
     override fun remove() {
-        if (lastReturned < 0) prism_rt_raise_no_such_element("remove() before next()")
+        if (lastReturned < 0) prism_rt_raise_illegal_state("")
         if (list.modifications != expected) prism_rt_raise_concurrent_modification()
         list.removeAt(lastReturned)
         cursor = lastReturned
@@ -54,3 +54,8 @@ private external fun prism_rt_raise_concurrent_modification(): Nothing
 // Raises `NoSuchElementException` with `message`.
 @TrackCaller
 private external fun prism_rt_raise_no_such_element(message: &String): Nothing
+
+// Raises `IllegalStateException` with `message`: `remove()` before `next()`, or twice after
+// one, as Java's `ArrayList.Itr.remove` raises it.
+@TrackCaller
+private external fun prism_rt_raise_illegal_state(message: &String): Nothing

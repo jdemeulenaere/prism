@@ -1,0 +1,16 @@
+// expect: ok
+// run: 101
+import /prism/collections/mutable_list_of
+import /prism/core
+
+// Java's `ArrayList.Itr.remove()` raises `IllegalStateException` when no `next()` came since
+// the last `remove()` (or none at all): the second `remove()` here, after the first removed 2.
+fun main() {
+    val xs = mutableListOf(1, 2, 3)
+    val walk = xs.iterator()
+    walk.next()
+    walk.next()
+    walk.remove()
+    println(xs)
+    walk.remove()
+}
