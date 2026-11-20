@@ -1,0 +1,20 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/state
+import /prism/compose/runtime/snapshot_mutation_policy
+import /prism/core
+
+// `SnapshotTests.changingAnEqualityPolicyStateToItsCurrentValueIsNotConsideredAChange`:
+// `boxInt(0)`, an object, is a `Boxed`; the change Compose counts is the recomposition.
+class Boxed(val value: Int)
+
+compose fun Show(s: State<Boxed>) { println("show ${s.value.value}") }
+
+fun main() {
+    val value = Boxed(0)
+    val state = mutableStateOf(value, referentialEqualityPolicy<Boxed>())
+    val c = composition { Show(state) }
+    state.value = value
+    println(c.recompose())
+}

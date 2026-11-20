@@ -22,7 +22,7 @@ Groups 3 and 4 were started on the local branch `state-objects-wip` and finished
 
 - [x] 3.1 `state.prism`, `snapshot_mutation_policy.prism`, `snapshot_state_list.prism`, `state_list_iterator.prism`; the two new files in `prism-library`'s table
 - [x] 3.2 One program first (the counter, then the todo app, headless, under the allocation check), then the examples' sessions; the todo model imports `count` and `index_of_first`
-- [ ] 3.3 Compose's tests ported as fixtures under `compose`: the cases of `SnapshotStateListTests.kt` that Prism's `MutableList` reaches (reads, writes, iteration, `remove` through the iterator, concurrent modification, `toList`, `removeRange`, equality by identity), and the policies (`structural`, `referential`, `neverEqual`), each expected line Kotlin's
+- [x] 3.3 Compose's tests ported as fixtures under `compose` (the third implementer): 26 cases of `SnapshotStateListTests.kt` and 7 of `SnapshotTests.kt`, each named after its test (`compose-s-state-list-tests--<test>`, `compose-s-state-tests--<test>`), each expected line what the Kotlin test asserts; what they found is fixed (the state list's `set` of an equal element and its `toString` as Compose's, `ArrayList`'s iterator raising `IllegalStateException`); what is skipped and why in `design.md`, "The third implementer"
 - [x] 3.4 `examples/`: models hold states as properties; `&` dropped where a state or a state list is a parameter; `example-apps` scenarios follow
 
 ## 4. Fixtures, inline sources and dumps (D8)
@@ -38,8 +38,8 @@ Groups 3 and 4 were started on the local branch `state-objects-wip` and finished
 - [x] 4b.2 Open Question 2: a kept word is compared by identity, a string and a box of a number by value; a closure's captured word too (its own commit before the library)
 - [x] 4b.3 Open Question 1: members track their caller (D10), the four location cases back to the program's write
 - [x] 4b.4 Open Question 3: `mutableStateOf` stays two overloads (D3, unchanged)
-- [ ] 4b.5 Open Question 5: the loop over a state list walks its `ArrayList` (D11): designed, not built
-- [ ] 4b.6 Task 3.3 is still open: Compose's tests not ported
+- [x] 4b.5 Open Question 5: the loop over a state list walks its `ArrayList` (D11): built by the third implementer, with the owner's decision on its `hasNext()` read against Compose's source (Open Question 6)
+- [x] 4b.6 Task 3.3: Compose's tests ported (the third implementer)
 
 ## 5. Measurements and documents
 

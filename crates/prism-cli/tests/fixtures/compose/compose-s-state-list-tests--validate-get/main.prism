@@ -1,0 +1,10 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime/snapshot_state_list
+import /prism/core
+
+// `SnapshotStateListTests.validateGet`.
+fun main() {
+    val list = mutableStateListOf(0, 1, 2, 3)
+    for (i in 0..3) println(list[i] == i)
+}

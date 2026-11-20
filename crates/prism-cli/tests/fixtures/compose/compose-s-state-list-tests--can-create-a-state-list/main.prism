@@ -1,0 +1,10 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime/snapshot_state_list
+import /prism/core
+
+// `SnapshotStateListTests.canCreateAStateList`.
+fun main() {
+    val list = mutableStateListOf<Any>()
+    println(list.size)
+}

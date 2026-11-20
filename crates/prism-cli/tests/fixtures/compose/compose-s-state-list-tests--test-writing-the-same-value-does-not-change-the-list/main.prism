@@ -1,0 +1,20 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/snapshot_state_list
+import /prism/core
+
+// `SnapshotStateListTests.testWritingTheSameValueDoesNotChangeTheList`: setting each element to
+// the value it holds changes nothing, so it recomposes nothing (Compose observes no change).
+compose fun Sum(s: SnapshotStateList<Int>) {
+    var sum = 0
+    for (x in s) sum += x
+    println("sum $sum")
+}
+
+fun main() {
+    val state = mutableStateListOf(0, 1, 2, 3)
+    val c = composition { Sum(state) }
+    for (i in 0..3) state[i] = i
+    println(c.recompose())
+}

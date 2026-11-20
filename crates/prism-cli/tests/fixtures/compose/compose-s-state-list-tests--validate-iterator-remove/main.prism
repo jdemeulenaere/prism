@@ -1,0 +1,18 @@
+// expect: ok
+// run: 101
+import /prism/collections/mutable_list_of
+import /prism/compose/runtime/snapshot_state_list
+import /prism/core
+
+// `SnapshotStateListTests.validateIterator_remove`: the test runs its block on a copy of the
+// list, a `MutableList`, first, whose iterator raises `IllegalStateException` at the second
+// `remove()`, which is what it asserts.
+fun main() {
+    val normalList = mutableListOf(0, 1, 2, 3, 4)
+    val iterator = normalList.iterator()
+    iterator.next()
+    iterator.next()
+    iterator.remove()
+    println(normalList)
+    iterator.remove()
+}

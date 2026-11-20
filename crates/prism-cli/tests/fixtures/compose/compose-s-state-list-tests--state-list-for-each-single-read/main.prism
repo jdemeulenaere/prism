@@ -1,0 +1,22 @@
+// expect: ok
+// run: 0
+import /prism/collections/for_each
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/snapshot_state_list
+import /prism/core
+
+// `SnapshotStateListTests.stateList_forEach_singleRead`: `forEach` visits each element, and its
+// loop registers the read once (Compose counts one read observed); here the read is seen as the
+// composable that a change recomposes.
+compose fun Count(list: SnapshotStateList<Int>) {
+    var count = 0
+    list.forEach { count += 1 }
+    println("count $count")
+}
+
+fun main() {
+    val list = mutableStateListOf(0, 1, 2, 3)
+    val c = composition { Count(list) }
+    list.add(4)
+    println(c.recompose())
+}

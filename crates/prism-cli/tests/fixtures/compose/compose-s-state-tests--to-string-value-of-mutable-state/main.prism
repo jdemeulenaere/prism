@@ -1,0 +1,12 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime/state
+import /prism/core
+
+// `SnapshotTests.toStringValueOfMutableState`.
+fun main() {
+    val state = mutableStateOf(10)
+    println(state.toString() == "MutableState(value=10)@" + state.hashCode().toString())
+    state.value = 20
+    println(state.toString() == "MutableState(value=20)@" + state.hashCode().toString())
+}

@@ -1,0 +1,11 @@
+// expect: ok
+// run: 101
+import /prism/compose/runtime/snapshot_state_list
+import /prism/core
+
+// `SnapshotStateListTests.validateGet_IndexOutOfBound`: `list[4]` raises
+// `IndexOutOfBoundsException`.
+fun main() {
+    val list = mutableStateListOf(0, 1, 2, 3)
+    println(list[4])
+}

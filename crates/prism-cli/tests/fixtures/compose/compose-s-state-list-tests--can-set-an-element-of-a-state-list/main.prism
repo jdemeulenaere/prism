@@ -1,0 +1,21 @@
+// expect: ok
+// run: 0
+import /prism/collections/{list, mutable_list_of}
+import /prism/compose/runtime/snapshot_state_list
+import /prism/core
+
+// `SnapshotStateListTests.canSetAnElementOfAStateList`; `SnapshotStateList(7) { it }` is
+// written as the list of its elements.
+// The test's `expected`: the sizes, then each element, compared.
+fun expected(expected: List<Int>, actual: List<Int>) {
+    println(expected.size == actual.size)
+    for (i in 0..expected.size - 1) println(expected[i] == actual[i])
+}
+
+fun main() {
+    val list = mutableStateListOf(0, 1, 2, 3, 4, 5, 6)
+    val normalList = mutableListOf(0, 1, 2, 3, 4, 5, 6)
+    list[2] = 100
+    normalList[2] = 100
+    expected(normalList, list)
+}

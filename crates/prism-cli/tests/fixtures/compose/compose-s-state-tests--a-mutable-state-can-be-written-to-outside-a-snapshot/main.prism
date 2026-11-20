@@ -1,0 +1,12 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime/state
+import /prism/core
+
+// `SnapshotTests.aMutableStateCanBeWrittenToOutsideASnapshot`; `by` is `.value`.
+fun main() {
+    val state = mutableStateOf("0")
+    println(state.value)
+    state.value = "1"
+    println(state.value)
+}

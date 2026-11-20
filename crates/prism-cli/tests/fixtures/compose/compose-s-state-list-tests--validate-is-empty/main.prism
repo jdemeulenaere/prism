@@ -1,0 +1,12 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime/snapshot_state_list
+import /prism/core
+
+// `SnapshotStateListTests.validateIsEmpty`.
+fun main() {
+    val list = mutableStateListOf(0, 1, 2)
+    println(list.isEmpty())
+    val emptyList = mutableStateListOf<Any>()
+    println(emptyList.isEmpty())
+}

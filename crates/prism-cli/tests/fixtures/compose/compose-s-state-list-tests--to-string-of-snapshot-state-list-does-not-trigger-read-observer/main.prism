@@ -1,0 +1,23 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/snapshot_state_list
+import /prism/core
+
+// `SnapshotStateListTests.toStringOfSnapshotStateListDoesNotTriggerReadObserver`: a read of the
+// list registers its composable, which a change recomposes; `toString()` registers none.
+compose fun Size(s: SnapshotStateList<Int>) { println("size ${s.size}") }
+
+compose fun Text(s: SnapshotStateList<Int>) {
+    val text = s.toString()
+    println("text")
+}
+
+fun main() {
+    val state = mutableStateListOf<Int>(0)
+    val normalReads = composition { Size(state) }
+    val toStringReads = composition { Text(state) }
+    state.add(1)
+    println(normalReads.recompose())
+    println(toStringReads.recompose())
+}

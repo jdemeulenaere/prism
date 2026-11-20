@@ -1,0 +1,20 @@
+// expect: ok
+// run: 0
+import /prism/collections/{list, list_of, mutable_list_of}
+import /prism/compose/runtime/snapshot_state_list
+import /prism/core
+
+// `SnapshotStateListTests.canRemoveAllFromAStateList`.
+// The test's `expected`: the sizes, then each element, compared.
+fun expected(expected: List<Int>, actual: List<Int>) {
+    println(expected.size == actual.size)
+    for (i in 0..expected.size - 1) println(expected[i] == actual[i])
+}
+
+fun main() {
+    val list = mutableStateListOf(0, 1, 2, 3, 4, 5)
+    val normalList = mutableListOf(0, 1, 2, 3, 4, 5)
+    list.removeAll(listOf(2, 4))
+    normalList.removeAll(listOf(2, 4))
+    expected(normalList, list)
+}

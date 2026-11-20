@@ -1,0 +1,35 @@
+// expect: ok
+// run: 0
+import /prism/collections/{list, reverse, sort_in_place, to_list}
+import /prism/compose/runtime/snapshot_state_list
+import /prism/core
+
+// `SnapshotStateListTests.canSortTheList`; its `shuffle()`, random and not in Prism's library, is a
+// `reverse()` here, which leaves the list as far from sorted.
+// The test's `validate`: the block on a copy of the list, a `MutableList`, then on the list,
+// and the two compared as `expected` compares them.
+fun validate(list: MutableList<Int>, block: (MutableList<Int>) -> Unit) {
+    val normalList = list.toMutableList()
+    block(normalList)
+    block(list)
+    println(normalList.size == list.size)
+    var same = true
+    for (i in 0..normalList.size - 1) {
+        if (normalList[i] != list[i]) same = false
+    }
+    println(same)
+}
+
+// `SnapshotStateList(size) { it }`, which Prism's state list does not have.
+fun stateListOfIndices(size: Int): SnapshotStateList<Int> {
+    val list = mutableStateListOf<Int>()
+    for (i in 0..size - 1) list.add(i)
+    return list
+}
+
+fun main() {
+    validate(stateListOfIndices(100)) { list ->
+        list.reverse()
+        list.sort()
+    }
+}

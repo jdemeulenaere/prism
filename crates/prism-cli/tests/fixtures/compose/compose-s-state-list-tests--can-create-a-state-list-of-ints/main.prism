@@ -1,0 +1,11 @@
+// expect: ok
+// run: 0
+import /prism/collections/for_each
+import /prism/compose/runtime/snapshot_state_list
+import /prism/core
+
+// `SnapshotStateListTests.canCreateAStateListOfInts`.
+fun main() {
+    val list = mutableStateListOf(0, 1, 2, 3, 4)
+    list.forEachIndexed { index, item -> println(index == item) }
+}

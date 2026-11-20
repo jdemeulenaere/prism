@@ -1,0 +1,17 @@
+// expect: ok
+// run: 101
+import /prism/compose/runtime/snapshot_state_list
+import /prism/core
+
+// The block of `SnapshotStateListTests.validateIterator_remove` on the state list itself:
+// Compose's `StateListIterator.remove()` calls `removeAt(lastRequested)`, `-1` after a
+// `remove()`, which raises `IndexOutOfBoundsException`.
+fun main() {
+    val list = mutableStateListOf(0, 1, 2, 3, 4)
+    val iterator = list.iterator()
+    iterator.next()
+    iterator.next()
+    iterator.remove()
+    println(list.toList())
+    iterator.remove()
+}

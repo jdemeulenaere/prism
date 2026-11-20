@@ -1,0 +1,13 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime/snapshot_state_list
+import /prism/core
+
+// `SnapshotStateListTests.canRemoveFromAStateList`.
+fun main() {
+    val list = mutableStateListOf(0, 1, 2)
+    list.remove(1)
+    println(list.size)
+    println(list[0])
+    println(list[1])
+}

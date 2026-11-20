@@ -1,0 +1,12 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime/snapshot_state_list
+import /prism/core
+
+// `SnapshotStateListTests.canModifyAStateList_addIndex`.
+fun main() {
+    val list = mutableStateListOf(0, 1, 2)
+    list.add(0, 3)
+    println(list.size)
+    println(list[0])
+}

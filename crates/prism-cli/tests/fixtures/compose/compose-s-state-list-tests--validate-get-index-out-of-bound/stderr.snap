@@ -1,0 +1,2 @@
+panic: IndexOutOfBoundsException: Index 4 out of bounds for length 4
+  at prism/compose/runtime/snapshot_state_list.prism:55:16

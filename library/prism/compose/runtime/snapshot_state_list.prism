@@ -116,11 +116,16 @@ public class SnapshotStateList<T> : MutableList<T> {
 
     override fun retainAll(elements: Collection<T>): Boolean = changed(items.retainAll(elements))
 
+    // Compose's `set` changes the list only when the element differs from the one it holds
+    // (its `conditionalUpdate` compares the lists), and gives back the one it held.
     override fun set(index: Int, element: T): T {
         prism_compose_check_write()
-        val replaced = items.set(index, element)
-        prism_compose_observable_write(observer.word)
-        return replaced
+        val held = items.get(index)
+        if (held != element) {
+            items.set(index, element)
+            prism_compose_observable_write(observer.word)
+        }
+        return held
     }
 
     // Removes the elements from `fromIndex` to `toIndex`, exclusive, as Compose's `removeRange`.
@@ -142,8 +147,8 @@ public class SnapshotStateList<T> : MutableList<T> {
 
     override fun equals(other: Any?): Boolean = other === this
 
+    // Compose's `toString` reads the current record without registering a read.
     override fun toString(): String {
-        observeRead()
         val text = collectionText(items, items.iterator())
         return "SnapshotStateList(value=" + text + ")@" + hashCode().toString()
     }

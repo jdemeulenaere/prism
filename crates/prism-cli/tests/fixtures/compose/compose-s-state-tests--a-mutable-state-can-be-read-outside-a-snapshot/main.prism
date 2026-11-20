@@ -1,0 +1,10 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime/state
+import /prism/core
+
+// `SnapshotTests.aMutableStateCanBeReadOutsideASnapshot`; `by`, not in Prism, is `.value`.
+fun main() {
+    val state = mutableStateOf("")
+    println(state.value == "")
+}

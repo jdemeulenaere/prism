@@ -1,0 +1,13 @@
+// expect: ok
+// run: 0
+import /prism/collections/for_each
+import /prism/compose/runtime/snapshot_state_list
+import /prism/core
+
+// `SnapshotStateListTests.canModifyAStateList_add`.
+fun main() {
+    val list = mutableStateListOf(0, 1, 2)
+    list.add(3)
+    println(list.size)
+    list.forEachIndexed { index, item -> println(index == item) }
+}

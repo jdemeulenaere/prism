@@ -1,0 +1,24 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/state
+import /prism/core
+
+// `SnapshotTests.toStringOfMutableStateDoesNotTriggerReadObserver`, over `mutableStateOf` for its
+// `mutableIntStateOf`, which Prism does not have: a read registers the composable, `toString()`
+// does not.
+compose fun Value(s: State<Int>) { println("value ${s.value}") }
+
+compose fun Text(s: State<Int>) {
+    val text = s.toString()
+    println("text")
+}
+
+fun main() {
+    val state = mutableStateOf(0)
+    val normalReads = composition { Value(state) }
+    val toStringReads = composition { Text(state) }
+    state.value = 1
+    println(normalReads.recompose())
+    println(toStringReads.recompose())
+}
