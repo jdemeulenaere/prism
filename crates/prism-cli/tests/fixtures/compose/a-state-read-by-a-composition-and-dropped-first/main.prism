@@ -1,0 +1,16 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/core
+
+compose fun Show(s: State<Int>) { println("show ${s.value}") }
+
+fun main() {
+    val c = composition {
+        val s = remember { mutableStateOf(1) }
+        Show(s)
+    }
+    println("done")
+}

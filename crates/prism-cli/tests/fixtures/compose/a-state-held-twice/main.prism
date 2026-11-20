@@ -1,0 +1,13 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime/state
+import /prism/core
+
+fun main() {
+    val s = mutableStateOf(1)
+    val t = s
+    t.value = 2
+    println(s.value)
+    println(s == t)
+    println(s == mutableStateOf(2))
+}

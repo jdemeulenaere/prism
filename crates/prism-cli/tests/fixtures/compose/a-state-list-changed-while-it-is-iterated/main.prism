@@ -1,0 +1,11 @@
+// expect: ok
+// run: 101
+import /prism/compose/runtime/snapshot_state_list
+import /prism/core
+
+fun main() {
+    val s = mutableStateListOf(1, 2, 3)
+    for (x in s) {
+        if (x == 1) s.add(4)
+    }
+}

@@ -175,10 +175,12 @@ struct Record {
 /// started in the body of `LayoutNode`, which sets its policy and modifier itself, instead of
 /// through `Node` and an update closure of its own. The typing frame is 3.8 % lighter since
 /// `kotlin-collections` (tasks 5.2 and 5.3): the screen's loop reads each item, an object, out
-/// of the state list's `ArrayList` by index, where it read an `Rc` through the old list.
+/// of the state list's `ArrayList` by index, where it read an `Rc` through the old list. The
+/// counter's click allocates 2 since `state-objects`: a state holds its `Int` as an immediate
+/// word of its object, where a write allocated an `Rc` for the new value.
 const COUNTER_CLICK: Record = Record {
     instructions: 66_913,
-    allocations: 3,
+    allocations: 2,
 };
 const TODO_TOGGLE: Record = Record {
     instructions: 3_888_316,

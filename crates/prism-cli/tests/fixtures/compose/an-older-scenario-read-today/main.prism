@@ -1,0 +1,15 @@
+// expect: ok
+// run: 0
+// A scenario written as `compose fun Label(count: &State<Int>)` is read without the `&`.
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/state
+import /prism/core
+
+compose fun Label(count: State<Int>) { println("label ${count.value}") }
+
+fun main() {
+    val count = mutableStateOf(1)
+    val c = composition { Label(count) }
+    count.value = 2
+    println(c.recompose())
+}

@@ -1,0 +1,4 @@
+window 400x300
+  box #1 0,0 112x40 contentColor #FFFFFFFF background(#FF6750A4 RoundedCorner(50%)) clickable(Button)
+    row #2 0,0 112x40 arrangement Center alignment CenterVertically defaultMinSize(58x40) padding(24,8,24,8)
+      text #3 24,10 64x20 "Count: 2"

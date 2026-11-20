@@ -1,0 +1,16 @@
+// expect: ok
+// run: 0
+import /prism/collections/list_of
+import /prism/compose/runtime/state
+import /prism/core
+
+class Todo(val title: String) {
+    val done: MutableState<Boolean> = mutableStateOf(false)
+}
+
+fun main() {
+    val todos = listOf(Todo("a"), Todo("b"))
+    todos[1].done.value = true
+    println(todos[0].done.value)
+    println(todos[1].done.value)
+}

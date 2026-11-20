@@ -1,0 +1,12 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime/state
+import /prism/core
+
+data class Point(val x: Int)
+
+fun main() {
+    val p = mutableStateOf(Point(1))
+    p.value = p.value.copy(x = 2)
+    println(p.value.x)
+}

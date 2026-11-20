@@ -37,7 +37,3 @@ The library MAY use eight annotations: `@ExplicitGroupsComposable` on a `compose
 #### Scenario: A function that drives compositions
 - **WHEN** a library test module `/prism/test` declares `@DrivesComposition public fun drive(): Unit {}`, and a workspace file importing it declares `compose fun Screen() { drive() }` and `fun later() { drive() }`
 - **THEN** the type checker emits `E4030` at `drive` in `Screen`, and accepts `later`
-
-#### Scenario: A state's setter tracks its caller
-- **WHEN** `prism abi` prints the ABI of `/prism/compose/runtime/state`
-- **THEN** `MutableState`'s property `value` is marked `@TrackCaller`, and a write of it during a pass is located at the program's write (compose, "State Writes During a Pass Are Runtime Errors")

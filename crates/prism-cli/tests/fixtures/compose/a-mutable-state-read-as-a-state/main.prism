@@ -1,0 +1,11 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime/state
+import /prism/core
+
+fun show(s: State<Int>): String = "n = ${s.value}"
+
+fun main() {
+    val s = mutableStateOf(3)
+    println(show(s))
+}

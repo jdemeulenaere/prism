@@ -1,0 +1,12 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime/state
+import /prism/core
+
+fun main() {
+    val name = mutableStateOf("a" + "b")
+    val before = name.value
+    name.value = "c" + "d"
+    println(before)
+    println(name.value)
+}

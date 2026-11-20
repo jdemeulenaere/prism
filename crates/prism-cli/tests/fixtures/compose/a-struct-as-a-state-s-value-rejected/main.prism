@@ -1,0 +1,6 @@
+// expect: E4048
+import /prism/compose/runtime/state
+
+struct Point { val x: Int }
+
+fun main() { val p = mutableStateOf(Point(1)) }

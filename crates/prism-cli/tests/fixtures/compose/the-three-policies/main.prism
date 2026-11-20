@@ -1,0 +1,25 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/state
+import /prism/compose/runtime/snapshot_mutation_policy
+import /prism/core
+
+data class P(val x: Int)
+
+compose fun Show(s: State<P>) { println("show ${s.value.x}") }
+
+fun main() {
+    val structural = mutableStateOf(P(1))
+    val referential = mutableStateOf(P(1), referentialEqualityPolicy<P>())
+    val never = mutableStateOf(P(1), neverEqualPolicy<P>())
+    val a = composition { Show(structural) }
+    val b = composition { Show(referential) }
+    val c = composition { Show(never) }
+    structural.value = P(1)
+    referential.value = P(1)
+    never.value = P(1)
+    println(a.recompose())
+    println(b.recompose())
+    println(c.recompose())
+}

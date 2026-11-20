@@ -1,0 +1,17 @@
+// expect: ok
+// run: 0
+import /prism/collections/list_of
+import /prism/compose/runtime/state
+import /prism/core
+
+fun f(a: MutableState<List<Int>>, b: MutableState<List<Int>>) {
+    val items = a.value
+    b.value = listOf()
+    println(items.size)
+}
+
+fun main() {
+    val s = mutableStateOf(listOf(1))
+    f(s, s)
+    println(s.value.size)
+}

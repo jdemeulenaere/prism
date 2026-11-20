@@ -1,0 +1,4 @@
+// expect: E4048
+import /prism/compose/runtime/state
+
+fun main() { val s = mutableStateOf({ 0 }) }
