@@ -157,8 +157,8 @@ impl CodeUnit {
             // counted file (`count_file`) carries its own.
             // The runs of the body, which the pass and the lowering both read.
             let continued = prism_mir::counts::continued_blocks(body);
-            let lent = if file.phase == prism_mir::MirPhase::Counted {
-                Vec::new()
+            let (lent, rewritten) = if file.phase == prism_mir::MirPhase::Counted {
+                (Vec::new(), None)
             } else {
                 prism_mir::counts::lent_locals_in(
                     file,
@@ -168,6 +168,7 @@ impl CodeUnit {
                     prism_mir::counts::run_decisions(),
                 )
             };
+            let body = rewritten.as_ref().unwrap_or(body);
             BodyLowering::lower(
                 &mut context,
                 body,

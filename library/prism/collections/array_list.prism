@@ -67,9 +67,9 @@ public class ArrayList<E>(initialCapacity: Int) : MutableList<E> {
     override fun add(element: E): Boolean {
         modifications += 1
         val count = length
-        var words = storage // one share of the array on the common path
-        if (count == words.size) words = grow(count + 1)
-        words.set(count, element)
+        // `storage` read where used, each read fused with its use: no share is held across `grow`
+        if (count == storage.size) grow(count + 1)
+        storage.set(count, element)
         length = count + 1
         return true
     }
@@ -118,9 +118,8 @@ public class ArrayList<E>(initialCapacity: Int) : MutableList<E> {
 
     override fun set(index: Int, element: E): E {
         if (index < 0 || index >= length) prism_rt_raise_index_out_of_bounds(index, length)
-        val words = storage
-        val replaced = words.get(index)
-        words.set(index, element)
+        val replaced = storage.get(index)
+        storage.set(index, element)
         return replaced as E
     }
 
@@ -157,13 +156,12 @@ public class ArrayList<E>(initialCapacity: Int) : MutableList<E> {
     }
 
     // Gives a new array for at least `minimum` elements: half as many again, at least 10.
-    private fun grow(minimum: Int): WordArray {
+    private fun grow(minimum: Int) {
         val old = storage
         var capacity = old.size + old.size / 2
         if (capacity < minimum) capacity = minimum
         if (capacity < 10) capacity = 10
         storage = old.copyOf(capacity)
-        return storage
     }
 
     override fun equals(other: Any?): Boolean {

@@ -90,7 +90,7 @@ fn hazards(seed: u64, program: &mut Program) {
         let declarations = &mut program.declarations;
         let main = &mut program.main;
         let expected = &mut program.expected;
-        match rng.below(11) {
+        match rng.below(13) {
             // A callee assigns the property its argument was read from.
             0 => {
                 writeln!(
@@ -216,6 +216,31 @@ fn hazards(seed: u64, program: &mut Program) {
                 )
                 .unwrap();
                 expected.push(c + b + b + c);
+            }
+            // A local given to a constructor that drops it, a lent part of it read before and
+            // lent to the call after (R3 may not hand it on).
+            11 => {
+                writeln!(
+                    declarations,
+                    "class Unwrap{n}(holder: Holder) {{\n    val id: Int = holder.fixed.id + 1\n}}\nfun take{n}(c: Child, u: Unwrap{n}): Int = c.id * 100 + u.id"
+                )
+                .unwrap();
+                writeln!(
+                    main,
+                    "    val l{n} = Holder(Child({a}), Child({b}))\n    println(take{n}(l{n}.fixed, Unwrap{n}(l{n})))"
+                )
+                .unwrap();
+                expected.push(b * 100 + b + 1);
+            }
+            // A local handed on at its last use in each iteration, read back through what keeps
+            // it (R3 moves it, and the drop at the iteration's end goes).
+            12 => {
+                writeln!(
+                    main,
+                    "    var kept{n} = 0\n    for (i in 0..<3) {{\n        val l{n} = Holder(Child({a}), Child({b}))\n        val k{n} = Hook(i, l{n})\n        kept{n} += k{n}.holder.fixed.id + k{n}.holder.child.id + k{n}.id\n    }}\n    println(kept{n})"
+                )
+                .unwrap();
+                expected.push(3 * (a + b) + 3);
             }
             // A release that frees an object holding the next read's holder.
             _ => {

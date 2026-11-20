@@ -1137,6 +1137,8 @@ const COUNTED_SCENARIOS: &[&str] = &[
     "the-phase-and-the-marks",
     "a-val-path-from-a-parameter-is-lent",
     "a-local-written-in-the-argument-list-is-retained",
+    "a-local-stored-at-its-last-use",
+    "a-last-use-in-a-branch-keeps-its-share",
 ];
 
 /// The scenarios of the `mir` spec whose cases must hold a `naive-counted-mir.snap`, the

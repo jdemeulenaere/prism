@@ -1,0 +1,14 @@
+// expect: ok
+
+// The write is in a branch, another run than `n`'s drop: it shares `n`, which is dropped where
+// its scope ends (`count-optimizer`, R3's first cut).
+class Node(val id: Int)
+
+class Holder {
+    var node: Node? = null
+}
+
+fun f(h: Holder, c: Boolean) {
+    val n = Node(1)
+    if (c) h.node = n
+}

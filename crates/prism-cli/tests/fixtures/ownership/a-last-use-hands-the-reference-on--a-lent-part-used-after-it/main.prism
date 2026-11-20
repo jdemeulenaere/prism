@@ -1,0 +1,37 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+// `l` is given to a constructor that drops it, while `l.fixed`, read before, is lent to the
+// call after it: the share is not a last use (`count-optimizer`, R3: no lent value rooted at
+// the local used at or after the share). In `kept`, `l` is handed on to `Box` and read through
+// it after: the box holds the count `l` gave it.
+class Child(val id: Int)
+
+class Holder(val fixed: Child)
+
+class Unwrap(holder: Holder) {
+    val id: Int = holder.fixed.id + 1
+}
+
+fun g(c: Child, u: Unwrap): Int = c.id * 10 + u.id
+
+fun lent(): Int {
+    val l = Holder(Child(4))
+    return g(l.fixed, Unwrap(l))
+}
+
+class Box(val holder: Holder)
+
+fun check(b: Box, divisor: Int): Int = b.holder.fixed.id / divisor
+
+fun kept(divisor: Int): Int {
+    val l = Holder(Child(6))
+    val b = Box(l)
+    return check(b, divisor)
+}
+
+fun main() {
+    println(lent())
+    println(kept(2))
+}

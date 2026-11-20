@@ -1,0 +1,17 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+// `n` is moved into the constructor's argument and not dropped (`count-optimizer`, R3).
+class Node(val id: Int)
+
+class Box(val node: Node)
+
+fun wrap(): Box {
+    val n = Node(3)
+    return Box(n)
+}
+
+fun main() {
+    println(wrap().node.id)
+}

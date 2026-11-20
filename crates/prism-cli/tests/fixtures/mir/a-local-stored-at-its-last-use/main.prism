@@ -1,0 +1,12 @@
+// expect: ok
+
+// `n`'s last use in its run is the constructor's argument, and its drop is its next mention:
+// the share is a move, and `n` has no drop (`count-optimizer`, R3).
+class Node(val id: Int)
+
+class Box(val node: Node)
+
+fun f(): Box {
+    val n = Node(1)
+    return Box(n)
+}

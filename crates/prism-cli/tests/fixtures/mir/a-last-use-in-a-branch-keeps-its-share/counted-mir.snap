@@ -1,0 +1,71 @@
+module main
+phase counted
+fun main::Node(_1: Int, _2: Long): Rc<Node> @5:1
+  local _0: Rc<Node> (return)
+  local _1 id: Int (argument)
+  local _2 #location: Long (argument)
+  local _3 this: Rc<Node> (user)
+  bb0:
+    storage_live _3 @5:7
+    _3 = call builtin object(Node) -> bb1 @5:7
+  bb1:
+    (*_3).id = copy _1 @5:12
+    _0 = move _3 @5:7
+    storage_dead _3 @5:1
+    return @5:1
+fun main::Holder(_1: Long): Rc<Holder> @7:1
+  local _0: Rc<Holder> (return)
+  local _1 #location: Long (argument)
+  local _2 this: Rc<Holder> (user)
+  bb0:
+    storage_live _2 @7:7
+    _2 = call builtin object(Holder) -> bb1 @7:7
+  bb1:
+    (*_2).node = const null @8:5
+    _0 = move _2 @7:7
+    storage_dead _2 @7:1
+    return @7:1
+fun main::f(_1: Rc<Holder>, _2: Boolean): Unit @11:1
+  local _0: Unit (return)
+  local _1 h: Rc<Holder> (argument, lent)
+  local _2 c: Boolean (argument)
+  local _3 n: Rc<Node> (user)
+  local _4: Rc<Node>? (temporary)
+  local _5: Rc<Node> (temporary)
+  local _6: Long (access record)
+  local _7: Rc<Node>? (temporary)
+  bb0:
+    _6 = const -1L @11:1
+    storage_live _3 @12:5
+    _3 = call main::Node(const 1, const caller_location) -> bb1 @12:13
+  bb1:
+    switch copy _2 [0 -> bb3, otherwise -> bb2] @13:9
+  bb2:
+    storage_live _4 @13:21
+    storage_live _5 @13:21
+    _5 = share _3 @13:21
+    _4 = wrap move _5 @13:21
+    storage_dead _5 @13:21
+    _6 = access begin exclusive (*_1).node @13:12
+    storage_live _7 @13:12
+    _7 = share (*_1).node @13:12
+    drop (*_1).node -> bb4 @13:12
+  bb3:
+    goto -> bb6 @13:5
+  bb4:
+    (*_1).node = move _4 @13:12
+    access end _6 @13:12
+    _6 = const -1L @13:12
+    drop _7 -> bb5 @13:12
+  bb5:
+    storage_dead _7 @13:12
+    storage_dead _4 @13:12
+    goto -> bb6 @13:5
+  bb6:
+    _0 = const () @11:30
+    drop _3 -> bb7 @14:1
+  bb7:
+    storage_dead _3 @14:1
+    goto -> bb8 @11:1
+  bb8:
+    return @11:1
