@@ -145,7 +145,7 @@ The owner's decision 5 asks that a `for` over a `SnapshotStateList` allocate not
 | `expected = arrayListModifications(&collection)`, once | `private var structure = stateList.structure` |
 | `limit = arrayListLength(&collection)`, once | `list.size` (the copy's size, which only the iterator's own `add`/`remove`/`set` refresh) |
 | head: `cursor >= limit`, to the exit first | `hasNext() = index < list.size - 1` (`cursor` is `index + 1`) |
-| `arrayListNext(&collection, cursor, expected)`, the `ArrayList` form's own step block: the count's check, then the word at the cursor | `next()`: `validateModification()` (`ConcurrentModificationException`), `validateRange(newIndex, list.size)`, `list[newIndex]` |
+| `arrayListNext(&collection, cursor, expected)`, the `ArrayList` form's step in a block of its own (a block both tests reached cost the `ArrayList` path 2 instructions an element, measured): the count's check, then the word at the cursor | `next()`: `validateModification()` (`ConcurrentModificationException`), `validateRange(newIndex, list.size)`, `list[newIndex]` |
 | `cursor = cursor + 1` | `index = newIndex` |
 | the collection's local dropped at the loop's end: the list's share released | the iterator and its copy dropped |
 
@@ -216,6 +216,40 @@ Started from `state-objects-wip` (4,210 passed and 43 failed in `fixture_tests`,
 **Measured** (release, `PRISM_ASSERT_TIMING=1`, this branch's head): instances, counter 1 (`mutableStateOf<Int>`), todo 7 (four `mutableStateOf`, `mutableStateListOf`, `Iterable.count`, `Iterable.indexOfFirst`, `mutableListOf`: none a member). `app_frame_timing`: counter click 66,088 (2), -1.23 % of its record, its allocation record rewritten from 3 to 2 (no `Rc` for the new `Int`); todo toggle 4,100,472 / 4,104,644 paced (3), **+5.46 % / +5.56 %, missed** (the loop protocol over the state list in `Iterable.count`, D11); todo typing 6,522,359 / 6,523,866 (**4, missed**: the loop's iterator, D11), -0.13 % / -0.10 % in instructions; empty clicks equal; resize 19,523,866 (0), the open miss of `main`, unchanged. `cold_start_timing`: todo 212.9 M (bound 207 M, the open miss, 218.8 M on `main`), todo-warm 83.8 M, list 216.9 M, map-set 239.4 M, println 41.6 M. `compile_timing` (the whole suite): passed, no shape over a bound in instructions; over in time only, while other processes used 40 to 90 % of the cores, and reported undecided: `string-fields-4096` (count), `objects` (type, mir, borrow, lower), `sealed-whens` and `generic-overrides` (mir); `deep-hierarchies` and `object-expressions`, over in time on the first implementer's run, were within on this one.
 
 **Not done**: D11 (the loop), so the toggle frame and the typing frame's allocation stay missed; task 3.3 (Compose's tests ported beside the library: only the delta's scenarios got cases, several of them Compose's `SnapshotStateListTests` in substance: iteration, removal through the iterator, concurrent modification); the documents of 5.2 and the archive.
+
+## The third implementer (2026-11-20)
+
+Started from `state-objects-library` (`44be019d`, 6,391 passed), with the owner's decision on D11's open question. Rebased on `main` at `2227b362` (the count optimizer's convention change) once D11 was built. Commits, in order:
+
+1. **Reject the library's annotations on class members in workspace files** (a plain fix, its own commit): Phase 1 looked for them on top-level declarations and struct fields only, so `@TrackCaller` on a member (D10) was open to any program. Case `standard-library/annotations-on-class-members-outside-the-bundled-library-rejected`, its scenario in the main spec.
+2. **D11, as built** (above), then **the state list's form under lent receivers**: after the rebase a member's receiver is lent, so `iterationList` borrows the collection, the loop drops the collection's share and keeps the list's in that local, and the third form walks the collection's local with the `ArrayList` form's step.
+3. **`IllegalStateException` from an `ArrayList` iterator's `remove()` before `next()`** (a plain fix the ported `validateIterator_remove` found: Prism raised `NoSuchElementException`).
+4. **Compose's tests (task 3.3)**, below.
+5. **The step in a block of its own, and the records**: a step block reached from both tests (the `ArrayList`'s and the state list's) cost the `ArrayList` path 2 instructions an element after the convention change (39.1 against 37.1 in `collection_timing`), so each form has its own step block again; the lighter frames recorded by the rule.
+
+**The two behaviours' cases** (`compose`, "A Loop Over a State List Ends as Compose's Iterator Does"): `--an-element-added-in-the-last-iteration` (a `for` over the class, over a `MutableList` parameter and `count { }` over a state list end after `3`, `4` and `5` without an error; the same edit of an `ArrayList` raises `ConcurrentModificationException`, status 101); `--the-list-made-as-short-as-the-cursor` (two elements removed at the second of four: an `ArrayList` ends after `2`, the state list raises) and `--…-in-a-loop-over-the-class`. Every expected line is read from `java.util.ArrayList.Itr` (`hasNext() = cursor != size`, `next()` checks `modCount` first) and from `StateListIterator` (`hasNext() = index < list.size - 1` over the copy, `next()` calls `validateModification()` first). Plus `compose/a-composable-looping-over-a-state-list-recomposes-when-it-changes`, `mir/a-loop-over-a-state-list-in-mir`, six `standard-library/iteration-list-misused-in-the-library--*` cases, and the unit test of the tables fingerprint.
+
+**Compose's tests ported (task 3.3).** `SnapshotStateListTests.kt` has 66 tests; 25 are ported, as 26 cases `compose/compose-s-state-list-tests--<test>` (`validateIterator_remove` twice: the block on the copy, as the test runs it, and on the state list's own iterator, whose `remove()` after a `remove()` is Compose's `removeAt(-1)`, `IndexOutOfBoundsException`). Skipped, 41: the 23 `validate_subList*` tests and the 8 of `listIterator` (`validateListIterator*`, `validateIterator_previous_remove`, `canReverseUsingIterators`, `canIterateForwards`, `canIterateBackwards`), since Prism's `MutableList` has neither; the 8 of snapshots and threads (`stateListsCanBeSnapshot`, the five `concurrent*`, `modificationAcrossSnapshots`, `currentValueOfTheList`); `canCreateViaLambdaExtension` (the `SnapshotStateList(size) { }` constructor is not ported; other cases write the elements); `canShuffleTheList` (no `shuffle` or random source in the library; `canSortTheList` reverses instead of shuffling). From `SnapshotTests.kt`, the 7 tests of the mutable state that need no snapshot are ported as `compose/compose-s-state-tests--<test>` (creation, a read and a write outside a snapshot with `.value` for `by`, the equality and never-equal policies on a write of the held value, `toString` and its reads over `mutableStateOf` for `mutableIntStateOf`); every other test there takes a snapshot, a thread or a derived state, and is skipped. A read observer is seen as the recomposition a change gives (`readsOf` and `changesOf` have no Prism counterpart without snapshots). What they found, fixed as Compose's sources have it: the state list's `set` of an element equal to the one held changed and invalidated (Compose's `conditionalUpdate` compares the lists), its `toString` registered a read (Compose's reads the record without), and the `ArrayList` iterator's exception (commit 3).
+
+**Measured** (release, `PRISM_ASSERT_TIMING=1`, the final head unless said):
+
+| | branch before (main at `7b19cb1a`) | rebased, before D11 | after |
+|---|---|---|---|
+| todo toggle, back to back / paced (allocations) | 4,100,532 / 4,106,448 (3) | | 3,712,746 / 3,717,750 (2) |
+| todo typing, back to back / paced (allocations) | 6,522,407 / 6,526,100 (4) | | 6,170,690 / 6,175,046 (3) |
+| counter click (allocations) | 66,088 (2) | | 65,988 (2) |
+| empty clicks, counter / todo | 9,840 / 1,491,654 | | 9,842 / 1,491,656 |
+| todo resize (allocations 0) | 19,524,160 | 19,530,001 (one run) | 19,605,088 |
+| `for` over an `ArrayList`, an element, through an interface / as `ArrayList` | 35.1 / 35.1 | 37.1 / 37.0 | 37.1 / 37.0 |
+| cold start, todo (bound 207 M) | 212.9 M | | 215.5 M (main 217.5 M) |
+
+The records of the toggle (3,888,316, 3 allocations) and the typing frame (6,530,589) are rewritten by the rule, lower, with their reason in `app_frame_timing.rs`: the loops over the state list, the screen's `for` and `LeftCount`'s `count { }`, make no iterator and no interface call an element. **The resize frame is heavier, the open miss of `main` added to**: 19,605,088, **+75,087 (+0.38 %) over the rebased branch before D11** (19,530,001; `main` 19,529,980). Not explained: the `ArrayList` path's code per element is the one before D11 (`collection_timing`, above), and builds that differ in a part of D11 the resize never runs move it by tens of thousands of instructions: without the third form in interface loops at all it read 19,602,296, with the two `Bool` tests of the form (`isArrayList`, `hasIterationList`) 19,597,179, with the state list's test not a raise site unchanged, with a shared step block 19,577,048. What is measured: the third form's setup, a `limit` local and the form's `Int` add a constant per loop over an interface (about 7,000 loops a frame); the rest moves with the function's register allocation. Left for the reviewer: not found within this round.
+
+**Compile time.** COMPILE
+
+**Hot reload**: D11, above (the tables fingerprint). **`PRISM_INJECT=all`** on `vararg-parameters/elements-and-later-parameters--composable` passes on the rebased branch (kept words compared by identity, `fbaa3bd1`).
+
+**Not done**: the documents of 5.2, the archive (5.3), task 4.1's count. The resize frame's figure.
 
 ## Risks / Trade-offs
 

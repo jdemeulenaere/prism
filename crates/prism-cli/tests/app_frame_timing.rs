@@ -177,17 +177,21 @@ struct Record {
 /// `kotlin-collections` (tasks 5.2 and 5.3): the screen's loop reads each item, an object, out
 /// of the state list's `ArrayList` by index, where it read an `Rc` through the old list. The
 /// counter's click allocates 2 since `state-objects`: a state holds its `Int` as an immediate
-/// word of its object, where a write allocated an `Rc` for the new value.
+/// word of its object, where a write allocated an `Rc` for the new value. The toggle frame is
+/// 4.5 % lighter and allocates 2, and the typing frame 5.5 % lighter, since `state-objects` D11:
+/// a loop over a state list walks its `ArrayList` in place, where the cursor protocol called the
+/// list's own instances; the toggle's `LeftCount` counts through `Iterable.count`, whose loop
+/// made a `StateListIterator` before D11.
 const COUNTER_CLICK: Record = Record {
     instructions: 66_913,
     allocations: 2,
 };
 const TODO_TOGGLE: Record = Record {
-    instructions: 3_888_316,
-    allocations: 3,
+    instructions: 3_712_766,
+    allocations: 2,
 };
 const TODO_TYPING: Record = Record {
-    instructions: 6_530_589,
+    instructions: 6_170_672,
     allocations: 3,
 };
 const COUNTER_EMPTY_CLICK: Record = Record {
@@ -1088,7 +1092,7 @@ fn exact_targets_hold_in_every_run_whatever_their_number() {
         let judged = targets(&sessions, first, first, REFERENCE);
         assert_eq!(verdict_of(&judged, ALLOCATIONS), Verdict::Missed);
         assert!(judged.iter().any(|(target, _)| target.starts_with(
-            "todo toggle, back to back: allocations of the median frame 3 to 4, recorded 3"
+            "todo toggle, back to back: allocations of the median frame 2 to 3, recorded 2"
         )));
     }
 }

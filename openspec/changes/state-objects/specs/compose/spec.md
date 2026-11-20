@@ -75,7 +75,7 @@ A scenario of any spec written before this requirement MUST be read with a state
 - **THEN** its fixture declares `compose fun Label(count: State<Int>)`, and the scenario's expected output is unchanged
 
 ### Requirement: A Loop Over a State List Walks Its List
-A `for` loop over a `SnapshotStateList<T>`, through the class or any interface it implements, a collection operator's loop over its `Iterable<T>` receiver included, MUST make no iterator and call no interface member per element: it MUST register the read once, when the loop starts, where `iterator()` registers it, and then do what Compose's `StateListIterator` does: test each step against the size the list had when the loop started (`index < list.size - 1`), raise `ConcurrentModificationException` from the step after the list changed structurally, and read each element from the list. A composable that loops over a state list MUST be recomposed by any change of the list.
+A `for` loop over a `SnapshotStateList<T>`, through the class or an interface, a collection operator's loop included, MUST make no iterator and call no interface member per element. It MUST register the read once, when the loop starts, and do what Compose's `StateListIterator` does: test each step against the size the list had when the loop started, raise `ConcurrentModificationException` from the step after a structural change, and read each element from the list.
 
 #### Scenario: A loop over a state list ends as Compose's iterator does
 - **WHEN** a loop over `mutableStateListOf(1, 2, 3)` adds an element during its last iteration, and a loop over `mutableStateListOf(1, 2, 3, 4)` removes its last two elements during its second

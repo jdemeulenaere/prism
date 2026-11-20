@@ -311,7 +311,9 @@ impl Builder<'_> {
             next
         });
         // `hasNext()` of a state list's iterator: the cursor against the length the list had
-        // when the loop started, the exit first; its step is the `ArrayList`'s.
+        // when the loop started, the exit first; its step is the `ArrayList`'s, in a block of
+        // its own: a step block that two tests reach costs the `ArrayList`'s path two moves an
+        // element.
         let next_listed = test_listed.map(|test| {
             self.current = Some(test);
             self.assign(
@@ -327,19 +329,7 @@ impl Builder<'_> {
                 span,
             );
             let done = Operand::Copy(Place::local(done), span);
-            let (next, finished) = match next_array_list {
-                Some(next) => {
-                    let finished = self.new_block();
-                    let kind = TerminatorKind::SwitchInt {
-                        value: done,
-                        targets: vec![(0, next)],
-                        otherwise: finished,
-                    };
-                    self.terminate(kind, span);
-                    (next, finished)
-                }
-                None => self.switch_exit_first(done, span),
-            };
+            let (next, finished) = self.switch_exit_first(done, span);
             self.current = Some(finished);
             self.goto(exit, span);
             next
@@ -356,9 +346,7 @@ impl Builder<'_> {
         });
         // The iteration's scope, its variable and the element's word, live on every path: the
         // first form's block declares them, the others' make them live.
-        // The `ArrayList`'s step, which a state list's shares, or the state list's alone.
-        let next_list = next_array_list.or(next_listed);
-        let firsts = [next_list, next_protocol];
+        let firsts = [next_array_list, next_listed, next_protocol];
         let Some(first) = firsts.iter().flatten().next().copied() else {
             self.current = None;
             self.close_loop();
@@ -403,7 +391,7 @@ impl Builder<'_> {
             );
             builder.goto(bound, span);
         };
-        if let Some(block) = next_list {
+        for block in [next_array_list, next_listed].into_iter().flatten() {
             enter(self, block);
             next(self, collection);
         }
