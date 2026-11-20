@@ -34,12 +34,10 @@ prism-library-image = { path = "../prism-library-image" }
 # The UI runtime's host configuration and event script parser, for `prism run --headless`
 # (D16 of `ui-toolkit`).
 prism-ui = { path = "../prism-ui" }
-# Rust modules (`rust-packages`): their records and the umbrella build, the layout crate's
-# contract with a foreign library, and the loading of the library, at the version `Cargo.lock`
-# already held.
+# Rust modules (`rust-packages`): their records and the umbrella build, and the layout crate's
+# contract with a foreign library. The library is loaded with `dlopen` directly (D20).
 prism-bindings = { path = "../prism-bindings" }
 prism-object = { path = "../prism-object" }
-libloading = "=0.8.9"
 # File-system events for `prism run --watch` (D15 of `hot-reload`): FSEvents on macOS, inotify on
 # Linux, ReadDirectoryChangesW on Windows, with a polling fallback. Pinned exactly; 8.2.0 was
 # released on 2025-08-03 under CC0-1.0.

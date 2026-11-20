@@ -8,7 +8,6 @@ use prism_object::foreign::RECORD_VERSION;
 use prism_object::RUNTIME_TABLE_VERSION;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::UNIX_EPOCH;
 
 /// The version of the state file's format.
@@ -320,40 +319,46 @@ impl RustBuild {
         write_if_changed(&umbrella.join("src/lib.rs"), &library_source).map_err(io)?;
         let target = self.directory.join("target");
 
-        let run = |offline: bool| {
-            let mut command =
-                Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
-            command
-                .arg("build")
-                .arg("--manifest-path")
-                .arg(umbrella.join("Cargo.toml"))
-                .arg("--target-dir")
-                .arg(&target)
-                .current_dir(umbrella)
-                // Cargo's own variables of an enclosing build (a test run) are not this build's.
-                .env_remove("CARGO_TARGET_DIR")
-                .env_remove("CARGO_MANIFEST_DIR")
-                .env_remove("CARGO_PRIMARY_PACKAGE");
+        // Cargo's own variables of an enclosing build (a test run) are not this build's.
+        let environment: Vec<(std::ffi::OsString, std::ffi::OsString)> = std::env::vars_os()
+            .filter(|(name, _)| {
+                ![
+                    "CARGO_TARGET_DIR",
+                    "CARGO_MANIFEST_DIR",
+                    "CARGO_PRIMARY_PACKAGE",
+                ]
+                .iter()
+                .any(|removed| name == removed)
+            })
+            .collect();
+        let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+        let manifest = umbrella.join("Cargo.toml");
+        let log = umbrella.join("cargo-output.txt");
+        let run = |offline: bool| -> Result<(bool, String), BuildError> {
+            let mut arguments: Vec<&std::ffi::OsStr> = vec![
+                "build".as_ref(),
+                "--manifest-path".as_ref(),
+                manifest.as_os_str(),
+                "--target-dir".as_ref(),
+                target.as_os_str(),
+            ];
             if offline {
-                command.arg("--offline");
+                arguments.push("--offline".as_ref());
             }
-            command.output()
+            let succeeded = crate::spawn::run(&cargo, &arguments, umbrella, &environment, &log)
+                .map_err(|error| BuildError::Cargo {
+                    message: format!("cannot start cargo: {}", error),
+                })?;
+            let text = std::fs::read(&log)
+                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+                .unwrap_or_default();
+            Ok((succeeded, text))
         };
-        let mut result = run(true).map_err(|error| BuildError::Cargo {
-            message: format!("cannot start cargo: {}", error),
-        })?;
-        let text = |result: &std::process::Output| {
-            let mut text = String::from_utf8_lossy(&result.stdout).into_owned();
-            text.push_str(&String::from_utf8_lossy(&result.stderr));
-            text
-        };
-        if !result.status.success() && text(&result).contains("offline") {
-            result = run(false).map_err(|error| BuildError::Cargo {
-                message: format!("cannot start cargo: {}", error),
-            })?;
+        let (mut succeeded, mut cargo_output) = run(true)?;
+        if !succeeded && cargo_output.contains("offline") {
+            (succeeded, cargo_output) = run(false)?;
         }
-        let cargo_output = text(&result);
-        if !result.status.success() {
+        if !succeeded {
             return Err(BuildError::Cargo {
                 message: cargo_output,
             });

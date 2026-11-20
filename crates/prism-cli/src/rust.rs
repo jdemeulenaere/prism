@@ -167,9 +167,65 @@ fn foreign_function(item: &BindingItem, address: *const u8) -> ForeignFunction {
     }
 }
 
-/// The libraries this process loaded, by path, kept loaded until it exits: a library is never
-/// unloaded or replaced in place (D7).
-static LOADED: Mutex<Vec<(PathBuf, &'static libloading::Library)>> = Mutex::new(Vec::new());
+/// A library loaded with `dlopen`, never closed: a library is never unloaded or replaced in
+/// place (D7). The loader calls the C functions directly (D20): no crate of its own.
+#[derive(Clone, Copy)]
+struct Library(*mut std::ffi::c_void);
+
+// SAFETY: a `dlopen` handle may be used from any thread.
+unsafe impl Send for Library {}
+
+extern "C" {
+    fn dlopen(path: *const std::ffi::c_char, mode: i32) -> *mut std::ffi::c_void;
+    fn dlsym(handle: *mut std::ffi::c_void, name: *const std::ffi::c_char)
+        -> *mut std::ffi::c_void;
+    fn dlerror() -> *const std::ffi::c_char;
+}
+
+/// `RTLD_NOW | RTLD_LOCAL`.
+#[cfg(target_vendor = "apple")]
+const OPEN_MODE: i32 = 0x2 | 0x4;
+#[cfg(not(target_vendor = "apple"))]
+const OPEN_MODE: i32 = 0x2;
+
+impl Library {
+    /// The library at `path`, loaded, or the loader's message.
+    ///
+    /// # Safety
+    ///
+    /// Loading runs the library's initializers.
+    unsafe fn open(path: &Path) -> Result<Library, String> {
+        use std::os::unix::ffi::OsStrExt;
+        let path = std::ffi::CString::new(path.as_os_str().as_bytes())
+            .map_err(|_| "its path holds a NUL byte".to_string())?;
+        // SAFETY: a C string; the caller accepts running the initializers.
+        let handle = unsafe { dlopen(path.as_ptr(), OPEN_MODE) };
+        if handle.is_null() {
+            // SAFETY: `dlerror` gives the last error of this thread as a C string, or null.
+            let message = unsafe { dlerror() };
+            return Err(if message.is_null() {
+                "dlopen failed".to_string()
+            } else {
+                // SAFETY: as above.
+                unsafe { std::ffi::CStr::from_ptr(message) }
+                    .to_string_lossy()
+                    .into_owned()
+            });
+        }
+        Ok(Library(handle))
+    }
+
+    /// The address of the symbol `name`, if the library exports it.
+    fn symbol(self, name: &str) -> Option<*const u8> {
+        let name = std::ffi::CString::new(name).ok()?;
+        // SAFETY: a handle `dlopen` gave and a C string.
+        let address = unsafe { dlsym(self.0, name.as_ptr()) };
+        (!address.is_null()).then_some(address as *const u8)
+    }
+}
+
+/// The libraries this process loaded, by path, kept loaded until it exits.
+static LOADED: Mutex<Vec<(PathBuf, Library)>> = Mutex::new(Vec::new());
 
 /// Loads the library of `graph`'s Rust modules, if it has any, hands it the runtime table, checks
 /// that it exports the records the program was checked against, and links each item's external
@@ -218,9 +274,8 @@ pub fn load_library(path: &Path, modules: &[&BindingModule]) -> Result<(), Works
             None => {
                 // SAFETY: loading runs the library's initializers, Rust code built from the
                 // crates the program imports, which is what running the program means.
-                let library = unsafe { libloading::Library::new(path) }
+                let library = unsafe { Library::open(path) }
                     .map_err(|error| refuse(format!("it cannot be loaded: {}", error)))?;
-                let library: &'static libloading::Library = Box::leak(Box::new(library));
                 initialize(library).map_err(refuse)?;
                 loaded.push((path.to_path_buf(), library));
                 library
@@ -232,12 +287,9 @@ pub fn load_library(path: &Path, modules: &[&BindingModule]) -> Result<(), Works
         for item in &module.items {
             // SAFETY: the record is an exported `[u8; N]` static; its address is read as bytes
             // of the length the checked record has, and only compared.
-            let exported = unsafe {
-                library
-                    .get::<*const u8>(item.record_symbol().as_bytes())
-                    .ok()
-                    .map(|symbol| std::slice::from_raw_parts(*symbol, item.record.len()))
-            };
+            let exported = library
+                .symbol(&item.record_symbol())
+                .map(|address| unsafe { std::slice::from_raw_parts(address, item.record.len()) });
             if exported != Some(item.record.as_slice()) {
                 return Err(refuse(format!(
                     "it does not export the record of '{}' the program was checked against: \
@@ -245,15 +297,9 @@ pub fn load_library(path: &Path, modules: &[&BindingModule]) -> Result<(), Works
                     item.prism_name
                 )));
             }
-            // SAFETY: only the address of the shim is read.
-            let shim =
-                unsafe { library.get::<*const u8>(item.symbol.as_bytes()) }.map_err(|error| {
-                    refuse(format!(
-                        "it has no shim for '{}': {}",
-                        item.prism_name, error
-                    ))
-                })?;
-            let address = *shim;
+            let address = library
+                .symbol(&item.symbol)
+                .ok_or_else(|| refuse(format!("it has no shim for '{}'", item.prism_name)))?;
             functions.push(foreign_function(item, address));
         }
     }
@@ -263,14 +309,12 @@ pub fn load_library(path: &Path, modules: &[&BindingModule]) -> Result<(), Works
 
 /// Calls the library's initialization entry with the runtime table and checks what it was built
 /// against.
-fn initialize(library: &libloading::Library) -> Result<(), String> {
-    // SAFETY: the entry has the `LibraryInit` signature, which the `prism` crate defines.
-    let init = unsafe {
-        library.get::<prism_object::foreign::LibraryInit>(LIBRARY_INIT_SYMBOL.as_bytes())
-    }
-    .map_err(|_| {
+fn initialize(library: Library) -> Result<(), String> {
+    let address = library.symbol(LIBRARY_INIT_SYMBOL).ok_or_else(|| {
         "it has no initialization entry: its crates do not depend on the `prism` crate".to_string()
     })?;
+    // SAFETY: the entry has the `LibraryInit` signature, which the `prism` crate defines.
+    let init: prism_object::foreign::LibraryInit = unsafe { std::mem::transmute(address) };
     let mut info = LibraryInfo::default();
     // SAFETY: the table is a static of the runtime, valid for the whole process; `info` is
     // writable.

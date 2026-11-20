@@ -52,7 +52,7 @@ A `--watch` session watches the files of each crate's dep-info. On an edit it re
 
 | What | Bound |
 |---|---|
-| A program that imports no Rust module | no instruction added to its cold start; no `stat` beyond D1's |
+| A program that imports no Rust module | no instruction added; no `stat` beyond D1's | no new code runs; after D20, `prism --version` 36.03 to 36.13 M against main's 36.03 to 36.16 M (fewest of six runs, both binaries side by side), and the benchmark gives `println` 41.8 M (main 41.6 M) and todo 217.1 M (main 216.6 M) |
 | A program whose crates did not change | no cargo process; the fingerprint check under 1 ms; the library loaded and its slots filled under 2 ms |
 | Reading a binding record | 2 µs an item |
 | A foreign call over numbers | 12 instructions over a call of a Prism function, plus the shim |
@@ -102,7 +102,7 @@ The design left these open; each was decided by its principles during the apply.
 ## Open Questions
 
 1. Where the two crates live until they are published. **Settled by the apply:** `crates/prism-rust` and `crates/prism-rust-macros`, workspace members, packages `prism` and `prism-macros`. The package name `prism` does not collide with the binary `prism` of `prism-cli` (a library and a binary of two packages write different files), so users write `prism = { path = ".../crates/prism-rust" }`.
-2. **The cold start of every program grew by about 1.6 M instructions** (below), including `prism --version`, which runs none of the new code. Recommended: the orchestrator decides whether to accept it while its cause is found (a launch-time effect of the binary, not work of the new paths), or to hold the merge on it; nothing in this packet is irreversible.
+2. ~~The cold start of every program grew by about 1.6 M instructions.~~ Found and removed (D20).
 
 ## What the apply changed
 
@@ -115,11 +115,13 @@ Built (groups 1 to 6; 6.2 in part; 7 and 8.1's guide page not done):
 
 **D19. Tests that start cargo** (D9). `crates/prism-cli/tests/rust_modules.rs` (11 tests, 8 of them named `..._with_a_compiled_crate`) builds through `<target>/tmp/prism-rust-tests`, shared by every test and run; the two fixture crates are `examples/rust/greet/core` and `crates/prism-cli/tests/rust/echo/core` (edition 2024, which checks the expansion under the newer edition's `unsafe` attributes). Cargo's own lock on its target directory makes parallel tests wait for one build instead of building twice; the nested cargo runs `--offline`, from the generated crate's directory under `target/`, so the repository's `.cargo/config.toml` limits its jobs. A test that edits a crate copies it to a directory of a fixed name (`target/tmp/rust-modules-<test>`), so cargo reuses what it compiled for it and the shared directory does not grow with each run. Cost on this machine: 1.8 s for the file when warm, about 5 s from an empty build directory (`syn` and the `prism` crates compiled once); the in-process sweeps of `examples/` skip `examples/rust`. Found: `fs::copy` keeps a file's modification time, older than what cargo built from the last copy, and cargo then judges the copy fresh; the tests write their copies instead.
 
+**D20. Nothing of the build or the loader is bound at launch.** The 1.6 M instructions every program had gained at launch were found by bisection: absent at the commit of the Rust crates, present at the commit of the CLI; present with the provider's installation and the loading removed; gone when the umbrella build was stripped, and then when only its `std::process::Command` was. Linking `Command` costs an executable about 1.25 M instructions at every launch on macOS whether it starts a process or not (a Rust program that references `Command::new(..).status()` behind a condition never true: 16.5 M against 14.8 M), and importing `posix_spawnp`, `waitpid` and the file actions directly cost the rest, about 0.45 M (each import is bound at launch). So cargo is started by `prism-bindings::spawn`, which resolves those functions with `dlsym` at the first spawn, runs cargo in the generated crate's directory with its output in a file there, and waits; and the library is loaded with `dlopen` and `dlsym` declared directly (their imports cost nothing measurable), so `libloading` is no longer a dependency. The loader's `unsafe` is three calls, commented with what each relies on; `spawn` has a test of its directory, environment, output and status.
+
 **D8's table, measured** (release build, this machine):
 
 | What | Bound | Measured |
 |---|---|---|
-| A program that imports no Rust module | no instruction added; no `stat` beyond D1's | no new code runs (phase times unchanged; `rust::load` returns at once); but **+1.6 M instructions to `main`** for every program: rebased on `main` at `20d82b61`: `println` 43.2 M (main 41.6 M), todo 218.5 M (main 216.6 M, an open miss), map-set 244.1 M (bound 250 M). `prism --version` shows the same +1.5 M (36.1 M on `main`, 37.6 M here), with `install` removed, with the CLI's whole Rust module dead-stripped, and not with `libloading` linked into `main`'s binary alone: a launch-time effect of the binary not yet attributed |
+| A program that imports no Rust module | no instruction added; no `stat` beyond D1's | no new code runs; after D20, `prism --version` 36.03 to 36.13 M against main's 36.03 to 36.16 M (fewest of six runs, both binaries side by side), and the benchmark gives `println` 41.8 M (main 41.6 M) and todo 217.1 M (main 216.6 M) |
 | A program whose crates did not change | no cargo process; fingerprint under 1 ms; load and slots under 2 ms | no cargo (a test). `examples/rust/greet` without the check cache: resolve 0.44 to 0.52 ms (a program without a crate: 0.47 ms), so the fingerprint check, the records' decoding and the generated source's parse are lost in the noise; 1.8 to 1.96 ms to `main` against 1.17 ms, which covers compiling the module's unit (cached otherwise), `dlopen`, the initialization and the record comparison: under 2 ms |
 | Reading a binding record | 2 µs an item | 1.0 µs an item at 1,000 items, 1.6 at 100, with the sort and the generated source (an ignored test of `prism-bindings`) |
 | A foreign call over numbers | 12 instructions over a Prism call, plus the shim | not measured: the call is a Prism call of the generated wrapper, whose body is one direct call with a location; no dump of the wrapper's machine code was counted |

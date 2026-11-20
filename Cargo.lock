@@ -1545,7 +1545,6 @@ dependencies = [
  "cranelift-jit",
  "cranelift-module",
  "cranelift-native",
- "libloading",
  "libtest-mimic",
  "notify",
  "prism-abi",

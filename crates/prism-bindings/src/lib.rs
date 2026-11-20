@@ -3,6 +3,7 @@
 //! Prism declarations a module gives (D11).
 
 pub mod object_file;
+mod spawn;
 pub mod umbrella;
 
 use prism_abi::{ContentHash, DeterministicHasher};
