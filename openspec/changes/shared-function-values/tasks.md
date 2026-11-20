@@ -4,10 +4,10 @@ Each group is one commit or a few, green on its own (`cargo fmt --all -- --check
 
 ## 1. Reconciliation and the plain fix
 
-- [ ] 1.1 Reread `design.md` against `main` as it stands (the survey's references are of `b01b1884`); write the MODIFIED and REMOVED deltas the proposal lists (`ownership`, `references`, `type-system`, `syntax`, `mir`, `typed-tree`, `code-generation`, `compose`, `ui`, `hot-reload`, `diagnostics`, `execution`), each requirement under 500 characters; verify `openspec validate shared-function-values --strict`
-- [ ] 1.2 Count what group 7 will rewrite: fixtures, examples and library files that write `escaping` or `&F`, by directory, in `design.md`
-- [ ] 1.3 D12 as a plain fix: a `return` without a label inside a lambda is an error whose help names the labelled form; a case from real source for `forEach`, a nested lambda and a lambda in a composable; the main `syntax` or `type-system` scenario added in the same commit
-- [ ] 1.4 `crates/prism-cli/tests/function_value_timing.rs`: D14's rows measured on `main` before any change, as the baseline table of `design.md`
+- [x] 1.1 Reread `design.md` against `main` as it stands (the survey's references are of `b01b1884`); write the MODIFIED and REMOVED deltas the proposal lists (`ownership`, `references`, `type-system`, `syntax`, `mir`, `typed-tree`, `code-generation`, `compose`, `ui`, `hot-reload`, `diagnostics`, `execution`), each requirement under 500 characters; verify `openspec validate shared-function-values --strict`
+- [x] 1.2 Count what group 7 will rewrite: fixtures, examples and library files that write `escaping` or `&F`, by directory, in `design.md`
+- [x] 1.3 D12 as a plain fix: a `return` without a label inside a lambda is an error whose help names the labelled form; a case from real source for `forEach`, a nested lambda and a lambda in a composable; the main `syntax` or `type-system` scenario added in the same commit (on `main` before the apply started, `80dde436`; checked against D12 in `design.md`, "Reconciliation with `main`")
+- [x] 1.4 `crates/prism-cli/tests/function_value_timing.rs`: D14's rows measured on `main` before any change, as the baseline table of `design.md`
 
 ## 2. The representation, behind today's rules
 
@@ -20,7 +20,7 @@ Each group is one commit or a few, green on its own (`cargo fmt --all -- --check
 
 ## 3. The rules
 
-- [ ] 3.1 Function values are shared (D3, D7): a use after `val g = f`, a value passed twice, a property of function type without `escaping`, a data class property, a result; `E5001`, `E4018` and `E4044` no longer name a function value; cases from Kotlin twins
+- [ ] 3.1 Function values are shared (D3, D7): an owning closure captures a state and a class value by a share where it captures a pointer into a slot today (`CaptureMode::Pointer`; the reconciliation's first finding); a use after `val g = f`, a value passed twice, a property of function type without `escaping`, a data class property, a result; `E5001`, `E4018` and `E4044` no longer name a function value; cases from Kotlin twins
 - [ ] 3.2 Cells (D6): the two runtime descriptors, a captured and reassigned `var` declared as a cell, reads and writes through it, `E4028` narrowed to types without a word form; cases for loops, recursion, nested lambdas, and a variable seen after its function returned, each against Kotlin's output
 - [ ] 3.3 Word form (D1): `has_word_form`, the coercion to `Any` and to a type parameter's word as a share, `List<() -> Unit>`, `MutableState<(() -> Unit)?>`, a map of functions; `E4048` and `E4002` no longer name a function type
 - [ ] 3.4 Equality, hash and text (D8); `===` on function types rejected with help naming `==`

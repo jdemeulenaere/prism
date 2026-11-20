@@ -187,3 +187,78 @@ Group 2 changes no program. Groups 3 to 6 accept more programs than before and r
 
 1. Whether a named function used as a value without `::` (`twice(hello)`, which Kotlin rejects) stays accepted. Recommended: keep it until callable references exist, then make it an error whose help writes the `::`.
 2. Whether `crossinline` parameters deserve the frame representation when the nested lambda that calls them is itself only called. Recommended: no; measure first.
+
+## Reconciliation with `main`
+
+Task 1.1, against `main` at `2ae35831` (2026-11-20). The Context above describes `b01b1884`; this section says what differs and which decisions move because of it. Everything not named here was reread and stands.
+
+### What landed since the survey
+
+1. **The convention flag day (`count-optimizer` groups 4 and 5).** Counted parameters and receivers are lent, and `OwnedParameters` on each MIR body and call says which a callee owns. Function types are not counted (`is_counted`, `prism-mir/src/counts.rs`), so a function-typed parameter is still moved to its callee, dropped there and recorded there: the 37 CLIF instructions of the Context are 57 machine instructions measured (table below). D3 stands as written; what it extends is in place.
+2. **`state-objects` (D-026).** `State` and `MutableState` are interfaces over a shared class, kept words compare by identity, `OBJECT_LAYOUT_VERSION` is 5 and `TypeDescriptor` is 128 bytes with an `iteration` entry at its end. A class's tables start at offset 128 from its descriptor (`TABLES_OFFSET`).
+3. **D12 is on `main`** (`80dde436`): a `return` without a label inside a lambda is `E4005` with a help that writes `return@name`, and `return@name` leaves the lambda. Its three cases are the ones task 1.3 lists (`type-system/a-return-without-a-label-inside-a-lambda`, `...-in-a-nested-lambda`, `...-in-a-lambda-of-a-composable`), and the requirement is `type-system`'s "A Return Inside a Lambda Names the Lambda". The duplicate requirement this packet's `function-values` delta carried is removed; D12 needs nothing more.
+
+### Findings
+
+- **A kept lambda still captures a remembered state by a pointer into its slot.** `Button(onClick = { count.value += 1 })` with `val count = remember { mutableStateOf(0) }` builds its closure as `[pointer _2]` (`prism dump-mir`), and so does a remembered class instance (`[pointer _3]`); the counter app's lambdas capture its remembered struct the same way. `state-objects` made the state shareable but did not change what the durability analysis chooses. So `CaptureMode::Pointer` is alive for every handler of the example apps, and D7's "no kept lambda needs such a pointer" is true of what a lambda could capture, not of what the checker emits. Consequence for staging: group 2 keeps pointer captures (a capture kind of the table, compared by address); group 3 must make an owning closure capture a state or a class value by a share before group 7 deletes the mode. D7 is unchanged; task 3.1 gains the line.
+- **The composition already compares before it allocates**, for one kind of closure: a keepable closure whose environment is allocated is built in the frame when it goes to `keep_value` (`framed_closures`, `lower.rs`), and duplicated only when kept. D10's "`keep_value` as it is, taking a frame object" is therefore a generalization of an existing path to every owning closure with a table, not a new mechanism.
+- **The inline environment is the cost D1 names, and three scenarios pin it.** `code-generation`'s "Small Owned Environments Are Held in the Function Value" has three scenarios whose text says that a handler capturing one word allocates nothing. With one word per function value they allocate one object each. Their dumps change in group 2 and their titles become false; the delta removes the requirement, and group 7's rule that no case directory is deleted means their directories stay with a rewritten expectation. This is the Risks entry "a lambda that is kept allocates where today's inline environment did not", met earlier than D15 expected (group 2, not group 3), because the representation is what removes the inline word.
+- **Generated code retains in line**, three instructions (`retain_share`, `glue.rs`), and never calls the runtime's retain. So "the generic retain fails loudly on a frame object in checked runs" (D3, Risks) cannot be a check in every retain without instrumenting generated code. What can fail loudly: the runtime's own retain entries (`prism_rt_object_retain`, the word retain), every runtime entry that keeps a function value, and the allocation check's trace of live objects at exit, which meets every reference a heap object holds. The static guard is the counted-MIR checker. D3's sentence is narrowed to these in "D3, as adjusted" below.
+- **Release needs no change.** The runtime's release subtracts one reference and destroys below one; a static object is never destroyed because its count starts at 2 to the power 46, and `destroy` tests the static bit only when a count reached zero. A frame object takes the same count with one more flag, so its release is the instructions of any release and no test is added anywhere.
+- **Fifty-one fixture files write `escaping` and the library writes it in one file** (`library/prism/composer.prism`): the modifier is rarer than the Context suggests. `&F` is the common form: the toolkit's callbacks, the measure policies and `SideEffect`.
+
+### Decisions adjusted
+
+**D1, the descriptor's shape (a precision, not a change).** A closure's descriptor is a `TypeDescriptor` followed, at offset 128 where a class has its tables, by a closure table: the address of the code's slot (so the call's second load is at a fixed offset), the closure's flags, the address of the source location of its lambda (the leak report names where a closure was written, since a promotion has no construction site), the number of captures and one entry per capture. The descriptor's flags gain `CLOSURE_FLAG`. `OBJECT_LAYOUT_VERSION` becomes 6: the count word gains a flag.
+
+**D2 and D9, a closure that holds a single-owner value is allocated where it is built.** D2 says every lambda with captures that is passed or bound is built in the frame, and D9 that one holding a moved single-owner value keeps generated entries. The two do not compose: promotion copies the captures and leaves the frame copy valid, which a moved struct, list or box cannot survive (two owners). So an owning closure with a capture the table cannot describe (a single-owner value that needs a drop, or a value compared by generated `==`) is allocated on the heap where it is built, as an allocated environment is today, and its share is a plain retain. Reason: it is today's behaviour for these closures, it is deleted with them in stage 7, and the alternative (a promotion that moves out of the frame copy and poisons it) would need a dynamic "moved" state in frame objects. Cost: none against today.
+
+**D3, as adjusted.** "In checked runs the generic retain fails loudly on a frame object" becomes: under the allocation check, the runtime's retain entries stop on a frame object, every runtime entry that keeps a function value asserts it is not one after its share, and the exit trace reports a frame object reached from a heap object. In-line retains of generated code are covered by the counted-MIR checker's rule, not at run time. Reason: the finding above; instrumenting every in-line retain would cost the frames what D14 forbids, or make checked runs compile different code.
+
+**D8 in group 2.** Group 2 changes nothing a program can observe, so its table compares a `Float` or `Double` capture with `==` (what the generated environment equality does today: a `NaN` capture never equals itself, and the lambda is kept again each pass). D8's "as kept values are" flips these two kinds to Kotlin's boxed comparison in task 3.4, where the rule becomes the language's. Two function values that are one object are equal from group 2 on, which nothing could observe before (a function value had one owner).
+
+**D15, the order inside group 2.** The representation lands in two steps, both green: first closure objects behind today's ownership (an owning closure is a heap object where it is built, moved and released by its one owner; a borrowing closure and the composition's candidates are frame objects; one without captures is static), then the promoting share (task 2.4), which moves the allocation from where an owning closure is built to where it is kept and makes function-typed parameters lent. Reason: the count pass is being changed by `count-optimizer` groups 6 and 7 at the same time, and the first step does not touch it. The first step alone does not meet D14's rows (a callee still releases and records its function parameter); they are measured after 2.4.
+
+### What group 7 will rewrite (task 1.2)
+
+Files, by directory (`grep` on `main` at `2ae35831`; a file with both forms is counted in both columns).
+
+| Where | `escaping` | `&F` |
+|---|---|---|
+| `crates/prism-cli/tests/fixtures/ownership` | 12 | 1 |
+| `.../fixtures/syntax` | 10 | 2 |
+| `.../fixtures/references` | 9 | 16 |
+| `.../fixtures/execution` | 8 | 2 |
+| `.../fixtures/type-system` | 6 | 5 |
+| `.../fixtures/compose` | 3 | 12 |
+| `.../fixtures/ui` | 0 | 3 |
+| `.../fixtures/typed-tree` | 1 | 1 |
+| `.../fixtures/compilation-and-abi`, `code-generation` | 1 each | 0 |
+| `.../fixtures/mir`, `classes` | 0 | 1 each |
+| `library/prism` | 1 (`composer.prism`) | 12 (`compose/ui` 4, `compose/foundation` 3, `compose/material3` 3, `compose/runtime/effects`, `collections/sort`) |
+| `examples` | 1 (`run/main.prism`) | 1 (`apps/todo/screen.prism`) |
+| `crates/prism-formatter/tests/golden` | 0 | 1 |
+| `docs/design/studies` (study programs, not compiled by the suite) | 3 | 10 |
+| **Prism files in all** | **55** (99 occurrences) | **69** (116 occurrences) |
+
+Rust sources that hold Prism text or the feature itself: 59 files mention `escaping` (12 in `prism-borrowck`, 8 in `prism-codegen`, 6 in `prism-typechecker`, 5 in `prism-mir`, 4 each in `prism-typed-tree`, `prism-cli` and `prism-abi`, the rest in ones and twos), and 20 write a function reference type (6 in `prism-cli`). The fifteen `references/a-callback-parameter-kept-by-the-composition-rejected*` directories are among the fixtures above.
+
+### D14's rows on `main` (task 1.4)
+
+`crates/prism-cli/tests/function_value_timing.rs`, release build, `main` at `2ae35831`: machine instructions of `main`'s thread an iteration over the row's baseline (the least of 9 runs each, which load does not move) and nanoseconds (medians; the load average was 14 during the run, so the times are indicative).
+
+| Row | Bound | `main` |
+|---|---|---|
+| Calling a lent function value, over a direct call | 6 instructions | 1.0 (0.04 ns) |
+| A lambda with one capture created and left, over the loop without it | 5 (4 + n) | 33.0 (1.25 ns) |
+| The same with three captures | 7 | 39.0 (1.26 ns) |
+| One higher-order call with a capturing lambda, over its body called directly | 14 | 57.0 (2.03 ns) |
+| The same with a lambda without captures | 11 (see below) | 57.0 (2.08 ns) |
+| A lambda with one captured `Int` kept by a value, called and released, over a value holding the capture | 4.1 ns | 58.0, 2.47 ns, no allocation (inline environment) |
+| The same with three captured `Int`s | 5.1 ns | 165.0, 4.83 ns, one allocation |
+
+How the rows read D14: the creation rows measure a lambda bound to a local and never called, so they include what the end of its scope costs (today a drop through glue and a record: D14's "nothing at scope exit" is most of the 33). The row without captures is bounded at 11, the 14 of a capturing lambda less the 3 its creation costs over a static object's address (5 against 2). The kept rows stand for "promotion with n captures" and "sharing and releasing a heap closure" together (3 + 0.5 n + 0.6 ns), since under today's rules a kept lambda cannot be shared a second time; group 3 adds the rows that need the rules (a second share, a kept lambda whose captures did not change, a part closure). The call of a lent function value already costs one instruction over a direct call, which goes through a slot too.
+
+### What the deltas are, and what they are not
+
+The twelve deltas state the end of the packet, not of a group, and `openspec validate shared-function-values --strict` passes. A MODIFIED requirement must carry every scenario title of its main requirement (the validator refuses to drop one, and fixtures are named after them), so where a scenario's outcome flips (a rejection that becomes a running program) the title is kept and its text rewritten, as task 5.5 does for the fifteen fixtures. Requirements whose whole subject leaves (`escaping`, function references, keepers of callbacks, the environment kinds) are REMOVED, with new requirements ADDED beside them. Three large requirements that later groups change in part are deliberately not modified yet, because their scenario texts can only be rewritten against the fixtures as they then run: `compose`'s "Parameters That Can Be Kept" and "Kept Arguments Are Compared by Address" (group 5: their scenarios name `&() -> Int` and `escaping` parameters), and `references`' "Closures Capture by Inferred Borrow" (group 4). Each group rereads the deltas of the specs it touches before it lands.

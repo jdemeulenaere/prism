@@ -1,0 +1,17 @@
+import /prism/core
+
+// The baseline of function_value_lent_call.prism (D14 of `shared-function-values`): a named
+// function of one `Int` called directly, 10 million times.
+fun body(i: Int): Int = i + 1
+
+fun drive(n: Int): Int {
+    var total = 0
+    for (i in 0..<n) {
+        total += body(i) - i
+    }
+    return total
+}
+
+fun main() {
+    println(drive(10000000))
+}

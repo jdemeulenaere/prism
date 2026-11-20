@@ -1,0 +1,17 @@
+import /prism/core
+
+// A lambda with one capture bound to a local and never called, 10 million times, against
+// function_value_loop_baseline.prism: what a closure in its maker's frame costs to create and
+// to leave behind at the end of its scope (D14 of `shared-function-values`).
+fun drive(n: Int, a: Int, b: Int): Int {
+    var total = 0
+    for (i in 0..<n) {
+        val f = { a + 1 }
+        total += a + b - 1
+    }
+    return total
+}
+
+fun main() {
+    println(drive(10000000, 1, 1))
+}

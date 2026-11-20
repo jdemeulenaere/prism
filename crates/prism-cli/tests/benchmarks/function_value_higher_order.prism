@@ -1,0 +1,17 @@
+import /prism/core
+
+// One higher-order call with a capturing lambda, 10 million times: the lambda is created,
+// passed, called once and left behind (D14 of `shared-function-values`).
+fun apply(f: () -> Int): Int = f()
+
+fun drive(n: Int, a: Int): Int {
+    var total = 0
+    for (i in 0..<n) {
+        total += apply { a + 1 } - a
+    }
+    return total
+}
+
+fun main() {
+    println(drive(10000000, 1))
+}

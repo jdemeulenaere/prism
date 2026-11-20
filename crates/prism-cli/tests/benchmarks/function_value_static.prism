@@ -1,0 +1,17 @@
+import /prism/core
+
+// function_value_higher_order.prism with a lambda that captures nothing, against
+// function_value_static_baseline.prism (D14 of `shared-function-values`).
+fun apply(f: () -> Int): Int = f()
+
+fun drive(n: Int, a: Int): Int {
+    var total = 0
+    for (i in 0..<n) {
+        total += apply { 2 } - a
+    }
+    return total
+}
+
+fun main() {
+    println(drive(10000000, 1))
+}

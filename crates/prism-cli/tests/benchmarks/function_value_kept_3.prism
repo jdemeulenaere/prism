@@ -1,0 +1,18 @@
+import /prism/core
+
+// function_value_kept_1.prism with three captured `Int`s: a capture costs half the difference
+// of the two (D14 of `shared-function-values`).
+struct Holder { val f: () -> Int }
+
+fun drive(n: Int, a: Int, b: Int): Int {
+    var total = 0
+    for (i in 0..<n) {
+        val h = Holder({ a + b + i - i })
+        total += h.f() - a
+    }
+    return total
+}
+
+fun main() {
+    println(drive(10000000, 1, 1))
+}

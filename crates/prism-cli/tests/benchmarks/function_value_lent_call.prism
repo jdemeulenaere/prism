@@ -1,0 +1,16 @@
+import /prism/core
+
+// A function parameter called 10 million times by the function it was given to, against
+// function_value_direct.prism: what the call of a lent function value costs over a direct
+// call (D14 of `shared-function-values`).
+fun drive(f: (Int) -> Int, n: Int): Int {
+    var total = 0
+    for (i in 0..<n) {
+        total += f(i) - i
+    }
+    return total
+}
+
+fun main() {
+    println(drive({ i -> i + 1 }, 10000000))
+}

@@ -1,0 +1,15 @@
+import /prism/core
+
+// The loop of function_value_create_1.prism and function_value_create_3.prism without their
+// lambda (D14 of `shared-function-values`).
+fun drive(n: Int, a: Int, b: Int): Int {
+    var total = 0
+    for (i in 0..<n) {
+        total += a + b - 1
+    }
+    return total
+}
+
+fun main() {
+    println(drive(10000000, 1, 1))
+}

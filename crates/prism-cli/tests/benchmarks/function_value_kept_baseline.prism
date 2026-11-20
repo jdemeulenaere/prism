@@ -1,0 +1,21 @@
+import /prism/core
+
+// The baseline of function_value_kept_1.prism and function_value_kept_3.prism: the value
+// holds the lambda's capture, and the lambda's body is a named function called directly (D14
+// of `shared-function-values`).
+struct Holder { val a: Int }
+
+fun body(a: Int): Int = a + 1
+
+fun drive(n: Int, a: Int, b: Int): Int {
+    var total = 0
+    for (i in 0..<n) {
+        val h = Holder(a)
+        total += body(h.a) - a
+    }
+    return total
+}
+
+fun main() {
+    println(drive(10000000, 1, 1))
+}

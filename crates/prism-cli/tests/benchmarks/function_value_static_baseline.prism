@@ -1,0 +1,19 @@
+import /prism/core
+
+// The baseline of function_value_static.prism: the lambda's body as a named function, called
+// directly (D14 of `shared-function-values`).
+fun body(): Int = 2
+
+fun apply(): Int = body()
+
+fun drive(n: Int, a: Int): Int {
+    var total = 0
+    for (i in 0..<n) {
+        total += apply() - a
+    }
+    return total
+}
+
+fun main() {
+    println(drive(10000000, 1))
+}

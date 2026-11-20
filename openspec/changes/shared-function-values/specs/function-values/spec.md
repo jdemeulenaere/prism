@@ -72,10 +72,3 @@ A lambda that captures `this` and is written to a property of `this` MUST NOT ke
 #### Scenario: Held from outside
 - **WHEN** a function returns `Model().bump` and its caller calls the result twice
 - **THEN** both calls run, and the model is freed when the caller drops the lambda
-
-### Requirement: A Return Without a Label Inside a Lambda Is Rejected
-A `return` without a label inside a lambda MUST be an error whose help names the labelled form, until non-local returns exist.
-
-#### Scenario: In a forEach
-- **WHEN** `xs.forEach { if (it > 1) return }` is checked
-- **THEN** it is an error, and its help writes `return@forEach`

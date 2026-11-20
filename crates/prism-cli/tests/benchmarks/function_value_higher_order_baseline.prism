@@ -1,0 +1,20 @@
+import /prism/core
+
+// The baseline of function_value_higher_order.prism: the lambda's body as a named function,
+// called directly by a function that takes the lambda's capture as its argument (D14 of
+// `shared-function-values`).
+fun body(a: Int): Int = a + 1
+
+fun apply(a: Int): Int = body(a)
+
+fun drive(n: Int, a: Int): Int {
+    var total = 0
+    for (i in 0..<n) {
+        total += apply(a) - a
+    }
+    return total
+}
+
+fun main() {
+    println(drive(10000000, 1))
+}

@@ -1,0 +1,291 @@
+//! The function value benchmark (D14 of `shared-function-values`): what function values cost
+//! as Cranelift compiles them, each program against a baseline that runs the same loop
+//! without the thing measured.
+//!
+//! - the call of a function value its function was lent, over a direct call of the same body
+//!   (bound: 6 instructions);
+//! - a lambda with one capture and with three, bound to a local and left behind at the end of
+//!   its scope, over the loop without it (4 + n instructions for n captures, with nothing at
+//!   the scope's end and no allocation);
+//! - one higher-order call with a capturing lambda, created, passed, called once and left,
+//!   over the lambda's body called directly through a function of the same shape (14);
+//! - the same with a lambda that captures nothing, which is the address of a static object
+//!   (11: the 14 of a capturing lambda less the 3 its creation costs over 2);
+//! - a lambda with one captured `Int` and with three, kept by a value, called once and
+//!   released, over a value that holds the capture: promotion and release (one pool
+//!   allocation and n words, 3 ns + 0.5 ns a capture, and a class's pair, 0.6 ns), reported
+//!   beside the allocations it makes.
+//!
+//! Each cost is read two ways: by **instructions**, the instructions of `main`'s thread
+//! (`--timings` with `PRISM_INSTRUCTION_STATS`), the least of the runs, which a loaded machine
+//! does not move and which the bounds are judged in; and by **wall time**, the difference of
+//! the medians of interleaved runs, with the machine's load beside it, judged for the kept
+//! rows only and never on a busy machine.
+//!
+//! It is ignored by default. Run it on a release build with
+//!
+//! ```text
+//! cargo test --release -p prism-cli --test function_value_timing -- --ignored --nocapture
+//! ```
+//!
+//! It fails on a bound only under `PRISM_ASSERT_TIMING=1`.
+
+use std::path::Path;
+use std::process::Command;
+use std::time::Instant;
+
+#[path = "support/machine_load.rs"]
+mod machine_load;
+
+const RUNS: usize = 9;
+
+/// How many times each program's loop runs, which is what it prints.
+const ITERATIONS: u64 = 10_000_000;
+
+/// One run of a program: its wall time in milliseconds and the instructions of `main`'s
+/// thread.
+#[derive(Clone, Copy)]
+struct Run {
+    wall: f64,
+    instructions: u64,
+}
+
+fn program_path(program: &str) -> String {
+    format!("tests/benchmarks/function_value_{}.prism", program)
+}
+
+fn run_once(root: &Path, program: &str) -> Run {
+    let start = Instant::now();
+    let output = Command::new(env!("CARGO_BIN_EXE_prism"))
+        .env("PRISM_CACHE", "off")
+        .env("PRISM_INSTRUCTION_STATS", "1")
+        .args(["run", "--timings", &program_path(program)])
+        .current_dir(root)
+        .output()
+        .expect("failed to run prism");
+    let wall = start.elapsed().as_secs_f64() * 1000.0;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{}: {}", program, stderr);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        format!("{}\n", ITERATIONS),
+        "{}",
+        program
+    );
+    Run {
+        wall,
+        instructions: stderr
+            .lines()
+            .find_map(|line| line.strip_prefix("timing: instructions of main "))
+            .and_then(|value| value.trim().parse().ok())
+            .unwrap_or(0),
+    }
+}
+
+/// The allocations `main` made, under the allocation check, which must find nothing live.
+fn allocations(root: &Path, program: &str) -> u64 {
+    let output = Command::new(env!("CARGO_BIN_EXE_prism"))
+        .env("PRISM_CACHE", "off")
+        .env("PRISM_INSTRUCTION_STATS", "1")
+        .args([
+            "run",
+            "--timings",
+            "--check-allocations",
+            &program_path(program),
+        ])
+        .current_dir(root)
+        .output()
+        .expect("failed to run prism");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{}: {}", program, stderr);
+    stderr
+        .lines()
+        .find_map(|line| line.strip_prefix("timing: allocations of main "))
+        .and_then(|value| value.trim().parse().ok())
+        .unwrap_or(0)
+}
+
+/// The cost of one iteration of `program` over `baseline`: instructions (the least of the
+/// runs of each) and nanoseconds (the medians), over runs that alternate between the two
+/// after a warming run of each.
+struct Cost {
+    instructions: f64,
+    nanoseconds: f64,
+}
+
+fn cost(root: &Path, program: &str, baseline: &str) -> Cost {
+    run_once(root, program);
+    run_once(root, baseline);
+    let (mut measured, mut base) = (Vec::new(), Vec::new());
+    for _ in 0..RUNS {
+        measured.push(run_once(root, program));
+        base.push(run_once(root, baseline));
+    }
+    let least = |runs: &[Run]| runs.iter().map(|run| run.instructions).min().unwrap_or(0) as f64;
+    let median = |runs: &[Run]| {
+        let mut walls: Vec<f64> = runs.iter().map(|run| run.wall).collect();
+        walls.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        walls[walls.len() / 2]
+    };
+    Cost {
+        instructions: (least(&measured) - least(&base)) / ITERATIONS as f64,
+        nanoseconds: (median(&measured) - median(&base)) * 1_000_000.0 / ITERATIONS as f64,
+    }
+}
+
+/// What a row is judged by.
+enum Bound {
+    /// At most this many instructions an iteration.
+    Instructions(f64),
+    /// At most this many nanoseconds an iteration, on a quiet machine.
+    Nanoseconds(f64),
+}
+
+/// One row: what it measures, the program and its baseline (names after `function_value_`
+/// under `tests/benchmarks/`), its bound, and the most allocations the program's loop may
+/// make over its baseline's, when the row bounds them.
+struct Row {
+    name: &'static str,
+    program: &'static str,
+    baseline: &'static str,
+    bound: Bound,
+    allocations: Option<u64>,
+}
+
+const ROWS: &[Row] = &[
+    Row {
+        name: "calling a lent function value, over a direct call",
+        program: "lent_call",
+        baseline: "direct",
+        bound: Bound::Instructions(6.0),
+        allocations: Some(0),
+    },
+    Row {
+        name: "a lambda with one capture created and left, over the loop without it",
+        program: "create_1",
+        baseline: "loop_baseline",
+        bound: Bound::Instructions(5.0),
+        allocations: Some(0),
+    },
+    Row {
+        name: "a lambda with three captures created and left, over the loop without it",
+        program: "create_3",
+        baseline: "loop_baseline",
+        bound: Bound::Instructions(7.0),
+        allocations: Some(0),
+    },
+    Row {
+        name: "one higher-order call with a capturing lambda, over its body called directly",
+        program: "higher_order",
+        baseline: "higher_order_baseline",
+        bound: Bound::Instructions(14.0),
+        allocations: Some(0),
+    },
+    Row {
+        name: "one higher-order call with a lambda without captures, over its body called directly",
+        program: "static",
+        baseline: "static_baseline",
+        bound: Bound::Instructions(11.0),
+        allocations: Some(0),
+    },
+    Row {
+        name:
+            "a lambda with one capture kept, called and released, over a value holding the capture",
+        program: "kept_1",
+        baseline: "kept_baseline",
+        bound: Bound::Nanoseconds(3.0 + 0.5 + 0.6),
+        allocations: None,
+    },
+    Row {
+        name: "a lambda with three captures kept, called and released, over a value holding one",
+        program: "kept_3",
+        baseline: "kept_baseline",
+        bound: Bound::Nanoseconds(3.0 + 1.5 + 0.6),
+        allocations: None,
+    },
+];
+
+#[test]
+#[ignore = "a benchmark: run it on a release build with --ignored --nocapture"]
+fn function_values_meet_their_bounds() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let build = if cfg!(debug_assertions) {
+        "debug"
+    } else {
+        "release"
+    };
+    let reading = machine_load::ProcessorTime::now();
+    machine_load::print_load("before the runs");
+    let costs: Vec<Cost> = ROWS
+        .iter()
+        .map(|row| cost(root, row.program, row.baseline))
+        .collect();
+    let others =
+        reading.and_then(|earlier| machine_load::ProcessorTime::now()?.others_since(&earlier));
+    let busy = machine_load::busy(others);
+    machine_load::print_load("after the runs");
+    println!(
+        "{} build, {} interleaved runs each; other processes used {} of the cores",
+        build,
+        RUNS,
+        others.map_or("an unknown share".to_string(), |share| format!(
+            "{:.0} %",
+            share * 100.0
+        ))
+    );
+    let mut misses = Vec::new();
+    for (row, cost) in ROWS.iter().zip(&costs) {
+        let (bound, verdict) = match row.bound {
+            Bound::Instructions(bound) => (
+                format!("bound {:.0} instructions", bound),
+                if cost.instructions <= bound {
+                    "met"
+                } else {
+                    misses.push(format!(
+                        "{}: {:.1} instructions over {:.0}",
+                        row.name, cost.instructions, bound
+                    ));
+                    "MISSED"
+                },
+            ),
+            Bound::Nanoseconds(bound) => (
+                format!("bound {:.1} ns", bound),
+                if cost.nanoseconds <= bound {
+                    "met"
+                } else if busy {
+                    "undecided (busy machine)"
+                } else {
+                    misses.push(format!(
+                        "{}: {:.2} ns over {:.1} ns",
+                        row.name, cost.nanoseconds, bound
+                    ));
+                    "MISSED"
+                },
+            ),
+        };
+        let made = allocations(root, row.program);
+        let base = allocations(root, row.baseline);
+        let each = made.saturating_sub(base) as f64 / ITERATIONS as f64;
+        if row
+            .allocations
+            .is_some_and(|most| made.saturating_sub(base) > most)
+        {
+            misses.push(format!(
+                "{}: {} allocations over its baseline's",
+                row.name,
+                made - base
+            ));
+        }
+        println!(
+            "  {}: {:.1} instructions, {:.2} ns, {:.1} allocations ({}): {}",
+            row.name, cost.instructions, cost.nanoseconds, each, bound, verdict
+        );
+    }
+    if std::env::var("PRISM_ASSERT_TIMING").is_ok() {
+        assert!(
+            misses.is_empty(),
+            "over their bounds:\n{}",
+            misses.join("\n")
+        );
+    }
+}
