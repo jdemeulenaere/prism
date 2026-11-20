@@ -34,6 +34,10 @@ pub fn entry_point(symbol: &str) -> Option<&'static RuntimeFunction> {
 static FOREIGN_FUNCTIONS: std::sync::RwLock<Vec<&'static RuntimeFunction>> =
     std::sync::RwLock::new(Vec::new());
 
+/// Whether any foreign entry was registered.
+static ANY_FOREIGN_FUNCTION: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 /// An exported Rust function, as the backend calls it.
 #[derive(Debug, Clone)]
 pub struct ForeignFunction {
@@ -76,10 +80,17 @@ pub fn register_foreign_functions(functions: impl IntoIterator<Item = ForeignFun
             None => registered.push(entry),
         }
     }
+    if !registered.is_empty() {
+        ANY_FOREIGN_FUNCTION.store(true, std::sync::atomic::Ordering::Release);
+    }
 }
 
 /// The registered shim `symbol`.
 fn foreign_function(symbol: &str) -> Option<&'static RuntimeFunction> {
+    // A process that registered none, every program without a Rust module, pays one load.
+    if !ANY_FOREIGN_FUNCTION.load(std::sync::atomic::Ordering::Acquire) {
+        return None;
+    }
     FOREIGN_FUNCTIONS
         .read()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
