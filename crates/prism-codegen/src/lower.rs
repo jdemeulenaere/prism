@@ -18,21 +18,22 @@
 //! of any other value does nothing (D14 of `codegen-aggregates`), and its clone is a copy. Strings
 //! are built inline from literals and otherwise by the runtime's string functions (D7).
 //!
-//! A closure's code receives its environment's address after the result address (D4 of
-//! `closures`), and reaches a capture through the environment's word for it, the address of the
-//! captured place, so it reads and writes the captured variable itself (D5). Building a closure
-//! value writes its descriptor's address and the address of an environment in a stack slot of
-//! the building function, one per closure body, holding the address of each captured place;
-//! every local a closure captures lives in memory. A call of a function value loads the slot
-//! address from its descriptor and the code from the slot, and calls it with the value's
-//! environment (D6).
+//! A function value is a reference to a closure object (D1 of `shared-function-values`): the
+//! header of every object, then the closure's captures. A closure's code receives the
+//! reference after the result address (D4 of `closures`), and reaches a borrowed capture
+//! through the object's word for it, the address of the captured place, so it reads and writes
+//! the captured variable itself (D5). A closure that captures nothing is a static object of
+//! the unit; one that borrows is built in a stack slot of the building function, one per
+//! closure body, with a count word that says so; one that owns its captures is allocated, or
+//! built in a stack slot when the composition decides whether to keep it (D2). Every local a
+//! closure captures lives in memory. A call of a function value loads the descriptor from the
+//! object's header, the slot address from the descriptor and the code from the slot, and calls
+//! it with the reference (D6).
 
 use crate::equality::{Compared, Comparison};
 use crate::error::BackendError;
 use crate::glue::{allocate_box, drop_list_elements, free_box, Glue, GlueKind};
-use crate::layout::{
-    EnvironmentKind, EnvironmentLayout, FunctionField, Layout, ListField, Member, Shape,
-};
+use crate::layout::{EnvironmentKind, EnvironmentLayout, Layout, ListField, Member, Shape};
 use crate::representation::{
     function_value_signature, is_pointer, machine_type, representation, signature, Representation,
     INT,
@@ -175,9 +176,8 @@ pub(crate) struct BodyLowering<'a, 'm, M: Module> {
     compared_functions: HashMap<FuncId, ir::FuncRef>,
     /// The releases and word identities lowered in line so far ([`IN_LINE_JOINS`]).
     in_line_joins: usize,
-    /// A closure body's environment address, which its code receives (D4 of `closures`), or
-    /// the address of the slot its inline environment is spilled to on entry (D9 of
-    /// `escaping-closures`).
+    /// A closure body's environment address, which its code receives (D4 of `closures`): the
+    /// reference of the closure object the body was called through.
     environment: Option<Value>,
     /// A closure body's environment layout: where each capture is (D8 of `escaping-closures`).
     environment_layout: Option<EnvironmentLayout>,
@@ -197,7 +197,7 @@ pub(crate) struct BodyLowering<'a, 'm, M: Module> {
     /// The temporaries holding a keepable closure value that the composition keeps, whose
     /// environment is built in this frame and copied only when it is kept (D10 of
     /// `composable-arguments-outlive`).
-    framed: HashSet<LocalId>,
+    framed: HashMap<LocalId, bool>,
     /// The body's lent locals, by local index, as the count pass decided them
     /// (`prism_mir::counts::lent_locals`, D2 of `count-optimizer`): a share into one is an
     /// uncounted copy and a drop of one does nothing, which is what the counted MIR the pass
@@ -294,7 +294,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             span: body.span,
             failure_words: None,
             replaced: HashMap::new(),
-            framed: HashSet::new(),
+            framed: HashMap::new(),
             lent,
             owned_parameters: prism_mir::OwnedParameters::None,
             held: Vec::new(),
@@ -319,11 +319,14 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         self.context.pointer
     }
 
-    /// The temporaries assigned a closure value whose environment is allocated and keepable,
-    /// once, and moved into the composition (`keep value`): their environments are built in
-    /// this frame, so a closure equal to the one its position kept allocates nothing (D10 of
-    /// `composable-arguments-outlive`).
-    fn framed_closures(&self) -> HashSet<LocalId> {
+    /// The temporaries assigned the value of an owning closure that is keepable, once, and
+    /// moved into the composition (`keep value`): their objects are built in this frame, so a
+    /// closure equal to the one its position kept allocates nothing, and one that is kept is
+    /// moved to the heap by the composition (D10 of `composable-arguments-outlive`, D2 and D10
+    /// of `shared-function-values`). Each with whether its object owns counted captures,
+    /// which it gives up when it is not kept: by the composition, by its drop, or by its
+    /// record when an error unwinds its frame.
+    fn framed_closures(&self) -> HashMap<LocalId, bool> {
         let mut closures: HashMap<LocalId, (BodyId, usize)> = HashMap::new();
         let mut kept = HashSet::new();
         for (_, block) in self.body.blocks.iter() {
@@ -352,20 +355,21 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         }
         closures
             .into_iter()
-            .filter(|(local, (body, assignments))| {
+            .filter(|(local, (_, assignments))| {
                 *assignments == 1
                     && kept.contains(local)
                     && self.body.locals[*local].kind == LocalKind::Temporary
-                    && self
-                        .context
-                        .layouts
-                        .environment_layout(&self.context.file.bodies[*body])
-                        .is_ok_and(|layout| {
-                            layout.kind == EnvironmentKind::Allocated
-                                && crate::unit::is_keepable_environment(&layout, self.types())
-                        })
             })
-            .map(|(local, _)| local)
+            .filter_map(|(local, (body, _))| {
+                let layout = self
+                    .context
+                    .layouts
+                    .environment_layout(&self.context.file.bodies[body])
+                    .ok()?;
+                (layout.kind == EnvironmentKind::Allocated
+                    && crate::unit::is_keepable_environment(&layout, self.types()))
+                .then(|| (local, layout.counts()))
+            })
             .collect()
     }
 
@@ -411,25 +415,9 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             received.insert(LocalId::RETURN, next()?);
         }
         if self.body.owner.is_closure() {
-            let word = next()?;
-            let layout = self.environment_layout(self.body)?;
-            // An inline environment arrives as the word itself: it is spilled to a slot, from
-            // which its captures are read as from any owned environment (D9 of
-            // `escaping-closures`).
-            self.environment = Some(if layout.kind == EnvironmentKind::Inline {
-                let pointer = self.pointer();
-                let slot = self.builder.create_sized_stack_slot(StackSlotData::new(
-                    StackSlotKind::ExplicitSlot,
-                    pointer.bytes(),
-                    pointer.bytes().trailing_zeros() as u8,
-                ));
-                let address = self.builder.ins().stack_addr(pointer, slot, 0);
-                self.builder.ins().store(aligned(), word, address, 0);
-                address
-            } else {
-                word
-            });
-            self.environment_layout = Some(layout);
+            // The closure object's reference: the address of its captures.
+            self.environment = Some(next()?);
+            self.environment_layout = Some(self.environment_layout(self.body)?);
         }
         let mut scalars = Vec::new();
         for local in self.body.arguments() {
@@ -922,7 +910,10 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 }
                 _ => false,
             };
-            if !wanted || self.framed.contains(&local) {
+            // A candidate of the composition that owns nothing needs no record; one that owns
+            // counted captures gives them up when an error unwinds its frame.
+            let framed = self.framed.get(&local).copied();
+            if !wanted || framed == Some(false) {
                 continue;
             }
             let kind = match storage {
@@ -930,7 +921,11 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 Storage::Slot(_) | Storage::Address(_) => crate::shadow::RecordKind::Address,
                 Storage::Empty | Storage::Capture(_) => continue,
             };
-            let Some(glue) = self.context.record_glue(&declaration.ty)? else {
+            let glue = match framed {
+                Some(_) => Some(Glue::Runtime(crate::glue::DISCARD_CLOSURE_AT)),
+                None => self.context.record_glue(&declaration.ty)?,
+            };
+            let Some(glue) = glue else {
                 continue;
             };
             planned.push((
@@ -2044,15 +2039,50 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             })
     }
 
-    /// Builds the value of the closure `body` in `place`: its descriptor's address, and its
-    /// environment word (D8 and D9 of `escaping-closures`, D5 of `closures`). Without captures
-    /// the word is null. With only borrowed captures it is the stack slot of `body` in this
-    /// function, written with the address of each captured place in capture order; every run
-    /// writes the same addresses there, so a value built in an earlier iteration of a loop still
-    /// reads its captures correctly. With owned captures it is a new allocation of the
-    /// environment's layout, or, when that fits in a word and needs no drop, the environment's
-    /// bytes themselves: each owned capture's operand is moved or copied into its field, and
-    /// each borrowed capture's address stored in its own.
+    /// A closure object of `layout` in the stack slot `slot` of this function (D2 of
+    /// `shared-function-values`): its count word, which says it is in a frame, and the
+    /// descriptor of `body`. The result is its reference, the address of its captures, which
+    /// the caller writes.
+    fn frame_closure(
+        &mut self,
+        slot: ir::StackSlot,
+        body: BodyId,
+        written: &Type,
+        span: Span,
+    ) -> Result<Value, BackendError> {
+        let pointer = self.pointer();
+        let descriptor = self.context.descriptor(body, written, span)?;
+        let descriptor = self.data(descriptor);
+        let count = self
+            .builder
+            .ins()
+            .iconst(types::I64, prism_runtime::FRAME_COUNT_WORD as i64);
+        self.builder.ins().stack_store(pointer, count, slot, 0);
+        self.builder.ins().stack_store(pointer, descriptor, slot, 8);
+        Ok(self
+            .builder
+            .ins()
+            .stack_addr(pointer, slot, prism_runtime::HEADER_SIZE as i32))
+    }
+
+    /// A stack slot for a closure object of `layout`: its header, then its captures.
+    fn closure_slot(&mut self, layout: &EnvironmentLayout) -> ir::StackSlot {
+        self.builder.create_sized_stack_slot(StackSlotData::new(
+            StackSlotKind::ExplicitSlot,
+            prism_runtime::HEADER_SIZE as u32 + layout.size,
+            prism_runtime::OBJECT_ALIGNMENT.trailing_zeros() as u8,
+        ))
+    }
+
+    /// Builds the value of the closure `body` in `place`: a reference to a closure object (D1
+    /// and D2 of `shared-function-values`). Without captures it is the unit's static object
+    /// of the closure. With only borrowed captures it is an object in the stack slot of `body`
+    /// in this function, written with the address of each captured place in capture order;
+    /// every run writes the same addresses there, so a value built in an earlier iteration of
+    /// a loop still reads its captures correctly. With owned captures it is a new object of
+    /// the closure's descriptor, or one in a stack slot when the composition decides whether
+    /// to keep it: each owned capture's operand is moved or copied into its field, and each
+    /// borrowed capture's address stored in its own.
     fn closure(
         &mut self,
         place: &Place,
@@ -2061,9 +2091,9 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         span: Span,
     ) -> Result<(), BackendError> {
         let pointer = self.pointer();
-        let descriptor = self.context.descriptor(body)?;
-        let descriptor = self.data(descriptor);
         let layout = self.environment_layout(&self.context.file.bodies[body])?;
+        let written = place.ty(self.body, self.types());
+        let written = &written;
         if layout.captures.len() != captures.len() {
             return Err(BackendError::new(format!(
                 "a closure value with {} captures for an environment of {}",
@@ -2071,77 +2101,54 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 layout.captures.len()
             )));
         }
-        let environment = match layout.kind {
-            EnvironmentKind::None => self.builder.ins().iconst(pointer, 0),
+        let reference = match layout.kind {
+            // The static object's reference: its address past its header.
+            EnvironmentKind::None => {
+                let object = self.context.closure_object(body, written, span)?;
+                let address = self.data(object);
+                self.builder
+                    .ins()
+                    .iadd_imm_s(address, prism_runtime::HEADER_SIZE as i64)
+            }
             EnvironmentKind::Frame => {
                 let slot = match self.environments.get(&body) {
                     Some(slot) => *slot,
                     None => {
-                        let slot = self.builder.create_sized_stack_slot(StackSlotData::new(
-                            StackSlotKind::ExplicitSlot,
-                            layout.size,
-                            layout.align.trailing_zeros() as u8,
-                        ));
+                        let slot = self.closure_slot(&layout);
                         self.environments.insert(body, slot);
                         slot
                     }
                 };
-                let environment = self.builder.ins().stack_addr(pointer, slot, 0);
+                let environment = self.frame_closure(slot, body, written, span)?;
                 self.fill_environment(environment, &layout, captures, span)?;
                 environment
             }
-            EnvironmentKind::Inline => {
-                let slot = self.builder.create_sized_stack_slot(StackSlotData::new(
-                    StackSlotKind::ExplicitSlot,
-                    pointer.bytes(),
-                    pointer.bytes().trailing_zeros() as u8,
-                ));
-                let address = self.builder.ins().stack_addr(pointer, slot, 0);
-                // Unused bytes are zero, so equal captures make equal words.
-                let zero = self.builder.ins().iconst(pointer, 0);
-                self.builder.ins().store(aligned(), zero, address, 0);
-                self.fill_environment(address, &layout, captures, span)?;
-                self.builder.ins().load(pointer, aligned(), address, 0)
-            }
-            // A registration's keepable environment is built in the frame, which the
-            // registration duplicates only when it keeps it (D12 of `shareable-handlers`).
+            // A candidate of the composition is built in the frame, and promoted by the
+            // composition only when it keeps it (D10).
             EnvironmentKind::Allocated
                 if place
                     .as_local()
-                    .is_some_and(|local| self.framed.contains(&local)) =>
+                    .is_some_and(|local| self.framed.contains_key(&local)) =>
             {
                 let values = self.capture_values(&layout, captures, span)?;
-                let slot = self.builder.create_sized_stack_slot(StackSlotData::new(
-                    StackSlotKind::ExplicitSlot,
-                    layout.size.max(1),
-                    layout.align.max(1).trailing_zeros() as u8,
-                ));
-                let environment = self.builder.ins().stack_addr(pointer, slot, 0);
+                let slot = self.closure_slot(&layout);
+                let environment = self.frame_closure(slot, body, written, span)?;
                 self.write_environment(environment, &layout, values)?;
                 environment
             }
+            // The object's creation site is its lambda's, which its descriptor holds.
             EnvironmentKind::Allocated => {
                 let values = self.capture_values(&layout, captures, span)?;
-                let allocation = Layout {
-                    size: layout.size,
-                    align: layout.align,
-                    shape: Shape::Empty,
-                };
-                let environment = allocate_box(self.context, &mut self.builder, &allocation)?;
+                let descriptor = self.context.descriptor(body, written, span)?;
+                let descriptor = self.data(descriptor);
+                let environment =
+                    self.call_runtime(crate::glue::ALLOCATE_CLOSURE, &[descriptor])?[0];
                 self.write_environment(environment, &layout, values)?;
                 environment
             }
         };
-        let destination = self.address(place)?;
-        let descriptor_offset = FunctionField::Descriptor.offset(pointer) as i32;
-        let environment_offset = FunctionField::Environment.offset(pointer) as i32;
-        self.builder
-            .ins()
-            .store(aligned(), descriptor, destination, descriptor_offset);
-        self.builder
-            .ins()
-            .store(aligned(), environment, destination, environment_offset);
-        Ok(())
+        debug_assert_eq!(self.builder.func.dfg.value_type(reference), pointer);
+        self.write_place(place, Lowered::Scalar(reference), false)
     }
 
     /// The value of each capture's field: an owned capture's operand, or a borrowed capture's
@@ -2974,31 +2981,32 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             | Callee::Default { .. }
             | Callee::Dispatched(_)
             | Callee::Value(..) => {
-                // A function value is read in place: its code is loaded from the slot its
-                // descriptor names, and its environment passed after the result address (D6 of
-                // `closures`).
+                // A function value is a reference to a closure object: its descriptor is
+                // loaded from the object's header, the slot address from the descriptor and
+                // the code from the slot, three loads, and the reference is passed after the
+                // result address as the code's environment (D1 of `shared-function-values`,
+                // D6 of `closures`).
                 let function_value = match callee {
                     Callee::Value(place, _) => {
                         let pointer = self.pointer();
-                        let value = self.address(place)?;
+                        let reference = self.read_place(place)?.scalar()?;
                         let descriptor = self.builder.ins().load(
                             pointer,
                             aligned(),
-                            value,
-                            FunctionField::Descriptor.offset(pointer) as i32,
+                            reference,
+                            8 - prism_runtime::HEADER_SIZE as i32,
                         );
-                        let environment = self.builder.ins().load(
+                        let slot = self.builder.ins().load(
                             pointer,
                             aligned(),
-                            value,
-                            FunctionField::Environment.offset(pointer) as i32,
+                            descriptor,
+                            prism_runtime::closure::SLOT_OFFSET as i32,
                         );
-                        let slot = self.builder.ins().load(pointer, aligned(), descriptor, 0);
                         let code =
                             self.builder
                                 .ins()
                                 .load(pointer, MemFlagsData::trusted(), slot, 0);
-                        Some((code, environment))
+                        Some((code, reference))
                     }
                     _ => None,
                 };
@@ -3547,7 +3555,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 self.list_call(*builtin, arguments, type_arguments, destination, span)?
             }
             Callee::Composer(operation) => {
-                self.composer_call(operation, arguments, parameters, destination, span)?
+                self.composer_call(operation, arguments, destination, span)?
             }
         }
         // A built-in's or a composer operation's moved operands are its own once its checks
@@ -3558,12 +3566,10 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
 
     /// A call of a composer operation (D20 of `compose-transform`): a direct call of the compose
     /// runtime's entry point, slot values passed by address and moved into the runtime;
-    /// `Keepable` and `Duplicate` read the function value's descriptor inline.
     fn composer_call(
         &mut self,
         operation: &prism_mir::ComposerOperation,
         arguments: &[Operand],
-        parameters: &[Type],
         destination: &Place,
         span: Span,
     ) -> Result<(), BackendError> {
@@ -3605,7 +3611,9 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             }
             Operation::EndRestartGroup => {
                 let composer = word(self, 0)?;
-                let restart = self.slot_value(&arguments[1], &parameters[1], span)?;
+                // The restart function is given as the library's external gives it: its
+                // reference, one word.
+                let restart = word(self, 1)?;
                 self.call_runtime("prism_compose_end_restart_group", &[composer, restart])?;
             }
             Operation::Skipping => {
@@ -3690,8 +3698,8 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             }
             // A value the composition keeps for a call, moved into the slot at the cursor, or
             // dropped when an equal one is kept there; the kept value's address, which does not
-            // change while it is kept. A closure whose environment is in this frame is
-            // duplicated only when it is stored (D10 of `composable-arguments-outlive`).
+            // change while it is kept. A closure object in this frame is promoted only when
+            // it is stored (D10 of `composable-arguments-outlive`).
             Operation::KeepValue(ty) => {
                 let composer = word(self, 0)?;
                 let record = self.context.type_descriptor(ty, DescriptorEntries::SLOT)?;
@@ -3700,7 +3708,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     .get(1)
                     .and_then(Operand::place)
                     .and_then(Place::as_local)
-                    .is_some_and(|local| self.framed.contains(&local));
+                    .is_some_and(|local| self.framed.contains_key(&local));
                 let value = self.slot_value(&arguments[1], ty, span)?;
                 let framed = self.builder.ins().iconst(types::I8, i64::from(framed));
                 let kept = self.call_runtime(
@@ -4526,6 +4534,15 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         if let Some(nullable) = counted_pointer(ty) {
             let location = self.location(place)?;
             let reference = self.read_location(location, ty)?.scalar()?;
+            // A candidate of the composition dropped on a path that never reaches it gives
+            // up the captures its frame object owns (D10 of `shared-function-values`).
+            if place
+                .as_local()
+                .is_some_and(|local| self.framed.get(&local) == Some(&true))
+            {
+                self.call_runtime(crate::glue::DISCARD_CLOSURE, &[reference])?;
+                return Ok(());
+            }
             return self.release_counted(reference, nullable);
         }
         if self.context.glue(GlueKind::Drop, ty)?.is_some() {
@@ -4559,13 +4576,15 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
 pub(crate) const IN_LINE_JOINS: usize = 64;
 
 /// Whether a value of `ty` is one counted reference to an object whose release is its whole
-/// drop: `Some(false)` for a share, a string or an array, `Some(true)` for the nullable of one,
-/// whose `null` is 0 and owns nothing; `None` for any other type.
+/// drop: `Some(false)` for a share, a string, an array or a function value (a reference to a
+/// closure object, whose release changes nothing but the count of a static object or of one
+/// in a frame, D3 of `shared-function-values`), `Some(true)` for the nullable of one, whose
+/// `null` is 0 and owns nothing; `None` for any other type.
 fn counted_pointer(ty: &Type) -> Option<bool> {
     let single = |ty: &Type| {
         matches!(
             ty,
-            Type::Rc(_) | Type::String | Type::WordArray | Type::IntArray
+            Type::Rc(_) | Type::String | Type::WordArray | Type::IntArray | Type::Fn { .. }
         )
     };
     match ty {

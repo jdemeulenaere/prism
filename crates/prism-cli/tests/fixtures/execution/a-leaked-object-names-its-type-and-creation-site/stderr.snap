@@ -1,3 +1,6 @@
-allocation check: allocations still live at exit: 1 (48 bytes)
-allocation check: objects still live at exit: 1
+allocation check: allocations still live at exit: 2 (56 bytes)
+allocation check: objects still live at exit: 2
+  () -> Unit, created at main.prism:9:18: 1
   main::Model, created at main.prism:8:13: 1
+allocation check: reference cycles: 1
+  main::Model (main.prism:8:13) -> () -> Unit (main.prism:9:18) -> main::Model (main.prism:8:13)

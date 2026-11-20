@@ -1589,12 +1589,7 @@ fn closure_functions_and_descriptors_in_the_ir_dump() {
     );
     assert_eq!(
         function_headers(&dump),
-        [
-            "main::run",
-            "main::main",
-            "main::main#closure0",
-            "main#drop(() -> Int)"
-        ]
+        ["main::run", "main::main", "main::main#closure0"]
     );
     let main = function_ir(&dump, "main::main");
     assert!(
@@ -1628,24 +1623,26 @@ fn a_call_of_a_function_value_in_the_ir_dump() {
         .iter()
         .position(|line| line.contains("call_indirect"))
         .unwrap_or_else(|| panic!("no indirect call in\n{}", ir));
-    // `v1 = load f`, `v2 = load f+8`, `v3 = load v1`, `v4 = load v3`, `call_indirect v4(v2)`.
+    // `v1 = load f-8`, `v2 = load v1+128`, `v3 = load v2`, `call_indirect v3(f)`: the
+    // descriptor from the object's header, the slot's address from the descriptor, the code
+    // from the slot, and the reference as the environment (D1 of `shared-function-values`).
     let value = |line: &str| line.split(" = ").next().unwrap_or_default().to_string();
-    let loads = &lines[call - 4..call];
+    let loads = &lines[call - 3..call];
     assert!(loads.iter().all(|line| line.contains("load.i64")), "{}", ir);
-    let (descriptor, environment, slot, code) = (
-        value(loads[0]),
-        value(loads[1]),
-        value(loads[2]),
-        value(loads[3]),
-    );
-    assert!(loads[1].ends_with("+8"), "{}", ir);
-    assert!(loads[2].ends_with(&format!(" {}", descriptor)), "{}", ir);
-    assert!(loads[3].ends_with(&format!(" {}", slot)), "{}", ir);
     assert!(
-        lines[call].contains(&format!("{}({})", code, environment)),
+        !lines[call - 4].contains("load.i64"),
+        "three loads, not four:\n{}",
+        ir
+    );
+    let (descriptor, slot, code) = (value(loads[0]), value(loads[1]), value(loads[2]));
+    assert!(loads[0].ends_with("v0-8"), "{}", ir);
+    assert!(
+        loads[1].ends_with(&format!(" {}+128", descriptor)),
         "{}",
         ir
     );
+    assert!(loads[2].ends_with(&format!(" {}", slot)), "{}", ir);
+    assert!(lines[call].contains(&format!("{}(v0)", code)), "{}", ir);
 }
 
 /// code-generation: "A writing closure allocates nothing" (D5 of `closures`).
@@ -1660,7 +1657,8 @@ fn a_writing_closure_allocates_nothing() {
     assert!(!dump.contains("prism_rt_allocate"), "{}", dump);
 }
 
-/// code-generation: "An owning closure allocates once" (D8 of `escaping-closures`).
+/// code-generation: "An owning closure allocates once" (D8 of `escaping-closures`): its object,
+/// from the closure's descriptor (D2 of `shared-function-values`).
 #[test]
 fn an_owning_closure_allocates_once() {
     let dump = clif_of(
@@ -1670,39 +1668,48 @@ fn an_owning_closure_allocates_once() {
          fun main() { val g = make(\"abc\", 1); println(g() + g()) }\n",
     );
     let make = function_ir(&dump, "main::make");
-    assert_eq!(calls_of(make, "prism_rt_allocate").len(), 1, "{}", make);
-    let closure = function_ir(&dump, "main::make#closure0");
-    assert!(
-        calls_of(closure, "prism_rt_allocate").is_empty(),
+    assert_eq!(
+        calls_of(make, "prism_rt_closure_allocate").len(),
+        1,
         "{}",
-        closure
+        make
     );
+    assert!(calls_of(make, "prism_rt_allocate").is_empty(), "{}", make);
+    let closure = function_ir(&dump, "main::make#closure0");
+    assert!(!closure.contains("allocate"), "{}", closure);
 }
 
 /// code-generation: "The environment's drop function in the IR dump" (D8 of
-/// `escaping-closures`).
+/// `escaping-closures`), as `shared-function-values` leaves it (D9): a closure whose captures
+/// its table describes has no drop function of its own, and one that holds a single-owner
+/// value keeps `#drop-environment`, which drops the captures and frees nothing, the object
+/// being freed by its release.
 #[test]
 fn the_environment_s_drop_function_in_the_ir_dump() {
     let dump = clif_of(
         "environment_drop",
         &[],
-        "fun make(s: String, n: Int): () -> Int = { s.length + n }\n",
+        "struct Label { val text: String }\n\
+         fun size(l: &Label): Int = l.text.length\n\
+         fun make(s: String, n: Int): () -> Int = { s.length + n }\n\
+         fun held(l: Label): () -> Int = { size(l) }\n",
     );
     let headers = function_headers(&dump);
     assert!(
-        headers.contains(&"main::make#closure0#drop-environment"),
+        !headers.contains(&"main::make#closure0#drop-environment"),
         "{:?}",
         headers
     );
-    let drop = function_ir(&dump, "main::make#closure0#drop-environment");
     assert!(
-        calls_directly(drop, "prism_rt_object_release_at"),
-        "{}",
-        drop
+        headers.contains(&"main::held#closure0#drop-environment"),
+        "{:?}",
+        headers
     );
-    assert!(calls_directly(drop, "prism_rt_free"), "{}", drop);
+    let drop = function_ir(&dump, "main::held#closure0#drop-environment");
+    assert!(calls_directly(drop, "main#drop(main::Label)"), "{}", drop);
+    assert!(!drop.contains("prism_rt_free"), "{}", drop);
     // The descriptor is data: building the closure names it, and its drop entry is the
-    // function above, which the run's allocation check exercises.
+    // runtime's, which the run's allocation check exercises.
     let make = function_ir(&dump, "main::make");
     assert!(
         make.contains("symbol %\"main::make#closure0#descriptor\""),
@@ -1712,9 +1719,11 @@ fn the_environment_s_drop_function_in_the_ir_dump() {
 }
 
 /// code-generation: "A handler capturing one handle allocates nothing" (D9 of
-/// `escaping-closures`).
+/// `escaping-closures`), which `shared-function-values` removes (D1): one word holds the
+/// reference, so a kept handler over one word is one object, made from its descriptor, with
+/// no glue of its own.
 #[test]
-fn a_handler_capturing_one_handle_allocates_nothing() {
+fn a_handler_capturing_one_handle_is_one_object() {
     let dump = clif_of(
         "inline_environment",
         &[],
@@ -1723,31 +1732,40 @@ fn a_handler_capturing_one_handle_allocates_nothing() {
          fun button(h: Handle): Button = Button({ h.id * 2 })\n\
          fun main() { val b = button(Handle(21)); println(b.onClick()) }\n",
     );
+    let button = function_ir(&dump, "main::button");
+    assert_eq!(
+        calls_of(button, "prism_rt_closure_allocate").len(),
+        1,
+        "{}",
+        button
+    );
     assert!(!dump.contains("prism_rt_allocate"), "{}", dump);
-    assert!(!dump.contains("drop-environment"), "{}", dump);
+    assert!(!dump.contains("-environment"), "{}", dump);
 }
 
 /// code-generation: "A handler sharing one value allocates nothing" (D5 of
-/// `shared-references`, D6 of `object-headers`): the share is the environment word, which the
-/// drop entry releases through the runtime, with no glue of the share's type.
+/// `shared-references`, D6 of `object-headers`), which `shared-function-values` removes (D1):
+/// the handler is one object holding the share, which the runtime's drop entry of closures
+/// releases from the capture table, with no glue of the handler or of the share's type.
 #[test]
-fn a_handler_sharing_one_value_allocates_nothing() {
+fn a_handler_sharing_one_value_is_one_object() {
     let source = "import /prism/core\nstruct Todo { val n: Int }\n\
          struct Button { val onClick: () -> Int }\n\
          fun button(t: &Rc<Todo>): Button = Button({ t.n * 2 })\n\
          fun main() { val t = Rc(Todo(21)); val b = button(t); println(b.onClick()) }\n";
     let dump = clif_of("inline_share_environment", &[], source);
     let button = function_ir(&dump, "main::button");
-    assert!(!button.contains("prism_rt_allocate"), "{}", button);
-    let drop = function_ir(&dump, "main::button#closure0#drop-environment");
-    assert!(
-        calls_directly(drop, "prism_rt_object_release")
-            || calls_directly(drop, "prism_rt_object_release_at"),
+    assert_eq!(
+        calls_of(button, "prism_rt_closure_allocate").len(),
+        1,
         "{}",
-        drop
+        button
     );
-    assert!(!drop.contains("#drop("), "it calls no glue:\n{}", drop);
-    assert!(!drop.contains("prism_rt_free"), "{}", drop);
+    assert!(
+        !dump.contains("-environment"),
+        "no glue of the closure:\n{}",
+        dump
+    );
     assert!(
         !function_headers(&dump).contains(&"main#drop(Rc<main::Todo>)"),
         "{}",
@@ -1761,9 +1779,10 @@ fn a_handler_sharing_one_value_allocates_nothing() {
 }
 
 /// code-generation: "A handler copying a field through a borrow allocates nothing"
-/// (`path-captures`, D8): the handler owns a copy of `t.id`, held in its environment word.
+/// (`path-captures`, D8), which `shared-function-values` removes (D1): the handler owns a copy
+/// of `t.id`, held in its one object.
 #[test]
-fn a_handler_copying_a_field_through_a_borrow_allocates_nothing() {
+fn a_handler_copying_a_field_through_a_borrow_is_one_object() {
     let dump = clif_of(
         "inline_path_environment",
         &[],
@@ -1772,8 +1791,15 @@ fn a_handler_copying_a_field_through_a_borrow_allocates_nothing() {
          fun button(t: &Todo): Button = Button({ t.id * 2 })\n\
          fun main() { val t = Todo(21, 3); val b = button(t); println(b.onClick()) }\n",
     );
+    let button = function_ir(&dump, "main::button");
+    assert_eq!(
+        calls_of(button, "prism_rt_closure_allocate").len(),
+        1,
+        "{}",
+        button
+    );
     assert!(!dump.contains("prism_rt_allocate"), "{}", dump);
-    assert!(!dump.contains("drop-environment"), "{}", dump);
+    assert!(!dump.contains("-environment"), "{}", dump);
 }
 
 /// code-generation: "An escaping parameter is represented alike" (D3 of `escaping-closures`).
@@ -1808,7 +1834,10 @@ fn symbols_of_nested_and_default_closures() {
     }
 }
 
-/// code-generation: "Drop glue of a function type in the IR dump" (D9 of `closures`).
+/// code-generation: "Drop glue of a function type in the IR dump" (D9 of `closures`), as
+/// `shared-function-values` leaves it (D9): no unit generates drop glue for a function type.
+/// Dropping a function value is the release of its object, which the glue of a struct holding
+/// one calls in the runtime, twice here: for the function value and for the string.
 #[test]
 fn drop_glue_of_a_function_type_in_the_ir_dump() {
     let dump = clif_of(
@@ -1818,17 +1847,21 @@ fn drop_glue_of_a_function_type_in_the_ir_dump() {
     );
     assert_eq!(
         function_headers(&dump),
-        ["main::f", "main#drop(() -> Int)", "main#drop(main::Task)"]
+        ["main::f", "main#drop(main::Task)"]
     );
     let task = function_ir(&dump, "main#drop(main::Task)");
-    assert!(calls_directly(task, "main#drop(() -> Int)"), "{}", task);
-    // The function type's glue calls the drop entry only when it is not null.
-    let glue = function_ir(&dump, "main#drop(() -> Int)");
     assert!(
-        glue.contains("brif") && glue.contains("call_indirect"),
+        calls_directly(task, "prism_rt_object_release_at"),
         "{}",
-        glue
+        task
     );
+    assert_eq!(
+        task.matches("= %\"prism_rt_object_release_at\"").count(),
+        2,
+        "{}",
+        task
+    );
+    assert!(!task.contains("call_indirect"), "{}", task);
 }
 
 /// code-generation: "A closure in an instance" (D11 of `closures`).
@@ -2372,24 +2405,27 @@ fn restart_groups_and_slot_type_records_in_the_ir_dump() {
     assert!(p.contains("symbol %\"main#type(main::Point)\""), "{}", p);
 }
 
-/// code-generation: "Entries of closures" (`compose-transform`): a closure owning only `Copy`
-/// captures in an allocated environment has an environment equality and duplicate function,
-/// and one owning a `String` has an equality, comparing it by `==`, and no duplicate, since its
-/// environment needs a drop (D13 of `strings-as-objects`).
+/// code-generation: "Entries of closures" (`compose-transform`), as `shared-function-values`
+/// leaves it (D9): a closure whose captures are `Copy` scalars or a `String` is described by
+/// its table, and the unit generates no equality, duplicate or drop function for it; one that
+/// holds a `Copy` struct with a nullable field, which the table cannot describe, keeps its
+/// generated equality.
 #[test]
 fn entries_of_closures() {
     let directory = single_file(
         "closure_entries",
-        "import /prism/core\nfun keep(f: escaping () -> Unit) {}\n\
-         fun main() { val a = 1L; val b = 2L; keep { println(a + b) }; val s = \"x\" + \"y\"; keep { println(s) } }\n",
+        "import /prism/core\nstruct Maybe : Copy { val n: Int? }\n\
+         fun keep(f: escaping () -> Unit) {}\n\
+         fun main() { val a = 1L; val b = 2L; keep { println(a + b) }; val s = \"x\" + \"y\"; keep { println(s) }; \
+         val m = Maybe(3); keep { println(m.n ?: 0) } }\n",
     );
     let output = prism(&["dump-clif", "main.prism"], &directory);
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let dump = stdout(&output);
-    assert!(dump.contains("function main::main#closure0#equals-environment\n"));
-    assert!(dump.contains("function main::main#closure0#duplicate-environment\n"));
-    assert!(dump.contains("function main::main#closure1#equals-environment\n"));
-    assert!(!dump.contains("main::main#closure1#duplicate-environment"));
+    assert!(!dump.contains("function main::main#closure0#"), "{}", dump);
+    assert!(!dump.contains("function main::main#closure1#"), "{}", dump);
+    assert!(dump.contains("function main::main#closure2#equals-environment\n"));
+    assert!(!dump.contains("duplicate-environment"), "{}", dump);
 }
 
 /// execution: "Events without headless mode": `--events` needs `--headless`, and nothing runs.

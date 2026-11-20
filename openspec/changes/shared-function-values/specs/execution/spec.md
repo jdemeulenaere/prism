@@ -5,11 +5,26 @@
 ### Requirement: The Leak Report Follows Closures
 Under `--check-allocations`, a closure object still live when `main` returns MUST be listed among the leaked objects by its function type and the place its lambda is written, and what it captures MUST be found through it, so that a cycle through a lambda is reported as a cycle.
 
-#### Scenario: A callback stored in the object it captures from outside
+#### Scenario: A callback stored in the object it captures
 - **WHEN** `class Model { var n: Int = 0; var onDone: (() -> Unit)? = null }` is declared and `fun main() { val m = Model(); m.onDone = { m.n += 1 } }` runs with `--check-allocations`
-- **THEN** stderr holds `allocation check: objects still live at exit: 2`, a line for `main::Model`, a line for `() -> Unit` created at the lambda, `allocation check: reference cycles: 1` and a path from the model through the lambda back to the model, and the exit status is 102
+- **THEN** stderr holds `allocation check: objects still live at exit: 2`, a line for `() -> Unit` created at the lambda, a line for `main::Model`, `allocation check: reference cycles: 1` and the path `main::Model (...) -> () -> Unit (...) -> main::Model (...)`, and the exit status is 102: the lambda is written to the model from outside it, so it is no part of the model (`function-values`)
 
 ## MODIFIED Requirements
+
+### Requirement: Leaked Objects Are Reported With Their Type and Creation Site
+Under `--check-allocations`, objects still live when `main` returns MUST be listed after the line of live allocations: `allocation check: objects still live at exit: <n>`, then one line per type and creation site, `  <type>, created at <file>:<line>:<column>: <count>`, sorted by type name and then site, at most 20, then `  ... and <k> more`. The site MUST be where the share was constructed, the call of the `@TrackCaller` function that constructed it, or, for a closure object, where its lambda is written.
+
+#### Scenario: A leaked object names its type and creation site
+- **WHEN** `main.prism` declares `struct Model { var n: Int, var onChange: (() -> Unit)? }` and `fun main() { val m = Rc(Model(1, null)); m.onChange = { println(m.n) }; println("end") }`, `Rc(Model(1, null))` starting at line 8, column 13 and the lambda at line 9, column 18, and runs with `--check-allocations`
+- **THEN** stdout is `end`, stderr is exactly `allocation check: allocations still live at exit: 2 (56 bytes)`, `allocation check: objects still live at exit: 2`, `  () -> Unit, created at main.prism:9:18: 1`, `  main::Model, created at main.prism:8:13: 1`, `allocation check: reference cycles: 1` and `  main::Model (main.prism:8:13) -> () -> Unit (main.prism:9:18) -> main::Model (main.prism:8:13)`, one per line, and the exit status is 102: the closure object holds the share and is traced
+
+#### Scenario: A state names the call that created it
+- **WHEN** `main.prism` declares `struct Model { var me: Rc<Model>?, val count: MutableState<Int> }` and `fun main() { val m = Rc(Model(null, mutableStateOf(0))); m.me = m.clone(); println("end") }`, `Rc(` starting at line 9, column 13 and `mutableStateOf(0)` at column 28, and runs with `--check-allocations` and `import /prism/compose/runtime`
+- **THEN** stderr holds, in this order, `allocation check: objects still live at exit: 2`, `  Int, created at main.prism:9:28: 1` and `  main::Model, created at main.prism:9:13: 1`, names no file of the library, and the exit status is 102
+
+#### Scenario: Leaked objects are grouped and the list is cut
+- **WHEN** a Rust test of the runtime leaves live, under the allocation check, three objects of the type `A` made at one site and one object of each of 22 other types whose names sort after `A`, and takes the finish report
+- **THEN** the report holds `allocation check: objects still live at exit: 25`, the line of `A` ending in `: 3` first, 19 more lines in order of type name, and then `  ... and 3 more`
 
 ### Requirement: Function Values Are Held, Moved and Dropped Like Other Values
 A function value MUST be storable in a struct field, an enum payload, a nullable, a local, a property, a collection or a top-level `val`, and given and returned like any object: every holder shares one closure object. Calling it through any holder MUST run the same closure, and its last holder's release MUST release whatever it captured exactly once.

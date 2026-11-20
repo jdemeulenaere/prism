@@ -904,9 +904,9 @@ fn a_restart_function_reaches_its_closures_current_code() {
         s.groups.get(root).unwrap().children[0]
     });
     // Repoint the restart function's slot between two passes.
-    unsafe {
-        (*restart.slot).store(other_code as *const () as usize, Ordering::Release);
-    }
+    restart
+        .slot()
+        .store(other_code as *const () as usize, Ordering::Release);
     invalidate(scope_handle);
     assert!(Composition::recompose(c).unwrap());
     assert_eq!(
@@ -2138,20 +2138,14 @@ fn composable_content_through_the_entry_points() {
     else {
         unreachable!()
     };
-    let mut content = std::mem::ManuallyDrop::new(content);
-    let c = unsafe {
-        crate::entry::prism_compose_start_composable((&mut *content as *mut FunctionValue).cast())
-    };
+    let c = unsafe { crate::entry::prism_compose_start_composable(content.reference) };
     let seen = log.clone();
     let crate::RootContent::Composable(next) =
         composable_content(move |_, changed| push(&seen, format!("set {}", changed)))
     else {
         unreachable!()
     };
-    let mut next = std::mem::ManuallyDrop::new(next);
-    unsafe {
-        crate::entry::prism_compose_set_composable(c, (&mut *next as *mut FunctionValue).cast())
-    };
+    unsafe { crate::entry::prism_compose_set_composable(c, next.reference) };
     assert_eq!(*log.borrow(), ["start 1", "set 1"]);
     crate::entry::prism_compose_dispose(c);
     assert_eq!(crate::handlers::live_count(), 0);

@@ -100,9 +100,8 @@ fn counter_screen() -> prism_runtime::FunctionValue {
         // generated code does: equal to the one its position held, it keeps its storage and
         // its registration, and allocates nothing (D4 and D12 of
         // `composable-arguments-outlive`).
-        let environment = [1u64, 2u64];
-        let function = framed_pair_handler(&environment);
-        let kept = prism_compose::test_support::kept(k, function, true).unwrap();
+        let object = framed_pair_handler([1u64, 2u64]);
+        let kept = prism_compose::test_support::kept(k, object.value(), true).unwrap();
         let handler = unsafe { setters::register(HandlerKind::Click, kept) }.unwrap();
         let chain = ModifierMirror::encode(&[
             background(0xFF67_50A4, Shape::new(0, 50)),

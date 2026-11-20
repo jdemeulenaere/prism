@@ -37,7 +37,9 @@ use crate::properties::{Alignment, Arrangement, Color, Role, Shape, TextStyle};
 use crate::runtime::{ConstraintsMirror, MeasureResultMirror, MeasureScopeMirror};
 use crate::text::TextMeasurer;
 use crate::tree::UiTree;
-use prism_runtime::{prism_rt_empty_environments_equal, Descriptor, FunctionValue, SharedString};
+use prism_runtime::{
+    prism_rt_closure_equals, Descriptor, FrameClosure, FunctionValue, SharedString, StaticClosure,
+};
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -115,70 +117,54 @@ static BOOL_SLOT: AtomicUsize = AtomicUsize::new(0);
 static TEXT_SLOT: AtomicUsize = AtomicUsize::new(0);
 static INLINE_SLOT: AtomicUsize = AtomicUsize::new(0);
 
-static UNIT_DESCRIPTOR: Descriptor = Descriptor {
-    slot: &UNIT_SLOT,
-    drop_environment: Some(drop_unit),
-    equals_environment: None,
-    duplicate_environment: None,
-};
-static BOOL_DESCRIPTOR: Descriptor = Descriptor {
-    slot: &BOOL_SLOT,
-    drop_environment: Some(drop_bool),
-    equals_environment: None,
-    duplicate_environment: None,
-};
-static TEXT_DESCRIPTOR: Descriptor = Descriptor {
-    slot: &TEXT_SLOT,
-    drop_environment: Some(drop_text),
-    equals_environment: None,
-    duplicate_environment: None,
-};
-static INLINE_DESCRIPTOR: Descriptor = Descriptor {
-    slot: &INLINE_SLOT,
-    drop_environment: None,
-    equals_environment: Some(inline_words_equal),
-    duplicate_environment: None,
-};
+/// The size of a boxed environment, which the objects of the handlers below hold.
+const BOXED: usize = std::mem::size_of::<Box<UnitEnvironment>>();
 
-/// The environment equality entry of an inline environment of one `Copy` word, as generated
-/// code gives a closure capturing one `Int` (D9 of `compose-transform`).
+static UNIT_DESCRIPTOR: Descriptor = Descriptor::new(&UNIT_SLOT, BOXED).with_drop(drop_unit);
+static BOOL_DESCRIPTOR: Descriptor = Descriptor::new(&BOOL_SLOT, BOXED).with_drop(drop_bool);
+static TEXT_DESCRIPTOR: Descriptor = Descriptor::new(&TEXT_SLOT, BOXED).with_drop(drop_text);
+static INLINE_DESCRIPTOR: Descriptor =
+    Descriptor::new(&INLINE_SLOT, 8).with_equals(inline_words_equal);
+
+/// The equality entry of a closure whose object holds one `Copy` word, as a closure
+/// capturing one `Int` compares (D9 of `compose-transform`).
 unsafe extern "C" fn inline_words_equal(a: *const u8, b: *const u8) -> u8 {
-    (a == b) as u8
+    (*(a as *const u64) == *(b as *const u64)) as u8
 }
 
 unsafe extern "C" fn call_unit(environment: *mut u8) -> u64 {
-    ((*(environment as *const UnitEnvironment)).body)();
+    ((*(environment as *const Box<UnitEnvironment>)).body)();
     0
 }
 
 unsafe extern "C" fn call_bool(environment: *mut u8, value: u8) -> u64 {
-    ((*(environment as *const BoolEnvironment)).body)(value != 0);
+    ((*(environment as *const Box<BoolEnvironment>)).body)(value != 0);
     0
 }
 
 /// Reads the string the caller lends, as closure code is lent its parameters.
 unsafe extern "C" fn call_text(environment: *mut u8, value: *mut u8) -> u64 {
     let value = SharedString::from_borrowed(value);
-    ((*(environment as *const TextEnvironment)).body)(&value.to_text());
+    ((*(environment as *const Box<TextEnvironment>)).body)(&value.to_text());
     0
 }
 
 unsafe extern "C" fn call_inline(environment: *mut u8) -> u64 {
     INLINE_CALLS.with(|calls| calls.set(calls.get() + 1));
-    INLINE_LAST.with(|last| last.set(environment as usize as u64));
+    INLINE_LAST.with(|last| last.set(*(environment as *const u64)));
     0
 }
 
 unsafe extern "C" fn drop_unit(environment: *mut u8) {
-    drop(Box::from_raw(environment as *mut UnitEnvironment))
+    std::ptr::drop_in_place(environment as *mut Box<UnitEnvironment>)
 }
 
 unsafe extern "C" fn drop_bool(environment: *mut u8) {
-    drop(Box::from_raw(environment as *mut BoolEnvironment))
+    std::ptr::drop_in_place(environment as *mut Box<BoolEnvironment>)
 }
 
 unsafe extern "C" fn drop_text(environment: *mut u8) {
-    drop(Box::from_raw(environment as *mut TextEnvironment))
+    std::ptr::drop_in_place(environment as *mut Box<TextEnvironment>)
 }
 
 /// A `() -> Unit` handler running `body`, whose drop records `drop <name>`.
@@ -188,10 +174,8 @@ pub fn handler(name: &'static str, body: impl Fn() + 'static) -> FunctionValue {
         name,
         body: Box::new(body),
     });
-    FunctionValue {
-        descriptor: &UNIT_DESCRIPTOR,
-        environment: Box::into_raw(environment) as *mut u8,
-    }
+    // SAFETY: the object holds the boxed environment its code and its drop entry expect.
+    unsafe { FunctionValue::allocate(&UNIT_DESCRIPTOR, environment) }
 }
 
 /// A `(Bool) -> Unit` handler running `body`, whose drop records `drop <name>`.
@@ -201,10 +185,8 @@ pub fn bool_handler(name: &'static str, body: impl Fn(bool) + 'static) -> Functi
         name,
         body: Box::new(body),
     });
-    FunctionValue {
-        descriptor: &BOOL_DESCRIPTOR,
-        environment: Box::into_raw(environment) as *mut u8,
-    }
+    // SAFETY: the object holds the boxed environment its code and its drop entry expect.
+    unsafe { FunctionValue::allocate(&BOOL_DESCRIPTOR, environment) }
 }
 
 /// A `(String) -> Unit` handler running `body` with the new text, whose drop records
@@ -215,28 +197,19 @@ pub fn text_handler(name: &'static str, body: impl Fn(&str) + 'static) -> Functi
         name,
         body: Box::new(body),
     });
-    FunctionValue {
-        descriptor: &TEXT_DESCRIPTOR,
-        environment: Box::into_raw(environment) as *mut u8,
-    }
+    // SAFETY: the object holds the boxed environment its code and its drop entry expect.
+    unsafe { FunctionValue::allocate(&TEXT_DESCRIPTOR, environment) }
 }
 
-/// A keepable `() -> Unit` handler holding `word` inline, which counts its calls.
+/// A keepable `() -> Unit` handler whose object holds `word`, which counts its calls: a
+/// static object, made once per word and leaked, so asking for it again allocates nothing.
 pub fn inline_handler(word: u64) -> FunctionValue {
     INLINE_SLOT.store(call_inline as *const () as usize, Ordering::Release);
-    FunctionValue {
-        descriptor: &INLINE_DESCRIPTOR,
-        environment: std::ptr::without_provenance_mut(word as usize),
-    }
+    prism_compose::test_support::inline_function(&INLINE_DESCRIPTOR, word)
 }
 
 static PAIR_SLOT: AtomicUsize = AtomicUsize::new(0);
-static PAIR_DESCRIPTOR: Descriptor = Descriptor {
-    slot: &PAIR_SLOT,
-    drop_environment: Some(drop_pair),
-    equals_environment: Some(pairs_equal),
-    duplicate_environment: Some(duplicate_pair),
-};
+static PAIR_DESCRIPTOR: Descriptor = Descriptor::new(&PAIR_SLOT, 16).with_equals(pairs_equal);
 
 unsafe extern "C" fn call_pair(environment: *mut u8) -> u64 {
     let [a, b] = *(environment as *const [u64; 2]);
@@ -249,24 +222,14 @@ unsafe extern "C" fn pairs_equal(a: *const u8, b: *const u8) -> u8 {
     (*(a as *const [u64; 2]) == *(b as *const [u64; 2])) as u8
 }
 
-unsafe extern "C" fn duplicate_pair(environment: *const u8) -> *mut u8 {
-    Box::into_raw(Box::new(*(environment as *const [u64; 2]))) as *mut u8
-}
-
-unsafe extern "C" fn drop_pair(environment: *mut u8) {
-    drop(Box::from_raw(environment as *mut [u64; 2]))
-}
-
-/// A keepable `() -> Unit` handler whose environment, two `Copy` words, is `environment` in
-/// the caller's frame, as generated code builds a registration's keepable environment (D12 of
-/// `shareable-handlers`): register it framed, and the table duplicates it only when it keeps a
-/// new entry. Its calls are counted with [`inline_handler`]'s, the last word their sum.
-pub fn framed_pair_handler(environment: &[u64; 2]) -> FunctionValue {
+/// The object of a keepable `() -> Unit` handler holding the two `Copy` words of
+/// `environment`, for the caller's frame, as generated code builds a keepable closure the
+/// composition may keep (D10 of `shared-function-values`): keep its value framed, and the
+/// composition promotes it only when it keeps a new one. Its calls are counted with
+/// [`inline_handler`]'s, the last word their sum.
+pub fn framed_pair_handler(environment: [u64; 2]) -> FrameClosure<[u64; 2]> {
     PAIR_SLOT.store(call_pair as *const () as usize, Ordering::Release);
-    FunctionValue {
-        descriptor: &PAIR_DESCRIPTOR,
-        environment: environment as *const [u64; 2] as *mut u8,
-    }
+    FrameClosure::new(&PAIR_DESCRIPTOR, environment)
 }
 
 /// How many times inline handlers were called on this thread, and the word of the last one.
@@ -630,7 +593,7 @@ pub fn node_group(k: prism_compose::Composer, key: i64, kind: i64) -> NodeId {
 
 /// The test policy of `kind`: a port of the Prism policy of a column, row, box or spacer.
 pub fn policy(kind: NodeKind) -> Option<FunctionValue> {
-    let (slot, descriptor, code): (&AtomicUsize, &'static Descriptor, PolicyCode) = match kind {
+    let (slot, descriptor, code): (&AtomicUsize, &'static StaticClosure, PolicyCode) = match kind {
         NodeKind::Column => (&COLUMN_SLOT, &COLUMN_DESCRIPTOR, column_policy),
         NodeKind::Row => (&ROW_SLOT, &ROW_DESCRIPTOR, row_policy),
         NodeKind::Box => (&BOX_SLOT, &BOX_DESCRIPTOR, box_policy),
@@ -713,30 +676,24 @@ pub type PolicyCode = unsafe extern "C" fn(
 
 fn capture_free(
     slot: &'static AtomicUsize,
-    descriptor: &'static Descriptor,
+    object: &'static StaticClosure,
     code: PolicyCode,
 ) -> FunctionValue {
     slot.store(code as *const () as usize, Ordering::Release);
-    FunctionValue {
-        descriptor,
-        environment: std::ptr::null_mut(),
-    }
+    object.value()
 }
 
+/// The slot and the static object of a closure that captures nothing, as generated code
+/// emits them: `$descriptor` names the object, which every value of the closure refers to.
 macro_rules! policy_descriptor {
     ($slot:ident, $descriptor:ident) => {
         static $slot: AtomicUsize = AtomicUsize::new(0);
-        static $descriptor: Descriptor = Descriptor {
-            slot: &$slot,
-            drop_environment: None,
-            equals_environment: Some(prism_rt_empty_environments_equal_entry),
-            duplicate_environment: None,
+        static $descriptor: StaticClosure = {
+            static DESCRIPTOR: Descriptor =
+                Descriptor::new(&$slot, 0).with_equals(prism_rt_closure_equals);
+            StaticClosure::new(&DESCRIPTOR)
         };
     };
-}
-
-unsafe extern "C" fn prism_rt_empty_environments_equal_entry(a: *const u8, b: *const u8) -> u8 {
-    prism_rt_empty_environments_equal(a, b)
 }
 
 policy_descriptor!(COLUMN_SLOT, COLUMN_DESCRIPTOR);
@@ -1069,23 +1026,14 @@ fn measure_line(
     size
 }
 
-static STEP_SLOT: AtomicUsize = AtomicUsize::new(0);
-static STEP_DESCRIPTOR: Descriptor = Descriptor {
-    slot: &STEP_SLOT,
-    drop_environment: None,
-    equals_environment: Some(prism_rt_empty_environments_equal_entry),
-    duplicate_environment: None,
-};
+policy_descriptor!(STEP_SLOT, STEP_DESCRIPTOR);
 
 /// The element measurer of Rust trees and apps: the steps of the built-in layout modifiers,
 /// ported from `/prism/compose/ui`'s `measureElement` (D7 of `layout-in-prism`). Capture-free,
 /// so building and dropping it costs nothing.
 pub fn element_measurer() -> FunctionValue {
     STEP_SLOT.store(element_step as *const () as usize, Ordering::Release);
-    FunctionValue {
-        descriptor: &STEP_DESCRIPTOR,
-        environment: std::ptr::null_mut(),
-    }
+    STEP_DESCRIPTOR.value()
 }
 
 /// Keeps `function` in the group open during a pass and registers it there, tagged, as a

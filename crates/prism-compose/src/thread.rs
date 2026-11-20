@@ -433,7 +433,7 @@ mod tests {
             assert_eq!(live_objects_report(), None);
             let slot = std::sync::atomic::AtomicUsize::new(0);
             let descriptor: &'static prism_runtime::Descriptor = Box::leak(Box::new(
-                prism_runtime::Descriptor::new(Box::leak(Box::new(slot))),
+                prism_runtime::Descriptor::new(Box::leak(Box::new(slot)), 8),
             ));
             let function =
                 crate::test_support::leaked(crate::test_support::inline_function(descriptor, 1));

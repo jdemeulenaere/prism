@@ -232,18 +232,18 @@ pub unsafe fn call_layout_modifier(
     (result, error)
 }
 
-/// Whether a handler may be given to a second node, by a duplicate of its environment: its
-/// descriptor has an environment equality entry, so it owns only `Copy` captures.
+/// Whether a handler may be given to a second node, by a share of it: its descriptor has an
+/// equality entry.
 pub fn is_keepable(function: &FunctionValue) -> bool {
     // SAFETY: a handler's function value is live while its entry holds it.
     unsafe { function.is_keepable() }
 }
 
-/// A duplicate of a keepable handler, which owns its own environment; `None` when the handler
-/// is not keepable.
+/// A share of a keepable handler, promoted when its object is in a frame; `None` when the
+/// handler is not keepable.
 pub fn duplicate(function: &FunctionValue) -> Option<FunctionValue> {
     // SAFETY: a handler's function value is live while its entry holds it.
-    unsafe { function.duplicate() }
+    unsafe { function.is_keepable().then(|| function.share()) }
 }
 
 /// Whether two handlers have the same code and equal captures: the same descriptor, and
@@ -254,16 +254,27 @@ pub fn environments_equal(a: &FunctionValue, b: &FunctionValue) -> bool {
     unsafe { a.equals(b) }
 }
 
-/// The code and environment word that identify a handler whose environment is that word and
-/// owns nothing: a keepable closure (it has an environment equality entry) with neither a drop
-/// nor a duplicate entry, which captures nothing or one `Copy` word. `None` for every other.
+/// The descriptor and the captured word that identify a handler whose object holds at most
+/// one word and owns nothing: a keepable closure (it has an equality entry) without a drop
+/// entry, which captures nothing or one `Copy` word. `None` for every other.
 pub fn intern_key(function: &FunctionValue) -> Option<(usize, usize)> {
-    // SAFETY: a handler's descriptor is static data of the program, live while it runs.
-    let descriptor = unsafe { &*function.descriptor };
-    let word_only = descriptor.equals_environment.is_some()
-        && descriptor.drop_environment.is_none()
-        && descriptor.duplicate_environment.is_none();
-    word_only.then_some((function.descriptor as usize, function.environment as usize))
+    // SAFETY: a handler's descriptor is static data of the program, live while it runs, and
+    // its object holds the bytes its descriptor says.
+    unsafe {
+        let descriptor = &*function.descriptor();
+        let word_only = descriptor.equals.is_some()
+            && descriptor.drop.is_none()
+            && descriptor.size <= std::mem::size_of::<usize>();
+        word_only.then(|| {
+            let mut word = 0usize;
+            std::ptr::copy_nonoverlapping(
+                function.reference.cast_const(),
+                (&mut word as *mut usize).cast::<u8>(),
+                descriptor.size,
+            );
+            (descriptor as *const _ as usize, word)
+        })
+    }
 }
 
 /// The composition of the pass running on this thread, if one is.
@@ -284,8 +295,5 @@ pub fn write_output(text: &str) {
 /// Bitwise copy of a function value the handler table keeps owning, to call it outside the
 /// table (D2: a handler's function value is copied out of its entry before it is called).
 pub fn borrowed(function: &FunctionValue) -> FunctionValue {
-    FunctionValue {
-        descriptor: function.descriptor,
-        environment: function.environment,
-    }
+    function.borrowed()
 }

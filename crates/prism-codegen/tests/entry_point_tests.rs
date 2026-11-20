@@ -45,6 +45,8 @@ fn width_of_rust_type(ty: &str) -> Option<Width> {
         || ty.starts_with("Option<&")
         || ty.contains("fn(")
         || ty == "DropFunction"
+        // The visitor a trace entry is given (`prism_object::VisitFunction`).
+        || ty == "VisitFunction"
         // The register forms of the protected call return the error and the result in two
         // registers, of which the table records the first (`unwind::PAIR_RESULT_ENTRIES`).
         || ty == "ProtectedResult"

@@ -444,7 +444,6 @@ pub fn slot_contract(
             None => 0,
             Some(EnvironmentKind::None) => 1,
             Some(EnvironmentKind::Frame) => 2,
-            Some(EnvironmentKind::Inline) => 3,
             Some(EnvironmentKind::Allocated) => 4,
         });
     }

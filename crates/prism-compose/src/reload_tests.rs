@@ -177,7 +177,7 @@ fn a_retired_scope_recomposes_from_its_parent_and_resets_its_slots() {
         child(k);
     });
     let c = Composition::start(tree(), content(move |k| scope(k, 1, parent.clone()))).unwrap();
-    let retired: HashSet<usize> = [descriptor.slot as *const _ as usize].into();
+    let retired: HashSet<usize> = [descriptor.slot() as *const _ as usize].into();
     // The child's own key is affected too, as a reloaded composable's always is; the
     // invalidation goes to the parent.
     assert_eq!(invalidate_reloaded(&keys(&[2]), &retired), 1);

@@ -34,10 +34,10 @@ fn or_misuse<T>(result: ComposeResult<T>) -> T {
 ///
 /// # Safety
 ///
-/// `content` must point at a `(Int) -> Unit` function value the caller gives up.
+/// `content` must be a `(Int) -> Unit` function value the caller gives up.
 #[no_mangle]
 pub unsafe extern "C" fn prism_compose_start(content: *mut u8) -> u64 {
-    let content = FunctionValue::read_from(content);
+    let content = FunctionValue::from_reference(content);
     raise_on_error(start(content.into()))
 }
 
@@ -45,10 +45,10 @@ pub unsafe extern "C" fn prism_compose_start(content: *mut u8) -> u64 {
 ///
 /// # Safety
 ///
-/// `content` must point at a `(Int) -> Unit` function value the caller gives up.
+/// `content` must be a `(Int) -> Unit` function value the caller gives up.
 #[no_mangle]
 pub unsafe extern "C" fn prism_compose_set_content(composition: u64, content: *mut u8) {
-    let content = FunctionValue::read_from(content);
+    let content = FunctionValue::from_reference(content);
     raise_on_error(set_content(composition, content.into()))
 }
 
@@ -59,10 +59,10 @@ pub unsafe extern "C" fn prism_compose_set_content(composition: u64, content: *m
 ///
 /// # Safety
 ///
-/// `content` must point at a `compose () -> Unit` function value the caller gives up.
+/// `content` must be a `compose () -> Unit` function value the caller gives up.
 #[no_mangle]
 pub unsafe extern "C" fn prism_compose_start_composable(content: *mut u8) -> u64 {
-    let content = RootContent::Composable(FunctionValue::read_from(content));
+    let content = RootContent::Composable(FunctionValue::from_reference(content));
     raise_on_error(start(content))
 }
 
@@ -71,10 +71,10 @@ pub unsafe extern "C" fn prism_compose_start_composable(content: *mut u8) -> u64
 ///
 /// # Safety
 ///
-/// `content` must point at a `compose () -> Unit` function value the caller gives up.
+/// `content` must be a `compose () -> Unit` function value the caller gives up.
 #[no_mangle]
 pub unsafe extern "C" fn prism_compose_set_composable(composition: u64, content: *mut u8) {
-    let content = RootContent::Composable(FunctionValue::read_from(content));
+    let content = RootContent::Composable(FunctionValue::from_reference(content));
     raise_on_error(set_content(composition, content))
 }
 
@@ -174,10 +174,10 @@ pub extern "C" fn prism_compose_end_group(composer: u64) {
 ///
 /// # Safety
 ///
-/// `restart` must point at a `(Int) -> Unit` function value the caller gives up.
+/// `restart` must be a `(Int) -> Unit` function value the caller gives up.
 #[no_mangle]
 pub unsafe extern "C" fn prism_compose_end_restart_group(composer: u64, restart: *mut u8) {
-    let restart = FunctionValue::read_from(restart);
+    let restart = FunctionValue::from_reference(restart);
     or_misuse(Composer(composer).end_restart_group(restart))
 }
 

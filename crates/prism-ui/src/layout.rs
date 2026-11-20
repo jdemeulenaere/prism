@@ -2013,12 +2013,9 @@ mod tests {
     fn hiding_steps() -> FunctionValue {
         use std::sync::atomic::{AtomicUsize, Ordering};
         static SLOT: AtomicUsize = AtomicUsize::new(0);
-        static DESCRIPTOR: prism_runtime::Descriptor = prism_runtime::Descriptor {
-            slot: &SLOT,
-            drop_environment: None,
-            equals_environment: None,
-            duplicate_environment: None,
-        };
+        static DESCRIPTOR: prism_runtime::Descriptor = prism_runtime::Descriptor::new(&SLOT, 0);
+        static OBJECT: prism_runtime::StaticClosure =
+            prism_runtime::StaticClosure::new(&DESCRIPTOR);
         unsafe extern "C" fn hide(
             _: *mut MeasureResultMirror,
             _: *mut u8,
@@ -2035,10 +2032,7 @@ mod tests {
             0
         }
         SLOT.store(hide as *const () as usize, Ordering::Release);
-        FunctionValue {
-            descriptor: &DESCRIPTOR,
-            environment: std::ptr::null_mut(),
-        }
+        OBJECT.value()
     }
 
     /// The scenario "A layout modifier that hides its content", from Rust: a step that does not

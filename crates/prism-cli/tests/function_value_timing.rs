@@ -22,6 +22,12 @@
 //! the medians of interleaved runs, with the machine's load beside it, judged for the kept
 //! rows only and never on a busy machine.
 //!
+//! A second test, `function_values_cost_to_compile`, reports what each construct costs to
+//! **compile**: the instructions to `main` of a file of 200 functions holding it once, less
+//! those of an empty program, a function; beside a function of three statements without it.
+//! Nothing bounds these yet: they are the constants a change to how closures are lowered
+//! moves.
+//!
 //! It is ignored by default. Run it on a release build with
 //!
 //! ```text
@@ -288,4 +294,127 @@ fn function_values_meet_their_bounds() {
             misses.join("\n")
         );
     }
+}
+
+/// How many functions each compile-cost program holds.
+const COPIES: usize = 200;
+
+/// A program of [`COPIES`] functions `f0`, `f1`, ... of `body` (with `{n}` for the function's
+/// number) after `prelude`, and a `main` that prints `ok`.
+fn copies(prelude: &str, body: &str) -> String {
+    let mut source = format!("import /prism/core\n{}\n", prelude);
+    for n in 0..COPIES {
+        source.push_str(&body.replace("{n}", &n.to_string()));
+        source.push('\n');
+    }
+    source.push_str("fun main() {\n    println(\"ok\")\n}\n");
+    source
+}
+
+/// The fewest instructions to `main` over five cold runs of `source`: lexing to linking.
+fn instructions_to_main(directory: &Path, name: &str, source: &str) -> u64 {
+    let file = directory.join(format!("{}.prism", name));
+    std::fs::write(&file, source).expect("the program is written");
+    (0..5)
+        .map(|_| {
+            let output = Command::new(env!("CARGO_BIN_EXE_prism"))
+                .env("PRISM_CACHE", "off")
+                .env("PRISM_INSTRUCTION_STATS", "1")
+                .args(["run", "--timings", "--headless"])
+                .arg(&file)
+                .output()
+                .expect("failed to run prism");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(0), "{}: {}", name, stderr);
+            stderr
+                .lines()
+                .find_map(|line| line.strip_prefix("timing: instructions to main "))
+                .and_then(|value| value.trim().parse::<u64>().ok())
+                .unwrap_or_else(|| panic!("{}: no instructions to main in\n{}", name, stderr))
+        })
+        .min()
+        .unwrap_or(0)
+}
+
+/// What a lambda, a kept lambda and a call of a function value cost to compile, a function
+/// that holds one, beside a function of three statements: reported, not bounded.
+#[test]
+#[ignore = "a benchmark: run it on a release build with --ignored --nocapture"]
+fn function_values_cost_to_compile() {
+    let directory = std::env::temp_dir().join(format!(
+        "prism-function-value-compile-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&directory).expect("a scratch directory");
+    let apply = "fun apply(f: () -> Int): Int = f()";
+    let holder = "struct Holder { val f: () -> Int }";
+    let programs: [(&str, &str, String); 6] = [
+        (
+            "plain",
+            "a function of three statements",
+            copies(
+                "",
+                "fun f{n}(a: Int): Int {\n    var s = 0\n    s += a\n    return s\n}",
+            ),
+        ),
+        (
+            "lambda",
+            "the same passing a lambda with one capture",
+            copies(
+                apply,
+                "fun f{n}(a: Int): Int {\n    var s = 0\n    s += apply { a + 1 }\n    return s\n}",
+            ),
+        ),
+        (
+            "static",
+            "the same passing a lambda without captures",
+            copies(
+                apply,
+                "fun f{n}(a: Int): Int {\n    var s = 0\n    s += apply { 1 }\n    return s\n}",
+            ),
+        ),
+        (
+            "kept",
+            "the same keeping a lambda with one capture in a value",
+            copies(
+                holder,
+                "fun f{n}(a: Int): Int {\n    var s = 0\n    s += Holder({ a + 1 }).f()\n    return s\n}",
+            ),
+        ),
+        (
+            "kept_string",
+            "the same keeping a lambda that captures a string",
+            copies(
+                holder,
+                "fun f{n}(a: String): Int {\n    var s = 0\n    s += Holder({ a.length }).f()\n    return s\n}",
+            ),
+        ),
+        (
+            "call",
+            "the same calling a function value it was given",
+            copies(
+                "",
+                "fun f{n}(f: (Int) -> Int): Int {\n    var s = 0\n    s += f(1)\n    return s\n}",
+            ),
+        ),
+    ];
+    let empty = instructions_to_main(&directory, "empty", &copies("", "")[..]) as f64;
+    let mut plain = 0.0;
+    println!(
+        "instructions to compile, a function, over an empty program ({} functions a file, the least of 5 cold runs):",
+        COPIES
+    );
+    for (name, what, source) in &programs {
+        let each = (instructions_to_main(&directory, name, source) as f64 - empty) / COPIES as f64;
+        if *name == "plain" {
+            plain = each;
+        }
+        println!(
+            "  {}: {:.2} M, {:+.2} M over the function of three statements",
+            what,
+            each / 1e6,
+            (each - plain) / 1e6
+        );
+    }
+    std::fs::remove_dir_all(&directory).ok();
 }

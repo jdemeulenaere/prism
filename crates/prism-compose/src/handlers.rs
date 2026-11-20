@@ -255,10 +255,7 @@ pub fn function(handle: Handle) -> Option<FunctionValue> {
         state.handlers.get(handle).map(|entry| {
             // SAFETY: a live registration's function value outlives it.
             let function = unsafe { &*entry.function };
-            FunctionValue {
-                descriptor: function.descriptor,
-                environment: function.environment,
-            }
+            function.borrowed()
         })
     })
 }

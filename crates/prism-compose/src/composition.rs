@@ -223,10 +223,7 @@ fn live_record(state: &mut State, composition: Handle) -> ComposeResult<&mut Com
 /// A bitwise copy of a function value kept by the runtime, to call it outside the state; the
 /// runtime keeps owning it.
 fn borrowed(function: &FunctionValue) -> FunctionValue {
-    FunctionValue {
-        descriptor: function.descriptor,
-        environment: function.environment,
-    }
+    function.borrowed()
 }
 
 /// One pass over the composition's invalid scopes, or none when there is none.
@@ -424,12 +421,7 @@ fn run_effects(composition: Handle) -> prism_runtime::errors::ErrorWord {
         // A queued effect is a closure a group that ran in the pass keeps, so it is live (D10
         // of `composable-arguments-outlive`); the queue keeps nothing.
         // SAFETY: the effect is a live `() -> Unit` function value its group keeps.
-        let function = unsafe {
-            FunctionValue {
-                descriptor: (*effect).descriptor,
-                environment: (*effect).environment,
-            }
-        };
+        let function = unsafe { (*effect).borrowed() };
         // SAFETY: as above.
         error = Composition::run_handler(composition, || unsafe { function.call() });
         if error.is_error() {

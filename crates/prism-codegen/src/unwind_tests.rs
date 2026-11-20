@@ -103,12 +103,9 @@ fn a_handlers_error_comes_back_as_a_value() {
         prism_runtime::unwind::reset();
         prism_runtime::unwind::arm_checks();
         let make = program.function_address("main::handler").unwrap();
-        // SAFETY: `handler` writes a `() -> Unit` value through its result address.
-        let make: extern "C" fn(*mut FunctionValue) = unsafe { std::mem::transmute(make) };
-        let mut value = std::mem::MaybeUninit::<FunctionValue>::uninit();
-        make(value.as_mut_ptr());
-        // SAFETY: `make` wrote the value.
-        let value = unsafe { value.assume_init() };
+        // SAFETY: `handler` returns a `() -> Unit` value, one word.
+        let make: extern "C" fn() -> FunctionValue = unsafe { std::mem::transmute(make) };
+        let value = make();
         let before = prism_runtime::unwind::shadow_head();
         // SAFETY: a live `() -> Unit` value.
         let error: ErrorWord = unsafe { value.call() };

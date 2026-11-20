@@ -6,8 +6,10 @@
 //! through the slots `<symbol>#slot`, imported as data symbols that the linker resolves. Its own
 //! data (the file name and the details of runtime errors, the storage and state of its top-level
 //! values) is named after its module, so the units of a program never collide. Each closure of
-//! the unit has a descriptor, `<closure symbol>#descriptor`, whose first word is relocated to
-//! the closure's slot (D3 of `closures`).
+//! the unit has a descriptor, `<closure symbol>#descriptor`, the type descriptor of its
+//! objects followed by its closure table, whose first word is relocated to the closure's slot
+//! (D3 of `closures`, D1 of `shared-function-values`), and one that captures nothing has a
+//! static object, `<closure symbol>#object`.
 //!
 //! A top-level value's storage and state belong to the program, not to the unit (D8 of
 //! `hot-reload`): the unit imports `<value>#storage` and `<value>#state` as data symbols, which
@@ -286,15 +288,15 @@ pub(crate) fn is_comparable_environment(
         })
 }
 
-/// Whether a closure of environment `environment` is keepable: comparable, with an environment
-/// that needs no drop, so that one built in the frame may be kept by copying its bytes, which
-/// the duplicate entry of its descriptor does when the environment is allocated (D9 of
-/// `compose-transform`).
+/// Whether a closure of environment `environment` is keepable: comparable and described by
+/// its table, so that a candidate built in the frame is compared with the kept one before
+/// anything is allocated, moved to the heap when the composition keeps it, and gives up what
+/// it captured when it does not (D9 of `compose-transform`, D10 of `shared-function-values`).
 pub(crate) fn is_keepable_environment(
     environment: &crate::layout::EnvironmentLayout,
     types: &prism_typed_tree::TypeTable,
 ) -> bool {
-    is_comparable_environment(environment, types) && !environment.needs_drop
+    is_comparable_environment(environment, types) && environment.records.is_some()
 }
 
 /// The entries of a type descriptor that some code of a unit needs (D4 of `object-headers`,
@@ -421,6 +423,8 @@ pub(crate) struct UnitContext<'m, M: Module> {
     slots: HashMap<String, DataId>,
     /// The descriptor of each closure body the unit builds a value of.
     descriptors: HashMap<BodyId, DataId>,
+    /// The static object of each closure body that captures nothing.
+    closure_objects: HashMap<BodyId, DataId>,
     /// The type descriptor of each type the unit constructs a share of, keeps or remembers,
     /// declared on first use with the entries asked for so far, and defined once the unit's
     /// bodies are lowered (D4 of `object-headers`).
@@ -485,6 +489,7 @@ impl<'m, M: Module> UnitContext<'m, M> {
             runtime: HashMap::new(),
             slots: HashMap::new(),
             descriptors: HashMap::new(),
+            closure_objects: HashMap::new(),
             type_descriptors: HashMap::new(),
             type_descriptors_defined: false,
             access_holes: HashMap::new(),
@@ -1427,29 +1432,34 @@ impl<'m, M: Module> UnitContext<'m, M> {
         Ok(())
     }
 
-    /// The descriptor of the closure `body` of the unit's file, defined on first use (D3 of
-    /// `closures`, D9 of `compose-transform`): four pointer-sized words. The address of the
-    /// closure's slot, written as a relocation to the imported `<closure symbol>#slot` so that
-    /// a repointed slot is followed by every value built before; the environment's drop entry;
-    /// and the environment equality and duplicate entries of a comparable closure, or null.
-    pub fn descriptor(&mut self, body: BodyId) -> Result<DataId, BackendError> {
+    /// The descriptor of the closure `body` of the unit's file, defined on first use (D1 and
+    /// D9 of `shared-function-values`): the type descriptor of its objects, then its closure
+    /// table (`prism_object::closure`). The table's first word is the address of the closure's
+    /// slot, written as a relocation to the imported `<closure symbol>#slot` so that a
+    /// repointed slot is followed by every value built before.
+    ///
+    /// A closure whose captures the table's records describe names the runtime's entries: its
+    /// drop entry when a capture is counted, its trace entry when one can be in a cycle, its
+    /// equality entry when the closure is comparable. One that holds a value the records
+    /// cannot describe names the unit's own `#drop-environment` and `#equals-environment`,
+    /// direct code addresses, so that an object keeps the glue of the layout it was built
+    /// with. A closure that only borrows has no entry at all.
+    ///
+    /// `written` is the function type of the value being built and `span` where its lambda is
+    /// written: the name and the creation site of the objects the closure builds on the heap,
+    /// which the leak report prints.
+    pub fn descriptor(
+        &mut self,
+        body: BodyId,
+        written: &Type,
+        span: prism_ast::Span,
+    ) -> Result<DataId, BackendError> {
+        use prism_runtime::closure;
         if let Some(id) = self.descriptors.get(&body) {
             return Ok(*id);
         }
         let symbol = self.symbol(body).to_string();
         let slot = self.slot(&symbol)?;
-        let id =
-            self.module
-                .declare_data(&descriptor_symbol(&symbol), Linkage::Local, false, false)?;
-        let mut description = DataDescription::new();
-        let word = self.pointer.bytes();
-        description.define(vec![0u8; 4 * word as usize].into_boxed_slice());
-        description.set_align(u64::from(word));
-        let slot_global = self.module.declare_data_in_data(slot, &mut description);
-        description.write_data_addr(0, slot_global, 0);
-        // The drop entry: the environment's drop function when it is allocated, a direct code
-        // address so that a value keeps the drop of the layout it was built with; null
-        // otherwise (D8 and D9 of `escaping-closures`).
         let environment = self
             .layouts
             .environment_layout(&self.file.bodies[body])
@@ -1459,38 +1469,145 @@ impl<'m, M: Module> UnitContext<'m, M> {
                     construct.description()
                 ))
             })?;
-        // An inline environment holding a value to drop has one too, which drops the word (D5
-        // of `shared-references`).
-        if environment.kind == EnvironmentKind::Allocated
-            || (environment.kind == EnvironmentKind::Inline && environment.needs_drop)
-        {
-            let drop = self.environment_drop(body)?;
-            let drop = self.module.declare_func_in_data(drop, &mut description);
-            description.write_function_addr(word, drop);
+        let records = environment.records.clone();
+        let record_count = records.as_ref().map_or(0, Vec::len);
+        let mut flags = prism_runtime::CLOSURE_FLAG;
+        let cyclic = match &records {
+            Some(records) => records.iter().any(|record| {
+                matches!(record.kind, closure::CAPTURE_OBJECT | closure::CAPTURE_WORD)
+            }),
+            // What the records cannot describe may hold anything.
+            None => true,
+        };
+        if !cyclic {
+            flags |= prism_runtime::NO_CYCLE_FLAG;
         }
-        // A closure capturing nothing compares by its descriptor alone; one whose captures are
-        // pointers, shares and `Copy` values compares them (D9 of `compose-transform`, D7 of
-        // `composable-arguments-outlive`), and an allocated environment that needs no drop is
-        // duplicated by copying its bytes.
-        let capture_count = self.file.bodies[body].capture_count;
-        if environment.captures.is_empty() {
-            let equals = self.runtime_function("prism_rt_empty_environments_equal")?;
-            let equals = self.module.declare_func_in_data(equals, &mut description);
-            description.write_function_addr(2 * word, equals);
-        } else if capture_count > 0 && is_comparable_environment(&environment, &self.file.types) {
-            let equals = self.environment_equality(body)?;
-            let equals = self.module.declare_func_in_data(equals, &mut description);
-            description.write_function_addr(2 * word, equals);
-            if environment.kind == EnvironmentKind::Allocated && !environment.needs_drop {
-                let duplicate = self.environment_duplicate(body)?;
-                let duplicate = self
-                    .module
-                    .declare_func_in_data(duplicate, &mut description);
-                description.write_function_addr(3 * word, duplicate);
+        let mut bytes = vec![0u8; closure::descriptor_size(record_count)];
+        bytes[DESCRIPTOR_SIZE_OFFSET..][..8]
+            .copy_from_slice(&u64::from(environment.size).to_le_bytes());
+        bytes[DESCRIPTOR_ALIGNMENT_OFFSET..][..4]
+            .copy_from_slice(&environment.align.max(8).to_le_bytes());
+        bytes[DESCRIPTOR_FLAGS_OFFSET..][..4].copy_from_slice(&flags.to_le_bytes());
+        let mut hasher = prism_abi::DeterministicHasher::new();
+        hasher.write_str("closure");
+        hasher.write_str(&symbol);
+        bytes[DESCRIPTOR_FINGERPRINT_OFFSET..][..32].copy_from_slice(&hasher.finish().0);
+        let mut table_flags = 0u32;
+        if environment.kind == EnvironmentKind::Frame {
+            table_flags |= closure::BORROWING;
+        }
+        if records.is_some() {
+            table_flags |= closure::DESCRIBED;
+        }
+        let table = closure::TABLE_OFFSET;
+        bytes[table + 16..][..4].copy_from_slice(&table_flags.to_le_bytes());
+        bytes[table + 20..][..4].copy_from_slice(&(record_count as u32).to_le_bytes());
+        for (index, record) in records.iter().flatten().enumerate() {
+            let at = closure::CAPTURES_OFFSET + 8 * index;
+            bytes[at..][..4].copy_from_slice(&record.kind.to_le_bytes());
+            bytes[at + 4..][..4].copy_from_slice(&record.offset.to_le_bytes());
+        }
+        // Only an object on the heap is ever named: by the leak report.
+        let heap = environment.kind == EnvironmentKind::Allocated;
+        let name = match written {
+            Type::Nullable(inner) => inner.to_string(),
+            other => other.to_string(),
+        };
+        if heap {
+            bytes[DESCRIPTOR_NAME_LENGTH_OFFSET..][..8]
+                .copy_from_slice(&(name.len() as u64).to_le_bytes());
+        }
+        let id =
+            self.module
+                .declare_data(&descriptor_symbol(&symbol), Linkage::Local, false, false)?;
+        let mut description = DataDescription::new();
+        description.define(bytes.into_boxed_slice());
+        description.set_align(8);
+        let slot_global = self.module.declare_data_in_data(slot, &mut description);
+        description.write_data_addr(closure::SLOT_OFFSET as u32, slot_global, 0);
+        if heap {
+            let text = self.text(&name)?;
+            let text = self.module.declare_data_in_data(text, &mut description);
+            description.write_data_addr(DESCRIPTOR_NAME_OFFSET as u32, text, 0);
+            let site = self.caller_location(span.line, span.column)?;
+            let site = self.module.declare_data_in_data(site, &mut description);
+            description.write_data_addr(table as u32 + 8, site, 0);
+        }
+        let comparable = environment.captures.is_empty()
+            || is_comparable_environment(&environment, &self.file.types);
+        let (drop, trace, equals) = match &records {
+            Some(_) => (
+                match environment.counts() {
+                    true => Some(self.runtime_function("prism_rt_closure_drop")?),
+                    false => None,
+                },
+                match cyclic {
+                    true => Some(self.runtime_function("prism_rt_closure_trace")?),
+                    false => None,
+                },
+                match comparable {
+                    true => Some(self.runtime_function("prism_rt_closure_equals")?),
+                    false => None,
+                },
+            ),
+            None => (
+                match environment.needs_drop {
+                    true => Some(self.environment_drop(body)?),
+                    false => None,
+                },
+                None,
+                match comparable {
+                    true => Some(self.environment_equality(body)?),
+                    false => None,
+                },
+            ),
+        };
+        for (entry, offset) in [
+            (drop, DESCRIPTOR_DROP_OFFSET),
+            (trace, DESCRIPTOR_TRACE_OFFSET),
+            (equals, DESCRIPTOR_EQUALS_OFFSET),
+        ] {
+            if let Some(entry) = entry {
+                let entry = self.module.declare_func_in_data(entry, &mut description);
+                description.write_function_addr(offset as u32, entry);
             }
         }
         self.module.define_data(id, &description)?;
         self.descriptors.insert(body, id);
+        Ok(id)
+    }
+
+    /// The static object of the closure `body`, which captures nothing, `<closure
+    /// symbol>#object`, defined on first use (D2 of `shared-function-values`): a header whose
+    /// count word has the static bit and whose descriptor word is the address of the closure's
+    /// descriptor, then one unused word, so that the object's reference, its address plus the
+    /// header's size, lies in the object. It is writable, since a count taken on it writes its
+    /// count word, and aligned as every object is.
+    pub fn closure_object(
+        &mut self,
+        body: BodyId,
+        written: &Type,
+        span: prism_ast::Span,
+    ) -> Result<DataId, BackendError> {
+        if let Some(id) = self.closure_objects.get(&body) {
+            return Ok(*id);
+        }
+        let descriptor = self.descriptor(body, written, span)?;
+        let name = format!("{}#object", self.symbol(body));
+        let id = self
+            .module
+            .declare_data(&name, Linkage::Local, true, false)?;
+        let mut bytes = vec![0u8; prism_runtime::HEADER_SIZE + 8];
+        bytes[..8].copy_from_slice(&prism_runtime::STATIC_COUNT_WORD.to_le_bytes());
+        let mut description = DataDescription::new();
+        description.define(bytes.into_boxed_slice());
+        description.set_align(prism_runtime::OBJECT_ALIGNMENT as u64);
+        let descriptor = self
+            .module
+            .declare_data_in_data(descriptor, &mut description);
+        description.write_data_addr(8, descriptor, 0);
+        self.module.define_data(id, &description)?;
+        self.closure_objects.insert(body, id);
         Ok(id)
     }
 

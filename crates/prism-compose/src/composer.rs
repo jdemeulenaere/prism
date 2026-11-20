@@ -329,14 +329,15 @@ impl Composer {
     /// entry finds equal stays, and the new value is dropped; any other value is stored in a
     /// new block, the slot there forgotten until the end of the pass, so an address given out
     /// never changes while the pass runs and a new value never has the old one's address. When
-    /// `framed`, the value is a function value whose environment is in the caller's frame: it
-    /// is duplicated when it is stored, and never dropped. The equality entry is program code,
-    /// called outside the runtime's state.
+    /// `framed`, the value is a function value whose object is in the caller's frame and owns
+    /// what it captured: it is moved to the heap when it is stored, and gives up its captures
+    /// when an equal one stays (D10 of `shared-function-values`). The equality entry is
+    /// program code, called outside the runtime's state.
     ///
     /// # Safety
     ///
     /// `slot_type` must be a valid record and `value` a value of it that the caller gives up,
-    /// a function value whose descriptor can duplicate its environment when `framed`.
+    /// a function value whose closure can be promoted when `framed`.
     pub unsafe fn keep_value(
         self,
         slot_type: *const SlotType,
@@ -369,21 +370,21 @@ impl Composer {
                 Ok(same)
             })?;
             if kept {
-                if !framed {
-                    if let Some(drop) = record.drop {
-                        drop(value);
-                    }
+                if framed {
+                    FunctionValue::read_from(value).discard();
+                } else if let Some(drop) = record.drop {
+                    drop(value);
                 }
                 return Ok(old.expect("an equal kept value") as *const u8);
             }
         }
-        // A framed environment ends with its frame: the kept value holds a duplicate.
+        // An object in a frame ends with its frame: what is kept is the object moved to the
+        // heap, which takes over what the candidate captured.
         if framed {
             let function = value.cast::<FunctionValue>();
-            let duplicate = (*function)
-                .duplicate()
-                .expect("a framed environment belongs to a keepable closure");
-            function.write(duplicate);
+            debug_assert!((*function).is_in_frame(), "a framed value on the heap");
+            let moved = function.read().keep();
+            function.write(moved);
         }
         with_state(|state| {
             slot_position(state, self)?;

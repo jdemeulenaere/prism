@@ -215,8 +215,9 @@ fn classify_at(
                 .find_map(|payload| classify_at(payload, types, boxed, depth + 1)),
             None => unknown(),
         },
-        // A function value is a descriptor and an environment (D2 of `closures`), whatever its
-        // parameters and result: they are the closure's concern.
+        // A function value is a reference to a closure object (D1 of
+        // `shared-function-values`), whatever its parameters and result: they are the
+        // closure's concern.
         Type::Fn { .. } => None,
         Type::Parameter(parameter) => Some(Construct::TypeParameter(parameter.name.clone())),
         Type::Opaque(name) => Some(Construct::UnknownType(name.clone())),

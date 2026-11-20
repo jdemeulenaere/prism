@@ -893,14 +893,13 @@ impl<'r, 'b, 'm, M: Module> Comparison<'r, 'b, 'm, M> {
                 }
             }
             Type::Enum { .. } => self.enum_equality(ty, left, right)?,
-            // Function values compare by descriptor and environment, in the runtime's equality
-            // glue of every function type (D9 of `compose-transform`).
+            // Function values compare as the runtime compares two closure objects: one
+            // object, or one descriptor and equal captures (D8 of `shared-function-values`).
             Type::Fn { .. } => {
                 let id = self
                     .context
-                    .runtime_function(crate::glue::FUNCTION_VALUE_EQUALS)?;
-                let (left, right) = (self.address(left)?, self.address(right)?);
-                self.call(id, &[left, right])?;
+                    .runtime_function("prism_rt_function_value_equals")?;
+                self.call(id, &[left.scalar()?, right.scalar()?])?;
             }
             // A value of an interface or class the unit's table does not record as an object
             // (an element read out of a collection as its sealed interface, D11 of

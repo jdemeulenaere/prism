@@ -1,5 +1,7 @@
 allocation check: compositions still live at exit: 1
-allocation check: allocations still live at exit: 2 (52 bytes)
-allocation check: objects still live at exit: 2
+allocation check: allocations still live at exit: 4 (100 bytes)
+allocation check: objects still live at exit: 4
+  (Long) -> Unit, created at main.prism:13:24: 1
+  (Long) -> Unit, created at main.prism:18:30: 1
   String, made by the runtime: 1
   main::Model, created at main.prism:17:17: 1

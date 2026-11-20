@@ -1096,8 +1096,9 @@ fn a_repointed_closure_slot_is_followed() {
     assert_eq!(f(), 22);
 }
 
-/// Each kind of environment runs and frees what it allocates (D8 and D9 of
-/// `escaping-closures`): none, a frame slot of pointers, an inline word and one allocation.
+/// Each kind of closure runs and frees what it allocates (D2 of `shared-function-values`):
+/// a static object, an object in a frame slot holding pointers, and an object on the heap,
+/// whether it holds one word or two.
 #[test]
 fn every_kind_of_environment_runs() {
     let program = compile(
@@ -1112,10 +1113,11 @@ fn every_kind_of_environment_runs() {
     assert_eq!(checked(|| assert_eq!(none(), 1)), 0);
     let frame: IntToInt = function(&program, "main::frame");
     assert_eq!(checked(|| assert_eq!(frame(4), 5)), 0);
+    // One word holds the reference, so a kept closure over one `Int` is an object too.
     let inline: IntToInt = function(&program, "main::inline");
-    assert_eq!(checked(|| assert_eq!(inline(21), 42)), 0);
+    assert_eq!(checked(|| assert_eq!(inline(21), 42)), 1);
     let allocated: IntToInt = function(&program, "main::allocated");
-    // The string, then the environment.
+    // The string, then the closure object.
     assert_eq!(checked(|| assert_eq!(allocated(123), 126)), 2);
 }
 
@@ -1680,7 +1682,8 @@ fn one_record_per_type_with_the_union_of_its_entries() {
 
 /// code-generation: "Flags of a leaf, of a holder of shares and of a holder of a closure" (D3
 /// and D8 of `object-headers`): bit 0 says that no value of the type can be part of a cycle,
-/// which is not the same as having no trace entry, since a closure's environment is not traced.
+/// and a holder of a function value is traced, since a closure object is (D9 of
+/// `shared-function-values`).
 #[test]
 fn flags_of_a_leaf_of_a_holder_of_shares_and_of_a_holder_of_a_closure() {
     use prism_runtime::TypeDescriptor;
@@ -1704,15 +1707,18 @@ fn flags_of_a_leaf_of_a_holder_of_shares_and_of_a_holder_of_a_closure() {
     );
     assert_eq!(leaf.entry(trace), None);
     assert_eq!(node.entry(trace), Some("main#trace(main::Node)"));
-    assert_eq!(model.entry(trace), None);
-    // The unit has the one trace function, and no other.
+    assert_eq!(model.entry(trace), Some("main#trace(main::Model)"));
+    // The unit has the two trace functions, and no other.
     let traces: Vec<&str> = artifact
         .functions
         .iter()
         .map(|function| function.name.as_str())
         .filter(|name| name.contains("#trace("))
         .collect();
-    assert_eq!(traces, ["main#trace(main::Node)"]);
+    assert_eq!(
+        traces,
+        ["main#trace(main::Model)", "main#trace(main::Node)"]
+    );
 }
 
 /// code-generation: "Flags of a holder of a word" (D12 and D15 of `uniform-words`): a word may
@@ -1774,8 +1780,8 @@ fn types_that_hold_references_and_types_that_are_traced() {
         // A type that reaches itself through boxes and nothing else.
         (Type::plain_enum(main("Tree")), false, false),
         (Type::plain_enum(main("Shared")), true, true),
-        // A function value may hold a share that the trace cannot see.
-        (Type::plain_struct(main("Callback")), true, false),
+        // A function value is a reference to a closure object, which is traced.
+        (Type::plain_struct(main("Callback")), true, true),
         // A borrow keeps no object alive.
         (
             Type::Reference {

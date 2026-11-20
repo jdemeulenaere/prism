@@ -18,10 +18,9 @@ unsafe fn entry<F: Copy>(name: &str) -> F {
 }
 
 fn start(content: FunctionValue) -> u64 {
-    let mut content = std::mem::ManuallyDrop::new(content);
     unsafe {
         let start: unsafe extern "C" fn(*mut u8) -> u64 = entry("prism_compose_start");
-        start((&mut *content as *mut FunctionValue).cast())
+        start(content.reference)
     }
 }
 
@@ -46,8 +45,7 @@ fn a_composition_through_the_entry_points() {
         }
         start_node(k, 30, 5);
         end_group(k);
-        let mut restart = std::mem::ManuallyDrop::new(content(|_| {}));
-        end_restart(k, (&mut *restart as *mut FunctionValue).cast());
+        end_restart(k, content(|_| {}).reference);
     }));
     unsafe {
         let root_scope: extern "C" fn(u64) -> u64 = entry("prism_compose_root_scope");

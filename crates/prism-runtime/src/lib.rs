@@ -72,7 +72,12 @@ pub use allocation::{
 };
 pub use array::array_list_refill;
 pub use double::format_double;
-pub use function_value::{prism_rt_empty_environments_equal, Descriptor, FunctionValue};
+pub use function_value::{
+    prism_rt_closure_allocate, prism_rt_closure_discard, prism_rt_closure_discard_at,
+    prism_rt_closure_drop, prism_rt_closure_equals, prism_rt_closure_hash, prism_rt_closure_move,
+    prism_rt_closure_promote, prism_rt_closure_share, prism_rt_closure_text,
+    prism_rt_closure_trace, Descriptor, FrameClosure, FunctionValue, StaticClosure,
+};
 pub use functions::{
     runtime_function, RuntimeAddress, RuntimeFunction, RuntimeType, RUNTIME_FUNCTIONS,
 };
@@ -97,15 +102,17 @@ pub use panic::{
     prism_rt_unlinked_function, set_watch_mode, CallerLocation, PanicKind, StopHandler,
     PANIC_EXIT_STATUS,
 };
+/// The layout of a closure's descriptor: `prism-object`'s (D1 of `shared-function-values`).
+pub use prism_object::closure;
 /// The uniform word's encoding: `prism-object`'s constants (D1 and D2 of `uniform-words`).
 pub use prism_object::word as word_layout;
 pub use prism_object::{
     enum_table, reference_count, DropEntry, EqualsEntry, HashEntry, Location, ObjectHeader,
     RuntimeTable, StringContents, TextEntry, TraceEntry, TypeDescriptor, VisitFunction, BOX_FLAG,
-    CLASS_FLAG, COLLECTOR_MASK, COUNT_SHIFT, DESTROYING_BIT, DESTROYING_COUNT_WORD, ENUM_FLAG,
-    FLAGS_MASK, HEADER_SIZE, NEW_COUNT_WORD, NO_CYCLE_FLAG, OBJECT_ALIGNMENT,
-    OBJECT_LAYOUT_VERSION, ONE_REFERENCE, RUNTIME_TABLE_VERSION, SHARED_BIT, STATIC_BIT,
-    STATIC_COUNT_WORD, WEAK_BIT,
+    CLASS_FLAG, CLOSURE_FLAG, COLLECTOR_MASK, COUNT_SHIFT, DESTROYING_BIT, DESTROYING_COUNT_WORD,
+    ENUM_FLAG, FLAGS_MASK, FRAME_BIT, FRAME_COUNT_WORD, HEADER_SIZE, NEW_COUNT_WORD, NO_CYCLE_FLAG,
+    OBJECT_ALIGNMENT, OBJECT_LAYOUT_VERSION, ONE_REFERENCE, RUNTIME_TABLE_VERSION, SHARED_BIT,
+    STATIC_BIT, STATIC_COUNT_WORD, WEAK_BIT,
 };
 pub use prism_object::{
     ArrayContents, ArrayListContents, ARRAY_ELEMENTS_OFFSET, ARRAY_INT_KIND, ARRAY_LENGTH_OFFSET,

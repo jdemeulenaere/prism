@@ -358,8 +358,9 @@ pub unsafe extern "C" fn prism_ui_run_app(
 ) {
     let width = i64::from(width);
     let height = i64::from(height);
-    let content =
-        prism_compose::RootContent::Composable(prism_runtime::FunctionValue::read_from(content));
+    let content = prism_compose::RootContent::Composable(
+        prism_runtime::FunctionValue::from_reference(content),
+    );
     // Held for the call, which borrows it: the app releases the registration when it ends.
     let element_measurer =
         HandlerId(prism_compose::handlers::register_held(element_measurer.cast()).word());

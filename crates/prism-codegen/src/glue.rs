@@ -61,7 +61,7 @@
 use crate::equality::Compared;
 use crate::equality::Comparison;
 use crate::error::BackendError;
-use crate::layout::{FunctionField, Layout, ListField, Member, Shape};
+use crate::layout::{Layout, ListField, Member, Shape};
 use crate::representation::{representation, Representation};
 use crate::symbols::environment_drop_symbol;
 use crate::unit::{data_global, LoweredFunction, UnitContext};
@@ -87,6 +87,18 @@ pub(crate) const RELEASE: &str = "prism_rt_object_release";
 
 /// The runtime's entry point that allocates an object of a descriptor.
 pub(crate) const ALLOCATE_OBJECT: &str = "prism_rt_object_allocate";
+
+/// The runtime function that gives up a candidate of the composition built in a frame, whose
+/// place it takes: the glue of its record (D10 of `shared-function-values`).
+pub(crate) const DISCARD_CLOSURE_AT: &str = "prism_rt_closure_discard_at";
+
+/// The same, of the candidate's reference: its drop on a path that never reaches the
+/// composition.
+pub(crate) const DISCARD_CLOSURE: &str = "prism_rt_closure_discard";
+
+/// The runtime function that allocates an object of a closure's descriptor, whose creation
+/// site is its lambda's (D2 of `shared-function-values`).
+pub(crate) const ALLOCATE_CLOSURE: &str = "prism_rt_closure_allocate";
 
 /// The same, with the contents filled with zero bytes (D12 of `classes`).
 pub(crate) const ALLOCATE_OBJECT_ZEROED: &str = "prism_rt_object_allocate_zeroed";
@@ -166,18 +178,18 @@ pub fn holds_reference(ty: &Type, types: &TypeTable) -> bool {
     reaches_reference(ty, types, true, &mut HashSet::new())
 }
 
-/// Whether a value of `ty` can hold a share or a word, in its fields, payloads, nullables,
-/// boxes and list elements: the types that have trace glue (D8 of `object-headers`, D15 of
-/// `uniform-words`). A function value is not
-/// followed: its environment is not an object yet, so a share a closure holds is one the trace
-/// cannot see, and a type that only reaches shares through closures has no trace glue.
+/// Whether a value of `ty` can hold a share, a word or a function value, in its fields,
+/// payloads, nullables, boxes and list elements: the types that have trace glue (D8 of
+/// `object-headers`, D15 of `uniform-words`). A function value is a reference to a closure
+/// object, given to the visitor like a share, whose own trace entry visits what it captures
+/// (D9 of `shared-function-values`).
 pub fn needs_trace(ty: &Type, types: &TypeTable) -> bool {
     reaches_reference(ty, types, false, &mut HashSet::new())
 }
 
-/// Whether a value of `ty` reaches an `Rc` through its fields, payloads, nullables, boxes and
-/// list elements, or, when `functions` holds, a function value, whose environment may hold
-/// one. `visited` holds the structs and enums already entered, since a type reaches itself
+/// Whether a value of `ty` reaches an `Rc` or a function value through its fields, payloads,
+/// nullables, boxes and list elements, or, when `functions` holds, a type the table does not
+/// know. `visited` holds the structs and enums already entered, since a type reaches itself
 /// through boxes and lists. A type the table does not know may hold anything, and nothing
 /// that can be traced.
 fn reaches_reference(
@@ -192,7 +204,9 @@ fn reaches_reference(
         // A word array holds words; an integer array holds numbers only.
         Type::WordArray => true,
         Type::IntArray => false,
-        Type::Fn { .. } => functions,
+        // A function value is a reference to a closure object (D1 of
+        // `shared-function-values`).
+        Type::Fn { .. } => true,
         Type::Nullable(inner) | Type::Heap(inner) | Type::List(inner) => {
             reaches_reference(inner, types, functions, visited)
         }
@@ -321,13 +335,12 @@ pub struct GlueTable {
     pub(crate) queued_adapters: Vec<(crate::adapters::AnyMember, String, FuncId)>,
 }
 
-/// A function of a keepable closure's environment (D9 of `compose-transform`).
+/// A function of the environment of a comparable closure whose captures its table does not
+/// describe (D9 of `compose-transform`, D9 of `shared-function-values`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EnvironmentFunction {
-    /// `<closure>#equals-environment(environment word, environment word) -> Bool`.
+    /// `<closure>#equals-environment(reference, reference) -> Bool`.
     Equals,
-    /// `<closure>#duplicate-environment(environment word) -> environment word`.
-    Duplicate,
 }
 
 /// The runtime's equality glue of a kept reference, and of a share compared by identity: it
@@ -441,7 +454,11 @@ impl<M: Module> UnitContext<'_, M> {
         // Dropping a share gives up one reference to its object, whatever its contents are:
         // the object's own descriptor says how to destroy it (D6 of `object-headers`).
         // An array's too: its descriptor releases its words (D3 of `kotlin-collections`).
-        if let (GlueKind::Drop, Type::Rc(_) | Type::WordArray | Type::IntArray) = (kind, ty) {
+        // A function value's too: a reference to a closure object, static, in a frame or on
+        // the heap, whose release changes only a heap object (D3 of `shared-function-values`).
+        if let (GlueKind::Drop, Type::Rc(_) | Type::WordArray | Type::IntArray | Type::Fn { .. }) =
+            (kind, ty)
+        {
             return Ok(Some(Glue::Runtime(RELEASE_AT)));
         }
         // The glue of a word is the runtime's, which tests what the word holds: no unit
@@ -511,9 +528,10 @@ impl<M: Module> UnitContext<'_, M> {
         Ok(id)
     }
 
-    /// The drop function of the allocated environment of the closure `body`,
+    /// The drop entry of the closure `body`, whose captures its table does not describe,
     /// `<closure symbol>#drop-environment`, declared and queued the first time it is asked for
-    /// (D8 of `escaping-closures`): it takes the environment's address, like drop glue.
+    /// (D9 of `shared-function-values`): it takes the object's reference, like the drop entry
+    /// of any descriptor.
     pub fn environment_drop(&mut self, body: BodyId) -> Result<FuncId, BackendError> {
         if let Some(id) = self.glue.environment_drops.get(&body) {
             return Ok(*id);
@@ -528,8 +546,9 @@ impl<M: Module> UnitContext<'_, M> {
         Ok(id)
     }
 
-    /// The environment function `function` of the keepable closure `body`, declared and queued
-    /// the first time it is asked for (D9 of `compose-transform`).
+    /// The environment function `function` of the comparable closure `body`, whose captures
+    /// its table does not describe, declared and queued the first time it is asked for (D9 of
+    /// `compose-transform`, D9 of `shared-function-values`).
     fn environment_function(
         &mut self,
         body: BodyId,
@@ -540,7 +559,6 @@ impl<M: Module> UnitContext<'_, M> {
         }
         let suffix = match function {
             EnvironmentFunction::Equals => "equals-environment",
-            EnvironmentFunction::Duplicate => "duplicate-environment",
         };
         let symbol = format!("{}#{}", self.symbol(body), suffix);
         let signature = self.environment_function_signature(function);
@@ -559,12 +577,6 @@ impl<M: Module> UnitContext<'_, M> {
         self.environment_function(body, EnvironmentFunction::Equals)
     }
 
-    /// `<closure>#duplicate-environment` of the keepable closure `body`, whose environment is
-    /// allocated.
-    pub fn environment_duplicate(&mut self, body: BodyId) -> Result<FuncId, BackendError> {
-        self.environment_function(body, EnvironmentFunction::Duplicate)
-    }
-
     fn environment_function_signature(&self, function: EnvironmentFunction) -> ir::Signature {
         let mut signature = ir::Signature::new(self.call_conv);
         match function {
@@ -572,10 +584,6 @@ impl<M: Module> UnitContext<'_, M> {
                 signature.params.push(AbiParam::new(self.pointer));
                 signature.params.push(AbiParam::new(self.pointer));
                 signature.returns.push(AbiParam::new(types::I8));
-            }
-            EnvironmentFunction::Duplicate => {
-                signature.params.push(AbiParam::new(self.pointer));
-                signature.returns.push(AbiParam::new(self.pointer));
             }
         }
         signature
@@ -801,7 +809,12 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
                     ty
                 )))
             }
-            (GlueKind::Drop, Type::Fn { .. }) => lowering.drop_function_value(parameters[0])?,
+            (GlueKind::Drop, Type::Fn { .. }) => {
+                return Err(BackendError::new(format!(
+                    "drop glue for the function type {}, which is an object's release",
+                    ty
+                )))
+            }
             // Function values compare in the runtime's glue of every function type
             // ([`FUNCTION_VALUE_EQUALS`]): no unit generates its own.
             (GlueKind::Equals, Type::Fn { .. }) => {
@@ -891,9 +904,9 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
         Ok(())
     }
 
-    /// The drop function of the allocated environment of the closure `body`, at the address it
-    /// takes (D8 of `escaping-closures`): each owned capture needing a drop is dropped by its
-    /// glue, in capture order, then the allocation is freed.
+    /// The drop entry of the closure `body`, for the object whose reference it takes (D9 of
+    /// `shared-function-values`): each owned capture needing a drop is dropped by its glue,
+    /// in capture order. The object is freed by its release, as any object is.
     fn lower_environment_drop(
         context: &'c mut UnitContext<'m, M>,
         body: BodyId,
@@ -911,7 +924,7 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
             .builder
             .append_block_params_for_function_params(entry);
         lowering.builder.switch_to_block(entry);
-        let mut environment = lowering.builder.block_params(entry)[0];
+        let environment = lowering.builder.block_params(entry)[0];
         lowering.check_stack()?;
         let file = lowering.context.file;
         let layout = lowering
@@ -924,25 +937,6 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
                     construct.description()
                 ))
             })?;
-        // An inline environment arrives as the word itself, spilled to be dropped in place;
-        // it has no allocation to free (D5 of `shared-references`).
-        let inline = layout.kind == crate::layout::EnvironmentKind::Inline;
-        if inline {
-            let pointer = lowering.context.pointer;
-            let slot = lowering
-                .builder
-                .create_sized_stack_slot(ir::StackSlotData::new(
-                    ir::StackSlotKind::ExplicitSlot,
-                    pointer.bytes(),
-                    pointer.bytes().trailing_zeros() as u8,
-                ));
-            let address = lowering.builder.ins().stack_addr(pointer, slot, 0);
-            lowering
-                .builder
-                .ins()
-                .store(MemFlagsData::trusted(), environment, address, 0);
-            environment = address;
-        }
         for field in layout.captures.iter().filter(|field| field.owned) {
             let address = if field.offset == 0 {
                 environment
@@ -954,14 +948,6 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
             };
             lowering.call_glue(GlueKind::Drop, &field.ty, &[address])?;
         }
-        if !inline {
-            let allocation = Layout {
-                size: layout.size,
-                align: layout.align,
-                shape: Shape::Empty,
-            };
-            lowering.free(environment, &allocation)?;
-        }
         lowering.builder.ins().return_(&[]);
         let config = lowering.context.module.target_config();
         lowering.builder.seal_all_blocks();
@@ -971,9 +957,8 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
 
     /// The environment function `function` of the comparable closure `body` (D9 of
     /// `compose-transform`, D7 of `composable-arguments-outlive`). Equality compares each
-    /// capture in capture order, reading an inline environment from its word: a pointer and a
-    /// share by address, a `Copy` value with `==` of its type; a duplicate, of an environment
-    /// that needs no drop, is a new allocation holding a copy of its bytes.
+    /// capture of the two objects whose references it takes, in capture order: a pointer and
+    /// a share by address, a `Copy` value with `==` of its type.
     fn lower_environment_function(
         context: &'c mut UnitContext<'m, M>,
         body: BodyId,
@@ -1008,27 +993,7 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
         let flags = MemFlagsData::trusted();
         match function {
             EnvironmentFunction::Equals => {
-                // An inline environment arrives as the word itself, spilled to be read.
-                let addresses: Vec<Value> = parameters
-                    .iter()
-                    .map(|word| {
-                        if layout.kind == crate::layout::EnvironmentKind::Inline {
-                            let slot =
-                                lowering
-                                    .builder
-                                    .create_sized_stack_slot(ir::StackSlotData::new(
-                                        ir::StackSlotKind::ExplicitSlot,
-                                        pointer.bytes(),
-                                        pointer.bytes().trailing_zeros() as u8,
-                                    ));
-                            let address = lowering.builder.ins().stack_addr(pointer, slot, 0);
-                            lowering.builder.ins().store(flags, *word, address, 0);
-                            address
-                        } else {
-                            *word
-                        }
-                    })
-                    .collect();
+                let addresses = parameters.clone();
                 let mut all = lowering.builder.ins().iconst(types::I8, 1);
                 for field in &layout.captures {
                     let left = lowering.add(addresses[0], field.offset);
@@ -1073,16 +1038,6 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
                     all = lowering.builder.ins().band(all, equal);
                 }
                 lowering.builder.ins().return_(&[all]);
-            }
-            EnvironmentFunction::Duplicate => {
-                let allocation = Layout {
-                    size: layout.size,
-                    align: layout.align,
-                    shape: Shape::Empty,
-                };
-                let copy = lowering.allocate(&allocation)?;
-                lowering.copy(copy, parameters[0], &allocation);
-                lowering.builder.ins().return_(&[copy]);
             }
         }
         let config = lowering.context.module.target_config();
@@ -1177,42 +1132,6 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
         self.call_glue(GlueKind::Drop, contents, &[boxed])?;
         let layout = self.layout(contents)?;
         self.free(boxed, &layout)
-    }
-
-    /// The drop glue of a function value at `address` (D9 of `closures`): the drop entry of its
-    /// descriptor, when not null, is called with the value's environment.
-    fn drop_function_value(&mut self, address: Value) -> Result<(), BackendError> {
-        let pointer = self.context.pointer;
-        let flags = MemFlagsData::trusted();
-        let descriptor = self.builder.ins().load(
-            pointer,
-            flags,
-            address,
-            FunctionField::Descriptor.offset(pointer) as i32,
-        );
-        let entry = self
-            .builder
-            .ins()
-            .load(pointer, flags, descriptor, pointer.bytes() as i32);
-        let present = self.builder.create_block();
-        let done = self.builder.create_block();
-        self.builder.ins().brif(entry, present, &[], done, &[]);
-        self.builder.switch_to_block(present);
-        let environment = self.builder.ins().load(
-            pointer,
-            flags,
-            address,
-            FunctionField::Environment.offset(pointer) as i32,
-        );
-        let mut signature = ir::Signature::new(self.context.call_conv);
-        signature.params.push(AbiParam::new(pointer));
-        let signature = self.builder.import_signature(signature);
-        self.builder
-            .ins()
-            .call_indirect(signature, entry, &[environment]);
-        self.builder.ins().jump(done, &[]);
-        self.builder.switch_to_block(done);
-        Ok(())
     }
 
     /// The clone glue of a `Heap<contents>`: a new allocation holding a clone of the source's
@@ -1655,7 +1574,9 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
         match ty {
             // An array is an object, whose own trace entry visits its words (D3 of
             // `kotlin-collections`).
-            Type::Rc(_) | Type::WordArray => {
+            // A function value is a reference to a closure object, whose trace entry visits
+            // what it captures (D9 of `shared-function-values`).
+            Type::Rc(_) | Type::WordArray | Type::Fn { .. } => {
                 let shared = self.builder.ins().load(pointer, flags, address, 0);
                 self.visit(visitor, shared);
                 Ok(())
@@ -1685,7 +1606,7 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
                 self.builder.switch_to_block(present);
                 match inner.as_ref() {
                     // The pointer that was tested is the share.
-                    Type::Rc(_) | Type::WordArray => self.visit(visitor, value),
+                    Type::Rc(_) | Type::WordArray | Type::Fn { .. } => self.visit(visitor, value),
                     inner => self.trace_value(inner, address, visitor)?,
                 }
                 self.builder.ins().jump(done, &[]);

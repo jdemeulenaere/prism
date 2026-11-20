@@ -108,13 +108,6 @@ const CONVERSIONS: &[(&str, &str, usize, Kind)] = &[
     ("prism-object/src/lib.rs", "EqualsEntry", 1, Kind::Glue),
     ("prism-object/src/lib.rs", "HashEntry", 1, Kind::Glue),
     ("prism-object/src/lib.rs", "TextEntry", 1, Kind::Glue),
-    // A function value's environment glue: drop, equality, duplicate.
-    (
-        "prism-runtime/src/function_value.rs",
-        "Descriptor",
-        3,
-        Kind::Glue,
-    ),
     // The drop entry of a top-level value, run when the run ends.
     (
         "prism-runtime/src/allocation.rs",

@@ -37,16 +37,14 @@ pub enum Representation {
 pub fn representation(ty: &Type, pointer: MachineType) -> Option<Representation> {
     match ty {
         Type::Unit | Type::Nothing => Some(Representation::Empty),
-        Type::List(_) | Type::Struct { .. } | Type::Enum { .. } | Type::Fn { .. } => {
-            Some(Representation::Memory)
-        }
+        Type::List(_) | Type::Struct { .. } | Type::Enum { .. } => Some(Representation::Memory),
         Type::Nullable(inner) if !is_pointer(inner) => Some(Representation::Memory),
         _ => machine_type(ty, pointer).map(Representation::Scalar),
     }
 }
 
-/// Whether values of `ty` are one word that is never 0: a reference, a `Heap<T>`, an `Rc<T>`
-/// or an `Any`, so a nullable of `ty` is the same word, whose `null` is 0, with no tag (D7 of
+/// Whether values of `ty` are one word that is never 0: a reference, a `Heap<T>`, an `Rc<T>`,
+/// a function value (D1 of `shared-function-values`) or an `Any`, so a nullable of `ty` is the same word, whose `null` is 0, with no tag (D7 of
 /// `codegen-aggregates`, D4 of `uniform-words`). Every such type but `Any` is a pointer; an
 /// `Any` may be an immediate, so nothing is loaded through one before it is tested.
 pub fn is_pointer(ty: &Type) -> bool {
@@ -60,6 +58,7 @@ pub fn is_pointer(ty: &Type) -> bool {
             | Type::String
             | Type::WordArray
             | Type::IntArray
+            | Type::Fn { .. }
     )
 }
 
@@ -88,7 +87,8 @@ pub fn machine_type(ty: &Type, pointer: MachineType) -> Option<MachineType> {
         | Type::Interface { .. }
         | Type::String
         | Type::WordArray
-        | Type::IntArray => Some(pointer),
+        | Type::IntArray
+        | Type::Fn { .. } => Some(pointer),
         Type::Nullable(inner) if is_pointer(inner) => Some(pointer),
         _ => None,
     }
@@ -255,14 +255,16 @@ mod tests {
             representation(&Type::String, pointer),
             Some(Representation::Scalar(pointer))
         );
+        // A function value is a reference to a closure object, and a nullable one the same
+        // word (D1 of `shared-function-values`).
         let function = Type::function(false, vec![Type::Int], Type::Unit);
         assert_eq!(
             representation(&function, pointer),
-            Some(Representation::Memory)
+            Some(Representation::Scalar(pointer))
         );
         assert_eq!(
             representation(&function.nullable(), pointer),
-            Some(Representation::Memory)
+            Some(Representation::Scalar(pointer))
         );
     }
 

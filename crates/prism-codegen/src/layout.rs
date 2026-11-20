@@ -8,11 +8,12 @@
 //! pointer whose `null` is 0. `Int`, `Double` and pointers take 8 bytes, `Char` 4, `Bool` 1,
 //! `Unit` and fieldless structs none. A `String` is one pointer, a reference to a string object,
 //! and a `String?` the same pointer, 0 for `null` (D1 of `strings-as-objects`); a function value
-//! is two words: its closure's descriptor and its environment (D2 of `closures`).
+//! is one pointer too, a reference to a closure object, and a nullable one the same pointer,
+//! 0 for `null` (D1 of `shared-function-values`).
 //!
-//! A closure's environment (D8 and D9 of `escaping-closures`) is laid out like a struct whose
-//! fields are its owned captures, by value, and one pointer per borrowed capture
-//! ([`LayoutTable::environment_layout`]).
+//! A closure's environment, the contents of its objects (D2 of `shared-function-values`), is
+//! laid out like a struct whose fields are its owned captures, by value, and one pointer per
+//! borrowed capture ([`LayoutTable::environment_layout`]).
 //!
 //! Layouts depend only on the type table of the file, which holds the definition of every type
 //! its bodies can hold a value of (D2 and D4), so a file lays out every value from its own
@@ -79,26 +80,8 @@ pub enum Shape {
     /// A `T?` other than a nullable pointer: a tag byte at offset 0 (0 for `null`, 1 otherwise),
     /// then the payload.
     Nullable { payload: Member },
-    /// A function value: two pointer-sized words ([`FunctionField`]).
-    Function,
     /// A `List<T>`: the runtime's `PrismList`, three pointer-sized words ([`ListField`]).
     List,
-}
-
-/// A word of a function value (D2 of `closures`), in layout order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FunctionField {
-    /// The address of the descriptor of the closure that built the value, never null.
-    Descriptor = 0,
-    /// The address of the closure's environment, or null when it captures nothing.
-    Environment = 1,
-}
-
-impl FunctionField {
-    /// The field's offset in a function value on a target whose pointers are `pointer`.
-    pub fn offset(self, pointer: MachineType) -> u32 {
-        self as u32 * pointer.bytes()
-    }
 }
 
 /// A word of a `List<T>` value (D13 of `collections`), in layout order.
@@ -231,6 +214,7 @@ impl<'t> LayoutTable<'t> {
                 | Type::String
                 | Type::WordArray
                 | Type::IntArray
+                | Type::Fn { .. }
                 | Type::Any => Layout {
                     size: pointer.bytes(),
                     align: pointer.bytes(),
@@ -259,10 +243,11 @@ impl<'t> LayoutTable<'t> {
                 align: pointer.bytes(),
                 shape: Shape::Scalar(pointer),
             },
+            // A reference to a closure object (D1 of `shared-function-values`).
             Type::Fn { .. } => Layout {
-                size: 2 * pointer.bytes(),
+                size: pointer.bytes(),
                 align: pointer.bytes(),
-                shape: Shape::Function,
+                shape: Shape::Scalar(pointer),
             },
             Type::List(_) => Layout {
                 size: 3 * pointer.bytes(),
@@ -324,7 +309,8 @@ impl<'t> LayoutTable<'t> {
 
     /// The environment of the closure `closure`, a closure body of elaborated MIR: its owned
     /// captures by value and its borrowed ones as pointers, in capture order, placed like a
-    /// struct's fields, and how the function value holds it (D8 and D9 of `escaping-closures`).
+    /// struct's fields; where its objects are built; and the records of its captures, when
+    /// they describe every one (D2 and D9 of `shared-function-values`).
     pub fn environment_layout(&self, closure: &Body) -> Result<EnvironmentLayout, Construct> {
         let mut members = Vec::with_capacity(closure.capture_count);
         let mut owned = Vec::with_capacity(closure.capture_count);
@@ -354,19 +340,14 @@ impl<'t> LayoutTable<'t> {
         }
         let (placed, end, align) = self.place(&members, 0)?;
         let size = round_up(end, align);
-        let word = self.pointer.bytes();
         let kind = if members.is_empty() {
             EnvironmentKind::None
         } else if !held {
             EnvironmentKind::Frame
-        } else if size <= word && align <= word {
-            // A one-word value that needs a drop, a share most often, is inline too: its drop
-            // entry drops the word (D5 of `shared-references`).
-            EnvironmentKind::Inline
         } else {
             EnvironmentKind::Allocated
         };
-        let captures = placed
+        let captures: Vec<EnvironmentField> = placed
             .into_iter()
             .zip(owned)
             .map(|(member, owned)| EnvironmentField {
@@ -375,13 +356,93 @@ impl<'t> LayoutTable<'t> {
                 ty: member.ty,
             })
             .collect();
+        // One record per word the runtime must know of, or none when a capture is a value
+        // the records cannot describe (D9).
+        let mut records = Some(Vec::with_capacity(captures.len()));
+        for field in &captures {
+            let described = records
+                .as_mut()
+                .is_some_and(|records| self.capture_records(field, records, 0));
+            if !described {
+                records = None;
+            }
+        }
         Ok(EnvironmentLayout {
             kind,
             size,
             align,
             captures,
             needs_drop,
+            records,
         })
+    }
+
+    /// Appends to `records` the records of the capture `field` (D9 of
+    /// `shared-function-values`): one for a scalar, a string, an object, a word or an
+    /// address, and those of each field of a `Copy` struct of such values. `false` when a
+    /// part of the capture is none of these: a single-owner value, which keeps generated glue,
+    /// or a value whose `==` is not a comparison of its parts.
+    fn capture_records(
+        &self,
+        field: &EnvironmentField,
+        records: &mut Vec<CaptureRecord>,
+        depth: usize,
+    ) -> bool {
+        use prism_runtime::closure;
+        if !field.owned {
+            records.push(CaptureRecord {
+                kind: closure::CAPTURE_ADDRESS,
+                offset: field.offset,
+            });
+            return true;
+        }
+        let kind = match &field.ty {
+            Type::Unit => return true,
+            Type::Bool | Type::Byte => closure::CAPTURE_BITS_8,
+            Type::Short => closure::CAPTURE_BITS_16,
+            Type::Int | Type::Char | Type::EnumClass(_) => closure::CAPTURE_BITS_32,
+            Type::Long => closure::CAPTURE_BITS_64,
+            Type::Float => closure::CAPTURE_FLOAT,
+            Type::Double => closure::CAPTURE_DOUBLE,
+            Type::String => closure::CAPTURE_STRING,
+            Type::Rc(_) | Type::WordArray | Type::IntArray | Type::Fn { .. } => {
+                closure::CAPTURE_OBJECT
+            }
+            Type::Reference { .. } => closure::CAPTURE_ADDRESS,
+            ty if ty.is_word_value() || ty.is_counted_reference() || ty.is_function_value() => {
+                closure::CAPTURE_WORD
+            }
+            Type::Nullable(inner) if matches!(**inner, Type::Rc(_)) => closure::CAPTURE_WORD,
+            Type::Struct { id, .. }
+                if depth < MAXIMUM_DEPTH
+                    && !self.types.is_class(id)
+                    && self.types.is_copy(&field.ty) =>
+            {
+                let Ok(layout) = self.layout(&field.ty) else {
+                    return false;
+                };
+                let Shape::Struct { fields } = &layout.shape else {
+                    return layout.size == 0;
+                };
+                return fields.iter().all(|member| {
+                    self.capture_records(
+                        &EnvironmentField {
+                            offset: field.offset + member.offset,
+                            owned: true,
+                            ty: member.ty.clone(),
+                        },
+                        records,
+                        depth + 1,
+                    )
+                });
+            }
+            _ => return false,
+        };
+        records.push(CaptureRecord {
+            kind,
+            offset: field.offset,
+        });
+        true
     }
 
     fn struct_layout(&self, fields: &[(String, bool, Type)]) -> Result<Layout, Construct> {
@@ -479,20 +540,26 @@ impl<'t> LayoutTable<'t> {
     }
 }
 
-/// How a function value holds its closure's environment (D8 and D9 of `escaping-closures`).
+/// Where a closure's objects are built (D2 of `shared-function-values`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EnvironmentKind {
-    /// No captures: the environment word is null.
+    /// No captures: one static object of the unit.
     None,
-    /// Only borrowed captures: pointers in a stack slot of the building function (D5 of
-    /// `closures`).
+    /// Only borrowed captures: an object in the frame of the building function, holding the
+    /// address of each captured place, which is never promoted (a borrowing closure, D5).
     Frame,
-    /// Owned captures fitting in one word: the environment word holds the environment's
-    /// bytes, which the drop entry drops when a capture needs it (a share, D5 of
-    /// `shared-references`).
-    Inline,
-    /// One heap allocation of the environment's size, freed by its drop function.
+    /// Owned captures: an object on the heap, counted, or in the frame of the building
+    /// function while the composition decides whether to keep it (an owning closure).
     Allocated,
+}
+
+/// One record of a closure's capture table (`prism_object::closure::Capture`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CaptureRecord {
+    /// One of `prism_object::closure`'s `CAPTURE_*` kinds.
+    pub kind: u32,
+    /// The capture's offset in the environment.
+    pub offset: u32,
 }
 
 /// One capture's place in an environment.
@@ -516,6 +583,27 @@ pub struct EnvironmentLayout {
     pub captures: Vec<EnvironmentField>,
     /// Whether an owned capture needs drop glue, so that the environment has a drop entry.
     pub needs_drop: bool,
+    /// The records of the captures, in capture order, when they describe every one: the
+    /// runtime then releases, traces, compares and promotes the closure's objects, and the
+    /// unit generates no glue for it (D9 of `shared-function-values`). `None` for a closure
+    /// that holds a value the records cannot describe.
+    pub records: Option<Vec<CaptureRecord>>,
+}
+
+impl EnvironmentLayout {
+    /// Whether a record is of a capture the runtime counts: a string, an object or a word.
+    pub fn counts(&self) -> bool {
+        self.records.as_ref().is_some_and(|records| {
+            records.iter().any(|record| {
+                matches!(
+                    record.kind,
+                    prism_runtime::closure::CAPTURE_STRING
+                        | prism_runtime::closure::CAPTURE_OBJECT
+                        | prism_runtime::closure::CAPTURE_WORD
+                )
+            })
+        })
+    }
 }
 
 /// The smallest unsigned integer numbering `count` variants: 8, 16 or 32 bits (D6).
@@ -714,7 +802,6 @@ fn write_entry(text: &mut String, layouts: &LayoutTable, ty: &Type) {
         Type::Struct { .. } => "struct",
         Type::Enum { .. } => "enum",
         Type::List(_) => "list",
-        Type::Fn { .. } => "handle",
         _ => "nullable",
     };
     let marker = ty
@@ -796,9 +883,7 @@ fn write_entry(text: &mut String, layouts: &LayoutTable, ty: &Type) {
                 writeln!(text, "  {}: {} at {}", field.name(), ty, offset).unwrap();
             }
         }
-        Shape::Empty | Shape::Scalar(_) | Shape::Function => {
-            writeln!(text, "{} ({})", name, size).unwrap()
-        }
+        Shape::Empty | Shape::Scalar(_) => writeln!(text, "{} ({})", name, size).unwrap(),
     }
 }
 
@@ -869,13 +954,36 @@ mod tests {
                 .unwrap_or_else(|| panic!("no closure in {}", name));
             table.environment_layout(closure).unwrap()
         };
-        assert_eq!(kind_of("none").kind, EnvironmentKind::None);
+        use prism_runtime::closure;
+        let record = |kind, offset| CaptureRecord { kind, offset };
+        let none = kind_of("none");
+        assert_eq!(none.kind, EnvironmentKind::None);
+        assert_eq!(none.records, Some(Vec::new()));
         let frame = kind_of("frame");
         assert_eq!((frame.kind, frame.size), (EnvironmentKind::Frame, 8));
+        assert_eq!(
+            frame.records,
+            Some(vec![record(closure::CAPTURE_ADDRESS, 0)])
+        );
+        // A `Copy` struct is described by its fields. One word holds the reference now, so
+        // its closure is an object like the others (D1 of `shared-function-values`).
         let inline = kind_of("inline");
-        assert_eq!((inline.kind, inline.size), (EnvironmentKind::Inline, 4));
+        assert_eq!((inline.kind, inline.size), (EnvironmentKind::Allocated, 4));
+        assert_eq!(
+            inline.records,
+            Some(vec![record(closure::CAPTURE_BITS_32, 0)])
+        );
+        assert!(!inline.counts());
         let allocated = kind_of("allocated");
         assert_eq!(allocated.kind, EnvironmentKind::Allocated);
+        assert_eq!(
+            allocated.records,
+            Some(vec![
+                record(closure::CAPTURE_STRING, 0),
+                record(closure::CAPTURE_BITS_32, 8)
+            ])
+        );
+        assert!(allocated.counts());
         // The string (a reference) and the `Int`, by decreasing alignment, in capture order.
         assert_eq!((allocated.size, allocated.align), (16, 8));
         let offsets: Vec<u32> = allocated.captures.iter().map(|c| c.offset).collect();
@@ -1026,24 +1134,20 @@ mod tests {
     }
 
     #[test]
-    fn function_values_are_two_words() {
+    fn function_values_are_one_word() {
         let source = "struct Task { val run: () -> Unit, val id: Int }\n";
         let task = layout_in(source, &main_struct("Task"));
-        assert_eq!(
-            (task.size, task.align, offsets(&task)),
-            (24, 8, vec![0, 16])
-        );
+        assert_eq!((task.size, task.align, offsets(&task)), (16, 8, vec![0, 8]));
         let function = Type::function(false, Vec::new(), Type::Unit);
         let layout = layout_in(source, &function);
         assert_eq!(
             (layout.size, layout.align, layout.shape),
-            (16, 8, Shape::Function)
+            (8, 8, Shape::Scalar(POINTER))
         );
         let nullable = layout_in(source, &function.nullable());
-        assert_eq!((nullable.size, offsets(&nullable)), (24, vec![8]));
         assert_eq!(
-            [FunctionField::Descriptor, FunctionField::Environment].map(|f| f.offset(POINTER)),
-            [0, 8]
+            (nullable.size, nullable.align, nullable.shape),
+            (8, 8, Shape::NullPointer)
         );
     }
 
@@ -1091,7 +1195,7 @@ mod tests {
              \x20 Add(Heap<Expr> at 8, Heap<Expr> at 16)\n\
              struct main::User (size 8, align 8)\n\
              \x20 name: String at 0\n\
-             struct main::Task (size 16, align 8)\n\
+             struct main::Task (size 8, align 8)\n\
              \x20 run: () -> Unit at 0\n\
              struct main::Box<T> (generic: laid out per instance)\n\
              nullable (&Point)? (size 8, align 8, null pointer)\n\
