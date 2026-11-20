@@ -84,6 +84,18 @@
 //! 24 and 96 library files with an empty `main`, compiled whole with the precompiled library
 //! (stage `load`: the image's lookups, source comparisons, decoding and the units' definition),
 //! held to x4.6 per x4 in instructions at any count, and in time from 5 ms.
+//!
+//! `constructs_compile_at_their_recorded_cost` holds what one construct costs to compile to its
+//! record, as the frames of `app_frame_timing` are held to theirs: for each of [`constructs`]
+//! (a function of three statements, a function with each form of loop, a class with members, a
+//! skippable composable, a lambda), the instructions of the stages from `lex` to `clif` at 64
+//! and at 256 items, fewest of five runs, their difference over 192, printed by stage, and under
+//! `PRISM_ASSERT_TIMING=1` failed when more than 2 % from its record, heavier or lighter. Growth
+//! alone does not see a constant: a change that made every loop 7 to 15 % heavier to compile
+//! passed every bound above.
+//!
+//! The test binary allocates with the `prism` binary's allocator, the runtime's pool, so that
+//! the stages run what they run in `prism`.
 
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_jit::{JITBuilder, JITModule};
@@ -96,6 +108,12 @@ use std::time::{Duration, Instant};
 #[path = "support/machine_load.rs"]
 mod machine_load;
 use machine_load::ProcessorTime;
+
+/// The `prism` binary's allocator, the runtime's pool, so that each stage allocates as it does
+/// in `prism` (the system's allocator ran a fifth more instructions over a loop's compilation).
+#[global_allocator]
+static ALLOCATOR: prism_runtime::allocation_counter::CountingAllocator =
+    prism_runtime::allocation_counter::CountingAllocator;
 
 /// A generated program: its shape, the size it repeats something to, and its source.
 struct Generated {
@@ -4651,6 +4669,308 @@ fn the_precompiled_library_loads_in_linear_time() {
     std::thread::Builder::new()
         .stack_size(8 << 20)
         .spawn(library_reach_benchmark)
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+// The compile cost of one construct, recorded.
+//
+// The growth bounds above judge how each stage's cost grows with a program's size, not what one
+// item costs: a change that made every loop 7 to 15 % heavier to compile grew linearly and passed
+// them all. So a few constructs common in app code have a record of what one of them costs to
+// compile, in instructions, as the frames of `app_frame_timing` have theirs.
+
+/// A construct whose compile cost per item is recorded: a program of `n` items of it, and what
+/// one item costs in the stages from `lex` to `clif`.
+///
+/// A record moves only in a commit that says why: down in the commit that makes the construct
+/// lighter to compile, and never up to make the benchmark pass. The records are of
+/// `count-optimizer`'s sixth implementer (2026-11-20), after `shared_variables` lost its SipHash
+/// sets; the commit that moves one says by how much, and why.
+struct Construct {
+    name: &'static str,
+    generate: fn(usize) -> String,
+    /// The instructions one item adds to the stages from `lex` to `clif` (the `count` column,
+    /// which `lower` runs again inside itself, left out), on the reference machine of
+    /// `docs/north-star.md` (an M4 Pro, macOS 27, release build). The driver's own work per
+    /// function (resolution, summaries, the artifact, symbols, linking), about 3 % more under
+    /// `prism run`, is not in it.
+    record: u64,
+}
+
+/// Whether the records apply here: they are counts of arm64 code generation on macOS, and the
+/// instructions the compiler runs differ on another target.
+fn construct_records_apply() -> bool {
+    cfg!(all(target_os = "macos", target_arch = "aarch64"))
+}
+
+/// The two sizes of each construct's program: the cost of one item is the difference of their
+/// costs over the difference of their sizes, so that what a program costs whatever its size
+/// (`main`, the imports' ABIs, a module's setup) cancels.
+const CONSTRUCT_SIZES: [usize; 2] = [64, 256];
+
+/// How far a construct's cost per item may be from its record, either way: a miss is a change
+/// of the compiler's work, which a busy machine does not move. Two full runs at load averages
+/// of 9 to 12 agreed within 0.05 % on every construct.
+const CONSTRUCT_TOLERANCE: f64 = 0.02;
+
+/// The runs of each size of a construct, keeping each stage's fewest instructions.
+const CONSTRUCT_RUNS: usize = 5;
+
+/// `n` functions taking `xs: parameter`, each with the body `body`, after `prelude`: the program
+/// of the per-function records.
+fn functions_over(n: usize, prelude: &str, parameter: &str, body: &str) -> String {
+    let mut source = format!(
+        "import /prism/core\nimport /prism/collections/list_of\nimport /prism/collections/array_list\n{prelude}"
+    );
+    for i in 0..n {
+        writeln!(source, "fun f{i}(xs: {parameter}): Int {{\n{body}}}").unwrap();
+    }
+    source.push_str("fun main() {\n    println(\"ok\")\n}\n");
+    source
+}
+
+/// A function of three statements over a list: what a function costs with no loop.
+fn construct_statements(n: usize) -> String {
+    functions_over(
+        n,
+        "",
+        "List<Int>",
+        "    var s = 0\n    s += xs.size\n    return s\n",
+    )
+}
+
+/// A `while` loop over a list's indices.
+fn construct_while_loop(n: usize) -> String {
+    functions_over(
+        n,
+        "",
+        "List<Int>",
+        "    var s = 0\n    var i = 0\n    while (i < xs.size) {\n        s += xs[i]\n        i += 1\n    }\n    return s\n",
+    )
+}
+
+/// A `for` loop over a range of a list's indices.
+fn construct_range_loop(n: usize) -> String {
+    functions_over(
+        n,
+        "",
+        "List<Int>",
+        "    var s = 0\n    for (i in 0..<xs.size) {\n        s += xs[i]\n    }\n    return s\n",
+    )
+}
+
+/// The body of a `for` loop over `xs` adding `element` of each element.
+fn for_loop_body(element: &str) -> String {
+    format!("    var s = 0\n    for (x in xs) {{\n        s += {element}\n    }}\n    return s\n")
+}
+
+/// A `for` loop over an `ArrayList<Int>`: the in-line form alone.
+fn construct_array_list_loop(n: usize) -> String {
+    functions_over(n, "", "ArrayList<Int>", &for_loop_body("x"))
+}
+
+/// A `for` loop over a `List<Int>`: the forms of a loop over an interface.
+fn construct_list_loop(n: usize) -> String {
+    functions_over(n, "", "List<Int>", &for_loop_body("x"))
+}
+
+/// A `for` loop over a `List` of a class, reading a property of each element.
+fn construct_class_list_loop(n: usize) -> String {
+    functions_over(
+        n,
+        "class Node(val id: Int)\n",
+        "List<Node>",
+        &for_loop_body("x.id"),
+    )
+}
+
+/// A `for` loop over a `List<String>`, reading each element's length.
+fn construct_string_list_loop(n: usize) -> String {
+    functions_over(n, "", "List<String>", &for_loop_body("x.length"))
+}
+
+/// The constructs whose compile cost per item is recorded: the functions above, and three of
+/// the growth shapes, each item of which is a declaration of app code (a class with properties,
+/// an `init` block and members, used from a function; a skippable composable calling another;
+/// a lambda capturing a local).
+fn constructs() -> Vec<Construct> {
+    let construct = |name, generate, record| Construct {
+        name,
+        generate,
+        record,
+    };
+    vec![
+        construct("statements", construct_statements, 1_081_833),
+        construct("while-loop", construct_while_loop, 3_062_652),
+        construct("range-loop", construct_range_loop, 3_326_433),
+        construct("array-list-loop", construct_array_list_loop, 4_361_196),
+        construct("list-loop", construct_list_loop, 5_445_630),
+        construct("class-list-loop", construct_class_list_loop, 5_735_963),
+        construct("string-list-loop", construct_string_list_loop, 5_669_758),
+        construct("class-objects", class_objects, 6_049_106),
+        construct("many-composables", many_composables, 2_485_594),
+        construct("many-closures", many_closures, 527_054),
+    ]
+}
+
+/// The environment variable naming the one construct a child process of
+/// [`constructs_benchmark`] measures.
+const CHILD_CONSTRUCT: &str = "PRISM_TIMING_CHILD_CONSTRUCT";
+/// The prefix of a child's line giving a construct's cost per item, in instructions.
+const PER_ITEM: &str = "per item: ";
+
+/// The fewest instructions of each stage of the program of `construct` at `size`, over
+/// [`CONSTRUCT_RUNS`] runs.
+fn construct_costs(construct: &Construct, size: usize) -> [Option<u64>; 11] {
+    let program = Generated {
+        size,
+        source: (construct.generate)(size),
+    };
+    let mut best = [None; 11];
+    for _ in 0..CONSTRUCT_RUNS {
+        let costs = compile(&program, true);
+        for (best, cost) in best.iter_mut().zip(costs) {
+            let instructions = cost.and_then(|cost| cost.instructions);
+            *best = match (*best, instructions) {
+                (Some(a), Some(b)) => Some(std::cmp::min(a, b)),
+                (a, b) => a.or(b),
+            };
+        }
+    }
+    best
+}
+
+/// Measures `construct` in this process: prints what one item adds to each stage, and the
+/// line [`PER_ITEM`] with its cost from `lex` to `clif`.
+fn measure_construct(construct: &Construct) {
+    let [small, large] = CONSTRUCT_SIZES.map(|size| construct_costs(construct, size));
+    let items = (CONSTRUCT_SIZES[1] - CONSTRUCT_SIZES[0]) as f64;
+    let mut line = format!("  {:<20}", construct.name);
+    let mut total = 0.0;
+    for (stage, name) in STAGES.iter().enumerate() {
+        let (Some(small), Some(large)) = (small[stage], large[stage]) else {
+            write!(line, " {:>9}", "-").unwrap();
+            continue;
+        };
+        let per_item = (large as f64 - small as f64) / items;
+        write!(line, " {:>9.0}", per_item).unwrap();
+        if *name != "count" {
+            total += per_item;
+        }
+    }
+    println!("{}", line);
+    println!("{}{:.0}", PER_ITEM, total);
+}
+
+/// Each construct of [`constructs`] measured in a child process of its own, as the growth
+/// benchmark measures its shapes, against its record.
+fn constructs_benchmark() {
+    let filter: Option<Vec<String>> = std::env::var("PRISM_TIMING_SHAPES")
+        .ok()
+        .map(|names| names.split(',').map(str::to_string).collect());
+    println!(
+        "instructions one item adds to each stage (the difference of {} and {} items), and from \
+         `lex` to `clif` against its record:",
+        CONSTRUCT_SIZES[0], CONSTRUCT_SIZES[1]
+    );
+    let mut header = format!("  {:<20}", "construct");
+    for stage in STAGES {
+        write!(header, " {:>9}", stage).unwrap();
+    }
+    println!("{}", header);
+    let mut misses = Vec::new();
+    for construct in constructs() {
+        if let Some(names) = &filter {
+            if !names.iter().any(|name| construct.name.contains(name.as_str())) {
+                continue;
+            }
+        }
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "constructs_compile_at_their_recorded_cost",
+                "--exact",
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(CHILD_CONSTRUCT, construct.name)
+            .env_remove("PRISM_ASSERT_TIMING")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success(),
+            "measuring {} failed:\n{}{}",
+            construct.name,
+            stdout,
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let mut per_item = None;
+        for line in stdout.lines() {
+            if let Some(figure) = line.strip_prefix(PER_ITEM) {
+                per_item = figure.parse::<f64>().ok();
+            } else if line.starts_with("  ") {
+                println!("{}", line);
+            }
+        }
+        let per_item = per_item.unwrap_or_else(|| panic!("no cost of {}", construct.name));
+        let change = (per_item - construct.record as f64) / construct.record.max(1) as f64;
+        let verdict = if change > CONSTRUCT_TOLERANCE {
+            ", HEAVIER: remove what the change added, or record the new cost with its reason"
+        } else if change < -CONSTRUCT_TOLERANCE {
+            ", LIGHTER: record the new cost"
+        } else {
+            ""
+        };
+        println!(
+            "{}: {:.0} instructions an item, {:+.2} % of the recorded {} (within {:.0} %){}",
+            construct.name,
+            per_item,
+            change * 100.0,
+            construct.record,
+            CONSTRUCT_TOLERANCE * 100.0,
+            verdict
+        );
+        if !verdict.is_empty() && construct_records_apply() {
+            misses.push(format!(
+                "{} {:.0} for {}",
+                construct.name, per_item, construct.record
+            ));
+        }
+    }
+    if std::env::var_os("PRISM_ASSERT_TIMING").is_some_and(|value| value == "1") {
+        assert!(
+            misses.is_empty(),
+            "constructs compile away from their records: {:?}",
+            misses
+        );
+    }
+}
+
+/// compilation-and-abi: "A construct's compile cost is held to its record".
+#[test]
+#[ignore = "a benchmark: run it with --ignored --nocapture"]
+fn constructs_compile_at_their_recorded_cost() {
+    if !counts_instructions() {
+        return;
+    }
+    let run = || match std::env::var(CHILD_CONSTRUCT) {
+        Ok(name) => {
+            let construct = constructs()
+                .into_iter()
+                .find(|construct| construct.name == name)
+                .unwrap_or_else(|| panic!("no construct {}", name));
+            println!();
+            measure_construct(&construct);
+        }
+        Err(_) => constructs_benchmark(),
+    };
+    let _turn = one_benchmark_at_a_time();
+    std::thread::Builder::new()
+        .stack_size(8 << 20)
+        .spawn(run)
         .unwrap()
         .join()
         .unwrap();
