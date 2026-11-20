@@ -325,9 +325,9 @@ impl<M: Module> BodyLowering<'_, '_, M> {
                 self.builder.switch_to_block(done);
                 Ok(self.builder.block_params(done)[0])
             }
-            // The member the descriptor names, called with a share of the object as a member's
-            // receiver is, through its slot, as a virtual call is: it registers the class's
-            // reads and gives the list, shared. Only made once `IterationForm` gave `1`.
+            // The member the descriptor names, called through its slot as a virtual call is,
+            // with the object, which a member's receiver lends: it registers the class's reads
+            // and gives the list, shared. Only made once `IterationForm` gave `1`.
             BuiltinFunction::IterationList => {
                 let pointer = self.pointer();
                 let descriptor = crate::word::descriptor_word(&mut self.builder, pointer, list);
@@ -341,7 +341,6 @@ impl<M: Module> BodyLowering<'_, '_, M> {
                     .builder
                     .ins()
                     .load(pointer, MemFlagsData::trusted(), slot, 0);
-                crate::glue::retain_share(&mut self.builder, list);
                 let signature = crate::representation::signature(
                     &[Type::Any],
                     &Type::Any,

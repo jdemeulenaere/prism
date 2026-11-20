@@ -211,31 +211,49 @@ impl Builder<'_> {
             );
             self.goto(header, span);
         }
-        // A state list: its `ArrayList`, shared into the iterator's local, its count and its
-        // length when the loop starts (Compose's iterator's `structure` and `list.size`).
+        // A state list: the share of its `ArrayList` the member gives, through a borrow of the
+        // collection (a member's receiver is lent), in place of the collection's own share,
+        // which is dropped, so that the `ArrayList` form's steps walk the collection's local;
+        // its count and its length when the loop starts (Compose's iterator's `structure` and
+        // `list.size`). The iterator's local, which nothing reads, is the zero word as on an
+        // `ArrayList`.
         if let Some(on_listed) = on_listed {
             self.current = Some(on_listed);
+            let collection_ty = self.local_type(collection).clone();
+            let list = self.new_temporary(collection_ty, span);
             call(
                 self,
                 BuiltinFunction::IterationList,
                 collection,
                 Vec::new(),
-                iterator,
+                list,
+            );
+            self.emit_drop(Place::local(collection), span);
+            self.assign(
+                Place::local(collection),
+                Rvalue::Use(Operand::Move(Place::local(list), span)),
+                span,
             );
             if self.current.is_some() {
                 call(
                     self,
                     BuiltinFunction::ArrayListModifications,
-                    iterator,
+                    collection,
                     Vec::new(),
                     expected,
                 );
                 call(
                     self,
                     BuiltinFunction::ArrayListLength,
-                    iterator,
+                    collection,
                     Vec::new(),
                     limit.expect("the state list's form has its length"),
+                );
+                let iterator_ty = self.local_type(iterator).clone();
+                self.assign(
+                    Place::local(iterator),
+                    Rvalue::Use(Operand::Constant(Constant::Null(iterator_ty))),
+                    span,
                 );
                 self.goto(header, span);
             }
@@ -293,7 +311,7 @@ impl Builder<'_> {
             next
         });
         // `hasNext()` of a state list's iterator: the cursor against the length the list had
-        // when the loop started, the exit first.
+        // when the loop started, the exit first; its step is the `ArrayList`'s.
         let next_listed = test_listed.map(|test| {
             self.current = Some(test);
             self.assign(
@@ -308,8 +326,20 @@ impl Builder<'_> {
                 ),
                 span,
             );
-            let (next, finished) =
-                self.switch_exit_first(Operand::Copy(Place::local(done), span), span);
+            let done = Operand::Copy(Place::local(done), span);
+            let (next, finished) = match next_array_list {
+                Some(next) => {
+                    let finished = self.new_block();
+                    let kind = TerminatorKind::SwitchInt {
+                        value: done,
+                        targets: vec![(0, next)],
+                        otherwise: finished,
+                    };
+                    self.terminate(kind, span);
+                    (next, finished)
+                }
+                None => self.switch_exit_first(done, span),
+            };
             self.current = Some(finished);
             self.goto(exit, span);
             next
@@ -326,7 +356,9 @@ impl Builder<'_> {
         });
         // The iteration's scope, its variable and the element's word, live on every path: the
         // first form's block declares them, the others' make them live.
-        let firsts = [next_array_list, next_listed, next_protocol];
+        // The `ArrayList`'s step, which a state list's shares, or the state list's alone.
+        let next_list = next_array_list.or(next_listed);
+        let firsts = [next_list, next_protocol];
         let Some(first) = firsts.iter().flatten().next().copied() else {
             self.current = None;
             self.close_loop();
@@ -371,14 +403,9 @@ impl Builder<'_> {
             );
             builder.goto(bound, span);
         };
-        if let Some(block) = next_array_list {
+        if let Some(block) = next_list {
             enter(self, block);
             next(self, collection);
-        }
-        // A state list's `next()`, over its `ArrayList` in the iterator's local.
-        if let Some(block) = next_listed {
-            enter(self, block);
-            next(self, iterator);
         }
         // The iterator's `next()`, its word before the unbox.
         if let Some(block) = next_protocol {

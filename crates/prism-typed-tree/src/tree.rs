@@ -1126,7 +1126,8 @@ pub enum BuiltinFunction {
     /// `ArrayList`, `1` when its descriptor names the member that gives the `ArrayList` its
     /// loops walk, `2` otherwise; `IterationList` calls that member, which registers the reads
     /// of the class and gives the list, shared (it runs the class's code, so it raises like a
-    /// call); `ArrayListModifications` the list's count of structural changes and
+    /// call);
+    /// `ArrayListModifications` the list's count of structural changes and
     /// `ArrayListLength` its length, read only once the form is known;
     /// `ArrayListNext(cursor, expected)` raises `ConcurrentModificationException` when the
     /// count is not `expected` or `cursor` is not below the length, as Java's
