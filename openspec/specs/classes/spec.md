@@ -16,6 +16,10 @@ A `class` declaration MUST declare a type named like the class and, from its pri
 - **WHEN** `class Counter { var count: Int = 0 }` is declared and `fun main() { val c = Counter(); c.count += 1; println(c.count) }` runs with `--check-allocations`
 - **THEN** stdout is `1`, and the exit status is 0
 
+#### Scenario: A function named like a class of its file
+- **WHEN** `class Node(val id: Int)` and `fun Node(a: Int, b: Int): Node = Node(a + b)` are declared in one file and checked
+- **THEN** the type checker emits `E4010` for the function: the class's constructors are its name's overload set (secondary constructors add to it), and a function of that name would share the constructor's symbol
+
 ### Requirement: Constructor Parameters Declare Properties
 A constructor parameter written with `val` or `var` MUST also declare a property of that name and type, initialized from the argument. A plain parameter MUST be in scope only in property initializers and `init` blocks. There the name of a `val` or `var` parameter MUST denote its property.
 

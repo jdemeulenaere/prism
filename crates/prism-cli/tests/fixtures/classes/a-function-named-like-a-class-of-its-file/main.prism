@@ -1,0 +1,10 @@
+// expect: E4010
+import /prism/core
+
+class Node(val id: Int)
+
+fun Node(a: Int, b: Int): Node = Node(a + b)
+
+fun main() {
+    println(Node(1).id)
+}

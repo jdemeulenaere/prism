@@ -990,6 +990,20 @@ impl TypeChecker {
             if f.receiver.is_some() {
                 continue;
             }
+            // A class's constructors are its name's one overload set (`classes`, "A Function
+            // Named Like a Class of Its File"): a function of that name would share the
+            // constructor's symbol, and the backend reads a function of a class's name in its
+            // file as a constructor, owning its arguments.
+            if self
+                .classes
+                .contains_key(&NominalId::new(self.module_path.as_str(), f.name.as_str()))
+            {
+                self.errors.push(TypeError::DuplicateSymbol {
+                    name: f.name.clone(),
+                    span: f.span,
+                });
+                continue;
+            }
             // A function named like a struct of the file makes the name an overload set.
             if self.env.is_overloaded(&f.name) {
                 self.check_constructor_overload(f);
