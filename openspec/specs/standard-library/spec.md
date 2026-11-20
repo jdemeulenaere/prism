@@ -524,6 +524,10 @@ The member file of `Any` MUST declare three `internal` functions that are the in
 - **WHEN** `open class Node` and `class Leaf : Node() { override fun toString(): String = "leaf of " + super.toString(); override fun hashCode(): Int = super.hashCode() + 1 }` are declared and `fun main() { val l = Leaf(); val n = Node(); println(l.toString().length > 16); println(l.hashCode() - 1 == (l as Node).hashCode() - 1); println(n.equals(n)); println(n.equals(l)) }` runs with `--check-allocations`, and `prism dump-layout` runs on the file
 - **THEN** stdout is `true`, `true`, `true` and `false`, one per line, the text of `l` starts with `leaf of main::Leaf@`, and the dump shows positions 0 to 2 of `main::Node` and position 0 of `main::Leaf` filled by the three library functions
 
+#### Scenario: An override of hashCode that raises under the default text
+- **WHEN** `open class Node`, `fun zero(): Int = 0` and `class Bad : Node() { override fun hashCode(): Int = 1 / zero() }` are declared and `fun main() { println(Bad().toString()) }` runs with `--check-allocations`
+- **THEN** the run ends with status 101 and `division by zero`, and the allocation check reports nothing: the inherited `toString` makes no text for a hash that raised
+
 ### Requirement: Comparable and Comparator
 `/prism/core/comparable` MUST declare `public interface Comparable<in T> { public operator fun compareTo(other: T): Int }` and `/prism/core/comparator` `public fun interface Comparator<in T> { public fun compare(a: T, b: T): Int }`, each in a file of its own. A class MUST be able to implement either, a lambda to convert to a `Comparator`, and a `Comparable` class to be ordered with `<`.
 

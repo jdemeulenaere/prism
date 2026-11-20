@@ -697,7 +697,7 @@ pub(crate) unsafe fn word_text(word: u64) -> *mut u8 {
         let descriptor = &*(*ObjectHeader::of(word as *mut u8)).descriptor;
         return match descriptor.text {
             Some(text) => text(word as *const u8),
-            None => default_text(descriptor.name(), hash_of(word)),
+            None => default_text_of(descriptor.name(), word),
         };
     }
     if word == 0 {
@@ -720,7 +720,7 @@ pub(crate) unsafe fn word_text(word: u64) -> *mut u8 {
             }
             Some(record) => match (*record).text {
                 Some(text) => text((&value as *const u32).cast::<u8>()),
-                None => default_text((*record).name(), hash_of(word)),
+                None => default_text_of((*record).name(), word),
             },
             None => default_text("?", value as i32),
         },
@@ -757,11 +757,23 @@ pub unsafe extern "C" fn prism_rt_word_default_text(value: *const u64) -> *mut u
     let word = *value;
     if is_reference(word) {
         let descriptor = &*(*ObjectHeader::of(word as *mut u8)).descriptor;
-        let text = default_text(descriptor.name(), hash_of(word));
+        let text = default_text_of(descriptor.name(), word);
         crate::pending::raise_pending();
         return text;
     }
     prism_rt_word_to_string(value)
+}
+
+/// Kotlin's default `toString()` of `word`, whose type is named `name`: the name, `@` and the
+/// word's hash in hexadecimal. No string when an override of `hashCode` raised and left its
+/// error pending, as a text entry that raised returns none: the caller raises it, and nothing
+/// would release a text made past it.
+unsafe fn default_text_of(name: &str, word: u64) -> *mut u8 {
+    let hash = hash_of(word);
+    if crate::pending::is_pending() {
+        return std::ptr::null_mut();
+    }
+    default_text(name, hash)
 }
 
 /// Kotlin's default `toString()`: the type's name, `@` and the hash in hexadecimal.

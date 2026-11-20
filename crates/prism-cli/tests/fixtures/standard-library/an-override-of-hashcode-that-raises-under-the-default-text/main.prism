@@ -1,0 +1,17 @@
+// expect: ok
+// run: 101
+import /prism/core
+
+open class Node
+
+fun zero(): Int = 0
+
+// The inherited `toString` asks the object for its hash, which this override raises in: the
+// error is raised before the text is made, so nothing is left allocated.
+class Bad : Node() {
+    override fun hashCode(): Int = 1 / zero()
+}
+
+fun main() {
+    println(Bad().toString())
+}
