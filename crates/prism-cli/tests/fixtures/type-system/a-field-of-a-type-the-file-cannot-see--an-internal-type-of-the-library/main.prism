@@ -1,8 +1,10 @@
 // expect: E4007
 // run: 1
+// A state list's `items` is `internal` to the library (the state itself is an interface since
+// `state-objects`, with no field to name).
 import /prism/compose/runtime/snapshot_state_list
 import /prism/compose/runtime/state
 
-fun f(state: &MutableState<Int>): Int = state.state.observer.word
+fun f(list: SnapshotStateList<Int>): Int = list.items.size
 
 fun main() {}

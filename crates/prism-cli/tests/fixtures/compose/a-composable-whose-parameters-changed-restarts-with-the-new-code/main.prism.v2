@@ -9,7 +9,7 @@ import /prism/compose/ui/dp
 import /prism/compose/ui/modifier
 import /prism/compose/ui/run_app
 
-compose fun Label(count: &State<Int>, times: Int) { Text("n = ${count.value * times}") }
+compose fun Label(count: State<Int>, times: Int) { Text("n = ${count.value * times}") }
 compose fun Counter() {
     val c = remember { mutableStateOf(0) }
     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

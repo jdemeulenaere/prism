@@ -63,11 +63,11 @@ fn lower_call(call: &mut Call) {
 }
 
 /// The types of `function`'s arguments and result as written, when one of them names a class
-/// or an interface ([`crate::Body::written_signature`]). A receiver over its type's own
-/// parameters (a member's, `G<T>`, or a generic extension's) is left out: its arguments are
-/// the callee's type parameters, words to every caller, so it tells callers nothing its
-/// representation forgets, and a class that gains a type parameter keeps its members'
-/// contracts, as its tables do.
+/// or an interface ([`crate::Body::written_signature`]), one per argument in order. A receiver
+/// over its type's own parameters (a member's, `G<T>`, or a generic extension's) is given as
+/// lowered: its arguments are the callee's type parameters, words to every caller, so it tells
+/// callers nothing its representation forgets, and a class that gains a type parameter keeps
+/// its members' contracts, as its tables do.
 fn written_function_signature(function: &FunctionItem) -> Option<Box<[Type]>> {
     let over_parameters = |ty: &Type| match ty {
         Type::Class { arguments, .. } | Type::Interface { arguments, .. } => arguments
@@ -79,13 +79,13 @@ fn written_function_signature(function: &FunctionItem) -> Option<Box<[Type]>> {
         .context
         .iter()
         .map(|context| context.1.clone())
-        .chain(
-            function
-                .receiver
-                .iter()
-                .map(|(_, ty)| ty.clone())
-                .filter(|ty| !over_parameters(ty)),
-        )
+        .chain(function.receiver.iter().map(|(_, ty)| {
+            if over_parameters(ty) {
+                ty.lowered_classes()
+            } else {
+                ty.clone()
+            }
+        }))
         .chain(function.parameters.iter().map(|(_, ty)| ty.clone()))
         .chain(std::iter::once(function.return_type.clone()))
         .collect();

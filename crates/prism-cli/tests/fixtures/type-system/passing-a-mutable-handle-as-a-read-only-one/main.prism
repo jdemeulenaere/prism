@@ -3,7 +3,7 @@
 import /prism/compose/runtime/state
 import /prism/core
 
-fun show(s: &State<Int>): Int = s.value
+fun show(s: State<Int>): Int = s.value
 
 fun main() {
     val m = mutableStateOf(7)

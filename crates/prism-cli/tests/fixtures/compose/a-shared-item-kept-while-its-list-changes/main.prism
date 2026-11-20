@@ -4,8 +4,8 @@ import /prism/compose/runtime/composition
 import /prism/compose/runtime/snapshot_state_list
 import /prism/compose/runtime/state
 import /prism/core
-compose fun Show(s: &String, n: &MutableState<Int>) { println("show $s ${n.value}") }
-compose fun Screen(items: &SnapshotStateList<Rc<String>>, n: &MutableState<Int>) {
+compose fun Show(s: &String, n: MutableState<Int>) { println("show $s ${n.value}") }
+compose fun Screen(items: SnapshotStateList<Rc<String>>, n: MutableState<Int>) {
     println("screen ${items.size}")
     if (items.size > 0) {
         Show(items[0], n)

@@ -1,14 +1,17 @@
-// expect: E5005
-// run: 1
+// expect: ok
+// run: 0
+// Before `state-objects` the getter lent a borrow of the value, and giving the state away while
+// `items` was live was `E5005`. A read gives a share of the value and the state is a reference.
 import /prism/collections/list_of
 import /prism/compose/runtime/state
 import /prism/core
 
-fun take(s: MutableState<List<Int>>) {}
+fun take(s: MutableState<List<Int>>) { s.value = listOf() }
 fun f() {
     val s = mutableStateOf(listOf(1))
-    val items = &s.value
+    val items = s.value
     take(s)
     println(items.size)
+    println(s.value.size)
 }
-fun main() {}
+fun main() { f() }

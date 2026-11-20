@@ -2,7 +2,7 @@
 // run: 0
 // The model classes of `docs/design/studies/user-code-samples/todo.kt`. What still differs
 // from the Kotlin text is listed in `openspec/specs/classes/rationale.md`, "Gate 1".
-import /prism/collections/mutable_list_of
+import /prism/collections/{count, index_of_first, mutable_list_of}
 import /prism/compose/runtime/snapshot_state_list
 import /prism/compose/runtime/state
 import /prism/core

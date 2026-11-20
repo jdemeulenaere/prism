@@ -13,7 +13,7 @@ import /prism/compose/ui/modifier
 import /prism/compose/ui/run_app
 import /prism/core
 
-compose fun Card(m: &Modifier, t: &MutableState<Int>) {
+compose fun Card(m: &Modifier, t: MutableState<Int>) {
     println("card ${t.value}")
     Box(modifier = m) { }
 }

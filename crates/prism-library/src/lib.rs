@@ -386,12 +386,20 @@ pub const MODULES: &[(&str, &str)] = &[
         include_str!("../../../library/prism/compose/runtime/remember.prism"),
     ),
     (
+        "prism/compose/runtime/snapshot_mutation_policy",
+        include_str!("../../../library/prism/compose/runtime/snapshot_mutation_policy.prism"),
+    ),
+    (
         "prism/compose/runtime/snapshot_state_list",
         include_str!("../../../library/prism/compose/runtime/snapshot_state_list.prism"),
     ),
     (
         "prism/compose/runtime/state",
         include_str!("../../../library/prism/compose/runtime/state.prism"),
+    ),
+    (
+        "prism/compose/runtime/state_list_iterator",
+        include_str!("../../../library/prism/compose/runtime/state_list_iterator.prism"),
     ),
     (
         "prism/compose/ui/alignment",

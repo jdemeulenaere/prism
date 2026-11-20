@@ -4,7 +4,7 @@ import /prism/compose/runtime/state
 class Todo(val id: Int, var done: Bool)
 compose fun Row(t: &Todo) { }
 compose fun Button(onClick: &() -> Unit) { }
-compose fun Rows(items: &MutableState<List<Todo>>) {
+compose fun Rows(items: MutableState<List<Todo>>) {
     for (t in items.value) {
         Row(t)
         Button(onClick = { t.done = true })

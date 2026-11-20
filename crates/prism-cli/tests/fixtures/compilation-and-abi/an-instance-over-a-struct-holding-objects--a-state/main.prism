@@ -1,5 +1,7 @@
 // expect: ok
 // run: 0
+// The holder is a data class, since a state holds an object; it was a struct while a state
+// held any value (`state-objects` D8).
 import /prism/core
 import /prism/compose/runtime/state
 interface Shape {
@@ -9,7 +11,7 @@ class Square(val side: Int) : Shape {
     override fun area(): Int = side * side
 }
 class Items(val n: Int)
-struct Holder(val items: Items?, val shape: Shape, val size: Int)
+data class Holder(val items: Items?, val shape: Shape, val size: Int)
 fun main() {
     val state = mutableStateOf(Holder(Items(2), Square(2), 2))
     state.value = Holder(null, Square(3), 3)

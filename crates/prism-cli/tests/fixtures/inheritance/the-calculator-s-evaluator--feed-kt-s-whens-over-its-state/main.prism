@@ -49,7 +49,7 @@ fun FeedScreen(state: FeedUiState) {
 }
 
 @Composable
-fun Screen(pass: &MutableState<Int>, model: &FeedViewModel) {
+fun Screen(pass: MutableState<Int>, model: &FeedViewModel) {
     println("pass ${pass.value}")
     FeedScreen(model.uiState)
 }

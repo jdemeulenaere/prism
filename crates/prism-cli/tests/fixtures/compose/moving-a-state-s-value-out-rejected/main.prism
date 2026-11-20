@@ -6,7 +6,7 @@ import /prism/compose/runtime/composition
 
 fun take(t: String) {}
 
-compose fun C(s: &State<String>) {
+compose fun C(s: State<String>) {
     take(s.value)
 }
 fun main() { val s = mutableStateOf("a"); val c = composition { C(s) }; println("composed") }

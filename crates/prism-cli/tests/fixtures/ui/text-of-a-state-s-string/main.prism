@@ -2,7 +2,7 @@
 import /prism/compose/material3/text
 import /prism/compose/runtime/state
 
-compose fun Name(name: &State<String>) {
+compose fun Name(name: State<String>) {
     Text(name.value)
     Text("Hello ${name.value}")
 }

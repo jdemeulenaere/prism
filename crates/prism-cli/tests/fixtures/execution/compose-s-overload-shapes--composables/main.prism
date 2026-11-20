@@ -18,7 +18,7 @@ compose fun Label(number: Int, content: compose () -> Unit) {
     println("label content $number")
     content()
 }
-compose fun Screen(state: &MutableState<Int>) {
+compose fun Screen(state: MutableState<Int>) {
     println("screen ${state.value}")
     Label(7)
     Label(state.value)

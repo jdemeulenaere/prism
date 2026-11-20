@@ -4,7 +4,7 @@ import /prism/compose/runtime/composition
 import /prism/compose/runtime/state
 import /prism/core
 
-compose fun Label(count: &State<Int>) {
+compose fun Label(count: State<Int>) {
     println("label ${count.value}")
 }
 
@@ -12,7 +12,7 @@ compose fun Title(n: Int) {
     println("title $n")
 }
 
-compose fun Screen(count: &State<Int>) {
+compose fun Screen(count: State<Int>) {
     println("screen")
     Title(1)
     Label(count)

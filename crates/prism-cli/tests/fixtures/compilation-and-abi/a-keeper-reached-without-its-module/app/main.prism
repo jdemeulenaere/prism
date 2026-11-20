@@ -1,11 +1,13 @@
 // expect: E5005
 // entry: app/main.prism
+// The keeper borrows a single-owner struct, as it borrowed a state before states were shared
+// objects (`state-objects` D8).
 package app
 
 import /app/screen
 
 fun main() {
-    val s = state()
+    val s = counter()
     val c = show(s)
     consume(s)
     val d = c

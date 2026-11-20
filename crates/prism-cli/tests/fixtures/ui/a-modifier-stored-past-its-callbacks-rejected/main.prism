@@ -1,4 +1,6 @@
-// expect: E5007
+// expect: E4048
+// A `Modifier`, a struct, as a state's value is E4048: a state holds an object (`state-objects`
+// D8); before, the stores were E5007.
 import /prism/compose/foundation/clickable
 import /prism/compose/material3/button
 import /prism/compose/material3/text
@@ -11,7 +13,7 @@ compose fun Screen() {
     val saved = remember { mutableStateOf(Modifier) }
     Button(onClick = { saved.value = Modifier.clickable { println("x") } }) { Text("make") }
 }
-compose fun Keep(saved: &MutableState<Modifier>) {
+compose fun Keep(saved: MutableState<Modifier>) {
     val m = Modifier.clickable { println("x") }
     SideEffect { saved.value = m }
 }

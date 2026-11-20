@@ -2,16 +2,18 @@
 // run: 0
 // The state holder of `docs/design/studies/user-code-samples/settings.kt`. What still
 // differs from the Kotlin text is listed in `openspec/specs/classes/rationale.md`, "Gate 1".
+// The UI state is a data class, as in Kotlin, since a state holds an object (`state-objects`
+// D8); it was a struct with `Clone` while a state held any value.
 import /prism/compose/runtime/state
 import /prism/core
 
-struct SettingsUiState : Clone {
-    val displayName: String = ""
-    val email: String = ""
-    val notifications: Boolean = true
-    val weeklyDigest: Boolean = false
-    val darkTheme: Boolean = false
-}
+data class SettingsUiState(
+    val displayName: String = "",
+    val email: String = "",
+    val notifications: Boolean = true,
+    val weeklyDigest: Boolean = false,
+    val darkTheme: Boolean = false,
+)
 
 val SettingsUiState.isValid: Boolean
     get() = displayName.length > 0 && displayName.length <= 30
@@ -25,47 +27,30 @@ class SettingsViewModel {
         get() = uiState.value.isValid && uiState.value != saved.value
 
     fun onDisplayNameChange(name: String) {
-        val current = uiState.value.clone()
-        uiState.value = SettingsUiState(
-            name,
-            current.email.clone(),
-            current.notifications,
-            current.weeklyDigest,
-            current.darkTheme,
-        )
+        uiState.value = uiState.value.copy(displayName = name)
     }
 
     fun onNotificationsChange(enabled: Boolean) {
-        val current = uiState.value.clone()
-        uiState.value = SettingsUiState(
-            current.displayName.clone(),
-            current.email.clone(),
-            enabled,
-            enabled && current.weeklyDigest,
-            current.darkTheme,
+        val current = uiState.value
+        uiState.value = current.copy(
+            notifications = enabled,
+            weeklyDigest = enabled && current.weeklyDigest,
         )
     }
 
     fun onDarkThemeChange(enabled: Boolean) {
-        val current = uiState.value.clone()
-        uiState.value = SettingsUiState(
-            current.displayName.clone(),
-            current.email.clone(),
-            current.notifications,
-            current.weeklyDigest,
-            enabled,
-        )
+        uiState.value = uiState.value.copy(darkTheme = enabled)
     }
 
     fun save() {
         if (uiState.value.isValid) {
-            saved.value = uiState.value.clone()
+            saved.value = uiState.value
         }
     }
 
     fun reset() {
         uiState.value = SettingsUiState(darkTheme = uiState.value.darkTheme)
-        saved.value = uiState.value.clone()
+        saved.value = uiState.value
     }
 }
 

@@ -2,6 +2,6 @@
 // run: 1
 struct Holder { val c: Composition }
 
-fun f(s: &MutableState<Int>?) {}
+fun f(s: MutableState<Int>?) {}
 
 fun main() {}

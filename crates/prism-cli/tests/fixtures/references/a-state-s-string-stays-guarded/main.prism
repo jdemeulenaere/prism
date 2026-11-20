@@ -1,10 +1,13 @@
 // expect: ok
-// run: 101
+// run: 0
+// Before `state-objects` `text` borrowed the state's string and the write in `clear` was the
+// run-time error `field accessed while borrowed`. A read gives a share of the string, which
+// outlives the write: `text` is the old string, as in Kotlin.
 import /prism/compose/runtime/state
 import /prism/core
 
-fun clear(s: &MutableState<String>) { s.value = "" }
-fun show(text: &String, s: &MutableState<String>) {
+fun clear(s: MutableState<String>) { s.value = "" }
+fun show(text: &String, s: MutableState<String>) {
     clear(s)
     println(text)
 }

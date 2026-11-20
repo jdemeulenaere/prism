@@ -4,7 +4,7 @@ error[E4001]: unresolved type 'Composition'
       |                        ^
    = help: 'Composition' is declared by the library module '/prism/compose/runtime/composition': add 'import /prism/compose/runtime/composition'
 error[E4001]: unresolved type 'MutableState'
-  --> main.prism:5:11
-    5 | fun f(s: &MutableState<Int>?) {}
-      |           ^
+  --> main.prism:5:10
+    5 | fun f(s: MutableState<Int>?) {}
+      |          ^
    = help: 'MutableState' is declared by the library module '/prism/compose/runtime/state': add 'import /prism/compose/runtime/state'

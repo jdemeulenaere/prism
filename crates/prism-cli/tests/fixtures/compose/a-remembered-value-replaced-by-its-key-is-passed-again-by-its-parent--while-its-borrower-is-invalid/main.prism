@@ -6,8 +6,8 @@ import /prism/compose/runtime/state
 import /prism/core
 
 struct Pick { val id: Int, val name: String }
-compose fun Show(p: &Pick, n: &State<Int>) { println("show ${p.id} ${p.name} ${n.value}") }
-compose fun Screen(k: &State<Int>, n: &State<Int>) {
+compose fun Show(p: &Pick, n: State<Int>) { println("show ${p.id} ${p.name} ${n.value}") }
+compose fun Screen(k: State<Int>, n: State<Int>) {
     val key = k.value
     val p = remember(key) { Pick(key, "p" + "$key") }
     println("screen")

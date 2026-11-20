@@ -4,7 +4,7 @@ import /prism/compose/runtime/composition
 import /prism/compose/runtime/state
 import /prism/core
 compose fun Row(onClick: &() -> Unit) { println("row") }
-compose fun Screen(n: &MutableState<Int>) {
+compose fun Screen(n: MutableState<Int>) {
     val label = "item ${n.value / 10}"
     Row(onClick = { println(label) })
 }

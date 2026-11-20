@@ -1,152 +1,150 @@
-// The observable list, after Compose's `SnapshotStateList` and `mutableStateListOf`.
+// The observable list, after Compose's `SnapshotStateList.kt` and `mutableStateListOf`.
 package prism.compose.runtime
 
-import /prism/collections/{array_list, list}
+import /prism/collections/{array_list, collection, collection_text, iterable, iterator, list}
+import /prism/core
+import /prism/core/primitives
 import observer
+import state_list_iterator
 
-// An observable list, after Compose's `SnapshotStateList<T>`: a composable that reads it (its
-// size, an element, a search or an iteration) is recomposed when it changes. It changes in
-// place, outside composition. Its elements are in an `ArrayList`, so an element is a value of
-// a word type (D14 of `kotlin-collections`), shared where it is read. It keeps its length in a
-// field of its own, a `Copy` field that reads need no access to, so a loop's `hasNext` costs
-// no runtime call.
-public struct SnapshotStateList<T> {
-    private val items: ArrayList<T>
-    private var length: Int
-    private val observer: Observer
+// An observable `MutableList`, as Compose's `SnapshotStateList<T>`: a composable that reads it
+// (its size, an element, a search or an iteration) is recomposed when it changes. It changes
+// in place, outside composition. Compose keeps a persistent list per snapshot; without
+// snapshots the elements are in one `ArrayList`, and the scopes that read the list are entries
+// of an observation record the composition runtime owns, as for a state.
+public class SnapshotStateList<T> : MutableList<T> {
+    internal val items: ArrayList<T> = ArrayList<T>()
+    private val observer: Observer = Observer(prism_compose_observable_create())
+
+    // Registers the current scope of a pass as a reader of the list.
+    internal fun observeRead() {
+        prism_compose_observable_read(observer.word)
+    }
+
+    // The count of structural changes, which the list's iterators check: Compose's `structure`.
+    internal val structure: Int get() = items.modifications
+
+    // A copy of the list, as Compose's `toList`.
+    public fun toList(): List<T> {
+        observeRead()
+        return ArrayList<T>(items)
+    }
+
+    override val size: Int get() {
+        observeRead()
+        return items.length
+    }
+
+    override fun isEmpty(): Boolean {
+        observeRead()
+        return items.length == 0
+    }
+
+    override fun contains(element: T): Boolean {
+        observeRead()
+        return items.contains(element)
+    }
+
+    override fun containsAll(elements: Collection<T>): Boolean {
+        observeRead()
+        return items.containsAll(elements)
+    }
+
+    override fun get(index: Int): T {
+        observeRead()
+        return items.get(index)
+    }
+
+    override fun indexOf(element: T): Int {
+        observeRead()
+        return items.indexOf(element)
+    }
+
+    override fun lastIndexOf(element: T): Int {
+        observeRead()
+        return items.lastIndexOf(element)
+    }
+
+    override fun iterator(): MutableIterator<T> {
+        observeRead()
+        return StateListIterator(this)
+    }
+
+    override fun add(element: T): Boolean {
+        prism_compose_check_write()
+        items.add(element)
+        prism_compose_observable_write(observer.word)
+        return true
+    }
+
+    override fun add(index: Int, element: T) {
+        prism_compose_check_write()
+        items.add(index, element)
+        prism_compose_observable_write(observer.word)
+    }
+
+    override fun addAll(elements: Collection<T>): Boolean = changed(items.addAll(elements))
+
+    override fun addAll(index: Int, elements: Collection<T>): Boolean =
+        changed(items.addAll(index, elements))
+
+    override fun clear() {
+        prism_compose_check_write()
+        items.clear()
+        prism_compose_observable_write(observer.word)
+    }
+
+    override fun remove(element: T): Boolean = changed(items.remove(element))
+
+    override fun removeAll(elements: Collection<T>): Boolean = changed(items.removeAll(elements))
+
+    override fun removeAt(index: Int): T {
+        prism_compose_check_write()
+        val removed = items.removeAt(index)
+        prism_compose_observable_write(observer.word)
+        return removed
+    }
+
+    override fun retainAll(elements: Collection<T>): Boolean = changed(items.retainAll(elements))
+
+    override fun set(index: Int, element: T): T {
+        prism_compose_check_write()
+        val replaced = items.set(index, element)
+        prism_compose_observable_write(observer.word)
+        return replaced
+    }
+
+    // Removes the elements from `fromIndex` to `toIndex`, exclusive, as Compose's `removeRange`.
+    public fun removeRange(fromIndex: Int, toIndex: Int) {
+        prism_compose_check_write()
+        var index = toIndex - 1
+        while (index >= fromIndex) {
+            items.removeAt(index)
+            index -= 1
+        }
+        prism_compose_observable_write(observer.word)
+    }
+
+    // Tells the readers of a change that `modified` reports, and gives it back.
+    private fun changed(modified: Boolean): Boolean {
+        if (modified) prism_compose_observable_write(observer.word)
+        return modified
+    }
+
+    override fun equals(other: Any?): Boolean = other === this
+
+    override fun toString(): String {
+        observeRead()
+        val text = collectionText(items, items.iterator())
+        return "SnapshotStateList(value=" + text + ")@" + hashCode().toString()
+    }
 }
 
 // A state list of the given elements, in order. In a composable, create it in `remember`.
 @TrackCaller
-public fun <T : Any?> mutableStateListOf(vararg elements: T): SnapshotStateList<T> {
+public fun <T> mutableStateListOf(vararg elements: T): SnapshotStateList<T> {
     prism_compose_check_create()
-    val length = elements.size
-    // The list the call built, which only this call holds (a spread copies): kept as it is.
-    val items = if (elements is ArrayList<*>) elements as ArrayList<T> else ArrayList<T>()
-    return SnapshotStateList(items, length, Observer(prism_compose_observable_create()))
-}
-
-// The number of elements.
-public val <T : Any?> SnapshotStateList<T>.size: Int get() {
-    prism_compose_observable_read(observer.word)
-    return length
-}
-
-// Whether the list has no element.
-public fun <T : Any?> SnapshotStateList<T>.isEmpty(): Bool {
-    prism_compose_observable_read(observer.word)
-    return length == 0
-}
-
-// The element at `index`.
-@TrackCaller
-public operator fun <T : Any?> SnapshotStateList<T>.get(index: Int): T {
-    prism_compose_observable_read(observer.word)
-    return items[index]
-}
-
-// The index of the first element that satisfies `predicate`, or -1.
-public fun <T : Any?> SnapshotStateList<T>.indexOfFirst(predicate: (T) -> Bool): Int {
-    prism_compose_observable_read(observer.word)
-    var index = 0
-    while (index < length) {
-        if (predicate(items[index])) {
-            return index
-        }
-        index += 1
-    }
-    return -1
-}
-
-// How many elements satisfy `predicate`.
-public fun <T : Any?> SnapshotStateList<T>.count(predicate: (T) -> Bool): Int {
-    prism_compose_observable_read(observer.word)
-    var satisfying = 0
-    var index = 0
-    while (index < length) {
-        if (predicate(items[index])) {
-            satisfying += 1
-        }
-        index += 1
-    }
-    return satisfying
-}
-
-// A copy of the list, as Compose's `toList` gives.
-public fun <T : Any?> SnapshotStateList<T>.toList(): List<T> {
-    prism_compose_observable_read(observer.word)
-    val copy = ArrayList<T>(length)
-    var index = 0
-    while (index < length) {
-        copy.add(items[index])
-        index += 1
-    }
-    return copy
-}
-
-// The cursor of a `for` loop over the list: the index of the next element.
-public operator fun <T : Any?> SnapshotStateList<T>.iterator(): Int {
-    prism_compose_observable_read(observer.word)
-    return 0
-}
-
-// Whether the loop has an element at `cursor`.
-public operator fun <T : Any?> SnapshotStateList<T>.hasNext(cursor: &Int): Bool = cursor < length
-
-// The element at `cursor`, moving the cursor on.
-public operator fun <T : Any?> SnapshotStateList<T>.next(cursor: &mut Int): T {
-    val index: Int = cursor
-    *cursor = index + 1
-    return items[index]
-}
-
-// Appends `element`.
-@TrackCaller
-public fun <T : Any?> SnapshotStateList<T>.add(element: T) {
-    prism_compose_check_write()
-    items.add(element)
-    length += 1
-    prism_compose_observable_write(observer.word)
-}
-
-// Removes the element at `index` and gives it.
-@TrackCaller
-public fun <T : Any?> SnapshotStateList<T>.removeAt(index: Int): T {
-    prism_compose_check_write()
-    val removed = items.removeAt(index)
-    length -= 1
-    prism_compose_observable_write(observer.word)
-    return removed
-}
-
-// Removes the first element equal to `element`, giving whether there was one.
-@TrackCaller
-public fun <T : Any?> SnapshotStateList<T>.remove(element: T): Bool {
-    prism_compose_check_write()
-    val index = items.indexOf(element)
-    if (index < 0) {
-        return false
-    }
-    items.removeAt(index)
-    length -= 1
-    prism_compose_observable_write(observer.word)
-    return true
-}
-
-// Removes every element.
-@TrackCaller
-public fun <T : Any?> SnapshotStateList<T>.clear() {
-    prism_compose_check_write()
-    items.clear()
-    length = 0
-    prism_compose_observable_write(observer.word)
-}
-
-// Replaces the element at `index` with `element`: `list[index] = element`. A shared receiver,
-// as every change of the list has, so a list held by a `val` or a composition is written too.
-@TrackCaller
-public operator fun <T : Any?> SnapshotStateList<T>.set(index: Int, element: T) {
-    prism_compose_check_write()
-    items[index] = element
-    prism_compose_observable_write(observer.word)
+    val list = SnapshotStateList<T>()
+    list.items.addAll(elements)
+    return list
 }

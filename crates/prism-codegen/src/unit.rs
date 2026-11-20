@@ -1137,11 +1137,14 @@ impl<'m, M: Module> UnitContext<'m, M> {
         pending.sort_by(|a, b| a.1.symbol.cmp(&b.1.symbol));
         for (ty, pending) in pending {
             if pending.written {
+                // Named as written too, so that a slot dump says what the program remembers.
                 let fingerprint = self.fingerprints.written_fingerprint(&ty);
-                self.define_type_descriptor(&ty.lowered_classes(), &pending, fingerprint)?;
+                let name = ty.qualified();
+                self.define_type_descriptor(&ty.lowered_classes(), &pending, fingerprint, name)?;
             } else {
                 let fingerprint = self.fingerprints.fingerprint(&ty);
-                self.define_type_descriptor(&ty, &pending, fingerprint)?;
+                let name = crate::glue::qualified_name(&ty);
+                self.define_type_descriptor(&ty, &pending, fingerprint, name)?;
             }
         }
         Ok(())
@@ -1152,6 +1155,7 @@ impl<'m, M: Module> UnitContext<'m, M> {
         ty: &Type,
         pending: &PendingDescriptor,
         fingerprint: ContentHash,
+        name: String,
     ) -> Result<(), BackendError> {
         // The contents of a class (D19 of `classes`): the record of its objects, which are
         // compared by identity, so it has no equality entry. One of another unit's class is
@@ -1171,7 +1175,6 @@ impl<'m, M: Module> UnitContext<'m, M> {
             // its storage is everywhere else.
             (u64::from(layout.storage_size()), layout.align)
         };
-        let name = crate::glue::qualified_name(ty);
         let text = self.text(&name)?;
         // A kept reference is its address: one word, no drop, compared by it, never through its
         // referent (D8 of `composable-arguments-outlive`).

@@ -1,5 +1,6 @@
-// expect: ok
-// run: 0
+// expect: E4048
+// A struct with a drop hook as a state's value is E4048: a state holds an object (`state-objects`
+// D8); the hook running when the slot was freed was the point.
 import /prism/core
 import /prism/compose/runtime/composition
 import /prism/compose/runtime/remember

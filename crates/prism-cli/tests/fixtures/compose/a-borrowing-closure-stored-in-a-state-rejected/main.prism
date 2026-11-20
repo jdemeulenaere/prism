@@ -1,9 +1,10 @@
-// expect: ok
-// run: 0
+// expect: E4048
+// A function type as a state's value is E4048 until function values are shared (`state-objects`
+// D8); the closure that borrowed `r` was accepted, owning a copy, while a state held any value.
 import /prism/compose/runtime/state
 import /prism/core
 
-fun f(s: &MutableState<() -> Int>, r: &String) {
+fun f(s: MutableState<() -> Int>, r: &String) {
     s.value = { r.length + 1 }
 }
 fun main() { val s = mutableStateOf({ 0 }); f(s, "abc"); println(s.value()) }

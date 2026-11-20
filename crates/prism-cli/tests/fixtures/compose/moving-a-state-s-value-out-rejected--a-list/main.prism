@@ -5,6 +5,6 @@ import /prism/compose/runtime/state
 
 fun take(t: List<Int>) {}
 
-compose fun C(s: &State<List<Int>>) {
+compose fun C(s: State<List<Int>>) {
     take(s.value)
 }

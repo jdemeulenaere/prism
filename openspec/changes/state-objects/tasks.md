@@ -16,21 +16,21 @@ Each group is one commit or a few, green on its own (`cargo fmt --all -- --check
 
 ## 3. The state library (D1 to D5)
 
-Groups 3 and 4 are started on the local branch `state-objects-wip`, not green: `design.md`, "Status". Group 3 does not land before Open Question 4 is settled.
+Groups 3 and 4 were started on the local branch `state-objects-wip` and finished by the second implementer (`design.md`, "The second implementer"); 3.0 is the plain fixes `Fingerprint remembered slots and slot contracts by their written types` and `Fingerprint closures' contracts by their written types`.
 
-- [ ] 3.0 A reload sees a changed type argument of a remembered value (Open Question 4), with `compose/changing-a-remembered-type-resets-that-state-only` and `hot-reload/a-changed-state-type-keeps-old-handles-with-old-code` unchanged
+- [x] 3.0 A reload sees a changed type argument of a remembered value (Open Question 4), with `compose/changing-a-remembered-type-resets-that-state-only` and `hot-reload/a-changed-state-type-keeps-old-handles-with-old-code` unchanged
 
-- [ ] 3.1 `state.prism`, `snapshot_mutation_policy.prism`, `snapshot_state_list.prism`, `state_list_iterator.prism`; the two new files in `prism-library`'s table
-- [ ] 3.2 One program first (the counter, then the todo app, headless, under the allocation check), then the examples' sessions; the todo model imports `count` and `index_of_first`
+- [x] 3.1 `state.prism`, `snapshot_mutation_policy.prism`, `snapshot_state_list.prism`, `state_list_iterator.prism`; the two new files in `prism-library`'s table
+- [x] 3.2 One program first (the counter, then the todo app, headless, under the allocation check), then the examples' sessions; the todo model imports `count` and `index_of_first`
 - [ ] 3.3 Compose's tests ported as fixtures under `compose`: the cases of `SnapshotStateListTests.kt` that Prism's `MutableList` reaches (reads, writes, iteration, `remove` through the iterator, concurrent modification, `toList`, `removeRange`, equality by identity), and the policies (`structural`, `referential`, `neverEqual`), each expected line Kotlin's
-- [ ] 3.4 `examples/`: models hold states as properties; `&` dropped where a state or a state list is a parameter; `example-apps` scenarios follow
+- [x] 3.4 `examples/`: models hold states as properties; `&` dropped where a state or a state list is a parameter; `example-apps` scenarios follow
 
 ## 4. Fixtures, inline sources and dumps (D8)
 
 - [ ] 4.1 Count what converts, by kind and directory, in `design.md`: `&State`/`&MutableState`/`&SnapshotStateList` parameters, ownership errors about a state that become accepted, struct values, function-typed values, `update`
-- [ ] 4.2 Convert `compose`, `standard-library`, `example-apps`, `ui`; then `references`, `ownership`, `execution`, `hot-reload` and the rest; no case directory deleted
-- [ ] 4.3 The inline sources of the Rust tests (`prism-cli/tests/*.rs`, `prism-compose-transform`, `prism-borrowck`, `prism-typechecker`, `prism-parser`)
-- [ ] 4.4 Dumps blessed per spec and read; the kinds of difference written in `design.md`
+- [x] 4.2 Convert `compose`, `standard-library`, `example-apps`, `ui`; then `references`, `ownership`, `execution`, `hot-reload` and the rest; no case directory deleted
+- [x] 4.3 The inline sources of the Rust tests (`prism-cli/tests/*.rs`, `prism-compose-transform`, `prism-borrowck`, `prism-typechecker`, `prism-parser`)
+- [x] 4.4 Dumps blessed per spec and read; the kinds of difference written in `design.md`
 
 ## 5. Measurements and documents
 

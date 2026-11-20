@@ -1,11 +1,12 @@
 package app
 
 import /prism/compose/runtime/composition
-import /prism/compose/runtime/state
 import /prism/core
 
-public fun state(): MutableState<Int> = mutableStateOf(0)
+public struct Counter(val n: Int)
 
-public fun show(s: &MutableState<Int>): Composition = composition { println(s.value) }
+public fun counter(): Counter = Counter(0)
 
-public fun consume(s: MutableState<Int>): Unit {}
+public fun show(s: &Counter): Composition = composition { println(s.n) }
+
+public fun consume(s: Counter): Unit {}

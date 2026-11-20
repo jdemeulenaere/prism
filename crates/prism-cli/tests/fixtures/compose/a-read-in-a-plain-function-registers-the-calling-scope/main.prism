@@ -4,13 +4,13 @@ import /prism/compose/runtime/composition
 import /prism/compose/runtime/state
 import /prism/core
 
-fun describe(s: &State<Int>): String = "n = ${s.value}"
+fun describe(s: State<Int>): String = "n = ${s.value}"
 
-compose fun Show(s: &State<Int>) {
+compose fun Show(s: State<Int>) {
     println(describe(s))
 }
 
-compose fun Root(s: &State<Int>) {
+compose fun Root(s: State<Int>) {
     println("root")
     Show(s)
 }

@@ -1360,9 +1360,12 @@ impl<'a> Rewriter<'a> {
         } else {
             Operand::Copy(parameter, span)
         };
+        // The slot's type as written, which its record names and fingerprints (`compose`,
+        // "State Whose Type Changed Is Reset").
+        let slot_type = crate::restart::written_argument(&self.body, index).unwrap_or(&ty);
         let composer = self.composer();
         self.operation(
-            ComposerOperation::Keep(ty.clone()),
+            ComposerOperation::Keep(slot_type.clone()),
             vec![composer, kept, self.copy(passed)],
             vec![Type::Long, ty, Type::Long],
             Place::local(result),

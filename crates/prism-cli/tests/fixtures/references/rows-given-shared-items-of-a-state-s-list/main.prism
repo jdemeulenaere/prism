@@ -6,7 +6,7 @@ import /prism/compose/runtime/snapshot_state_list
 import /prism/core
 struct Todo { val id: Int, val title: String }
 compose fun Row(t: &Todo) { println("row ${t.title}") }
-compose fun Rows(items: &SnapshotStateList<Rc<Todo>>) {
+compose fun Rows(items: SnapshotStateList<Rc<Todo>>) {
     for (t in items) {
         key(t.id) { Row(t) }
     }

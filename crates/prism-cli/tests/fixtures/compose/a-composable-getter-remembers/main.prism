@@ -10,7 +10,7 @@ struct Theme : Copy { val base: Int }
 val Theme.accent: Int
     @Composable get() = remember { println("computed"); base * 2 }
 
-@Composable fun Show(theme: Theme, tick: &State<Int>) {
+@Composable fun Show(theme: Theme, tick: State<Int>) {
     val accent = theme.accent
     println("$accent ${tick.value}")
 }

@@ -4,7 +4,7 @@ import /prism/compose/runtime/composition
 import /prism/compose/runtime/state
 import /prism/core
 struct Item { val id: Int, val title: String }
-compose fun Show(i: &Item, t: &MutableState<Int>) { println("${i.title} ${t.value}") }
+compose fun Show(i: &Item, t: MutableState<Int>) { println("${i.title} ${t.value}") }
 fun main() {
     val item = Item(1, "a" + "b")
     val t = mutableStateOf(0)

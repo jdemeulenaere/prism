@@ -1221,7 +1221,7 @@ fn library_state_uses(n: usize) -> String {
     });
     format!(
         "compose fun Label(s: &String) {{ }}\n\
-         compose fun Reads(count: &State<Int>, name: &State<String>, items: &SnapshotStateList<Int>) {{\n{reads}\n}}\n\
+         compose fun Reads(count: State<Int>, name: State<String>, items: SnapshotStateList<Int>) {{\n{reads}\n}}\n\
          fun main() {{\n\
          val count = mutableStateOf(0)\n\
          val name = mutableStateOf(\"a\")\n\
@@ -1246,7 +1246,7 @@ fn durable_arguments(n: usize) -> String {
     for i in 0..n {
         writeln!(
             source,
-            "compose fun Screen{i}(items: &State<List<Rc<Item>>>, item: &Item) {{\n\
+            "compose fun Screen{i}(items: State<List<Rc<Item>>>, item: &Item) {{\n\
              for (it in items.value) {{ key(it.id) {{ Row(it) }} }}\n\
              Show(item.title)\n\
              val local = \"a\" + \"{i}\"\n\
@@ -1313,7 +1313,7 @@ fn lambda_captures(n: usize) -> String {
     .unwrap();
     writeln!(
         source,
-        "compose fun Screen(wide: &Wide, tick: &State<Int>) {{\nval base = tick.value\n{}\nCount(n = {{ var t = 0\n{}\n{}\nt }})\n}}",
+        "compose fun Screen(wide: &Wide, tick: State<Int>) {{\nval base = tick.value\n{}\nCount(n = {{ var t = 0\n{}\n{}\nt }})\n}}",
         join(n, "\n", |i| format!("val v{i} = base + {i}")),
         join(n, "\n", |i| format!("t += v{i}")),
         join(n, "\n", |i| format!("t += wide.s{i}.length")),

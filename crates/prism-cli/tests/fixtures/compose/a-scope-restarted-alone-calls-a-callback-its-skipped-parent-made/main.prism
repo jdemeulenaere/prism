@@ -3,11 +3,11 @@
 import /prism/compose/runtime/composition
 import /prism/compose/runtime/state
 import /prism/core
-compose fun Show(t: &MutableState<Int>, onShow: &() -> Unit) {
+compose fun Show(t: MutableState<Int>, onShow: &() -> Unit) {
     println("show ${t.value}")
     onShow()
 }
-compose fun Pair(n: Int, t: &MutableState<Int>) {
+compose fun Pair(n: Int, t: MutableState<Int>) {
     println("pair")
     Show(t) { println("callback $n") }
 }

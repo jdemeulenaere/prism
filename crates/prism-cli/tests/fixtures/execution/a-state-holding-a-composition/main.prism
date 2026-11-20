@@ -1,5 +1,7 @@
-// expect: ok
-// run: 0
+// expect: E4048
+// run: 1
+// A `Composition`, a struct, as a state's value is E4048: a state holds an object (`state-objects`
+// D8).
 import /prism/compose/runtime/composition
 import /prism/compose/runtime/state
 

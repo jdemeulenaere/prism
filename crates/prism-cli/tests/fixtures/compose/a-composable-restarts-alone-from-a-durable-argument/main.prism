@@ -4,8 +4,8 @@ import /prism/compose/runtime/composition
 import /prism/compose/runtime/remember
 import /prism/compose/runtime/state
 import /prism/core
-compose fun Show(s: &String, n: &MutableState<Int>) { println("show $s ${n.value}") }
-compose fun Screen(n: &MutableState<Int>) {
+compose fun Show(s: &String, n: MutableState<Int>) { println("show $s ${n.value}") }
+compose fun Screen(n: MutableState<Int>) {
     val s = remember { "a" + "b" }
     println("screen")
     Show(s, n)

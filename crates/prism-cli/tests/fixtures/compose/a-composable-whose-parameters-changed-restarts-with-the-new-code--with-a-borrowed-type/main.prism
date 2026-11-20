@@ -14,7 +14,7 @@ import /prism/compose/ui/modifier
 import /prism/compose/ui/run_app
 
 struct Item { val title: String }
-compose fun Label(item: &Item, count: &State<Int>) { Text("${item.title} ${count.value}") }
+compose fun Label(item: &Item, count: State<Int>) { Text("${item.title} ${count.value}") }
 compose fun Counter() {
     val c = remember { mutableStateOf(0) }
     val item = remember { Item("a" + "b") }

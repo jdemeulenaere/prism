@@ -26,7 +26,7 @@ fun Row(onPick: () -> Unit) {
 }
 
 @Composable
-fun Holder(tick: &State<Int>, count: &MutableState<Int>) {
+fun Holder(tick: State<Int>, count: MutableState<Int>) {
     val s = "a" + "b"
     Row { println("pick $s") }
 }

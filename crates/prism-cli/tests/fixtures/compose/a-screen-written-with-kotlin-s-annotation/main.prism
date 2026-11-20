@@ -4,14 +4,14 @@ import /prism/compose/runtime/composition
 import /prism/compose/runtime/state
 import /prism/core
 
-@Composable fun Greeting(name: &State<String>) { println("Hello ${name.value}") }
+@Composable fun Greeting(name: State<String>) { println("Hello ${name.value}") }
 
 @Composable fun Frame(content: @Composable () -> Unit) {
     println("frame")
     content()
 }
 
-@Composable fun Screen(name: &State<String>) { Frame { Greeting(name) } }
+@Composable fun Screen(name: State<String>) { Frame { Greeting(name) } }
 
 fun main() {
     val name = mutableStateOf("Ada")

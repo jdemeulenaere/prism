@@ -329,10 +329,10 @@ compose composed fun main::H(_1: Long, _2: Long): Int @12:1
   bb2:
     storage_dead _3 @12:1
     return @12:1
-compose composed skippable fun main::I(_1: &State<Int>, _2: &MutableState<String>, _3: Long, _4: Long): Unit @13:1
+compose composed skippable fun main::I(_1: Any, _2: Any, _3: Long, _4: Long): Unit @13:1
   local _0: Unit (return)
-  local _1 s: &State<Int> (argument)
-  local _2 m: &MutableState<String> (argument)
+  local _1 s: Any (argument)
+  local _2 m: Any (argument)
   local _3 $composer: Long (argument)
   local _4 $changed: Long (argument)
   local _5: Long (temporary)
@@ -341,11 +341,13 @@ compose composed skippable fun main::I(_1: &State<Int>, _2: &MutableState<String
   local _8: Long (temporary)
   local _9: Long (temporary)
   local _10: Long (temporary)
-  local _11: Long (temporary)
+  local _11: Any (temporary)
   local _12: Long (temporary)
   local _13: Long (temporary)
-  local _14: Boolean (temporary)
-  local _15: (Long) -> Unit (temporary)
+  local _14: Any (temporary)
+  local _15: Long (temporary)
+  local _16: Boolean (temporary)
+  local _17: (Long) -> Unit (temporary)
   bb0:
     storage_live _5 @13:1
     storage_live _6 @13:1
@@ -358,41 +360,55 @@ compose composed skippable fun main::I(_1: &State<Int>, _2: &MutableState<String
     storage_live _13 @13:1
     storage_live _14 @13:1
     storage_live _15 @13:1
-    _7 = call composer start_restart_group key 0xfb061e025b60f4b1 /* body main::I */(copy _3) -> bb2 @13:1
+    storage_live _16 @13:1
+    storage_live _17 @13:1
+    _7 = call composer start_restart_group key 0xfb061e025b60f4b1 /* body main::I */(copy _3) -> bb4 @13:1
   bb1:
-    _15 = closure main::I#restart [] @13:1
-    _7 = call composer end_restart_group(copy _3, move _15) -> bb11 @13:1
+    drop _1 -> bb2 @13:1
   bb2:
+    goto -> bb3 @13:1
+  bb3:
+    _17 = closure main::I#restart [] @13:1
+    _7 = call composer end_restart_group(copy _3, move _17) -> bb15 @13:1
+  bb4:
     _8 = const 0L @13:1
     _9 = bits copy _4 >>> const 1 @13:1
     _9 = bits copy _9 & const 3L @13:1
-    _10 = call composer keep<&prism/compose/runtime/state::State<Int>>(copy _3, copy _1, copy _9) -> bb3 @13:1
-  bb3:
+    _11 = share _1 @13:1
+    _10 = call composer keep<prism/compose/runtime/state::State<Int>>(copy _3, move _11, copy _9) -> bb5 @13:1
+  bb5:
     _5 = bits copy _10 & const 3L @13:1
     _8 = bits copy _8 | copy _10 @13:1
-    _11 = bits copy _4 >>> const 3 @13:1
-    _11 = bits copy _11 & const 3L @13:1
-    _12 = call composer keep<&prism/compose/runtime/state::MutableState<String>>(copy _3, copy _2, copy _11) -> bb4 @13:1
-  bb4:
-    _6 = bits copy _12 & const 3L @13:1
-    _8 = bits copy _8 | copy _12 @13:1
-    _8 = bits copy _8 & const 4L @13:1
-    _13 = bits copy _4 & const 1L @13:1
-    switch copy _13 [0 -> bb6, otherwise -> bb5] @13:1
-  bb5:
-    _0 = const () @13:57
-    goto -> bb1 @13:1
+    _12 = bits copy _4 >>> const 3 @13:1
+    _12 = bits copy _12 & const 3L @13:1
+    _14 = share _2 @13:1
+    _13 = call composer keep<prism/compose/runtime/state::MutableState<String>>(copy _3, move _14, copy _12) -> bb6 @13:1
   bb6:
-    switch copy _8 [0 -> bb7, otherwise -> bb5] @13:1
+    _6 = bits copy _13 & const 3L @13:1
+    _8 = bits copy _8 | copy _13 @13:1
+    _8 = bits copy _8 & const 4L @13:1
+    _15 = bits copy _4 & const 1L @13:1
+    switch copy _15 [0 -> bb8, otherwise -> bb7] @13:1
   bb7:
-    _14 = call composer skipping(copy _3) -> bb9 @13:1
+    _0 = const () @13:55
+    drop _2 -> bb1 @13:1
   bb8:
-    _7 = call composer skip_to_group_end(copy _3) -> bb10 @13:1
+    switch copy _8 [0 -> bb9, otherwise -> bb7] @13:1
   bb9:
-    switch copy _14 [0 -> bb5, otherwise -> bb8] @13:1
+    _16 = call composer skipping(copy _3) -> bb11 @13:1
   bb10:
-    goto -> bb1 @13:1
+    _7 = call composer skip_to_group_end(copy _3) -> bb12 @13:1
   bb11:
+    switch copy _16 [0 -> bb7, otherwise -> bb10] @13:1
+  bb12:
+    drop _1 -> bb13 @13:1
+  bb13:
+    drop _2 -> bb14 @13:1
+  bb14:
+    goto -> bb3 @13:1
+  bb15:
+    storage_dead _17 @13:1
+    storage_dead _16 @13:1
     storage_dead _15 @13:1
     storage_dead _14 @13:1
     storage_dead _13 @13:1
@@ -465,21 +481,72 @@ compose composed skippable fun main::J(_1: &() -> Unit, _2: Long, _3: Long): Uni
     storage_dead _5 @14:1
     storage_dead _4 @14:1
     return @14:1
-compose composed fun main::K(_1: MutableState<Int>, _2: Long, _3: Long): Unit @15:1
+compose composed skippable fun main::K(_1: Any, _2: Long, _3: Long): Unit @15:1
   local _0: Unit (return)
-  local _1 s: MutableState<Int> (argument)
+  local _1 s: Any (argument)
   local _2 $composer: Long (argument)
   local _3 $changed: Long (argument)
-  local _4: Unit (temporary)
+  local _4: Long (temporary)
+  local _5: Unit (temporary)
+  local _6: Long (temporary)
+  local _7: Long (temporary)
+  local _8: Long (temporary)
+  local _9: Any (temporary)
+  local _10: Long (temporary)
+  local _11: Boolean (temporary)
+  local _12: (Long) -> Unit (temporary)
   bb0:
     storage_live _4 @15:1
-    _4 = call composer start_group key 0x2fc698fd88b0730f /* body main::K */(copy _2) -> bb2 @15:1
+    storage_live _5 @15:1
+    storage_live _6 @15:1
+    storage_live _7 @15:1
+    storage_live _8 @15:1
+    storage_live _9 @15:1
+    storage_live _10 @15:1
+    storage_live _11 @15:1
+    storage_live _12 @15:1
+    _5 = call composer start_restart_group key 0x2fc698fd88b0730f /* body main::K */(copy _2) -> bb3 @15:1
   bb1:
-    _4 = call composer end_group(copy _2) -> bb3 @15:1
+    goto -> bb2 @15:1
   bb2:
+    _12 = closure main::K#restart [] @15:1
+    _5 = call composer end_restart_group(copy _2, move _12) -> bb12 @15:1
+  bb3:
+    _6 = const 0L @15:1
+    _7 = bits copy _3 >>> const 1 @15:1
+    _7 = bits copy _7 & const 3L @15:1
+    _9 = share _1 @15:1
+    _8 = call composer keep<prism/compose/runtime/state::MutableState<Int>>(copy _2, move _9, copy _7) -> bb4 @15:1
+  bb4:
+    _4 = bits copy _8 & const 3L @15:1
+    _6 = bits copy _6 | copy _8 @15:1
+    _6 = bits copy _6 & const 4L @15:1
+    _10 = bits copy _3 & const 1L @15:1
+    switch copy _10 [0 -> bb6, otherwise -> bb5] @15:1
+  bb5:
     _0 = const () @15:37
     drop _1 -> bb1 @15:1
-  bb3:
+  bb6:
+    switch copy _6 [0 -> bb7, otherwise -> bb5] @15:1
+  bb7:
+    _11 = call composer skipping(copy _2) -> bb9 @15:1
+  bb8:
+    _5 = call composer skip_to_group_end(copy _2) -> bb10 @15:1
+  bb9:
+    switch copy _11 [0 -> bb5, otherwise -> bb8] @15:1
+  bb10:
+    drop _1 -> bb11 @15:1
+  bb11:
+    goto -> bb2 @15:1
+  bb12:
+    storage_dead _12 @15:1
+    storage_dead _11 @15:1
+    storage_dead _10 @15:1
+    storage_dead _9 @15:1
+    storage_dead _8 @15:1
+    storage_dead _7 @15:1
+    storage_dead _6 @15:1
+    storage_dead _5 @15:1
     storage_dead _4 @15:1
     return @15:1
 compose composed skippable fun main::L(_1: (&String)?, _2: &Point, _3: Long, _4: Long): Unit @16:1
@@ -629,16 +696,16 @@ closure <T : Copy> main::F#restart(_1: Long): Unit @10:1
 closure main::I#restart(_1: Long): Unit @13:1
   local _0: Unit (return)
   local _1 $composer: Long (argument)
-  local _2 s: &State<Int> (temporary)
-  local _3 m: &MutableState<String> (temporary)
+  local _2 s: Any (temporary)
+  local _3 m: Any (temporary)
   bb0:
     storage_live _2 @13:1
     storage_live _3 @13:1
-    _2 = call composer kept_parameter 0<&prism/compose/runtime/state::State<Int>>(copy _1) -> bb1 @13:1
+    _2 = call composer kept_parameter 0<prism/compose/runtime/state::State<Int>>(copy _1) -> bb1 @13:1
   bb1:
-    _3 = call composer kept_parameter 1<&prism/compose/runtime/state::MutableState<String>>(copy _1) -> bb2 @13:1
+    _3 = call composer kept_parameter 1<prism/compose/runtime/state::MutableState<String>>(copy _1) -> bb2 @13:1
   bb2:
-    _0 = call compose main::I(copy _2, copy _3, copy _1, const 11L) -> bb3 @13:1
+    _0 = call compose main::I(move _2, move _3, copy _1, const 11L) -> bb3 @13:1
   bb3:
     storage_dead _3 @13:1
     storage_dead _2 @13:1
@@ -655,6 +722,18 @@ closure main::J#restart(_1: Long): Unit @14:1
   bb2:
     storage_dead _2 @14:1
     return @14:1
+closure main::K#restart(_1: Long): Unit @15:1
+  local _0: Unit (return)
+  local _1 $composer: Long (argument)
+  local _2 s: Any (temporary)
+  bb0:
+    storage_live _2 @15:1
+    _2 = call composer kept_parameter 0<prism/compose/runtime/state::MutableState<Int>>(copy _1) -> bb1 @15:1
+  bb1:
+    _0 = call compose main::K(move _2, copy _1, const 3L) -> bb2 @15:1
+  bb2:
+    storage_dead _2 @15:1
+    return @15:1
 closure main::L#restart(_1: Long): Unit @16:1
   local _0: Unit (return)
   local _1 $composer: Long (argument)

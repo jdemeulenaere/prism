@@ -1,9 +1,14 @@
-// expect: E5001
+// expect: ok
+// run: 0
+// Before `state-objects` a state was a single-owner struct and `println(s.value)` after
+// `val t = s` was `E5001`. A state is a shared object: `t` is another reference to it.
 import /prism/compose/runtime/state
 import /prism/core
 
 fun main() {
     val s = mutableStateOf(1)
     val t = s
+    t.value = 2
     println(s.value)
+    println(s == t)
 }

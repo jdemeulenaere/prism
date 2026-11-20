@@ -201,7 +201,7 @@ fn which_composables_are_skippable() {
          compose fun <T : Copy> F(x: T) {}\n\
          compose fun G(onClick: escaping () -> Unit) {}\n\
          compose fun H(): Int = 1\n\
-         compose fun I(s: &State<Int>, m: &MutableState<String>) {}\n\
+         compose fun I(s: State<Int>, m: MutableState<String>) {}\n\
          compose fun J(onClick: &() -> Unit) {}\n\
          compose fun K(s: MutableState<Int>) {}\n\
          compose fun L(s: (&String)?, p: &Point) {}\n\
@@ -221,7 +221,8 @@ fn which_composables_are_skippable() {
         let skippable = header.contains("skippable");
         assert_eq!(
             skippable,
-            matches!(name, "A" | "B" | "C" | "F" | "I" | "J" | "L"),
+            // `K` takes a state, an interface value kept by a share since `state-objects`.
+            matches!(name, "A" | "B" | "C" | "F" | "I" | "J" | "K" | "L"),
             "{}: {}",
             name,
             header

@@ -3,7 +3,7 @@ import /prism/compose/runtime/snapshot_state_list
 import /prism/core
 struct Todo { val id: Int, var done: Bool }
 compose fun Row(t: &Todo, onClick: &() -> Unit) { }
-compose fun Rows(items: &SnapshotStateList<Rc<Todo>>) {
+compose fun Rows(items: SnapshotStateList<Rc<Todo>>) {
     for (t in items) {
         Row(t, onClick = {
             t.done = true

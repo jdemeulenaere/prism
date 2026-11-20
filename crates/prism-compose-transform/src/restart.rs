@@ -88,7 +88,7 @@ pub(crate) fn restart_body(
             TerminatorKind::Call {
                 callee: Callee::Composer(ComposerOperation::KeptParameter {
                     index: index as u32,
-                    ty: ty.clone(),
+                    ty: written_argument(composed, index).unwrap_or(ty).clone(),
                 }),
                 arguments: vec![copy(composer)],
                 parameters: vec![Type::Long],
@@ -199,4 +199,14 @@ pub(crate) fn restart_body(
     // The call of a generic composable names its type parameters.
     body.requests_instances = body.scan_requests_instances();
     body
+}
+
+/// The type of argument `index` of `body` as written, where it names a class or an interface:
+/// the type of the slot that keeps it, whose record names and fingerprints it, as a
+/// remembered value's does (`compose`, "State Whose Type Changed Is Reset").
+pub(crate) fn written_argument(body: &Body, index: usize) -> Option<&Type> {
+    body.written_signature
+        .as_ref()
+        .and_then(|written| written.get(index))
+        .filter(|ty| ty.mentions_class())
 }

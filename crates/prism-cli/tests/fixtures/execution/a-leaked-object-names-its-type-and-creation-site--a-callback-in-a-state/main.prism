@@ -3,13 +3,21 @@
 import /prism/compose/runtime/state
 import /prism/core
 
-// A view model whose state holds a callback that captures the view model: the model and the
-// state's value are objects, listed with where they were created; the closure's environment is
-// not traced yet, so no cycle is named.
-struct ViewModel { val title: String, val onSave: MutableState<(() -> Unit)?> }
+// A view model whose state holds a callback that captures the view model: the model, its
+// state and the callback are objects, listed with where they were created, and they form a
+// cycle. The callback is a `fun interface` object, since a function type is not a state's
+// value until function values are shared (`state-objects` D8); it was a closure in a state of
+// a struct before states were objects.
+fun interface Action {
+    fun run()
+}
+
+class ViewModel(val title: String) {
+    val onSave: MutableState<Action?> = mutableStateOf(null)
+}
 
 fun main() {
-    val model = Rc(ViewModel("draft", mutableStateOf(null)))
-    model.onSave.value = { println(model.title) }
+    val model = ViewModel("draft")
+    model.onSave.value = Action { println(model.title) }
     println("end")
 }

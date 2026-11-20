@@ -6,7 +6,7 @@ import /prism/compose/runtime/state
 import /prism/core
 
 compose fun Row(s: &String) { println("row $s") }
-compose fun Rows(items: &SnapshotStateList<Rc<String>>, tick: &State<Int>) {
+compose fun Rows(items: SnapshotStateList<Rc<String>>, tick: State<Int>) {
     println("rows ${tick.value}")
     for (s in items) {
         Row(s)

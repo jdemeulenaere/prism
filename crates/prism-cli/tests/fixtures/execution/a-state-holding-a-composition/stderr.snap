@@ -1,0 +1,5 @@
+error[E4048]: type argument 'Composition' of 'mutableStateOf' is not an object: a type argument of a class or an interface has a word form
+  --> main.prism:10:13
+   10 |     val s = mutableStateOf(composition { Empty() })
+      |             ^
+   = help: a struct is not an object yet, so a 'Composition' cannot be a type argument of a class; declare it as a data class

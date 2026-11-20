@@ -12,7 +12,7 @@ compose fun Chip(f: Filter) {
 
 class Model(var filter: Filter)
 
-compose fun Screen(pass: &MutableState<Int>, model: &Model) {
+compose fun Screen(pass: MutableState<Int>, model: &Model) {
     println("pass ${pass.value}")
     Chip(model.filter)
 }

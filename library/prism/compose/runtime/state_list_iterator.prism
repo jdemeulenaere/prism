@@ -1,0 +1,50 @@
+// The iterator of a state list, after `StateListIterator` of Compose's `SnapshotStateList.kt`.
+package prism.compose.runtime
+
+import /prism/collections/{array_list, collection, iterator, list}
+import /prism/core
+import /prism/core/primitives
+import snapshot_state_list
+
+// Iterates a state list in order: `next()` raises `ConcurrentModificationException` once the
+// list changed structurally other than through this iterator's own `remove()`, which removes
+// through the list, so the list's readers are told.
+internal class StateListIterator<T>(
+    private val stateList: SnapshotStateList<T>,
+) : MutableIterator<T> {
+    private var index: Int = -1
+    private var lastRequested: Int = -1
+    private var structure: Int = stateList.structure
+
+    override fun hasNext(): Boolean = index < stateList.items.length - 1
+
+    override fun next(): T {
+        validateModification()
+        val newIndex = index + 1
+        lastRequested = newIndex
+        val element = stateList.items.get(newIndex)
+        index = newIndex
+        return element
+    }
+
+    override fun remove() {
+        validateModification()
+        if (lastRequested < 0) prism_rt_raise_no_such_element("remove() before next()")
+        stateList.removeAt(lastRequested)
+        index -= 1
+        lastRequested = -1
+        structure = stateList.structure
+    }
+
+    private fun validateModification() {
+        if (stateList.structure != structure) prism_rt_raise_concurrent_modification()
+    }
+}
+
+// Raises `ConcurrentModificationException` at its caller.
+@TrackCaller
+private external fun prism_rt_raise_concurrent_modification(): Nothing
+
+// Raises `NoSuchElementException` with `message`.
+@TrackCaller
+private external fun prism_rt_raise_no_such_element(message: &String): Nothing

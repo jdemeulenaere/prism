@@ -1,12 +1,15 @@
-// expect: E5005
+// expect: ok
+// run: 0
+// Before `state-objects` the composition held a borrow of the state and `consume(s)` moved it
+// (`E5005`). A state is a shared object: the composition and `consume` each hold a reference.
 import /prism/compose/runtime/composition
 import /prism/compose/runtime/state
 import /prism/core
-compose fun Screen(s: &MutableState<Int>) { println(s.value) }
-fun consume(s: MutableState<Int>) {}
+compose fun Screen(s: MutableState<Int>) { println(s.value) }
+fun consume(s: MutableState<Int>) { s.value += 1 }
 fun main() {
     val s = mutableStateOf(0)
     val c = composition { Screen(s) }
     consume(s)
-    c.recompose()
+    println(c.recompose())
 }

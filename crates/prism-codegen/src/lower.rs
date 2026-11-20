@@ -3645,8 +3645,10 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             }
             Operation::Keep(ty) => {
                 let composer = word(self, 0)?;
-                let record = self.context.type_descriptor(ty, DescriptorEntries::SLOT)?;
+                // The slot's type is written; the value has its representation.
+                let record = self.context.slot_descriptor(ty, DescriptorEntries::SLOT)?;
                 let record = self.data(record);
+                let ty = &ty.lowered_classes();
                 let value = self.slot_value(&arguments[1], ty, span)?;
                 let passed = word(self, 2)?;
                 let result =
@@ -3655,8 +3657,10 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             }
             Operation::KeptParameter { index, ty } => {
                 let composer = word(self, 0)?;
-                let record = self.context.type_descriptor(ty, DescriptorEntries::SLOT)?;
+                // The slot's type is written, as `Keep`'s; the value has its representation.
+                let record = self.context.slot_descriptor(ty, DescriptorEntries::SLOT)?;
                 let record = self.data(record);
+                let ty = &ty.lowered_classes();
                 let index = self.builder.ins().iconst(types::I64, i64::from(*index));
                 let address =
                     self.call_runtime("prism_compose_kept_slot", &[composer, index, record])?[0];

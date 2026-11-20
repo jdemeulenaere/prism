@@ -1,4 +1,4 @@
-error[E4007]: the field 'state' of 'MutableState' is private to 'prism/compose/runtime/state', so it cannot be read, written or borrowed here
-  --> main.prism:6:41
-    6 | fun f(state: &MutableState<Int>): Int = state.state.observer.word
-      |                                         ^
+error[E4007]: 'items' is a internal member of the class 'SnapshotStateList': it is visible in the class's own workspace or library only
+  --> main.prism:8:44
+    8 | fun f(list: SnapshotStateList<Int>): Int = list.items.size
+      |                                            ^

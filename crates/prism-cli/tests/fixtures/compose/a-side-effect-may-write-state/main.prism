@@ -5,7 +5,7 @@ import /prism/compose/runtime/effects
 import /prism/compose/runtime/state
 import /prism/core
 
-compose fun Mark(seen: &MutableState<Int>, n: &State<Int>) {
+compose fun Mark(seen: MutableState<Int>, n: State<Int>) {
     println("mark ${n.value}")
     SideEffect { seen.value = 1 }
 }

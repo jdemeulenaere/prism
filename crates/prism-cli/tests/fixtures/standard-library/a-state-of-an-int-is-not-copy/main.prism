@@ -1,8 +1,17 @@
-// expect: E5001
+// expect: ok
+// run: 0
+// Before `state-objects` the second `s` was `E5001`: a state was a move-only struct. It is a
+// shared object: `a` and `b` are two more references to the one state.
 import /prism/compose/runtime/state
+import /prism/core
 
 fun g(s: MutableState<Int>): Int {
     val a = s
     val b = s
-    return 1
+    a.value += 1
+    return b.value
+}
+
+fun main() {
+    println(g(mutableStateOf(1)))
 }

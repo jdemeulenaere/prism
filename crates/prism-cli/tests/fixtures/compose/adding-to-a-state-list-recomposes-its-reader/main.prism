@@ -4,7 +4,7 @@ import /prism/compose/runtime/composition
 import /prism/compose/runtime/snapshot_state_list
 import /prism/core
 
-compose fun Count(s: &SnapshotStateList<Int>) { println("count ${s.size}") }
+compose fun Count(s: SnapshotStateList<Int>) { println("count ${s.size}") }
 
 fun main() {
     val s = mutableStateListOf(1)

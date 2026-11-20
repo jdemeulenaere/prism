@@ -1,4 +1,6 @@
-// expect: E5007
+// expect: E4048
+// A `Modifier`, a struct, as a state's value is E4048: a state holds an object (`state-objects`
+// D8); before, the handler's store was E5007.
 import /prism/compose/foundation/clickable
 import /prism/compose/layout/box
 import /prism/compose/layout/column

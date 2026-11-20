@@ -1,84 +1,82 @@
-// State objects, after Compose's `State<T>`, `MutableState<T>` and `mutableStateOf`: a value
-// that composables read and that recomposes them when it is written.
+// State objects, after Compose's `SnapshotState.kt`: `State<T>`, `MutableState<T>`,
+// `mutableStateOf` and the class behind them. A state is a shared object: a composable that
+// reads `value` is recomposed when the state is written.
 package prism.compose.runtime
 
-import /prism/core/equality
+import /prism/core
+import /prism/core/primitives
 import observer
+import snapshot_mutation_policy
 
-// A read-only state object, after Compose's `State<T>`: it owns its value and an observation
-// record, so a state may be a field, an element or a local like any value. A composable that
-// reads `value` is recomposed when the state is written. Each value lives in storage of its
-// own, kept for the compositions that read it until they have recomposed, so a composable may
-// give the value it read to the composables it calls.
-public struct State<T> {
-    private var stored: Rc<T>
-    private val observer: Observer
+// A value holder whose reads are observed, as Compose's `State<T>`: during a pass, reading
+// `value` makes the current restart scope a reader of the state.
+public interface State<out T> {
+    public val value: T
 }
 
-// Hands the value to the compositions that read it, which keep it until they recompose.
-operator mut fun <T> State<T>.drop() {
-    keepForReaders(stored.clone(), observer.word)
+// A state that may be written, as Compose's `MutableState<T>`: a write of `value`, outside
+// composition, recomposes the readers unless the state's policy finds the new value equivalent
+// to the old one. Compose's `component1` and `component2` wait for function types over a type
+// parameter (`shared-function-values`).
+public interface MutableState<T> : State<T> {
+    override var value: T
 }
 
-// A state object that may be written, after Compose's `MutableState<T>`: a borrow of one
-// converts to a borrow of its `State<T>`, whose members it has.
-public struct MutableState<T> {
-    @Embedded private val state: State<T>
+// A state with a mutation policy, as Compose's `SnapshotMutableState<T>`.
+public interface SnapshotMutableState<T> : MutableState<T> {
+    // How a new value is compared with the one the state holds.
+    public val policy: SnapshotMutationPolicy<T>
 }
 
-// Creates a state holding `value`. In a composable, create it in `remember`: during a pass,
-// anywhere else, it is the run-time error `state created during composition outside remember`.
+// Creates a state holding `value`, compared by `structuralEqualityPolicy()`. In a composable,
+// create it in `remember`: during a pass, anywhere else, it is the run-time error `state
+// created during composition outside remember`. With the overload below it is Compose's
+// `mutableStateOf(value, policy = structuralEqualityPolicy())`, written as two functions while
+// a generic function is compiled per type argument: a default value would be two more
+// instances for each type of state (`state-objects` D3).
 @TrackCaller
 public fun <T> mutableStateOf(value: T): MutableState<T> {
     prism_compose_check_create()
-    return MutableState(State(Rc(value), Observer(prism_compose_observable_create())))
+    return SnapshotMutableStateImpl(value, StructuralEqualityPolicy as SnapshotMutationPolicy<T>)
 }
 
-// The value of the state, lent: during a pass, the current scope becomes a reader, recomposed
-// when the state is written. The value stays valid until the compositions that read it have
-// recomposed, so it may be given to composables.
-@ObservableRead
+// Creates a state holding `value`, whose writes `policy` compares.
 @TrackCaller
-public val <T> State<T>.value: &T get() {
-    prism_compose_observable_read(observer.word)
-    return &stored
+public fun <T> mutableStateOf(value: T, policy: SnapshotMutationPolicy<T>): MutableState<T> {
+    prism_compose_check_create()
+    return SnapshotMutableStateImpl(value, policy)
 }
 
-// The value of the state, as `State<T>`'s; an assignment replaces it, outside composition,
-// recomposing its readers unless the new value is equal to the old one. The getter reads the
-// embedded state's fields itself rather than calling its getter: one call per read.
-@ObservableRead
-@TrackCaller
-public var <T> MutableState<T>.value: &T
-    get() {
-        prism_compose_observable_read(state.observer.word)
-        return &state.stored
-    }
-    set(value) {
-        prism_compose_check_write()
-        if (structurallyEqual(value, state.stored)) {
-            return
+// The one implementation of `MutableState`, as Compose's `SnapshotMutableStateImpl`, without
+// snapshots: the value is a word of the object, and the scopes that read it are entries of an
+// observation record that the composition runtime owns, which the object names by a number
+// and releases when it is destroyed. Nothing here refers to a reader, and no reader refers to
+// the state through the record: no cycle can form through observation (D-024).
+internal class SnapshotMutableStateImpl<T>(
+    value: T,
+    override val policy: SnapshotMutationPolicy<T>,
+) : SnapshotMutableState<T> {
+    private var current: T = value
+    private val observer: Observer = Observer(prism_compose_observable_create())
+
+    override var value: T
+        get() {
+            prism_compose_observable_read(observer.word)
+            return current
         }
-        state.replace(value)
+        set(value) {
+            // Located here, not at the program's write, until members track their caller
+            // (`state-objects` D6).
+            prism_compose_check_write()
+            if (!policy.equivalent(current, value)) {
+                current = value
+                prism_compose_observable_write(observer.word)
+            }
+        }
+
+    override fun toString(): String {
+        val held: Any? = current
+        val text = if (held == null) "null" else held.toString()
+        return "MutableState(value=" + text + ")@" + hashCode().toString()
     }
-
-// Replaces the value with what `transform` makes of it, outside composition, recomposing the
-// readers whatever it gives.
-@TrackCaller
-public fun <T> MutableState<T>.update(transform: (&T) -> T) {
-    prism_compose_check_write()
-    val next = transform(state.stored)
-    state.replace(next)
-}
-
-// Replaces the value with `value` in new storage and invalidates the readers. The old value
-// is kept for the compositions that read it, or dropped once the state holds the new one,
-// outside any access to the state: a drop hook of the old value that reads the state sees the
-// new value, and one that writes it replaces it again.
-@TrackCaller
-private fun <T> State<T>.replace(value: T) {
-    val old = stored.clone()
-    stored = Rc(value)
-    keepForReaders(old, observer.word)
-    prism_compose_observable_write(observer.word)
 }

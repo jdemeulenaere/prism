@@ -1,14 +1,18 @@
 // expect: E5005
 // library: lib
+// The keeper's borrow is the point: it borrows a single-owner struct, as it borrowed a state
+// before states were shared objects (`state-objects` D8), and moving the struct while the
+// keeper is live is `E5005`.
 import /prism/test
-import /prism/compose/runtime/state
 import /prism/core
 
-fun consume(s: MutableState<Int>) {}
+struct Counter(val n: Int, val name: String)
+
+fun consume(s: Counter) {}
 
 fun main() {
-    val s = mutableStateOf(0)
-    val h = hold { println(s.value) }
+    val s = Counter(0, "c")
+    val h = hold { println(s.name) }
     consume(s)
     val k = h
 }

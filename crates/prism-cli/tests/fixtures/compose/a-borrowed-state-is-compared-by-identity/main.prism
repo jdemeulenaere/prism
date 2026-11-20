@@ -4,8 +4,8 @@ import /prism/compose/runtime/composition
 import /prism/compose/runtime/state
 import /prism/core
 
-compose fun Label(s: &State<Int>) { println("label ${s.value}") }
-compose fun Screen(a: &State<Int>, b: &State<Int>, pick: &State<Int>) {
+compose fun Label(s: State<Int>) { println("label ${s.value}") }
+compose fun Screen(a: State<Int>, b: State<Int>, pick: State<Int>) {
     println("screen ${pick.value}")
     Label(if (pick.value > 1) b else a)
 }

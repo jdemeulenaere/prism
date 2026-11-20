@@ -5,8 +5,8 @@ import /prism/compose/runtime/remember
 import /prism/compose/runtime/state
 import /prism/core
 
-compose fun ReadDouble(s: &State<Double>) { println("read double ${s.value}") }
-compose fun ReadFloat(s: &State<Float>) { println("read float ${s.value}") }
+compose fun ReadDouble(s: State<Double>) { println("read double ${s.value}") }
+compose fun ReadFloat(s: State<Float>) { println("read float ${s.value}") }
 compose fun ShowDouble(d: Double) { println("show double $d") }
 compose fun ShowFloat(f: Float) { println("show float $f") }
 

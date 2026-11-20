@@ -16,7 +16,7 @@ compose fun ShowNamed(x: Named) { println("named ${x.name}") }
 compose fun ShowHolder(x: Holder<Int>) { println("holder ${x.item}") }
 compose fun ShowAny(x: Any?) { println("any ${x ?: "null"}") }
 compose fun ShowList(x: List<Int>) { println("list ${x.size}") }
-compose fun Screen(tick: &State<Int>, named: Named, holder: Holder<Int>, any: Any?, list: List<Int>) {
+compose fun Screen(tick: State<Int>, named: Named, holder: Holder<Int>, any: Any?, list: List<Int>) {
     println("screen ${tick.value}")
     ShowNamed(named)
     ShowHolder(holder)

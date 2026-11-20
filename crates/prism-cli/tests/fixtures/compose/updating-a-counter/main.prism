@@ -1,10 +1,12 @@
 // expect: ok
 // run: 0
+// `MutableState.update` left the library with `state-objects` (Compose has none): the update is
+// a write of the transformed value.
 import /prism/compose/runtime/state
 import /prism/core
 
 fun main() {
     val count = mutableStateOf(4)
-    count.update { it * it }
+    count.value = count.value * count.value
     println(count.value)
 }

@@ -20,7 +20,7 @@ compose fun Pick(i: Int) {
     Show(Things[i].title)
     Show(First.title)
 }
-compose fun Screen(i: &State<Int>) { Pick(i.value) }
+compose fun Screen(i: State<Int>) { Pick(i.value) }
 fun main() {
     val i = mutableStateOf(0)
     val c = composition { Screen(i) }

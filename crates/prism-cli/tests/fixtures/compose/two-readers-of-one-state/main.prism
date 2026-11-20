@@ -4,11 +4,11 @@ import /prism/compose/runtime/composition
 import /prism/compose/runtime/state
 import /prism/core
 
-compose fun A(s: &State<Int>) {
+compose fun A(s: State<Int>) {
     println("a ${s.value}")
 }
 
-compose fun B(s: &State<Int>) {
+compose fun B(s: State<Int>) {
     println("b ${s.value}")
 }
 

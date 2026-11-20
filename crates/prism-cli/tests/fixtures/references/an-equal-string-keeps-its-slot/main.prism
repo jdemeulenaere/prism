@@ -4,7 +4,7 @@ import /prism/compose/runtime/composition
 import /prism/compose/runtime/state
 import /prism/core
 compose fun Label(s: &String) { println("label") }
-compose fun Screen(n: &MutableState<Int>) {
+compose fun Screen(n: MutableState<Int>) {
     Label("n is ${n.value / 10}")
 }
 fun main() {

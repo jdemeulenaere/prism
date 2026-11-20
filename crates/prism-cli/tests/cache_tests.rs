@@ -3828,13 +3828,13 @@ public open class Items(public val n: Int) {
 public data class Box<T>(public val value: T)
 ";
 
-/// The importer of every case: it compares holders, holds one in a nullable, in a struct of
-/// its own and as the value of a `MutableState`, with the allocation check on, so that drop
-/// and trace run beside equality.
+/// The importer of every case: it compares holders, holds one in a nullable and in a struct of
+/// its own, which a `var` replaces, with the allocation check on, so that drop and trace run
+/// beside equality. (It held one in a `MutableState` before a state held an object only:
+/// `state-objects` D8.)
 const NAMED_MAIN: &str = "package app
 import /lib/holder
 import /prism/core
-import /prism/compose/runtime/state
 struct Mine(val holder: Holder, val k: Int)
 fun main() {
     val a = holderOf(2)
@@ -3845,10 +3845,10 @@ fun main() {
     println(b == holderOf(2))
     println(Mine(holderOf(2), 1) == Mine(holderOf(2), 1))
     println(Mine(holderOf(2), 1) == Mine(holderOf(3), 1))
-    val s = mutableStateOf(holderOf(2))
-    s.value = holderOf(2)
-    s.value = holderOf(3)
-    println(s.value.size)
+    var m = Mine(holderOf(2), 1)
+    m = Mine(holderOf(2), 2)
+    m = Mine(holderOf(3), 3)
+    println(m.holder.size)
 }
 ";
 
@@ -3857,7 +3857,7 @@ fun main() {
 /// it, a sealed interface, a class's nullable and list, a function type returning an
 /// interface, a generic class over an interface, and an interface held by a struct and by an
 /// enum that the importer knows for layout alone. For each, the importer compares the holder,
-/// keeps it in a nullable, in a struct of its own and in a `MutableState` under
+/// keeps it in a nullable and in a struct of its own, which a `var` replaces, under
 /// `--check-allocations`, and prints what an uncached run prints; members added to every type
 /// then change nothing the importer can observe, which is reused.
 #[test]

@@ -14,14 +14,14 @@ import /prism/compose/runtime/state
 import /prism/compose/ui/run_app
 
 class Task(val id: Int, val done: MutableState<Bool>)
-fun remove(tasks: &SnapshotStateList<Task>, id: Int) {
+fun remove(tasks: SnapshotStateList<Task>, id: Int) {
     var index = 0
     while (tasks[index].id != id) { index += 1 }
     tasks.removeAt(index)
 }
 // A row reads its task from the list by index; the task, an object, holds its state and is
 // freed with its last reference, the list's once the row is gone.
-compose fun TaskRow(tasks: &SnapshotStateList<Task>, index: Int) {
+compose fun TaskRow(tasks: SnapshotStateList<Task>, index: Int) {
     val task = &tasks[index]
     val id = task.id
     Row {

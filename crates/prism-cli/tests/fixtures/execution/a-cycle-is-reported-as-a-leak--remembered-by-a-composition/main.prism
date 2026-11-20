@@ -16,7 +16,7 @@ fun ring(first: String, second: String): Rc<Node> {
     return a
 }
 
-compose fun Screen(n: &MutableState<Int>) {
+compose fun Screen(n: MutableState<Int>) {
     val node = remember { ring("a", "b") }
     println("${node.name} ${n.value}")
 }

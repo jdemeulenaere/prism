@@ -5,7 +5,7 @@
 import /prism/compose/runtime/snapshot_state_list
 class Todo(val id: Int, var done: Bool)
 compose fun Button(onClick: &() -> Unit) { }
-compose fun Screen(items: &SnapshotStateList<Todo>) {
+compose fun Screen(items: SnapshotStateList<Todo>) {
     for (todo in items) {
         Button(onClick = { todo.done = true })
     }

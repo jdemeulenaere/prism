@@ -144,7 +144,9 @@ fn the_files_of_each_directory() {
             "recompose_scope",
             "observer",
             "state",
+            "snapshot_mutation_policy",
             "snapshot_state_list",
+            "state_list_iterator",
             "effects",
         ])
     );
@@ -790,12 +792,13 @@ fn signatures_of_the_compose_module() {
         "public intrinsic compose fun currentComposer(): Long",
         "public compose fun currentRecomposeScope(): RecomposeScope",
         "public fun RecomposeScope.invalidate(): Unit",
-        // standard-library: "Signatures of the state library" (`library-state`).
+        // standard-library: "Signatures of the state library" (`state-objects`).
         "@TrackCaller public fun <T> mutableStateOf(value: T): MutableState<T>",
-        "@ObservableRead @TrackCaller public val <T> State<T>.value: &T",
-        "@ObservableRead @TrackCaller public var <T> MutableState<T>.value: &T",
-        "@TrackCaller public fun <T> MutableState<T>.update(transform: (&T) -> T): Unit",
+        "@TrackCaller public fun <T> mutableStateOf(value: T, policy: SnapshotMutationPolicy<T>): MutableState<T>",
         "@TrackCaller public fun <T> mutableStateListOf(vararg elements: T): SnapshotStateList<T>",
+        "public fun <T> structuralEqualityPolicy(): SnapshotMutationPolicy<T>",
+        "public fun <T> referentialEqualityPolicy(): SnapshotMutationPolicy<T>",
+        "public fun <T> neverEqualPolicy(): SnapshotMutationPolicy<T>",
         "public compose fun SideEffect(effect: &() -> Unit): Unit",
         "public intrinsic fun <T> keepForReaders(value: T, record: Long): Unit",
     ] {
@@ -806,16 +809,18 @@ fn signatures_of_the_compose_module() {
             texts
         );
     }
-    // No state declaration is intrinsic (`library-state`).
+    // No state declaration is intrinsic, observable or embedded: a state is an object of a
+    // class (`state-objects`).
     assert!(
-        !texts
-            .iter()
-            .any(|text| text.contains("intrinsic") && text.contains("State")),
+        !texts.iter().any(|text| (text.contains("intrinsic")
+            || text.contains("@ObservableRead")
+            || text.contains("@Embedded"))
+            && text.contains("State")),
         "{:?}",
         texts
     );
     // The structs written in Prism, with their private fields (`compose-library-in-prism` D6
-    // and D7), `Composition` a keeper, `MutableState` embedding its `State` (`library-state`).
+    // and D7), `Composition` a keeper; no state is a struct (`state-objects`).
     let mut structs: Vec<String> = symbols()
         .filter_map(|symbol| match symbol {
             prism_abi::ExportedSymbol::Struct {
@@ -848,13 +853,10 @@ fn signatures_of_the_compose_module() {
         structs,
         [
             "@Keeper Composition [\"handle: Long\"] [Private]",
-            "MutableState @Embedded(0) [\"state: State<T>\"] [Private]",
             "RecomposeScope [\"word: Long\"] [Private]",
-            "SnapshotStateList [\"items: ArrayList<T>\", \"length: Int\", \"observer: Observer\"] [Private, Private, Private]",
-            "State [\"stored: Rc<T>\", \"observer: Observer\"] [Private, Private]",
         ]
     );
-    assert_eq!(texts.len(), 30, "{:?}", texts);
+    assert_eq!(texts.len(), 17, "{:?}", texts);
 }
 
 /// compilation-and-abi: "Adding caller tracking changes the ABI" (`library-state`).
@@ -1270,7 +1272,7 @@ fn names_a_state_type(text: &str) -> bool {
 /// context; each takes values and event callbacks, as Compose's do.
 #[test]
 fn toolkit_composables_take_no_state() {
-    assert!(names_a_state_type("&MutableState<Int>"));
+    assert!(names_a_state_type("MutableState<Int>"));
     assert!(names_a_state_type(
         "(prism/compose/runtime::State<Bool>) -> Unit"
     ));

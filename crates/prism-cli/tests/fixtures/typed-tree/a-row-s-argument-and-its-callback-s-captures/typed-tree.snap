@@ -1,11 +1,10 @@
 module main
-import class prism/collections/array_list::ArrayList (by name)
-import struct prism/compose/runtime/observer::Observer
-  field 0 val word: Long
-import struct prism/compose/runtime/snapshot_state_list::SnapshotStateList<T>
-  field 0 val items: ArrayList<T>
-  field 1 var length: Int
-  field 2 val observer: Observer
+import class prism/collections/array_list::ArrayList
+  property 0 var length: Int
+  property 1 var modifications: Int
+  property 2 var storage: WordArray checked
+import class prism/compose/runtime/snapshot_state_list::SnapshotStateList
+  property 0 val items: ArrayList<T> checked
 struct main::Todo @4:1
   field 0 val id: Int
   field 1 var done: Boolean
@@ -13,33 +12,46 @@ compose fun main::Row(t: &Todo, onClick: &() -> Unit): Unit @5:1
   local %0 t: &Todo (parameter)
   local %1 onClick: &() -> Unit (parameter)
   block: Unit @5:49
-compose fun main::Rows(items: &SnapshotStateList<Rc<Todo>>): Unit @6:1
-  local %0 items: &SnapshotStateList<Rc<Todo>> (parameter)
-  local %1 t: Rc<Todo> (for)
-  block: Unit @6:55
-    for #0 %1 t @7:5
-      cursor Int: iterator prism/compose/runtime/snapshot_state_list::SnapshotStateList<T>.iterator, hasNext prism/compose/runtime/snapshot_state_list::SnapshotStateList<T>.hasNext, next prism/compose/runtime/snapshot_state_list::SnapshotStateList<T>.next, element Rc<Todo>
-      iterable: borrow (iteration): &SnapshotStateList<Rc<Todo>> @7:15
-        deref: SnapshotStateList<Rc<Todo>> @7:15
-          local %0 items: &SnapshotStateList<Rc<Todo>> @7:15
+compose fun main::Rows(items: SnapshotStateList<Rc<Todo>>): Unit @6:1
+  local %0 items: SnapshotStateList<Rc<Todo>> (parameter)
+  local %1 collection#1: SnapshotStateList<Rc<Todo>> (val)
+  local %2 iterator#2: MutableIterator<Rc<Todo>> (val)
+  local %3 t: Rc<Todo> (for)
+  block: Unit @6:54
+    for #0 %3 t @7:5
+      protocol: collection %1 collection#1, iterator %2 iterator#2, element Rc<Todo>
+      iterable: share: SnapshotStateList<Rc<Todo>> @7:15
+        local %0 items: SnapshotStateList<Rc<Todo>> @7:15
+      iterator: call operator for prism/compose/runtime/snapshot_state_list::SnapshotStateList.iterator: MutableIterator<Rc<Todo>> @7:15
+        receiver: share: SnapshotStateList<Rc<Todo>> @7:15
+          local %1 collection#1: SnapshotStateList<Rc<Todo>> @7:15
+      hasNext: call operator for interface prism/collections/iterator::Iterator.hasNext: Boolean @7:15
+        receiver: coerce upcast: Iterator<Rc<Todo>> @7:15
+          share: MutableIterator<Rc<Todo>> @7:15
+            local %2 iterator#2: MutableIterator<Rc<Todo>> @7:15
+      next: coerce unbox: Rc<Todo> @7:15
+        call interface prism/collections/iterator::Iterator.next: Any? @7:15
+          receiver: coerce upcast: Iterator<Rc<Todo>> @7:15
+            share: MutableIterator<Rc<Todo>> @7:15
+              local %2 iterator#2: MutableIterator<Rc<Todo>> @7:15
       body: block: Unit @7:22
         expression @8:9
           call compose main::Row: Unit @8:9
             argument t (share): borrow (argument): &Todo @8:13
               deref: Todo @8:13
-                local %1 t: Rc<Todo> @8:13
+                local %3 t: Rc<Todo> @8:13
             argument onClick (moved): borrow (argument): &() -> Unit @8:26
               temporary: () -> Unit @8:26
-                closure () captures [share %1 t] (owning: kept by the composition here @8:26): () -> Unit @8:26
+                closure () captures [share %3 t] (owning: kept by the composition here @8:26): () -> Unit @8:26
                   block: Unit @9:13
                     assign @9:13
                       target: field 1 done: Boolean @9:13
                         deref: Todo @9:13
-                          local %1 t: Rc<Todo> @9:13
+                          local %3 t: Rc<Todo> @9:13
                       value: literal true: Boolean @9:22
                     expression @10:13
                       call builtin println: Unit @10:13
                         argument 0: copy: Int @10:21
                           field 0 id: Int @10:21
                             deref: Todo @10:21
-                              local %1 t: Rc<Todo> @10:21
+                              local %3 t: Rc<Todo> @10:21

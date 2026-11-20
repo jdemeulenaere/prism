@@ -299,15 +299,21 @@ E5003 cannot borrow 's' as mutable because it is also borrowed as shared @2:43 m
 /// from a function is tied to the arguments that hold borrows.
 #[test]
 fn compositions_keep_what_their_content_borrows() {
+    // The borrowed value is a single-owner struct: a state is a shared object, which the
+    // content captures by sharing (`state-objects` D8).
     let moved = rendered(
-        "fun consume(s: MutableState<Int>) {}\n\
-         fun main() { val s = mutableStateOf(0); val c = composition { println(s.value) }; consume(s); println(c.recompose()) }\n",
+        "struct Counter(val n: Int, val name: String)\n\
+         fun consume(s: Counter) {}\n\
+         fun show(s: &Counter) { println(s.name) }\n\
+         fun main() { val s = Counter(0, \"c\"); val c = composition { show(s) }; consume(s); println(c.recompose()) }\n",
     );
     assert!(moved.starts_with("E5005 "), "{}", moved);
     assert!(moved.contains("the closure captures 's' here"), "{}", moved);
     let replaced = rendered(
-        "fun consume(s: MutableState<Int>) {}\n\
-         fun main() { val c = composition { }; val s = mutableStateOf(0); c.setContent { println(s.value) }; consume(s); println(c.recompose()) }\n",
+        "struct Counter(val n: Int, val name: String)\n\
+         fun consume(s: Counter) {}\n\
+         fun show(s: &Counter) { println(s.name) }\n\
+         fun main() { val c = composition { }; val s = Counter(0, \"c\"); c.setContent { show(s) }; consume(s); println(c.recompose()) }\n",
     );
     assert!(replaced.starts_with("E5005 "), "{}", replaced);
     let stored = rendered(
@@ -326,13 +332,14 @@ fn compositions_keep_what_their_content_borrows() {
     );
 }
 
-/// `owned-state` D3: a borrow of a state's value is a borrow of the state object.
+/// `owned-state` D3 made a borrow of a state's value a borrow of the state object; since
+/// `state-objects` a read gives a share of the value and a state is a shared object, so giving
+/// the state away while the value is used is accepted, as in Kotlin.
 #[test]
 fn a_borrowed_state_value_keeps_its_state_borrowed() {
-    let moved = rendered(
+    passes(
         "fun take(s: MutableState<List<Int>>) {}\n\
-         fun f() { val s = mutableStateOf(listOf(1)); val items = &s.value; take(s); println(items.size) }\n",
+         fun f() { val s = mutableStateOf(listOf(1)); val items = s.value; take(s); println(items.size) }\n",
     );
-    assert!(moved.starts_with("E5005 "), "{}", moved);
-    passes("compose fun items(s: &State<List<Int>>): &List<Int> = &s.value\n");
+    passes("compose fun items(s: State<List<Int>>): List<Int> = s.value\n");
 }

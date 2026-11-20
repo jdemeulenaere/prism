@@ -2,6 +2,6 @@
 // Since the flag day of `kotlin-collections` a `List` is read-only and has no such member: `E4006`, as in Kotlin, with help naming the mutable form (D11).
 import /prism/compose/runtime/state
 
-fun add(todos: &MutableState<List<Int>>) {
+fun add(todos: MutableState<List<Int>>) {
     todos.value.add(1)
 }

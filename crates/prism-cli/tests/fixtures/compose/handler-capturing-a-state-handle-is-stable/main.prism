@@ -8,7 +8,7 @@ compose fun Plus(onClick: &() -> Unit) {
     println("plus")
 }
 
-compose fun Screen(count: &MutableState<Int>, tick: &State<Int>) {
+compose fun Screen(count: MutableState<Int>, tick: State<Int>) {
     println("screen ${tick.value}")
     Plus(onClick = { count.value += 1 })
 }

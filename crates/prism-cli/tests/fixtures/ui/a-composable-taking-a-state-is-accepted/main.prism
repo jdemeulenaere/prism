@@ -10,7 +10,7 @@ import /prism/compose/ui/run_app
 
 // Compose's deferred read: the label takes the state and reads it itself, so a click reruns
 // the label alone while the screen skips.
-compose fun Label(count: &State<Int>) {
+compose fun Label(count: State<Int>) {
     Text("count ${count.value}")
 }
 

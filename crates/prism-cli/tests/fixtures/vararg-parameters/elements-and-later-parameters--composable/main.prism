@@ -12,7 +12,7 @@ compose fun Labels(vararg labels: String, separator: String = ",") {
     for (l in labels) print("$l$separator")
     println("")
 }
-compose fun Screen(tick: &State<Int>) {
+compose fun Screen(tick: State<Int>) {
     println("screen ${tick.value}")
     Labels("a", "b", separator = ";")
     Labels()

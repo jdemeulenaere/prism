@@ -5,7 +5,7 @@ import /prism/compose/runtime/state
 import /prism/core
 struct Tag { val n: Int }
 compose fun Label(t: &Tag) { println("label ${t.n}") }
-compose fun Screen(tick: &MutableState<Int>) {
+compose fun Screen(tick: MutableState<Int>) {
     println("screen ${tick.value}")
     Label(Tag(1))
 }

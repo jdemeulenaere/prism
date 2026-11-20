@@ -5,8 +5,8 @@ import /prism/compose/runtime/remember
 import /prism/compose/runtime/state
 import /prism/core
 
-compose fun Show(s: &String, n: &State<Int>) { println("show $s ${n.value}") }
-compose fun Screen(on: &State<Bool>, n: &State<Int>) {
+compose fun Show(s: &String, n: State<Int>) { println("show $s ${n.value}") }
+compose fun Screen(on: State<Bool>, n: State<Int>) {
     println("screen")
     if (on.value) {
         val s = remember { "a" + "b" }

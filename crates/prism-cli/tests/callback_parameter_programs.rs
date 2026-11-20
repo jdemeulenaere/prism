@@ -212,7 +212,7 @@ impl Case {
                     ""
                 };
                 format!(
-                    "@Composable\nfun Holder(tick: &State<Int>, count: &MutableState<Int>) {{\n{setup}{reads}    {call}\n}}\n\
+                    "@Composable\nfun Holder(tick: State<Int>, count: MutableState<Int>) {{\n{setup}{reads}    {call}\n}}\n\
                      @Composable\nfun Screen() {{\n    val tick = remember {{ mutableStateOf(0) }}\n    val count = remember {{ mutableStateOf(0) }}\n    Column {{\n        Button(onClick = {{ tick.value += 1 }}) {{ Text(\"tick\") }}\n{screen_reads}        Holder(tick, count)\n    }}\n}}\n"
                 )
             }
