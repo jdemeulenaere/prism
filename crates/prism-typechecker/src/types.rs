@@ -658,12 +658,20 @@ pub fn class_contents_from_abi(
             | generated("toString", prism_typed_tree::DataClassDef::TO_STRING),
         inherited: 0,
     });
+    // The member a `for` loop over the class's objects takes its list from (`state-objects`
+    // D11), which only the bundled library declares.
+    let iteration_list = class
+        .functions
+        .iter()
+        .find(|function| function.modifiers.gives_iteration_list)
+        .map(|function| prism_typed_tree::hierarchy::function_key_of(&function.name, None));
     let class = prism_typed_tree::ClassDef {
         checked,
         imported: true,
         hierarchy: class_hierarchy_from_abi(class),
         data,
         opaque: false,
+        iteration_list,
     };
     (fields, class)
 }

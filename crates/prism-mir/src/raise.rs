@@ -143,8 +143,9 @@ pub fn builtin_raises(builtin: BuiltinFunction) -> bool {
 }
 
 /// Whether a call of `callee` can raise in its callee (D3 of `error-unwinding`): a function, a
-/// function value, a default generator, a member found in the receiver's tables, and `remember`
-/// and `key`, whose calculation and content the compose transform calls. An external raises
+/// function value, a default generator, a member found in the receiver's tables, `remember`
+/// and `key`, whose calculation and content the compose transform calls, and `iterationList`,
+/// which calls the member a class's descriptor names (D11 of `state-objects`). An external raises
 /// when the runtime's table says so, which only the backend reads: here none does. Glue,
 /// composer operations and the other built-ins raise nothing.
 pub fn call_raises(callee: &Callee) -> bool {
@@ -154,7 +155,9 @@ pub fn call_raises(callee: &Callee) -> bool {
             | Callee::Value(..)
             | Callee::Default { .. }
             | Callee::Dispatched(_)
-            | Callee::Builtin(BuiltinFunction::Remember | BuiltinFunction::Key)
+            | Callee::Builtin(
+                BuiltinFunction::Remember | BuiltinFunction::Key | BuiltinFunction::IterationList
+            )
     )
 }
 

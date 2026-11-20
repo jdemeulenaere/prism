@@ -768,6 +768,7 @@ impl Codec for TypeTable {
             class.hierarchy.encode(encoder);
             class.data.encode(encoder);
             class.opaque.encode(encoder);
+            class.iteration_list.encode(encoder);
         }
         // The interfaces (D2 of `interfaces-and-inheritance`), each with its record.
         let interfaces: Vec<&NominalId> = self.interface_ids().collect();
@@ -839,6 +840,7 @@ impl Codec for TypeTable {
                 hierarchy: decoder.decode()?,
                 data: decoder.decode()?,
                 opaque: decoder.decode()?,
+                iteration_list: decoder.decode()?,
             };
             table.insert_class(id, class);
         }
@@ -1057,7 +1059,8 @@ impl Codec for BuiltinFunction {
             BuiltinFunction::ArrayCopyOf => 74,
             BuiltinFunction::ArrayCopyInto => 75,
             BuiltinFunction::ArrayFill => 76,
-            BuiltinFunction::ArrayListTest => 77,
+            BuiltinFunction::IterationForm => 77,
+            BuiltinFunction::IterationList => 87,
             BuiltinFunction::ArrayListModifications => 78,
             BuiltinFunction::ArrayListLength => 79,
             BuiltinFunction::ArrayListNext => 80,
@@ -1112,7 +1115,8 @@ impl Codec for BuiltinFunction {
             74 => BuiltinFunction::ArrayCopyOf,
             75 => BuiltinFunction::ArrayCopyInto,
             76 => BuiltinFunction::ArrayFill,
-            77 => BuiltinFunction::ArrayListTest,
+            77 => BuiltinFunction::IterationForm,
+            87 => BuiltinFunction::IterationList,
             78 => BuiltinFunction::ArrayListModifications,
             79 => BuiltinFunction::ArrayListLength,
             80 => BuiltinFunction::ArrayListNext,

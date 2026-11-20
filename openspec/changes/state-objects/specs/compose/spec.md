@@ -74,6 +74,17 @@ A scenario of any spec written before this requirement MUST be read with a state
 - **WHEN** a scenario declares `compose fun Label(count: &State<Int>) { println("label ${count.value}") }` and gives it a `MutableState<Int>`
 - **THEN** its fixture declares `compose fun Label(count: State<Int>)`, and the scenario's expected output is unchanged
 
+### Requirement: A Loop Over a State List Walks Its List
+A `for` loop over a `SnapshotStateList<T>`, through the class or any interface it implements, a collection operator's loop over its `Iterable<T>` receiver included, MUST make no iterator and call no interface member per element: it MUST register the read once, when the loop starts, where `iterator()` registers it, and then do what Compose's `StateListIterator` does: test each step against the size the list had when the loop started (`index < list.size - 1`), raise `ConcurrentModificationException` from the step after the list changed structurally, and read each element from the list. A composable that loops over a state list MUST be recomposed by any change of the list.
+
+#### Scenario: A loop over a state list ends as Compose's iterator does
+- **WHEN** a loop over `mutableStateListOf(1, 2, 3)` adds an element during its last iteration, and a loop over `mutableStateListOf(1, 2, 3, 4)` removes its last two elements during its second
+- **THEN** the first loop ends after `3` without an error, in a `for` over the class, over a `MutableList` parameter and in `count { }`, where the same edit of an `ArrayList` raises `ConcurrentModificationException`; and the second raises `ConcurrentModificationException`, at the loop, where the same edit of an `ArrayList` ends the loop after `2` without an error, as Kotlin's iterator does
+
+#### Scenario: A composable looping over a state list recomposes when it changes
+- **WHEN** `compose fun Sum(s: SnapshotStateList<Int>)` sums `s` with a `for` loop and `compose fun Odds(s: SnapshotStateList<Int>)` prints `s.count { it % 2 == 1 }`, each is composed over `mutableStateListOf(1, 2)`, and `main` adds `3`, sets `s[0] = 10` and recomposes each after each change, then once more
+- **THEN** stdout is `sum 3`, `odds 1`, `sum 6`, `true`, `odds 2`, `true`, `sum 15`, `true`, `odds 1`, `true` and `false`, one per line, and the run reports no leak
+
 ## MODIFIED Requirements
 
 ### Requirement: Parameters That Can Be Kept

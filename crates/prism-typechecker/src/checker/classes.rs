@@ -701,6 +701,73 @@ impl TypeChecker {
         }
     }
 
+    /// Whether the member function `declaration` of `class`, annotated `@IterationList`, may
+    /// give the list a `for` loop over the class's objects walks (`state-objects` D11): a final
+    /// member with a body of a final class, without parameters or type parameters, not
+    /// composable, whose written return type is an `ArrayList`, and the class's only one
+    /// (`another` says one came before). Reports `E4029` at the annotation otherwise: a loop
+    /// calls the member through the class's descriptor, so nothing may override it or give
+    /// another kind of list.
+    fn check_iteration_list(
+        &mut self,
+        class: &ClassDecl,
+        member: &prism_ast::MemberFunction,
+        declaration: &FunctionDecl,
+        extension: &Extension,
+        another: bool,
+    ) -> bool {
+        let span = declaration
+            .annotations
+            .iter()
+            .find(|annotation| annotation.name == prism_ast::ITERATION_LIST_ANNOTATION)
+            .map_or(declaration.span, |annotation| annotation.span);
+        let final_class = !class.kind.is_interface()
+            && class.object.is_none()
+            && !class.modifiers.is_open
+            && !class.modifiers.is_abstract
+            && !class.modifiers.is_sealed;
+        let returns_array_list = declaration.return_type.is_some()
+            && matches!(
+                &extension.symbol.kind,
+                SymbolKind::Function { fn_type: Type::Fn { ret, .. }, .. }
+                    if matches!(
+                        ret.as_ref(),
+                        Type::Class { id, .. }
+                            if id.module == "prism/collections/array_list"
+                                && id.name == "ArrayList"
+                    )
+            );
+        let problem = if !final_class {
+            Some("'@IterationList' applies only to a member of a final class: a loop calls it through the class's descriptor, which no subclass may change")
+        } else if member.modifiers.is_open
+            || member.modifiers.is_abstract
+            || member.modifiers.is_override
+            || declaration.body.is_none()
+        {
+            Some("'@IterationList' applies only to a final member function with a body")
+        } else if !declaration.params.is_empty()
+            || !declaration.type_parameters.is_empty()
+            || declaration.is_compose
+        {
+            Some("'@IterationList' applies only to a function without parameters or type parameters that is not composable")
+        } else if !returns_array_list {
+            Some("'@IterationList' applies only to a function whose written return type is an 'ArrayList'")
+        } else if another {
+            Some("a class has at most one '@IterationList' member")
+        } else {
+            None
+        };
+        if let Some(message) = problem {
+            self.errors.push(TypeError::InvalidLibraryDeclaration {
+                message: message.to_string(),
+                help: Some("'@IterationList' marks the one member of a final class that gives the 'ArrayList' a 'for' loop over its objects walks: 'internal fun iterationList(): ArrayList<T>'".to_string()),
+                span,
+            });
+            return false;
+        }
+        true
+    }
+
     fn invalid_class(&mut self, message: String, help: Option<String>, span: Span) {
         self.errors.push(TypeError::InvalidClassDeclaration {
             message,
@@ -719,6 +786,7 @@ impl TypeChecker {
         let mut checked: Vec<bool> = Vec::new();
         let mut plain_parameters = Vec::new();
         let mut constructors = Vec::new();
+        let mut iteration_list: Option<String> = None;
         let duplicate =
             |checker: &mut Self, members: &HashMap<String, Member>, name: &str, span: Span| {
                 let found = members.contains_key(name);
@@ -769,6 +837,7 @@ impl TypeChecker {
                                 is_final: parameter.modifiers.is_final,
                                 has_body: true,
                                 tracks_caller: false,
+                                gives_iteration_list: false,
                             },
                             setter_visibility: visibility,
                             is_var: modifier.is_var,
@@ -1059,6 +1128,18 @@ impl TypeChecker {
                         );
                     }
                     self.note_receiver_name(&declaration.name);
+                    if declaration.gives_iteration_list() {
+                        let accepted = self.check_iteration_list(
+                            class,
+                            member,
+                            &declaration,
+                            &extension,
+                            iteration_list.is_some(),
+                        );
+                        if accepted {
+                            iteration_list = Some(key.clone());
+                        }
+                    }
                     members.insert(
                         key,
                         Member::Function(Box::new(MemberFunction {
@@ -1072,6 +1153,7 @@ impl TypeChecker {
                                 // `toString` have glue for a body (D2 of `data-enum-sealed`).
                                 has_body: declaration.body.is_some() || member.generated.is_some(),
                                 tracks_caller: declaration.tracks_caller(),
+                                gives_iteration_list: declaration.gives_iteration_list(),
                             },
                             extension,
                             written,
@@ -1098,6 +1180,7 @@ impl TypeChecker {
                     hierarchy,
                     data: Self::data_class_record(class),
                     opaque: false,
+                    iteration_list,
                 },
             );
         }
@@ -1265,6 +1348,7 @@ impl TypeChecker {
                     !property.modifiers.is_abstract
                 },
                 tracks_caller: property.tracks_caller(),
+                gives_iteration_list: false,
             },
             setter_visibility,
             is_var: property.is_var,

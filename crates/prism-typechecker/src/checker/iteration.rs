@@ -129,7 +129,8 @@ impl TypeChecker {
 
     /// The index form of a loop over a value of type `collection` whose elements are of type
     /// `element` (D6 of `kotlin-collections`), when `collection` is `ArrayList` or an interface
-    /// it implements and its `iterator()` gives an interface (`iterator`), which an `ArrayList`
+    /// it implements, or a class with an `@IterationList` member (`state-objects` D11), and
+    /// its `iterator()` gives an interface (`iterator`), which an `ArrayList`
     /// can stand for in the iterator's local: a hidden `val` holding each element's word, which
     /// the MIR writes, its read as `element`, moved out, as `next()`'s result is read, and the
     /// word `next()` itself gives (`next`'s call inside its unbox), which the protocol's form
@@ -159,9 +160,15 @@ impl TypeChecker {
         else {
             return None;
         };
+        // A class whose member gives the list its loops walk (`state-objects` D11) takes the
+        // index form too: its objects are walked by the form of that list.
         let viewed = ARRAY_LIST_VIEWS
             .iter()
-            .any(|(module, name)| id.module == *module && id.name == *name);
+            .any(|(module, name)| id.module == *module && id.name == *name)
+            || self
+                .types
+                .class(id)
+                .is_some_and(|class| class.iteration_list.is_some());
         if !viewed || *element == Type::Error {
             return None;
         }

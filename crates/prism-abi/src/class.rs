@@ -38,6 +38,9 @@ pub struct AbiModifiers {
     /// or an accessor that it introduces, and every override of one, receives its call's
     /// location, which every call of it passes, through a class or an interface table too.
     pub tracks_caller: bool,
+    /// Whether the member function is annotated `@IterationList` (`state-objects` D11): it
+    /// gives the `ArrayList` a `for` loop over an object of its class walks.
+    pub gives_iteration_list: bool,
 }
 
 impl AbiModifiers {
@@ -49,6 +52,7 @@ impl AbiModifiers {
             is_final: modifiers.is_final,
             has_body,
             tracks_caller,
+            gives_iteration_list: false,
         }
     }
 
@@ -59,6 +63,7 @@ impl AbiModifiers {
             | u8::from(self.is_final) << 3
             | u8::from(self.has_body) << 4
             | u8::from(self.tracks_caller) << 6
+            | u8::from(self.gives_iteration_list) << 7
     }
 
     /// The modifiers as written, each followed by a space, for `prism abi`.
@@ -66,6 +71,7 @@ impl AbiModifiers {
         let mut text = String::new();
         for (set, word) in [
             (self.tracks_caller, "@TrackCaller "),
+            (self.gives_iteration_list, "@IterationList "),
             (self.is_open, "open "),
             (self.is_abstract, "abstract "),
             (self.is_final, "final "),
@@ -566,11 +572,14 @@ impl AbiClass {
                     // A generated `equals`, `hashCode` or `toString` has glue for its body.
                     functions.push(AbiMember {
                         visibility: function.visibility,
-                        modifiers: AbiModifiers::of(
-                            &member.modifiers,
-                            function.body.is_some() || member.generated.is_some(),
-                            function.tracks_caller(),
-                        ),
+                        modifiers: AbiModifiers {
+                            gives_iteration_list: function.gives_iteration_list(),
+                            ..AbiModifiers::of(
+                                &member.modifiers,
+                                function.body.is_some() || member.generated.is_some(),
+                                function.tracks_caller(),
+                            )
+                        },
                         name: function.name.clone(),
                         is_compose: function.is_compose,
                         is_operator: function.is_operator,

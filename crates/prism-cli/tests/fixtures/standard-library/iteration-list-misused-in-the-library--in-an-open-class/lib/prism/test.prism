@@ -1,0 +1,7 @@
+package prism
+
+import /prism/collections/{array_list, list}
+
+public open class B {
+    @IterationList internal fun items(): ArrayList<Int> = ArrayList<Int>()
+}

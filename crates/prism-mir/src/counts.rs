@@ -428,10 +428,12 @@ pub fn builtin_effect(builtin: BuiltinFunction) -> BuiltinEffect {
         BuiltinFunction::ArraySet => ReadsThenReleases,
         // Release each old element while they still write the array.
         BuiltinFunction::ArrayCopyInto | BuiltinFunction::ArrayFill => RunsCode,
-        BuiltinFunction::ArrayListTest
+        BuiltinFunction::IterationForm
         | BuiltinFunction::ArrayListModifications
         | BuiltinFunction::ArrayListLength
         | BuiltinFunction::ArrayListNext => RunsNoCode,
+        // The member of the class the descriptor names, which registers the class's reads.
+        BuiltinFunction::IterationList => RunsCode,
         BuiltinFunction::EnumName
         | BuiltinFunction::EnumOrdinal
         | BuiltinFunction::EnumHash

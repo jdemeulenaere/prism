@@ -1518,7 +1518,7 @@ fn the_record_matches_the_runtimes() {
         lower_source("struct Todo { val title: String }\nfun make(): Rc<Todo> = Rc(Todo(\"a\"))\n");
     let artifact = unit_artifact(&file);
     let todo = emitted_descriptor(&artifact, "main#type(main::Todo)").expect("a descriptor");
-    assert_eq!(todo.length, 120);
+    assert_eq!(todo.length, 128);
     assert_eq!(todo.record.size, 8);
     assert_eq!(todo.record.alignment, 8);
     // A struct of a `String` holds neither a share nor a function value.
@@ -1550,6 +1550,7 @@ fn the_record_matches_the_runtimes() {
     assert!(todo.record.hash.is_none());
     assert!(todo.record.text.is_none());
     assert_eq!((todo.record.tag, todo.record.variable_kind), (0, 0));
+    assert!(todo.record.iteration.is_null());
     assert_eq!(todo.record.directory, 0);
     assert_eq!(todo.relocations.len(), 3, "{:?}", todo.relocations);
     // The unit defines no record of the share type itself: nothing keeps an `Rc<Todo>`.

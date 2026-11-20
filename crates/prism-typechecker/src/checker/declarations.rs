@@ -51,7 +51,7 @@ impl TypeChecker {
     /// exists is [`Self::check_annotation_uses`]'s question.
     fn check_annotations(&mut self, source_file: &SourceFile) {
         self.check_annotation_uses(source_file);
-        const HELP: &str = "the library's annotations are '@ExplicitGroupsComposable' on a composable function, '@Keeper' on a struct, '@DrivesComposition' and '@TrackCaller' on a function that is not composable, '@TrackCaller' and '@ObservableRead' on an extension property, and '@Embedded' on a struct's 'val' field";
+        const HELP: &str = "the library's annotations are '@ExplicitGroupsComposable' on a composable function, '@Keeper' on a struct, '@DrivesComposition' and '@TrackCaller' on a function that is not composable, '@TrackCaller' and '@ObservableRead' on an extension property, and '@Embedded' on a struct's 'val' field; a member function of a final class takes '@IterationList'";
         let mut problems: Vec<(String, Span)> = Vec::new();
         for declaration in &source_file.declarations {
             let annotations = declaration.annotations();
@@ -107,6 +107,12 @@ impl TypeChecker {
                     }
                     prism_ast::EMBEDDED_ANNOTATION => Some(format!(
                         "'@{}' applies only to a struct's 'val' field",
+                        name
+                    )),
+                    // A member of a final class only (`state-objects` D11), which the class's
+                    // registration checks.
+                    prism_ast::ITERATION_LIST_ANNOTATION => Some(format!(
+                        "'@{}' applies only to a member function of a final class",
                         name
                     )),
                     // The fact annotations of `smart-casts` (D11).

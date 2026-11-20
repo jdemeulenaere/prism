@@ -1,0 +1,8 @@
+// expect: ok
+import /prism/compose/runtime/snapshot_state_list
+
+fun sum(s: SnapshotStateList<Int>): Int {
+    var total = 0
+    for (x in s) total += x
+    return total
+}

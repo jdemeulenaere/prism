@@ -1,0 +1,9 @@
+package prism
+
+import /prism/collections/{array_list, list}
+
+public class D {
+    @IterationList internal fun items(): ArrayList<Int> = ArrayList<Int>()
+
+    @IterationList internal fun again(): ArrayList<Int> = ArrayList<Int>()
+}

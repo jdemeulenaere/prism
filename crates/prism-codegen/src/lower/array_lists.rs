@@ -291,20 +291,66 @@ impl<M: Module> BodyLowering<'_, '_, M> {
         };
         let list = self.array_list_object(argument(0)?, span)?;
         match builtin {
-            BuiltinFunction::ArrayListTest => {
+            // `0` for an `ArrayList`, `1` for an object whose descriptor names the member that
+            // gives its list (D11 of `state-objects`), `2` otherwise.
+            BuiltinFunction::IterationForm => {
                 let pass = self.builder.create_block();
                 let fail = self.builder.create_block();
+                let entry = self.builder.create_block();
                 let done = self.builder.create_block();
-                self.builder.append_block_param(done, types::I8);
+                self.builder.append_block_param(done, types::I32);
                 self.array_list_check(list, pass, fail)?;
                 self.builder.switch_to_block(pass);
-                let yes = self.builder.ins().iconst(types::I8, 1);
-                self.builder.ins().jump(done, &[yes.into()]);
+                let array_list = self.builder.ins().iconst(types::I32, 0);
+                self.builder.ins().jump(done, &[array_list.into()]);
                 self.builder.switch_to_block(fail);
-                let no = self.builder.ins().iconst(types::I8, 0);
-                self.builder.ins().jump(done, &[no.into()]);
+                let other = self.builder.ins().iconst(types::I32, 2);
+                let reference = crate::word::is_reference(&mut self.builder, list);
+                self.builder
+                    .ins()
+                    .brif(reference, entry, &[], done, &[other.into()]);
+                self.builder.switch_to_block(entry);
+                let pointer = self.pointer();
+                let descriptor = crate::word::descriptor_word(&mut self.builder, pointer, list);
+                let slot = self.builder.ins().load(
+                    pointer,
+                    MemFlagsData::trusted(),
+                    descriptor,
+                    crate::unit::DESCRIPTOR_ITERATION_OFFSET as i32,
+                );
+                let listed = self.builder.ins().icmp_imm_s(IntCC::Equal, slot, 0);
+                let form = self.builder.ins().uextend(types::I32, listed);
+                let form = self.builder.ins().iadd_imm_s(form, 1);
+                self.builder.ins().jump(done, &[form.into()]);
                 self.builder.switch_to_block(done);
                 Ok(self.builder.block_params(done)[0])
+            }
+            // The member the descriptor names, called with a share of the object as a member's
+            // receiver is, through its slot, as a virtual call is: it registers the class's
+            // reads and gives the list, shared. Only made once `IterationForm` gave `1`.
+            BuiltinFunction::IterationList => {
+                let pointer = self.pointer();
+                let descriptor = crate::word::descriptor_word(&mut self.builder, pointer, list);
+                let slot = self.builder.ins().load(
+                    pointer,
+                    MemFlagsData::trusted(),
+                    descriptor,
+                    crate::unit::DESCRIPTOR_ITERATION_OFFSET as i32,
+                );
+                let code = self
+                    .builder
+                    .ins()
+                    .load(pointer, MemFlagsData::trusted(), slot, 0);
+                crate::glue::retain_share(&mut self.builder, list);
+                let signature = crate::representation::signature(
+                    &[Type::Any],
+                    &Type::Any,
+                    self.context.call_conv,
+                    pointer,
+                );
+                let signature = self.builder.import_signature(signature);
+                let call = self.builder.ins().call_indirect(signature, code, &[list]);
+                Ok(self.builder.inst_results(call)[0])
             }
             BuiltinFunction::ArrayListModifications => {
                 Ok(self.array_list_int(list, ARRAY_LIST_MODIFICATIONS_OFFSET))

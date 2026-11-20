@@ -381,10 +381,15 @@ const DESCRIPTOR_FINGERPRINT_OFFSET: usize =
 const DESCRIPTOR_TAG_OFFSET: usize = std::mem::offset_of!(prism_runtime::TypeDescriptor, tag);
 const DESCRIPTOR_DIRECTORY_OFFSET: usize =
     std::mem::offset_of!(prism_runtime::TypeDescriptor, directory);
+/// The descriptor's iteration entry (D11 of `state-objects`), which a loop's `iterationList`
+/// reads.
+pub(crate) const DESCRIPTOR_ITERATION_OFFSET: usize =
+    std::mem::offset_of!(prism_runtime::TypeDescriptor, iteration);
 const _: () = assert!(
-    DESCRIPTOR_SIZE == 120
+    DESCRIPTOR_SIZE == 128
         && DESCRIPTOR_FINGERPRINT_OFFSET + 32 == 112
         && DESCRIPTOR_TAG_OFFSET == 112
+        && DESCRIPTOR_ITERATION_OFFSET == 120
 );
 
 /// What lowering the bodies of one file shares: the module it declares into, and the unit's
@@ -1382,6 +1387,15 @@ impl<'m, M: Module> UnitContext<'m, M> {
         }
         let text = self.module.declare_data_in_data(text, &mut description);
         description.write_data_addr(at(DESCRIPTOR_NAME_OFFSET), text, 0);
+        // The slot of the member that gives the list a loop over the class's objects walks
+        // (D11 of `state-objects`); null for every other type.
+        if let (Some(_), false, Type::Struct { id, .. }) = (&class, imported_class, ty) {
+            if let Some(symbol) = crate::tables::iteration_list_symbol(&self.file.types, id) {
+                let slot = self.slot(&symbol)?;
+                let slot = self.module.declare_data_in_data(slot, &mut description);
+                description.write_data_addr(at(DESCRIPTOR_ITERATION_OFFSET), slot, 0);
+            }
+        }
         if let Some(tables) = &tables {
             for (position, (_, filler)) in tables.table.iter().enumerate() {
                 if let crate::tables::Filler::Slot(symbol) = filler {

@@ -70,6 +70,15 @@ public class SnapshotStateList<T> : MutableList<T> {
         return StateListIterator(this)
     }
 
+    // The list a `for` loop over this one walks in place of `iterator()`, after registering
+    // the read as `iterator()` does: the loop then does what `StateListIterator` does, without
+    // making one (`state-objects` D11).
+    @IterationList
+    internal fun iterationList(): ArrayList<T> {
+        observeRead()
+        return items
+    }
+
     override fun add(element: T): Boolean {
         prism_compose_check_write()
         items.add(element)

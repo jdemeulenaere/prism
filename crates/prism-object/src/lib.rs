@@ -60,7 +60,7 @@ pub mod data_class;
 /// The version of the object layout: the header, the count word and the fields of
 /// [`TypeDescriptor`], [`Location`] and [`RuntimeTable`] that exist. It changes with any
 /// incompatible change to one of them.
-pub const OBJECT_LAYOUT_VERSION: u32 = 4;
+pub const OBJECT_LAYOUT_VERSION: u32 = 5;
 
 /// The version of the [`RuntimeTable`]: it rises by one with each entry appended.
 pub const RUNTIME_TABLE_VERSION: u32 = 2;
@@ -407,16 +407,16 @@ pub const ARRAY_LIST_MODIFICATIONS_OFFSET: usize =
 
 /// The offset, from a class's descriptor, of its [`ClassTables`] (D8 of
 /// `interfaces-and-inheritance`): right after the descriptor.
-pub const TABLES_OFFSET: usize = 120;
+pub const TABLES_OFFSET: usize = 128;
 
 /// The offset of the display: the ids of the class's ancestors from the root at 0.
-pub const DISPLAY_OFFSET: usize = 128;
+pub const DISPLAY_OFFSET: usize = 136;
 
 /// How many ancestors the display holds in place; deeper ones follow the class table.
 pub const DISPLAY_LENGTH: usize = 8;
 
 /// The offset of the class table: one address of a function-table slot per position.
-pub const CLASS_TABLE_OFFSET: usize = 192;
+pub const CLASS_TABLE_OFFSET: usize = 200;
 
 /// The bit of a directory word that says a directory is present, so that a class without
 /// interfaces still has a word that is not 0.
@@ -514,6 +514,10 @@ pub struct TypeDescriptor {
     /// [`VARIABLE_SIZE_FLAG`] ([`VARIABLE_KIND_STRING`]), whose allocation the runtime computes
     /// from their contents; 0 otherwise.
     pub variable_kind: u32,
+    /// The address of the function-table slot of the member that gives the `ArrayList` a
+    /// `for` loop over the type's objects walks (`@IterationList`, D11 of `state-objects`),
+    /// which generated code calls with a share of the object; null for every other type.
+    pub iteration: *const u8,
 }
 
 // SAFETY: a descriptor is static, read-only data.
@@ -544,6 +548,7 @@ impl TypeDescriptor {
             fingerprint,
             tag: 0,
             variable_kind: 0,
+            iteration: core::ptr::null(),
         }
     }
 
@@ -828,7 +833,7 @@ mod tests {
         assert_eq!(offset_of!(ObjectHeader, descriptor), 8);
 
         // The offsets of "Type Descriptors Describe a Type to the Runtime".
-        assert_eq!(size_of::<TypeDescriptor>(), 120);
+        assert_eq!(size_of::<TypeDescriptor>(), 128);
         assert_eq!(align_of::<TypeDescriptor>(), 8);
         assert_eq!(offset_of!(TypeDescriptor, size), 0);
         assert_eq!(offset_of!(TypeDescriptor, alignment), 8);
@@ -844,6 +849,7 @@ mod tests {
         assert_eq!(offset_of!(TypeDescriptor, fingerprint), 80);
         assert_eq!(offset_of!(TypeDescriptor, tag), 112);
         assert_eq!(offset_of!(TypeDescriptor, variable_kind), 116);
+        assert_eq!(offset_of!(TypeDescriptor, iteration), 120);
         // An absent entry is a null word.
         assert_eq!(size_of::<Option<DropEntry>>(), 8);
         assert_eq!(size_of::<Option<TraceEntry>>(), 8);
@@ -872,7 +878,7 @@ mod tests {
         assert_eq!(offset_of!(RuntimeTable, string_to_utf8), 72);
         assert_eq!(size_of::<RuntimeTable>(), 80);
 
-        assert_eq!(OBJECT_LAYOUT_VERSION, 4);
+        assert_eq!(OBJECT_LAYOUT_VERSION, 5);
         assert_eq!(RUNTIME_TABLE_VERSION, 2);
         assert_eq!(offset_of!(StringContents, bytes), 0);
         assert_eq!(offset_of!(StringContents, length), 4);

@@ -57,6 +57,13 @@ pub fn implementation_symbol(types: &TypeTable, owner: &NominalId, key: &str) ->
     function_symbol(&path)
 }
 
+/// The symbol of the member function of the class `id` annotated `@IterationList` (D11 of
+/// `state-objects`), whose slot the class's descriptor names, or `None`.
+pub fn iteration_list_symbol(types: &TypeTable, id: &NominalId) -> Option<String> {
+    let key = types.class(id)?.iteration_list.as_ref()?;
+    Some(implementation_symbol(types, id, key))
+}
+
 /// The symbol of the thunk `<class>.<member>#as(<interface>)` that the class `class` defines
 /// for the member keyed `key`, which `interface` introduces in another form (D9 of
 /// `generic-classes`).
@@ -231,9 +238,10 @@ pub fn class_tables(types: &TypeTable, id: &NominalId) -> ClassTables {
 /// The tables fingerprint of the class `id` (D20 of `interfaces-and-inheritance`), and the
 /// symbols that fill its tables, in name order: a function of the type table's records, which
 /// covers the superclass, the ancestors, every position of the class table and of each
-/// interface table with its key and its filler, and which members of `Any` the class
-/// overrides (the descriptor's entries). An abstract class has one too, for its subclasses'
-/// sake: its tables are the prefix of theirs.
+/// interface table with its key and its filler, which members of `Any` the class overrides
+/// and the member that gives the list its loops walk (the descriptor's entries, D11 of
+/// `state-objects`). An abstract class has one too, for its subclasses' sake: its tables are
+/// the prefix of theirs.
 pub fn tables_fingerprint(
     types: &TypeTable,
     id: &NominalId,
@@ -272,6 +280,14 @@ pub fn tables_fingerprint(
     for key in prism_typed_tree::hierarchy::ANY_MEMBERS {
         let overridden = matches!(types.implementation(id, key), Implementation::Declared(_));
         hasher.write_u8(u8::from(overridden));
+    }
+    match iteration_list_symbol(types, id) {
+        Some(symbol) => {
+            hasher.write_u8(1);
+            hasher.write_str(&symbol);
+            fillers.insert(symbol);
+        }
+        None => hasher.write_u8(0),
     }
     (hasher.finish(), fillers.into_iter().collect())
 }
@@ -339,6 +355,33 @@ mod tests {
                 "main::main.B.beta"
             ]
         );
+    }
+
+    /// `state-objects` D11: the member that gives the list a loop walks is a descriptor entry
+    /// the tables fingerprint covers, so a class that gains or loses it changes its tables,
+    /// which a reload answers by running `main` again (hot-reload, "A Reload That Changes a
+    /// Class's Tables Runs main Again"), and its slot is one of the class's fillers.
+    #[test]
+    fn the_iteration_entry_is_part_of_the_tables() {
+        use prism_typed_tree::ClassDef;
+        let id = NominalId::new("main", "Items");
+        let fingerprint = |iteration_list: Option<&str>| {
+            let mut types = TypeTable::new();
+            types.insert_class(
+                id.clone(),
+                ClassDef {
+                    iteration_list: iteration_list.map(str::to_string),
+                    ..Default::default()
+                },
+            );
+            tables_fingerprint(&types, &id)
+        };
+        let (plain, plain_fillers) = fingerprint(None);
+        let (listed, listed_fillers) = fingerprint(Some("list()"));
+        assert_ne!(plain, listed);
+        assert_ne!(listed, fingerprint(Some("items()")).0);
+        assert!(!plain_fillers.iter().any(|symbol| symbol.ends_with(".list")));
+        assert!(listed_fillers.contains(&"main::main.Items.list".to_string()));
     }
 
     #[test]

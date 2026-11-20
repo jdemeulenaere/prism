@@ -236,6 +236,7 @@ impl Draws {
             is_final: self.flag(),
             has_body: self.flag(),
             tracks_caller: self.flag(),
+            gives_iteration_list: self.flag(),
         }
     }
 

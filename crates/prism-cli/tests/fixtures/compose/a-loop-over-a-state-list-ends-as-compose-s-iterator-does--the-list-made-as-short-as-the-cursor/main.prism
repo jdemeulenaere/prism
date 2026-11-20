@@ -1,0 +1,32 @@
+// expect: ok
+// run: 101
+import /prism/collections/array_list
+import /prism/compose/runtime/snapshot_state_list
+import /prism/core
+
+// Kotlin's `ArrayList` iterator tests `cursor != size`: two elements removed at the second
+// leave the list as long as the cursor, and the loop ends without an error. Compose's
+// `StateListIterator.hasNext()` compares the index with the size the list had when the
+// iterator was made, so the same edit goes on to `next()`, whose `validateModification()`
+// raises `ConcurrentModificationException`: the program's last line.
+fun shorten(xs: MutableList<Int>) {
+    for (x in xs) {
+        print(x)
+        if (x == 2) {
+            xs.removeAt(3)
+            xs.removeAt(2)
+        }
+    }
+    println()
+}
+
+fun main() {
+    val a = ArrayList<Int>()
+    a.add(1)
+    a.add(2)
+    a.add(3)
+    a.add(4)
+    shorten(a)
+    println(a.size)
+    shorten(mutableStateListOf(1, 2, 3, 4))
+}

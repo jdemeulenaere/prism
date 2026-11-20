@@ -294,6 +294,11 @@ pub const TRACK_CALLER_ANNOTATION: &str = "TrackCaller";
 /// composables (D13 of `library-state`).
 pub const OBSERVABLE_READ_ANNOTATION: &str = "ObservableRead";
 
+/// `@IterationList`: a member function of a final class of the library, without parameters,
+/// returning the `ArrayList` that holds the class's elements: a `for` loop over an object of
+/// the class walks that list in place of the class's iterator (`state-objects` D11).
+pub const ITERATION_LIST_ANNOTATION: &str = "IterationList";
+
 /// `@Asserts`: a function of the library whose return proves its first argument: a `Boolean`
 /// that is true (`require`), or a nullable that is not `null` (`requireNotNull`), which
 /// smart casts follow (D11 of `smart-casts`).
@@ -325,6 +330,7 @@ pub fn is_library_annotation(name: &str) -> bool {
             | EMBEDDED_ANNOTATION
             | TRACK_CALLER_ANNOTATION
             | OBSERVABLE_READ_ANNOTATION
+            | ITERATION_LIST_ANNOTATION
             | ASSERTS_ANNOTATION
             | TRUE_FOR_NULL_ANNOTATION
     )
@@ -385,6 +391,11 @@ impl FunctionDecl {
     /// Whether it is annotated `@TrackCaller`.
     pub fn tracks_caller(&self) -> bool {
         has_annotation(&self.annotations, TRACK_CALLER_ANNOTATION)
+    }
+
+    /// Whether it is annotated `@IterationList` (`state-objects` D11).
+    pub fn gives_iteration_list(&self) -> bool {
+        has_annotation(&self.annotations, ITERATION_LIST_ANNOTATION)
     }
 
     /// Whether it is annotated `@DrivesComposition`.

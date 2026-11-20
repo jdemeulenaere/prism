@@ -1,2 +1,2 @@
 panic: ConcurrentModificationException
-  at prism/compose/runtime/state_list_iterator.prism:40:47
+  at main.prism:8:5

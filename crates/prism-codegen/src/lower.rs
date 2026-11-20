@@ -3355,7 +3355,8 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 }
             }
             Callee::Builtin(
-                builtin @ (BuiltinFunction::ArrayListTest
+                builtin @ (BuiltinFunction::IterationForm
+                | BuiltinFunction::IterationList
                 | BuiltinFunction::ArrayListModifications
                 | BuiltinFunction::ArrayListLength
                 | BuiltinFunction::ArrayListNext),

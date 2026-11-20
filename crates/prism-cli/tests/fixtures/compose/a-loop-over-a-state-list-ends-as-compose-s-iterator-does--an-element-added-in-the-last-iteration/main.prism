@@ -1,0 +1,41 @@
+// expect: ok
+// run: 101
+import /prism/collections/array_list
+import /prism/collections/count
+import /prism/compose/runtime/snapshot_state_list
+import /prism/core
+
+// Compose's `StateListIterator.hasNext()` is `index < list.size - 1`, over the list as it was
+// when the iterator was made: an element added during the last iteration ends the loop
+// without an error, in a `for` over the class, over a `MutableList` and in a collection
+// operator. Kotlin's `ArrayList` iterator tests `cursor != size`, so the same edit raises
+// `ConcurrentModificationException` at the next step: the program's last line.
+fun walk(xs: MutableList<Int>, last: Int) {
+    for (x in xs) {
+        print(x)
+        if (x == last) xs.add(x + 1)
+    }
+    println()
+}
+
+fun main() {
+    val s = mutableStateListOf(1, 2, 3)
+    for (x in s) {
+        print(x)
+        if (x == 3) s.add(4)
+    }
+    println()
+    println(s.size)
+    walk(s, 4)
+    println(s.size)
+    println(s.count {
+        if (it == 5) s.add(6)
+        it > 2
+    })
+    println(s.size)
+    val a = ArrayList<Int>()
+    a.add(1)
+    a.add(2)
+    a.add(3)
+    walk(a, 3)
+}

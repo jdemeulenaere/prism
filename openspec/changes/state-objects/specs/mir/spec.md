@@ -6,3 +6,10 @@ A member function or a property accessor that tracks its caller (standard-librar
 #### Scenario: A tracked member is passed its call's location
 - **WHEN** a library test module `/prism/test` declares `interface Meter { @TrackCaller fun read(n: Int): Int }`, `class Strict : Meter` overriding `read` without the mark and raising through a `@TrackCaller` function for a negative `n`, and `class Gauge` with `@TrackCaller var level: Int` and a written setter, and `prism dump-mir` runs on it
 - **THEN** `Strict.read` takes `(_1: Rc<Strict>, _2: Int, _3: Long)` and `Gauge.level#set` takes `(_1: Rc<Gauge>, _2: Int, _3: Long)`, each passing `const caller_location`, its own, to the function that raises
+
+### Requirement: A Loop Over a State List Walks Its ArrayList
+A `for` loop whose iterable's static type is a class with an `@IterationList` member (standard-library, "Library Annotations") MUST evaluate the iterable once, call the built-in `iterationList` once into the iterator's local, read the list's count of changes and its length once (`arrayListModifications`, `arrayListLength`), and test at its head the cursor against that length, switching to the exit first; each step MUST be `arrayListNext` over the iterator's local with the cursor and the count, writing the one word the variable is read from; the iterator's local MUST be dropped when the loop ends. A loop whose iterable's type is an interface MUST take this form as its second, when `iterationForm` gives `1`; a loop over the class `ArrayList` MUST NOT build it.
+
+#### Scenario: A loop over a state list in MIR
+- **WHEN** `prism dump-mir` runs on `fun sum(s: SnapshotStateList<Int>): Int { var total = 0; for (x in s) total += x; return total }`
+- **THEN** after the iterable's local, the body calls the built-in `iterationList` into the iterator's local, then `arrayListModifications` and `arrayListLength` through it; the loop's head compares the cursor with that length (`>=`) and switches to the exit first; the step calls `arrayListNext` through the iterator's local; and nothing in the body calls `iterationForm`, `iterator`, `hasNext` or `next`

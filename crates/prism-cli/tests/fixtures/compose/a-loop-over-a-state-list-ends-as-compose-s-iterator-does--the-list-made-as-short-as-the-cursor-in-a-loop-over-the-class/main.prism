@@ -1,0 +1,19 @@
+// expect: ok
+// run: 101
+import /prism/compose/runtime/snapshot_state_list
+import /prism/core
+
+// The edit of the case beside this one, in a `for` over the class itself: Compose's iterator
+// compares the index with the size of the list when the loop started, so the loop goes on
+// to `next()`, which raises `ConcurrentModificationException`.
+fun main() {
+    val s = mutableStateListOf(1, 2, 3, 4)
+    for (x in s) {
+        print(x)
+        if (x == 2) {
+            s.removeAt(3)
+            s.removeAt(2)
+        }
+    }
+    println()
+}

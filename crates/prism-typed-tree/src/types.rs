@@ -244,6 +244,10 @@ pub struct ClassDef {
     /// are words; nothing is known of its members or its hierarchy, so its objects may
     /// override `equals`, which their descriptors answer.
     pub opaque: bool,
+    /// The key of the member function annotated `@IterationList` (`state-objects` D11), which
+    /// gives the `ArrayList` a `for` loop over an object of the class walks: its descriptor
+    /// names the member's slot. `None` for every other class.
+    pub iteration_list: Option<String>,
 }
 
 impl ClassDef {

@@ -8,20 +8,26 @@ import snapshot_state_list
 
 // Iterates a state list in order: `next()` raises `ConcurrentModificationException` once the
 // list changed structurally other than through this iterator's own `remove()`, which removes
-// through the list, so the list's readers are told.
+// through the list, so the list's readers are told. Compose's iterator holds `list`, a copy of
+// the list made when the iterator was made and again after its own `remove()`, and tests
+// `hasNext()` against that copy's size; without snapshots there is no copy, only its size: the
+// elements are read from the list itself, which while `structure` holds is the copy. A `for`
+// loop over a state list makes none of these and does what they do (`state-objects` D11).
 internal class StateListIterator<T>(
     private val stateList: SnapshotStateList<T>,
 ) : MutableIterator<T> {
     private var index: Int = -1
     private var lastRequested: Int = -1
+    private var size: Int = stateList.items.length
     private var structure: Int = stateList.structure
 
-    override fun hasNext(): Boolean = index < stateList.items.length - 1
+    override fun hasNext(): Boolean = index < size - 1
 
     override fun next(): T {
         validateModification()
         val newIndex = index + 1
         lastRequested = newIndex
+        validateRange(newIndex, size)
         val element = stateList.items.get(newIndex)
         index = newIndex
         return element
@@ -29,10 +35,10 @@ internal class StateListIterator<T>(
 
     override fun remove() {
         validateModification()
-        if (lastRequested < 0) prism_rt_raise_no_such_element("remove() before next()")
         stateList.removeAt(lastRequested)
         index -= 1
         lastRequested = -1
+        size = stateList.items.length
         structure = stateList.structure
     }
 
@@ -41,10 +47,18 @@ internal class StateListIterator<T>(
     }
 }
 
+// Raises `IndexOutOfBoundsException` unless `index` is in `0 until size`, as Compose's
+// `validateRange`.
+private fun validateRange(index: Int, size: Int) {
+    if (index < 0 || index >= size) {
+        prism_rt_raise_index_out_of_bounds_message("index ($index) is out of bound of [0, $size)")
+    }
+}
+
 // Raises `ConcurrentModificationException` at its caller.
 @TrackCaller
 private external fun prism_rt_raise_concurrent_modification(): Nothing
 
-// Raises `NoSuchElementException` with `message`.
+// Raises `IndexOutOfBoundsException` with `message`.
 @TrackCaller
-private external fun prism_rt_raise_no_such_element(message: &String): Nothing
+private external fun prism_rt_raise_index_out_of_bounds_message(message: &String): Nothing

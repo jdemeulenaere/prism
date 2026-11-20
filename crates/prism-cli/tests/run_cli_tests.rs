@@ -3735,7 +3735,7 @@ fn a_virtual_call_in_the_ir_dump() {
         .position(|line| line.ends_with("-8") && line.contains("load.i64"))
         .unwrap_or_else(|| panic!("no load of the descriptor in\n{}", f));
     assert!(
-        lines[header + 1].contains("load.i64") && lines[header + 1].ends_with("+216"),
+        lines[header + 1].contains("load.i64") && lines[header + 1].ends_with("+224"),
         "{}",
         f
     );
@@ -3763,7 +3763,7 @@ fn tests_in_the_ir_dump() {
         .iter()
         .position(|line| line.ends_with("-8") && line.contains("load.i64"))
         .unwrap_or_else(|| panic!("no load of a descriptor in\n{}", f));
-    assert!(lines[header + 1].ends_with("+136"), "{}", f);
+    assert!(lines[header + 1].ends_with("+144"), "{}", f);
     assert!(lines[header + 2].contains("iconst.i64"), "{}", f);
     assert!(lines[header + 3].contains("icmp eq"), "{}", f);
     // The tests of `a` test the word before loading through it.
@@ -3796,7 +3796,7 @@ fn equality_in_the_ir_dump() {
         f
     );
     assert_eq!(
-        f.matches("+192").count(),
+        f.matches("+200").count(),
         1,
         "one load of position 0 in\n{}",
         f
