@@ -29,4 +29,4 @@ Each group is one commit or a few, green on its own (`cargo fmt --all -- --check
 - [ ] 7.1 A `--watch` session watches the crates' files, rebuilds in the background, restarts or reports (D7)
 
 ## 8. Measurements
-- [ ] 8.1 D8's table in `design.md`; the guide's page on Rust
+- [ ] 8.1 D8's table in `design.md` (done, every row measured); the guide's page on Rust (not done)
