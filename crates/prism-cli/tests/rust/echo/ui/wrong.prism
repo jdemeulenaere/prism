@@ -1,0 +1,7 @@
+package ui
+
+import /core
+
+fun main() {
+    val text: String = echo(42)
+}

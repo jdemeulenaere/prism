@@ -140,7 +140,25 @@ pub fn resolve_import_with(
         return Ok(normalized_candidate);
     }
 
-    // 4. Candidate existence and regular file check
+    // 4. Candidate existence and regular file check. With no file of that path, a directory of
+    // that path holding a `Cargo.toml` is a Rust module (D1 of `rust-packages`): one more status,
+    // for an import that names no file.
+    if !candidate_metadata
+        .as_ref()
+        .is_some_and(|metadata| metadata.is_file())
+    {
+        let directory = normalized_candidate.with_extension("");
+        if directory.join("Cargo.toml").is_file() {
+            return crate_directory(
+                import_str,
+                directory,
+                &base_dir,
+                relative_dirs,
+                effective_root,
+                listings,
+            );
+        }
+    }
     if !candidate_metadata.is_some_and(|metadata| metadata.is_file()) {
         return Err(ResolveError::FileNotFound {
             import_path: import_str,
@@ -173,6 +191,56 @@ pub fn resolve_import_with(
     }
 
     Ok(normalized_candidate)
+}
+
+/// The crate directory `directory` an import names, checked as a file target is: inside the
+/// workspace, and listed with the exact case of each of its segments.
+fn crate_directory(
+    import_path: String,
+    directory: PathBuf,
+    base_dir: &Path,
+    relative_dirs: &[String],
+    workspace_root: &Path,
+    listings: &mut DirectoryListings,
+) -> Result<PathBuf, ResolveError> {
+    if let (Ok(canonical), Some(root)) = (
+        directory.canonicalize(),
+        listings.canonical_root(workspace_root),
+    ) {
+        if !canonical.starts_with(&root) {
+            return Err(ResolveError::WorkspaceBoundaryViolation {
+                import_path,
+                site: None,
+                target_path: canonical,
+                workspace_root: workspace_root.to_path_buf(),
+            });
+        }
+    }
+    let name = directory
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default()
+        .to_string();
+    let mut current = base_dir.to_path_buf();
+    for segment in relative_dirs.iter().chain(std::iter::once(&name)) {
+        if !listings.contains(&current, segment) {
+            return Err(ResolveError::FileNotFound {
+                import_path,
+                site: None,
+                target_path: directory.with_extension("prism"),
+            });
+        }
+        current = current.join(segment);
+    }
+    Ok(directory)
+}
+
+/// Whether `target`, a resolved import, is a Rust module's crate directory rather than a
+/// `.prism` file or a library module's key.
+pub fn is_crate_directory(target: &Path) -> bool {
+    target
+        .extension()
+        .is_none_or(|extension| extension != "prism")
 }
 
 /// Computes the unverified target candidate path for an import declaration.

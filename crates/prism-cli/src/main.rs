@@ -76,6 +76,7 @@ COMMANDS:
                            Print the memory layout of every struct, enum and nullable type a
                            source file declares or its compiled bodies hold
     abi <file.prism>       Extract and display exported ABI symbols and ABI hash
+    bindings <directory>   Print what Prism sees of the Rust crate in <directory>
     fmt [--check] <path>...
                            Format files, and the .prism files under directories, in place and
                            list the changed ones; with --check, only list the files that would
@@ -134,6 +135,9 @@ fn main() {
         print_usage();
         process::exit(1);
     }
+    // Graphs build their Rust modules with cargo (D4 of `rust-packages`): one stored reference,
+    // read only by a graph that imports a crate.
+    prism_cli::rust::install();
 
     match args[1].as_str() {
         "-v" | "--version" | "version" => {
@@ -218,6 +222,19 @@ fn main() {
                 process::exit(1);
             }
             run_abi(&args[2]);
+        }
+        "bindings" => {
+            if args.len() < 3 {
+                eprintln!("Error: 'bindings' command requires a crate directory argument");
+                process::exit(1);
+            }
+            match prism_cli::rust::bindings(std::path::Path::new(&args[2])) {
+                Ok(text) => print!("{}", text),
+                Err(message) => {
+                    eprint!("{}", message);
+                    process::exit(1);
+                }
+            }
         }
         "fmt" => run_fmt(&args[2..]),
         "tokens" => {

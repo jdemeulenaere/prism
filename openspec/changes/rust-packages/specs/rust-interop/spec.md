@@ -37,8 +37,8 @@ An exported function MUST be seen as a `public` Prism function named in `camelCa
 A `&str` parameter MUST be lent the Prism string's bytes, without a copy or an allocation, when the string holds no lone surrogate, and a copy with U+FFFD for each lone surrogate otherwise; the lent text MUST NOT outlive the call, which `rustc` enforces. A `String` parameter MUST be a copy, and a `String` result MUST become a new Prism string.
 
 #### Scenario: Strings round-trip
-- **WHEN** a crate exports `pub fn echo(text: &str) -> String { text.to_string() }` and the program prints `echo("")`, `echo("héllo ✓")` and `echo("a\uD800b").length`
-- **THEN** it prints an empty line, `héllo ✓` and `5`, the lone surrogate becoming the three bytes of U+FFFD
+- **WHEN** a crate exports `pub fn echo(text: &str) -> String { text.to_string() }` and the program prints `echo("")`, `echo("héllo ✓")` and `echo("a" + '\uD800'.toString() + "b") == "a\uFFFDb"`
+- **THEN** it prints an empty line, `héllo ✓` and `true`, the lone surrogate becoming U+FFFD
 
 ### Requirement: A Rust Edit Recompiles No Prism File Unless a Signature It Names Changed
 Each exported item MUST have its own hash, over its Prism name, its parameters' names and types, its result type and its shim's symbol, and a file's key MUST take the hashes of the items whose names its text contains and no other.

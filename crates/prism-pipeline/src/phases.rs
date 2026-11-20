@@ -345,7 +345,7 @@ pub fn extract_abis_with(
             &module_path(node),
             &bind,
             &definition,
-            node.is_library(),
+            node.has_library_forms(),
         )
         .map_err(|err| {
             let source = node.source.clone();
@@ -427,10 +427,10 @@ pub fn typecheck_file(
     };
 
     let mut checker = prism_typechecker::TypeChecker::new(package_name, module_path(node))
-        .with_library_origin(node.is_library());
+        .with_library_origin(node.has_library_forms());
     // A workspace file sees the members of the built-in types without an import; a library
     // file imports what it uses (D2 and D7 of `explicit-library`).
-    if !node.is_library() {
+    if !node.has_library_forms() {
         if let Some(members) = &abis.members {
             checker = checker.with_members_for(
                 Arc::clone(members),
@@ -458,7 +458,7 @@ pub fn typecheck_file(
     );
     // A workspace file's unresolved library names get help naming their import; a library
     // file imports its siblings by another form (D8 of `explicit-library`).
-    if !node.is_library() {
+    if !node.has_library_forms() {
         crate::library_index::suggest_library_imports(&graph.library, &mut errors);
     }
     // A member used here without a written type (`E4043`) is quoted with the type its own

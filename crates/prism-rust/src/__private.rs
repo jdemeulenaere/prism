@@ -33,8 +33,9 @@ pub trait Parameter {
     ///
     /// # Safety
     ///
-    /// `raw` must be what Prism's convention passes for this type: for a string, a reference to
-    /// a live string that the caller holds for the whole call.
+    /// `raw` must be what Prism's convention passes for this type: for a string, the address of
+    /// a place holding a reference to a live string that the caller holds for the whole call
+    /// (the external takes `&String`, so that the caller lends the string without a count).
     unsafe fn hold(raw: Self::Raw) -> Self::Holder;
 
     /// The value the function is called with.
@@ -193,12 +194,12 @@ impl StrHolder {
 
 impl Parameter for &'static str {
     const TYPE: u8 = ForeignType::String as u8;
-    type Raw = *const u8;
+    type Raw = *const *const u8;
     type Holder = StrHolder;
     type Lent<'a> = &'a str;
-    unsafe fn hold(raw: *const u8) -> StrHolder {
+    unsafe fn hold(raw: *const *const u8) -> StrHolder {
         // SAFETY: as the caller promises.
-        unsafe { hold_text(raw) }
+        unsafe { hold_text(*raw) }
     }
     fn lend(holder: &StrHolder) -> &str {
         holder.as_str()
@@ -207,12 +208,12 @@ impl Parameter for &'static str {
 
 impl Parameter for String {
     const TYPE: u8 = ForeignType::String as u8;
-    type Raw = *const u8;
+    type Raw = *const *const u8;
     type Holder = String;
     type Lent<'a> = String;
-    unsafe fn hold(raw: *const u8) -> String {
+    unsafe fn hold(raw: *const *const u8) -> String {
         // SAFETY: as the caller promises.
-        match unsafe { hold_text(raw) } {
+        match unsafe { hold_text(*raw) } {
             StrHolder::Copied(text) => text,
             lent => lent.as_str().to_owned(),
         }

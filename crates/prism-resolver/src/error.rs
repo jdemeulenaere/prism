@@ -67,6 +67,15 @@ pub enum ResolveError {
     ReservedPackage { file: PathBuf, package: String },
     /// E1000: IO error during resolution.
     Io { path: PathBuf, message: String },
+    /// E1011: The Rust module of the directory `directory` cannot be used: its crate does not
+    /// build, or its library holds no readable records (D1 and D4 of `rust-packages`).
+    /// `message` says why; for a failed build it is cargo's output, as cargo wrote it.
+    RustModule {
+        import_path: String,
+        directory: PathBuf,
+        message: String,
+        site: Option<Box<ImportSite>>,
+    },
     /// E2xxx: Lexer or parser error in a file; the code comes from `error`. `source` is the
     /// text that was parsed, which diagnostics show: a library module's embedded source or a
     /// watch session's overlay is not what the disk holds.
@@ -95,7 +104,8 @@ impl ResolveError {
         if let ResolveError::FileNotFound { site, .. }
         | ResolveError::WorkspaceBoundaryViolation { site, .. }
         | ResolveError::InvalidImportPath { site, .. }
-        | ResolveError::LibraryImportNotFound { site, .. } = &mut self
+        | ResolveError::LibraryImportNotFound { site, .. }
+        | ResolveError::RustModule { site, .. } = &mut self
         {
             if site.is_none() {
                 *site = Some(Box::new(ImportSite {
@@ -114,7 +124,8 @@ impl ResolveError {
             ResolveError::FileNotFound { site, .. }
             | ResolveError::WorkspaceBoundaryViolation { site, .. }
             | ResolveError::InvalidImportPath { site, .. }
-            | ResolveError::LibraryImportNotFound { site, .. } => site.as_deref(),
+            | ResolveError::LibraryImportNotFound { site, .. }
+            | ResolveError::RustModule { site, .. } => site.as_deref(),
             _ => None,
         }
     }
@@ -131,6 +142,7 @@ impl ResolveError {
             ResolveError::LibraryImportNotFound { .. } => "E1002",
             ResolveError::ReservedPackage { .. } => "E1008",
             ResolveError::Io { .. } => "E1000",
+            ResolveError::RustModule { .. } => "E1011",
             ResolveError::Parse { error, .. } => error.code,
         }
     }
@@ -274,6 +286,19 @@ impl fmt::Display for ResolveError {
                     self.code(),
                     file.display(),
                     package
+                )
+            }
+            ResolveError::RustModule {
+                import_path,
+                message,
+                ..
+            } => {
+                write!(
+                    f,
+                    "{}: Cannot use the Rust module '{}': {}",
+                    self.code(),
+                    import_path,
+                    message
                 )
             }
             ResolveError::Io { path, message } => {

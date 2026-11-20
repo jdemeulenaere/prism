@@ -1,0 +1,23 @@
+package ui
+
+import /core
+import /prism/core
+
+fun main() {
+    println("[" + echo("") + "]")
+    println(echo("héllo ✓"))
+    val lone = "a" + '\uD800'.toString() + "b"
+    println(echo(lone) == "a" + '�'.toString() + "b")
+    println(echo(lone).length)
+    println(echoOwned("owned"))
+    println(add(2, 40L))
+    println(mix(1, 2, 0.5f, 0.25, true, 3L))
+    println(negate(false))
+    println(count("héllo"))
+    println(takeSize(9L))
+    nothing()
+    val text = "lent"
+    for (i in 0..<3) {
+        println(count(text))
+    }
+}

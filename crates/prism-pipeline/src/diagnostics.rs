@@ -193,6 +193,40 @@ pub fn format_resolve_error(err: &ResolveError) -> String {
                 import_path, reason
             ));
         }
+        ResolveError::RustModule {
+            import_path,
+            directory,
+            message,
+            ..
+        } => {
+            // Cargo's output is shown as cargo wrote it, before the error (D4 of
+            // `rust-packages`).
+            let message = message.trim_end();
+            if message.contains('\n') {
+                out.push_str(message);
+                out.push('\n');
+                out.push_str(&format!(
+                    "error[{}]: the Rust module does not build\n",
+                    code
+                ));
+                out.push_str(&format!(
+                    "   = note: cannot use the Rust module '{}' of '{}': cargo failed, as shown above\n",
+                    import_path,
+                    display_path(directory)
+                ));
+            } else {
+                out.push_str(&format!(
+                    "error[{}]: the Rust module cannot be used\n",
+                    code
+                ));
+                out.push_str(&format!(
+                    "   = note: cannot use the Rust module '{}' of '{}': {}\n",
+                    import_path,
+                    display_path(directory),
+                    message
+                ));
+            }
+        }
         ResolveError::Io { path, message } => {
             out.push_str(&format!("error[{}]: IO error\n", code));
             out.push_str(&format!("  --> {}: {}\n", display_path(path), message));

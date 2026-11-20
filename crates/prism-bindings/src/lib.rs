@@ -257,10 +257,22 @@ impl BindingModule {
                 .iter()
                 .map(|(name, _)| name.as_str())
                 .collect();
+            // The external borrows each string (`&String`): the caller lends it, with no count,
+            // and the shim reads the reference from the place it is given.
+            let borrowed: Vec<String> = item
+                .parameters
+                .iter()
+                .map(|(name, ty)| match ty {
+                    ForeignType::String => format!("{}: &String", name),
+                    other => format!("{}: {}", name, other.prism_name()),
+                })
+                .collect();
             let _ = writeln!(
                 source,
                 "@TrackCaller private external fun {}({}): {}",
-                item.symbol, parameters, result
+                item.symbol,
+                borrowed.join(", "),
+                result
             );
             let _ = writeln!(
                 source,

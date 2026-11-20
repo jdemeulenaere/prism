@@ -4,6 +4,7 @@ pub mod cache;
 pub use prism_pipeline::diagnostics;
 pub mod plan;
 pub mod run;
+pub mod rust;
 pub mod watch;
 #[cfg(feature = "window")]
 pub mod windows;

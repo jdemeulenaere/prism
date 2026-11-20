@@ -22,7 +22,70 @@ use prism_ui::UI_FUNCTIONS;
 /// imports. It searches the base runtime's table, then the compose runtime's (D2 of
 /// `compose-runtime`), then the UI toolkit's (D2 of `ui-toolkit`).
 pub fn entry_point(symbol: &str) -> Option<&'static RuntimeFunction> {
-    entry_points().find(|function| function.name == symbol)
+    entry_points()
+        .find(|function| function.name == symbol)
+        .or_else(|| foreign_function(symbol))
+}
+
+/// The shims of the Rust modules the process's programs import, by symbol (D12 of
+/// `rust-packages`): entries looked up only after the runtime's tables miss, so that a program
+/// that imports no Rust module never reads them. Each is leaked once registered: there are as
+/// many as the items of the modules a process loads.
+static FOREIGN_FUNCTIONS: std::sync::RwLock<Vec<&'static RuntimeFunction>> =
+    std::sync::RwLock::new(Vec::new());
+
+/// An exported Rust function, as the backend calls it.
+#[derive(Debug, Clone)]
+pub struct ForeignFunction {
+    /// Its shim's symbol, which its module's external names.
+    pub symbol: String,
+    /// The machine types of its parameters, the call's location last.
+    pub parameters: Vec<RuntimeType>,
+    pub result: Option<RuntimeType>,
+    /// The shim's address in the loaded library; null until it is loaded, which a check never
+    /// needs.
+    pub address: *const u8,
+}
+
+/// Registers `functions`, replacing an earlier entry of the same symbol: what a Rust module's
+/// externals are checked against and, once its library is loaded, linked to.
+pub fn register_foreign_functions(functions: impl IntoIterator<Item = ForeignFunction>) {
+    let mut registered = FOREIGN_FUNCTIONS
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    for function in functions {
+        let entry: &'static RuntimeFunction = Box::leak(Box::new(RuntimeFunction {
+            name: Box::leak(function.symbol.into_boxed_str()),
+            address: prism_runtime::RuntimeAddress::new(function.address),
+            parameters: Box::leak(function.parameters.into_boxed_slice()),
+            result: function.result,
+            never_returns: false,
+            // A shim raises a panic as its last action, from a frame that holds nothing.
+            raises: true,
+        }));
+        match registered.iter_mut().find(|known| known.name == entry.name) {
+            Some(known) => *known = entry,
+            None => registered.push(entry),
+        }
+    }
+}
+
+/// The registered shim `symbol`.
+fn foreign_function(symbol: &str) -> Option<&'static RuntimeFunction> {
+    FOREIGN_FUNCTIONS
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .iter()
+        .find(|function| function.name == symbol)
+        .copied()
+}
+
+/// The address of the loaded shim `symbol`, for the JIT's symbol lookup, which asks only for a
+/// symbol no table of the runtime has.
+pub(crate) fn foreign_address(symbol: &str) -> Option<*const u8> {
+    foreign_function(symbol)
+        .map(|function| function.address.as_ptr())
+        .filter(|address| !address.is_null())
 }
 
 /// Every entry point the JIT resolves by symbol, from the three tables.

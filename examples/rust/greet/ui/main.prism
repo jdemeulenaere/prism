@@ -1,0 +1,15 @@
+// A Prism program that calls Rust: `core/` is a crate whose `#[prism::export]` functions this
+// file sees through `import /core`, with no build file and no binding written by hand. Run it
+// with `prism run examples/rust/greet/ui/main.prism`; `prism bindings examples/rust/greet/core`
+// prints what Prism sees of the crate.
+package ui
+
+import /core
+import /prism/core
+
+fun main() {
+    println(greet("Ada"))
+    println(countCharacters("héllo ✓"))
+    println(fibonacci(50))
+    println(userName(2))
+}

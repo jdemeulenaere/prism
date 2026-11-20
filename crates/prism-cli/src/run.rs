@@ -934,6 +934,9 @@ pub fn compile_program_with(
         .cache
         .as_ref()
         .map_or_else(CacheKeys::in_process, |cache| cache.keys().clone());
+    // The library of the program's Rust modules is loaded and their externals linked to its
+    // shims before any unit is (D5 of `rust-packages`); nothing happens without one.
+    crate::rust::load(&graph)?;
     let mut linker = Linker::new().map_err(WorkspaceError::Backend)?;
     let build = build_program(
         &BuildRequest {

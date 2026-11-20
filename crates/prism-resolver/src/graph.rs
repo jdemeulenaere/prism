@@ -4,8 +4,10 @@
 //! Decomposition" requirements of the `package-resolution` spec, and upholds the single-file
 //! compilation unit and zero-marker invariants.
 
-use crate::error::ResolveError;
-use crate::import::{resolve_import_with, resolve_library_import, LibraryImport};
+use crate::error::{ImportSite, ResolveError};
+use crate::import::{
+    is_crate_directory, resolve_import_with, resolve_library_import, LibraryImport,
+};
 use crate::root::{absolute_path, discover_root_with, DirectoryListings};
 use prism_ast::SourceFile;
 use prism_library::{Library, ROOT_PACKAGE};
@@ -49,6 +51,9 @@ pub enum SourceOrigin {
     Workspace,
     /// A module of the bundled library, embedded in the executable and never read from disk.
     Library,
+    /// A Rust module: a crate directory, whose source the compiler generates from its binding
+    /// record and never writes (D11 of `rust-packages`).
+    Rust,
 }
 
 /// The key of the library module `module` (`prism/core`) in a graph: the virtual relative path
@@ -83,6 +88,10 @@ pub struct SourceNode {
     /// without importing them, and nothing else (D2 of `explicit-library`); empty for a library
     /// file. Ordering and check keys treat them as inputs of the file.
     pub member_imports: Vec<PathBuf>,
+    /// For a Rust module, each item's Prism name and hash, sorted by name: an importing file's
+    /// check key takes those whose names its text contains (D3 of `rust-packages`). Empty for
+    /// any other file.
+    pub rust_items: Vec<(String, [u8; 32])>,
 }
 
 /// Two nodes are equal when their fields are: the syntax tree follows from the source, parsed
@@ -96,6 +105,7 @@ impl PartialEq for SourceNode {
             && self.source == other.source
             && self.direct_imports == other.direct_imports
             && self.member_imports == other.member_imports
+            && self.rust_items == other.rust_items
     }
 }
 
@@ -105,6 +115,17 @@ impl SourceNode {
     /// Whether the node is a module of the bundled library.
     pub fn is_library(&self) -> bool {
         self.origin == SourceOrigin::Library
+    }
+
+    /// Whether the node is a Rust module.
+    pub fn is_rust_module(&self) -> bool {
+        self.origin == SourceOrigin::Rust
+    }
+
+    /// Whether the node's text is the compiler's, the bundled library's or a Rust module's,
+    /// which may use the library's `external` declarations and annotations.
+    pub fn has_library_forms(&self) -> bool {
+        self.origin != SourceOrigin::Workspace
     }
 
     /// The node's syntax tree. A library module that the precompiled library holds is parsed
@@ -277,6 +298,11 @@ impl DependencyGraph {
 
         worklist.extend(entries);
 
+        // Each crate directory an import names, with where it was first named (D1 of
+        // `rust-packages`): leaves, whose modules are asked for together once every file is
+        // reached.
+        let mut crates: HashMap<PathBuf, ImportSite> = HashMap::new();
+
         let mut library_keys: HashSet<PathBuf> = library
             .member_modules()
             .iter()
@@ -364,6 +390,15 @@ impl DependencyGraph {
                 if imported.insert(resolved_target.clone()) {
                     direct_imports.push(resolved_target.clone());
                 }
+                if !library_keys.contains(&resolved_target) && is_crate_directory(&resolved_target)
+                {
+                    crates.entry(resolved_target).or_insert_with(|| ImportSite {
+                        file: current_path.clone(),
+                        span: import_decl.span,
+                        source: content.clone(),
+                    });
+                    continue;
+                }
                 if !visited.contains(&resolved_target) {
                     worklist.push_back(resolved_target);
                 }
@@ -397,9 +432,15 @@ impl DependencyGraph {
                 syntax: OnceLock::from(source_file),
                 direct_imports,
                 member_imports,
+                rust_items: Vec::new(),
             };
 
             nodes.insert(current_path, node);
+        }
+        if !crates.is_empty() {
+            for node in rust_nodes(crates, &authoritative_root)? {
+                nodes.insert(node.path.clone(), node);
+            }
         }
 
         let sccs = compute_sccs(&nodes);
@@ -636,6 +677,7 @@ fn library_node(
                 .map(|import| library_key(import))
                 .collect(),
             member_imports: Vec::new(),
+            rust_items: Vec::new(),
         });
     }
     let source_file =
@@ -697,7 +739,80 @@ fn library_node(
         syntax: OnceLock::from(source_file),
         direct_imports,
         member_imports: Vec::new(),
+        rust_items: Vec::new(),
     })
+}
+
+/// The nodes of the Rust modules of the crate directories `crates`, from one request to the
+/// installed provider (D1 and D11 of `rust-packages`). A module that cannot be had is `E1011` at
+/// the import that first named it.
+fn rust_nodes(
+    crates: HashMap<PathBuf, ImportSite>,
+    workspace_root: &Path,
+) -> Result<Vec<SourceNode>, ResolveError> {
+    let mut directories: Vec<PathBuf> = crates.keys().cloned().collect();
+    directories.sort();
+    let error_at = |directory: &PathBuf, message: String| {
+        let site = &crates[directory];
+        let import_path = format!(
+            "/{}",
+            directory
+                .strip_prefix(workspace_root)
+                .unwrap_or(directory)
+                .display()
+        );
+        ResolveError::RustModule {
+            import_path,
+            directory: directory.clone(),
+            message,
+            site: None,
+        }
+        .at_import(&site.file, site.span, &site.source)
+    };
+    let Some(provider) = crate::rust::installed() else {
+        return Err(error_at(
+            &directories[0],
+            "Rust modules are built by the `prism` command, which this process is not".to_string(),
+        ));
+    };
+    let modules = provider.modules(&directories).map_err(|error| {
+        let directory = &directories[error.index.unwrap_or(0).min(directories.len() - 1)];
+        error_at(directory, error.message)
+    })?;
+    let mut nodes = Vec::with_capacity(modules.len());
+    for (directory, module) in directories.iter().zip(modules) {
+        let file = prism_parser::parse_source(&module.source).map_err(|error| {
+            error_at(
+                directory,
+                format!(
+                    "its binding record gives Prism source that does not parse: {}",
+                    error.message
+                ),
+            )
+        })?;
+        let package: Vec<String> = directory
+            .parent()
+            .and_then(|parent| parent.strip_prefix(workspace_root).ok())
+            .map(|relative| {
+                relative
+                    .components()
+                    .map(|component| component.as_os_str().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        nodes.push(SourceNode {
+            path: directory.clone(),
+            origin: SourceOrigin::Rust,
+            workspace_root: workspace_root.to_path_buf(),
+            package,
+            source: module.source,
+            syntax: OnceLock::from(Arc::new(file)),
+            direct_imports: Vec::new(),
+            member_imports: Vec::new(),
+            rust_items: module.items,
+        });
+    }
+    Ok(nodes)
 }
 
 /// The syntax tree of the library module `module` with `source`: for a bundled module, the

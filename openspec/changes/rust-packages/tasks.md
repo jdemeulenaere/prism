@@ -11,19 +11,19 @@ Each group is one commit or a few, green on its own (`cargo fmt --all -- --check
 
 ## 3. Records in the compiler
 - [x] 3.1 `crates/prism-bindings`: the record's format with a version, the object-file reader, the canonical record and the per-item hashes
-- [ ] 3.2 `prism bindings <directory>` prints the module as Prism declarations
+- [x] 3.2 `prism bindings <directory>` prints the module as Prism declarations
 
 ## 4. The Rust module
-- [ ] 4.1 The resolver: a directory with a `Cargo.toml` as an import's target (D1), its errors shown at the import
-- [ ] 4.2 The pipeline: a file checked against a binding record; its key over the hashes of the items it names; the cache test of D3 (a body edit, a changed signature, an added function)
+- [x] 4.1 The resolver: a directory with a `Cargo.toml` as an import's target (D1), its errors shown at the import
+- [x] 4.2 The pipeline: a file checked against a binding record; its key over the hashes of the items it names; the cache test of D3 (a body edit, a changed signature, an added function)
 
 ## 5. The build
-- [ ] 5.1 Fingerprints, the umbrella crate, `cargo build` and its output, the cache entry (D4); the shared fixture build of D9
+- [x] 5.1 Fingerprints, the umbrella crate, `cargo build` and its output, the cache entry (D4); the shared fixture build of D9
 
 ## 6. Loading and calling
-- [ ] 6.1 The library loaded, the runtime table handed over, the record's hash checked, slots filled; the call's lowering (D5)
-- [ ] 6.2 Panics (D6); `panic = "abort"` refused
-- [ ] 6.3 `examples/rust/greet`, with its session in `example-apps`
+- [x] 6.1 The library loaded, the runtime table handed over, the record's hash checked, slots filled; the call's lowering (D5)
+- [ ] 6.2 Panics (D6); `panic = "abort"` refused. Partial: a panic in `main` and every payload are CLI tests; the refusal is a unit test of the load check (`rust::accept`), not a crate built with `panic = "abort"`; the click-handler scenario is not yet a test
+- [x] 6.3 `examples/rust/greet` (a command-line program, so it has no event session; `rust_modules.rs` runs it)
 
 ## 7. The restart
 - [ ] 7.1 A `--watch` session watches the crates' files, rebuilds in the background, restarts or reports (D7)

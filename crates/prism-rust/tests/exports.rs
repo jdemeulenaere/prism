@@ -36,7 +36,7 @@ pub fn fail(user: i32) -> i32 {
     user
 }
 
-type Shim1 = unsafe extern "C" fn(*const u8, *const Location) -> *mut u8;
+type Shim1 = unsafe extern "C" fn(*const *const u8, *const Location) -> *mut u8;
 
 fn table() -> &'static RuntimeTable {
     static INIT: std::sync::Once = std::sync::Once::new();
@@ -97,7 +97,7 @@ fn a_lent_string_and_a_returned_string() {
         // SAFETY: the strings are made and released through the table; the shim lends `name`.
         unsafe {
             let name = (table.string_from_utf8)(text.as_ptr(), text.len());
-            let result = shim(name, &LOCATION);
+            let result = shim(&name.cast_const(), &LOCATION);
             let mut length = 0;
             let bytes = (table.string_utf8)(result, &mut length);
             let greeting = std::str::from_utf8(std::slice::from_raw_parts(bytes, length)).unwrap();
@@ -111,16 +111,17 @@ fn a_lent_string_and_a_returned_string() {
     // SAFETY: as above.
     unsafe {
         let name = (table.string_from_utf16)(units.as_ptr(), units.len());
-        let result = shim(name, &LOCATION);
+        let result = shim(&name.cast_const(), &LOCATION);
         let mut length = 0;
         let bytes = (table.string_utf8)(result, &mut length);
         let greeting = std::str::from_utf8(std::slice::from_raw_parts(bytes, length)).unwrap();
         assert_eq!(greeting, "Hello, a\u{FFFD}b!");
         (table.release)(result);
         (table.release)(name);
-        let shout: unsafe extern "C" fn(*const u8, *const Location) = prism_export_exports__shout;
+        let shout: unsafe extern "C" fn(*const *const u8, *const Location) =
+            prism_export_exports__shout;
         let text = (table.string_from_utf8)(b"x".as_ptr(), 1);
-        shout(text, &LOCATION);
+        shout(&text.cast_const(), &LOCATION);
         (table.release)(text);
     }
 }

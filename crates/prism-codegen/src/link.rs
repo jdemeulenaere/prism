@@ -504,7 +504,9 @@ impl Linker {
             if let Some(address) = resolved {
                 return Some(address as *const u8);
             }
-            slot_owner(name).map(|symbol| lookup_table.slot(symbol).cast::<u8>())
+            slot_owner(name)
+                .map(|symbol| lookup_table.slot(symbol).cast::<u8>())
+                .or_else(|| crate::externals::foreign_address(name))
         }));
         Ok(Self {
             table,

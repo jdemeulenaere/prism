@@ -1,0 +1,8 @@
+package ui
+
+import /core
+import /prism/core
+
+fun main() {
+    println(takeSize(-1L))
+}

@@ -529,6 +529,9 @@ impl WatchSession {
         let graph = self.graph()?;
         let graph_time = started.elapsed();
         let entry = entry_in_graph(&graph, &self.entry)?;
+        // The library of the program's Rust modules, loaded before any unit is linked (D5 of
+        // `rust-packages`).
+        crate::rust::load(&graph)?;
         let mut linker = prism_codegen::Linker::new().map_err(WorkspaceError::Backend)?;
         let build = build_program(
             &BuildRequest {
@@ -719,7 +722,7 @@ impl WatchSession {
         let mut watched: Vec<PathBuf> = graph
             .nodes
             .values()
-            .filter(|node| !node.is_library())
+            .filter(|node| !node.is_library() && !node.is_rust_module())
             .map(|node| node.path.clone())
             .collect();
         watched.sort();
@@ -1091,7 +1094,8 @@ fn error_file(error: &ResolveError) -> Option<&Path> {
         ResolveError::Io { path, .. } | ResolveError::Parse { path, .. } => Some(path),
         ResolveError::WorkspaceBoundaryViolation { .. }
         | ResolveError::InvalidImportPath { .. }
-        | ResolveError::LibraryImportNotFound { .. } => None,
+        | ResolveError::LibraryImportNotFound { .. }
+        | ResolveError::RustModule { .. } => None,
     }
 }
 

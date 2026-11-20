@@ -47,6 +47,12 @@ pub enum WorkspaceError {
         message: String,
     },
     InvalidTarget(String),
+    /// E6006: the library of the program's Rust modules cannot be loaded or does not match the
+    /// records the program was checked against (D16 of `rust-packages`).
+    ForeignLibrary {
+        library: PathBuf,
+        reason: String,
+    },
 }
 
 impl WorkspaceError {
@@ -94,6 +100,11 @@ impl WorkspaceError {
                 )
             }
             WorkspaceError::InvalidTarget(msg) => format!("error: {}\n", msg),
+            WorkspaceError::ForeignLibrary { library, reason } => format!(
+                "error[E6006]: the library of the program's Rust modules is refused\n   = note: {}: {}\n",
+                diagnostics::display_path(library),
+                reason
+            ),
         }
     }
 }

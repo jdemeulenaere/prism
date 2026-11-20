@@ -45,6 +45,7 @@ pub use artifact::{requirement_module, UnitArtifact};
 pub use dump::{dump_file, dump_instances, DumpError, InstanceDumpError};
 pub use entry::find_main;
 pub use error::{BackendError, CodegenError, CodegenErrorKind};
+pub use externals::{register_foreign_functions, ForeignFunction};
 pub use instances::{
     build_instance_unit, check_instances, collect_instances, plan_instances, InstanceError,
     InstanceUnit, PlannedInstance,

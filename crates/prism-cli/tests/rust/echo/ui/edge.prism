@@ -1,0 +1,10 @@
+package ui
+
+import /core
+import /prism/core
+
+fun main() {
+    if (takeSize(1L) == 1L) {
+        println(failWithNumber())
+    }
+}

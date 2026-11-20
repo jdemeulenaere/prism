@@ -1,0 +1,9 @@
+[package]
+name = "greet-core"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+# The crate that exports Rust functions to Prism (`#[prism::export]`).
+prism = { path = "../../../../crates/prism-rust" }

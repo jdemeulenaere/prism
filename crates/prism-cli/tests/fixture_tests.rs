@@ -270,6 +270,11 @@ fn prism_files(dir: &Path, out: &mut Vec<PathBuf>) {
         .collect();
     entries.sort();
     for path in entries {
+        // The examples that import a Rust crate need it compiled, which these in-process
+        // sweeps never do (D9 of `rust-packages`): `rust_modules.rs` runs them.
+        if path.ends_with("examples/rust") {
+            continue;
+        }
         if path.is_dir() {
             prism_files(&path, out);
         } else if path.extension().is_some_and(|e| e == "prism") {

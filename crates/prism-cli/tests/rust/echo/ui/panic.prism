@@ -1,0 +1,10 @@
+package ui
+
+import /core
+import /prism/core
+
+fun main() {
+    println("before")
+    fail("no such user")
+    println("after")
+}

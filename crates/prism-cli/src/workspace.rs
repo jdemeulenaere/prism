@@ -519,12 +519,39 @@ pub(crate) fn file_check_key(
     file_path: &Path,
 ) -> ContentHash {
     let node = graph.get_node(file_path).expect("node must exist in graph");
+    // A Rust module gives the hashes of its items whose names the file's text contains, so that
+    // a Rust edit rechecks only the files that name what changed (D3 of `rust-packages`); the
+    // identifiers are read only for a file that imports one.
+    let mut identifiers = None;
     let import_hashes: Vec<ContentHash> = node
         .imports_with_member_modules()
-        .filter_map(|dep| abis.get(dep))
-        .map(|abi| abi.abi_hash)
+        .filter_map(|dep| match graph.get_node(dep) {
+            Some(module) if module.is_rust_module() => {
+                let names =
+                    identifiers.get_or_insert_with(|| prism_bindings::identifiers(&node.source));
+                Some(rust_module_hash(&module.rust_items, names))
+            }
+            _ => abis.get(dep).map(|abi| abi.abi_hash),
+        })
         .collect();
     keys.check_key(&module_path(node), &node.source, &import_hashes)
+}
+
+/// The hash a Rust module whose items are `items` contributes to the key of a file whose text
+/// holds the identifiers `names`: the hashes of the items it names, in order.
+fn rust_module_hash(
+    items: &[(String, [u8; 32])],
+    names: &std::collections::HashSet<&str>,
+) -> ContentHash {
+    let mut hasher = prism_abi::DeterministicHasher::new();
+    hasher.write_str("prism-rust-module");
+    for (name, hash) in items {
+        if names.contains(name.as_str()) {
+            hasher.write_str(name);
+            hasher.write_hash(&ContentHash(*hash));
+        }
+    }
+    hasher.finish()
 }
 
 /// Writes the record entries of `file`, then its check entry `key` with its summary (D14 of

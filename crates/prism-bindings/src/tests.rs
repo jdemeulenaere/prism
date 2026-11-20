@@ -79,7 +79,7 @@ fn the_prism_source_calls_each_shim() {
     let module = BindingModule::new(parse_records(&greet()).unwrap()).unwrap();
     let source = module.prism_source();
     assert!(source.contains(
-        "@TrackCaller private external fun prism_export_core__greet(name: String): String\n"
+        "@TrackCaller private external fun prism_export_core__greet(name: &String): String\n"
     ));
     assert!(source.contains(
         "@TrackCaller public fun greet(name: String): String = prism_export_core__greet(name)\n"
