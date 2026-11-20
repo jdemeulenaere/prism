@@ -427,3 +427,41 @@ Measured on the M4 Pro shared with one other agent (load averages 1 to 9 during 
 - **Measured** (instructions to `main`, fewest of five, 200 copies of a function over an empty file, the orchestrator's files): a function of three statements 1.122 M, with a `while` loop 3.199 M, a range loop 3.479 M, `for` over `ArrayList<Int>` 4.646 M, over `List<Int>` **5.788 M** (6.08 M after the per-form binding, 5.73 M before it, on the orchestrator's shell), over `List<Node>` 6.095 M, over `List<String>` 6.026 M, two loops 11.149 M. The bar of 4.6 M for a loop over a `List<Int>` is not met: the third form (the protocol, with its `hasNext` and `next` calls through the interface) and the three-way form test are most of what remains over the `ArrayList<Int>` loop. `cold_start_timing`: todo **215.8 M** (217.9 M before; the bar is 215.0 M, missed by 0.8 M), list 219.6 M, map and set 241.4 M, `println` 41.8 M. `collection_timing`'s loop rows: through `MutableList` 27.0 an element (28.1 before), through `ArrayList` 27.0.
 - Re-blessed MIR dumps, one kind of change: in a loop over an interface-typed collection, one step block (one `arrayListNext` over a copy of the borrow `walked`, one `element#3`) in place of two; the borrow made before the forms part and, on a state list, again of the iterator's local; no share or drop added or removed: the same nine snapshots as the per-form binding's.
 - **Not done in this round** (the orchestrator's items 2 to 6): the profile of a loop's and a small function's compile cost by stage; per-construct compile records in `compile_timing`; last-use moves read in place; task 6.2; the narrow rule for a loop's element.
+
+### The sixth implementer: what a construct costs to compile
+
+Measured on the M4 Pro (load averages 1 to 15 during the runs; instructions decide), release builds of `main` at `4418b922`. Two measures, which agree: `prism run` cold (`PRISM_CACHE=off`, `instructions to main`, fewest of five, 64 and 256 copies of one function, the difference over 192), and `compile_timing`'s stages in one process, now with the `prism` binary's allocator (the system's allocator had made the same stages a fifth heavier: 7.08 M a loop over a `List<Int>` against `prism`'s 5.77 M), the same difference of 64 and 256 items, fewest of five runs of each size. What `prism run` adds beyond the stages (the driver: resolution, summaries, the artifact, declaring and defining symbols, linking) is the last column.
+
+Per function, in thousands of instructions (the `count` column is the count pass timed apart; `lower` runs it again inside itself, so it is part of `lower` and not added):
+
+| function body | lex+parse | type | mir | borrow | compose | lower (count) | clif | stages | `prism run` | driver |
+|---|---|---|---|---|---|---|---|---|---|---|
+| three statements, `xs.size` | 24 | 102 | 40 | 88 | 4 | 154 (13) | 678 | 1,089 | 1,136 | 47 |
+| `while` over the indices | 41 | 173 | 88 | 331 | 4 | 436 (27) | 2,014 | 3,088 | 3,199 | 111 |
+| `for` over `0..<xs.size` | 33 | 167 | 99 | 430 | 4 | 508 (30) | 2,123 | 3,363 | 3,479 | 116 |
+| `for` over `ArrayList<Int>` | 28 | 292 | 165 | 818 | 4 | 781 (48) | 2,390 | 4,476 | 4,646 | 170 |
+| `for` over `List<Int>` | 28 | 246 | 184 | 1,193 | 4 | 956 (59) | 2,999 | 5,609 | 5,771 | 162 |
+| `for` over `List<Node>`, `x.id` | 29 | 292 | 191 | 1,146 | 4 | 1,013 (56) | 3,236 | 5,911 | 6,095 | 184 |
+| `for` over `List<String>`, `x.length` | 30 | 256 | 192 | 1,221 | 4 | 994 (59) | 3,145 | 5,841 | 6,026 | 185 |
+
+(`abi` and `inst` are under 0.3 thousand per function and left out.) So a loop over a `List<Int>` costs 4.52 M over the three-statement function: 2.32 M in Cranelift, 1.11 M in the borrow check and elaboration, 0.80 M in the lowering, 0.29 M in the type checker and MIR; its interface forms cost 1.13 M over the loop over an `ArrayList` (Cranelift 0.61 M, borrow check 0.38 M, lowering 0.18 M). Cranelift is 54 % to 65 % of every function's compilation, the borrow check 8 % to 21 %, the lowering 14 % to 17 %, the front end before them under 15 %.
+
+What the backend gives Cranelift (`prism dump-clif`, the function alone):
+
+| function body | CLIF blocks | CLIF instructions | calls (cold) | Cranelift's instructions per CLIF instruction |
+|---|---|---|---|---|
+| three statements | 15 | 61 | 3 (2) | 11,100 |
+| `while` | 44 | 206 | 9 | 9,800 |
+| range | 47 | 231 | 9 | 9,200 |
+| `ArrayList<Int>` | 54 | 265 | 11 | 9,000 |
+| `List<Int>` | 67 | 338 | 13 | 8,900 |
+| `List<Node>` | 71 | 358 | 13 | 9,000 |
+
+Inside the heaviest stages (`sample` at 1 ms over twelve cold compilations of 1,500 loops over a `List<Int>`, 3,683 samples of the main thread, and twenty of 3,000 three-statement functions):
+
+- **Cranelift**: register allocation (regalloc2's backtracking allocator) is 59 % of Cranelift's time on the loop and 50 % on the small function: its liveness and bundles 28 %, its allocation 25 %, and about 9 % in the B-trees of each physical register's live ranges, mostly the clobbers of each call (a call clobbers every caller-saved register, and the loop's 13 calls, nine of them on cold raise paths, each add a range to every caller-saved register). Then ISLE's lowering to machine instructions 13 %, emission 10 %, and `optimize` 8 %, which `opt_level=none` still runs (alias resolution: the SSA builder leaves many aliases, `remove_constant_phis`, the CFG and dominator tree). Fitted over the rows above, Cranelift costs about 0.17 M per function and 8,400 instructions per CLIF instruction: the CLIF a construct becomes is what its compile cost follows. **The single-pass allocator** (`regalloc_algorithm=single_pass`, `PRISM_TIMING_CRANELIFT`) takes Cranelift from 3.00 M to 1.87 M on the loop (−38 %) and from 0.68 M to 0.44 M on the small function (−35 %): the largest single gain measured, and a decision about the code Tier 1 generates (it allocates worse, so run time would be judged by `app_frame_timing` and `collection_timing`); not taken here.
+- **The lowering** (`CodeUnit::lower`): `shared_variables` was 30 % of it, almost all in SipHash maps and sets allocated per block and per local; calls 26 % (the in-line interface dispatch of the protocol's three calls, each about 25 CLIF instructions and four blocks with two cold calls, 13 %), assignments 15 %, sealing the SSA builder's blocks 9 %, the shadow plan's crossing locals 2 %.
+- **The borrow check** (`check_file`, with elaboration): no one hot spot. Conflicts 25 % (the loan flow's seek 9 %, location events 6 %, the dominator tree 5 %), the loan flow's solve 19 %, elaboration 8 %, maybe-initialized 7 %, liveness 12 %, the check of each body 6 %, the borrow set 6 %, move paths 3 %. Its cost is per block and local of each body and per analysis; the memory model's migration deletes most of it, so it is reported, not optimized here.
+- **Everywhere**: the pool allocator's `alloc` and `dealloc` about 4 %, dropping the MIR files after elaboration 2.3 %, `memmove` 5.6 % (most of it inside regalloc2's B-trees).
+
+The 6,000-function file's 1,024 MB: the stages above keep each function's MIR, typed tree and CLIF until the unit is done, about 170 KB per loop function; not investigated further.
