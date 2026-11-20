@@ -599,8 +599,11 @@ pub fn lent_locals_in(
     if mode.is_naive() || !(mode.enables(Rule::Fusion) || mode.enables(Rule::Immediates)) {
         return lent;
     }
-    let fused = fuse(file, id, body, continued, mode, decisions);
-    let lendings = lend(file, id, body, continued, mode, decisions, &fused);
+    let Some(scan) = scan(body) else {
+        return lent;
+    };
+    let fused = fuse(file, id, body, continued, mode, decisions, &scan);
+    let lendings = lend(file, id, body, continued, mode, decisions, &scan, &fused);
     if fused.is_empty() && lendings.is_empty() {
         return lent;
     }
@@ -623,13 +626,14 @@ pub fn count_body<'a>(
     decisions: &Decisions,
 ) -> Cow<'a, Body> {
     let body = &file.bodies[id];
-    let (fused, lendings) = if mode.is_naive() {
-        (Vec::new(), Vec::new())
-    } else {
-        let continued = continued_blocks(body);
-        let fused = fuse(file, id, body, &continued, mode, decisions);
-        let lendings = lend(file, id, body, &continued, mode, decisions, &fused);
-        (fused, lendings)
+    let (fused, lendings) = match scan(body) {
+        Some(scan) if !mode.is_naive() => {
+            let continued = continued_blocks(body);
+            let fused = fuse(file, id, body, &continued, mode, decisions, &scan);
+            let lendings = lend(file, id, body, &continued, mode, decisions, &scan, &fused);
+            (fused, lendings)
+        }
+        _ => (Vec::new(), Vec::new()),
     };
     let mut lent = Vec::new();
     mark_lent_arguments(body, &mut lent);
@@ -680,6 +684,98 @@ pub fn count_body<'a>(
     Cow::Owned(counted)
 }
 
+/// What one pre-scan of a body says of each of its locals, which the removals read (D1): the
+/// walks then decide by comparisons, and no rule scans the body again.
+struct Scan {
+    /// The mentions of each local, a whole drop of it included.
+    total: Vec<usize>,
+    /// Its whole writes.
+    writes: Vec<usize>,
+    /// The moves out of it, whole or in part; a drop is none.
+    moves: Vec<u32>,
+    /// Whether it is exposed (D5): the body takes `&mut` of a place rooted at it, or a closure
+    /// captures it by borrow or by pointer.
+    exposed: Vec<bool>,
+    /// Whether some statement or call could open a window of R2: a share, a box, an element.
+    opens: bool,
+    /// Whether some statement shares a place.
+    shares: bool,
+}
+
+/// The pre-scan of `body`, or none when it holds no counted local a rule could make lent,
+/// which most bodies do not.
+fn scan(body: &Body) -> Option<Scan> {
+    if !body.locals.iter().any(|(_, declaration)| {
+        matches!(declaration.kind, LocalKind::Temporary | LocalKind::User)
+            && is_counted(&declaration.ty)
+    }) {
+        return None;
+    }
+    let count = body.locals.len();
+    let mut scan = Scan {
+        total: vec![0; count],
+        writes: vec![0; count],
+        moves: vec![0; count],
+        exposed: vec![false; count],
+        opens: false,
+        shares: false,
+    };
+    let mut buffer: Vec<(LocalId, Touch)> = Vec::new();
+    let tally = |scan: &mut Scan, touches: &[(LocalId, Touch)]| {
+        for (local, touch) in touches {
+            let index = local.0 as usize;
+            scan.total[index] += 1;
+            match touch {
+                Touch::Write | Touch::WriteNull => scan.writes[index] += 1,
+                Touch::Move => scan.moves[index] += 1,
+                Touch::Use => {}
+            }
+        }
+    };
+    for (_, data) in body.blocks.iter() {
+        for statement in &data.statements {
+            statement_touches_into(statement, &mut buffer);
+            tally(&mut scan, &buffer);
+            if let StatementKind::Assign(_, rvalue) = &statement.kind {
+                match &**rvalue {
+                    Rvalue::Share(_) => {
+                        scan.shares = true;
+                        scan.opens = true;
+                    }
+                    Rvalue::Box(_) => scan.opens = true,
+                    Rvalue::Borrow {
+                        mutable: true,
+                        place,
+                        ..
+                    } => scan.exposed[place.local.0 as usize] = true,
+                    Rvalue::Closure { captures, .. } => {
+                        for capture in captures {
+                            if let Capture::Borrowed(place) | Capture::Pointer(place) = capture {
+                                scan.exposed[place.local.0 as usize] = true;
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        terminator_touches_into(&data.terminator.kind, &mut buffer);
+        tally(&mut scan, &buffer);
+        match &data.terminator.kind {
+            // A whole drop is a mention, and no move.
+            TerminatorKind::Drop { place, .. } if place.projections.is_empty() => {
+                scan.total[place.local.0 as usize] += 1;
+            }
+            TerminatorKind::Call {
+                callee: Callee::Builtin(builtin),
+                ..
+            } if shares_out_an_element(*builtin) => scan.opens = true,
+            _ => {}
+        }
+    }
+    Some(scan)
+}
+
 /// A decided lending (R1 of D6): the local made lent, and the statement that writes it, a
 /// share or a move of another lent temporary, turned into an uncounted copy; none for a word
 /// made from a known immediate, which is written as it was.
@@ -695,6 +791,38 @@ struct Lending {
 /// `Rc<S>`, which a `&mut` to them can replace whole, `val` fields included; no source can
 /// write the contents of a class's object whole.
 fn stable_projections(body: &Body, types: &TypeTable, place: &Place) -> bool {
+    // The types along the path are read in place: a class's contents and their fields have
+    // no type arguments to substitute, so the common path clones no type. A generic struct
+    // held inline takes the general walk.
+    let mut ty = &body.locals[place.local].ty;
+    for projection in &place.projections {
+        ty = match (projection, ty) {
+            (Projection::Deref, Type::Rc(contents)) if types.is_class_contents(contents) => {
+                contents
+            }
+            (Projection::Field(index), Type::Struct { id, arguments }) if arguments.is_empty() => {
+                match types
+                    .struct_fields(id)
+                    .and_then(|fields| fields.get(*index))
+                {
+                    Some((_, false, field)) => field,
+                    _ => return false,
+                }
+            }
+            (Projection::Payload, Type::Nullable(inner)) => inner,
+            (Projection::Field(_), Type::Struct { .. })
+            | (Projection::VariantField { .. }, Type::Enum { .. }) => {
+                return stable_projections_of_any(body, types, place);
+            }
+            _ => return false,
+        };
+    }
+    true
+}
+
+/// [`stable_projections`] for a path through a generic struct or an enum's payload, whose
+/// types are substituted as the path is walked.
+fn stable_projections_of_any(body: &Body, types: &TypeTable, place: &Place) -> bool {
     let mut ty = body.locals[place.local].ty.clone();
     for projection in &place.projections {
         let stable = match (projection, &ty) {
@@ -720,7 +848,7 @@ fn stable_projections(body: &Body, types: &TypeTable, place: &Place) -> bool {
 
 /// Whether `local` is a root that lives, unchanged, for the whole body (D5, (a) and (b)): a
 /// lent argument, or a capture the closure owns, that the body never writes or moves.
-fn lives_for_the_body(body: &Body, local: LocalId, writes: &[u32], moves: &[u32]) -> bool {
+fn lives_for_the_body(body: &Body, local: LocalId, writes: &[usize], moves: &[u32]) -> bool {
     let index = local.0 as usize;
     if writes[index] != 0 || moves[index] != 0 {
         return false;
@@ -749,6 +877,7 @@ fn lives_for_the_body(body: &Body, local: LocalId, writes: &[u32], moves: &[u32]
 /// nothing between them, nor another argument of the call, writes it whole or in part, moves
 /// it, drops it or takes it apart. Positions are counted along the walk, so each test is a
 /// comparison: the walk is linear in the body's statements.
+#[allow(clippy::too_many_arguments)]
 fn lend(
     file: &MirFile,
     id: BodyId,
@@ -756,6 +885,7 @@ fn lend(
     continued: &[bool],
     mode: &Mode,
     decisions: &Decisions,
+    scan: &Scan,
     fused: &[Fusion],
 ) -> Vec<Lending> {
     if !mode.enables(Rule::Lent) {
@@ -763,61 +893,38 @@ fn lend(
     }
     let types = &file.types;
     let count = body.locals.len();
-    // Most bodies share nothing into a counted temporary or binding: nothing to walk.
-    if !body.locals.iter().any(|(_, declaration)| {
-        matches!(declaration.kind, LocalKind::Temporary | LocalKind::User)
-            && is_counted(&declaration.ty)
-    }) {
+    // Nothing to lend without a call that moves a counted temporary for a parameter it lends
+    // (a), or a counted binding in a body that has a root living for the whole of it (b): the
+    // terminators and the locals say so, before any statement is read.
+    let lends = body
+        .blocks
+        .iter()
+        .any(|(_, data)| match &data.terminator.kind {
+            call @ TerminatorKind::Call {
+                callee, arguments, ..
+            } if follows_conventions(callee) => {
+                arguments.iter().enumerate().any(|(position, argument)| {
+                    matches!(argument, Operand::Move(place, _)
+                    if place.projections.is_empty()
+                        && body.locals[place.local].kind == LocalKind::Temporary)
+                        && lends_argument(call, position)
+                })
+            }
+            _ => false,
+        });
+    let binds = (body.capture_count > 0
+        || (1..=body.argument_count).any(|index| is_lent_argument(body, LocalId(index as u32))))
+        && body.locals.iter().any(|(_, declaration)| {
+            declaration.kind == LocalKind::User && is_counted(&declaration.ty)
+        });
+    if !lends && !binds {
         return Vec::new();
     }
-    // The pre-scan: each local's mentions, whole writes and moves (a drop is no move), and
-    // the exposed locals.
-    let mut total = vec![0u32; count];
-    let mut writes = vec![0u32; count];
-    let mut moves = vec![0u32; count];
-    let mut exposed = vec![false; count];
-    let mut shares = false;
+    if !scan.shares {
+        return Vec::new();
+    }
+    let (total, writes, moves, exposed) = (&scan.total, &scan.writes, &scan.moves, &scan.exposed);
     let mut buffer: Vec<(LocalId, Touch)> = Vec::new();
-    let mut tally = |touches: &[(LocalId, Touch)]| {
-        for (local, touch) in touches {
-            let index = local.0 as usize;
-            total[index] += 1;
-            match touch {
-                Touch::Write | Touch::WriteNull => writes[index] += 1,
-                Touch::Move => moves[index] += 1,
-                Touch::Use => {}
-            }
-        }
-    };
-    for (_, data) in body.blocks.iter() {
-        for statement in &data.statements {
-            statement_touches_into(statement, &mut buffer);
-            tally(&buffer);
-            if let StatementKind::Assign(_, rvalue) = &statement.kind {
-                match &**rvalue {
-                    Rvalue::Share(_) => shares = true,
-                    Rvalue::Borrow {
-                        mutable: true,
-                        place,
-                        ..
-                    } => exposed[place.local.0 as usize] = true,
-                    Rvalue::Closure { captures, .. } => {
-                        for capture in captures {
-                            if let Capture::Borrowed(place) | Capture::Pointer(place) = capture {
-                                exposed[place.local.0 as usize] = true;
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-        terminator_touches_into(&data.terminator.kind, &mut buffer);
-        tally(&buffer);
-    }
-    if !shares {
-        return Vec::new();
-    }
     let mut is_fused = vec![false; count];
     for fusion in fused {
         is_fused[fusion.local.0 as usize] = true;
@@ -850,8 +957,13 @@ fn lend(
                 now += 1;
                 match &statement.kind {
                     StatementKind::Assign(place, rvalue) => {
-                        for moved in rvalue_moves(rvalue) {
-                            change(&mut changed, moved, now);
+                        // What the rvalue moves out of, whole or in part, is changed.
+                        buffer.clear();
+                        touch_rvalue(rvalue, &mut buffer);
+                        for (moved, touch) in &buffer {
+                            if *touch == Touch::Move {
+                                changed[moved.0 as usize] = now;
+                            }
                         }
                         change(&mut changed, place, now);
                         let Some(local) = place.as_local() else {
@@ -903,7 +1015,7 @@ fn lend(
                                 if matches!(&**rvalue, Rvalue::Share(_))
                                     && moves[slot] == 0
                                     && !exposed[slot]
-                                    && lives_for_the_body(body, source.local, &writes, &moves)
+                                    && lives_for_the_body(body, source.local, writes, moves)
                                     && stable_projections(body, types, source)
                                     && decisions.decide(mode, Rule::Lent, || {
                                         describe(file, id, body, (block, Some(index)))
@@ -934,6 +1046,15 @@ fn lend(
                     destination,
                     ..
                 } => {
+                    // What the call moves is changed by it: stamped before the decisions, so
+                    // that a root another argument of the call moves is not stable at it,
+                    // without a scan of the arguments for each of them (a call of thousands
+                    // of arguments would be quadratic).
+                    for argument in arguments {
+                        if let Operand::Move(place, _) = argument {
+                            change(&mut changed, place, now);
+                        }
+                    }
                     if follows_conventions(callee) {
                         for (position, argument) in arguments.iter().enumerate() {
                             let Operand::Move(place, _) = argument else {
@@ -974,19 +1095,14 @@ fn lend(
                             };
                             let root = source.local;
                             let slot = root.0 as usize;
-                            let stable_root = lives_for_the_body(body, root, &writes, &moves)
+                            let stable_root = lives_for_the_body(body, root, writes, moves)
                                 || (matches!(
                                     body.locals[root].kind,
                                     LocalKind::User | LocalKind::Temporary
                                 ) && !exposed[slot]
                                     && !is_fused[slot]
                                     && changed[slot] <= at
-                                    && destination.local != root
-                                    && !arguments.iter().any(|other| {
-                                        matches!(other, Operand::Move(moved, _)
-                                            if moved.local == root
-                                                && !moved.projections.contains(&Projection::Deref))
-                                    }));
+                                    && destination.local != root);
                             if stable_root
                                 && stable_projections(body, types, source)
                                 && decisions.decide(mode, Rule::Lent, || {
@@ -1009,11 +1125,6 @@ fn lend(
                                     write: Some((share_block, share_index)),
                                 });
                             }
-                        }
-                    }
-                    for argument in arguments {
-                        if let Operand::Move(place, _) = argument {
-                            change(&mut changed, place, now);
                         }
                     }
                     change(&mut changed, destination, now);
@@ -1395,46 +1506,15 @@ fn fuse(
     continued: &[bool],
     mode: &Mode,
     decisions: &Decisions,
+    scan: &Scan,
 ) -> Vec<Fusion> {
     let types = &file.types;
     let count = body.locals.len();
-    // Most bodies hold no counted local the rules could make lent: nothing to walk.
-    if !body.locals.iter().any(|(_, declaration)| {
-        matches!(declaration.kind, LocalKind::Temporary | LocalKind::User)
-            && is_counted(&declaration.ty)
-    }) {
-        return Vec::new();
-    }
     let mut buffer: Vec<(LocalId, Touch)> = Vec::new();
-    // The pre-scan: each local's mentions and whole writes over the body.
-    let mut total = vec![0usize; count];
-    let mut writes = vec![0usize; count];
-    let mut tally = |touches: &[(LocalId, Touch)], total: &mut [usize]| {
-        for (local, touch) in touches {
-            total[local.0 as usize] += 1;
-            if matches!(touch, Touch::Write | Touch::WriteNull) {
-                writes[local.0 as usize] += 1;
-            }
-        }
-    };
-    // Whether some statement or call could open a window: a share, a box or an element.
-    let mut opens = false;
-    for (_, data) in body.blocks.iter() {
-        for statement in &data.statements {
-            statement_touches_into(statement, &mut buffer);
-            tally(&buffer, &mut total);
-            opens |= matches!(&statement.kind, StatementKind::Assign(_, rvalue)
-                if matches!(**rvalue, Rvalue::Share(_) | Rvalue::Box(_)));
-        }
-        all_terminator_touches_into(&data.terminator.kind, &mut buffer);
-        tally(&buffer, &mut total);
-        opens |= matches!(&data.terminator.kind,
-            TerminatorKind::Call { callee: Callee::Builtin(builtin), .. }
-                if shares_out_an_element(*builtin));
-    }
-    if !opens {
+    if !scan.opens {
         return Vec::new();
     }
+    let (total, writes) = (&scan.total, &scan.writes);
     let ignores_calls = mode.fault() == Some(Fault::FusionIgnoresCalls);
     let eligible = |local: LocalId, rule: Rule| {
         let declaration = &body.locals[local];
@@ -1534,7 +1614,7 @@ fn fuse(
                         Some(mut candidate) => {
                             candidate.seen += 1;
                             let whole = candidate.seen == total[local.0 as usize]
-                                && table.aliases_seen(local, &total);
+                                && table.aliases_seen(local, total);
                             let rule = match candidate.origin {
                                 Origin::Immediate => Rule::Immediates,
                                 Origin::Share | Origin::Element => Rule::Fusion,
