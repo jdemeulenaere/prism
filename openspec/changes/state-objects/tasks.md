@@ -27,7 +27,7 @@ Groups 3 and 4 were started on the local branch `state-objects-wip` and finished
 
 ## 4. Fixtures, inline sources and dumps (D8)
 
-- [ ] 4.1 Count what converts, by kind and directory, in `design.md`: `&State`/`&MutableState`/`&SnapshotStateList` parameters, ownership errors about a state that become accepted, struct values, function-typed values, `update`
+- [x] 4.1 Count what converts, by kind and directory, in `design.md`: `&State`/`&MutableState`/`&SnapshotStateList` parameters, ownership errors about a state that become accepted, struct values, function-typed values, `update` (the reviewer: answered by the tables of `design.md`'s "Status" and "The second implementer")
 - [x] 4.2 Convert `compose`, `standard-library`, `example-apps`, `ui`; then `references`, `ownership`, `execution`, `hot-reload` and the rest; no case directory deleted
 - [x] 4.3 The inline sources of the Rust tests (`prism-cli/tests/*.rs`, `prism-compose-transform`, `prism-borrowck`, `prism-typechecker`, `prism-parser`)
 - [x] 4.4 Dumps blessed per spec and read; the kinds of difference written in `design.md`
@@ -44,8 +44,8 @@ Groups 3 and 4 were started on the local branch `state-objects-wip` and finished
 ## 5. Measurements and documents
 
 - [x] 5.1 `--explain-cache` on both apps; `cold_start_timing`, `app_frame_timing`, `compile_timing`, with `PRISM_ASSERT_TIMING=1`; the tables of `design.md` completed, each miss with its measured cause
-- [ ] 5.2 `docs/design/memory-model.md` (stage 4, first part done), the guide's state chapter, `AGENTS.md`'s spec summaries, `ROADMAP.md` (the item checked; follow-ups: member caller tracking, the default value of `mutableStateOf`, primitive states, `derivedStateOf`)
-- [ ] 5.3 Sync the deltas into the main specs and archive
+- [x] 5.2 `docs/design/memory-model.md` (stage 4, first part done), the guide's state chapter, `AGENTS.md`'s spec summaries, `ROADMAP.md` (the item checked; follow-ups: member caller tracking, the default value of `mutableStateOf`, primitive states, `derivedStateOf`)
+- [x] 5.3 Sync the deltas into the main specs and archive (the reviewer, after the fixes in `design.md`'s "The reviewer")
 
 ## 6. Follow-ups this change names and does not do
 

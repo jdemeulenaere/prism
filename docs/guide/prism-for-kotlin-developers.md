@@ -155,6 +155,7 @@ Some errors still end the program where they happen, with the same report and st
 - `==` compares contents and `===` identity, except that `===` is an error on a value typed `String` or a data class whose properties are all `val`: write `==`.
 - Errors are Kotlin's exceptions. One that nothing catches in an event handler or a composable is reported, and the app keeps running (section 9).
 - There are no finalizers: close resources with `use { }`, `onDispose` and `onCleared`.
+- State is Compose's: `State<T>`, `MutableState<T>` and `mutableStateOf` with its three mutation policies, and `SnapshotStateList<T>` as a `MutableList<T>`. A state is an object: `remember`, a lambda and a class share it, and a composable takes `State<Int>`. Without snapshots, a write or a change of a state list during composition is an error (`state written during composition`), a policy passed as an argument names its type (`neverEqualPolicy<Int>()`), and `derivedStateOf`, the primitive states and `SnapshotStateMap` are not there yet.
 
 ## Porting a Kotlin file
 
