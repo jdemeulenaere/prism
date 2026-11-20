@@ -4,6 +4,22 @@ Major decisions by the owner (see [`north-star.md`](north-star.md)): those that 
 
 Newest first.
 
+## D-026 (2026-11-20): State is Kotlin's and Compose's: shared objects behind interfaces
+
+Decided and built by `state-objects` (on `main`, under review); recorded because it changes what users write and the wording of founding invariant 6.
+
+- **`State<out T>`, `MutableState<T>` and `SnapshotMutableState<T>` are interfaces over one shared class**, and `SnapshotStateList<T>` is a class implementing `MutableList<T>`, in Compose's files with Compose's names. A state is an object: held by as many references as use it, captured by a lambda by sharing, a property of any class. `&` is no longer written before a state, and the old `update` is gone (Compose has none): `count.value += 1`.
+- **Founding invariant 6 is unchanged in what it asks** (state is the library's, the compiler knows nothing of it) and reworded: state objects are "shared like any object", where the user's text of 2026-10-21 said "owned like any value". That follows D-004; nothing was added to the compiler for state.
+- **A state's value has a word form** (D-020): a struct or a function type as a state's value is `E4048` until structs are data classes and `shared-function-values` lands.
+- **Observation stays the runtime's**: a state holds the number of its record, and no counted reference points from a state to what reads it, so observation makes no cycle (D-024).
+- **Skipping compares an interface-typed or `Any` parameter by identity**, a string and a boxed number by value, as Compose's strong skipping does. An equal list made again recomposes; the same list skips.
+- **The state list's iterator is Compose's to the line**: it holds the size it started with, raises when the list's structure changed before a step, and ends quietly when the change came during the last step, where an `ArrayList` raises as in Kotlin. A `for` over a state list still allocates nothing: a library class can declare, with a library-only annotation, that iterating it is iterating a list it holds.
+- **A library member's error names the program's line**: `@TrackCaller` works on members and interface members, by a hidden last argument.
+
+Measured at the merge: a state read 292 instructions to 110 and a write 967 to 475; the todo app's toggle frame 3.89 M to 3.71 M and its typing frame 6.53 M to 6.17 M, with two allocations a toggle instead of three; its generic instances 25 to 7. Cost: the resize frame 75,000 instructions heavier (+0.38%), cause not found yet.
+
+What would reopen it: nothing short of leaving D-004.
+
 ## D-025 (2026-11-17): Function values are shared objects of one word, and `inline` is the only marker
 
 Proposed by `shared-function-values` (`openspec/changes/shared-function-values/design.md`); recorded now because the count optimizer's convention change and the state library's port are built against it.

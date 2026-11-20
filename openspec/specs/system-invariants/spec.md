@@ -81,7 +81,7 @@ The language MUST guarantee memory safety with no memory management in app code 
 - **THEN** the `ownership` and `references` specs still describe what the compiler accepts, and a change MUST move the implementation toward this invariant and MUST NOT extend the single-owner rules
 
 ### Requirement: First-Class Compose Primitives and Native Hot Reload
-The language and runtime MUST provide native support for declarative UI via composable functions, declared `@Composable fun` as in Kotlin (`compose fun`, the earlier spelling, means the same until it is removed), and state objects (`MutableState<T>`), ordinary library values owned like any value, whose observation the compose runtime keeps through ordinary entry points; the compiler MUST know nothing of state.
+The language and runtime MUST provide native support for declarative UI via composable functions, declared `@Composable fun` as in Kotlin (`compose fun`, the earlier spelling, means the same until it is removed), and state objects (`MutableState<T>`), ordinary library objects shared like any object, whose observation the compose runtime keeps through ordinary entry points; the compiler MUST know nothing of state.
 
 #### Scenario: Hot reload function pointer swapping
 - **WHEN** a composable function body is edited during development
