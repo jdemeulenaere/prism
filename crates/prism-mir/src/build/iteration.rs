@@ -212,48 +212,34 @@ impl Builder<'_> {
             self.goto(header, span);
         }
         // A state list: the share of its `ArrayList` the member gives, through a borrow of the
-        // collection (a member's receiver is lent), in place of the collection's own share,
-        // which is dropped, so that the `ArrayList` form's steps walk the collection's local;
-        // its count and its length when the loop starts (Compose's iterator's `structure` and
-        // `list.size`). The iterator's local, which nothing reads, is the zero word as on an
-        // `ArrayList`.
+        // collection (a member's receiver is lent), in the iterator's local, which the state
+        // list form's steps walk and whose drop releases it; its count and its length when the
+        // loop starts (Compose's iterator's `structure` and `list.size`). The collection's local
+        // is never written: a loop that wrote it could not walk a lent collection without a
+        // share of its own, a count pair on every loop over an interface.
         if let Some(on_listed) = on_listed {
             self.current = Some(on_listed);
-            let collection_ty = self.local_type(collection).clone();
-            let list = self.new_temporary(collection_ty, span);
             call(
                 self,
                 BuiltinFunction::IterationList,
                 collection,
                 Vec::new(),
-                list,
-            );
-            self.emit_drop(Place::local(collection), span);
-            self.assign(
-                Place::local(collection),
-                Rvalue::Use(Operand::Move(Place::local(list), span)),
-                span,
+                iterator,
             );
             if self.current.is_some() {
                 call(
                     self,
                     BuiltinFunction::ArrayListModifications,
-                    collection,
+                    iterator,
                     Vec::new(),
                     expected,
                 );
                 call(
                     self,
                     BuiltinFunction::ArrayListLength,
-                    collection,
+                    iterator,
                     Vec::new(),
                     limit.expect("the state list's form has its length"),
-                );
-                let iterator_ty = self.local_type(iterator).clone();
-                self.assign(
-                    Place::local(iterator),
-                    Rvalue::Use(Operand::Constant(Constant::Null(iterator_ty))),
-                    span,
                 );
                 self.goto(header, span);
             }
@@ -391,9 +377,11 @@ impl Builder<'_> {
             );
             builder.goto(bound, span);
         };
-        for block in [next_array_list, next_listed].into_iter().flatten() {
-            enter(self, block);
-            next(self, collection);
+        for (block, list) in [(next_array_list, collection), (next_listed, iterator)] {
+            if let Some(block) = block {
+                enter(self, block);
+                next(self, list);
+            }
         }
         // The iterator's `next()`, its word before the unbox.
         if let Some(block) = next_protocol {

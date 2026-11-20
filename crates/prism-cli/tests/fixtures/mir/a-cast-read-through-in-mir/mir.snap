@@ -28,25 +28,24 @@ fun main::total(_1: &Any): Long @6:1
   local _10: &Any (temporary)
   local _11 iterator#2: Any (user)
   local _12: &Any (temporary)
-  local _13: Any (temporary)
+  local _13: &Any (temporary)
   local _14: &Any (temporary)
   local _15: &Any (temporary)
-  local _16: &Any (temporary)
+  local _16: Any (temporary)
   local _17: Any (temporary)
-  local _18: Any (temporary)
-  local _19: &Any (temporary)
+  local _18: &Any (temporary)
+  local _19: Boolean (temporary)
   local _20: Boolean (temporary)
-  local _21: Boolean (temporary)
-  local _22: Any (temporary)
-  local _23 s: Any (user)
-  local _24 element#3: Any? (user)
+  local _21: Any (temporary)
+  local _22 s: Any (user)
+  local _23 element#3: Any? (user)
+  local _24: &Any (temporary)
   local _25: &Any (temporary)
-  local _26: &Any (temporary)
-  local _27: Any (temporary)
-  local _28: Shape (temporary)
-  local _29: &Any (temporary)
-  local _30: &Rc<Square> (temporary)
-  local _31: Long (temporary)
+  local _26: Any (temporary)
+  local _27: Shape (temporary)
+  local _28: &Any (temporary)
+  local _29: &Rc<Square> (temporary)
+  local _30: Long (temporary)
   bb0:
     storage_live _2 @7:5
     _2 = const 0L @7:15
@@ -69,7 +68,7 @@ fun main::total(_1: &Any): Long @6:1
     storage_live _11 @8:5
     switch copy _4 [0 -> bb3, otherwise -> bb4] @8:5
   bb2:
-    switch copy _4 [0 -> bb14, otherwise -> bb15] @8:5
+    switch copy _4 [0 -> bb13, otherwise -> bb14] @8:5
   bb3:
     storage_live _12 @8:5
     _12 = &_3 (receiver) @8:5
@@ -78,128 +77,122 @@ fun main::total(_1: &Any): Long @6:1
     switch copy _4 [1 -> bb5, otherwise -> bb6] @8:5
   bb5:
     storage_live _13 @8:5
-    storage_live _14 @8:5
-    _14 = &_3 (receiver) @8:5
-    _13 = call builtin iterationList(move _14) -> bb8 @8:5
+    _13 = &_3 (receiver) @8:5
+    _11 = call builtin iterationList(move _13) -> bb8 @8:5
   bb6:
+    storage_live _16 @8:15
     storage_live _17 @8:15
-    storage_live _18 @8:15
-    _18 = share _3 @8:15
-    _17 = move _18 @8:15
-    _11 = call interface prism/collections/iterable::Iterable.iterator[0](move _17) -> bb12 @8:15
+    _17 = share _3 @8:15
+    _16 = move _17 @8:15
+    _11 = call interface prism/collections/iterable::Iterable.iterator[0](move _16) -> bb11 @8:15
   bb7:
     storage_dead _12 @8:5
     _11 = const null @8:5
     goto -> bb2 @8:5
   bb8:
-    storage_dead _14 @8:5
-    drop _3 -> bb9 @8:5
+    storage_dead _13 @8:5
+    storage_live _14 @8:5
+    _14 = &_11 (receiver) @8:5
+    _6 = call builtin arrayListModifications(move _14) -> bb9 @8:5
   bb9:
-    _3 = move _13 @8:5
+    storage_dead _14 @8:5
     storage_live _15 @8:5
-    _15 = &_3 (receiver) @8:5
-    _6 = call builtin arrayListModifications(move _15) -> bb10 @8:5
+    _15 = &_11 (receiver) @8:5
+    _8 = call builtin arrayListLength(move _15) -> bb10 @8:5
   bb10:
     storage_dead _15 @8:5
-    storage_live _16 @8:5
-    _16 = &_3 (receiver) @8:5
-    _8 = call builtin arrayListLength(move _16) -> bb11 @8:5
+    goto -> bb2 @8:5
   bb11:
+    storage_dead _17 @8:5
     storage_dead _16 @8:5
-    _11 = const null @8:5
     goto -> bb2 @8:5
   bb12:
-    storage_dead _18 @8:5
-    storage_dead _17 @8:5
-    goto -> bb2 @8:5
+    drop _11 -> bb31 @8:5
   bb13:
-    storage_dead _13 @8:5
-    drop _11 -> bb32 @8:5
+    storage_live _18 @8:5
+    _18 = &_3 (receiver) @8:5
+    _7 = call builtin arrayListLength(move _18) -> bb17 @8:5
   bb14:
-    storage_live _19 @8:5
-    _19 = &_3 (receiver) @8:5
-    _7 = call builtin arrayListLength(move _19) -> bb18 @8:5
+    switch copy _4 [1 -> bb15, otherwise -> bb16] @8:5
   bb15:
-    switch copy _4 [1 -> bb16, otherwise -> bb17] @8:5
-  bb16:
     _9 = copy _5 >= copy _8 @8:5
-    switch copy _9 [0 -> bb21, otherwise -> bb22] @8:5
-  bb17:
+    switch copy _9 [0 -> bb20, otherwise -> bb21] @8:5
+  bb16:
+    storage_live _19 @8:5
     storage_live _20 @8:5
-    storage_live _21 @8:5
-    storage_live _22 @8:15
-    _22 = share _11 @8:15
-    _20 = call interface prism/collections/iterator::Iterator.hasNext[0](move _22) -> bb23 @8:15
-  bb18:
-    storage_dead _19 @8:5
+    storage_live _21 @8:15
+    _21 = share _11 @8:15
+    _19 = call interface prism/collections/iterator::Iterator.hasNext[0](move _21) -> bb22 @8:15
+  bb17:
+    storage_dead _18 @8:5
     _9 = copy _5 == copy _7 @8:5
-    switch copy _9 [0 -> bb19, otherwise -> bb20] @8:5
+    switch copy _9 [0 -> bb18, otherwise -> bb19] @8:5
+  bb18:
+    storage_live _22 @8:5
+    storage_live _23 @8:5
+    storage_live _24 @8:5
+    _24 = &_3 (receiver) @8:5
+    _23 = call builtin arrayListNext(move _24, copy _5, copy _6) -> bb26 @8:5
   bb19:
-    storage_live _23 @8:5
-    storage_live _24 @8:5
-    storage_live _25 @8:5
-    _25 = &_3 (receiver) @8:5
-    _24 = call builtin arrayListNext(move _25, copy _5, copy _6) -> bb27 @8:5
+    goto -> bb12 @8:5
   bb20:
-    goto -> bb13 @8:5
+    storage_live _22 @8:5
+    storage_live _23 @8:5
+    storage_live _25 @8:5
+    _25 = &_11 (receiver) @8:5
+    _23 = call builtin arrayListNext(move _25, copy _5, copy _6) -> bb27 @8:5
   bb21:
-    storage_live _23 @8:5
-    storage_live _24 @8:5
-    storage_live _26 @8:5
-    _26 = &_3 (receiver) @8:5
-    _24 = call builtin arrayListNext(move _26, copy _5, copy _6) -> bb28 @8:5
+    goto -> bb12 @8:5
   bb22:
-    goto -> bb13 @8:5
+    storage_dead _21 @8:5
+    _20 = !move _19 @8:5
+    switch move _20 [0 -> bb23, otherwise -> bb24] @8:5
   bb23:
-    storage_dead _22 @8:5
-    _21 = !move _20 @8:5
-    switch move _21 [0 -> bb24, otherwise -> bb25] @8:5
-  bb24:
-    storage_dead _21 @8:5
     storage_dead _20 @8:5
+    storage_dead _19 @8:5
+    storage_live _22 @8:5
     storage_live _23 @8:5
-    storage_live _24 @8:5
-    storage_live _27 @8:15
-    _27 = share _11 @8:15
-    _24 = call interface prism/collections/iterator::Iterator.next[1](move _27) -> bb29 @8:15
-  bb25:
-    storage_dead _21 @8:5
+    storage_live _26 @8:15
+    _26 = share _11 @8:15
+    _23 = call interface prism/collections/iterator::Iterator.next[1](move _26) -> bb28 @8:15
+  bb24:
     storage_dead _20 @8:5
-    goto -> bb13 @8:5
+    storage_dead _19 @8:5
+    goto -> bb12 @8:5
+  bb25:
+    storage_live _27 @8:15
+    _27 = unbox move _23 @8:15
+    _22 = move _27 @8:15
+    storage_dead _27 @8:5
+    drop _23 -> bb29 @8:5
   bb26:
-    storage_live _28 @8:15
-    _28 = unbox move _24 @8:15
-    _23 = move _28 @8:15
-    storage_dead _28 @8:5
-    drop _24 -> bb30 @8:5
+    storage_dead _24 @8:5
+    _5 = copy _5 + const 1 @8:5
+    goto -> bb25 @8:5
   bb27:
     storage_dead _25 @8:5
     _5 = copy _5 + const 1 @8:5
-    goto -> bb26 @8:5
+    goto -> bb25 @8:5
   bb28:
     storage_dead _26 @8:5
-    _5 = copy _5 + const 1 @8:5
-    goto -> bb26 @8:5
+    goto -> bb25 @8:5
   bb29:
-    storage_dead _27 @8:5
-    goto -> bb26 @8:5
-  bb30:
-    storage_dead _24 @8:5
+    storage_dead _23 @8:5
+    storage_live _28 @9:16
+    _28 = &_22 (operator) @9:16
     storage_live _29 @9:16
-    _29 = &_23 (operator) @9:16
+    _29 = unbox copy _28 @9:16
     storage_live _30 @9:16
-    _30 = unbox copy _29 @9:16
-    storage_live _31 @9:16
-    _31 = copy (*(*_30)).side @9:16
-    _2 = copy _2 + copy _31 @9:9
-    storage_dead _31 @9:9
+    _30 = copy (*(*_29)).side @9:16
+    _2 = copy _2 + copy _30 @9:9
     storage_dead _30 @9:9
     storage_dead _29 @9:9
-    drop _23 -> bb31 @10:5
-  bb31:
-    storage_dead _23 @10:5
+    storage_dead _28 @9:9
+    drop _22 -> bb30 @10:5
+  bb30:
+    storage_dead _22 @10:5
     goto -> bb2 @8:5
-  bb32:
+  bb31:
     storage_dead _11 @8:5
     storage_dead _9 @8:5
     storage_dead _8 @8:5
@@ -207,8 +200,8 @@ fun main::total(_1: &Any): Long @6:1
     storage_dead _6 @8:5
     storage_dead _5 @8:5
     storage_dead _4 @8:5
-    drop _3 -> bb33 @8:5
-  bb33:
+    drop _3 -> bb32 @8:5
+  bb32:
     storage_dead _3 @8:5
     _0 = copy _2 @11:12
     storage_dead _2 @11:5

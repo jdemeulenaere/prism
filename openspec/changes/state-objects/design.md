@@ -141,13 +141,13 @@ The owner's decision 5 asks that a `for` over a `SnapshotStateList` allocate not
 
 | The third form | `StateListIterator` (Compose's, and the port's) |
 |---|---|
-| `list = iterationList(&collection)`, once, before the loop; the collection's share dropped and `list` kept in its local | `iterator()`: `observeRead()` (Compose's `readable`), then the iterator made with `list = stateList.toList()` |
+| `list = iterationList(&collection)`, once, before the loop, into the iterator's local (the reviewer: the collection's local is never written, see "The reviewer") | `iterator()`: `observeRead()` (Compose's `readable`), then the iterator made with `list = stateList.toList()` |
 | `expected = arrayListModifications(&collection)`, once | `private var structure = stateList.structure` |
 | `limit = arrayListLength(&collection)`, once | `list.size` (the copy's size, which only the iterator's own `add`/`remove`/`set` refresh) |
 | head: `cursor >= limit`, to the exit first | `hasNext() = index < list.size - 1` (`cursor` is `index + 1`) |
 | `arrayListNext(&collection, cursor, expected)`, the `ArrayList` form's step in a block of its own (a block both tests reached cost the `ArrayList` path 2 instructions an element, measured): the count's check, then the word at the cursor | `next()`: `validateModification()` (`ConcurrentModificationException`), `validateRange(newIndex, list.size)`, `list[newIndex]` |
 | `cursor = cursor + 1` | `index = newIndex` |
-| the collection's local dropped at the loop's end: the list's share released | the iterator and its copy dropped |
+| the iterator's local dropped at the loop's end: the list's share released | the iterator and its copy dropped |
 
 `validateRange` cannot fail after the head passed (the cursor is below the size), and while `structure` holds the list itself is the copy, element for element: every change of the length moves the count, and a `set` does not, in which case Compose reads the copy's element and Prism the list's (no snapshots: the one difference that remains, the port's too). The first form is unchanged: `cursor != length` read each iteration, as Java's `ArrayList.Itr.hasNext()`.
 
