@@ -64,9 +64,11 @@ macro_rules! number {
             type Raw = $raw;
             type Holder = $rust;
             type Lent<'a> = $rust;
+            #[inline(always)]
             unsafe fn hold(raw: $raw) -> $rust {
                 raw
             }
+            #[inline(always)]
             fn lend(holder: &$rust) -> $rust {
                 *holder
             }
@@ -74,6 +76,7 @@ macro_rules! number {
         impl Return for $rust {
             const TYPE: u8 = $type as u8;
             type Raw = $raw;
+            #[inline(always)]
             fn into_raw(self) -> $raw {
                 self
             }
@@ -97,10 +100,12 @@ macro_rules! size {
             type Raw = i64;
             type Holder = $rust;
             type Lent<'a> = $rust;
+            #[inline(always)]
             unsafe fn hold(raw: i64) -> $rust {
                 <$rust>::try_from(raw)
                     .unwrap_or_else(|_| panic!("{} is not a {}", raw, stringify!($rust)))
             }
+            #[inline(always)]
             fn lend(holder: &$rust) -> $rust {
                 *holder
             }
@@ -108,6 +113,7 @@ macro_rules! size {
         impl Return for $rust {
             const TYPE: u8 = ForeignType::Long as u8;
             type Raw = i64;
+            #[inline(always)]
             fn into_raw(self) -> i64 {
                 i64::try_from(self).unwrap_or_else(|_| panic!("{} is not a Long", self))
             }
@@ -124,9 +130,11 @@ impl Parameter for bool {
     type Raw = u8;
     type Holder = bool;
     type Lent<'a> = bool;
+    #[inline(always)]
     unsafe fn hold(raw: u8) -> bool {
         raw != 0
     }
+    #[inline(always)]
     fn lend(holder: &bool) -> bool {
         *holder
     }
@@ -135,6 +143,7 @@ impl Parameter for bool {
 impl Return for bool {
     const TYPE: u8 = ForeignType::Boolean as u8;
     type Raw = u8;
+    #[inline(always)]
     fn into_raw(self) -> u8 {
         u8::from(self)
     }
@@ -143,6 +152,7 @@ impl Return for bool {
 impl Return for () {
     const TYPE: u8 = ForeignType::Unit as u8;
     type Raw = ();
+    #[inline(always)]
     fn into_raw(self) {}
 }
 
@@ -197,10 +207,12 @@ impl Parameter for &'static str {
     type Raw = *const *const u8;
     type Holder = StrHolder;
     type Lent<'a> = &'a str;
+    #[inline(always)]
     unsafe fn hold(raw: *const *const u8) -> StrHolder {
         // SAFETY: as the caller promises.
         unsafe { hold_text(*raw) }
     }
+    #[inline(always)]
     fn lend(holder: &StrHolder) -> &str {
         holder.as_str()
     }
@@ -211,6 +223,7 @@ impl Parameter for String {
     type Raw = *const *const u8;
     type Holder = String;
     type Lent<'a> = String;
+    #[inline(always)]
     unsafe fn hold(raw: *const *const u8) -> String {
         // SAFETY: as the caller promises.
         match unsafe { hold_text(*raw) } {
@@ -218,6 +231,7 @@ impl Parameter for String {
             lent => lent.as_str().to_owned(),
         }
     }
+    #[inline(always)]
     fn lend(holder: &String) -> String {
         holder.clone()
     }
@@ -226,6 +240,7 @@ impl Parameter for String {
 impl Return for String {
     const TYPE: u8 = ForeignType::String as u8;
     type Raw = *mut u8;
+    #[inline(always)]
     fn into_raw(self) -> *mut u8 {
         // SAFETY: the bytes are valid UTF-8 for the call; the runtime copies them.
         unsafe { (table().string_from_utf8)(self.as_ptr(), self.len()) }
@@ -234,12 +249,20 @@ impl Return for String {
 
 /// Runs an exported function's call: its value, or the reference to a new Prism string holding
 /// its panic's message. Everything the call made is dropped before this returns, so the shim
-/// holds nothing when it raises.
+/// holds nothing when it raises. Inlined into the shim, with the panic's path out of line, so
+/// that a call that returns costs the catch and two counts (D21).
+#[inline(always)]
 pub fn catch<R>(call: impl FnOnce() -> R) -> Result<R, *mut u8> {
-    let payload = match in_shim(|| std::panic::catch_unwind(std::panic::AssertUnwindSafe(call))) {
-        Ok(value) => return Ok(value),
-        Err(payload) => payload,
-    };
+    match in_shim(|| std::panic::catch_unwind(std::panic::AssertUnwindSafe(call))) {
+        Ok(value) => Ok(value),
+        Err(payload) => Err(panic_message(payload)),
+    }
+}
+
+/// The new Prism string of a caught panic's message.
+#[cold]
+#[inline(never)]
+fn panic_message(payload: Box<dyn std::any::Any + Send>) -> *mut u8 {
     let message = if let Some(text) = payload.downcast_ref::<&'static str>() {
         (*text).to_string()
     } else if let Some(text) = payload.downcast_ref::<String>() {
@@ -254,7 +277,7 @@ pub fn catch<R>(call: impl FnOnce() -> R) -> Result<R, *mut u8> {
         std::mem::forget(second);
     }
     // SAFETY: the bytes are valid UTF-8 for the call; the runtime copies them.
-    Err(unsafe { (table().string_from_utf8)(message.as_ptr(), message.len()) })
+    unsafe { (table().string_from_utf8)(message.as_ptr(), message.len()) }
 }
 
 /// The shim's last step: the call's value, or its panic raised at the Prism call.
@@ -263,6 +286,7 @@ pub fn catch<R>(call: impl FnOnce() -> R) -> Result<R, *mut u8> {
 ///
 /// `location` must be the location Prism passed to the shim, and the shim's frame must hold
 /// nothing that needs a drop: the raise leaves it without running destructors.
+#[inline(always)]
 pub unsafe fn finish<R>(outcome: Result<R, *mut u8>, location: *const Location) -> R {
     match outcome {
         Ok(value) => value,

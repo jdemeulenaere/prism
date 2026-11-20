@@ -370,3 +370,37 @@ fn an_unsupported_type_is_an_error_at_the_type_with_a_compiled_crate() {
     assert!(errors.contains("--> ui/main.prism:7:1"), "{}", errors);
     assert_eq!(output.status.code(), Some(1));
 }
+
+/// D8 of `rust-packages`: a foreign call over two `Int`s against a call of the same function in
+/// Prism, a million each, in instructions of `main`. Measured in release builds only:
+/// `cargo test --release -p prism-cli --test rust_modules -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn a_foreign_call_costs_little_more_than_a_prism_call_with_a_compiled_crate() {
+    let cache = temporary("call-cost");
+    let instructions = |program: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_prism"))
+            .args(["run", "--timings", program])
+            .current_dir(echo())
+            .env("PRISM_CACHE", &cache)
+            .env("PRISM_RUST_BUILD", rust_build())
+            .env("PRISM_INSTRUCTION_STATS", "1")
+            .output()
+            .unwrap();
+        let errors = stderr(&output);
+        let line = errors
+            .lines()
+            .find_map(|line| line.strip_prefix("timing: instructions of main "))
+            .unwrap_or_else(|| panic!("{}", errors));
+        line.trim().parse::<f64>().unwrap()
+    };
+    // The first run of each builds and caches what it needs.
+    let rust = instructions("ui/bench_rust.prism").min(instructions("ui/bench_rust.prism"));
+    let prism = instructions("ui/bench_prism.prism").min(instructions("ui/bench_prism.prism"));
+    let per_call = (rust - prism) / 1_000_000.0;
+    println!(
+        "a foreign call: {:.1} instructions over a Prism call, its shim included",
+        per_call
+    );
+    assert!(per_call < 24.0, "{:.1} instructions a call", per_call);
+}

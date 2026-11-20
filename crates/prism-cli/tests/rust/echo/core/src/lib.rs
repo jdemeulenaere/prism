@@ -50,3 +50,9 @@ pub fn fail(message: &str) {
 pub fn fail_with_number() -> i32 {
     std::panic::panic_any(7)
 }
+
+/// Two `Int`s added: what `rust_modules.rs` and D8 measure a foreign call with.
+#[prism::export]
+pub fn add_ints(a: i32, b: i32) -> i32 {
+    a.wrapping_add(b)
+}

@@ -313,7 +313,9 @@ impl RustBuild {
             );
             let _ = writeln!(library_source, "extern crate module{};", index);
         }
-        manifest.push_str("\n[workspace]\n\n[profile.dev]\npanic = \"unwind\"\n");
+        // The shims are compiled in the user's crate, at its profile: unoptimized, a call costs
+        // about 500 instructions, so the library is built at `opt-level = 1` (D21).
+        manifest.push_str("\n[workspace]\n\n[profile.dev]\npanic = \"unwind\"\nopt-level = 1\n");
         std::fs::create_dir_all(umbrella.join("src")).map_err(io)?;
         write_if_changed(&umbrella.join("Cargo.toml"), &manifest).map_err(io)?;
         write_if_changed(&umbrella.join("src/lib.rs"), &library_source).map_err(io)?;

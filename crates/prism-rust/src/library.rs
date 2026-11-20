@@ -3,18 +3,18 @@
 
 use prism_object::foreign::{LibraryInfo, RECORD_VERSION};
 use prism_object::{RuntimeTable, OBJECT_LAYOUT_VERSION, RUNTIME_TABLE_VERSION};
-use std::cell::Cell;
-use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
 use std::sync::Once;
 
 /// The table the runtime gave at load; null before.
 static TABLE: AtomicPtr<RuntimeTable> = AtomicPtr::new(std::ptr::null_mut());
 
-thread_local! {
-    /// How many shims run on this thread: a panic inside one is caught and reported by Prism,
-    /// so Rust's hook writes nothing for it.
-    static IN_SHIM: Cell<u32> = const { Cell::new(0) };
-}
+/// How many shims run: a panic inside one is caught and reported by Prism, so Rust's hook
+/// writes nothing for it. A process-wide count rather than a thread-local one, which costs a
+/// call of the platform's thread-local lookup twice per foreign call on macOS: generated code
+/// runs on one thread at a time (the program role), so the count is that thread's, and only a
+/// panic on another thread of the library during a call loses Rust's report.
+static IN_SHIM: AtomicU32 = AtomicU32::new(0);
 
 /// The runtime table, which every shim reaches the runtime through.
 ///
@@ -31,17 +31,14 @@ pub(crate) fn table() -> &'static RuntimeTable {
     unsafe { &*table }
 }
 
-/// Marks the calling thread as running a shim while `body` runs.
+/// Counts a shim as running while `body` runs, which catches every panic of the call, so the
+/// count is always given back.
+#[inline(always)]
 pub(crate) fn in_shim<R>(body: impl FnOnce() -> R) -> R {
-    struct Leave;
-    impl Drop for Leave {
-        fn drop(&mut self) {
-            IN_SHIM.with(|depth| depth.set(depth.get() - 1));
-        }
-    }
-    IN_SHIM.with(|depth| depth.set(depth.get() + 1));
-    let _leave = Leave;
-    body()
+    IN_SHIM.fetch_add(1, Ordering::Relaxed);
+    let value = body();
+    IN_SHIM.fetch_sub(1, Ordering::Relaxed);
+    value
 }
 
 /// The library's initialization entry, which the runtime calls once after loading it: writes
@@ -85,7 +82,7 @@ fn install_quiet_hook() {
     INSTALLED.call_once(|| {
         let previous = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |panic| {
-            if IN_SHIM.with(Cell::get) == 0 {
+            if IN_SHIM.load(Ordering::Relaxed) == 0 {
                 previous(panic);
             }
         }));
