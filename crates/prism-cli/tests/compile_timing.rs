@@ -4883,7 +4883,10 @@ fn constructs_benchmark() {
     let mut misses = Vec::new();
     for construct in constructs() {
         if let Some(names) = &filter {
-            if !names.iter().any(|name| construct.name.contains(name.as_str())) {
+            if !names
+                .iter()
+                .any(|name| construct.name.contains(name.as_str()))
+            {
                 continue;
             }
         }
