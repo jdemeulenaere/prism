@@ -371,6 +371,65 @@ fn an_unsupported_type_is_an_error_at_the_type_with_a_compiled_crate() {
     assert_eq!(output.status.code(), Some(1));
 }
 
+/// rust-interop: "A panic in a click handler": a headless session whose second click calls a
+/// function that panics; the error is reported as uncaught in an event handler and the third
+/// click runs.
+#[test]
+fn a_panic_in_a_click_handler_with_a_compiled_crate() {
+    let cache = temporary("click");
+    let output = prism(
+        &echo(),
+        &[
+            "run",
+            "--check-allocations",
+            "--headless",
+            "--events",
+            "ui/click.events",
+            "ui/click.prism",
+        ],
+        &cache,
+    );
+    assert_eq!(
+        stdout(&output),
+        "clicked 1\nclicked 3\n",
+        "{}",
+        stderr(&output)
+    );
+    assert!(
+        stderr(&output).ends_with(
+            "panic: RustPanicException: no such user\n  at ui/click.prism:20:17\n  uncaught in an event handler\n"
+        ),
+        "{}",
+        stderr(&output)
+    );
+    // A run that reported an error where it went on ends with status 101.
+    assert_eq!(output.status.code(), Some(101));
+}
+
+/// code-generation: "A Library Is Refused Unless It Matches", for a library built with
+/// `panic = "abort"`, which the generated crate's profile gives under a test-only variable.
+#[test]
+fn a_library_that_aborts_on_panic_is_refused_with_a_compiled_crate() {
+    let cache = temporary("abort");
+    let output = Command::new(env!("CARGO_BIN_EXE_prism"))
+        .args(["run", "ui/main.prism"])
+        .current_dir(echo())
+        .env("PRISM_CACHE", &cache)
+        .env("PRISM_RUST_BUILD", rust_build())
+        .env("PRISM_RUST_TEST_PANIC_ABORT", "1")
+        .output()
+        .unwrap();
+    let errors = stderr(&output);
+    assert!(
+        errors.contains("error[E6006]: the library of the program's Rust modules is refused"),
+        "{}",
+        errors
+    );
+    assert!(errors.contains("panic = \"abort\""), "{}", errors);
+    assert_eq!(stdout(&output), "");
+    assert_eq!(output.status.code(), Some(1));
+}
+
 /// D8 of `rust-packages`: a foreign call over two `Int`s against a call of the same function in
 /// Prism, a million each, in instructions of `main`. Measured in release builds only:
 /// `cargo test --release -p prism-cli --test rust_modules -- --ignored --nocapture`.

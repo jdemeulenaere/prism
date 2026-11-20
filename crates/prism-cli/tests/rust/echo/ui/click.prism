@@ -1,0 +1,29 @@
+package ui
+
+import /core
+import /prism/compose/layout/column
+import /prism/compose/material3/button
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/compose/ui/run_app
+import /prism/core
+
+@Composable
+fun Screen() {
+    val clicks = remember { mutableStateOf(0) }
+    Column {
+        Text("Clicks: " + clicks.value.toString())
+        Button(onClick = {
+            clicks.value = clicks.value + 1
+            if (clicks.value == 2) {
+                fail("no such user")
+            }
+            println("clicked " + clicks.value.toString())
+        }) { Text("go") }
+    }
+}
+
+fun main() {
+    runApp(width = 400, height = 300) { Screen() }
+}

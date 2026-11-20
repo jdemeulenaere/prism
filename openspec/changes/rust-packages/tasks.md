@@ -22,7 +22,7 @@ Each group is one commit or a few, green on its own (`cargo fmt --all -- --check
 
 ## 6. Loading and calling
 - [x] 6.1 The library loaded, the runtime table handed over, the record's hash checked, slots filled; the call's lowering (D5)
-- [ ] 6.2 Panics (D6); `panic = "abort"` refused. Partial: a panic in `main` and every payload are CLI tests; the refusal is a unit test of the load check (`rust::accept`), not a crate built with `panic = "abort"`; the click-handler scenario is not yet a test
+- [x] 6.2 Panics (D6); `panic = "abort"` refused (a crate built so through a test-only profile switch, `PRISM_RUST_TEST_PANIC_ABORT`); a panic in a click handler as a headless session
 - [x] 6.3 `examples/rust/greet` (a command-line program, so it has no event session; `rust_modules.rs` runs it)
 
 ## 7. The restart

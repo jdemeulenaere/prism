@@ -245,7 +245,9 @@ impl RustBuild {
             })?);
         }
         let set: Vec<String> = crates.iter().map(|c| c.display().to_string()).collect();
-        let hash = short_hash(set.join("\n").as_bytes());
+        // The panic strategy is part of the generated crate's identity: a test asks for
+        // `abort` to see the library refused (`PANIC_VARIABLE`).
+        let hash = short_hash(format!("{}\n{}", set.join("\n"), panic_strategy()).as_bytes());
         let umbrella = self.directory.join(format!("umbrella-{}", hash));
         let state_path = umbrella.join("state");
         if let Some(state) = std::fs::read_to_string(&state_path)
@@ -315,7 +317,11 @@ impl RustBuild {
         }
         // The shims are compiled in the user's crate, at its profile: unoptimized, a call costs
         // about 500 instructions, so the library is built at `opt-level = 1` (D21).
-        manifest.push_str("\n[workspace]\n\n[profile.dev]\npanic = \"unwind\"\nopt-level = 1\n");
+        let _ = write!(
+            manifest,
+            "\n[workspace]\n\n[profile.dev]\npanic = \"{}\"\nopt-level = 1\n",
+            panic_strategy()
+        );
         std::fs::create_dir_all(umbrella.join("src")).map_err(io)?;
         write_if_changed(&umbrella.join("Cargo.toml"), &manifest).map_err(io)?;
         write_if_changed(&umbrella.join("src/lib.rs"), &library_source).map_err(io)?;
@@ -469,6 +475,19 @@ impl RustBuild {
             built: true,
             inputs,
         })
+    }
+}
+
+/// The variable that makes the generated crate build with `panic = "abort"`, for the test of the
+/// load's refusal only: a library must unwind to turn a panic into a Prism error (D6).
+pub const PANIC_VARIABLE: &str = "PRISM_RUST_TEST_PANIC_ABORT";
+
+/// The panic strategy of the generated crate's profile: `unwind`, or `abort` for that test.
+fn panic_strategy() -> &'static str {
+    if std::env::var_os(PANIC_VARIABLE).is_some_and(|value| value == "1") {
+        "abort"
+    } else {
+        "unwind"
     }
 }
 
