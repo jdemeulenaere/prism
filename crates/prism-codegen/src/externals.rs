@@ -64,6 +64,14 @@ pub fn register_foreign_functions(functions: impl IntoIterator<Item = ForeignFun
             raises: true,
         }));
         match registered.iter_mut().find(|known| known.name == entry.name) {
+            // A check of a crate rebuilt while a program of its earlier library runs (a watch
+            // session's reload) keeps the loaded shim of an unchanged signature: a library is
+            // never replaced in place, and the reload links to what is loaded.
+            Some(known)
+                if entry.address.as_ptr().is_null()
+                    && !known.address.as_ptr().is_null()
+                    && known.parameters == entry.parameters
+                    && known.result == entry.result => {}
             Some(known) => *known = entry,
             None => registered.push(entry),
         }

@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: A Foreign Function Is Called Through Its Shim
-An item of a Rust module MUST be an external of that module whose entry is its shim in the loaded library, called directly with the external convention ("Externals Pass Numbers at Their Width"), a `String` as its lent reference, and the call's location last; the shim MUST give a `String` result as a new reference and MAY raise, as its last action. A program that imports no Rust module MUST NOT look for foreign entries.
+An item of a Rust module MUST be an external of that module whose entry is its shim in the loaded library, called directly with the external convention ("Externals Pass Numbers at Their Width"), a `String` lent as `&String`, the address of the place holding it, and the call's location last; the shim MUST give a `String` result as a new reference and MAY raise, as its last action. A program that imports no Rust module MUST NOT look for foreign entries.
 
 #### Scenario: A call over numbers
 - **WHEN** a crate exports `pub fn add(a: i32, b: i64) -> i64` and a program prints `add(2, 40L)`

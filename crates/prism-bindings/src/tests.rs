@@ -162,3 +162,41 @@ fn identifiers_skip_numbers_and_punctuation() {
     }
     assert!(!names.contains("2L") && !names.contains("L"));
 }
+
+/// D8 of `rust-packages`: reading a binding record of 1,000 items, sorting it and making its
+/// Prism source, linear. Run with `cargo test --release -p prism-bindings -- --ignored
+/// --nocapture`; it prints the time per item.
+#[test]
+#[ignore]
+fn a_record_of_a_thousand_items_is_read_in_linear_time() {
+    let section = |count: usize| {
+        let mut section = Vec::new();
+        for index in 0..count {
+            let name = format!("function_{}", index);
+            section.extend(record(
+                &name,
+                &format!("function{}", index),
+                &format!("prism_export_core__{}", name),
+                &[("text", ForeignType::String), ("count", ForeignType::Int)],
+                ForeignType::Long,
+            ));
+        }
+        section
+    };
+    let per_item = |count: usize| {
+        let bytes = section(count);
+        let start = std::time::Instant::now();
+        let rounds = 20;
+        for _ in 0..rounds {
+            let module = BindingModule::new(parse_records(&bytes).unwrap()).unwrap();
+            std::hint::black_box(module.prism_source());
+        }
+        start.elapsed().as_secs_f64() * 1e6 / (rounds * count) as f64
+    };
+    let (small, large) = (per_item(100), per_item(1_000));
+    println!(
+        "binding record: {:.2} µs an item at 100 items, {:.2} at 1,000",
+        small, large
+    );
+    assert!(large < small * 3.0, "reading a record is not linear");
+}
