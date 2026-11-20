@@ -92,10 +92,19 @@ public class SnapshotStateList<T> : MutableList<T> {
         prism_compose_observable_write(observer.word)
     }
 
-    override fun addAll(elements: Collection<T>): Boolean = changed(items.addAll(elements))
+    // An `ArrayList` counts a structural change for an `addAll` of nothing, as Java's does;
+    // Compose's list is left as it was, so a loop over it goes on (its `conditionalUpdate`).
+    override fun addAll(elements: Collection<T>): Boolean {
+        prism_compose_check_write()
+        if (elements.isEmpty()) return false
+        return changed(items.addAll(elements))
+    }
 
-    override fun addAll(index: Int, elements: Collection<T>): Boolean =
-        changed(items.addAll(index, elements))
+    override fun addAll(index: Int, elements: Collection<T>): Boolean {
+        prism_compose_check_write()
+        if (elements.isEmpty() && index >= 0 && index <= items.length) return false
+        return changed(items.addAll(index, elements))
+    }
 
     override fun clear() {
         prism_compose_check_write()
@@ -103,9 +112,15 @@ public class SnapshotStateList<T> : MutableList<T> {
         prism_compose_observable_write(observer.word)
     }
 
-    override fun remove(element: T): Boolean = changed(items.remove(element))
+    override fun remove(element: T): Boolean {
+        prism_compose_check_write()
+        return changed(items.remove(element))
+    }
 
-    override fun removeAll(elements: Collection<T>): Boolean = changed(items.removeAll(elements))
+    override fun removeAll(elements: Collection<T>): Boolean {
+        prism_compose_check_write()
+        return changed(items.removeAll(elements))
+    }
 
     override fun removeAt(index: Int): T {
         prism_compose_check_write()
@@ -114,7 +129,10 @@ public class SnapshotStateList<T> : MutableList<T> {
         return removed
     }
 
-    override fun retainAll(elements: Collection<T>): Boolean = changed(items.retainAll(elements))
+    override fun retainAll(elements: Collection<T>): Boolean {
+        prism_compose_check_write()
+        return changed(items.retainAll(elements))
+    }
 
     // Compose's `set` changes the list only when the element differs from the one it holds
     // (its `conditionalUpdate` compares the lists), and gives back the one it held.
@@ -128,9 +146,19 @@ public class SnapshotStateList<T> : MutableList<T> {
         return held
     }
 
-    // Removes the elements from `fromIndex` to `toIndex`, exclusive, as Compose's `removeRange`.
+    // Removes the elements from `fromIndex` to `toIndex`, exclusive, as Compose's `removeRange`:
+    // its `subList(fromIndex, toIndex).clear()` checks the range as Java's `subList` does, and
+    // an empty range leaves the list as it was.
     public fun removeRange(fromIndex: Int, toIndex: Int) {
         prism_compose_check_write()
+        if (fromIndex < 0) prism_rt_raise_index_out_of_bounds_message("fromIndex = $fromIndex")
+        if (toIndex > items.length) {
+            prism_rt_raise_index_out_of_bounds_message("toIndex = $toIndex")
+        }
+        if (fromIndex > toIndex) {
+            prism_rt_raise_illegal_argument("fromIndex($fromIndex) > toIndex($toIndex)")
+        }
+        if (fromIndex == toIndex) return
         var index = toIndex - 1
         while (index >= fromIndex) {
             items.removeAt(index)
@@ -162,3 +190,11 @@ public fun <T> mutableStateListOf(vararg elements: T): SnapshotStateList<T> {
     list.items.addAll(elements)
     return list
 }
+
+// Raises `IndexOutOfBoundsException` with `message`.
+@TrackCaller
+private external fun prism_rt_raise_index_out_of_bounds_message(message: &String): Nothing
+
+// Raises `IllegalArgumentException` with `message`.
+@TrackCaller
+private external fun prism_rt_raise_illegal_argument(message: &String): Nothing

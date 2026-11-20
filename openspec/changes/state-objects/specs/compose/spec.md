@@ -166,12 +166,20 @@ A write of a state or a change of a state list, run while a pass runs on the thr
 - **WHEN** `fun reset(s: MutableState<Int>) { s.value = 0 }` and `compose fun Bad(s: MutableState<Int>) { reset(s) }` are declared and `fun main() { val s = mutableStateOf(1); val c = composition { Bad(s) } }` runs
 - **THEN** stderr is `panic: state written during composition` and `  at main.prism:` followed by the line and column of `s.value = 0`, and the exit status is 101
 
+#### Scenario: A state list changed during a pass
+- **WHEN** `compose fun Bad(s: SnapshotStateList<Int>) { s.remove(1) }` (or `addAll`, `removeAll`, `retainAll`) is composed over `mutableStateListOf(1, 2)`
+- **THEN** stderr is `panic: state written during composition` at the check in `snapshot_state_list.prism`, the list is unchanged, and the exit status is 101
+
 ### Requirement: State Lists
 `mutableStateListOf(vararg elements)` MUST create a `SnapshotStateList<T>`, a class implementing `MutableList<T>`: every read member (`size`, `isEmpty`, `get`, `contains`, `indexOf`, `iterator()`, `toList()`) MUST register the current restart scope as a state read does, and every change (`add`, `addAll`, `remove`, `removeAt`, `removeAll`, `retainAll`, `removeRange`, `clear`, `set`) MUST invalidate its readers and be `state written during composition` while a pass runs. As in Compose, a call that leaves the list as it was (`addAll` of nothing, `remove` of an absent element, `removeAll` or `retainAll` that removes nothing, `set` of an element equal to the one held) MUST change nothing and invalidate nothing, and `toString()` MUST register no read. Compose's `SnapshotStateListTests` and the state tests of its `SnapshotTests` that need no snapshot, no thread and no member Prism's lists do not have MUST hold, each as a case named after its test, expecting what the Kotlin test asserts.
 
 #### Scenario: Compose's state list tests
 - **WHEN** each test of Compose's `SnapshotStateListTests` that reaches what Prism's `MutableList` has (creation, `size`, `contains`, `containsAll`, `get` in and out of bounds, `isEmpty`, iteration, `remove()` through an iterator, `lastIndexOf`, `indexOf`, `add`, `remove`, `removeAll`, `removeAt`, `retainAll`, `set`, `reverse`, `sort`, `toString` and the reads it registers, the same value written, `forEach`) runs as a program
 - **THEN** each prints what the Kotlin test asserts, and raises where it asserts an exception
+
+#### Scenario: A change that leaves a state list as it was
+- **WHEN** a loop over `mutableStateListOf(1, 2, 3)`, which a composition reads, calls `addAll(listOf<Int>())`, `addAll(1, listOf<Int>())` and `removeRange(2, 2)` at its first element, and `main` then calls `removeRange(1, 0)`
+- **THEN** the loop prints every element without `ConcurrentModificationException`, `recompose()` gives `false`, and `removeRange(1, 0)` raises `IllegalArgumentException`, as Java's `subList` range check does
 
 #### Scenario: Compose's state tests
 - **WHEN** the mutable state tests of Compose's `SnapshotTests` that need no snapshot (creation, a read and a write outside a snapshot, a write of the held value under `referentialEqualityPolicy` and `neverEqualPolicy`, `toString` and the reads it registers) run as programs

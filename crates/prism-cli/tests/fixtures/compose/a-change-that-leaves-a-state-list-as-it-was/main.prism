@@ -1,0 +1,30 @@
+// expect: ok
+// run: 101
+import /prism/collections/list_of
+import /prism/compose/runtime/{composition, snapshot_state_list}
+import /prism/core
+
+// As in Compose, whose `conditionalUpdate` and `mutate` compare the lists: an `addAll` of
+// nothing and an empty `removeRange` leave the list as it was, so a loop over it goes on and
+// its readers are not recomposed. An `ArrayList` counts a structural change for an `addAll` of
+// nothing (Java's `modCount`), which raised `ConcurrentModificationException` here. Java's
+// `subList` range check then raises for a range that ends before it starts.
+compose fun Show(s: SnapshotStateList<Int>) { println("show ${s.size}") }
+
+fun main() {
+    val s = mutableStateListOf(1, 2, 3)
+    val c = composition { Show(s) }
+    for (x in s) {
+        print(x)
+        if (x == 1) {
+            println(s.addAll(listOf<Int>()))
+            println(s.addAll(1, listOf<Int>()))
+            s.removeRange(2, 2)
+        }
+    }
+    println()
+    println(c.recompose())
+    s.removeRange(1, 3)
+    println(c.recompose())
+    s.removeRange(1, 0)
+}

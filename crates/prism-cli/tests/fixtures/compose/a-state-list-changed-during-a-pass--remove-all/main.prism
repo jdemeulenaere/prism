@@ -1,0 +1,18 @@
+// expect: ok
+// run: 101
+import /prism/collections/list_of
+import /prism/compose/runtime/{composition, snapshot_state_list}
+import /prism/core
+
+// `removeAll` during a pass is `state written during composition`.
+compose fun Bad(s: SnapshotStateList<Int>) {
+    println("pass ${s.size}")
+    s.removeAll(listOf(1))
+    println("after ${s.size}")
+}
+
+fun main() {
+    val s = mutableStateListOf(1, 2)
+    val c = composition { Bad(s) }
+    println(c.recompose())
+}

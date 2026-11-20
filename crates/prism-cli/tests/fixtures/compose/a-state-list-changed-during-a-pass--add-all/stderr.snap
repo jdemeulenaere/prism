@@ -1,0 +1,2 @@
+panic: state written during composition
+  at prism/compose/runtime/snapshot_state_list.prism:98:9

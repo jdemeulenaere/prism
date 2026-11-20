@@ -1,0 +1,19 @@
+// expect: ok
+// run: 101
+import /prism/compose/runtime/{composition, snapshot_state_list}
+import /prism/core
+
+// A change of a state list during a pass is `state written during composition`, located at
+// the check in the state list's member. Without the check in `remove`, the pass changed the
+// list and recomposed its own scope.
+compose fun Bad(s: SnapshotStateList<Int>) {
+    println("pass ${s.size}")
+    s.remove(1)
+    println("after ${s.size}")
+}
+
+fun main() {
+    val s = mutableStateListOf(1, 2)
+    val c = composition { Bad(s) }
+    println(c.recompose())
+}

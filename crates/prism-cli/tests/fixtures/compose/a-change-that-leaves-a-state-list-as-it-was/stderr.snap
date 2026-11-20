@@ -1,0 +1,2 @@
+panic: IllegalArgumentException: fromIndex(1) > toIndex(0)
+  at prism/compose/runtime/snapshot_state_list.prism:159:13
