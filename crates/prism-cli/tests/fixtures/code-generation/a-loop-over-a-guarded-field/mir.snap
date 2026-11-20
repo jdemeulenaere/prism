@@ -26,10 +26,14 @@ fun main::sum(_1: &Bag): Int @7:1
   local _23 x: Int (user)
   local _24 element#3: Any? (user)
   local _25: &Any (temporary)
-  local _26: &Any (temporary)
-  local _27: Any (temporary)
-  local _28: Any (temporary)
+  local _26: &Any? (temporary)
+  local _27 element#3: Any? (user)
+  local _28: &Any (temporary)
   local _29: &Any? (temporary)
+  local _30 element#3: Any? (user)
+  local _31: Any (temporary)
+  local _32: Any (temporary)
+  local _33: &Any? (temporary)
   bb0:
     storage_live _2 @8:5
     _2 = const 0 @8:17
@@ -91,7 +95,7 @@ fun main::sum(_1: &Bag): Int @7:1
     storage_dead _16 @9:5
     goto -> bb2 @9:5
   bb12:
-    drop _11 -> bb30 @9:5
+    drop _11 -> bb32 @9:5
   bb13:
     storage_live _18 @9:5
     _18 = &_3 (receiver) @9:5
@@ -123,10 +127,10 @@ fun main::sum(_1: &Bag): Int @7:1
     goto -> bb12 @9:5
   bb20:
     storage_live _23 @9:5
-    storage_live _24 @9:5
-    storage_live _26 @9:5
-    _26 = &_11 (receiver) @9:5
-    _24 = call builtin arrayListNext(move _26, copy _5, copy _6) -> bb27 @9:5
+    storage_live _27 @9:5
+    storage_live _28 @9:5
+    _28 = &_11 (receiver) @9:5
+    _27 = call builtin arrayListNext(move _28, copy _5, copy _6) -> bb28 @9:5
   bb21:
     goto -> bb12 @9:5
   bb22:
@@ -138,40 +142,54 @@ fun main::sum(_1: &Bag): Int @7:1
     storage_dead _20 @9:5
     storage_dead _19 @9:5
     storage_live _23 @9:5
-    storage_live _24 @9:5
-    storage_live _27 @9:15
-    storage_live _28 @9:15
-    _28 = share _11 @9:15
-    _27 = move _28 @9:15
-    _24 = call interface prism/collections/iterator::Iterator.next[1](move _27) -> bb28 @9:15
+    storage_live _30 @9:5
+    storage_live _31 @9:15
+    storage_live _32 @9:15
+    _32 = share _11 @9:15
+    _31 = move _32 @9:15
+    _30 = call interface prism/collections/iterator::Iterator.next[1](move _31) -> bb30 @9:15
   bb24:
     storage_dead _20 @9:5
     storage_dead _19 @9:5
     goto -> bb12 @9:5
   bb25:
-    storage_live _29 @9:15
-    _29 = &_24 (operator) @9:15
-    _23 = unbox move _29 @9:15
-    storage_dead _29 @9:5
-    drop _24 -> bb29 @9:5
-  bb26:
-    storage_dead _25 @9:5
-    _5 = copy _5 + const 1 @9:5
-    goto -> bb25 @9:5
-  bb27:
-    storage_dead _26 @9:5
-    _5 = copy _5 + const 1 @9:5
-    goto -> bb25 @9:5
-  bb28:
-    storage_dead _28 @9:5
-    storage_dead _27 @9:5
-    goto -> bb25 @9:5
-  bb29:
-    storage_dead _24 @9:5
     _2 = copy _2 + copy _23 @9:26
     storage_dead _23 @9:37
     goto -> bb2 @9:5
+  bb26:
+    storage_dead _25 @9:5
+    _5 = copy _5 + const 1 @9:5
+    storage_live _26 @9:15
+    _26 = &_24 (operator) @9:15
+    _23 = unbox move _26 @9:15
+    storage_dead _26 @9:5
+    drop _24 -> bb27 @9:5
+  bb27:
+    storage_dead _24 @9:5
+    goto -> bb25 @9:5
+  bb28:
+    storage_dead _28 @9:5
+    _5 = copy _5 + const 1 @9:5
+    storage_live _29 @9:15
+    _29 = &_27 (operator) @9:15
+    _23 = unbox move _29 @9:15
+    storage_dead _29 @9:5
+    drop _27 -> bb29 @9:5
+  bb29:
+    storage_dead _27 @9:5
+    goto -> bb25 @9:5
   bb30:
+    storage_dead _32 @9:5
+    storage_dead _31 @9:5
+    storage_live _33 @9:15
+    _33 = &_30 (operator) @9:15
+    _23 = unbox move _33 @9:15
+    storage_dead _33 @9:5
+    drop _30 -> bb31 @9:5
+  bb31:
+    storage_dead _30 @9:5
+    goto -> bb25 @9:5
+  bb32:
     storage_dead _11 @9:5
     storage_dead _9 @9:5
     storage_dead _8 @9:5
@@ -179,8 +197,8 @@ fun main::sum(_1: &Bag): Int @7:1
     storage_dead _6 @9:5
     storage_dead _5 @9:5
     storage_dead _4 @9:5
-    drop _3 -> bb31 @9:5
-  bb31:
+    drop _3 -> bb33 @9:5
+  bb33:
     storage_dead _3 @9:5
     _0 = copy _2 @10:12
     storage_dead _2 @10:5

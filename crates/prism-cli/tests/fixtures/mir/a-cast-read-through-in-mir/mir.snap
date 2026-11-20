@@ -40,12 +40,16 @@ fun main::total(_1: &Any): Long @6:1
   local _22 s: Any (user)
   local _23 element#3: Any? (user)
   local _24: &Any (temporary)
-  local _25: &Any (temporary)
-  local _26: Any (temporary)
-  local _27: Shape (temporary)
-  local _28: &Any (temporary)
-  local _29: &Rc<Square> (temporary)
-  local _30: Long (temporary)
+  local _25: Shape (temporary)
+  local _26 element#3: Any? (user)
+  local _27: &Any (temporary)
+  local _28: Shape (temporary)
+  local _29 element#3: Any? (user)
+  local _30: Any (temporary)
+  local _31: Shape (temporary)
+  local _32: &Any (temporary)
+  local _33: &Rc<Square> (temporary)
+  local _34: Long (temporary)
   bb0:
     storage_live _2 @7:5
     _2 = const 0L @7:15
@@ -107,7 +111,7 @@ fun main::total(_1: &Any): Long @6:1
     storage_dead _16 @8:5
     goto -> bb2 @8:5
   bb12:
-    drop _11 -> bb31 @8:5
+    drop _11 -> bb33 @8:5
   bb13:
     storage_live _18 @8:5
     _18 = &_3 (receiver) @8:5
@@ -137,10 +141,10 @@ fun main::total(_1: &Any): Long @6:1
     goto -> bb12 @8:5
   bb20:
     storage_live _22 @8:5
-    storage_live _23 @8:5
-    storage_live _25 @8:5
-    _25 = &_11 (receiver) @8:5
-    _23 = call builtin arrayListNext(move _25, copy _5, copy _6) -> bb27 @8:5
+    storage_live _26 @8:5
+    storage_live _27 @8:5
+    _27 = &_11 (receiver) @8:5
+    _26 = call builtin arrayListNext(move _27, copy _5, copy _6) -> bb28 @8:5
   bb21:
     goto -> bb12 @8:5
   bb22:
@@ -151,48 +155,62 @@ fun main::total(_1: &Any): Long @6:1
     storage_dead _20 @8:5
     storage_dead _19 @8:5
     storage_live _22 @8:5
-    storage_live _23 @8:5
-    storage_live _26 @8:15
-    _26 = share _11 @8:15
-    _23 = call interface prism/collections/iterator::Iterator.next[1](move _26) -> bb28 @8:15
+    storage_live _29 @8:5
+    storage_live _30 @8:15
+    _30 = share _11 @8:15
+    _29 = call interface prism/collections/iterator::Iterator.next[1](move _30) -> bb30 @8:15
   bb24:
     storage_dead _20 @8:5
     storage_dead _19 @8:5
     goto -> bb12 @8:5
   bb25:
-    storage_live _27 @8:15
-    _27 = unbox move _23 @8:15
-    _22 = move _27 @8:15
-    storage_dead _27 @8:5
-    drop _23 -> bb29 @8:5
+    storage_live _32 @9:16
+    _32 = &_22 (operator) @9:16
+    storage_live _33 @9:16
+    _33 = unbox copy _32 @9:16
+    storage_live _34 @9:16
+    _34 = copy (*(*_33)).side @9:16
+    _2 = copy _2 + copy _34 @9:9
+    storage_dead _34 @9:9
+    storage_dead _33 @9:9
+    storage_dead _32 @9:9
+    drop _22 -> bb32 @10:5
   bb26:
     storage_dead _24 @8:5
     _5 = copy _5 + const 1 @8:5
-    goto -> bb25 @8:5
-  bb27:
+    storage_live _25 @8:15
+    _25 = unbox move _23 @8:15
+    _22 = move _25 @8:15
     storage_dead _25 @8:5
-    _5 = copy _5 + const 1 @8:5
+    drop _23 -> bb27 @8:5
+  bb27:
+    storage_dead _23 @8:5
     goto -> bb25 @8:5
   bb28:
+    storage_dead _27 @8:5
+    _5 = copy _5 + const 1 @8:5
+    storage_live _28 @8:15
+    _28 = unbox move _26 @8:15
+    _22 = move _28 @8:15
+    storage_dead _28 @8:5
+    drop _26 -> bb29 @8:5
+  bb29:
     storage_dead _26 @8:5
     goto -> bb25 @8:5
-  bb29:
-    storage_dead _23 @8:5
-    storage_live _28 @9:16
-    _28 = &_22 (operator) @9:16
-    storage_live _29 @9:16
-    _29 = unbox copy _28 @9:16
-    storage_live _30 @9:16
-    _30 = copy (*(*_29)).side @9:16
-    _2 = copy _2 + copy _30 @9:9
-    storage_dead _30 @9:9
-    storage_dead _29 @9:9
-    storage_dead _28 @9:9
-    drop _22 -> bb30 @10:5
   bb30:
+    storage_dead _30 @8:5
+    storage_live _31 @8:15
+    _31 = unbox move _29 @8:15
+    _22 = move _31 @8:15
+    storage_dead _31 @8:5
+    drop _29 -> bb31 @8:5
+  bb31:
+    storage_dead _29 @8:5
+    goto -> bb25 @8:5
+  bb32:
     storage_dead _22 @10:5
     goto -> bb2 @8:5
-  bb31:
+  bb33:
     storage_dead _11 @8:5
     storage_dead _9 @8:5
     storage_dead _8 @8:5
@@ -200,8 +218,8 @@ fun main::total(_1: &Any): Long @6:1
     storage_dead _6 @8:5
     storage_dead _5 @8:5
     storage_dead _4 @8:5
-    drop _3 -> bb32 @8:5
-  bb32:
+    drop _3 -> bb34 @8:5
+  bb34:
     storage_dead _3 @8:5
     _0 = copy _2 @11:12
     storage_dead _2 @11:5

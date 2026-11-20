@@ -89,9 +89,10 @@ impl Builder<'_> {
     /// without the form's test, and `ArrayList` itself the first and the protocol. The form is
     /// switched on once an iteration, at the head, the `ArrayList`'s first, and each form's
     /// test switches to the exit first ([`Self::loop_test`]). Every form writes the element's
-    /// word into the one hidden local `array_list.word` (on the protocol's form, `next()`'s
-    /// word before its unbox), which `array_list.element` then reads into the variable: the
-    /// element is read, and the body built, once. On an `ArrayList` the iterator's local holds
+    /// word into a hidden local of its own for `array_list.word` (on the protocol's form,
+    /// `next()`'s word before its unbox), which `array_list.element` then reads into the
+    /// variable in that form's blocks: the forms join with the variable bound, and the body is
+    /// built once. On an `ArrayList` the iterator's local holds
     /// the zero word, which nothing reads and whose drop does nothing; on a state list it holds
     /// the list's share, which its drop releases.
     #[allow(clippy::too_many_arguments)]
@@ -330,8 +331,8 @@ impl Builder<'_> {
             self.goto(exit, span);
             Some(next)
         });
-        // The iteration's scope, its variable and the element's word, live on every path: the
-        // first form's block declares them, the others' make them live.
+        // The iteration's scope and its variable, live on every path: the first form's block
+        // declares the variable, the others' make it live.
         let firsts = [next_array_list, next_listed, next_protocol];
         let Some(first) = firsts.iter().flatten().next().copied() else {
             self.current = None;
@@ -342,20 +343,33 @@ impl Builder<'_> {
         let body_exit = self.block_exit_span(body);
         self.push_block_scope(body_exit);
         let variable_local = self.declare_binding(variable, span);
-        self.push_scope(span);
-        let word = self.declare_binding(array_list.word, span);
         let bound = self.new_block();
         let mut entered = false;
-        let mut enter = |builder: &mut Self, block: BlockId| {
+        // Each form reads the element's word into a word local of its own, in a scope of its
+        // own, and binds the variable from it before the forms join: the word of a step of
+        // the list is then one run from its read to its drop, so that the count pass lends
+        // the element where the variable does not keep it (R2 of `count-optimizer`). One
+        // word written by every form, read after their join, was held by none of them: its
+        // count was taken, recorded across the conversion and released on every element.
+        let mut bind = |builder: &mut Self, block: BlockId, read: &dyn Fn(&mut Self, LocalId)| {
             builder.current = Some(block);
             if entered {
                 builder.push_statement(StatementKind::StorageLive(variable_local), span);
-                builder.push_statement(StatementKind::StorageLive(word), span);
             }
             entered = true;
+            builder.push_scope(span);
+            let word = builder.declare_binding(array_list.word, span);
+            read(builder, word);
+            if builder.current.is_some() {
+                builder.expression_into(Some(&Place::local(variable_local)), array_list.element);
+            }
+            builder.pop_scope();
+            if builder.current.is_some() {
+                builder.goto(bound, span);
+            }
         };
         // `next()` of a list: the word at the cursor, after the count's check.
-        let next = |builder: &mut Self, list: LocalId| {
+        let next = |builder: &mut Self, list: LocalId, word: LocalId| {
             call(
                 builder,
                 BuiltinFunction::ArrayListNext,
@@ -375,27 +389,23 @@ impl Builder<'_> {
                 ),
                 span,
             );
-            builder.goto(bound, span);
         };
         for (block, list) in [(next_array_list, collection), (next_listed, iterator)] {
             if let Some(block) = block {
-                enter(self, block);
-                next(self, list);
+                bind(self, block, &|builder: &mut Self, word: LocalId| {
+                    next(builder, list, word)
+                });
             }
         }
         // The iterator's `next()`, its word before the unbox.
         if let Some(block) = next_protocol {
-            enter(self, block);
-            self.push_scope(span);
-            self.expression_into(Some(&Place::local(word)), array_list.next_word);
-            self.pop_scope();
-            if self.current.is_some() {
-                self.goto(bound, span);
-            }
+            bind(self, block, &|builder: &mut Self, word: LocalId| {
+                builder.push_scope(span);
+                builder.expression_into(Some(&Place::local(word)), array_list.next_word);
+                builder.pop_scope();
+            });
         }
         self.current = Some(bound);
-        self.expression_into(Some(&Place::local(variable_local)), array_list.element);
-        self.pop_scope();
         self.expression_into(None, body);
         self.pop_scope();
         if self.current.is_some() {

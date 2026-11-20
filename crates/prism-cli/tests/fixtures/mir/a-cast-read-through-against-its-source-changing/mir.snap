@@ -187,79 +187,83 @@ fun main::main(): Unit @31:1
   local _64 shape: Any (user)
   local _65 element#3: Any? (user)
   local _66: &Any (temporary)
-  local _67: &Any (temporary)
-  local _68: Any (temporary)
-  local _69: Shape (temporary)
-  local _70: Long (temporary)
-  local _71: Long (temporary)
-  local _72: Long (temporary)
-  local _73: &Any (temporary)
-  local _74: &Any (temporary)
-  local _75: &Rc<Square> (temporary)
+  local _67: Shape (temporary)
+  local _68 element#3: Any? (user)
+  local _69: &Any (temporary)
+  local _70: Shape (temporary)
+  local _71 element#3: Any? (user)
+  local _72: Any (temporary)
+  local _73: Shape (temporary)
+  local _74: Long (temporary)
+  local _75: Long (temporary)
   local _76: Long (temporary)
-  local _77: &String (temporary)
-  local _78: String (temporary)
-  local _79: Unit (temporary)
-  local _80 r: Any (user)
-  local _81: Rc<Rect> (temporary)
-  local _82: Size (temporary)
-  local _83: &String (temporary)
-  local _84: String (temporary)
+  local _77: &Any (temporary)
+  local _78: &Any (temporary)
+  local _79: &Rc<Square> (temporary)
+  local _80: Long (temporary)
+  local _81: &String (temporary)
+  local _82: String (temporary)
+  local _83: Unit (temporary)
+  local _84 r: Any (user)
   local _85: Rc<Rect> (temporary)
-  local _86: Any (temporary)
-  local _87: &Any (temporary)
-  local _88: &Rc<Rect> (temporary)
-  local _89: Int (temporary)
-  local _90: Unit (temporary)
-  local _91: Rc<Rect> (temporary)
-  local _92: Any (temporary)
-  local _93: &String (temporary)
-  local _94: String (temporary)
-  local _95: &Any (temporary)
-  local _96: &Rc<Rect> (temporary)
-  local _97: Int (temporary)
-  local _98: Unit (temporary)
-  local _99 word: Any (user)
-  local _100: Rc<Square> (temporary)
-  local _101: &String (temporary)
-  local _102: String (temporary)
-  local _103: Rc<Square> (temporary)
-  local _104: Any (temporary)
-  local _105: &Any (temporary)
-  local _106: Unit (temporary)
-  local _107 stored: Rc<Square> (user)
+  local _86: Size (temporary)
+  local _87: &String (temporary)
+  local _88: String (temporary)
+  local _89: Rc<Rect> (temporary)
+  local _90: Any (temporary)
+  local _91: &Any (temporary)
+  local _92: &Rc<Rect> (temporary)
+  local _93: Int (temporary)
+  local _94: Unit (temporary)
+  local _95: Rc<Rect> (temporary)
+  local _96: Any (temporary)
+  local _97: &String (temporary)
+  local _98: String (temporary)
+  local _99: &Any (temporary)
+  local _100: &Rc<Rect> (temporary)
+  local _101: Int (temporary)
+  local _102: Unit (temporary)
+  local _103 word: Any (user)
+  local _104: Rc<Square> (temporary)
+  local _105: &String (temporary)
+  local _106: String (temporary)
+  local _107: Rc<Square> (temporary)
   local _108: Any (temporary)
-  local _109: Any (temporary)
-  local _110: Rc<Square> (temporary)
-  local _111: &String (temporary)
-  local _112: String (temporary)
-  local _113: &Any (temporary)
-  local _114: &Rc<Square> (temporary)
-  local _115: Long (temporary)
-  local _116: Unit (temporary)
-  local _117 returned: Rc<Square> (user)
-  local _118: &Any (temporary)
-  local _119: Any? (temporary)
-  local _120: Any? (temporary)
-  local _121: Any (temporary)
-  local _122: Rc<Square> (temporary)
-  local _123: &String (temporary)
-  local _124: String (temporary)
-  local _125: Rc<Square> (temporary)
-  local _126: Any (temporary)
-  local _127: Unit (temporary)
-  local _128: Rc<Square> (temporary)
-  local _129: Any (temporary)
-  local _130: Unit (temporary)
-  local _131: &String (temporary)
-  local _132: String (temporary)
-  local _133: String (temporary)
-  local _134: Rc<Square> (temporary)
+  local _109: &Any (temporary)
+  local _110: Unit (temporary)
+  local _111 stored: Rc<Square> (user)
+  local _112: Any (temporary)
+  local _113: Any (temporary)
+  local _114: Rc<Square> (temporary)
+  local _115: &String (temporary)
+  local _116: String (temporary)
+  local _117: &Any (temporary)
+  local _118: &Rc<Square> (temporary)
+  local _119: Long (temporary)
+  local _120: Unit (temporary)
+  local _121 returned: Rc<Square> (user)
+  local _122: &Any (temporary)
+  local _123: Any? (temporary)
+  local _124: Any? (temporary)
+  local _125: Any (temporary)
+  local _126: Rc<Square> (temporary)
+  local _127: &String (temporary)
+  local _128: String (temporary)
+  local _129: Rc<Square> (temporary)
+  local _130: Any (temporary)
+  local _131: Unit (temporary)
+  local _132: Rc<Square> (temporary)
+  local _133: Any (temporary)
+  local _134: Unit (temporary)
   local _135: &String (temporary)
   local _136: String (temporary)
-  local _137: Rc<Square> (temporary)
-  local _138: &String (temporary)
-  local _139: Unit (temporary)
+  local _137: String (temporary)
+  local _138: Rc<Square> (temporary)
+  local _139: &String (temporary)
+  local _140: String (temporary)
+  local _141: Rc<Square> (temporary)
+  local _142: &String (temporary)
+  local _143: Unit (temporary)
   bb0:
     storage_live _1 @33:5
     storage_live _2 @33:20
@@ -479,7 +483,7 @@ fun main::main(): Unit @31:1
     storage_dead _58 @51:5
     goto -> bb22 @51:5
   bb32:
-    drop _53 -> bb52 @51:5
+    drop _53 -> bb54 @51:5
   bb33:
     storage_live _60 @51:5
     _60 = &_45 (receiver) @51:5
@@ -509,10 +513,10 @@ fun main::main(): Unit @31:1
     goto -> bb32 @51:5
   bb40:
     storage_live _64 @51:5
-    storage_live _65 @51:5
-    storage_live _67 @51:5
-    _67 = &_53 (receiver) @51:5
-    _65 = call builtin arrayListNext(move _67, copy _47, copy _48) -> bb47 @51:5
+    storage_live _68 @51:5
+    storage_live _69 @51:5
+    _69 = &_53 (receiver) @51:5
+    _68 = call builtin arrayListNext(move _69, copy _47, copy _48) -> bb48 @51:5
   bb41:
     goto -> bb32 @51:5
   bb42:
@@ -523,61 +527,75 @@ fun main::main(): Unit @31:1
     storage_dead _62 @51:5
     storage_dead _61 @51:5
     storage_live _64 @51:5
-    storage_live _65 @51:5
-    storage_live _68 @51:19
-    _68 = share _53 @51:19
-    _65 = call interface prism/collections/iterator::Iterator.next[1](move _68) -> bb48 @51:19
+    storage_live _71 @51:5
+    storage_live _72 @51:19
+    _72 = share _53 @51:19
+    _71 = call interface prism/collections/iterator::Iterator.next[1](move _72) -> bb50 @51:19
   bb44:
     storage_dead _62 @51:5
     storage_dead _61 @51:5
     goto -> bb32 @51:5
   bb45:
-    storage_live _69 @51:19
-    _69 = unbox move _65 @51:19
-    _64 = move _69 @51:19
-    storage_dead _69 @51:5
-    drop _65 -> bb49 @51:5
+    storage_live _74 @52:9
+    _74 = copy _44 @52:9
+    storage_live _75 @52:16
+    storage_live _76 @52:16
+    storage_live _77 @52:23
+    _77 = &_64 (argument) @52:23
+    _76 = call main::sideOf(move _77) -> bb52 @52:16
   bb46:
     storage_dead _66 @51:5
     _47 = copy _47 + const 1 @51:5
-    goto -> bb45 @51:5
-  bb47:
+    storage_live _67 @51:19
+    _67 = unbox move _65 @51:19
+    _64 = move _67 @51:19
     storage_dead _67 @51:5
-    _47 = copy _47 + const 1 @51:5
+    drop _65 -> bb47 @51:5
+  bb47:
+    storage_dead _65 @51:5
     goto -> bb45 @51:5
   bb48:
+    storage_dead _69 @51:5
+    _47 = copy _47 + const 1 @51:5
+    storage_live _70 @51:19
+    _70 = unbox move _68 @51:19
+    _64 = move _70 @51:19
+    storage_dead _70 @51:5
+    drop _68 -> bb49 @51:5
+  bb49:
     storage_dead _68 @51:5
     goto -> bb45 @51:5
-  bb49:
-    storage_dead _65 @51:5
-    storage_live _70 @52:9
-    _70 = copy _44 @52:9
-    storage_live _71 @52:16
-    storage_live _72 @52:16
-    storage_live _73 @52:23
-    _73 = &_64 (argument) @52:23
-    _72 = call main::sideOf(move _73) -> bb50 @52:16
   bb50:
-    storage_live _74 @52:32
-    _74 = &_64 (operator) @52:32
-    storage_live _75 @52:32
-    _75 = unbox copy _74 @52:32
-    storage_live _76 @52:32
-    _76 = copy (*(*_75)).side @52:32
-    _71 = move _72 + copy _76 @52:16
-    _44 = move _70 + move _71 @52:9
+    storage_dead _72 @51:5
+    storage_live _73 @51:19
+    _73 = unbox move _71 @51:19
+    _64 = move _73 @51:19
+    storage_dead _73 @51:5
+    drop _71 -> bb51 @51:5
+  bb51:
+    storage_dead _71 @51:5
+    goto -> bb45 @51:5
+  bb52:
+    storage_live _78 @52:32
+    _78 = &_64 (operator) @52:32
+    storage_live _79 @52:32
+    _79 = unbox copy _78 @52:32
+    storage_live _80 @52:32
+    _80 = copy (*(*_79)).side @52:32
+    _75 = move _76 + copy _80 @52:16
+    _44 = move _74 + move _75 @52:9
+    storage_dead _80 @52:9
+    storage_dead _79 @52:9
+    storage_dead _78 @52:9
+    storage_dead _77 @52:9
     storage_dead _76 @52:9
     storage_dead _75 @52:9
     storage_dead _74 @52:9
-    storage_dead _73 @52:9
-    storage_dead _72 @52:9
-    storage_dead _71 @52:9
-    storage_dead _70 @52:9
-    drop _64 -> bb51 @53:5
-  bb51:
+    drop _64 -> bb53 @53:5
+  bb53:
     storage_dead _64 @53:5
     goto -> bb22 @51:5
-  bb52:
+  bb54:
     storage_dead _53 @51:5
     storage_dead _51 @51:5
     storage_dead _50 @51:5
@@ -585,273 +603,273 @@ fun main::main(): Unit @31:1
     storage_dead _48 @51:5
     storage_dead _47 @51:5
     storage_dead _46 @51:5
-    drop _45 -> bb53 @51:5
-  bb53:
-    storage_dead _45 @51:5
-    storage_live _77 @54:13
-    storage_live _78 @54:13
-    _78 = template("sum ", copy _44) @54:13
-    _77 = &_78 (argument) @54:13
-    storage_live _79 @54:5
-    _79 = call builtin println(move _77) -> bb54 @54:5
-  bb54:
-    storage_dead _79 @54:5
-    drop _78 -> bb55 @54:5
+    drop _45 -> bb55 @51:5
   bb55:
-    storage_dead _78 @54:5
-    storage_dead _77 @54:5
-    storage_live _80 @57:5
-    storage_live _81 @57:20
-    storage_live _82 @57:25
-    _82 = struct main::Size(const 3, const 4) @57:25
-    _81 = call main::Rect(move _82, const 12, const caller_location) -> bb56 @57:20
+    storage_dead _45 @51:5
+    storage_live _81 @54:13
+    storage_live _82 @54:13
+    _82 = template("sum ", copy _44) @54:13
+    _81 = &_82 (argument) @54:13
+    storage_live _83 @54:5
+    _83 = call builtin println(move _81) -> bb56 @54:5
   bb56:
-    _80 = box move _81 @57:20
-    storage_dead _82 @57:5
-    storage_dead _81 @57:5
-    storage_live _83 @58:13
-    storage_live _84 @58:13
-    storage_live _85 @58:22
-    storage_live _86 @58:23
-    _86 = share _80 @58:23
-    _85 = unbox move _86 @58:22
-    check initialized (*_85).size /* size of main::Rect */ @58:22
-    storage_live _87 @58:55
-    _87 = &_80 (operator) @58:55
-    storage_live _88 @58:55
-    _88 = unbox copy _87 @58:55
-    storage_live _89 @58:54
-    _89 = copy (*(*_88)).area @58:54
-    _84 = template("width ", copy ((*_85).size as payload).width, ", area ", copy _89) @58:13
-    _83 = &_84 (argument) @58:13
-    storage_live _90 @58:5
-    _90 = call builtin println(move _83) -> bb57 @58:5
+    storage_dead _83 @54:5
+    drop _82 -> bb57 @54:5
   bb57:
+    storage_dead _82 @54:5
+    storage_dead _81 @54:5
+    storage_live _84 @57:5
+    storage_live _85 @57:20
+    storage_live _86 @57:25
+    _86 = struct main::Size(const 3, const 4) @57:25
+    _85 = call main::Rect(move _86, const 12, const caller_location) -> bb58 @57:20
+  bb58:
+    _84 = box move _85 @57:20
+    storage_dead _86 @57:5
+    storage_dead _85 @57:5
+    storage_live _87 @58:13
+    storage_live _88 @58:13
+    storage_live _89 @58:22
+    storage_live _90 @58:23
+    _90 = share _84 @58:23
+    _89 = unbox move _90 @58:22
+    check initialized (*_89).size /* size of main::Rect */ @58:22
+    storage_live _91 @58:55
+    _91 = &_84 (operator) @58:55
+    storage_live _92 @58:55
+    _92 = unbox copy _91 @58:55
+    storage_live _93 @58:54
+    _93 = copy (*(*_92)).area @58:54
+    _88 = template("width ", copy ((*_89).size as payload).width, ", area ", copy _93) @58:13
+    _87 = &_88 (argument) @58:13
+    storage_live _94 @58:5
+    _94 = call builtin println(move _87) -> bb59 @58:5
+  bb59:
+    storage_dead _94 @58:5
+    storage_dead _93 @58:5
+    storage_dead _92 @58:5
+    storage_dead _91 @58:5
     storage_dead _90 @58:5
+    drop _89 -> bb60 @58:5
+  bb60:
     storage_dead _89 @58:5
+    drop _88 -> bb61 @58:5
+  bb61:
     storage_dead _88 @58:5
     storage_dead _87 @58:5
-    storage_dead _86 @58:5
-    drop _85 -> bb58 @58:5
-  bb58:
-    storage_dead _85 @58:5
-    drop _84 -> bb59 @58:5
-  bb59:
-    storage_dead _84 @58:5
-    storage_dead _83 @58:5
-    storage_live _91 @59:6
-    storage_live _92 @59:6
-    _92 = share _80 @59:6
-    _91 = unbox move _92 @59:6
-    (*_91).area = const 13 @59:5
-    storage_dead _92 @59:5
-    drop _91 -> bb60 @59:5
-  bb60:
-    storage_dead _91 @59:5
-    storage_live _93 @60:13
-    storage_live _94 @60:13
-    storage_live _95 @60:26
-    _95 = &_80 (operator) @60:26
-    storage_live _96 @60:26
-    _96 = unbox copy _95 @60:26
-    storage_live _97 @60:25
-    _97 = copy (*(*_96)).area @60:25
-    _94 = template("area now ", copy _97) @60:13
-    _93 = &_94 (argument) @60:13
-    storage_live _98 @60:5
-    _98 = call builtin println(move _93) -> bb61 @60:5
-  bb61:
+    storage_live _95 @59:6
+    storage_live _96 @59:6
+    _96 = share _84 @59:6
+    _95 = unbox move _96 @59:6
+    (*_95).area = const 13 @59:5
+    storage_dead _96 @59:5
+    drop _95 -> bb62 @59:5
+  bb62:
+    storage_dead _95 @59:5
+    storage_live _97 @60:13
+    storage_live _98 @60:13
+    storage_live _99 @60:26
+    _99 = &_84 (operator) @60:26
+    storage_live _100 @60:26
+    _100 = unbox copy _99 @60:26
+    storage_live _101 @60:25
+    _101 = copy (*(*_100)).area @60:25
+    _98 = template("area now ", copy _101) @60:13
+    _97 = &_98 (argument) @60:13
+    storage_live _102 @60:5
+    _102 = call builtin println(move _97) -> bb63 @60:5
+  bb63:
+    storage_dead _102 @60:5
+    storage_dead _101 @60:5
+    storage_dead _100 @60:5
+    storage_dead _99 @60:5
+    drop _98 -> bb64 @60:5
+  bb64:
     storage_dead _98 @60:5
     storage_dead _97 @60:5
-    storage_dead _96 @60:5
-    storage_dead _95 @60:5
-    drop _94 -> bb62 @60:5
-  bb62:
-    storage_dead _94 @60:5
-    storage_dead _93 @60:5
-    storage_live _99 @63:5
-    storage_live _100 @63:21
-    _100 = call main::Square(const 9L, const caller_location) -> bb63 @63:21
-  bb63:
-    _99 = box move _100 @63:21
-    storage_dead _100 @63:5
-    storage_live _101 @64:13
-    storage_live _102 @64:13
-    storage_live _103 @64:21
-    storage_live _104 @64:22
-    storage_live _105 @64:22
-    _105 = &_99 (receiver) @64:22
-    _104 = call builtin clone(move _105) -> bb64 @64:22
-  bb64:
-    _103 = unbox move _104 @64:21
-    _102 = template("word ", copy (*_103).side) @64:13
-    _101 = &_102 (argument) @64:13
-    storage_live _106 @64:5
-    _106 = call builtin println(move _101) -> bb65 @64:5
+    storage_live _103 @63:5
+    storage_live _104 @63:21
+    _104 = call main::Square(const 9L, const caller_location) -> bb65 @63:21
   bb65:
+    _103 = box move _104 @63:21
+    storage_dead _104 @63:5
+    storage_live _105 @64:13
+    storage_live _106 @64:13
+    storage_live _107 @64:21
+    storage_live _108 @64:22
+    storage_live _109 @64:22
+    _109 = &_103 (receiver) @64:22
+    _108 = call builtin clone(move _109) -> bb66 @64:22
+  bb66:
+    _107 = unbox move _108 @64:21
+    _106 = template("word ", copy (*_107).side) @64:13
+    _105 = &_106 (argument) @64:13
+    storage_live _110 @64:5
+    _110 = call builtin println(move _105) -> bb67 @64:5
+  bb67:
+    storage_dead _110 @64:5
+    storage_dead _109 @64:5
+    storage_dead _108 @64:5
+    drop _107 -> bb68 @64:5
+  bb68:
+    storage_dead _107 @64:5
+    drop _106 -> bb69 @64:5
+  bb69:
     storage_dead _106 @64:5
     storage_dead _105 @64:5
-    storage_dead _104 @64:5
-    drop _103 -> bb66 @64:5
-  bb66:
-    storage_dead _103 @64:5
-    drop _102 -> bb67 @64:5
-  bb67:
-    storage_dead _102 @64:5
-    storage_dead _101 @64:5
-    storage_live _107 @67:5
-    storage_live _108 @67:18
-    _108 = share _1 @67:18
-    _107 = unbox move _108 @67:18
-    storage_dead _108 @67:5
-    storage_live _109 @68:9
-    storage_live _110 @68:9
-    _110 = call main::Square(const 6L, const caller_location) -> bb68 @68:9
-  bb68:
-    _109 = box move _110 @68:9
-    drop _1 -> bb69 @68:5
-  bb69:
-    _1 = move _109 @68:5
-    storage_dead _110 @68:5
-    storage_dead _109 @68:5
-    storage_live _111 @69:13
-    storage_live _112 @69:13
-    storage_live _113 @69:43
-    _113 = &_1 (operator) @69:43
-    storage_live _114 @69:43
-    _114 = unbox copy _113 @69:43
-    storage_live _115 @69:43
-    _115 = copy (*(*_114)).side @69:43
-    _112 = template("stored ", copy (*_107).side, ", now ", copy _115) @69:13
-    _111 = &_112 (argument) @69:13
-    storage_live _116 @69:5
-    _116 = call builtin println(move _111) -> bb70 @69:5
+    storage_live _111 @67:5
+    storage_live _112 @67:18
+    _112 = share _1 @67:18
+    _111 = unbox move _112 @67:18
+    storage_dead _112 @67:5
+    storage_live _113 @68:9
+    storage_live _114 @68:9
+    _114 = call main::Square(const 6L, const caller_location) -> bb70 @68:9
   bb70:
+    _113 = box move _114 @68:9
+    drop _1 -> bb71 @68:5
+  bb71:
+    _1 = move _113 @68:5
+    storage_dead _114 @68:5
+    storage_dead _113 @68:5
+    storage_live _115 @69:13
+    storage_live _116 @69:13
+    storage_live _117 @69:43
+    _117 = &_1 (operator) @69:43
+    storage_live _118 @69:43
+    _118 = unbox copy _117 @69:43
+    storage_live _119 @69:43
+    _119 = copy (*(*_118)).side @69:43
+    _116 = template("stored ", copy (*_111).side, ", now ", copy _119) @69:13
+    _115 = &_116 (argument) @69:13
+    storage_live _120 @69:5
+    _120 = call builtin println(move _115) -> bb72 @69:5
+  bb72:
+    storage_dead _120 @69:5
+    storage_dead _119 @69:5
+    storage_dead _118 @69:5
+    storage_dead _117 @69:5
+    drop _116 -> bb73 @69:5
+  bb73:
     storage_dead _116 @69:5
     storage_dead _115 @69:5
-    storage_dead _114 @69:5
-    storage_dead _113 @69:5
-    drop _112 -> bb71 @69:5
-  bb71:
-    storage_dead _112 @69:5
-    storage_dead _111 @69:5
-    storage_live _117 @70:5
-    storage_live _118 @70:29
+    storage_live _121 @70:5
+    storage_live _122 @70:29
     check initialized (*_18).shape /* shape of main::Holder */ @70:29
-    storage_live _119 @70:29
-    _119 = share (*_18).shape @70:29
-    _118 = &(_119 as payload) (argument) @70:29
-    _117 = call main::asSquare(move _118) -> bb72 @70:20
-  bb72:
-    drop _119 -> bb73 @70:5
-  bb73:
-    storage_dead _119 @70:5
-    storage_dead _118 @70:5
-    storage_live _120 @71:20
-    storage_live _121 @71:20
-    storage_live _122 @71:20
-    _122 = call main::Square(const 11L, const caller_location) -> bb74 @71:20
+    storage_live _123 @70:29
+    _123 = share (*_18).shape @70:29
+    _122 = &(_123 as payload) (argument) @70:29
+    _121 = call main::asSquare(move _122) -> bb74 @70:20
   bb74:
-    _121 = box move _122 @71:20
-    _120 = wrap move _121 @71:20
-    drop (*_18).shape -> bb75 @71:5
+    drop _123 -> bb75 @70:5
   bb75:
-    (*_18).shape = move _120 @71:5
-    storage_dead _122 @71:5
-    storage_dead _121 @71:5
-    storage_dead _120 @71:5
-    storage_live _123 @72:13
-    storage_live _124 @72:13
-    storage_live _125 @72:50
-    storage_live _126 @72:51
-    check initialized (*_18).shape /* shape of main::Holder */ @72:51
-    _126 = share ((*_18).shape as payload) @72:51
-    _125 = unbox move _126 @72:50
-    _124 = template("returned ", copy (*_117).side, ", holder ", copy (*_125).side) @72:13
-    _123 = &_124 (argument) @72:13
-    storage_live _127 @72:5
-    _127 = call builtin println(move _123) -> bb76 @72:5
+    storage_dead _123 @70:5
+    storage_dead _122 @70:5
+    storage_live _124 @71:20
+    storage_live _125 @71:20
+    storage_live _126 @71:20
+    _126 = call main::Square(const 11L, const caller_location) -> bb76 @71:20
   bb76:
-    storage_dead _127 @72:5
-    storage_dead _126 @72:5
-    drop _125 -> bb77 @72:5
+    _125 = box move _126 @71:20
+    _124 = wrap move _125 @71:20
+    drop (*_18).shape -> bb77 @71:5
   bb77:
-    storage_dead _125 @72:5
-    drop _124 -> bb78 @72:5
+    (*_18).shape = move _124 @71:5
+    storage_dead _126 @71:5
+    storage_dead _125 @71:5
+    storage_dead _124 @71:5
+    storage_live _127 @72:13
+    storage_live _128 @72:13
+    storage_live _129 @72:50
+    storage_live _130 @72:51
+    check initialized (*_18).shape /* shape of main::Holder */ @72:51
+    _130 = share ((*_18).shape as payload) @72:51
+    _129 = unbox move _130 @72:50
+    _128 = template("returned ", copy (*_121).side, ", holder ", copy (*_129).side) @72:13
+    _127 = &_128 (argument) @72:13
+    storage_live _131 @72:5
+    _131 = call builtin println(move _127) -> bb78 @72:5
   bb78:
-    storage_dead _124 @72:5
-    storage_dead _123 @72:5
-    storage_live _128 @73:15
-    storage_live _129 @73:15
-    _129 = share _1 @73:15
-    _128 = unbox move _129 @73:15
-    storage_live _130 @73:5
-    _130 = call main::printSide(move _128) -> bb79 @73:5
+    storage_dead _131 @72:5
+    storage_dead _130 @72:5
+    drop _129 -> bb79 @72:5
   bb79:
-    storage_dead _130 @73:5
-    storage_dead _129 @73:5
-    storage_dead _128 @73:5
-    storage_live _131 @74:13
-    storage_live _132 @74:13
-    storage_live _133 @74:15
-    storage_live _134 @74:15
-    _134 = share _107 @74:15
-    _133 = call main::Square.toString(move _134) -> bb80 @74:15
+    storage_dead _129 @72:5
+    drop _128 -> bb80 @72:5
   bb80:
-    storage_live _135 @74:15
-    _135 = &_133 (operator) @74:15
-    storage_live _136 @74:23
-    storage_live _137 @74:23
-    _137 = share _117 @74:23
-    _136 = call main::Square.toString(move _137) -> bb81 @74:23
+    storage_dead _128 @72:5
+    storage_dead _127 @72:5
+    storage_live _132 @73:15
+    storage_live _133 @73:15
+    _133 = share _1 @73:15
+    _132 = unbox move _133 @73:15
+    storage_live _134 @73:5
+    _134 = call main::printSide(move _132) -> bb81 @73:5
   bb81:
-    storage_live _138 @74:23
-    _138 = &_136 (operator) @74:23
-    _132 = template(move _135, " ", move _138) @74:13
-    _131 = &_132 (argument) @74:13
-    storage_live _139 @74:5
-    _139 = call builtin println(move _131) -> bb82 @74:5
+    storage_dead _134 @73:5
+    storage_dead _133 @73:5
+    storage_dead _132 @73:5
+    storage_live _135 @74:13
+    storage_live _136 @74:13
+    storage_live _137 @74:15
+    storage_live _138 @74:15
+    _138 = share _111 @74:15
+    _137 = call main::Square.toString(move _138) -> bb82 @74:15
   bb82:
+    storage_live _139 @74:15
+    _139 = &_137 (operator) @74:15
+    storage_live _140 @74:23
+    storage_live _141 @74:23
+    _141 = share _121 @74:23
+    _140 = call main::Square.toString(move _141) -> bb83 @74:23
+  bb83:
+    storage_live _142 @74:23
+    _142 = &_140 (operator) @74:23
+    _136 = template(move _139, " ", move _142) @74:13
+    _135 = &_136 (argument) @74:13
+    storage_live _143 @74:5
+    _143 = call builtin println(move _135) -> bb84 @74:5
+  bb84:
+    storage_dead _143 @74:5
+    storage_dead _142 @74:5
+    storage_dead _141 @74:5
+    drop _140 -> bb85 @74:5
+  bb85:
+    storage_dead _140 @74:5
     storage_dead _139 @74:5
     storage_dead _138 @74:5
+    drop _137 -> bb86 @74:5
+  bb86:
     storage_dead _137 @74:5
-    drop _136 -> bb83 @74:5
-  bb83:
+    drop _136 -> bb87 @74:5
+  bb87:
     storage_dead _136 @74:5
     storage_dead _135 @74:5
-    storage_dead _134 @74:5
-    drop _133 -> bb84 @74:5
-  bb84:
-    storage_dead _133 @74:5
-    drop _132 -> bb85 @74:5
-  bb85:
-    storage_dead _132 @74:5
-    storage_dead _131 @74:5
     _0 = const () @31:12
-    drop _117 -> bb86 @75:1
-  bb86:
-    storage_dead _117 @75:1
-    drop _107 -> bb87 @75:1
-  bb87:
-    storage_dead _107 @75:1
-    drop _99 -> bb88 @75:1
+    drop _121 -> bb88 @75:1
   bb88:
-    storage_dead _99 @75:1
-    drop _80 -> bb89 @75:1
+    storage_dead _121 @75:1
+    drop _111 -> bb89 @75:1
   bb89:
-    storage_dead _80 @75:1
-    storage_dead _44 @75:1
-    drop _33 -> bb90 @75:1
+    storage_dead _111 @75:1
+    drop _103 -> bb90 @75:1
   bb90:
-    storage_dead _33 @75:1
-    drop _21 -> bb91 @75:1
+    storage_dead _103 @75:1
+    drop _84 -> bb91 @75:1
   bb91:
-    storage_dead _21 @75:1
-    drop _18 -> bb92 @75:1
+    storage_dead _84 @75:1
+    storage_dead _44 @75:1
+    drop _33 -> bb92 @75:1
   bb92:
+    storage_dead _33 @75:1
+    drop _21 -> bb93 @75:1
+  bb93:
+    storage_dead _21 @75:1
+    drop _18 -> bb94 @75:1
+  bb94:
     storage_dead _18 @75:1
     storage_dead _3 @75:1
-    drop _1 -> bb93 @75:1
-  bb93:
+    drop _1 -> bb95 @75:1
+  bb95:
     storage_dead _1 @75:1
     return @31:1

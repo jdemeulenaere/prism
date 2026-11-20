@@ -24,11 +24,13 @@ fun main::f(_1: Any): Int @3:1
   local _21 s: String (user)
   local _22 element#3: Any? (user)
   local _23: &Any (temporary)
-  local _24: &Any (temporary)
-  local _25: Any (temporary)
-  local _26: Int (temporary)
-  local _27: Int (temporary)
-  local _28: &String (temporary)
+  local _24 element#3: Any? (user)
+  local _25: &Any (temporary)
+  local _26 element#3: Any? (user)
+  local _27: Any (temporary)
+  local _28: Int (temporary)
+  local _29: Int (temporary)
+  local _30: &String (temporary)
   bb0:
     storage_live _2 @4:5
     _2 = const 0 @4:13
@@ -87,7 +89,7 @@ fun main::f(_1: Any): Int @3:1
     storage_dead _16 @5:5
     goto -> bb2 @5:5
   bb12:
-    drop _11 -> bb32 @5:5
+    drop _11 -> bb34 @5:5
   bb13:
     storage_live _17 @5:5
     _17 = &_3 (receiver) @5:5
@@ -117,10 +119,10 @@ fun main::f(_1: Any): Int @3:1
     goto -> bb12 @5:5
   bb20:
     storage_live _21 @5:5
-    storage_live _22 @5:5
     storage_live _24 @5:5
-    _24 = &_11 (receiver) @5:5
-    _22 = call builtin arrayListNext(move _24, copy _5, copy _6) -> bb27 @5:5
+    storage_live _25 @5:5
+    _25 = &_11 (receiver) @5:5
+    _24 = call builtin arrayListNext(move _25, copy _5, copy _6) -> bb28 @5:5
   bb21:
     goto -> bb12 @5:5
   bb22:
@@ -131,46 +133,54 @@ fun main::f(_1: Any): Int @3:1
     storage_dead _19 @5:5
     storage_dead _18 @5:5
     storage_live _21 @5:5
-    storage_live _22 @5:5
-    storage_live _25 @5:15
-    _25 = share _11 @5:15
-    _22 = call interface prism/collections/iterator::Iterator.next[1](move _25) -> bb28 @5:15
+    storage_live _26 @5:5
+    storage_live _27 @5:15
+    _27 = share _11 @5:15
+    _26 = call interface prism/collections/iterator::Iterator.next[1](move _27) -> bb30 @5:15
   bb24:
     storage_dead _19 @5:5
     storage_dead _18 @5:5
     goto -> bb12 @5:5
   bb25:
-    _21 = unbox move _22 @5:15
-    drop _22 -> bb29 @5:5
+    storage_live _28 @5:19
+    _28 = copy _2 @5:19
+    storage_live _29 @5:24
+    storage_live _30 @5:24
+    _30 = &_21 (receiver) @5:24
+    _29 = call builtin length(move _30) -> bb32 @5:24
   bb26:
     storage_dead _23 @5:5
     _5 = copy _5 + const 1 @5:5
-    goto -> bb25 @5:5
+    _21 = unbox move _22 @5:15
+    drop _22 -> bb27 @5:5
   bb27:
-    storage_dead _24 @5:5
-    _5 = copy _5 + const 1 @5:5
+    storage_dead _22 @5:5
     goto -> bb25 @5:5
   bb28:
     storage_dead _25 @5:5
-    goto -> bb25 @5:5
+    _5 = copy _5 + const 1 @5:5
+    _21 = unbox move _24 @5:15
+    drop _24 -> bb29 @5:5
   bb29:
-    storage_dead _22 @5:5
-    storage_live _26 @5:19
-    _26 = copy _2 @5:19
-    storage_live _27 @5:24
-    storage_live _28 @5:24
-    _28 = &_21 (receiver) @5:24
-    _27 = call builtin length(move _28) -> bb30 @5:24
+    storage_dead _24 @5:5
+    goto -> bb25 @5:5
   bb30:
-    _2 = move _26 + move _27 @5:19
-    storage_dead _28 @5:19
-    storage_dead _27 @5:19
-    storage_dead _26 @5:19
-    drop _21 -> bb31 @5:19
+    storage_dead _27 @5:5
+    _21 = unbox move _26 @5:15
+    drop _26 -> bb31 @5:5
   bb31:
+    storage_dead _26 @5:5
+    goto -> bb25 @5:5
+  bb32:
+    _2 = move _28 + move _29 @5:19
+    storage_dead _30 @5:19
+    storage_dead _29 @5:19
+    storage_dead _28 @5:19
+    drop _21 -> bb33 @5:19
+  bb33:
     storage_dead _21 @5:19
     goto -> bb2 @5:5
-  bb32:
+  bb34:
     storage_dead _11 @5:5
     storage_dead _9 @5:5
     storage_dead _8 @5:5
@@ -178,11 +188,11 @@ fun main::f(_1: Any): Int @3:1
     storage_dead _6 @5:5
     storage_dead _5 @5:5
     storage_dead _4 @5:5
-    drop _3 -> bb33 @5:5
-  bb33:
+    drop _3 -> bb35 @5:5
+  bb35:
     storage_dead _3 @5:5
     _0 = copy _2 @6:12
     storage_dead _2 @6:5
-    drop _1 -> bb34 @3:1
-  bb34:
+    drop _1 -> bb36 @3:1
+  bb36:
     return @3:1
