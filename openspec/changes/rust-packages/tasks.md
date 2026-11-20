@@ -3,7 +3,7 @@
 Each group is one commit or a few, green on its own (`cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets`, `cargo test --workspace` read from its `test result:` lines), and ends with `cold_start_timing` and `compile_timing` run with `PRISM_ASSERT_TIMING=1` (D8's first row).
 
 ## 1. Reconciliation
-- [ ] 1.1 Reread `docs/design/interop.md` sections 1, 2, 5 and 6 and `design.md` against `main`; write the MODIFIED deltas the proposal lists; verify `openspec validate rust-packages --strict`
+- [x] 1.1 Reread `docs/design/interop.md` sections 1, 2, 5 and 6 and `design.md` against `main`; write the MODIFIED deltas the proposal lists; verify `openspec validate rust-packages --strict`
 
 ## 2. The Rust crates
 - [ ] 2.1 `crates/prism-rust` (the conversion traits with their record constants, the runtime table's handle) and `crates/prism-rust-macros` (`#[export]` on a `pub fn` over D2's types; an unsupported type is a compile error that names it)
