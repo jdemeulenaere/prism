@@ -181,9 +181,12 @@ struct Record {
 /// 4.5 % lighter and allocates 2, and the typing frame 5.5 % lighter, since `state-objects` D11:
 /// a loop over a state list walks its `ArrayList` in place, where the cursor protocol called the
 /// list's own instances; the toggle's `LeftCount` counts through `Iterable.count`, whose loop
-/// made a `StateListIterator` before D11.
+/// made a `StateListIterator` before D11. The counter's click is 2.2 % lighter since
+/// `shared-function-values` group 2 (first step): function values are one-word closure object
+/// references passed in a register, dropping inline without glue calls, and locals holding
+/// static or borrowing closures emit no drop or shadow record at scope exit.
 const COUNTER_CLICK: Record = Record {
-    instructions: 66_913,
+    instructions: 65_459,
     allocations: 2,
 };
 const TODO_TOGGLE: Record = Record {
