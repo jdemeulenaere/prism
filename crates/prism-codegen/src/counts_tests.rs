@@ -953,3 +953,98 @@ fn r3_does_not_move_lent_arguments_after_constants_or_boxes() {
         );
     }
 }
+
+/// Regression for stale `shared_by` in R3 `hand_on()`: when a run shares a local `l` twice
+/// (`_t1 = share l` consumed into `Pair`'s owned parameter, then `_t2 = share l` NOT consumed —
+/// e.g. `(l as Any) is Sub` in default mode, or `side(l)` under `-lent`), consuming `_t1` must
+/// not mark `_t2`'s newer pending hand-on as consumed.
+#[test]
+fn r3_does_not_mark_second_unconsumed_share_via_stale_shared_by() {
+    let source = "
+        open class Base(val id: Int)
+        class Sub(id: Int) : Base(id)
+        class Pair(val a: Base, val flag: Boolean)
+        class PairInt(val a: Base, val n: Int)
+        fun side(x: Base): Int = x.id + 1
+
+        fun withTypeTest(): Int {
+            val l = Sub(42)
+            val p = Pair(l, (l as Any) is Sub)
+            return if (p.flag) p.a.id else -1
+        }
+
+        fun withLentSideCall(): Int {
+            val l = Sub(42)
+            val p = PairInt(l, side(l))
+            return p.a.id + p.n
+        }
+    ";
+    let mir = lower_source(source);
+    let cases = [
+        ("withTypeTest", Mode::all()),
+        (
+            "withLentSideCall",
+            Mode::parse(Some("-lent"), None, None).unwrap(),
+        ),
+    ];
+    for (name, mode) in cases {
+        let counted = count_file(&mir, &mode, &Decisions::default());
+        let (id, body) = counted
+            .bodies
+            .iter()
+            .find(|(_, body)| matches!(&body.owner, BodyOwner::Function(path) if path.name == name))
+            .unwrap_or_else(|| panic!("missing {}", name));
+        let recorded = crate::record_candidates(body, &counted.types);
+        let violations = verify_counted(&counted, id, Some(&recorded), &crate::external_raises);
+        assert!(
+            violations.is_empty(),
+            "{}: {}\n{}",
+            name,
+            violations.join("\n"),
+            counted.dump()
+        );
+
+        // Verify in-place `body_counts_in` agrees and makes zero handed-share decisions for `l`.
+        let composed_body = &mir.bodies[id];
+        let continued = prism_mir::counts::continued_blocks(composed_body);
+        let in_place =
+            prism_mir::counts::body_counts_in(&mir, id, &continued, &mode, &Decisions::default());
+        let local_l = body
+            .locals
+            .iter()
+            .find_map(|(local, declaration)| {
+                (declaration.name.as_deref() == Some("l")).then_some(local)
+            })
+            .expect("local l");
+        let kept_drop = body.blocks.iter().any(|(_, data)| {
+            matches!(
+                &data.terminator.kind,
+                TerminatorKind::Drop { place, .. } if place.as_local() == Some(local_l)
+            )
+        });
+        assert!(
+            kept_drop,
+            "{} must keep drop of l (must not move non-consuming second share):\n{}",
+            name,
+            counted.dump()
+        );
+        // Every non-lent share of `l` must stay a share, not become a handed-on move.
+        for (_, data) in composed_body.blocks.iter() {
+            for statement in &data.statements {
+                if let StatementKind::Assign(place, rvalue) = &statement.kind {
+                    if let (Some(target), Rvalue::Share(of)) = (place.as_local(), &**rvalue) {
+                        if of.as_local() == Some(local_l) {
+                            assert!(
+                                !in_place.is_handed_share(target),
+                                "{} must not hand {} = share l on:\n{}",
+                                name,
+                                target.0,
+                                counted.dump()
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

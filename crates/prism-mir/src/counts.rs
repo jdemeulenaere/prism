@@ -716,9 +716,18 @@ thread_local! {
 fn with_scratch<R>(run: impl FnOnce(&mut CountScratch) -> R) -> R {
     COUNT_SCRATCH.with(|cell| {
         if let Ok(mut scratch) = cell.try_borrow_mut() {
-            let result = run(&mut scratch);
-            scratch.maybe_shrink();
-            result
+            struct Guard<'a>(&'a mut CountScratch);
+            impl Drop for Guard<'_> {
+                fn drop(&mut self) {
+                    if std::thread::panicking() {
+                        *self.0 = CountScratch::default();
+                    } else {
+                        self.0.maybe_shrink();
+                    }
+                }
+            }
+            let guard = Guard(&mut scratch);
+            run(guard.0)
         } else {
             let mut scratch = CountScratch::default();
             run(&mut scratch)
@@ -2788,6 +2797,7 @@ pub struct HandOn {
 #[derive(Clone, Copy)]
 struct PendingHandOn {
     share: (BlockId, usize),
+    root: LocalId,
     target: LocalId,
     consumed: bool,
 }
@@ -3069,10 +3079,11 @@ fn hand_on(
                    pending_pool: &mut [PendingHandOn],
                    shared_by: &[u32],
                    temporary: LocalId| {
-        if let Some(root) = shared_by[temporary.0 as usize].checked_sub(1) {
-            let slot = pending_slot[root as usize];
-            if slot != 0 {
-                pending_pool[(slot - 1) as usize].consumed = true;
+        let slot = shared_by[temporary.0 as usize];
+        if slot != 0 {
+            let entry = &mut pending_pool[(slot - 1) as usize];
+            if pending_slot[entry.root.0 as usize] == slot {
+                entry.consumed = true;
             }
         }
     };
@@ -3130,16 +3141,17 @@ fn hand_on(
                                     && !t_info.is_lent()
                                     && is_r3_source(locals[of.local.0 as usize])
                                 {
-                                    let slot_idx = pending_pool.len() as u32;
+                                    let slot = pending_pool.len() as u32 + 1;
                                     pending_pool.push(PendingHandOn {
                                         share: (block, index),
+                                        root: of.local,
                                         target: t,
                                         consumed: false,
                                     });
-                                    pending_slot[of.local.0 as usize] = slot_idx + 1;
+                                    pending_slot[of.local.0 as usize] = slot;
                                     opened.push(of.local);
                                     open_pending = 1;
-                                    shared_by[t.0 as usize] = of.local.0 + 1;
+                                    shared_by[t.0 as usize] = slot;
                                     marked.push(t);
                                     remaining_shares = remaining_shares.saturating_sub(1);
                                 }
@@ -3173,11 +3185,12 @@ fn hand_on(
                     if touch == Touch::Move && !hands_to_temporary {
                         consume(pending_slot, pending_pool, shared_by, local);
                     }
-                    // The temporary of a pending share is no alias of its root: its own
-                    // mentions are its consumption, or uses of the count it holds.
-                    if shared_by[local.0 as usize] == 0 {
-                        cancel(pending_slot, &mut open_pending, local);
-                    }
+                    // Unconditionally cancel any pending share of `local` (even when `local` is
+                    // itself the target temporary of an earlier share, so `Temporary` R3 sources
+                    // are still cancelled when later read). Since non-lent temporaries never
+                    // appear in `roots`, cancelling `local` never cancels an ancestor's pending
+                    // share.
+                    cancel(pending_slot, &mut open_pending, local);
                 });
                 if let StatementKind::Assign(place, rvalue) = &statement.kind {
                     // A temporary the share's temporary is handed to whole (an upcast, a
@@ -3192,13 +3205,16 @@ fn hand_on(
                         | Rvalue::Box(Operand::Move(from, _)),
                     ) = (hands_to_temporary, place.as_local(), &**rvalue)
                     {
-                        if from.projections.is_empty() && locals[to.0 as usize].writes() == 1 {
-                            let from_root = shared_by[from.local.0 as usize];
-                            if from_root != 0 {
+                        if from.projections.is_empty()
+                            && locals[to.0 as usize].writes() == 1
+                            && !locals[to.0 as usize].is_lent()
+                        {
+                            let from_slot = shared_by[from.local.0 as usize];
+                            if from_slot != 0 {
                                 if shared_by[to.0 as usize] == 0 {
                                     marked.push(to);
                                 }
-                                shared_by[to.0 as usize] = from_root;
+                                shared_by[to.0 as usize] = from_slot;
                             }
                         }
                     }
@@ -3210,9 +3226,10 @@ fn hand_on(
                                 && !t_info.is_lent()
                                 && is_r3_source(locals[of.local.0 as usize])
                             {
-                                let slot_idx = pending_pool.len() as u32;
+                                let slot = pending_pool.len() as u32 + 1;
                                 pending_pool.push(PendingHandOn {
                                     share: (block, index),
+                                    root: of.local,
                                     target: t,
                                     consumed: false,
                                 });
@@ -3220,11 +3237,11 @@ fn hand_on(
                                     open_pending += 1;
                                     opened.push(of.local);
                                 }
-                                pending_slot[of.local.0 as usize] = slot_idx + 1;
+                                pending_slot[of.local.0 as usize] = slot;
                                 if shared_by[t.0 as usize] == 0 {
                                     marked.push(t);
                                 }
-                                shared_by[t.0 as usize] = of.local.0 + 1;
+                                shared_by[t.0 as usize] = slot;
                                 remaining_shares = remaining_shares.saturating_sub(1);
                             }
                         }
@@ -3276,9 +3293,7 @@ fn hand_on(
                     ..
                 } => {
                     if let Callee::Value(place, _) = callee {
-                        if shared_by[place.local.0 as usize] == 0 {
-                            cancel(pending_slot, &mut open_pending, place.local);
-                        }
+                        cancel(pending_slot, &mut open_pending, place.local);
                     }
                     for (argument_index, argument) in arguments.iter().enumerate() {
                         // Use the true argument index in `arguments`, not an index into a
@@ -3288,23 +3303,17 @@ fn hand_on(
                             if touch == Touch::Move && !lent_argument {
                                 consume(pending_slot, pending_pool, shared_by, local);
                             }
-                            if shared_by[local.0 as usize] == 0 {
-                                cancel(pending_slot, &mut open_pending, local);
-                            }
+                            cancel(pending_slot, &mut open_pending, local);
                         });
                     }
-                    if shared_by[destination.local.0 as usize] == 0 {
-                        cancel(pending_slot, &mut open_pending, destination.local);
-                    }
+                    cancel(pending_slot, &mut open_pending, destination.local);
                 }
                 _ => {
                     visit_all_terminator_touches(terminator, |local, touch| {
                         if touch == Touch::Move {
                             consume(pending_slot, pending_pool, shared_by, local);
                         }
-                        if shared_by[local.0 as usize] == 0 {
-                            cancel(pending_slot, &mut open_pending, local);
-                        }
+                        cancel(pending_slot, &mut open_pending, local);
                     });
                 }
             }
@@ -5420,5 +5429,185 @@ mod tests {
         assert!(scratch.roots.iter().all(|&v| v == 0));
         assert!(scratch.pending_slot.iter().all(|&v| v == 0));
         assert!(scratch.shared_by.iter().all(|&v| v == 0));
+    }
+
+    #[test]
+    fn with_scratch_resets_cleanly_after_caught_panic() {
+        let panicked = std::panic::catch_unwind(|| {
+            with_scratch(|scratch| {
+                scratch.pending_slot.resize(4, 99);
+                scratch.shared_by.resize(4, 77);
+                panic!("simulated panic mid-pass");
+            });
+        });
+        assert!(panicked.is_err());
+        with_scratch(|scratch| {
+            assert!(scratch.pending_slot.iter().all(|&v| v == 0));
+            assert!(scratch.shared_by.iter().all(|&v| v == 0));
+            assert!(scratch.windows.slot.iter().all(|&v| v == 0));
+            assert!(scratch.temp_state.iter().all(|&v| v == 0));
+            assert!(scratch.roots.iter().all(|&v| v == 0));
+        });
+    }
+
+    /// Regression for the `shared_by` / `cancel` bug on `Temporary` R3 sources: when `_2 = share
+    /// _1` sets `shared_by[_2]`, `_3 = share _2` opens a pending hand-on on `_2`, `drop _1`
+    /// releases `_1`, `Dropper(move _3)` consumes `_3`, and `_0 = copy (*_2).id` reads `_2`
+    /// before `drop _2`, `cancel(_2)` must run unconditionally so `_3 = share _2` stays a share
+    /// rather than moving `_2` before its read.
+    #[test]
+    fn r3_cancels_temporary_source_after_earlier_share_and_passes_verify_counted() {
+        let mut file = small_file();
+        file.phase = MirPhase::Composed;
+        let boxed_id = prism_typed_tree::NominalId::new("main", "Boxed");
+        file.types.insert_definition(
+            boxed_id.clone(),
+            prism_typed_tree::TypeDef::Struct {
+                parameters: Vec::new(),
+                fields: vec![("id".to_string(), false, Type::Int)],
+            },
+        );
+        file.types.insert_marker(boxed_id.clone(), None, Vec::new());
+        let rc_boxed = Type::Rc(Box::new(Type::plain_struct(boxed_id)));
+        let body = &mut file.bodies[BodyId(0)];
+        body.argument_count = 0;
+        body.locals = prism_typed_tree::Arena::new();
+        let ret = body.locals.alloc(local(Type::Int, LocalKind::Return, None));
+        let l1 = body
+            .locals
+            .alloc(local(rc_boxed.clone(), LocalKind::User, Some("l1")));
+        let t2 = body
+            .locals
+            .alloc(local(rc_boxed.clone(), LocalKind::Temporary, None));
+        let t3 = body
+            .locals
+            .alloc(local(rc_boxed.clone(), LocalKind::Temporary, None));
+        let dropped_res = body
+            .locals
+            .alloc(local(Type::Unit, LocalKind::Temporary, None));
+        assert_eq!(ret, LocalId(0));
+        assert_eq!(l1, LocalId(1));
+        assert_eq!(t2, LocalId(2));
+        assert_eq!(t3, LocalId(3));
+
+        body.blocks = prism_typed_tree::Arena::new();
+        // bb0: storage_live _1; _1 = call main::makeBoxed() -> bb1
+        body.blocks.alloc(BasicBlock {
+            statements: vec![statement(StatementKind::StorageLive(l1))],
+            terminator: terminator(TerminatorKind::Call {
+                callee: Callee::Function(DeclarationPath::new("main", "makeBoxed")),
+                arguments: Vec::new(),
+                parameters: Vec::new(),
+                parameter_kinds: Vec::new(),
+                type_arguments: Vec::new(),
+                destination: Place::local(l1),
+                target: Some(BlockId(1)),
+                is_compose: false,
+                owned_parameters: OwnedParameters::None,
+            }),
+        });
+        // bb1: _2 = share _1; _3 = share _2; drop _1 -> bb2
+        body.blocks.alloc(BasicBlock {
+            statements: vec![
+                statement(StatementKind::StorageLive(t2)),
+                statement(StatementKind::Assign(
+                    Place::local(t2),
+                    Box::new(Rvalue::Share(Place::local(l1))),
+                )),
+                statement(StatementKind::StorageLive(t3)),
+                statement(StatementKind::Assign(
+                    Place::local(t3),
+                    Box::new(Rvalue::Share(Place::local(t2))),
+                )),
+            ],
+            terminator: terminator(TerminatorKind::Drop {
+                place: Place::local(l1),
+                target: BlockId(2),
+            }),
+        });
+        // bb2: storage_dead _1; _4 = call main::Dropper(move _3) -> bb3
+        body.blocks.alloc(BasicBlock {
+            statements: vec![
+                statement(StatementKind::StorageDead(l1)),
+                statement(StatementKind::StorageLive(dropped_res)),
+            ],
+            terminator: terminator(TerminatorKind::Call {
+                callee: Callee::Function(DeclarationPath::new("main", "Dropper")),
+                arguments: vec![Operand::Move(Place::local(t3), Span::default())],
+                parameters: vec![rc_boxed],
+                parameter_kinds: vec![prism_ast::ParameterKind::Plain],
+                type_arguments: Vec::new(),
+                destination: Place::local(dropped_res),
+                target: Some(BlockId(3)),
+                is_compose: false,
+                owned_parameters: OwnedParameters::All,
+            }),
+        });
+        // bb3: storage_dead _4; storage_dead _3; _0 = copy (*_2).id; drop _2 -> bb4
+        body.blocks.alloc(BasicBlock {
+            statements: vec![
+                statement(StatementKind::StorageDead(dropped_res)),
+                statement(StatementKind::StorageDead(t3)),
+                statement(StatementKind::Assign(
+                    Place::local(ret),
+                    Box::new(Rvalue::Use(Operand::Copy(
+                        Place::local(t2)
+                            .project(Projection::Deref)
+                            .project(Projection::Field(0)),
+                        Span::default(),
+                    ))),
+                )),
+            ],
+            terminator: terminator(TerminatorKind::Drop {
+                place: Place::local(t2),
+                target: BlockId(4),
+            }),
+        });
+        // bb4: storage_dead _2; return
+        body.blocks.alloc(BasicBlock {
+            statements: vec![statement(StatementKind::StorageDead(t2))],
+            terminator: terminator(TerminatorKind::Return),
+        });
+
+        let mode = Mode::all();
+        let continued = continued_blocks(&file.bodies[BodyId(0)]);
+        let in_place = body_counts_in(&file, BodyId(0), &continued, &mode, &Decisions::default());
+        assert!(
+            !in_place.is_handed_share(t3),
+            "R3 must not move _2 into _3 while _2 is still read after Dropper(move _3)"
+        );
+        assert!(
+            !in_place.skips_drop(BlockId(3)),
+            "R3 must keep drop _2 after _0 = copy (*_2).id"
+        );
+
+        let counted = count_file(&file, &mode, &Decisions::default());
+        let none = |_: &DeclarationPath| false;
+        let violations = verify_counted(&counted, BodyId(0), None, &none);
+        assert!(
+            violations.is_empty(),
+            "counted MIR must verify cleanly:\n{}\n{}",
+            violations.join("\n"),
+            counted.dump()
+        );
+        // Confirm `_3 = share _2` stayed a share and `drop _2` stayed in bb3.
+        assert!(
+            matches!(
+                &counted.bodies[BodyId(0)].blocks[BlockId(1)].statements[3].kind,
+                StatementKind::Assign(place, rvalue)
+                    if place.as_local() == Some(t3)
+                        && matches!(&**rvalue, Rvalue::Share(of) if of.as_local() == Some(t2))
+            ),
+            "_3 = share _2 must stay a share:\n{}",
+            counted.dump()
+        );
+        assert!(
+            matches!(
+                &counted.bodies[BodyId(0)].blocks[BlockId(3)].terminator.kind,
+                TerminatorKind::Drop { place, .. } if place.as_local() == Some(t2)
+            ),
+            "drop _2 must stay in bb3:\n{}",
+            counted.dump()
+        );
     }
 }

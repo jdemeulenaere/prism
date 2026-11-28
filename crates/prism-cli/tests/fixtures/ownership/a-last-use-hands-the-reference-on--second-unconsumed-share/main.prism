@@ -1,0 +1,33 @@
+// expect: ok
+// run: 0
+// A local shared twice in one run where the first share is consumed by an owned constructor
+// parameter and the second share is non-consuming (`(l as Any) is Sub` or a lent argument):
+// R3 must not turn the second share into a move via stale `shared_by` tracking.
+import /prism/core
+
+open class Base(val id: Int)
+
+class Sub(id: Int) : Base(id)
+
+class Pair(val a: Base, val flag: Boolean)
+
+class PairInt(val a: Base, val n: Int)
+
+fun side(x: Base): Int = x.id + 1
+
+fun withTypeTest(): Int {
+    val l = Sub(42)
+    val p = Pair(l, (l as Any) is Sub)
+    return if (p.flag) p.a.id else -1
+}
+
+fun withLentSideCall(): Int {
+    val l = Sub(42)
+    val p = PairInt(l, side(l))
+    return p.a.id + p.n
+}
+
+fun main() {
+    println(withTypeTest())
+    println(withLentSideCall())
+}

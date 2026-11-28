@@ -1282,7 +1282,10 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 // What a call is lent stays the caller's, and recorded, until the call returned.
                 let is_held = match &held_locals {
                     Some(set) => set.contains(&local),
-                    None => self.held.contains(place),
+                    None => self
+                        .held
+                        .iter()
+                        .any(|held| crate::shadow::owned_local(held) == Some(local)),
                 };
                 if is_held {
                     continue;
