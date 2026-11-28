@@ -24,7 +24,7 @@ Any `.prism` source file MUST compile independently into native machine code, wi
 - **THEN** the first file checks, and the second reports `E4001` for `mutableMapOf` with help naming `import /prism/collections/map_of` (user decision 2026-11-16, D-021)
 
 ### Requirement: Zero Mandatory Build Files and Zero Marker Files
-A Prism workspace MUST require no build configuration files and no marker files (`.prism-root`, `.git`). The build graph MUST be readable from the files themselves: a file's dependencies are the files its import lines name, `import /core/fmt` from the root, `import doo` beside the importing file, one file per name of a group (`import /a/{b, c}`), and the library's member files, which declare the members of the built-in types and the twelve collection interfaces (`/prism/core/primitives`, `/prism/core/conversions` and `/prism/core/bits`; `/prism/collections/iterator`, `iterable`, `collection`, `list`, `set` and `maps`; user, 2026-11-16, D-021), with no index of a directory and no analysis of the names a file uses. The members of the built-in types are inputs of every workspace file; the declaration files of the collection interfaces are inputs of a workspace file whose text holds `Iter`, `Collection`, `List`, `Set` or `Map`, one of which each of the twelve names contains, and of no other, so that a program that names no collection reads none of them (the owner, 2026-11-16). No other file is an input of a file whose import lines do not name it.
+A Prism workspace MUST require no build configuration files and no marker files (`.prism-root`, `.git`). The build graph MUST be readable from the files themselves: a file's dependencies are the files its import lines name, `import /core/fmt` from the root, `import doo` beside the importing file, one file per name of a group (`import /a/{b, c}`), the library's member files, which declare the members of the built-in types and the twelve collection interfaces (`/prism/core/primitives`, `/prism/core/conversions` and `/prism/core/bits`; `/prism/collections/iterator`, `iterable`, `collection`, `list`, `set` and `maps`; user, 2026-11-16, D-021), and a crate's directory, whose `Cargo.toml` is Rust's own file, with no index of a directory and no analysis of the names a file uses. The members of the built-in types are inputs of every workspace file; the declaration files of the collection interfaces are inputs of a workspace file whose text holds `Iter`, `Collection`, `List`, `Set` or `Map`, one of which each of the twelve names contains, and of no other, so that a program that names no collection reads none of them (the owner, 2026-11-16). No other file is an input of a file whose import lines do not name it.
 
 #### Scenario: Pure path workspace root discovery
 - **WHEN** the compiler discovers a project root
@@ -37,6 +37,10 @@ A Prism workspace MUST require no build configuration files and no marker files 
 #### Scenario: A group names one file per name
 - **WHEN** `app/main.prism` declares `import /lib/{text, math}`, and the directory `lib` also holds `draft.prism`, whatever it contains
 - **THEN** the program's files are `app/main.prism`, `lib/text.prism` and `lib/math.prism`, and `lib/draft.prism` is never read
+
+#### Scenario: A crate needs no Prism file
+- **WHEN** `ui/main.prism` declares `import /core` and `core/` holds a crate's `Cargo.toml` and sources
+- **THEN** the program builds with no other file in the workspace, and the compiler creates no file in it
 
 #### Scenario: A program that names no collection reads no interface file
 - **WHEN** `fun main() { println(1) }` with `import /prism/core` is checked with `--explain-cache`, and then a file declaring `fun f(s: Set<Int>): Int = s.size`

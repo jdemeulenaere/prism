@@ -8,7 +8,7 @@ A `WordArray` or `IntArray` read, write and `size` MUST be MIR rvalues and state
 - **THEN** the body holds an `array_get` and an `array_set` statement, and no call of a list built-in
 
 ### Requirement: For Loops Over Interfaces Branch on ArrayList
-A `for` loop whose iterable's static type is `ArrayList` or an interface it implements MUST evaluate the iterable once, test its class once (`iterationForm`, which gives `0` for an `ArrayList`; its form `1`, a state list, is `state-objects`' D11) and build one loop whose head branches on it once an iteration: `arrayListLength` and `arrayListNext` on an `ArrayList`, else `hasNext()` and `next()`; each test switching to the exit first, both writing one word unboxed once into a variable fresh each iteration.
+A `for` loop whose iterable's static type is `ArrayList` or an interface it implements MUST evaluate the iterable once, test its class once (`iterationForm`: `0` for `ArrayList`, `1` for a state list per `state-objects` D11) and build one loop whose head branches on it once an iteration: `arrayListLength` and `arrayListNext` on `ArrayList`, else `hasNext()` and `next()`, each test switching to the exit first, both writing one word unboxed once into a fresh iteration variable.
 
 #### Scenario: The two loops in MIR
 - **WHEN** `prism dump-mir` runs on `fun f(xs: Iterable<String>): Int { var n = 0; for (s in xs) n += s.length; return n }`
