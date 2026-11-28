@@ -15,7 +15,9 @@
 //! ```
 //!
 //! It fails on a bound only under `PRISM_ASSERT_TIMING=1`, in the default mode; the naive
-//! mode's figures are reported.
+//! mode's figures are reported. Where the platform does not count a thread's instructions (a
+//! hosted virtual machine), each program is still checked for exit status and output and the
+//! bounds are not judged.
 
 use std::path::Path;
 use std::process::Command;
@@ -23,39 +25,39 @@ use std::process::Command;
 const RUNS: usize = 3;
 
 /// The least instructions of `main`'s thread over [`RUNS`] runs of `program` in the counting
-/// mode `mode`, which must print `expected`.
-fn instructions(root: &Path, program: &str, mode: &str, expected: u64) -> u64 {
-    (0..RUNS)
-        .map(|_| {
-            let output = Command::new(env!("CARGO_BIN_EXE_prism"))
-                .env("PRISM_CACHE", "off")
-                .env("PRISM_INSTRUCTION_STATS", "1")
-                .env("PRISM_COUNTS", mode)
-                // The naive mode's library compiled naive too, not the precompiled one.
-                .env(
-                    "PRISM_COUNTS_LIBRARY",
-                    if mode == "naive" { "1" } else { "" },
-                )
-                .args(["run", "--timings", program])
-                .current_dir(root)
-                .output()
-                .expect("failed to run prism");
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            assert_eq!(output.status.code(), Some(0), "{}: {}", program, stderr);
-            assert_eq!(
-                String::from_utf8_lossy(&output.stdout),
-                format!("{}\n", expected),
-                "{}",
-                program
-            );
-            stderr
-                .lines()
-                .find_map(|line| line.strip_prefix("timing: instructions of main "))
-                .and_then(|value| value.trim().parse().ok())
-                .expect("no instruction count: this platform does not count them")
-        })
-        .min()
-        .unwrap()
+/// mode `mode`, which must print `expected`, or `None` when the platform does not count
+/// instructions.
+fn instructions(root: &Path, program: &str, mode: &str, expected: u64) -> Option<u64> {
+    let mut fewest = None::<u64>;
+    for _ in 0..RUNS {
+        let output = Command::new(env!("CARGO_BIN_EXE_prism"))
+            .env("PRISM_CACHE", "off")
+            .env("PRISM_INSTRUCTION_STATS", "1")
+            .env("PRISM_COUNTS", mode)
+            // The naive mode's library compiled naive too, not the precompiled one.
+            .env(
+                "PRISM_COUNTS_LIBRARY",
+                if mode == "naive" { "1" } else { "" },
+            )
+            .args(["run", "--timings", program])
+            .current_dir(root)
+            .output()
+            .expect("failed to run prism");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(0), "{}: {}", program, stderr);
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            format!("{}\n", expected),
+            "{}",
+            program
+        );
+        let count = stderr
+            .lines()
+            .find_map(|line| line.strip_prefix("timing: instructions of main "))
+            .and_then(|value| value.trim().parse::<u64>().ok())?;
+        fewest = Some(fewest.map_or(count, |best| best.min(count)));
+    }
+    fewest
 }
 
 /// One row: what it measures, the program and its baseline under `tests/benchmarks/`, the
@@ -168,20 +170,34 @@ fn count_operations() {
         for mode in ["all", "naive"] {
             let measured = instructions(root, &path(row.program), mode, row.iterations);
             let base = instructions(root, &path(row.baseline), mode, row.iterations);
-            figures.push((measured as f64 - base as f64) / row.iterations as f64);
+            figures.push(
+                measured.zip(base).map(|(measured, base)| {
+                    (measured as f64 - base as f64) / row.iterations as f64
+                }),
+            );
         }
-        println!(
-            "  {}: {:.1} (naive {:.1}; bound {:.0})",
-            row.name, figures[0], figures[1], row.bound
-        );
-        if figures[0] > row.bound {
-            missed.push(format!(
-                "{}: {:.1} over {:.0}",
-                row.name, figures[0], row.bound
-            ));
+        match (figures[0], figures[1]) {
+            (Some(default), Some(naive)) => {
+                println!(
+                    "  {}: {:.1} (naive {:.1}; bound {:.0})",
+                    row.name, default, naive, row.bound
+                );
+                if default > row.bound {
+                    missed.push(format!(
+                        "{}: {:.1} over {:.0}",
+                        row.name, default, row.bound
+                    ));
+                }
+            }
+            _ => {
+                println!(
+                    "  {}: (no instruction count: not judged; bound {:.0})",
+                    row.name, row.bound
+                );
+            }
         }
     }
-    if std::env::var("PRISM_ASSERT_TIMING").is_ok() {
+    if std::env::var_os("PRISM_ASSERT_TIMING").is_some_and(|value| value == "1") {
         assert!(
             missed.is_empty(),
             "over their bounds:\n{}",

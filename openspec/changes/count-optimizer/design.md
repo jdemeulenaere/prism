@@ -496,3 +496,58 @@ The 6,000-function file's 1,024 MB: the stages above keep each function's MIR, t
 - **R3 call argument indexing & counted box hand-offs (`counts.rs`)**: `hand_on` now checks `lends_argument(terminator, argument_index)` against `arguments.iter().enumerate()` directly (fixing the index shift caused by `Operand::Constant` entries omitted from `terminator_touches_into`), and `hands_to_temporary` includes `Rvalue::Box` of counted operands (`counts_tests::r3_does_not_move_lent_arguments_after_constants_or_boxes`).
 - **True refcount-1 self-overwrite**: extended `collections/reading-and-writing-by-index--self-overwrite-and-clear` with refcount-1 self-overwrites on both `ArrayList<Tag>` and boxed `ArrayList<Long>`.
 - **Rebase onto `shared-function-values` (`49c11b53`)**: threaded `&counts.skipped_drops` into `scan_runs` in `lower.rs` and lowered `compile_timing`'s `many-closures` construct record from `527_054` to `509_670` (−3.30 %; `lower` 90,268 → 73,773 from `scan_runs` and unowning closures). Also fixed a quadratic `self.held.contains(place)` scan in `BodyLowering::clear_moved_operands` that surfaced on `arguments-clone` (`lower` ×7.83 → ×3.69 per ×4 in debug instructions; 1,858.5 M → 636.1 M at 4,096) by indexing `self.held` in an `FxHashSet<LocalId>` when a call holds more than 8 lent arguments.
+
+### Stopping point 3 (tasks 7.1–7.4): final bounds, compile overhead, and R3-across-runs decision
+
+Measured on the M4 Pro (release builds) on branch `count-optimizer-group7`.
+
+- **Task 7.1 — `count_timing` and nightly checks**: `count_timing.rs` now treats absent hardware instruction counters cleanly (as `error_timing.rs` does on hosted VMs: every program still runs in both modes and is checked for exit status 0 and exact output, while bounds print `(no instruction count: not judged)` instead of panicking, and `PRISM_ASSERT_TIMING` is checked for `== "1"`). `.github/workflows/nightly.yml` adds `count_timing` (`PRISM_ASSERT_TIMING=1`) beside `error_timing` and the naive-mode injection pass (`PRISM_INJECT=all PRISM_COUNTS=naive PRISM_COUNTS_LIBRARY=1`) beside `Errors injected at every entry` (`count_programs` for 300 s was already present). Final local `count_timing` run (instructions per operation over baseline, least of 3 runs; 6 of 11 bounds met, 5 missed, none loosened):
+
+  | Row | Default | Naive | Bound | Verdict & exact cause of miss |
+  |---|---|---|---|---|
+  | `ArrayList.add` of an `Int`, amortized | 130.0 | 221.2 | ≤ 125 | missed by 5.0: `ArrayList.add` has zero shares, zero drops, and no shadow frame; the 5.0 instructions over D11's model are the two `CheckInitialized` tests on `storage` and interface dispatch |
+  | `xs[i]` through `MutableList<Int>` | 55.0 | 75.1 | ≤ 48 | missed by 7.0: the `ArrayList` fast path of dispatched `get` shares its element local with the owned slow path, so the element is still retained and released (per-path ownership follow-up) |
+  | the index loop over an `ArrayList`, an element | 27.1 | 36.1 | ≤ 36 | **met** (−8.9; improved from 37.0 after the one-step loop) |
+  | map `get`, `Int` keys | 441.2 | 496.2 | ≤ 400 | missed by 41.2: `Any.hashCode` through word dispatch (no in-line immediate hash), plus `HashMap.findEntry`'s three deliberately owned array locals across `key == held` and two shadow frames |
+  | map `get`, `String` keys | 755.1 | 809.2 | ≤ 705 | missed by 50.1: the same `HashMap.get`/`findEntry` frames and array shares plus `String` hashing/equality (down from 769.9 after task 6.2 lent generic `#word` parameters) |
+  | a class value passed down five calls | 0.0 | 148.1 | ≤ 6 | **met** |
+  | a member call | 0.0 | 16.0 | ≤ 4 | **met** |
+  | a direct call in the generic form | 10.0 | 30.0 | ≤ 18 | **met** |
+  | a call through `Comparator<Int>` and a thunk | 37.0 | 59.0 | ≤ 50 | **met** |
+  | a two-level construction | 72.0 | 118.1 | ≤ 55 | missed by 17.0: `Base#init` and `Middle#init` take `this` lent with zero shares/drops and no shadow frame, and `Pair` has zero shares and zero extra drops; the 72.0 over flat `Pair` is zeroed allocation, `Pair`'s own shadow frame guarding `this` across `Middle#init`, the two `#init` calls with stack checks, and hierarchy drop — no count overhead remains |
+  | `h.child.id`, a `var` property of class type | 0.0 | 8.0 | ≤ 10 | **met** (177.0 before group 2) |
+
+- **Task 7.2 — `app_frame_timing`** (`PRISM_FRAME_RUNS=1 PRISM_ASSERT_TIMING=1`, 19 % background CPU): **29 of 30 targets met, 1 missed, 0 undecided.** Every recorded session except the pre-existing `todo resize` miss (`19,480,033`, +9.35 % of `17,814,261`, −50k vs stopping point 2's `19,530,202`, untouched) is within ±0.15 % of its record: counter click 65,559 (+0.15 %), todo toggle 3,708,628 (−0.11 %) back to back and 3,717,964 (+0.14 %) paced, todo typing 6,167,005 (−0.06 %) back to back and 6,178,043 (+0.12 %) paced, counter empty click 9,842 (+0.02 %), todo empty click 1,492,145 (+0.04 %). All median allocations are exact; first frame cold 16.3 ms (bound 25 ms), warm 5.1 ms (bound 20 ms). No frame record moved > 2 %, so none was rewritten.
+
+- **Task 7.3 — Reducing `count` stage overhead and full `compile_timing`**:
+  - *What changed in `crates/prism-mir/src/counts.rs`*: merged `Scan`'s four tables and lent-call/fusion/hand-on eligibility checks into one 8-byte bit-packed `LocalScan` table with exact pass gates; compacted `Windows` in `fuse()` from 80 B/local (with per-local `Vec` drops) to 4 B/local + dense candidate/alias pools; compacted `lend()` from 54 B/local to 8 B/local with a monotonic clock, open-share fast paths, a single-argument call fast path, and early exit before trailing drop-flag blocks; stored direct `parent` `LocalId`s on `Fusion`/`Lending` to populate R3 alias roots in O(|fused| + |lendings|) without rescanning the body and compacted pending hand-ons to 4 B/local; replaced touch/successor `Vec`s with zero-alloc inline visitors and zero-alloc `is_counted`/`is_known_immediate`; reused thread-local `CountScratch` across bodies (`analyze_body` shared by `body_counts_in` and `count_body`). No analysis decision or `verify_counted` check changed.
+  - *Full `compile_timing` with `PRISM_ASSERT_TIMING=1`* (125 shapes, 807 s, load 3.5–5.5 with parallel agent at ~19–20 % CPU): **0 instruction misses across all 125 shapes and all 11 stages**, and **0 `count`-stage misses in either time or instructions** (`count` instruction growth ×4.00–×4.46 per ×4 across all shapes; `string-fields-4096`'s working-set time jump is gone: `count` fell from 41.21 M / 5.9 ms to 20.53 M / 3.9 ms, under the 5 ms floor). (52 wall-time-only misses occurred in untouched stages `mir`/`borrow`/`type`/`lower`/`inst` under ~19–20 % background CPU; every one grew linearly in instructions, e.g. `lower` ×4.00–×4.54, `inst` ×4.07–×4.09.) `library_imports_cost_per_file`, `member_files_cost_per_file`, `programs_of_many_files_compile_in_linear_time`, and `the_precompiled_library_loads_in_linear_time` all passed.
+  - *`count` stage share of `lower`*: **120 of 125 shapes are now ≤ 3.0 % of `lower`** (down from ~36 shapes on `6fcd1860` and 41 at stopping point 2). Only 5 shapes remain above 3.0 %, three of them within 0.2 points (`string-shares` 4.68 % [12.51 % before, 4.68 M / 0.2 ms], `error-edges` 3.99 % [10.29 % before, 7.90 M / 0.9 ms], `moves-and-drops` 3.18 % [9.05 % before, 5.63 M / 0.6 ms], `escaping-handlers` 3.11 % [18.08 M / 2.8 ms], `string-fields` 3.01 % [5.86 % before, 20.53 M / 3.9 ms]). Previously heavy shapes are all well under 3 %: `durable-arguments` 6.18 % → **1.59 %** (435.35 M → 106.70 M, 4.1×), `list-literal` 7.03 % → **1.86 %** (4.74 M → 1.19 M, 4.0×), `counted-calls` 5.43 % → **2.67 %**, `fused-reads` 4.08 % → **2.09 %**, `last-use-moves` 4.18 % → **2.08 %**, `data-class-twins` 4.02 % → **0.99 %**, `collection-literals` 5.66 % → **1.57 %**, `vararg-calls` 5.04 % → **1.44 %**, `index-calls` 5.80 % → **2.58 %**, `iterable-loops` 4.92 % → **2.18 %**.
+  - *Construct records (`constructs_compile_at_their_recorded_cost`)*: all 10 constructs pass within −1.45 % to +0.16 % (`count` is 0.29 %–2.26 % of `lower` on every construct); `statements` moved −2.04 % lighter from `counts.rs` and was re-recorded from `1,081,833` to `1,059,764` instructions/item.
+  - *Backend (`lower` + `clif`) instructions of the four D12 shapes at 4,096* (task 7.7 switched `compile_timing` to `prism`'s pool allocator, so pre-group-1 deltas are stopping point 2's pre-pool comparison against `7b19cb1a`, and post-pool figures compare `6fcd1860` → `8c1fec14`):
+
+    | Shape (4,096) | Pre-pool `lower` vs `7b19cb1a` | `lower` (`6fcd1860` → final) | `clif` (final) | Backend (`lower + clif`) | `count / lower` |
+    |---|---|---|---|---|---|
+    | `moves-and-drops` | +1.7 % | 188.99 → **177.02 M** (−6.33 %) | 342.85 M | 519.87 M | 3.18 % (was 9.05 %) |
+    | `word-locals` | −3.0 % | 296.67 → **288.85 M** (−2.64 %) | 823.24 M | 1,112.09 M | 1.66 % (was 4.17 %) |
+    | `class-objects` | −4.0 % | 4,789.63 → **4,700.49 M** (−1.86 %) | 11,776.52 M | 16,477.01 M | 1.12 % (was 2.71 %) |
+    | `arguments-clone` | −30 % | 121.88 → **120.82 M** (−0.87 %) | 242.02 M | 362.84 M | 1.51 % (was 2.19 %) |
+
+- **Task 7.4 — Decision on liveness-based R3 across runs: NOT worth its compile time.** A backward-liveness probe walked every `Rvalue::Share` in all 2,964 passing fixture entry files (9,851 bodies) and in `examples/apps/todo/main.prism` (411 bodies whole: app + reached library + instances; 46 app-only bodies):
+
+  | Category | Fixtures (5,852 shares) | Todo whole (316 shares) | Todo app-only (39 shares) |
+  |---|---|---|---|
+  | Removed by R1 (lent) | 2,868 (49.0 %) | 202 (63.9 %) | 13 (33.3 %) |
+  | Removed by R2 (fusion) | 92 (1.6 %) | 12 (3.8 %) | 0 (0.0 %) |
+  | Removed by R3 (same-run last-use) | 77 (1.3 %) | 5 (1.6 %) | 1 (2.6 %) |
+  | **Total removed** | **3,037 (51.9 %)** | **219 (69.3 %)** | **14 (35.9 %)** |
+  | Left: projected place (field/property read) | 1,089 (18.6 %) | 45 (14.2 %) | 10 (25.6 %) |
+  | Left: lent / capture / return source (must retain) | 789 (13.5 %) | 37 (11.7 %) | 13 (33.3 %) |
+  | Left: borrowed or exposed source | 221 (3.8 %) | 2 (0.6 %) | 0 (0.0 %) |
+  | Left: eligible whole local, **live** after share | 147 (2.5 %) | 1 (0.3 %) | 0 (0.0 %) |
+  | Left: non-temporary target (e.g. `_0 = share x`, `collection#N`) | 42 live + 86 dead (2.2 %) | 0 live + 2 dead (0.6 %) | 0 (0.0 %) |
+  | Left: **same-run dead owned constructor/init parameter** | **361 (6.2 %)** | **8 (2.5 %)** | **2 (5.1 %)** |
+  | Left: same-run dead `User`/`Temporary` (alias/gap) | 62 (1.1 %) | 0 (0.0 %) | 0 (0.0 %) |
+  | Left: **dead across runs (liveness R3 candidate)** | **18 (0.3 %)** | **2 (0.6 %)** | **0 (0.0 %)** |
+
+  Adding a backward liveness solve and drop-flag elaboration for R3 across runs (~3 % of checking compile time in the migration study, plus drop-flag branches in generated code) would recover only **18 of 5,852 shares (0.3 %)** across the corpus, **2 of 316 (0.6 %)** in the whole `todo` program (both in `prism/collections/index_of_first`), and **0 of 39 (0.0 %)** in the `todo` app's own code. We therefore **keep R3 single-run** and do not add a liveness solve. By contrast, extending same-run R3 to owned constructor/initializer parameters (`LocalKind::Argument`) would recover 20× more dead shares (361 / 6.2 % in fixtures, 8 / 2.5 % in `todo`) in linear time with no liveness solve; recorded in `ROADMAP.md` alongside the `ArrayList.add` fast path / `CheckInitialized` follow-up, in-line immediate hashing for maps, and per-path ownership for dispatched `get`/`next`.

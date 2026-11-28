@@ -112,8 +112,21 @@ jobs:
         if: always()
         run: PRISM_INJECT=all cargo test -p prism-cli --test fixture_tests
 
+      # The same exhaustive injection pass in the naive counting mode with the library
+      # compiled naive (D9 of `count-optimizer`).
+      - name: Errors injected at every entry (naive counts)
+        if: always()
+        run: PRISM_INJECT=all PRISM_COUNTS=naive PRISM_COUNTS_LIBRARY=1 cargo test -p prism-cli --test fixture_tests
+
       # What raised errors cost a program that never raises, against figures recorded with
       # errors fatal, and what a raised error costs (D17 of `error-unwinding`).
       - name: Raised errors
         if: always()
         run: PRISM_ASSERT_TIMING=1 cargo test --release -p prism-cli --test error_timing -- --ignored --nocapture
+
+      # What reference counting costs on the benchmark operations in both counting modes,
+      # against D11's bounds of `count-optimizer` (not judged where the runner does not
+      # count a thread's instructions).
+      - name: Reference count operations
+        if: always()
+        run: PRISM_ASSERT_TIMING=1 cargo test --release -p prism-cli --test count_timing -- --ignored --nocapture
