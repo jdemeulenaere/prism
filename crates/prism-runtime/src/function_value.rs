@@ -97,7 +97,7 @@ unsafe impl Send for Descriptor {}
 #[repr(C, align(16))]
 #[derive(Debug)]
 pub struct FrameClosure<T> {
-    count: u64,
+    count: std::cell::UnsafeCell<u64>,
     descriptor: *const TypeDescriptor,
     pub captures: T,
 }
@@ -106,8 +106,12 @@ impl<T> FrameClosure<T> {
     /// A frame object of `descriptor` holding `captures`.
     pub fn new(descriptor: &'static Descriptor, captures: T) -> FrameClosure<T> {
         debug_assert_eq!(std::mem::size_of::<T>(), descriptor.descriptor.size);
+        debug_assert_eq!(
+            std::mem::offset_of!(FrameClosure<T>, captures),
+            prism_object::HEADER_SIZE
+        );
         FrameClosure {
-            count: FRAME_COUNT_WORD,
+            count: std::cell::UnsafeCell::new(FRAME_COUNT_WORD),
             descriptor: &descriptor.descriptor,
             captures,
         }
@@ -118,16 +122,23 @@ impl<T> FrameClosure<T> {
     /// captures nothing.
     pub fn new_static(descriptor: &'static Descriptor, captures: T) -> FrameClosure<T> {
         FrameClosure {
-            count: STATIC_COUNT_WORD,
+            count: std::cell::UnsafeCell::new(STATIC_COUNT_WORD),
             ..FrameClosure::new(descriptor, captures)
         }
     }
 
     /// The function value that refers to this object, valid while the object is.
     pub fn value(&self) -> FunctionValue {
-        FunctionValue {
-            reference: (&self.captures as *const T).cast_mut().cast(),
-        }
+        // SAFETY: `captures` begins at offset `HEADER_SIZE` after the header, and deriving
+        // the pointer from `self` preserves provenance over the whole object (including its
+        // header when `ObjectHeader::of` steps back by `HEADER_SIZE`).
+        let reference = unsafe {
+            (self as *const Self)
+                .cast::<u8>()
+                .add(prism_object::HEADER_SIZE)
+                .cast_mut()
+        };
+        FunctionValue { reference }
     }
 }
 
@@ -142,6 +153,8 @@ pub struct StaticClosure {
     /// Where the object's reference points: the captures it does not have.
     unused: u64,
 }
+
+const _: () = assert!(std::mem::offset_of!(StaticClosure, unused) == prism_object::HEADER_SIZE);
 
 // SAFETY: the object is static data whose count word is written only by the thread that runs
 // the program, as every object's is.
@@ -159,9 +172,15 @@ impl StaticClosure {
 
     /// The function value that refers to this object.
     pub fn value(&'static self) -> FunctionValue {
-        FunctionValue {
-            reference: (&self.unused as *const u64).cast_mut().cast(),
-        }
+        // SAFETY: `unused` sits at offset `HEADER_SIZE`, and deriving from `self` preserves
+        // provenance over the entire `StaticClosure` including its header.
+        let reference = unsafe {
+            (self as *const Self)
+                .cast::<u8>()
+                .add(prism_object::HEADER_SIZE)
+                .cast_mut()
+        };
+        FunctionValue { reference }
     }
 }
 
@@ -1029,6 +1048,43 @@ mod tests {
             let borrowed = described(8, DESCRIBED, [capture(CAPTURE_ADDRESS, 0)]);
             let kept = FrameClosure::new(borrowed, 0x1000u64).value().share();
             kept.release();
+        }
+        drop(text);
+        assert_eq!(crate::finish(), 0, "nothing is live");
+    }
+
+    #[test]
+    fn distinct_equal_size_closures_do_not_match_as_words() {
+        let _lock = crate::test_lock();
+        crate::output::start(Vec::new(), true);
+        let string_closure = described(8, DESCRIBED, [capture(CAPTURE_STRING, 0)]);
+        let long_closure = described(8, DESCRIBED, [capture(CAPTURE_BITS_64, 0)]);
+        let text = SharedString::new("hello");
+        unsafe {
+            let a = FunctionValue::allocate(string_closure, text.reference());
+            // Share the string since `a` owns it when released.
+            crate::object::prism_rt_object_retain(text.reference());
+            // Use an invalid pointer value as the `Long` capture: if `TypeDescriptor::matches`
+            // falsely matched `string_closure` and `long_closure`, `prism_rt_closure_equals`
+            // would dereference `0xdead_beef` as a string reference.
+            let b = FunctionValue::allocate(long_closure, 0xdead_beefu64);
+            let same_shape_other = described(8, DESCRIBED, [capture(CAPTURE_BITS_64, 0)]);
+            let c = FunctionValue::allocate(same_shape_other, 0xdead_beefu64);
+            assert_eq!(
+                crate::word::prism_rt_word_equals(a.reference as u64, b.reference as u64),
+                0
+            );
+            assert_eq!(
+                crate::word::prism_rt_word_equals(b.reference as u64, c.reference as u64),
+                0
+            );
+            assert_eq!(
+                crate::word::prism_rt_word_equals(b.reference as u64, b.reference as u64),
+                1
+            );
+            a.release();
+            b.release();
+            c.release();
         }
         drop(text);
         assert_eq!(crate::finish(), 0, "nothing is live");

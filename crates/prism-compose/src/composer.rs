@@ -379,15 +379,17 @@ impl Composer {
             }
         }
         // An object in a frame ends with its frame: what is kept is the object moved to the
-        // heap, which takes over what the candidate captured.
-        if framed {
-            let function = value.cast::<FunctionValue>();
-            debug_assert!((*function).is_in_frame(), "a framed value on the heap");
-            let moved = function.read().keep();
-            function.write(moved);
-        }
+        // heap, which takes over what the candidate captured. Promote only after validating
+        // the slot position so an error never leaks the promoted object or leaves `value`
+        // overwritten for unwinding.
         with_state(|state| {
             slot_position(state, self)?;
+            if framed {
+                let function = value.cast::<FunctionValue>();
+                debug_assert!((*function).is_in_frame(), "a framed value on the heap");
+                let moved = function.read().keep();
+                function.write(moved);
+            }
             Ok(store_new(state, slot_type, value) as *const u8)
         })
     }

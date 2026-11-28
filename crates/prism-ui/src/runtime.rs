@@ -254,29 +254,6 @@ pub fn environments_equal(a: &FunctionValue, b: &FunctionValue) -> bool {
     unsafe { a.equals(b) }
 }
 
-/// The descriptor and the captured word that identify a handler whose object holds at most
-/// one word and owns nothing: a keepable closure (it has an equality entry) without a drop
-/// entry, which captures nothing or one `Copy` word. `None` for every other.
-pub fn intern_key(function: &FunctionValue) -> Option<(usize, usize)> {
-    // SAFETY: a handler's descriptor is static data of the program, live while it runs, and
-    // its object holds the bytes its descriptor says.
-    unsafe {
-        let descriptor = &*function.descriptor();
-        let word_only = descriptor.equals.is_some()
-            && descriptor.drop.is_none()
-            && descriptor.size <= std::mem::size_of::<usize>();
-        word_only.then(|| {
-            let mut word = 0usize;
-            std::ptr::copy_nonoverlapping(
-                function.reference.cast_const(),
-                (&mut word as *mut usize).cast::<u8>(),
-                descriptor.size,
-            );
-            (descriptor as *const _ as usize, word)
-        })
-    }
-}
-
 /// The composition of the pass running on this thread, if one is.
 pub fn active_composition() -> Option<Handle> {
     prism_compose::active_composition()

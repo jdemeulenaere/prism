@@ -591,10 +591,15 @@ impl TypeDescriptor {
     /// Whether a value of `self` may be read as a value of `other`: the same record, or one
     /// with the same fingerprint, size and alignment, as the records of one type in two units
     /// or in two loads of a module are. Two records of a class ([`CLASS_FLAG`]) match by their
-    /// fingerprints alone: a class is its name, and only its own unit knows its size.
+    /// fingerprints alone: a class is its name, and only its own unit knows its size. Two
+    /// closure descriptors ([`CLOSURE_FLAG`]) match only by identity, since each closure has
+    /// its own static descriptor and leaves its fingerprint zeroed.
     pub fn matches(&self, other: &TypeDescriptor) -> bool {
         if core::ptr::eq(self, other) {
             return true;
+        }
+        if (self.flags | other.flags) & CLOSURE_FLAG != 0 {
+            return false;
         }
         if self.fingerprint != other.fingerprint {
             return false;
@@ -1203,5 +1208,22 @@ mod tests {
             ),
             (0, 8, 12)
         );
+    }
+
+    /// Two distinct closure descriptors leave their fingerprints zeroed and must never match
+    /// each other (or any non-closure descriptor) even with the same size and alignment.
+    #[test]
+    fn closure_descriptors_match_only_by_identity() {
+        let mut first = TypeDescriptor::new("() -> Unit", 8, 8, [0; 32]);
+        first.flags = CLOSURE_FLAG;
+        let mut second = TypeDescriptor::new("() -> Unit", 8, 8, [0; 32]);
+        second.flags = CLOSURE_FLAG;
+        let non_closure = TypeDescriptor::new("Plain", 8, 8, [0; 32]);
+
+        assert!(first.matches(&first));
+        assert!(!first.matches(&second));
+        assert!(!second.matches(&first));
+        assert!(!first.matches(&non_closure));
+        assert!(!non_closure.matches(&first));
     }
 }
