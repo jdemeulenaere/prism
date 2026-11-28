@@ -712,16 +712,30 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         for statement in &block.statements[skipped..] {
             self.span = statement.span;
             match &statement.kind {
-                // A share into a lent local is an uncounted copy (D2 of `count-optimizer`).
+                // A share or move into a lent local is an uncounted copy (D2 of `count-optimizer`).
                 StatementKind::Assign(place, rvalue)
-                    if matches!(**rvalue, Rvalue::Share(_))
-                        && place.as_local().is_some_and(|local| self.is_lent(local)) =>
+                    if place.as_local().is_some_and(|local| self.is_lent(local)) =>
                 {
-                    let Rvalue::Share(shared) = &**rvalue else {
-                        unreachable!("matched above")
+                    let uncounted = match &**rvalue {
+                        Rvalue::Share(shared) => {
+                            Some(Rvalue::Use(Operand::Copy(shared.clone(), statement.span)))
+                        }
+                        Rvalue::Use(Operand::Move(moved, read)) => {
+                            Some(Rvalue::Use(Operand::Copy(moved.clone(), *read)))
+                        }
+                        Rvalue::Subtype(Operand::Move(moved, read)) => {
+                            Some(Rvalue::Subtype(Operand::Copy(moved.clone(), *read)))
+                        }
+                        Rvalue::Box(Operand::Move(moved, read)) => {
+                            Some(Rvalue::Box(Operand::Copy(moved.clone(), *read)))
+                        }
+                        Rvalue::WrapNullable(Operand::Move(moved, read)) => {
+                            Some(Rvalue::WrapNullable(Operand::Copy(moved.clone(), *read)))
+                        }
+                        _ => None,
                     };
-                    let copy = Rvalue::Use(Operand::Copy(shared.clone(), statement.span));
-                    self.assign_recorded(place, &copy, statement.span)?
+                    let rvalue = uncounted.as_ref().unwrap_or(rvalue);
+                    self.assign_recorded(place, rvalue, statement.span)?
                 }
                 // A share handed on at its source's last use is a move (R3 of `count-optimizer`).
                 StatementKind::Assign(place, rvalue)
@@ -1917,11 +1931,20 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             }
             BuiltinFunction::ArraySet => {
                 let index = self.operand(argument(1)?, span)?.scalar()?;
-                let element = self.operand(argument(2)?, span)?.scalar()?;
+                let element = if words {
+                    self.lent_argument(argument(2)?, span)?.scalar()?
+                } else {
+                    self.operand(argument(2)?, span)?.scalar()?
+                };
                 let address = self.array_element(array, index, words, span)?;
                 if words {
-                    // The new word is stored before the old one is released, so a release that
-                    // destroys an object finds the array whole.
+                    // `WordArray.set` takes its element lent and retains it after the bounds
+                    // check (D6 and task 6.2 of `count-optimizer`). Retaining before releasing
+                    // `old` keeps the object live when overwriting a slot with itself, and
+                    // storing before releasing leaves the array whole for any drop hook.
+                    if !matches!(argument(2)?, Operand::Constant(Constant::Null(_))) {
+                        self.retain_word(element);
+                    }
                     let old = self.builder.ins().load(types::I64, aligned(), address, 0);
                     self.builder.ins().store(aligned(), element, address, 0);
                     self.release_word(old)?;
@@ -1956,7 +1979,11 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 Ok(None)
             }
             BuiltinFunction::ArrayFill => {
-                let element = self.operand(argument(1)?, span)?.scalar()?;
+                let element = if words {
+                    self.lent_argument(argument(1)?, span)?.scalar()?
+                } else {
+                    self.operand(argument(1)?, span)?.scalar()?
+                };
                 let from = self.operand(argument(2)?, span)?.scalar()?;
                 let to = self.operand(argument(3)?, span)?.scalar()?;
                 let value = if words {
@@ -1965,10 +1992,10 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     self.builder.ins().sextend(types::I64, element)
                 };
                 let record = self.location_record(span)?;
+                // `prism_rt_array_fill` takes `value` lent and retains it once per filled slot
+                // after its range checks (D6 and task 6.2 of `count-optimizer`); any owned
+                // caller temporary is released by `release_held` once the call returns.
                 self.call_runtime("prism_rt_array_fill", &[array, value, from, to, record])?;
-                if words {
-                    self.release_word(element)?;
-                }
                 Ok(None)
             }
             other => Err(BackendError::new(format!(

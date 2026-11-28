@@ -45,12 +45,23 @@ pub fn is_counted(ty: &Type) -> bool {
 /// Whether `callee` is a Prism body, which takes its counted parameters by the fixed
 /// conventions (D3): lent, but for what a constructor or an initializer of a class owns. An
 /// external, a built-in and a composer operation keep their own conventions, entry by entry:
-/// what a call moves to one of them is theirs.
+/// what a call moves to one of them is theirs, except for the array built-ins that take their
+/// stored element lent ([`may_lend_arguments`], D6).
 pub fn follows_conventions(callee: &Callee) -> bool {
     matches!(
         callee,
         Callee::Function(_) | Callee::Value(..) | Callee::Default { .. } | Callee::Dispatched(_)
     )
+}
+
+/// Whether a call of `callee` may lend any of its arguments: Prism bodies (D3) and the array
+/// built-ins whose element parameter is lent (`WordArray.set` and `WordArray.fill`, D6).
+pub fn may_lend_arguments(callee: &Callee) -> bool {
+    follows_conventions(callee)
+        || matches!(
+            callee,
+            Callee::Builtin(BuiltinFunction::ArraySet | BuiltinFunction::ArrayFill)
+        )
 }
 
 /// Whether a parameter declared `ty` by a callee called with `type_arguments` is of a counted
@@ -63,9 +74,10 @@ fn counted_parameter(ty: &Type, type_arguments: &[Type]) -> bool {
     }
 }
 
-/// Whether the call `call` lends its argument `index` (D3, D4): the callee is a Prism body
-/// that does not own the parameter, whose type is counted. The caller then holds the
-/// reference for the whole call, and releases it after the call when it owns it.
+/// Whether the call `call` lends its argument `index` (D3, D4, D6): a Prism body's parameter that
+/// it does not own, or the element operand of `WordArray.set` (argument 2) and `WordArray.fill`
+/// (argument 1), whose type is counted. The caller holds the reference for the whole call, and
+/// releases it after the call when it owns it.
 pub fn lends_argument(call: &TerminatorKind, index: usize) -> bool {
     let TerminatorKind::Call {
         callee,
@@ -78,8 +90,13 @@ pub fn lends_argument(call: &TerminatorKind, index: usize) -> bool {
     else {
         return false;
     };
-    follows_conventions(callee)
-        && !owned_parameters.owns(index, arguments.len())
+    let lent_position = match callee {
+        callee if follows_conventions(callee) => !owned_parameters.owns(index, arguments.len()),
+        Callee::Builtin(BuiltinFunction::ArraySet) => index == 2,
+        Callee::Builtin(BuiltinFunction::ArrayFill) => index == 1,
+        _ => false,
+    };
+    lent_position
         && parameters
             .get(index)
             .is_some_and(|ty| counted_parameter(ty, type_arguments))
@@ -424,9 +441,11 @@ pub fn builtin_effect(builtin: BuiltinFunction) -> BuiltinEffect {
         BuiltinFunction::ArraySize | BuiltinFunction::ArrayGet | BuiltinFunction::ArrayCopyOf => {
             RunsNoCode
         }
-        // `set` stores the element it consumes, then releases the old word.
+        // `set` reads its operands, retains its lent element after the bounds check, stores it,
+        // then releases the old word.
         BuiltinFunction::ArraySet => ReadsThenReleases,
-        // Release each old element while they still write the array.
+        // Release each old element while they still write the array; `fill` retains its lent
+        // element once per filled slot after its range checks.
         BuiltinFunction::ArrayCopyInto | BuiltinFunction::ArrayFill => RunsCode,
         BuiltinFunction::IterationForm
         | BuiltinFunction::ArrayListModifications
@@ -781,12 +800,19 @@ pub fn count_body<'a>(
                 Rvalue::Share(place) => {
                     **rvalue = Rvalue::Use(Operand::Copy(place.clone(), span));
                 }
-                // A lent temporary handed to another (a receiver's upcast).
+                // A lent temporary handed to another (a receiver's upcast, a counted value boxed
+                // into a word, or a nullable wrap), or a lent argument bound to a `val` local.
                 Rvalue::Use(Operand::Move(place, read)) => {
                     **rvalue = Rvalue::Use(Operand::Copy(place.clone(), *read));
                 }
                 Rvalue::Subtype(Operand::Move(place, read)) => {
                     **rvalue = Rvalue::Subtype(Operand::Copy(place.clone(), *read));
+                }
+                Rvalue::Box(Operand::Move(place, read)) => {
+                    **rvalue = Rvalue::Box(Operand::Copy(place.clone(), *read));
+                }
+                Rvalue::WrapNullable(Operand::Move(place, read)) => {
+                    **rvalue = Rvalue::WrapNullable(Operand::Copy(place.clone(), *read));
                 }
                 _ => {}
             }
@@ -889,6 +915,13 @@ fn scan(body: &Body, lending: bool) -> Option<Scan> {
                                 }
                             }
                         }
+                    }
+                    Rvalue::Use(Operand::Move(of, _)) | Rvalue::Subtype(Operand::Move(of, _))
+                        if lending
+                            && !of.projections.contains(&Projection::Deref)
+                            && is_lent_argument(body, of.local) =>
+                    {
+                        scan.shares = true;
                     }
                     Rvalue::Box(_) => scan.opens = true,
                     Rvalue::Borrow {
@@ -995,14 +1028,25 @@ fn stable_projections_of_any(body: &Body, types: &TypeTable, place: &Place) -> b
 }
 
 /// Whether `local` is a root that lives, unchanged, for the whole body (D5, (a) and (b)): a
-/// lent argument, or a capture the closure owns, that the body never writes or moves.
-fn lives_for_the_body(body: &Body, local: LocalId, writes: &[u32], moves: &[u32]) -> bool {
+/// lent argument never written or exposed (even if composed MIR moves it, e.g. a generic
+/// override's prologue binding it to a `val`), or an owned capture the body never writes, moves
+/// or exposes.
+fn lives_for_the_body(
+    body: &Body,
+    local: LocalId,
+    writes: &[u32],
+    moves: &[u32],
+    exposed: &[bool],
+) -> bool {
     let index = local.0 as usize;
-    if writes[index] != 0 || moves[index] != 0 {
+    if writes[index] != 0 || exposed[index] {
         return false;
     }
     if is_lent_argument(body, local) {
         return true;
+    }
+    if moves[index] != 0 {
+        return false;
     }
     let first_capture = body.argument_count + 1;
     index >= first_capture
@@ -1024,7 +1068,7 @@ fn may_lend(body: &Body, mode: &Mode) -> bool {
         .any(|(_, data)| match &data.terminator.kind {
             call @ TerminatorKind::Call {
                 callee, arguments, ..
-            } if follows_conventions(callee) => {
+            } if may_lend_arguments(callee) => {
                 arguments.iter().enumerate().any(|(position, argument)| {
                     matches!(argument, Operand::Move(place, _)
                     if place.projections.is_empty()
@@ -1129,16 +1173,33 @@ fn lend(
                             && moves[slot] == 1;
                         let source = match &**rvalue {
                             Rvalue::Share(source) => source,
-                            // A candidate handed whole to another temporary of the run.
+                            // A lent argument moved into a `val` local (such as a generic
+                            // override's prologue binding a class type-parameter word): the
+                            // caller keeps the argument alive for the whole body.
+                            Rvalue::Use(Operand::Move(source, _))
+                            | Rvalue::Subtype(Operand::Move(source, _))
+                                if declaration.kind == LocalKind::User
+                                    && !source.projections.contains(&Projection::Deref)
+                                    && is_lent_argument(body, source.local) =>
+                            {
+                                source
+                            }
+                            // A candidate handed whole to another temporary of the run (a
+                            // receiver's upcast, a counted value boxed to `Any`/`Any?`, or
+                            // wrapped as a nullable pointer — all word-value identities).
                             Rvalue::Use(Operand::Move(moved, _))
                             | Rvalue::Subtype(Operand::Move(moved, _))
+                            | Rvalue::Box(Operand::Move(moved, _))
+                            | Rvalue::WrapNullable(Operand::Move(moved, _))
                                 if passed_on =>
                             {
                                 if let Some(from) = moved.as_local() {
-                                    if let Some((at, _, _)) = shared[from.0 as usize] {
-                                        if at >= run_start {
-                                            shared[slot] = shared[from.0 as usize];
-                                            handed[slot] = Some((from, block, index));
+                                    if is_counted(&body.locals[from].ty) {
+                                        if let Some((at, _, _)) = shared[from.0 as usize] {
+                                            if at >= run_start {
+                                                shared[slot] = shared[from.0 as usize];
+                                                handed[slot] = Some((from, block, index));
+                                            }
                                         }
                                     }
                                 }
@@ -1162,10 +1223,15 @@ fn lend(
                             }
                             // (b): decided here, from the pre-scan's facts.
                             LocalKind::User
-                                if matches!(&**rvalue, Rvalue::Share(_))
-                                    && moves[slot] == 0
+                                if moves[slot] == 0
                                     && !exposed[slot]
-                                    && lives_for_the_body(body, source.local, writes, moves)
+                                    && lives_for_the_body(
+                                        body,
+                                        source.local,
+                                        writes,
+                                        moves,
+                                        exposed,
+                                    )
                                     && stable_projections(body, types, source)
                                     && decisions.decide(mode, Rule::Lent, || {
                                         describe(file, id, body, (block, Some(index)))
@@ -1205,7 +1271,7 @@ fn lend(
                             change(&mut changed, place, now);
                         }
                     }
-                    if follows_conventions(callee) {
+                    if may_lend_arguments(callee) {
                         for (position, argument) in arguments.iter().enumerate() {
                             let Operand::Move(place, _) = argument else {
                                 continue;
@@ -1245,14 +1311,15 @@ fn lend(
                             };
                             let root = source.local;
                             let slot = root.0 as usize;
-                            let stable_root = lives_for_the_body(body, root, writes, moves)
-                                || (matches!(
-                                    body.locals[root].kind,
-                                    LocalKind::User | LocalKind::Temporary
-                                ) && !exposed[slot]
-                                    && !is_fused[slot]
-                                    && changed[slot] <= at
-                                    && destination.local != root);
+                            let stable_root =
+                                lives_for_the_body(body, root, writes, moves, exposed)
+                                    || (matches!(
+                                        body.locals[root].kind,
+                                        LocalKind::User | LocalKind::Temporary
+                                    ) && !exposed[slot]
+                                        && !is_fused[slot]
+                                        && changed[slot] <= at
+                                        && destination.local != root);
                             if stable_root
                                 && stable_projections(body, types, source)
                                 && decisions.decide(mode, Rule::Lent, || {
@@ -1301,7 +1368,7 @@ fn lends_some_argument(body: &Body) -> bool {
         .any(|(_, data)| match &data.terminator.kind {
             call @ TerminatorKind::Call {
                 callee, arguments, ..
-            } if follows_conventions(callee) => {
+            } if may_lend_arguments(callee) => {
                 arguments.iter().enumerate().any(|(index, argument)| {
                     matches!(argument, Operand::Move(..)) && lends_argument(call, index)
                 })
@@ -1926,6 +1993,8 @@ fn alias_roots<'a>(
                 Rvalue::Share(of)
                 | Rvalue::Use(Operand::Copy(of, _) | Operand::Move(of, _))
                 | Rvalue::Subtype(Operand::Copy(of, _) | Operand::Move(of, _))
+                | Rvalue::Box(Operand::Copy(of, _) | Operand::Move(of, _))
+                | Rvalue::WrapNullable(Operand::Copy(of, _) | Operand::Move(of, _))
                     if is_lent(destination) =>
                 {
                     link(&mut roots, destination, of.local)
@@ -3160,7 +3229,9 @@ fn simply_stable(
                         match &**rvalue {
                             Rvalue::Use(Operand::Copy(copied, _))
                             | Rvalue::Subtype(Operand::Copy(copied, _))
-                                if found.is_none() =>
+                            | Rvalue::Box(Operand::Copy(copied, _))
+                            | Rvalue::WrapNullable(Operand::Copy(copied, _))
+                                if found.is_none() && is_counted(&copied.ty(body, &file.types)) =>
                             {
                                 found = Some((copied, (block, index)));
                             }
@@ -3204,9 +3275,16 @@ fn simply_stable(
             }) => match (&**rvalue, place.as_local()) {
                 (
                     Rvalue::Use(Operand::Copy(copied, _))
-                    | Rvalue::Subtype(Operand::Copy(copied, _)),
+                    | Rvalue::Subtype(Operand::Copy(copied, _))
+                    | Rvalue::Box(Operand::Copy(copied, _))
+                    | Rvalue::WrapNullable(Operand::Copy(copied, _)),
                     Some(next),
-                ) if copied.as_local() == Some(local) && body.is_lent(next) => next,
+                ) if copied.as_local() == Some(local)
+                    && body.is_lent(next)
+                    && is_counted(&copied.ty(body, &file.types)) =>
+                {
+                    next
+                }
                 _ => break,
             },
             _ => break,
@@ -3260,7 +3338,8 @@ fn simply_stable(
             .filter_map(|statement| match &statement.kind {
                 StatementKind::Assign(place, rvalue) if place.as_local() == Some(root) => {
                     match &**rvalue {
-                        Rvalue::Use(Operand::Copy(copied, _)) => Some(copied),
+                        Rvalue::Use(Operand::Copy(copied, _))
+                        | Rvalue::Subtype(Operand::Copy(copied, _)) => Some(copied),
                         _ => None,
                     }
                 }
@@ -3445,8 +3524,13 @@ fn check_lent(file: &MirFile, body: &Body, recorded: Option<&[bool]>) -> Vec<Str
         // that gives it without a count.
         let written = match body.blocks[*write_block].statements.get(*write_index) {
             Some(write) => matches!(&write.kind, StatementKind::Assign(_, rvalue)
-                if matches!(**rvalue, Rvalue::Use(Operand::Copy(..)) | Rvalue::Subtype(Operand::Copy(..)))
-                    || is_known_immediate(body, &file.types, rvalue)),
+                if matches!(
+                    &**rvalue,
+                    Rvalue::Use(Operand::Copy(..))
+                        | Rvalue::Subtype(Operand::Copy(..))
+                        | Rvalue::Box(Operand::Copy(..))
+                        | Rvalue::WrapNullable(Operand::Copy(..))
+                ) || is_known_immediate(body, &file.types, rvalue)),
             None => matches!(&body.blocks[*write_block].terminator.kind,
                 TerminatorKind::Call { callee: Callee::Builtin(builtin), .. }
                     if shares_out_an_element(*builtin)),
@@ -3470,17 +3554,21 @@ fn check_lent(file: &MirFile, body: &Body, recorded: Option<&[bool]>) -> Vec<Str
                 continue;
             }
             if let Rvalue::Use(Operand::Copy(source, _))
-            | Rvalue::Subtype(Operand::Copy(source, _)) = &**rvalue
+            | Rvalue::Subtype(Operand::Copy(source, _))
+            | Rvalue::Box(Operand::Copy(source, _))
+            | Rvalue::WrapNullable(Operand::Copy(source, _)) = &**rvalue
             {
-                if simply_stable(
-                    file,
-                    body,
-                    local,
-                    source,
-                    (*write_block, *write_index),
-                    &runs,
-                    &run_of,
-                ) {
+                if is_counted(&source.ty(body, &file.types))
+                    && simply_stable(
+                        file,
+                        body,
+                        local,
+                        source,
+                        (*write_block, *write_index),
+                        &runs,
+                        &run_of,
+                    )
+                {
                     continue;
                 }
             }

@@ -506,7 +506,9 @@ impl Validator<'_> {
                         continue;
                     }
                     let (Rvalue::Use(Operand::Copy(source, _))
-                    | Rvalue::Subtype(Operand::Copy(source, _))) = &**rvalue
+                    | Rvalue::Subtype(Operand::Copy(source, _))
+                    | Rvalue::Box(Operand::Copy(source, _))
+                    | Rvalue::WrapNullable(Operand::Copy(source, _))) = &**rvalue
                     else {
                         self.report(format!(
                             "{} writes the lent _{} other than by a copy",
@@ -521,8 +523,11 @@ impl Validator<'_> {
                             self.report(format!("{} lends a {}, which is not counted", at, ty));
                         }
                     }
-                    // An upcast of a lent temporary is typed as any upcast is.
-                    if matches!(**rvalue, Rvalue::Subtype(_)) {
+                    // An upcast, box or nullable wrap of a lent temporary is typed as usual.
+                    if matches!(
+                        **rvalue,
+                        Rvalue::Subtype(_) | Rvalue::Box(_) | Rvalue::WrapNullable(_)
+                    ) {
                         self.lent_copies.push(source.clone());
                         if let Some(ty) = target {
                             self.rvalue(rvalue, &ty, &at);

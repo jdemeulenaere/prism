@@ -2345,6 +2345,155 @@ fn an_index_outside_an_array_raises() {
     });
 }
 
+/// Task 6.2 of `count-optimizer`: `WordArray.set` and `WordArray.fill` take their element lent
+/// and retain it after their bounds/range checks, balancing both in-bounds writes (fresh owned
+/// objects, lent locals/parameters, self-overwrite, string literals, `null`, empty and multi-slot
+/// fills) and out-of-bounds raises (including through a by-value `var` array property) in both
+/// default and naive counting modes.
+#[test]
+fn word_array_set_and_fill_lend_their_element() {
+    const CHILD: &str = "PRISM_WORD_ARRAY_LENT_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        for mode in ["all", "naive"] {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "lowering_tests::word_array_set_and_fill_lend_their_element",
+                    "--nocapture",
+                ])
+                .env(CHILD, mode)
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(0), "mode {}:\n{}", mode, stderr);
+            assert_eq!(
+                stderr.matches("lent check ok").count(),
+                7,
+                "mode {}:\n{}",
+                mode,
+                stderr
+            );
+        }
+        return;
+    }
+    let mode_text = std::env::var(CHILD).unwrap();
+    let mode = prism_mir::counts::Mode::parse(Some(&mode_text), None, None).expect("valid mode");
+    prism_mir::counts::set_run_mode(mode, None);
+
+    const SOURCE: &str = "package prism.test\n\
+        import /prism/collections/array\n\
+        internal class Item(val n: Int)\n\
+        internal class Holder(n: Int) {\n\
+            internal var words: WordArray = WordArray(n)\n\
+        }\n\
+        internal fun storeLent(a: WordArray, item: Item): Int {\n\
+            a.set(0, item)\n\
+            a.set(1, \"lit\")\n\
+            a.set(0, a.get(0))\n\
+            a.fill(item, 1, 3)\n\
+            a.fill(Item(99), 2, 2)\n\
+            a.fill(null, 0, 1)\n\
+            val second = a.get(1) as Item\n\
+            val third = a.get(2) as Item\n\
+            return second.n * 10 + third.n\n\
+        }\n\
+        internal fun success(): Int {\n\
+            val a = WordArray(3)\n\
+            a.set(0, Item(4))\n\
+            a.set(1, Item(5))\n\
+            return storeLent(a, Item(7))\n\
+        }\n\
+        internal fun setOwnedOutOfBounds(index: Int): Int {\n\
+            val a = WordArray(2)\n\
+            a.set(0, Item(1))\n\
+            a.set(index, Item(9))\n\
+            return a.size\n\
+        }\n\
+        internal fun setLentOutOfBounds(index: Int): Int {\n\
+            val a = WordArray(2)\n\
+            val kept = Item(3)\n\
+            a.set(index, kept)\n\
+            return kept.n\n\
+        }\n\
+        internal fun setPropertyOutOfBounds(index: Int): Int {\n\
+            val h = Holder(2)\n\
+            h.words.set(index, Item(8))\n\
+            return h.words.size\n\
+        }\n\
+        internal fun fillOwnedOutOfBounds(from: Int): Int {\n\
+            val a = WordArray(2)\n\
+            a.set(0, Item(1))\n\
+            a.fill(Item(9), from, 4)\n\
+            return a.size\n\
+        }\n\
+        internal fun fillLentOutOfBounds(from: Int): Int {\n\
+            val a = WordArray(2)\n\
+            val kept = Item(4)\n\
+            a.fill(kept, from, 1)\n\
+            return kept.n\n\
+        }\n\
+        internal fun fillPropertyOutOfBounds(from: Int): Int {\n\
+            val h = Holder(2)\n\
+            h.words.fill(Item(6), from, 5)\n\
+            return h.words.size\n\
+        }\n";
+
+    let files = lower_files(&with_library(
+        &["prism/collections/array"],
+        &[("prism/test", SOURCE)],
+    ));
+    let test_file = file_named(files.clone(), "prism/test");
+    let counted = prism_mir::counts::count_file(
+        &test_file,
+        prism_mir::counts::run_mode(),
+        &prism_mir::counts::Decisions::default(),
+    );
+    for (id, body) in counted.bodies.iter() {
+        let recorded = crate::record_candidates(body, &counted.types);
+        let violations = prism_mir::counts::verify_counted(
+            &counted,
+            id,
+            Some(&recorded),
+            &crate::external_raises,
+        );
+        assert!(
+            violations.is_empty(),
+            "{} ({}):\n{}",
+            counted.body_name(id),
+            mode_text,
+            violations.join("\n")
+        );
+    }
+
+    let program = compile_files(files);
+    let _role = prism_runtime::unwind::take_role();
+    let success: ToInt = function(&program, "prism/test::success");
+    checked(|| {
+        assert_eq!(success(), 77);
+        eprintln!("lent check ok");
+    });
+    for (symbol, argument) in [
+        ("prism/test::setOwnedOutOfBounds", 2),
+        ("prism/test::setLentOutOfBounds", -1),
+        ("prism/test::setPropertyOutOfBounds", 3),
+        ("prism/test::fillOwnedOutOfBounds", 0),
+        ("prism/test::fillLentOutOfBounds", 2),
+        ("prism/test::fillPropertyOutOfBounds", 1),
+    ] {
+        let address = program.function_address(symbol).expect("a slot");
+        checked(|| {
+            // SAFETY: a compiled function of one `Int`, called through a protected call.
+            let (error, _) = unsafe {
+                prism_runtime::unwind::protected_call1(address as usize, argument as i64 as u64)
+            };
+            assert!(error.is_error(), "{} {}", symbol, argument);
+            // SAFETY: the protected call gave the error to the test.
+            unsafe { prism_runtime::prism_rt_object_release(error.0 as *mut u8) };
+            eprintln!("lent check ok");
+        });
+    }
+}
+
 /// code-generation, "A word array in the IR dump": a read is a load at the element's offset
 /// after a check of the length and a share of the word, a write a store followed by a release
 /// of the old word, and neither calls the runtime but to raise or to release.

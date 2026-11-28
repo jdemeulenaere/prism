@@ -227,9 +227,10 @@ pub(crate) fn crossing_locals(
                     ..
                 } => {
                     // The callee owns what the call moves from the call on, but what it is
-                    // lent: the caller holds that across the call and releases it after
-                    // (D4 of `count-optimizer`).
-                    let lends = prism_mir::counts::follows_conventions(callee);
+                    // lent (a Prism parameter or the element of `WordArray.set`/`fill`): the
+                    // caller holds that across the call and releases it after (D4, D6 of
+                    // `count-optimizer`).
+                    let lends = prism_mir::counts::may_lend_arguments(callee);
                     for (index, argument) in arguments.iter().enumerate() {
                         if let Operand::Move(place, _) = argument {
                             if !(lends

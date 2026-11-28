@@ -589,3 +589,119 @@ fn in_place_last_use_moves_agree_with_count_body() {
     let counted_clif = crate::dump_file(&counted).expect("counted CLIF");
     assert_eq!(in_place_clif, counted_clif);
 }
+
+/// Task 6.2 of `count-optimizer`: `WordArray.set` and `WordArray.fill` take their element lent
+/// and retain it after their checks, so `ArrayList.add(element: E)` lends `element` to
+/// `storage.set`, holds no owned value across the bounds check, and links no shadow frame.
+#[test]
+fn array_list_add_lends_element_and_links_no_shadow_frame() {
+    use prism_mir::counts::{body_counts_in, continued_blocks};
+
+    let files = crate::test_support::lower_files(&crate::test_support::bundled(&[
+        "prism/collections/array_list",
+    ]));
+    let array_list = files
+        .iter()
+        .find(|file| file.module == "prism/collections/array_list")
+        .expect("array_list module");
+
+    for mode in [Mode::naive(), Mode::all()] {
+        let counted = count_file(array_list, &mode, &Decisions::default());
+        for (id, body) in counted.bodies.iter() {
+            if !body.type_parameters.is_empty() {
+                continue;
+            }
+            let recorded = crate::record_candidates(body, &counted.types);
+            let report = verify_counted(&counted, id, Some(&recorded), &crate::external_raises);
+            assert!(
+                report.is_empty(),
+                "{} under {:?}:\n{}\n{}",
+                counted.body_name(id),
+                mode,
+                report.join("\n"),
+                counted.dump()
+            );
+            let composed_body = &array_list.bodies[id];
+            let continued = continued_blocks(composed_body);
+            let counts = body_counts_in(array_list, id, &continued, &mode, &Decisions::default());
+            let in_place_recorded =
+                crate::record_candidates_with_counts(composed_body, &array_list.types, &counts);
+            assert_eq!(
+                in_place_recorded,
+                recorded[..composed_body.locals.len()],
+                "shadow records mismatch in {} under {:?}",
+                array_list.body_name(id),
+                mode
+            );
+        }
+    }
+
+    // Find `ArrayList.add(element: E): Boolean` (the 2-argument overload: receiver + element).
+    let counted = count_file(array_list, &Mode::all(), &Decisions::default());
+    let (add_id, add_body) = counted
+        .bodies
+        .iter()
+        .find(|(_, body)| {
+            matches!(&body.owner, BodyOwner::Function(path)
+                if path.name == "add" && body.argument_count == 2)
+        })
+        .expect("ArrayList.add(element)");
+    let recorded = crate::record_candidates(add_body, &counted.types);
+    let owned_recorded: Vec<usize> = recorded
+        .iter()
+        .enumerate()
+        .filter(|(i, r)| {
+            **r && crate::glue::owns_storage(
+                &add_body.locals[prism_mir::LocalId(*i as u32)].ty,
+                &counted.types,
+            )
+        })
+        .map(|(i, _)| i)
+        .collect();
+    assert!(
+        owned_recorded.is_empty(),
+        "ArrayList.add should record no storage-owning locals, found {:?}\n{}",
+        owned_recorded,
+        counted.dump()
+    );
+    let clif = crate::dump_file(array_list).expect("array_list CLIF");
+    let counted_clif = crate::dump_file(&counted).expect("counted array_list CLIF");
+    let strip_block_numbers = |text: &str| {
+        let mut out = String::with_capacity(text.len());
+        let bytes = text.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i..].starts_with(b"block") && bytes.get(i + 5).is_some_and(u8::is_ascii_digit)
+            {
+                out.push_str("blockN");
+                i += 5;
+                while bytes.get(i).is_some_and(u8::is_ascii_digit) {
+                    i += 1;
+                }
+            } else {
+                out.push(bytes[i] as char);
+                i += 1;
+            }
+        }
+        out
+    };
+    assert_eq!(
+        strip_block_numbers(&clif),
+        strip_block_numbers(&counted_clif),
+        "in-place lowering of array_list must match count_file"
+    );
+    // Locate `add`'s function body in the CLIF dump and confirm it does not touch the shadow head.
+    let add_symbol = crate::symbols::symbols_of(array_list)[add_id.0 as usize].clone();
+    let header = format!("function {}", add_symbol);
+    let start = clif
+        .find(&header)
+        .unwrap_or_else(|| panic!("missing {} in CLIF", header));
+    let rest = &clif[start + header.len()..];
+    let end = rest.find("\nfunction ").unwrap_or(rest.len());
+    let add_clif = &rest[..end];
+    assert!(
+        !add_clif.contains(prism_runtime::unwind::SHADOW_HEAD_SYMBOL),
+        "ArrayList.add should not link a shadow frame:\n{}",
+        add_clif
+    );
+}
