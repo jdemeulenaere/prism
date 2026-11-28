@@ -31,8 +31,8 @@ A `for` loop, `xs[i]` or `xs.size` on a receiver whose static type is an interfa
 An `Rc<T>` value MUST be a non-null pointer to the contents of one object, made by the runtime where the share is constructed. Reads through a share MUST be those of a box. `Rc<T>?` MUST stay one pointer, `null` being 0. A clone MUST add one reference to the count word in place, with no glue. Dropping a share, a string, an array or the nullable of one MUST subtract one reference from the count word in place while the count stays at least one, and call `prism_rt_object_release` with it otherwise, which destroys the object; `null` owns nothing. A word that is a reference is released the same way after its test.
 
 #### Scenario: Share glue in the IR dump
-- **WHEN** `prism dump-clif main.prism` runs on a file declaring `struct Todo { val title: String }` and `fun f(t: Rc<Todo>): Rc<Todo> { val u = t.clone(); return u }`
-- **THEN** `main::f` adds 65536 to the count word, 16 bytes before the contents, in place, and drops its parameter by subtracting 65536 from it in place, with a call of `prism_rt_object_release` on the path where the count was one; the dump prints no `main#clone(Rc<main::Todo>)`, no `main#drop(Rc<main::Todo>)` and no `main#drop(main::Todo)`
+- **WHEN** `prism dump-clif main.prism` runs on a file declaring `struct Todo { val title: String }` and `fun f(t: Rc<Todo>): Int { val u = t.clone(); return 1 }`
+- **THEN** `main::f` adds 65536 to the count word, 16 bytes before the contents, in place, and drops the clone `u` by subtracting it in place, with a call of `prism_rt_object_release` only where the count was one; its parameter is lent and never released; the dump prints no `main#clone(Rc<main::Todo>)`, no `main#drop(Rc<main::Todo>)` and no `main#drop(main::Todo)`
 
 ## REMOVED Requirements
 
