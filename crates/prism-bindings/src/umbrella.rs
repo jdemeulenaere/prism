@@ -32,9 +32,30 @@ pub struct BuiltLibrary {
     pub modules: Vec<BindingModule>,
     /// Whether cargo was started.
     pub built: bool,
-    /// The files the library was built from (its last dep-info and the manifests), which a
-    /// watch session watches.
+    /// The files the library was built from (its last dep-info, the manifests and the toolchain),
+    /// which the fingerprint checks.
     pub inputs: Vec<PathBuf>,
+}
+
+impl BuiltLibrary {
+    /// The crate files a `--watch` session watches (D7 of `rust-packages`): the dep-info sources
+    /// and crate manifests, excluding the generated umbrella directory, the toolchain files and
+    /// any directory entries.
+    pub fn watch_inputs(&self) -> Vec<PathBuf> {
+        let umbrella = self.library.parent();
+        let toolchain = toolchain_inputs();
+        let mut files: Vec<PathBuf> = self
+            .inputs
+            .iter()
+            .filter(|path| umbrella.is_none_or(|directory| !path.starts_with(directory)))
+            .filter(|path| !toolchain.iter().any(|entry| entry == *path))
+            .filter(|path| !path.is_dir())
+            .cloned()
+            .collect();
+        files.sort();
+        files.dedup();
+        files
+    }
 }
 
 /// Why the library could not be had.
@@ -569,5 +590,28 @@ mod tests {
         };
         assert_eq!(State::decode(&state.encode()), Some(state));
         assert_eq!(State::decode("prism-rust-state 0\n"), None);
+    }
+
+    #[test]
+    fn watch_inputs_exclude_umbrella_and_toolchain_entries() {
+        let mut inputs = vec![
+            PathBuf::from("/workspace/core/Cargo.toml"),
+            PathBuf::from("/workspace/core/src/lib.rs"),
+            PathBuf::from("/cache/umbrella-123/src/lib.rs"),
+        ];
+        inputs.extend(toolchain_inputs());
+        let library = BuiltLibrary {
+            library: PathBuf::from("/cache/umbrella-123/library-00.dylib"),
+            modules: Vec::new(),
+            built: false,
+            inputs,
+        };
+        assert_eq!(
+            library.watch_inputs(),
+            [
+                PathBuf::from("/workspace/core/Cargo.toml"),
+                PathBuf::from("/workspace/core/src/lib.rs"),
+            ]
+        );
     }
 }

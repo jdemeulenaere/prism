@@ -27,23 +27,35 @@
 use crate::cache::CacheKeys;
 use crate::plan::{BuildPlan, UnitId};
 use crate::run::{
-    build_program, entry_in_graph, link_build, print_load_timings, Build, BuildRequest, KeptFiles,
-    RunOptions,
+    build_program, codegen_error, entry_in_graph, link_build, print_load_timings,
+    served_library_files, Build, BuildRequest, KeptFiles, RunOptions,
 };
 use crate::workspace::{
-    assert_workspace_boundary, explain_cache, validate_entry_file, CacheOutcome, WorkspaceError,
+    assert_workspace_boundary, elaborate_and_summarize, elaborate_file, explain_cache,
+    file_check_key, image_for_target, instance_errors, record_file, validate_entry_file,
+    CacheOutcome, WorkspaceError,
 };
+use prism_abi::ContentHash;
+use prism_bindings::umbrella::BuiltLibrary;
 use prism_codegen::{Program, SlotKind};
-use prism_mir::GenericSummary;
-use prism_resolver::{DependencyGraph, ResolveError, SourceStore};
+use prism_mir::{FileSummary, GenericSummary};
+use prism_resolver::{DependencyGraph, ResolveError, RustModuleError, SourceStore};
 use prism_runtime::reload::{self, AppliedReload, PendingReload, ScriptedEdit};
 use prism_typed_tree::DeclarationPath;
 use std::collections::{HashMap, HashSet};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+/// The status line printed before restarting in a fresh process after a Rust rebuild (D7 of
+/// `rust-packages`).
+const RUST_RESTART_MESSAGE: &str = "watch: rebuilt the Rust library; restarting\n";
+/// How long the session waits for a running program to reach a safe point before replacing the
+/// process on a Rust rebuild.
+const PROCESS_RESTART_GRACE: Duration = Duration::from_millis(100);
 
 /// What the session waits for.
 #[derive(Debug)]
@@ -60,6 +72,19 @@ pub enum SessionEvent {
     /// The program's event script reached a group of `edit` commands, and the program waits
     /// for the session to request their reload (D12 of `compose-hot-reload`).
     ScriptedEdit(Vec<ScriptedEdit>),
+    /// A background build of the program's Rust crates finished (D7 of `rust-packages`).
+    RustBuilt {
+        crates: Vec<PathBuf>,
+        result: Result<(BuiltLibrary, String), RustModuleError>,
+    },
+}
+
+/// How a watch session ends: either exiting with a status, or replacing the process so that a
+/// rebuilt Rust library is loaded cleanly in a fresh address space (D7 of `rust-packages`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WatchExit {
+    Exit(i32),
+    Restart,
 }
 
 /// What a change did.
@@ -103,11 +128,25 @@ pub fn run_watch_with(
     edits: Option<&Path>,
     on_program_end: Option<ProgramEndHook>,
 ) -> i32 {
+    match run_watch_session(entry, options, edits, on_program_end) {
+        WatchExit::Exit(status) => status,
+        WatchExit::Restart => replace_process(),
+    }
+}
+
+/// Runs a watch session and reports whether it exited or asked to replace the process (so a
+/// caller serving windows on the main thread can shut down its event loop before `execv`).
+pub(crate) fn run_watch_session(
+    entry: &Path,
+    options: RunOptions,
+    edits: Option<&Path>,
+    on_program_end: Option<ProgramEndHook>,
+) -> WatchExit {
     let script = match edits.map(EditScript::parse) {
         Some(Ok(script)) => Some(script),
         Some(Err(message)) => {
             eprintln!("Error: {}", message);
-            return 1;
+            return WatchExit::Exit(1);
         }
         None => None,
     };
@@ -115,9 +154,33 @@ pub fn run_watch_with(
     let mut session = WatchSession::new(entry, options);
     session.on_program_end = on_program_end;
     match script {
-        Some(script) => session.run_script(script),
-        None => session.run_watching(),
+        Some(script) => WatchExit::Exit(session.run_script(script)),
+        None => session.run_watching_session(),
     }
+}
+
+/// Replaces this process with a fresh `prism` invocation carrying the same arguments, working
+/// directory, environment and open streams (D7 of `rust-packages`). Returns only if `execv`
+/// fails.
+pub(crate) fn replace_process() -> i32 {
+    prism_runtime::flush_output();
+    let _ = std::io::stdout().flush();
+    let _ = std::io::stderr().flush();
+    let executable = match std::env::current_exe() {
+        Ok(path) => path,
+        Err(error) => {
+            eprintln!("watch: cannot restart the process: {}", error);
+            return 1;
+        }
+    };
+    let arguments: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    let argument_refs: Vec<&std::ffi::OsStr> = arguments
+        .iter()
+        .map(std::ffi::OsString::as_os_str)
+        .collect();
+    let error = prism_bindings::spawn::replace_process(executable.as_os_str(), &argument_refs);
+    eprintln!("watch: cannot restart the process: {}", error);
+    1
 }
 
 /// A watch session: the program's sources, what the front end kept of each file, the running
@@ -147,8 +210,25 @@ pub struct WatchSession {
     status: Option<i32>,
     /// Whether the last change after the last run did not compile.
     failed: bool,
-    /// The files the session watches: the program's, and the targets of unresolved imports.
+    /// The Prism files the session watches: the program's, and the targets of unresolved imports.
     watched: Vec<PathBuf>,
+    /// The sorted absolute directories of the Rust crates the program currently imports.
+    rust_crates: Vec<PathBuf>,
+    /// The Rust dynamic library loaded in this process, if any. Never replaced in place (D7).
+    rust_library: Option<PathBuf>,
+    /// The Rust crate files watched for changes (dep-info sources and crate manifests, or a
+    /// crate's `Cargo.toml` and `src/` files while a build is failing).
+    rust_watched: Vec<PathBuf>,
+    /// Content hashes of `rust_watched` files when last seen, so unchanged saves start no cargo.
+    rust_hashes: HashMap<PathBuf, Option<ContentHash>>,
+    /// The crates currently being rebuilt in the background, if a Rust build is in flight.
+    rust_building: Option<Vec<PathBuf>>,
+    /// Whether another Rust edit arrived while a background Rust build was in flight.
+    rust_rebuild_queued: bool,
+    /// Whether the last Rust build failed.
+    rust_failed: bool,
+    /// Whether a Prism file changed while a background Rust build was in flight.
+    prism_changed_during_rust_build: bool,
     /// The workspace root of the last graph, which status lines show paths relative to.
     workspace_root: PathBuf,
     /// The output line at which an edit script's step stops the program, or 0.
@@ -192,6 +272,14 @@ impl WatchSession {
             status: None,
             failed: false,
             watched: vec![prism_resolver::absolute_path(entry)],
+            rust_crates: Vec::new(),
+            rust_library: None,
+            rust_watched: Vec::new(),
+            rust_hashes: HashMap::new(),
+            rust_building: None,
+            rust_rebuild_queued: false,
+            rust_failed: false,
+            prism_changed_during_rust_build: false,
             workspace_root: PathBuf::new(),
             line_target: Arc::new(AtomicU64::new(0)),
             resume,
@@ -313,16 +401,23 @@ impl WatchSession {
     /// as a change does once `main` returned or stopped (D13). A program that does not compile
     /// prints its diagnostics and `watch: waiting for changes`.
     pub fn start(&mut self) -> ReloadOutcome {
+        self.start_internal().0
+    }
+
+    /// [`start`], also reporting whether a loaded Rust library changed and requires replacing the
+    /// process instead of loading a second library in place (D7 of `rust-packages`).
+    fn start_internal(&mut self) -> (ReloadOutcome, bool) {
         let run_started = Instant::now();
         let first = !self.attempted;
         self.attempted = true;
         let (graph, build, program, graph_time, linking) = match self.build_fresh() {
-            Ok(built) => built,
+            Ok(FreshOutcome::Built(built)) => built,
+            Ok(FreshOutcome::RestartProcess) => return (ReloadOutcome::Requested, true),
             Err(error) => {
                 eprint!("{}", error.render());
                 eprintln!("watch: waiting for changes");
                 self.failed = true;
-                return ReloadOutcome::Failed;
+                return (ReloadOutcome::Failed, false);
             }
         };
         if first && self.options.explain_cache {
@@ -393,13 +488,13 @@ impl WatchSession {
         match started {
             Ok(_) => {
                 self.running = true;
-                ReloadOutcome::Started
+                (ReloadOutcome::Started, false)
             }
             Err(error) => {
                 eprint!("{}", WorkspaceError::Backend(error).render());
                 eprintln!("watch: waiting for changes");
                 self.failed = true;
-                ReloadOutcome::Failed
+                (ReloadOutcome::Failed, false)
             }
         }
     }
@@ -408,6 +503,12 @@ impl WatchSession {
     /// nothing when none of them reads differently; `main` in a fresh program when none runs;
     /// otherwise a reload of the units whose code changed, handed to the running program.
     pub fn reload(&mut self, changed: &[PathBuf], detected: Instant) -> ReloadOutcome {
+        self.reload_internal(changed, detected).0
+    }
+
+    /// [`reload`], also reporting whether the reload requires restarting in a fresh process
+    /// because a loaded Rust library changed (D7 of `rust-packages`).
+    fn reload_internal(&mut self, changed: &[PathBuf], detected: Instant) -> (ReloadOutcome, bool) {
         let changed: Vec<PathBuf> = changed
             .iter()
             .filter(|path| self.store.has_changed(path))
@@ -417,22 +518,27 @@ impl WatchSession {
         // Only a change of a file the session watches reloads: an edit script may change any
         // file, and a file outside the program is read again once it joins it.
         if !changed.iter().any(|path| self.watched.contains(path)) {
-            return ReloadOutcome::Unchanged;
+            return (ReloadOutcome::Unchanged, false);
         }
+        self.reload_current(detected)
+    }
+
+    /// Reloads or starts the program from the store's current files.
+    fn reload_current(&mut self, detected: Instant) -> (ReloadOutcome, bool) {
         if !self.running {
-            return self.start();
+            return self.start_internal();
         }
         self.settle_pending();
         let started = Instant::now();
-        let prepared = self.prepare();
-        let (build, prepared, mut timings, composable_bodies) = match prepared {
-            Ok(Some(prepared)) => prepared,
-            Ok(None) => return ReloadOutcome::Unchanged,
+        let (build, prepared, mut timings, composable_bodies) = match self.prepare() {
+            Ok(PreparedOutcome::Prepared(prepared)) => prepared,
+            Ok(PreparedOutcome::Unchanged) => return (ReloadOutcome::Unchanged, false),
+            Ok(PreparedOutcome::RestartProcess) => return (ReloadOutcome::Requested, true),
             Err(error) => {
                 eprint!("{}", error.render());
                 eprintln!("reload: not applied; the program keeps running its previous code");
                 self.failed = true;
-                return ReloadOutcome::Failed;
+                return (ReloadOutcome::Failed, false);
             }
         };
         // A reload that lays out the objects of a class otherwise is not applied: the
@@ -480,7 +586,7 @@ impl WatchSession {
             program.live_mut().settle(false);
             self.restart = Some(message.clone());
             reload::request(PendingReload::restart(message));
-            return ReloadOutcome::Requested;
+            return (ReloadOutcome::Requested, false);
         }
         timings.detect = started.saturating_duration_since(detected);
         let mut message = self.applied_message(&build, &prepared.splits, &prepared.renames);
@@ -517,21 +623,31 @@ impl WatchSession {
                 message,
             }
         }));
-        ReloadOutcome::Requested
+        (ReloadOutcome::Requested, false)
     }
 
     /// Builds and links every unit of the program into a fresh program, with the time the graph
-    /// and the linking took.
-    fn build_fresh(
-        &mut self,
-    ) -> Result<(DependencyGraph, Build, Program, Duration, Duration), WorkspaceError> {
+    /// and the linking took. Refuses to load a second Rust library in place: if a different
+    /// library is already loaded in this process and the Prism files check, asks to restart the
+    /// process instead (D7 of `rust-packages`).
+    fn build_fresh(&mut self) -> Result<FreshOutcome, WorkspaceError> {
         let started = Instant::now();
         let graph = self.graph()?;
         let graph_time = started.elapsed();
         let entry = entry_in_graph(&graph, &self.entry)?;
+        let built_rust = self.record_rust_from_graph(&graph);
+        if let (Some(loaded), Some(library)) = (&self.rust_library, &built_rust) {
+            if loaded != &library.library {
+                self.check_graph(&graph, &entry)?;
+                return Ok(FreshOutcome::RestartProcess);
+            }
+        }
         // The library of the program's Rust modules, loaded before any unit is linked (D5 of
         // `rust-packages`).
         crate::rust::load(&graph)?;
+        if let Some(library) = built_rust {
+            self.rust_library = Some(library.library);
+        }
         let mut linker = prism_codegen::Linker::new().map_err(WorkspaceError::Backend)?;
         let build = build_program(
             &BuildRequest {
@@ -549,27 +665,35 @@ impl WatchSession {
         // A session counts the recompositions of the composables of the program it started
         // (D14 of `strong-skipping`).
         prism_ui::host::set_recomposition_names(build.composable_functions.clone());
-        Ok((graph, build, program, graph_time, linking))
+        Ok(FreshOutcome::Built((
+            graph, build, program, graph_time, linking,
+        )))
     }
 
     /// Builds the reload of the running program: the graph, the build of the units the running
-    /// plan lacks, and their module, finalized but not applied. `None` when no unit changed.
-    #[allow(clippy::type_complexity)]
-    fn prepare(
-        &mut self,
-    ) -> Result<
-        Option<(
-            Build,
-            prism_codegen::PreparedReload,
-            ReloadTimings,
-            Vec<u64>,
-        )>,
-        WorkspaceError,
-    > {
+    /// plan lacks, and their module, finalized but not applied.
+    fn prepare(&mut self) -> Result<PreparedOutcome, WorkspaceError> {
         let started = Instant::now();
         let graph = self.graph()?;
         let graph_time = started.elapsed();
         let entry = entry_in_graph(&graph, &self.entry)?;
+        let built_rust = self.record_rust_from_graph(&graph);
+        if let Some(library) = built_rust {
+            match &self.rust_library {
+                None => {
+                    // First Rust library ever loaded in this process (e.g. a Prism edit added
+                    // the program's first Rust import): load it before linking.
+                    crate::rust::load(&graph)?;
+                    self.rust_library = Some(library.library);
+                }
+                Some(loaded) if loaded != &library.library => {
+                    // A different Rust library is already loaded: never swap in place (D7).
+                    self.check_graph(&graph, &entry)?;
+                    return Ok(PreparedOutcome::RestartProcess);
+                }
+                Some(_) => {}
+            }
+        }
         let program = self.program.as_ref().expect("a program runs");
         let mut linker = program.live().linker().map_err(WorkspaceError::Backend)?;
         let build = build_program(
@@ -586,7 +710,7 @@ impl WatchSession {
         )?;
         if build.units.is_empty() {
             self.kept = build.kept;
-            return Ok(None);
+            return Ok(PreparedOutcome::Unchanged);
         }
         let linking_started = Instant::now();
         linker.set_value_keys(build.value_keys.clone());
@@ -603,7 +727,63 @@ impl WatchSession {
             linking: linking_started.elapsed(),
         };
         let bodies = affected_bodies(&graph, &build);
-        Ok(Some((build, prepared, timings, bodies)))
+        Ok(PreparedOutcome::Prepared((
+            build, prepared, timings, bodies,
+        )))
+    }
+
+    /// Checks every file of `graph`, its entry `main` and its generic instances without loading
+    /// any Rust library or linking any code (D7 of `rust-packages`). Reuses kept and cached
+    /// summaries and writes newly checked files to the build cache.
+    fn check_graph(&self, graph: &DependencyGraph, entry: &Path) -> Result<(), WorkspaceError> {
+        let image = image_for_target(self.options.library_image)?;
+        let (abis, _) = prism_pipeline::extract_abis_with(graph, image)?;
+        let mut served = served_library_files(graph, &abis, image);
+        let cache = self.options.cache.as_ref();
+        let mut summaries: Vec<FileSummary> = Vec::new();
+        let mut entry_summary: Option<FileSummary> = None;
+
+        for cluster in graph.topological_order() {
+            for file_path in &cluster.files {
+                let summary = if let Some((_, summary)) = served.remove(file_path) {
+                    summary
+                } else {
+                    let key = file_check_key(&self.keys, graph, &abis, file_path);
+                    if let Some(kept) = self
+                        .kept
+                        .files
+                        .get(file_path)
+                        .filter(|kept| kept.check_key == key)
+                    {
+                        kept.summary.clone()
+                    } else if let Some(summary) = cache.and_then(|cache| cache.read_check(&key)) {
+                        summary
+                    } else {
+                        let file = elaborate_and_summarize(graph, &abis, file_path)?;
+                        if let Some(cache) = cache {
+                            record_file(&file, cache, &key);
+                        }
+                        file.summary
+                    }
+                };
+                if file_path == entry {
+                    entry_summary = Some(summary.clone());
+                }
+                summaries.push(summary);
+            }
+        }
+        if entry_summary
+            .as_ref()
+            .and_then(|summary| summary.entry_point.as_ref())
+            .is_none()
+        {
+            let mir = elaborate_file(graph, &abis, entry)?;
+            prism_codegen::find_main(&mir)
+                .map_err(|error| codegen_error(graph, entry, vec![error]))?;
+        }
+        prism_codegen::plan_instances(&summaries.iter().collect::<Vec<_>>())
+            .map_err(|errors| instance_errors(graph, errors))?;
+        Ok(())
     }
 
     /// Settles the reload requested last: if the program has not applied it, takes it back and
@@ -701,6 +881,19 @@ impl WatchSession {
                     }
                 }
                 self.watched.sort();
+                if let ResolveError::RustModule { directory, .. } = &error {
+                    let mut failed = crate::rust::failed_directories();
+                    if failed.is_empty() {
+                        failed.push(directory.clone());
+                    }
+                    failed.sort();
+                    failed.dedup();
+                    if self.rust_crates.is_empty() {
+                        self.rust_crates = failed.clone();
+                    }
+                    self.add_fallback_rust_watches(&failed);
+                    self.rust_failed = true;
+                }
                 return Err(match error {
                     // The source shown is what the store parsed, which may be an overlay's.
                     ResolveError::Parse {
@@ -738,6 +931,363 @@ impl WatchSession {
         self.watched = watched;
         self.workspace_root = graph.workspace_root.clone();
         Ok(graph)
+    }
+
+    /// Updates the session's Rust crate list and watched crate files from `graph`, returning the
+    /// built library for its crates if it imports any.
+    fn record_rust_from_graph(&mut self, graph: &DependencyGraph) -> Option<BuiltLibrary> {
+        let mut crates: Vec<PathBuf> = graph
+            .nodes
+            .values()
+            .filter(|node| node.is_rust_module())
+            .map(|node| node.path.clone())
+            .collect();
+        crates.sort();
+        self.rust_crates = crates;
+        if self.rust_crates.is_empty() {
+            self.rust_watched.clear();
+            self.rust_hashes.clear();
+            self.rust_failed = false;
+            return None;
+        }
+        let built = crate::rust::built_library(&self.rust_crates);
+        if let Some(library) = &built {
+            self.rust_failed = false;
+            self.set_rust_watches(library.watch_inputs());
+        }
+        built
+    }
+
+    /// Replaces the watched Rust files with `files`, keeping the recorded hashes of files that
+    /// were already watched so an edit that raced with a build is still seen.
+    fn set_rust_watches(&mut self, mut files: Vec<PathBuf>) {
+        files.sort();
+        files.dedup();
+        let kept: HashSet<&PathBuf> = files.iter().collect();
+        self.rust_hashes.retain(|path, _| kept.contains(path));
+        for path in &files {
+            self.rust_hashes
+                .entry(path.clone())
+                .or_insert_with(|| hash_file(path));
+        }
+        self.rust_watched = files;
+    }
+
+    /// Adds each crate's manifest and `src/` files to the Rust watch list after a failed build
+    /// (for example when a crate failed at startup with no dep-info yet, or when a newly added
+    /// `mod` file failed to compile).
+    fn add_fallback_rust_watches(&mut self, crates: &[PathBuf]) {
+        let mut files = self.rust_watched.clone();
+        for directory in crates {
+            files.extend(fallback_crate_files(directory));
+        }
+        files.sort();
+        files.dedup();
+        for path in &files {
+            self.rust_hashes
+                .entry(path.clone())
+                .or_insert_with(|| hash_file(path));
+        }
+        self.rust_watched = files;
+    }
+
+    /// Snapshots the current content hashes of all watched Rust files before starting a build.
+    fn snapshot_rust_hashes(&mut self) {
+        for path in &self.rust_watched {
+            self.rust_hashes.insert(path.clone(), hash_file(path));
+        }
+    }
+
+    /// Every file the file watcher watches: Prism files plus any watched Rust crate files.
+    fn all_watched(&self) -> Vec<PathBuf> {
+        if self.rust_watched.is_empty() {
+            return self.watched.clone();
+        }
+        let mut files = self.watched.clone();
+        files.extend(self.rust_watched.iter().cloned());
+        files.sort();
+        files.dedup();
+        files
+    }
+
+    /// Starts rebuilding the session's Rust crates on a background thread while the program
+    /// keeps running (D7 of `rust-packages`).
+    fn start_rust_build(&mut self) {
+        if self.rust_crates.is_empty() {
+            return;
+        }
+        let crates = self.rust_crates.clone();
+        self.rust_building = Some(crates.clone());
+        let sender = self.sender.clone();
+        std::thread::Builder::new()
+            .name("rust-build".to_string())
+            .spawn(move || {
+                let mut cargo_output = String::new();
+                let result = crate::rust::build_library(&crates, &mut |text| {
+                    cargo_output.push_str(text);
+                })
+                .map(|library| (library, cargo_output));
+                let _ = sender.send(SessionEvent::RustBuilt { crates, result });
+            })
+            .expect("the Rust build thread starts");
+    }
+
+    /// Checks the program's Prism files against the prebuilt Rust modules active in the thread's
+    /// scoped override, returning whether the graph still imports any Rust module.
+    fn check_against_rust(&mut self) -> Result<bool, WorkspaceError> {
+        let graph = self.graph()?;
+        let entry = entry_in_graph(&graph, &self.entry)?;
+        self.check_graph(&graph, &entry)?;
+        let mut crates: Vec<PathBuf> = graph
+            .nodes
+            .values()
+            .filter(|node| node.is_rust_module())
+            .map(|node| node.path.clone())
+            .collect();
+        crates.sort();
+        self.rust_crates = crates;
+        if self.rust_crates.is_empty() {
+            self.rust_watched.clear();
+            self.rust_hashes.clear();
+        }
+        Ok(!self.rust_crates.is_empty())
+    }
+
+    /// Handles a batch of file-system events in [`run_watching_session`], dispatching Rust crate
+    /// edits to a background build and Prism edits to normal hot reload (D7 of `rust-packages`).
+    fn handle_files_changed(
+        &mut self,
+        paths: &[PathBuf],
+        detected: Instant,
+        watcher: &mut FileWatcher,
+    ) -> Option<WatchExit> {
+        if self.rust_watched.is_empty() {
+            let (_, restart) = self.reload_internal(paths, detected);
+            if restart {
+                self.stop_for_process_restart(RUST_RESTART_MESSAGE);
+                return Some(WatchExit::Restart);
+            }
+            watcher.watch(&self.all_watched());
+            self.catch_up();
+            return None;
+        }
+        let mut rust_paths = Vec::new();
+        let mut prism_paths = Vec::new();
+        for path in paths {
+            if self.rust_watched.contains(path) {
+                rust_paths.push(path.clone());
+            } else {
+                prism_paths.push(path.clone());
+            }
+        }
+        let rust_changed = rust_paths.iter().any(|path| {
+            let current = hash_file(path);
+            match self.rust_hashes.get(path) {
+                Some(previous) => *previous != current,
+                None => true,
+            }
+        });
+        if rust_changed {
+            self.snapshot_rust_hashes();
+            if !prism_paths.is_empty() {
+                let changed_prism: Vec<PathBuf> = prism_paths
+                    .iter()
+                    .filter(|path| self.store.has_changed(path))
+                    .cloned()
+                    .collect();
+                if !changed_prism.is_empty() {
+                    self.store.invalidate(&changed_prism);
+                    self.prism_changed_during_rust_build = true;
+                }
+            }
+            if self.rust_building.is_some() {
+                self.rust_rebuild_queued = true;
+            } else {
+                self.start_rust_build();
+            }
+            return None;
+        }
+        if !prism_paths.is_empty() {
+            if self.rust_building.is_some() {
+                let changed_prism: Vec<PathBuf> = prism_paths
+                    .iter()
+                    .filter(|path| self.store.has_changed(path))
+                    .cloned()
+                    .collect();
+                if !changed_prism.is_empty() {
+                    self.store.invalidate(&changed_prism);
+                    self.prism_changed_during_rust_build = true;
+                }
+                return None;
+            }
+            let (_, restart) = self.reload_internal(&prism_paths, detected);
+            if restart {
+                self.stop_for_process_restart(RUST_RESTART_MESSAGE);
+                return Some(WatchExit::Restart);
+            }
+            watcher.watch(&self.all_watched());
+            self.catch_up();
+        }
+        None
+    }
+
+    /// Handles the completion of a background Rust build (D7 of `rust-packages`).
+    fn handle_rust_built(
+        &mut self,
+        crates: Vec<PathBuf>,
+        result: Result<(BuiltLibrary, String), RustModuleError>,
+        watcher: &mut FileWatcher,
+    ) -> Option<WatchExit> {
+        self.rust_building = None;
+        let disk_changed = self.rust_watched.iter().any(|path| {
+            self.rust_hashes
+                .get(path)
+                .is_some_and(|recorded| hash_file(path) != *recorded)
+        });
+        if std::mem::take(&mut self.rust_rebuild_queued) || disk_changed {
+            self.snapshot_rust_hashes();
+            self.start_rust_build();
+            return None;
+        }
+        let prism_changed = std::mem::take(&mut self.prism_changed_during_rust_build);
+        match result {
+            Err(rust_error) => {
+                match crate::rust::with_prebuilt(&crates, Err(rust_error), || self.graph()) {
+                    Err(error) => {
+                        eprint!("{}", error.render());
+                        if self.running {
+                            eprintln!(
+                                "reload: not applied; the program keeps running its previous code"
+                            );
+                        } else {
+                            eprintln!("watch: waiting for changes");
+                        }
+                        self.failed = true;
+                        self.rust_failed = true;
+                        self.add_fallback_rust_watches(&crates);
+                        watcher.watch(&self.all_watched());
+                        self.catch_up();
+                    }
+                    Ok(_) => {
+                        // A Prism edit during the build dropped the failing crate import.
+                        self.rust_failed = false;
+                        let (_, restart) = self.reload_current(Instant::now());
+                        if restart {
+                            self.stop_for_process_restart(RUST_RESTART_MESSAGE);
+                            return Some(WatchExit::Restart);
+                        }
+                        watcher.watch(&self.all_watched());
+                        self.catch_up();
+                    }
+                }
+                None
+            }
+            Ok((library, cargo_output)) => {
+                if library.built && !cargo_output.is_empty() {
+                    eprint!("{}", cargo_output);
+                }
+                self.rust_failed = false;
+                self.set_rust_watches(library.watch_inputs());
+                watcher.watch(&self.all_watched());
+                if self.rust_library.is_none() && !self.running {
+                    // The session never loaded a Rust library yet (e.g. a crate failed at
+                    // startup and was just fixed): start directly in this process.
+                    let (_, restart) = self.start_internal();
+                    if restart {
+                        self.stop_for_process_restart(RUST_RESTART_MESSAGE);
+                        return Some(WatchExit::Restart);
+                    }
+                    watcher.watch(&self.all_watched());
+                    self.catch_up();
+                    return None;
+                }
+                let checked = crate::rust::with_prebuilt(&crates, Ok(library.clone()), || {
+                    self.check_against_rust()
+                });
+                match checked {
+                    Err(error) => {
+                        eprint!("{}", error.render());
+                        if self.running {
+                            eprintln!(
+                                "reload: not applied; the program keeps running its previous code"
+                            );
+                        } else {
+                            eprintln!("watch: waiting for changes");
+                        }
+                        self.failed = true;
+                        watcher.watch(&self.all_watched());
+                        self.catch_up();
+                        None
+                    }
+                    Ok(has_rust) => {
+                        if has_rust
+                            && self.rust_library.is_some()
+                            && (library.built
+                                || self.rust_library.as_ref() != Some(&library.library))
+                        {
+                            self.stop_for_process_restart(RUST_RESTART_MESSAGE);
+                            return Some(WatchExit::Restart);
+                        }
+                        if !has_rust || prism_changed {
+                            let (_, restart) = self.reload_current(Instant::now());
+                            if restart {
+                                self.stop_for_process_restart(RUST_RESTART_MESSAGE);
+                                return Some(WatchExit::Restart);
+                            }
+                            watcher.watch(&self.all_watched());
+                            self.catch_up();
+                        }
+                        None
+                    }
+                }
+            }
+        }
+    }
+
+    /// Stops any running program cleanly and ensures `message` is printed exactly once before
+    /// replacing the process (D7 of `rust-packages`).
+    fn stop_for_process_restart(&mut self, message: &str) {
+        if !self.running {
+            prism_runtime::flush_output();
+            eprint!("{}", message);
+            let _ = std::io::stdout().flush();
+            let _ = std::io::stderr().flush();
+            return;
+        }
+        reload::request(PendingReload::restart(message.to_string()));
+        let deadline = Instant::now() + PROCESS_RESTART_GRACE;
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            match self.events.recv_timeout(remaining) {
+                Ok(SessionEvent::Stopped(_)) | Ok(SessionEvent::MainReturned(_)) => {
+                    self.running = false;
+                    if let Some(on_program_end) = &self.on_program_end {
+                        on_program_end();
+                    }
+                    break;
+                }
+                Ok(SessionEvent::LineWritten(_)) | Ok(SessionEvent::ScriptedEdit(_)) => {
+                    self.resume();
+                }
+                Ok(SessionEvent::FilesChanged(..)) | Ok(SessionEvent::RustBuilt { .. }) => {}
+                Err(RecvTimeoutError::Timeout) | Err(RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        if reload::withdraw().is_some() {
+            prism_runtime::flush_output();
+            eprint!("{}", message);
+        }
+        if self.running {
+            if let Some(on_program_end) = &self.on_program_end {
+                on_program_end();
+            }
+        }
+        prism_runtime::flush_output();
+        let _ = std::io::stdout().flush();
+        let _ = std::io::stderr().flush();
     }
 
     /// The text the program thread prints once the reload of `build` is applied: `reload:
@@ -849,7 +1399,8 @@ impl WatchSession {
                             self.program_ended(status, false)
                         }
                         Some(SessionEvent::Stopped(status)) => self.program_ended(status, true),
-                        Some(SessionEvent::FilesChanged(..)) => {}
+                        Some(SessionEvent::FilesChanged(..))
+                        | Some(SessionEvent::RustBuilt { .. }) => {}
                         Some(SessionEvent::ScriptedEdit(edits)) => self.scripted_edit(edits),
                         None => return self.exit_status(),
                     }
@@ -886,7 +1437,7 @@ impl WatchSession {
                 Some(SessionEvent::MainReturned(status)) => self.program_ended(status, false),
                 Some(SessionEvent::Stopped(status)) => self.program_ended(status, true),
                 Some(SessionEvent::LineWritten(_)) => self.resume(),
-                Some(SessionEvent::FilesChanged(..)) => {}
+                Some(SessionEvent::FilesChanged(..)) | Some(SessionEvent::RustBuilt { .. }) => {}
                 Some(SessionEvent::ScriptedEdit(edits)) => self.scripted_edit(edits),
                 None => return,
             }
@@ -911,7 +1462,7 @@ impl WatchSession {
     /// read again, are left to their events, so a build that stopped before reading a file
     /// does not report it again and again.
     fn catch_up(&mut self) {
-        let changed: Vec<PathBuf> = self
+        let mut changed: Vec<PathBuf> = self
             .watched
             .iter()
             .filter(|path| !self.store.is_stale(path))
@@ -923,6 +1474,15 @@ impl WatchSession {
             )
             .cloned()
             .collect();
+        if !self.rust_watched.is_empty() && self.rust_building.is_none() {
+            for path in &self.rust_watched {
+                if let Some(previous) = self.rust_hashes.get(path) {
+                    if hash_file(path) != *previous {
+                        changed.push(path.clone());
+                    }
+                }
+            }
+        }
         if !changed.is_empty() {
             let _ = self
                 .sender
@@ -952,11 +1512,20 @@ impl WatchSession {
     /// Runs the session on file-system events (D15), until the process ends, or until the
     /// workspace root is removed, which ends the session with status 1.
     pub fn run_watching(&mut self) -> i32 {
+        match self.run_watching_session() {
+            WatchExit::Exit(status) => status,
+            WatchExit::Restart => replace_process(),
+        }
+    }
+
+    /// [`run_watching`], returning [`WatchExit::Restart`] when a rebuilt Rust library requires
+    /// replacing the process (D7 of `rust-packages`).
+    pub(crate) fn run_watching_session(&mut self) -> WatchExit {
         self.install_stop_handler();
         self.install_edit_hook();
         let mut watcher = FileWatcher::start(self.sender());
         self.start();
-        watcher.watch(&self.watched);
+        watcher.watch(&self.all_watched());
         self.catch_up();
         loop {
             // Checked before each wait: a root removed before the watcher registered its
@@ -966,28 +1535,95 @@ impl WatchSession {
                     "watch: the workspace root {} was removed; the session ends",
                     root.display()
                 );
-                return 1;
+                return WatchExit::Exit(1);
             }
             match self.next_event() {
                 // A change that removed the root ends the session at the check above, rather
                 // than report the program's files as missing.
                 Some(SessionEvent::FilesChanged(..)) if self.root_removed().is_some() => {}
                 Some(SessionEvent::FilesChanged(paths, detected)) => {
-                    self.reload(&paths, detected);
-                    watcher.watch(&self.watched);
-                    self.catch_up();
+                    if let Some(exit) = self.handle_files_changed(&paths, detected, &mut watcher) {
+                        return exit;
+                    }
+                }
+                Some(SessionEvent::RustBuilt { crates, result }) => {
+                    if let Some(exit) = self.handle_rust_built(crates, result, &mut watcher) {
+                        return exit;
+                    }
                 }
                 Some(SessionEvent::MainReturned(status)) => self.program_ended(status, false),
                 Some(SessionEvent::Stopped(status)) => self.program_ended(status, true),
                 Some(SessionEvent::LineWritten(_)) => self.resume(),
                 Some(SessionEvent::ScriptedEdit(edits)) => {
                     self.scripted_edit(edits);
-                    watcher.watch(&self.watched);
+                    watcher.watch(&self.all_watched());
                 }
-                None => return self.exit_status(),
+                None => return WatchExit::Exit(self.exit_status()),
             }
         }
     }
+}
+
+/// What [`WatchSession::build_fresh`] produced: either a fresh linked program, or a verified
+/// rebuild that requires replacing the process because a different Rust library is loaded.
+#[allow(clippy::large_enum_variant)]
+enum FreshOutcome {
+    Built((DependencyGraph, Build, Program, Duration, Duration)),
+    RestartProcess,
+}
+
+/// What [`WatchSession::prepare`] produced.
+#[allow(clippy::large_enum_variant)]
+enum PreparedOutcome {
+    Unchanged,
+    Prepared(
+        (
+            Build,
+            prism_codegen::PreparedReload,
+            ReloadTimings,
+            Vec<u64>,
+        ),
+    ),
+    RestartProcess,
+}
+
+/// The content hash of `path`, or `None` when it does not exist or cannot be read.
+fn hash_file(path: &Path) -> Option<ContentHash> {
+    std::fs::read(path)
+        .ok()
+        .map(|bytes| ContentHash::of(&bytes))
+}
+
+/// The files of a Rust crate watched when no dep-info exists or the last build failed: its
+/// manifest, lock file if present, `src/lib.rs`, and every `.rs` file under `src/`.
+fn fallback_crate_files(directory: &Path) -> Vec<PathBuf> {
+    let mut files = vec![directory.join("Cargo.toml"), directory.join("src/lib.rs")];
+    for optional in ["Cargo.lock", "rust-toolchain.toml", "rust-toolchain"] {
+        let path = directory.join(optional);
+        if path.is_file() {
+            files.push(path);
+        }
+    }
+    let source = directory.join("src");
+    if source.is_dir() {
+        let mut pending = vec![source];
+        while let Some(dir) = pending.pop() {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    pending.push(path);
+                } else if path.extension().and_then(|ext| ext.to_str()) == Some("rs") {
+                    files.push(path);
+                }
+            }
+        }
+    }
+    files.sort();
+    files.dedup();
+    files
 }
 
 /// The body keys of the composable bodies the reload of `build` affects (D4 and D5 of

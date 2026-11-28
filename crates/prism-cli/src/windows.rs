@@ -66,16 +66,19 @@ pub fn watch_with_windows(
         .name("watch-session".to_string())
         .stack_size(prism_codegen::PROGRAM_STACK_SIZE)
         .spawn(move || {
-            let status = crate::watch::run_watch_with(
+            let exit = crate::watch::run_watch_session(
                 &entry,
                 options,
                 edits.as_deref().map(Path::new),
                 Some(std::sync::Arc::new(move || closer.close_all())),
             );
-            windows.shut_down();
-            status
+            windows.program_ended();
+            exit
         })
         .expect("the watch session's thread starts");
     server.serve();
-    session.join().unwrap_or(1)
+    match session.join().unwrap_or(crate::watch::WatchExit::Exit(1)) {
+        crate::watch::WatchExit::Exit(status) => status,
+        crate::watch::WatchExit::Restart => crate::watch::replace_process(),
+    }
 }

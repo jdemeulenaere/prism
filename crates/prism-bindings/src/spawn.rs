@@ -187,6 +187,46 @@ pub fn run(
     }
 }
 
+/// Replaces the current process with `program` run with `arguments` (`argv`, starting with the
+/// program name as `std::env::args_os` gives it), inheriting the environment, working directory
+/// and open file descriptors (D7 and D20 of `rust-packages`). Resolved with `dlsym` on first
+/// call so `prism` binds no extra symbol at launch. Returns only if `execv` fails.
+pub fn replace_process(program: &OsStr, arguments: &[&OsStr]) -> std::io::Error {
+    type Execv = unsafe extern "C" fn(Text, *const Text) -> i32;
+    static EXECV: std::sync::OnceLock<Option<Execv>> = std::sync::OnceLock::new();
+    let Some(execv) = *EXECV.get_or_init(|| {
+        // SAFETY: `dlsym` with the default handle and a C string; `execv` has the POSIX
+        // signature `(const char *, char *const argv[]) -> int`.
+        let address = unsafe { dlsym(DEFAULT_HANDLE, c"execv".as_ptr()) };
+        (!address.is_null()).then(|| unsafe { entry::<Execv>(address) })
+    }) else {
+        return std::io::Error::other("the C library lacks execv");
+    };
+    let program = match c_string(program) {
+        Ok(program) => program,
+        Err(error) => return error,
+    };
+    let mut argument_strings = Vec::with_capacity(arguments.len().max(1));
+    for argument in arguments {
+        match c_string(argument) {
+            Ok(text) => argument_strings.push(text),
+            Err(error) => return error,
+        }
+    }
+    if argument_strings.is_empty() {
+        argument_strings.push(program.clone());
+    }
+    let mut argument_pointers: Vec<Text> =
+        argument_strings.iter().map(|text| text.as_ptr()).collect();
+    argument_pointers.push(std::ptr::null());
+    // SAFETY: `program` is a NUL-terminated C string and `argument_pointers` is a
+    // null-terminated array of NUL-terminated C strings that outlive the call.
+    unsafe {
+        execv(program.as_ptr(), argument_pointers.as_ptr());
+    }
+    std::io::Error::last_os_error()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -235,5 +275,16 @@ mod tests {
         )
         .is_err());
         let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn replace_process_reports_missing_program() {
+        let error = replace_process(
+            OsStr::new("/no/such/program"),
+            &[OsStr::new("/no/such/program")],
+        );
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+        let nul = replace_process(OsStr::new("bad\0name"), &[]);
+        assert_eq!(nul.kind(), std::io::ErrorKind::Other);
     }
 }

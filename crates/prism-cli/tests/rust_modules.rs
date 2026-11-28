@@ -12,8 +12,11 @@
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Child, Command, Output, Stdio};
+use std::sync::mpsc::{self, Receiver};
+use std::time::{Duration, Instant};
 
 /// The directory every test builds Rust modules in.
 fn rust_build() -> PathBuf {
@@ -462,4 +465,449 @@ fn a_foreign_call_costs_little_more_than_a_prism_call_with_a_compiled_crate() {
         per_call
     );
     assert!(per_call < 24.0, "{:.1} instructions a call", per_call);
+}
+
+// --- Watch sessions with Rust crates (D7 of `rust-packages`)
+
+fn line_channel(stream: impl std::io::Read + Send + 'static) -> Receiver<String> {
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stream).lines() {
+            let Ok(line) = line else {
+                break;
+            };
+            if sender.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    receiver
+}
+
+/// A live `prism run --watch` child whose stdout and stderr are read line-by-line without fixed
+/// sleeps; dropping kills and reaps it so a panicking test leaves no process behind.
+struct WatchedRustProgram {
+    child: Child,
+    stdout: Receiver<String>,
+    stderr: Receiver<String>,
+    printed: Vec<String>,
+    errors: Vec<String>,
+}
+
+impl WatchedRustProgram {
+    fn start(directory: &Path, arguments: &[&str], cache: &Path) -> Self {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_prism"))
+            .args(arguments)
+            .current_dir(directory)
+            .env("PRISM_CACHE", cache)
+            .env("PRISM_RUST_BUILD", rust_build())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("prism run --watch starts");
+        let stdout = line_channel(child.stdout.take().unwrap());
+        let stderr = line_channel(child.stderr.take().unwrap());
+        Self {
+            child,
+            stdout,
+            stderr,
+            printed: Vec::new(),
+            errors: Vec::new(),
+        }
+    }
+
+    fn wait_stdout(&mut self, wanted: impl Fn(&str) -> bool) -> String {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.stdout.recv_timeout(left) {
+                Ok(line) => {
+                    self.printed.push(line.clone());
+                    if wanted(&line) {
+                        return line;
+                    }
+                }
+                Err(_) => {
+                    // Drain whatever stderr arrived for diagnostics.
+                    while let Ok(line) = self.stderr.try_recv() {
+                        self.errors.push(line);
+                    }
+                    panic!(
+                        "timed out waiting for stdout;\nstdout so far: {:#?}\nstderr so far: {:#?}",
+                        self.printed, self.errors
+                    );
+                }
+            }
+        }
+    }
+
+    fn wait_stderr(&mut self, wanted: impl Fn(&str) -> bool) -> String {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.stderr.recv_timeout(left) {
+                Ok(line) => {
+                    self.errors.push(line.clone());
+                    if wanted(&line) {
+                        return line;
+                    }
+                }
+                Err(_) => {
+                    while let Ok(line) = self.stdout.try_recv() {
+                        self.printed.push(line);
+                    }
+                    panic!(
+                        "timed out waiting for stderr;\nstdout so far: {:#?}\nstderr so far: {:#?}",
+                        self.printed, self.errors
+                    );
+                }
+            }
+        }
+    }
+
+    fn drain_stderr(&mut self) {
+        while let Ok(line) = self.stderr.try_recv() {
+            self.errors.push(line);
+        }
+    }
+
+    fn stop(mut self) -> (Vec<String>, Vec<String>) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        while let Ok(line) = self.stdout.try_recv() {
+            self.printed.push(line);
+        }
+        while let Ok(line) = self.stderr.try_recv() {
+            self.errors.push(line);
+        }
+        (
+            std::mem::take(&mut self.printed),
+            std::mem::take(&mut self.errors),
+        )
+    }
+}
+
+impl Drop for WatchedRustProgram {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// hot-reload: "A Rust body edit under watch" and "Only the Program's Files Are Watched":
+/// editing the body of `greet` rebuilds the Rust library, announces the restart, runs the
+/// restarted process with the updated greeting, and loads every unchanged Prism unit from the
+/// cache without recompiling it. Unimported files beside the crate trigger nothing.
+#[test]
+fn a_rust_body_edit_restarts_watch_without_recompiling_prism_with_a_compiled_crate() {
+    let root = greet_copy("watch-body");
+    let cache = temporary("watch-body-cache");
+    let mut session = WatchedRustProgram::start(
+        &root,
+        &[
+            "run",
+            "--watch",
+            "--headless",
+            "--explain-cache",
+            "--check-allocations",
+            "ui/main.prism",
+        ],
+        &cache,
+    );
+    session.wait_stdout(|line| line == "Hello, Ada!");
+    session.wait_stderr(|line| line == "watch: main returned with status 0; waiting for changes");
+
+    // Creating unimported files beside the crate and saving unchanged Rust content trigger
+    // neither a rebuild nor a restart.
+    fs::write(root.join("core/notes.txt"), "not a crate input").unwrap();
+    fs::write(root.join("core/src/unused.rs"), "pub fn broken(: {{{").unwrap();
+    let library = root.join("core/src/lib.rs");
+    let source = fs::read_to_string(&library).unwrap();
+    fs::write(&library, &source).unwrap();
+
+    // A Rust body edit: rebuilds, announces restart, reuses every Prism unit from the cache.
+    fs::write(
+        &library,
+        source.replace("Hello, {name}!", "Welcome, {name}!"),
+    )
+    .unwrap();
+    session.wait_stderr(|line| line == "watch: rebuilt the Rust library; restarting");
+    let restart_index = session.errors.len() - 1;
+    session.wait_stdout(|line| line == "Welcome, Ada!");
+    session.wait_stderr(|line| line == "watch: main returned with status 0; waiting for changes");
+
+    let (_, errors) = session.stop();
+    let after_restart = &errors[restart_index + 1..];
+    assert!(
+        after_restart
+            .iter()
+            .any(|line| line == "  reused ui/main.prism"),
+        "expected ui/main.prism reused from cache after restart:\n{:#?}",
+        after_restart
+    );
+    assert!(
+        after_restart.iter().any(|line| line == "  reused core"),
+        "expected core reused from cache after restart:\n{:#?}",
+        after_restart
+    );
+    assert!(
+        !after_restart
+            .iter()
+            .any(|line| line.starts_with("  checked ") || line.starts_with("  compiled ")),
+        "expected no Prism unit checked or compiled after a Rust body edit:\n{:#?}",
+        after_restart
+    );
+    let restarts = errors
+        .iter()
+        .filter(|line| line.as_str() == "watch: rebuilt the Rust library; restarting")
+        .count();
+    assert_eq!(restarts, 1, "expected exactly one restart:\n{:#?}", errors);
+}
+
+/// hot-reload: "A Rust Edit Restarts the Program" while the program is actively running:
+/// the library rebuilds in the background while the old program keeps running, then restarts in
+/// a fresh process cleanly (tested on the default `watch_with_windows` path without `--headless`,
+/// since this CLI program opens no window).
+#[test]
+fn a_rust_edit_while_running_rebuilds_in_background_and_restarts_with_a_compiled_crate() {
+    let root = greet_copy("watch-running");
+    let cache = temporary("watch-running-cache");
+    fs::write(
+        root.join("ui/main.prism"),
+        "package ui\n\n\
+         import /core\n\
+         import /prism/core\n\n\
+         fun label(): String = greet(\"Ada\")\n\n\
+         fun main() {\n\
+             while (label() == \"Hello, Ada!\") {\n\
+                 var i = 0\n\
+                 while (i < 10000) { i += 1 }\n\
+             }\n\
+             println(label())\n\
+         }\n",
+    )
+    .unwrap();
+
+    let mut session = WatchedRustProgram::start(
+        &root,
+        &["run", "--watch", "--timings", "ui/main.prism"],
+        &cache,
+    );
+    session.wait_stderr(|line| line.starts_with("timing: total to main"));
+
+    // Edit Rust while `main()` is still running its loop.
+    let library = root.join("core/src/lib.rs");
+    let source = fs::read_to_string(&library).unwrap();
+    fs::write(
+        &library,
+        source.replace("Hello, {name}!", "Greetings, {name}!"),
+    )
+    .unwrap();
+
+    session.wait_stderr(|line| line == "watch: rebuilt the Rust library; restarting");
+    session.wait_stdout(|line| line == "Greetings, Ada!");
+    session.wait_stderr(|line| line == "watch: main returned with status 0; waiting for changes");
+
+    let (_, errors) = session.stop();
+    let restarts = errors
+        .iter()
+        .filter(|line| line.as_str() == "watch: rebuilt the Rust library; restarting")
+        .count();
+    assert_eq!(restarts, 1, "expected exactly one restart:\n{:#?}", errors);
+}
+
+/// hot-reload: "A Rust Edit Restarts the Program": both a Rust compile error and a breaking
+/// signature change report errors and keep the running program alive; once the mismatch is
+/// resolved (here by updating Prism to match the new signature), the session restarts cleanly.
+#[test]
+fn a_rust_error_under_watch_keeps_running_and_recovers_on_fix_with_a_compiled_crate() {
+    let root = greet_copy("watch-error");
+    let cache = temporary("watch-error-cache");
+    let main_path = root.join("ui/main.prism");
+    let initial_main = "package ui\n\n\
+         import /core\n\
+         import /prism/core\n\n\
+         fun label(): String = greet(\"Ada\")\n\n\
+         fun main() {\n\
+             while (label() == \"Hello, Ada!\") {\n\
+                 var i = 0\n\
+                 while (i < 10000) { i += 1 }\n\
+             }\n\
+             println(label())\n\
+         }\n";
+    fs::write(&main_path, initial_main).unwrap();
+
+    let mut session = WatchedRustProgram::start(
+        &root,
+        &["run", "--watch", "--headless", "--timings", "ui/main.prism"],
+        &cache,
+    );
+    session.wait_stderr(|line| line.starts_with("timing: total to main"));
+
+    // 1. Introduce a Rust compile error while the program runs.
+    let library = root.join("core/src/lib.rs");
+    let original_rust = fs::read_to_string(&library).unwrap();
+    fs::write(
+        &library,
+        original_rust.replace("format!(\"Hello, {name}!\")", "123"),
+    )
+    .unwrap();
+    session.wait_stderr(|line| line.contains("error[E1011]: the Rust module does not build"));
+    session.wait_stderr(|line| {
+        line == "reload: not applied; the program keeps running its previous code"
+    });
+    assert!(
+        !session
+            .errors
+            .iter()
+            .any(|line| line == "watch: rebuilt the Rust library; restarting"),
+        "a failed Rust build must not restart:\n{:#?}",
+        session.errors
+    );
+
+    // 2. Fix Rust compilation, but break the signature of `greet` so Prism fails to check.
+    fs::write(
+        &library,
+        original_rust
+            .replace(
+                "pub fn greet(name: &str) -> String",
+                "pub fn greet(name: &str, loud: bool) -> String",
+            )
+            .replace(
+                "format!(\"Hello, {name}!\")",
+                "if loud { format!(\"HELLO, {name}!\") } else { format!(\"Hello, {name}!\") }",
+            ),
+    )
+    .unwrap();
+    session.wait_stderr(|line| line.contains("ui/main.prism"));
+    session.wait_stderr(|line| {
+        line == "reload: not applied; the program keeps running its previous code"
+    });
+    assert!(
+        !session
+            .errors
+            .iter()
+            .any(|line| line == "watch: rebuilt the Rust library; restarting"),
+        "a breaking Rust signature change must not restart:\n{:#?}",
+        session.errors
+    );
+
+    // 3. Update Prism to pass the new argument: checks cleanly against the rebuilt library and
+    // restarts in a fresh process.
+    fs::write(
+        &main_path,
+        initial_main.replace("greet(\"Ada\")", "greet(\"Ada\", true)"),
+    )
+    .unwrap();
+    session.wait_stderr(|line| line == "watch: rebuilt the Rust library; restarting");
+    session.wait_stdout(|line| line == "HELLO, Ada!");
+    session.wait_stderr(|line| line == "watch: main returned with status 0; waiting for changes");
+    session.stop();
+}
+
+/// Adding a Rust import to a running watch session, editing Prism beside the crate without
+/// restarting, and then editing the crate to trigger a process restart.
+#[test]
+fn prism_edit_and_new_rust_import_under_watch_with_a_compiled_crate() {
+    let root = greet_copy("watch-prism-and-rust");
+    let cache = temporary("watch-prism-and-rust-cache");
+    let main_path = root.join("ui/main.prism");
+    let template = |imports: &str, body: &str| {
+        format!(
+            "package ui\n\n\
+             {imports}\n\
+             import /prism/core\n\n\
+             fun label(): String = {body}\n\n\
+             fun main() {{\n\
+                 while (label() == \"plain\") {{\n\
+                     var i = 0\n\
+                     while (i < 10000) {{ i += 1 }}\n\
+                 }}\n\
+                 println(label())\n\
+                 while (label() == \"Hello, Ada!\") {{\n\
+                     var i = 0\n\
+                     while (i < 10000) {{ i += 1 }}\n\
+                 }}\n\
+                 if (label() == \"Hello, Grace!\") {{\n\
+                     println(label())\n\
+                     while (label() == \"Hello, Grace!\") {{\n\
+                         var i = 0\n\
+                         while (i < 10000) {{ i += 1 }}\n\
+                     }}\n\
+                 }}\n\
+             }}\n"
+        )
+    };
+    fs::write(&main_path, template("", "\"plain\"")).unwrap();
+
+    let mut session = WatchedRustProgram::start(
+        &root,
+        &["run", "--watch", "--headless", "--timings", "ui/main.prism"],
+        &cache,
+    );
+    session.wait_stderr(|line| line.starts_with("timing: total to main"));
+
+    // 1. Add the program's first Rust import while running: loads in-process without restart.
+    fs::write(&main_path, template("import /core", "greet(\"Ada\")")).unwrap();
+    session.wait_stderr(|line| line.starts_with("reload: applied "));
+
+    // 2. Edit only Prism beside the unchanged crate: hot-reloads in-process, no restart.
+    // Applying the reload flushes the previous line (`Hello, Ada!`) to stdout.
+    fs::write(&main_path, template("import /core", "greet(\"Grace\")")).unwrap();
+    session.wait_stderr(|line| line == "reload: applied ui/main.prism");
+    session.wait_stdout(|line| line == "Hello, Ada!");
+    session.drain_stderr();
+    assert!(
+        !session
+            .errors
+            .iter()
+            .any(|line| line == "watch: rebuilt the Rust library; restarting"),
+        "Prism edits beside an unchanged crate must not restart:\n{:#?}",
+        session.errors
+    );
+
+    // 3. Edit the Rust crate: rebuilds in background, flushes `Hello, Grace!`, and restarts in a
+    // fresh process which prints `Hey, Grace!` and returns.
+    let library = root.join("core/src/lib.rs");
+    let source = fs::read_to_string(&library).unwrap();
+    fs::write(&library, source.replace("Hello, {name}!", "Hey, {name}!")).unwrap();
+    session.wait_stderr(|line| line == "watch: rebuilt the Rust library; restarting");
+    session.wait_stdout(|line| line == "Hey, Grace!");
+    session.wait_stderr(|line| line == "watch: main returned with status 0; waiting for changes");
+    let (printed, _) = session.stop();
+    assert!(
+        printed.iter().any(|line| line == "Hello, Grace!"),
+        "expected Hello, Grace! printed before Rust restart:\n{:#?}",
+        printed
+    );
+}
+
+/// hot-reload: "A Program That Does Not Compile at Start Waits" for a Rust crate that fails to
+/// compile at startup: the session watches the crate's files even without a dep-info file, and
+/// starts the program once the crate is fixed.
+#[test]
+fn a_broken_crate_at_watch_start_waits_and_starts_when_fixed_with_a_compiled_crate() {
+    let root = greet_copy("watch-broken-start");
+    let cache = temporary("watch-broken-start-cache");
+    let library = root.join("core/src/lib.rs");
+    let original = fs::read_to_string(&library).unwrap();
+    fs::write(
+        &library,
+        original.replace("format!(\"Hello, {name}!\")", "123"),
+    )
+    .unwrap();
+
+    let mut session = WatchedRustProgram::start(
+        &root,
+        &["run", "--watch", "--headless", "ui/main.prism"],
+        &cache,
+    );
+    session.wait_stderr(|line| line.contains("error[E1011]: the Rust module does not build"));
+    session.wait_stderr(|line| line == "watch: waiting for changes");
+
+    // Fix the crate: the session builds it and starts `main`.
+    fs::write(&library, &original).unwrap();
+    session.wait_stdout(|line| line == "Hello, Ada!");
+    session.wait_stderr(|line| line == "watch: main returned with status 0; waiting for changes");
+    session.stop();
 }

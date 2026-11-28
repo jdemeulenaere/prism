@@ -12,6 +12,8 @@ use prism_object::foreign::{ForeignType, LibraryInfo, LIBRARY_INIT_SYMBOL, RECOR
 use prism_pipeline::WorkspaceError;
 use prism_resolver::{DependencyGraph, RustModuleError, RustModuleSource, RustModules};
 use prism_runtime::RuntimeType;
+use std::cell::RefCell;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -21,15 +23,101 @@ pub const RUST_BUILD_VARIABLE: &str = "PRISM_RUST_BUILD";
 /// The libraries this process built or found up to date, by the crate directories they hold.
 struct CargoModules {
     built: Mutex<Vec<(Vec<PathBuf>, BuiltLibrary)>>,
+    /// The crate directories of the most recent failed build, so `--watch` watches all of them.
+    failed: Mutex<Vec<PathBuf>>,
 }
 
 static MODULES: CargoModules = CargoModules {
     built: Mutex::new(Vec::new()),
+    failed: Mutex::new(Vec::new()),
 };
+
+type PrebuiltOverride = (Vec<PathBuf>, Result<BuiltLibrary, RustModuleError>);
+
+thread_local! {
+    /// A scoped override of `CargoModules::modules` on the calling thread, so `--watch` can
+    /// check Prism files against a background-built library (or surface a background build error
+    /// at its import site) without starting cargo or touching loaded foreign functions (D7).
+    static PREBUILT: RefCell<Option<PrebuiltOverride>> = const { RefCell::new(None) };
+}
+
+/// Runs `action` with `CargoModules::modules` returning `result` when asked for `directories`,
+/// without running cargo or mutating global foreign-function state (D7 of `rust-packages`).
+pub fn with_prebuilt<T>(
+    directories: &[PathBuf],
+    result: Result<BuiltLibrary, RustModuleError>,
+    action: impl FnOnce() -> T,
+) -> T {
+    struct Guard(Option<PrebuiltOverride>);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            PREBUILT.with(|slot| *slot.borrow_mut() = self.0.take());
+        }
+    }
+    let previous = PREBUILT.with(|slot| slot.borrow_mut().replace((directories.to_vec(), result)));
+    let _guard = Guard(previous);
+    action()
+}
 
 /// Makes every graph of the process build its Rust modules with cargo.
 pub fn install() {
     prism_resolver::install_rust_modules(&MODULES);
+}
+
+/// The library this process last built or found fresh for `directories`, if any.
+pub fn built_library(directories: &[PathBuf]) -> Option<BuiltLibrary> {
+    MODULES
+        .built
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .iter()
+        .find(|(known, _)| known == directories)
+        .map(|(_, library)| library.clone())
+}
+
+/// The crate directories of the most recent failed build, if any.
+pub fn failed_directories() -> Vec<PathBuf> {
+    MODULES
+        .failed
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+}
+
+/// Builds or looks up the library of `directories` without touching global process state, safe
+/// to run on a background thread while a program runs (D7 of `rust-packages`). Cargo's output
+/// goes to `output` as cargo wrote it.
+pub fn build_library(
+    directories: &[PathBuf],
+    output: &mut dyn FnMut(&str),
+) -> Result<BuiltLibrary, RustModuleError> {
+    let directory = build_directory().ok_or_else(|| RustModuleError {
+        index: None,
+        message: "no directory to build Rust modules in: set PRISM_RUST_BUILD".to_string(),
+    })?;
+    let build = RustBuild { directory };
+    build
+        .library(directories, output)
+        .map_err(|error| match error {
+            BuildError::Crate { index, message } => RustModuleError {
+                index: Some(index),
+                message,
+            },
+            // The crate cargo names first is the one the error is shown at.
+            BuildError::Cargo { message } => RustModuleError {
+                index: directories
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, directory)| {
+                        message
+                            .find(&directory.display().to_string())
+                            .map(|at| (at, index))
+                    })
+                    .min()
+                    .map(|(_, index)| index),
+                message,
+            },
+        })
 }
 
 /// Where Rust modules are built: `PRISM_RUST_BUILD`, else `rust/` of the cache directory, the
@@ -53,40 +141,38 @@ pub fn build_directory() -> Option<PathBuf> {
 /// The library and modules of the crates `directories`, building them if their fingerprint
 /// changed; cargo's output goes to stderr as cargo wrote it.
 pub fn library_of(directories: &[PathBuf]) -> Result<BuiltLibrary, RustModuleError> {
-    let directory = build_directory().ok_or_else(|| RustModuleError {
-        index: None,
-        message: "no directory to build Rust modules in: set PRISM_RUST_BUILD".to_string(),
-    })?;
-    let build = RustBuild { directory };
-    let library = build
-        .library(directories, &mut |output| eprint!("{}", output))
-        .map_err(|error| match error {
-            BuildError::Crate { index, message } => RustModuleError {
-                index: Some(index),
-                message,
-            },
-            // The crate cargo names first is the one the error is shown at.
-            BuildError::Cargo { message } => RustModuleError {
-                index: directories
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(index, directory)| {
-                        message
-                            .find(&directory.display().to_string())
-                            .map(|at| (at, index))
-                    })
-                    .min()
-                    .map(|(_, index)| index),
-                message,
-            },
-        })?;
+    let library = match build_library(directories, &mut |output| eprint!("{}", output)) {
+        Ok(library) => library,
+        Err(error) => {
+            *MODULES
+                .failed
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = directories.to_vec();
+            return Err(error);
+        }
+    };
+    MODULES
+        .failed
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clear();
     // A check compares the modules' externals with these entries; a run fills their addresses
-    // once the library is loaded (`load`).
+    // once the library is loaded (`load`). Never overwrite an already-loaded shim with null.
+    let loaded_symbols: HashSet<String> = {
+        let loaded = LOADED
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        loaded
+            .iter()
+            .flat_map(|entry| entry.symbols.iter().cloned())
+            .collect()
+    };
     prism_codegen::register_foreign_functions(
         library
             .modules
             .iter()
             .flat_map(|module| &module.items)
+            .filter(|item| !loaded_symbols.contains(&item.symbol))
             .map(|item| foreign_function(item, std::ptr::null())),
     );
     let mut built = MODULES
@@ -98,21 +184,37 @@ pub fn library_of(directories: &[PathBuf]) -> Result<BuiltLibrary, RustModuleErr
     Ok(library)
 }
 
+fn modules_from_library(library: &BuiltLibrary) -> Vec<RustModuleSource> {
+    library
+        .modules
+        .iter()
+        .map(|module| RustModuleSource {
+            source: module.prism_source(),
+            items: module
+                .items
+                .iter()
+                .map(|item| (item.prism_name.clone(), item.hash().0))
+                .collect(),
+        })
+        .collect()
+}
+
 impl RustModules for CargoModules {
     fn modules(&self, directories: &[PathBuf]) -> Result<Vec<RustModuleSource>, RustModuleError> {
+        let prebuilt = PREBUILT.with(|slot| {
+            let borrowed = slot.borrow();
+            match borrowed.as_ref() {
+                Some((expected, result)) if expected.as_slice() == directories => {
+                    Some(result.clone())
+                }
+                _ => None,
+            }
+        });
+        if let Some(result) = prebuilt {
+            return result.map(|library| modules_from_library(&library));
+        }
         let library = library_of(directories)?;
-        Ok(library
-            .modules
-            .iter()
-            .map(|module| RustModuleSource {
-                source: module.prism_source(),
-                items: module
-                    .items
-                    .iter()
-                    .map(|item| (item.prism_name.clone(), item.hash().0))
-                    .collect(),
-            })
-            .collect())
+        Ok(modules_from_library(&library))
     }
 }
 
@@ -224,8 +326,14 @@ impl Library {
     }
 }
 
+struct LoadedLibrary {
+    path: PathBuf,
+    library: Library,
+    symbols: HashSet<String>,
+}
+
 /// The libraries this process loaded, by path, kept loaded until it exits.
-static LOADED: Mutex<Vec<(PathBuf, Library)>> = Mutex::new(Vec::new());
+static LOADED: Mutex<Vec<LoadedLibrary>> = Mutex::new(Vec::new());
 
 /// Loads the library of `graph`'s Rust modules, if it has any, hands it the runtime table, checks
 /// that it exports the records the program was checked against, and links each item's external
@@ -269,20 +377,25 @@ pub fn load_library(path: &Path, modules: &[&BindingModule]) -> Result<(), Works
         let mut loaded = LOADED
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        match loaded.iter().find(|(known, _)| known == path) {
-            Some((_, library)) => *library,
+        match loaded.iter().find(|entry| entry.path == path) {
+            Some(entry) => entry.library,
             None => {
                 // SAFETY: loading runs the library's initializers, Rust code built from the
                 // crates the program imports, which is what running the program means.
                 let library = unsafe { Library::open(path) }
                     .map_err(|error| refuse(format!("it cannot be loaded: {}", error)))?;
                 initialize(library).map_err(refuse)?;
-                loaded.push((path.to_path_buf(), library));
+                loaded.push(LoadedLibrary {
+                    path: path.to_path_buf(),
+                    library,
+                    symbols: HashSet::new(),
+                });
                 library
             }
         }
     };
     let mut functions = Vec::new();
+    let mut symbols = Vec::new();
     for module in modules {
         for item in &module.items {
             // SAFETY: the record is an exported `[u8; N]` static; its address is read as bytes
@@ -300,10 +413,17 @@ pub fn load_library(path: &Path, modules: &[&BindingModule]) -> Result<(), Works
             let address = library
                 .symbol(&item.symbol)
                 .ok_or_else(|| refuse(format!("it has no shim for '{}'", item.prism_name)))?;
+            symbols.push(item.symbol.clone());
             functions.push(foreign_function(item, address));
         }
     }
     prism_codegen::register_foreign_functions(functions);
+    let mut loaded = LOADED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(entry) = loaded.iter_mut().find(|entry| entry.path == path) {
+        entry.symbols.extend(symbols);
+    }
     Ok(())
 }
 
