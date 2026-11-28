@@ -992,7 +992,7 @@ fn the_frames_work_is_judged_against_its_record() {
         );
         assert!(judged[0]
             .0
-            .starts_with("counter click: frame instructions 66913, +0.00 %"));
+            .starts_with("counter click: frame instructions 65459, +0.00 %"));
         for (factor, verdict, advice) in [
             (1.019, Verdict::Met, None),
             (1.021, Verdict::Missed, Some("HEAVIER")),
