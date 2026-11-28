@@ -20,22 +20,29 @@ pub fn records_section(file: &[u8]) -> Result<Option<&[u8]>, String> {
 }
 
 fn read_u16(file: &[u8], at: usize) -> Result<u16, String> {
-    let bytes = file.get(at..at + 2).ok_or_else(truncated)?;
+    let end = at.checked_add(2).ok_or_else(truncated)?;
+    let bytes = file.get(at..end).ok_or_else(truncated)?;
     Ok(u16::from_le_bytes([bytes[0], bytes[1]]))
 }
 
 fn read_u32(file: &[u8], at: usize) -> Result<u32, String> {
-    let bytes = file.get(at..at + 4).ok_or_else(truncated)?;
+    let end = at.checked_add(4).ok_or_else(truncated)?;
+    let bytes = file.get(at..end).ok_or_else(truncated)?;
     Ok(u32::from_le_bytes(bytes.try_into().expect("four bytes")))
 }
 
 fn read_u64(file: &[u8], at: usize) -> Result<u64, String> {
-    let bytes = file.get(at..at + 8).ok_or_else(truncated)?;
+    let end = at.checked_add(8).ok_or_else(truncated)?;
+    let bytes = file.get(at..end).ok_or_else(truncated)?;
     Ok(u64::from_le_bytes(bytes.try_into().expect("eight bytes")))
 }
 
 fn truncated() -> String {
     "the library file ends early".to_string()
+}
+
+fn malformed(what: &str) -> String {
+    format!("a {} is malformed", what)
 }
 
 /// A fixed-size name field: its bytes up to the first zero.
@@ -64,25 +71,52 @@ fn macho_section(file: &[u8]) -> Result<Option<&[u8]>, String> {
     let mut at = 32usize;
     for _ in 0..commands {
         let command = read_u32(file, at)?;
-        let size = read_u32(file, at + 4)? as usize;
+        let size_offset = at.checked_add(4).ok_or_else(truncated)?;
+        let size = read_u32(file, size_offset)? as usize;
         if size < 8 {
-            return Err("a Mach-O load command is malformed".to_string());
+            return Err(malformed("Mach-O load command"));
+        }
+        let next = at.checked_add(size).ok_or_else(truncated)?;
+        if next > file.len() {
+            return Err(truncated());
         }
         if command == LC_SEGMENT_64 {
-            let sections = read_u32(file, at + 64)? as usize;
+            if size < 72 {
+                return Err(malformed("Mach-O load command"));
+            }
+            let nsects_offset = at.checked_add(64).ok_or_else(truncated)?;
+            let sections = read_u32(file, nsects_offset)? as usize;
+            let sections_bytes = sections
+                .checked_mul(80)
+                .and_then(|bytes| bytes.checked_add(72))
+                .ok_or_else(|| malformed("Mach-O load command"))?;
+            if sections_bytes > size {
+                return Err(malformed("Mach-O load command"));
+            }
             for index in 0..sections {
-                let section = at + 72 + index * 80;
-                let header = file.get(section..section + 80).ok_or_else(truncated)?;
+                let section = at
+                    .checked_add(72)
+                    .and_then(|base| {
+                        index
+                            .checked_mul(80)
+                            .and_then(|offset| base.checked_add(offset))
+                    })
+                    .ok_or_else(truncated)?;
+                let section_end = section.checked_add(80).ok_or_else(truncated)?;
+                let header = file.get(section..section_end).ok_or_else(truncated)?;
                 if name(&header[0..16]) == MACHO_SECTION.1.as_bytes()
                     && name(&header[16..32]) == MACHO_SECTION.0.as_bytes()
                 {
-                    let size = read_u64(file, section + 40)?;
-                    let offset = u64::from(read_u32(file, section + 48)?);
+                    let size = read_u64(file, section.checked_add(40).ok_or_else(truncated)?)?;
+                    let offset = u64::from(read_u32(
+                        file,
+                        section.checked_add(48).ok_or_else(truncated)?,
+                    )?);
                     return range(file, offset, size).map(Some);
                 }
             }
         }
-        at += size;
+        at = next;
     }
     Ok(None)
 }
@@ -94,20 +128,33 @@ fn elf_section(file: &[u8]) -> Result<Option<&[u8]>, String> {
     if file.get(4) != Some(&2) || file.get(5) != Some(&1) {
         return Err("not a 64-bit little-endian ELF library".to_string());
     }
-    let headers = read_u64(file, 40)? as usize;
+    let headers = usize::try_from(read_u64(file, 40)?).map_err(|_| truncated())?;
     let header_size = read_u16(file, 58)? as usize;
     let count = read_u16(file, 60)? as usize;
     let names_index = read_u16(file, 62)? as usize;
-    let header = |index: usize| headers + index * header_size;
-    let names_offset = read_u64(file, header(names_index) + 24)?;
-    let names_size = read_u64(file, header(names_index) + 32)?;
+    if count == 0 {
+        return Ok(None);
+    }
+    if header_size < 64 || names_index >= count {
+        return Err(malformed("ELF section header table"));
+    }
+    let header = |index: usize| -> Result<usize, String> {
+        index
+            .checked_mul(header_size)
+            .and_then(|offset| headers.checked_add(offset))
+            .ok_or_else(truncated)
+    };
+    let names_header = header(names_index)?;
+    let names_offset = read_u64(file, names_header.checked_add(24).ok_or_else(truncated)?)?;
+    let names_size = read_u64(file, names_header.checked_add(32).ok_or_else(truncated)?)?;
     let names = range(file, names_offset, names_size)?;
     for index in 0..count {
-        let name_at = read_u32(file, header(index))? as usize;
+        let entry = header(index)?;
+        let name_at = read_u32(file, entry)? as usize;
         let section_name = names.get(name_at..).map(name).unwrap_or_default();
         if section_name == ELF_SECTION.as_bytes() {
-            let offset = read_u64(file, header(index) + 24)?;
-            let size = read_u64(file, header(index) + 32)?;
+            let offset = read_u64(file, entry.checked_add(24).ok_or_else(truncated)?)?;
+            let size = read_u64(file, entry.checked_add(32).ok_or_else(truncated)?)?;
             return range(file, offset, size).map(Some);
         }
     }
@@ -181,5 +228,40 @@ mod tests {
         header(&mut file, 1, names_at, names.len() as u64);
         header(&mut file, 11, contents_at, contents.len() as u64);
         assert_eq!(records_section(&file).unwrap(), Some(&contents[..]));
+    }
+
+    #[test]
+    fn malformed_headers_return_err_without_panicking() {
+        // Mach-O LC_SEGMENT_64 whose cmdsize < 72.
+        let mut short_segment = vec![0u8; 32 + 16];
+        short_segment[0..4].copy_from_slice(&MACHO_MAGIC_64.to_le_bytes());
+        short_segment[16..20].copy_from_slice(&1u32.to_le_bytes());
+        short_segment[32..36].copy_from_slice(&LC_SEGMENT_64.to_le_bytes());
+        short_segment[36..40].copy_from_slice(&16u32.to_le_bytes());
+        assert!(records_section(&short_segment).is_err());
+
+        // Mach-O LC_SEGMENT_64 whose nsects overflows.
+        let mut huge_sections = macho(b"");
+        huge_sections[32 + 64..32 + 68].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(records_section(&huge_sections).is_err());
+
+        // ELF with overflowing e_shoff.
+        let mut overflow_elf = vec![0u8; 64];
+        overflow_elf[0..4].copy_from_slice(&ELF_MAGIC);
+        overflow_elf[4] = 2;
+        overflow_elf[5] = 1;
+        overflow_elf[40..48].copy_from_slice(&u64::MAX.to_le_bytes());
+        overflow_elf[58..60].copy_from_slice(&64u16.to_le_bytes());
+        overflow_elf[60..62].copy_from_slice(&2u16.to_le_bytes());
+        overflow_elf[62..64].copy_from_slice(&1u16.to_le_bytes());
+        assert!(records_section(&overflow_elf).is_err());
+
+        // ELF with out-of-range shstrndx or tiny e_shentsize.
+        overflow_elf[40..48].copy_from_slice(&64u64.to_le_bytes());
+        overflow_elf[62..64].copy_from_slice(&5u16.to_le_bytes());
+        assert!(records_section(&overflow_elf).is_err());
+        overflow_elf[62..64].copy_from_slice(&0u16.to_le_bytes());
+        overflow_elf[58..60].copy_from_slice(&8u16.to_le_bytes());
+        assert!(records_section(&overflow_elf).is_err());
     }
 }

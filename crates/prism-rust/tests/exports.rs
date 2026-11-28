@@ -36,6 +36,31 @@ pub fn fail(user: i32) -> i32 {
     user
 }
 
+#[prism::export]
+pub fn location() -> i32 {
+    7
+}
+
+#[prism::export]
+pub fn p0(x: i32) -> i32 {
+    x + 1
+}
+
+#[prism::export]
+pub fn h0(x: i32) -> i32 {
+    x * 2
+}
+
+#[prism::export]
+pub fn outcome() -> i32 {
+    11
+}
+
+#[prism::export]
+pub fn value() -> i32 {
+    13
+}
+
 type Shim1 = unsafe extern "C" fn(*const *const u8, *const Location) -> *mut u8;
 
 fn table() -> &'static RuntimeTable {
@@ -64,7 +89,10 @@ fn the_records_are_read_back_from_the_section() {
         .iter()
         .map(|item| item.prism_name.as_str())
         .collect();
-    assert_eq!(names, ["addAll", "fail", "greet", "shout"]);
+    assert_eq!(
+        names,
+        ["addAll", "fail", "greet", "h0", "location", "outcome", "p0", "shout", "value"]
+    );
     let add_all = module.item("addAll").unwrap();
     assert_eq!(
         add_all.declaration(),
@@ -82,6 +110,15 @@ fn a_shim_over_numbers() {
     // SAFETY: the shim's arguments are what Prism passes.
     let total = unsafe { prism_export_exports__add_all(2, 40, 1.5, 1, &LOCATION) };
     assert_eq!(total, 630);
+    // Exported functions named after shim internals (`location`, `p0`, `h0`, `outcome`, `value`).
+    // SAFETY: same as above.
+    unsafe {
+        assert_eq!(prism_export_exports__location(&LOCATION), 7);
+        assert_eq!(prism_export_exports__p0(4, &LOCATION), 5);
+        assert_eq!(prism_export_exports__h0(4, &LOCATION), 8);
+        assert_eq!(prism_export_exports__outcome(&LOCATION), 11);
+        assert_eq!(prism_export_exports__value(&LOCATION), 13);
+    }
 }
 
 /// rust-interop: "Strings cross without a copy when they can".

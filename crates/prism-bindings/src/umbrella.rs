@@ -32,6 +32,9 @@ pub struct BuiltLibrary {
     pub modules: Vec<BindingModule>,
     /// Whether cargo was started.
     pub built: bool,
+    /// Whether any input changed at or after the build started, so no state file was written
+    /// and a watch session should queue a follow-up rebuild immediately.
+    pub dirty_during_build: bool,
     /// The files the library was built from (its last dep-info, the manifests and the toolchain),
     /// which the fingerprint checks.
     pub inputs: Vec<PathBuf>,
@@ -43,11 +46,19 @@ impl BuiltLibrary {
     /// any directory entries.
     pub fn watch_inputs(&self) -> Vec<PathBuf> {
         let umbrella = self.library.parent();
+        let target = umbrella
+            .and_then(Path::parent)
+            .map(|directory| directory.join("target"));
         let toolchain = toolchain_inputs();
         let mut files: Vec<PathBuf> = self
             .inputs
             .iter()
             .filter(|path| umbrella.is_none_or(|directory| !path.starts_with(directory)))
+            .filter(|path| {
+                target
+                    .as_ref()
+                    .is_none_or(|directory| !path.starts_with(directory))
+            })
             .filter(|path| !toolchain.iter().any(|entry| entry == *path))
             .filter(|path| !path.is_dir())
             .cloned()
@@ -172,28 +183,95 @@ pub struct CrateNames {
     pub crate_name: String,
 }
 
+/// Strips a TOML `#` comment outside `"..."` and `'...'` string literals.
+fn strip_toml_comment(line: &str) -> &str {
+    let mut in_double = false;
+    let mut in_single = false;
+    let mut escaped = false;
+    for (index, character) in line.char_indices() {
+        if in_double {
+            if escaped {
+                escaped = false;
+            } else if character == '\\' {
+                escaped = true;
+            } else if character == '"' {
+                in_double = false;
+            }
+        } else if in_single {
+            if character == '\'' {
+                in_single = false;
+            }
+        } else {
+            match character {
+                '"' => in_double = true,
+                '\'' => in_single = true,
+                '#' => return &line[..index],
+                _ => {}
+            }
+        }
+    }
+    line
+}
+
+/// Parses a single-line TOML basic (`"..."`) or literal (`'...'`) string value.
+fn parse_toml_string(value: &str) -> Option<String> {
+    let value = value.trim();
+    if let Some(inner) = value.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')) {
+        return (!inner.contains('\'')).then(|| inner.to_string());
+    }
+    let inner = value.strip_prefix('"').and_then(|s| s.strip_suffix('"'))?;
+    let mut decoded = String::with_capacity(inner.len());
+    let mut chars = inner.chars();
+    while let Some(character) = chars.next() {
+        if character == '\\' {
+            match chars.next()? {
+                '\\' => decoded.push('\\'),
+                '"' => decoded.push('"'),
+                'n' => decoded.push('\n'),
+                'r' => decoded.push('\r'),
+                't' => decoded.push('\t'),
+                other => {
+                    decoded.push('\\');
+                    decoded.push(other);
+                }
+            }
+        } else if character == '"' {
+            return None;
+        } else {
+            decoded.push(character);
+        }
+    }
+    Some(decoded)
+}
+
 /// The names `manifest` declares in its `[package]` and `[lib]` tables: enough TOML to read a
-/// `name = "..."` line of each, which is how every manifest writes them.
+/// `name = "..."` or `name = '...'` line of each, with inline `#` comments ignored.
 pub fn crate_names(manifest: &str) -> Option<CrateNames> {
     let mut table = String::new();
     let mut package = None;
     let mut library = None;
     for line in manifest.lines() {
-        let line = line.trim();
-        if line.starts_with('[') {
-            table = line
-                .trim_matches(|c| c == '[' || c == ']')
-                .trim()
-                .to_string();
+        let line = strip_toml_comment(line).trim();
+        if line.is_empty() {
             continue;
         }
-        let Some(value) = line.strip_prefix("name") else {
+        if line.starts_with('[') && line.ends_with(']') {
+            if line.starts_with("[[") {
+                table.clear();
+            } else {
+                table = line[1..line.len() - 1].trim().to_string();
+            }
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
             continue;
         };
-        let Some(value) = value.trim_start().strip_prefix('=') else {
+        if key.trim() != "name" {
+            continue;
+        }
+        let Some(value) = parse_toml_string(value) else {
             continue;
         };
-        let value = value.trim().trim_matches('"').to_string();
         match table.as_str() {
             "package" => package = Some(value),
             "lib" => library = Some(value),
@@ -265,6 +343,37 @@ impl RustBuild {
                 message: "its Cargo.toml declares no [package] name".to_string(),
             })?);
         }
+        // Two workspace crates imported by one program must declare distinct Cargo package and
+        // library crate names so exports cannot collide or be misattributed in the umbrella
+        // library (D23 of `rust-packages`).
+        for second in 1..names.len() {
+            for first in 0..second {
+                if names[first].package == names[second].package {
+                    return Err(BuildError::Crate {
+                        index: second,
+                        message: format!(
+                            "the Rust crates {} and {} both declare Cargo package name '{}': \
+                             crates imported by one program must have distinct Cargo names",
+                            crates[first].display(),
+                            crates[second].display(),
+                            names[second].package
+                        ),
+                    });
+                }
+                if names[first].crate_name == names[second].crate_name {
+                    return Err(BuildError::Crate {
+                        index: second,
+                        message: format!(
+                            "the Rust crates {} and {} both compile to Rust crate name '{}': \
+                             crates imported by one program must have distinct Cargo crate names",
+                            crates[first].display(),
+                            crates[second].display(),
+                            names[second].crate_name
+                        ),
+                    });
+                }
+            }
+        }
         let set: Vec<String> = crates.iter().map(|c| c.display().to_string()).collect();
         // The panic strategy is part of the generated crate's identity: a test asks for
         // `abort` to see the library refused (`PANIC_VARIABLE`).
@@ -296,6 +405,7 @@ impl RustBuild {
                     library: umbrella.join(&state.library),
                     modules,
                     built: false,
+                    dirty_during_build: false,
                     inputs: state.stamps.into_iter().map(|stamp| stamp.path).collect(),
                 });
             }
@@ -363,6 +473,43 @@ impl RustBuild {
         let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
         let manifest = umbrella.join("Cargo.toml");
         let log = umbrella.join("cargo-output.txt");
+        let built = target.join("debug").join(format!(
+            "{}{}.{}",
+            std::env::consts::DLL_PREFIX,
+            package,
+            LIBRARY_EXTENSION
+        ));
+        // Record known input stamps and a filesystem pre-build timestamp before spawning cargo:
+        // any file modified at or after `build_start` (including after `rustc` read it and before
+        // `ld` finished linking) must never be recorded into `state` (prevents cache poisoning).
+        let mut pre_stamps: std::collections::HashMap<PathBuf, Option<Stamp>> =
+            std::collections::HashMap::new();
+        if let Ok(text) = std::fs::read_to_string(built.with_extension("d")) {
+            for path in dep_info_files(&text) {
+                pre_stamps.insert(path.clone(), stamp(&path));
+            }
+        }
+        for directory in crates {
+            for file in [
+                "Cargo.toml",
+                "Cargo.lock",
+                "rust-toolchain.toml",
+                "rust-toolchain",
+            ] {
+                let path = directory.join(file);
+                if file == "Cargo.toml" || path.is_file() {
+                    pre_stamps.insert(path.clone(), stamp(&path));
+                }
+            }
+        }
+        let sentinel = umbrella.join(".build-start");
+        let build_start = std::fs::write(&sentinel, b"")
+            .ok()
+            .and_then(|()| stamp(&sentinel))
+            .map(|stamp| stamp.modified);
+        let _ = std::fs::remove_file(&sentinel);
+        let _ = std::fs::remove_file(umbrella.join("state"));
+
         let run = |offline: bool| -> Result<(bool, String), BuildError> {
             let mut arguments: Vec<&std::ffi::OsStr> = vec![
                 "build".as_ref(),
@@ -394,16 +541,10 @@ impl RustBuild {
         }
         output(&cargo_output);
 
-        let built = target.join("debug").join(format!(
-            "{}{}.{}",
-            std::env::consts::DLL_PREFIX,
-            package,
-            LIBRARY_EXTENSION
-        ));
         let bytes = std::fs::read(&built).map_err(|error| BuildError::Cargo {
             message: format!("cargo built no library at {}: {}", built.display(), error),
         })?;
-        let all = BindingModule::from_library_bytes(&bytes).map_err(|RecordError(message)| {
+        let all = crate::read_library_items(&bytes).map_err(|RecordError(message)| {
             BuildError::Cargo {
                 message: format!("{}: {}", built.display(), message),
             }
@@ -411,7 +552,7 @@ impl RustBuild {
         // Each crate gives the items whose shims carry its crate name; a longer name that
         // begins with another's wins.
         let mut per_crate: Vec<Vec<crate::BindingItem>> = vec![Vec::new(); crates.len()];
-        for item in all.items {
+        for item in all {
             let owner = names
                 .iter()
                 .enumerate()
@@ -473,27 +614,42 @@ impl RustBuild {
         inputs.extend(toolchain_inputs());
         inputs.sort();
         inputs.dedup();
-        let library_time = stamp(&built).map(|stamp| stamp.modified).unwrap_or(0);
         let stamps: Option<Vec<Stamp>> = inputs.iter().map(|path| stamp(path)).collect();
-        if let Some(stamps) =
-            stamps.filter(|stamps| stamps.iter().all(|stamp| stamp.modified <= library_time))
-        {
-            let state = State {
-                library: name,
-                stamps,
-                records: modules.iter().map(BindingModule::encode).collect(),
-            };
-            let partial = umbrella.join("state.partial");
-            if std::fs::write(&partial, state.encode()).is_ok() {
-                let _ = std::fs::rename(&partial, umbrella.join("state"));
+        let clean = build_start.and_then(|started| {
+            stamps.filter(|stamps| {
+                stamps.iter().all(|recorded| {
+                    recorded.path.starts_with(umbrella)
+                        || recorded.path.starts_with(&target)
+                        || (recorded.modified < started
+                            && pre_stamps
+                                .get(&recorded.path)
+                                .is_none_or(|before| before.as_ref() == Some(recorded)))
+                })
+            })
+        });
+        let dirty_during_build = match clean {
+            Some(stamps) => {
+                let state = State {
+                    library: name,
+                    stamps,
+                    records: modules.iter().map(BindingModule::encode).collect(),
+                };
+                let partial = umbrella.join("state.partial");
+                if std::fs::write(&partial, state.encode()).is_ok() {
+                    let _ = std::fs::rename(&partial, umbrella.join("state"));
+                }
+                false
             }
-        } else {
-            let _ = std::fs::remove_file(umbrella.join("state"));
-        }
+            None => {
+                let _ = std::fs::remove_file(umbrella.join("state"));
+                true
+            }
+        };
         Ok(BuiltLibrary {
             library,
             modules,
             built: true,
+            dirty_during_build,
             inputs,
         })
     }
@@ -563,6 +719,78 @@ mod tests {
         let names = crate_names("[package]\nname=\"a\"\n[lib]\nname = \"b_lib\"\n").unwrap();
         assert_eq!(names.crate_name, "b_lib");
         assert!(crate_names("[workspace]\n").is_none());
+
+        // Inline comments on table headers and values, and single-quoted TOML strings.
+        let names = crate_names(
+            "[package] # package table\nname = \"comment-core\" # inline comment\n\
+             [lib] # lib table\nname = \"lib_core\" # lib comment\n",
+        )
+        .unwrap();
+        assert_eq!(names.package, "comment-core");
+        assert_eq!(names.crate_name, "lib_core");
+
+        let names = crate_names("[package]\nname = 'single-core' # single quoted\n").unwrap();
+        assert_eq!(names.package, "single-core");
+        assert_eq!(names.crate_name, "single_core");
+
+        let names =
+            crate_names("[package]\nname = 'pkg-a'\n[lib]\nname = 'custom_lib' # comment\n")
+                .unwrap();
+        assert_eq!(names.package, "pkg-a");
+        assert_eq!(names.crate_name, "custom_lib");
+
+        // Array-of-tables headers do not overwrite `[package]`.
+        let names = crate_names("[package]\nname = \"real\"\n[[bin]]\nname = \"tool\"\n").unwrap();
+        assert_eq!(names.package, "real");
+        assert_eq!(names.crate_name, "real");
+    }
+
+    #[test]
+    fn duplicate_cargo_names_are_rejected() {
+        let root = std::env::temp_dir().join(format!("prism-umbrella-dup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let a = root.join("a");
+        let b = root.join("b");
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        let build = RustBuild {
+            directory: root.join("build"),
+        };
+
+        // Identical package name.
+        std::fs::write(a.join("Cargo.toml"), "[package]\nname = \"shared\"\n").unwrap();
+        std::fs::write(b.join("Cargo.toml"), "[package]\nname = \"shared\"\n").unwrap();
+        let error = build
+            .library(&[a.clone(), b.clone()], &mut |_| {})
+            .unwrap_err();
+        match error {
+            BuildError::Crate { index: 1, message } => {
+                assert!(
+                    message.contains("Cargo package name 'shared'"),
+                    "{}",
+                    message
+                );
+                assert!(message.contains(&a.display().to_string()), "{}", message);
+                assert!(message.contains(&b.display().to_string()), "{}", message);
+            }
+            other => panic!("expected duplicate package error, got {:?}", other),
+        }
+
+        // Distinct package names that normalize to the same Rust crate name (`foo-bar` vs `foo_bar`).
+        std::fs::write(a.join("Cargo.toml"), "[package]\nname = \"foo-bar\"\n").unwrap();
+        std::fs::write(b.join("Cargo.toml"), "[package]\nname = \"foo_bar\"\n").unwrap();
+        let error = build
+            .library(&[a.clone(), b.clone()], &mut |_| {})
+            .unwrap_err();
+        match error {
+            BuildError::Crate { index: 1, message } => {
+                assert!(message.contains("Rust crate name 'foo_bar'"), "{}", message);
+                assert!(message.contains(&a.display().to_string()), "{}", message);
+                assert!(message.contains(&b.display().to_string()), "{}", message);
+            }
+            other => panic!("expected duplicate crate_name error, got {:?}", other),
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -604,6 +832,7 @@ mod tests {
             library: PathBuf::from("/cache/umbrella-123/library-00.dylib"),
             modules: Vec::new(),
             built: false,
+            dirty_during_build: false,
             inputs,
         };
         assert_eq!(

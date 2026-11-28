@@ -911,3 +911,364 @@ fn a_broken_crate_at_watch_start_waits_and_starts_when_fixed_with_a_compiled_cra
     session.wait_stderr(|line| line == "watch: main returned with status 0; waiting for changes");
     session.stop();
 }
+
+/// Writes a minimal Rust crate at `directory` with package name `package_name` and `src/lib.rs`
+/// content `source`, depending on the workspace `prism` crate by absolute path.
+fn write_crate(directory: &Path, package_name: &str, source: &str) {
+    fs::create_dir_all(directory.join("src")).unwrap();
+    let prism_path = repository().join("crates/prism-rust");
+    fs::write(
+        directory.join("Cargo.toml"),
+        format!(
+            "[package]\nname = \"{}\"\nversion = \"0.1.0\"\nedition = \"2021\"\npublish = false\n\n\
+             [dependencies]\nprism = {{ path = \"{}\" }}\n",
+            package_name,
+            prism_path.display()
+        ),
+    )
+    .unwrap();
+    fs::write(directory.join("src/lib.rs"), source).unwrap();
+}
+
+/// rust-interop: "Two crates with the same Cargo name": two imported crates declaring the same
+/// Cargo package name or normalized library crate name fail with `E1011` naming both crates
+/// rather than silently misattributing exports.
+#[test]
+fn duplicate_cargo_names_are_rejected_with_e1011() {
+    let root = temporary("dup-cargo-names");
+    let cache = temporary("dup-cargo-names-cache");
+    write_crate(
+        &root.join("a"),
+        "shared-crate",
+        "#[prism::export]\npub fn from_a() -> i32 { 1 }\n",
+    );
+    write_crate(
+        &root.join("b"),
+        "shared-crate",
+        "#[prism::export]\npub fn from_b() -> i32 { 2 }\n",
+    );
+    fs::create_dir_all(root.join("ui")).unwrap();
+    fs::write(
+        root.join("ui/main.prism"),
+        "package ui\n\nimport /a\nimport /b\nimport /prism/core\n\n\
+         fun main() {\n    println(fromA() + fromB())\n}\n",
+    )
+    .unwrap();
+
+    let output = prism(&root, &["check", "ui/main.prism"], &cache);
+    assert_ne!(output.status.code(), Some(0));
+    let errors = stderr(&output);
+    assert!(errors.contains("error[E1011]:"), "{}", errors);
+    assert!(
+        errors.contains("Cargo package name 'shared-crate'"),
+        "{}",
+        errors
+    );
+    assert!(
+        errors.contains(&root.join("a").display().to_string()),
+        "{}",
+        errors
+    );
+    assert!(
+        errors.contains(&root.join("b").display().to_string()),
+        "{}",
+        errors
+    );
+    assert!(!errors.contains("E4001"), "{}", errors);
+
+    // Distinct package names that normalize to the same Rust crate name (`foo-bar` vs `foo_bar`).
+    let manifest_a = fs::read_to_string(root.join("a/Cargo.toml"))
+        .unwrap()
+        .replace("shared-crate", "foo-bar");
+    let manifest_b = fs::read_to_string(root.join("b/Cargo.toml"))
+        .unwrap()
+        .replace("shared-crate", "foo_bar");
+    fs::write(root.join("a/Cargo.toml"), manifest_a).unwrap();
+    fs::write(root.join("b/Cargo.toml"), manifest_b).unwrap();
+
+    let output = prism(&root, &["check", "ui/main.prism"], &cache);
+    assert_ne!(output.status.code(), Some(0));
+    let errors = stderr(&output);
+    assert!(errors.contains("error[E1011]:"), "{}", errors);
+    assert!(errors.contains("Rust crate name 'foo_bar'"), "{}", errors);
+    assert!(
+        errors.contains(&root.join("a").display().to_string()),
+        "{}",
+        errors
+    );
+    assert!(
+        errors.contains(&root.join("b").display().to_string()),
+        "{}",
+        errors
+    );
+    assert!(!errors.contains("E4001"), "{}", errors);
+}
+
+/// An edit saved after `rustc` compiles a crate and before `ld` finishes linking the umbrella
+/// library must not poison `umbrella/state`: the next `prism run` must rebuild and print the
+/// updated value.
+#[test]
+fn mid_build_edit_does_not_poison_rust_cache_with_a_compiled_crate() {
+    let root = temporary("mid-build-edit");
+    let cache = temporary("mid-build-edit-cache");
+    let a_lib = root.join("a/src/lib.rs");
+    let trigger = root.join("trigger");
+
+    write_crate(
+        &root.join("a"),
+        "mid-edit-a",
+        "#[prism::export]\npub fn value_a() -> i32 { 1 }\n",
+    );
+    write_crate(
+        &root.join("b"),
+        "mid-edit-b",
+        "#[prism::export]\npub fn value_b() -> i32 { 10 }\n",
+    );
+    // `b/build.rs` runs concurrently with `a`'s compilation and before `ld` links the umbrella.
+    // When `trigger` exists, it waits until `mid-edit-a`'s `.rlib` has been rewritten by `rustc`
+    // (mtime > previous max mtime stored in `trigger`), then overwrites `a/src/lib.rs` with `3`
+    // before exiting so `ld` links `a = 2` while disk already holds `a = 3`.
+    let build_script = format!(
+        "use std::fs;\n\
+         use std::path::Path;\n\
+         use std::time::{{Duration, Instant, UNIX_EPOCH}};\n\
+         fn max_rlib_mtime(deps: &Path) -> u128 {{\n\
+             let mut max = 0;\n\
+             if let Ok(entries) = fs::read_dir(deps) {{\n\
+                 for entry in entries.flatten() {{\n\
+                     let name = entry.file_name().to_string_lossy().into_owned();\n\
+                     if name.starts_with(\"libmid_edit_a\") && name.ends_with(\".rlib\") {{\n\
+                         if let Ok(modified) = entry.metadata().and_then(|m| m.modified()) {{\n\
+                             if let Ok(since) = modified.duration_since(UNIX_EPOCH) {{\n\
+                                 max = max.max(since.as_nanos());\n\
+                             }}\n\
+                         }}\n\
+                     }}\n\
+                 }}\n\
+             }}\n\
+             max\n\
+         }}\n\
+         fn main() {{\n\
+             let trigger = Path::new({trigger:?});\n\
+             println!(\"cargo:rerun-if-changed={{}}\", trigger.display());\n\
+             let Ok(text) = fs::read_to_string(trigger) else {{ return; }};\n\
+             let Ok(previous) = text.trim().parse::<u128>() else {{ return; }};\n\
+             let out_dir = std::env::var(\"OUT_DIR\").unwrap();\n\
+             let deps = Path::new(&out_dir).join(\"../../../deps\");\n\
+             let deadline = Instant::now() + Duration::from_secs(10);\n\
+             while Instant::now() < deadline {{\n\
+                 if max_rlib_mtime(&deps) > previous {{\n\
+                     break;\n\
+                 }}\n\
+                 std::thread::sleep(Duration::from_millis(5));\n\
+             }}\n\
+             fs::write(trigger, \"done\").unwrap();\n\
+             fs::write({a_lib:?}, \"#[prism::export]\\npub fn value_a() -> i32 {{ 3 }}\\n\").unwrap();\n\
+         }}\n",
+        trigger = trigger.display().to_string(),
+        a_lib = a_lib.display().to_string(),
+    );
+    fs::write(&trigger, "idle").unwrap();
+    fs::write(root.join("b/build.rs"), build_script).unwrap();
+    fs::create_dir_all(root.join("ui")).unwrap();
+    fs::write(
+        root.join("ui/main.prism"),
+        "package ui\n\nimport /a\nimport /b\nimport /prism/core\n\n\
+         fun main() {\n    println(valueA())\n    println(valueB())\n}\n",
+    )
+    .unwrap();
+
+    // Run 1: warm build (`value_a() == 1`).
+    let run1 = prism(&root, &["run", "ui/main.prism"], &cache);
+    assert_eq!(run1.status.code(), Some(0), "{}", stderr(&run1));
+    assert_eq!(stdout(&run1), "1\n10\n", "{}", stderr(&run1));
+
+    // Record the max mtime of `libmid_edit_a*.rlib` produced by Run 1.
+    let deps_dir = rust_build().join("target/debug/deps");
+    let mut prev_max_mtime: u128 = 0;
+    if let Ok(entries) = fs::read_dir(&deps_dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with("libmid_edit_a") && name.ends_with(".rlib") {
+                if let Ok(modified) = entry.metadata().and_then(|m| m.modified()) {
+                    if let Ok(since) = modified.duration_since(std::time::UNIX_EPOCH) {
+                        prev_max_mtime = prev_max_mtime.max(since.as_nanos());
+                    }
+                }
+            }
+        }
+    }
+
+    // Run 2: edit `a` to `2` and arm `trigger`; `b/build.rs` overwrites `a` with `3` after `a`
+    // finishes compiling and before `ld` links the umbrella.
+    fs::write(&a_lib, "#[prism::export]\npub fn value_a() -> i32 { 2 }\n").unwrap();
+    fs::write(&trigger, prev_max_mtime.to_string()).unwrap();
+
+    let run2 = prism(&root, &["run", "ui/main.prism"], &cache);
+    assert_eq!(run2.status.code(), Some(0), "{}", stderr(&run2));
+    assert_eq!(stdout(&run2), "2\n10\n", "{}", stderr(&run2));
+    assert!(
+        fs::read_to_string(&a_lib).unwrap().contains("{ 3 }"),
+        "build.rs must have overwritten a/src/lib.rs mid-build"
+    );
+
+    // Run 3: without any further edit, the cache must NOT be poisoned with `2` — cargo must
+    // rebuild `3` and run it.
+    let run3 = prism(&root, &["run", "ui/main.prism"], &cache);
+    assert_eq!(run3.status.code(), Some(0), "{}", stderr(&run3));
+    assert_eq!(stdout(&run3), "3\n10\n", "{}", stderr(&run3));
+    assert!(
+        cargo_ran(&run3),
+        "expected Run 3 to rebuild:\n{}",
+        stderr(&run3)
+    );
+
+    // Run 4: now that the clean state is recorded, cargo does not run again.
+    let run4 = prism(&root, &["run", "ui/main.prism"], &cache);
+    assert_eq!(run4.status.code(), Some(0), "{}", stderr(&run4));
+    assert_eq!(stdout(&run4), "3\n10\n", "{}", stderr(&run4));
+    assert!(
+        !cargo_ran(&run4),
+        "expected Run 4 to hit clean cache:\n{}",
+        stderr(&run4)
+    );
+}
+
+/// Rapid overlapping Rust edits (`1 -> 2 -> 3 -> 4`) under `--watch` must converge to `4` and
+/// leave the build cache unpoisoned for subsequent `prism run` invocations.
+#[test]
+fn rapid_overlapping_rust_edits_under_watch_converge_to_latest_with_a_compiled_crate() {
+    let root = temporary("watch-rapid");
+    let cache = temporary("watch-rapid-cache");
+    let lib = root.join("core/src/lib.rs");
+    let rust_source = |n: i32| format!("#[prism::export]\npub fn version() -> i32 {{ {} }}\n", n);
+    write_crate(&root.join("core"), "watch-rapid-core", &rust_source(1));
+    fs::create_dir_all(root.join("ui")).unwrap();
+    fs::write(
+        root.join("ui/main.prism"),
+        "package ui\n\nimport /core\nimport /prism/core\n\n\
+         fun main() {\n    println(version())\n}\n",
+    )
+    .unwrap();
+
+    let mut session = WatchedRustProgram::start(
+        &root,
+        &["run", "--watch", "--headless", "ui/main.prism"],
+        &cache,
+    );
+    session.wait_stdout(|line| line == "1");
+    session.wait_stderr(|line| line == "watch: main returned with status 0; waiting for changes");
+
+    // Overlapping rapid edits while cargo rebuilds `2` and `3`.
+    fs::write(&lib, rust_source(2)).unwrap();
+    std::thread::sleep(Duration::from_millis(25));
+    fs::write(&lib, rust_source(3)).unwrap();
+    std::thread::sleep(Duration::from_millis(25));
+    fs::write(&lib, rust_source(4)).unwrap();
+
+    session.wait_stdout(|line| line == "4");
+    session.wait_stderr(|line| line == "watch: main returned with status 0; waiting for changes");
+    session.stop();
+
+    // A fresh `prism run` must also print `4` (proving `umbrella/state` was not poisoned).
+    let fresh = prism(&root, &["run", "ui/main.prism"], &cache);
+    assert_eq!(fresh.status.code(), Some(0), "{}", stderr(&fresh));
+    assert_eq!(stdout(&fresh), "4\n", "{}", stderr(&fresh));
+}
+
+/// Adding `mod extra;` to a crate before creating `src/extra.rs` fails to build under `--watch`,
+/// and creating `src/extra.rs` afterwards triggers a rebuild and process restart.
+#[test]
+fn watch_recovers_when_missing_mod_file_is_created_with_a_compiled_crate() {
+    let root = greet_copy("watch-missing-mod");
+    let cache = temporary("watch-missing-mod-cache");
+    let library = root.join("core/src/lib.rs");
+
+    let mut session = WatchedRustProgram::start(
+        &root,
+        &["run", "--watch", "--headless", "ui/main.prism"],
+        &cache,
+    );
+    session.wait_stdout(|line| line == "Hello, Ada!");
+    session.wait_stderr(|line| line == "watch: main returned with status 0; waiting for changes");
+
+    // Reference `mod extra;` before `core/src/extra.rs` exists.
+    let original = fs::read_to_string(&library).unwrap();
+    let with_mod = format!(
+        "{}\nmod extra;\n",
+        original.replace("format!(\"Hello, {name}!\")", "extra::greeting(name)")
+    );
+    fs::write(&library, with_mod).unwrap();
+    session.wait_stderr(|line| line.contains("error[E1011]: the Rust module does not build"));
+    session.wait_stderr(|line| line == "watch: waiting for changes");
+
+    // Create `core/src/extra.rs`: the watcher sees the new file under the failing crate's `src/`
+    // directory, rebuilds, and restarts into the new output.
+    fs::write(
+        root.join("core/src/extra.rs"),
+        "pub fn greeting(name: &str) -> String {\n    format!(\"Welcome, {name}!\")\n}\n",
+    )
+    .unwrap();
+    session.wait_stderr(|line| line == "watch: rebuilt the Rust library; restarting");
+    session.wait_stdout(|line| line == "Welcome, Ada!");
+    session.wait_stderr(|line| line == "watch: main returned with status 0; waiting for changes");
+    session.stop();
+}
+
+/// Under `--watch --edits`, an edit that switches or adds a Rust crate after a Rust library is
+/// already loaded cannot replace the process in place and must exit non-zero with a clear error.
+#[test]
+fn watch_edits_rejects_changing_loaded_rust_library_with_a_compiled_crate() {
+    let root = temporary("watch-edits-rust");
+    let cache = temporary("watch-edits-rust-cache");
+    write_crate(
+        &root.join("a"),
+        "watch-edits-a",
+        "#[prism::export]\npub fn value_a() -> i32 { 1 }\n",
+    );
+    write_crate(
+        &root.join("b"),
+        "watch-edits-b",
+        "#[prism::export]\npub fn value_b() -> i32 { 2 }\n",
+    );
+    fs::create_dir_all(root.join("ui")).unwrap();
+    fs::write(
+        root.join("ui/main.prism"),
+        "package ui\n\nimport /a\nimport /prism/core\n\n\
+         fun main() {\n    println(valueA())\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("ui/main.prism.v2"),
+        "package ui\n\nimport /b\nimport /prism/core\n\n\
+         fun main() {\n    println(valueB())\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("edits.txt"),
+        "after exit: edit ui/main.prism ui/main.prism.v2\n",
+    )
+    .unwrap();
+
+    let output = prism(
+        &root,
+        &[
+            "run",
+            "--watch",
+            "--edits",
+            "edits.txt",
+            "--headless",
+            "ui/main.prism",
+        ],
+        &cache,
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "1\n", "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains(
+            "watch: restarting the process for a changed Rust library is not supported with --edits"
+        ),
+        "{}",
+        stderr(&output)
+    );
+}

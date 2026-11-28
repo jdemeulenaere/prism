@@ -126,6 +126,53 @@ fn two_items_of_one_name_and_keywords_are_refused() {
     );
     let error = BindingModule::new(parse_records(&keyword).unwrap()).unwrap_err();
     assert!(error.0.contains("keyword"), "{}", error);
+
+    // Duplicate parameter names after camelCase/wildcard conversion.
+    let duplicate_params = record(
+        "collide",
+        "collide",
+        "prism_export_core__collide",
+        &[("p0", ForeignType::Int), ("p0", ForeignType::Int)],
+        ForeignType::Unit,
+    );
+    let error = BindingModule::new(parse_records(&duplicate_params).unwrap()).unwrap_err();
+    assert!(
+        error.0.contains("duplicate parameter name 'p0'"),
+        "{}",
+        error
+    );
+
+    // Empty function name (e.g. `pub fn ___()`) and digit-leading name (e.g. `pub fn _1foo()`).
+    for (rust_name, prism_name) in [("___", ""), ("_1foo", "1foo")] {
+        let invalid = record(
+            rust_name,
+            prism_name,
+            &format!("prism_export_core__{}", rust_name),
+            &[],
+            ForeignType::Unit,
+        );
+        let error = BindingModule::new(parse_records(&invalid).unwrap()).unwrap_err();
+        assert!(
+            error.0.contains("not a valid Prism identifier"),
+            "{}",
+            error
+        );
+    }
+
+    // Invalid parameter name (e.g. `_1x: i32` -> `1x`).
+    let invalid_param = record(
+        "bad_param",
+        "badParam",
+        "prism_export_core__bad_param",
+        &[("1x", ForeignType::Int)],
+        ForeignType::Unit,
+    );
+    let error = BindingModule::new(parse_records(&invalid_param).unwrap()).unwrap_err();
+    assert!(
+        error.0.contains("not a valid Prism identifier"),
+        "{}",
+        error
+    );
 }
 
 /// rust-interop: "An unrelated new function" and "A changed signature", at the level of the

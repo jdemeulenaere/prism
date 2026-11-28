@@ -140,57 +140,48 @@ pub fn resolve_import_with(
         return Ok(normalized_candidate);
     }
 
-    // 4. Candidate existence and regular file check. With no file of that path, a directory of
-    // that path holding a `Cargo.toml` is a Rust module (D1 of `rust-packages`): one more status,
-    // for an import that names no file.
-    if !candidate_metadata
+    // 4. Candidate existence, regular file check and strict case-sensitivity enforcement.
+    // An exact-case `.prism` file wins over a crate directory of the same path; on
+    // case-insensitive filesystems (such as APFS), a case-mismatched file (e.g. `Core.prism`
+    // beside `core/Cargo.toml`) must not shadow the exact-case crate directory.
+    if candidate_metadata
         .as_ref()
         .is_some_and(|metadata| metadata.is_file())
     {
-        let directory = normalized_candidate.with_extension("");
-        if directory.join("Cargo.toml").is_file() {
-            return crate_directory(
-                import_str,
-                directory,
-                &base_dir,
-                relative_dirs,
-                effective_root,
-                listings,
-            );
-        }
-    }
-    if !candidate_metadata.is_some_and(|metadata| metadata.is_file()) {
-        return Err(ResolveError::FileNotFound {
-            import_path: import_str,
-            site: None,
-            target_path: normalized_candidate,
-        });
-    }
-
-    // 5. Strict Case-Sensitivity Enforcement on disk (the candidate exists, so its base
-    // directory does)
-    {
-        let mut curr = base_dir;
+        let mut curr = base_dir.clone();
+        let mut exact_case = true;
         for dir in relative_dirs {
             if !listings.contains(&curr, dir) {
-                return Err(ResolveError::FileNotFound {
-                    import_path: import_str,
-                    site: None,
-                    target_path: normalized_candidate,
-                });
+                exact_case = false;
+                break;
             }
             curr = curr.join(dir);
         }
-        if !listings.contains(&curr, &file_name) {
-            return Err(ResolveError::FileNotFound {
-                import_path: import_str,
-                site: None,
-                target_path: normalized_candidate,
-            });
+        if exact_case && listings.contains(&curr, &file_name) {
+            return Ok(normalized_candidate);
         }
     }
 
-    Ok(normalized_candidate)
+    // 5. With no exact-case `.prism` file of that path, a directory of that path holding a
+    // `Cargo.toml` is a Rust module (D1 of `rust-packages`): one more status, only when no
+    // exact-case file matched.
+    let directory = normalized_candidate.with_extension("");
+    if directory.join("Cargo.toml").is_file() {
+        return crate_directory(
+            import_str,
+            directory,
+            &base_dir,
+            relative_dirs,
+            effective_root,
+            listings,
+        );
+    }
+
+    Err(ResolveError::FileNotFound {
+        import_path: import_str,
+        site: None,
+        target_path: normalized_candidate,
+    })
 }
 
 /// The crate directory `directory` an import names, checked as a file target is: inside the
@@ -359,4 +350,35 @@ pub fn resolve_library_import(
         reason,
         files,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use prism_ast::Span;
+
+    #[test]
+    fn case_mismatched_prism_file_does_not_shadow_exact_case_crate_directory() {
+        let root =
+            std::env::temp_dir().join(format!("prism-resolver-case-crate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("ui")).unwrap();
+        std::fs::create_dir_all(root.join("core")).unwrap();
+        std::fs::write(root.join("Core.prism"), "package root\n").unwrap();
+        std::fs::write(root.join("core/Cargo.toml"), "[package]\nname = \"core\"\n").unwrap();
+        let source = root.join("ui/main.prism");
+        std::fs::write(&source, "package ui\nimport /core\n").unwrap();
+
+        let import = ImportDecl {
+            is_root: true,
+            path: vec!["core".to_string()],
+            span: Span::new(0, 0, 1, 1),
+            group: None,
+        };
+        let resolved = resolve_import(&source, &import, &root).unwrap();
+        assert_eq!(resolved, root.join("core"));
+        assert!(is_crate_directory(&resolved));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

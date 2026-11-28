@@ -227,6 +227,10 @@ pub struct WatchSession {
     rust_rebuild_queued: bool,
     /// Whether the last Rust build failed.
     rust_failed: bool,
+    /// Whether the initial Rust build saw a concurrent file edit and needs a follow-up rebuild.
+    rust_dirty_pending: bool,
+    /// Guards against infinite retries if a file's modification time lies in the future.
+    rust_dirty_retried: bool,
     /// Whether a Prism file changed while a background Rust build was in flight.
     prism_changed_during_rust_build: bool,
     /// The workspace root of the last graph, which status lines show paths relative to.
@@ -279,6 +283,8 @@ impl WatchSession {
             rust_building: None,
             rust_rebuild_queued: false,
             rust_failed: false,
+            rust_dirty_pending: false,
+            rust_dirty_retried: false,
             prism_changed_during_rust_build: false,
             workspace_root: PathBuf::new(),
             line_target: Arc::new(AtomicU64::new(0)),
@@ -366,15 +372,18 @@ impl WatchSession {
     }
 
     /// Reloads the program after an event script's `edit` commands, then lets it continue.
-    fn scripted_edit(&mut self, edits: Vec<ScriptedEdit>) {
+    /// Returns whether applying the edit requires replacing the process for a changed Rust
+    /// library (D7 of `rust-packages`).
+    fn scripted_edit(&mut self, edits: Vec<ScriptedEdit>) -> bool {
         let mut changed = Vec::new();
         for edit in edits {
             let target = prism_resolver::absolute_path(&edit.target);
             self.overlay(target.clone(), edit.content);
             changed.push(target);
         }
-        self.reload(&changed, Instant::now());
+        let (_, restart) = self.reload_internal(&changed, Instant::now());
         self.resume();
+        restart
     }
 
     /// Stops the program at its `line`-th newline of the run.
@@ -809,6 +818,12 @@ impl WatchSession {
     /// Handles the end of a run: `main` returned with `status`, or stopped with a runtime error
     /// when `stopped`.
     pub fn program_ended(&mut self, status: i32, stopped: bool) {
+        let _ = self.program_ended_internal(status, stopped);
+    }
+
+    /// [`program_ended`], returning whether restarting `main` after a layout change requires
+    /// replacing the process because a loaded Rust library changed.
+    fn program_ended_internal(&mut self, status: i32, stopped: bool) -> bool {
         if let Some(on_program_end) = &self.on_program_end {
             on_program_end();
         }
@@ -826,8 +841,8 @@ impl WatchSession {
             // the `edit` that brought it included, do not run again in the fresh program.
             prism_ui::resume_script();
             self.quiet_start = true;
-            self.start();
-            return;
+            let (_, restart) = self.start_internal();
+            return restart;
         }
         self.running = false;
         self.status = Some(status);
@@ -842,6 +857,7 @@ impl WatchSession {
                 status
             );
         }
+        false
     }
 
     /// The session's exit status: that of the last run of `main`, or 1 when the last change
@@ -891,7 +907,7 @@ impl WatchSession {
                     if self.rust_crates.is_empty() {
                         self.rust_crates = failed.clone();
                     }
-                    self.add_fallback_rust_watches(&failed);
+                    self.add_fallback_rust_watches(&failed, true);
                     self.rust_failed = true;
                 }
                 return Err(match error {
@@ -948,11 +964,16 @@ impl WatchSession {
             self.rust_watched.clear();
             self.rust_hashes.clear();
             self.rust_failed = false;
+            self.rust_dirty_pending = false;
+            self.rust_dirty_retried = false;
             return None;
         }
         let built = crate::rust::built_library(&self.rust_crates);
         if let Some(library) = &built {
             self.rust_failed = false;
+            if library.dirty_during_build {
+                self.rust_dirty_pending = true;
+            }
             self.set_rust_watches(library.watch_inputs());
         }
         built
@@ -975,8 +996,10 @@ impl WatchSession {
 
     /// Adds each crate's manifest and `src/` files to the Rust watch list after a failed build
     /// (for example when a crate failed at startup with no dep-info yet, or when a newly added
-    /// `mod` file failed to compile).
-    fn add_fallback_rust_watches(&mut self, crates: &[PathBuf]) {
+    /// `mod` file failed to compile). When `hash_new` is false (after a background build failed),
+    /// newly discovered files are recorded as `None` so a file created while cargo was running
+    /// triggers a catch-up rebuild.
+    fn add_fallback_rust_watches(&mut self, crates: &[PathBuf], hash_new: bool) {
         let mut files = self.rust_watched.clone();
         for directory in crates {
             files.extend(fallback_crate_files(directory));
@@ -984,11 +1007,48 @@ impl WatchSession {
         files.sort();
         files.dedup();
         for path in &files {
-            self.rust_hashes
-                .entry(path.clone())
-                .or_insert_with(|| hash_file(path));
+            if hash_new {
+                self.rust_hashes
+                    .entry(path.clone())
+                    .or_insert_with(|| hash_file(path));
+            } else {
+                self.rust_hashes.entry(path.clone()).or_insert(None);
+            }
         }
         self.rust_watched = files;
+    }
+
+    /// Updates `watcher` with the session's watched files and any failed Rust crates whose `src/`
+    /// directories need recursive watching for newly created modules (such as `mod extra;`).
+    fn update_watcher(&self, watcher: &mut FileWatcher) {
+        let failed: &[PathBuf] = if self.rust_failed {
+            &self.rust_crates
+        } else {
+            &[]
+        };
+        watcher.watch_with_failed_crates(&self.all_watched(), failed);
+    }
+
+    /// Whether `path` is a Rust source or manifest file inside one of this session's Rust crates.
+    fn is_in_rust_crate(&self, path: &Path) -> bool {
+        let canonical_path = canonical(path);
+        for directory in &self.rust_crates {
+            if let Ok(relative) = path.strip_prefix(directory) {
+                if is_failed_crate_source(relative) {
+                    return true;
+                }
+            }
+            if let (Some(canonical_path), Ok(canonical_dir)) =
+                (&canonical_path, directory.canonicalize())
+            {
+                if let Ok(relative) = canonical_path.strip_prefix(&canonical_dir) {
+                    if is_failed_crate_source(relative) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
     }
 
     /// Snapshots the current content hashes of all watched Rust files before starting a build.
@@ -1061,20 +1121,21 @@ impl WatchSession {
         detected: Instant,
         watcher: &mut FileWatcher,
     ) -> Option<WatchExit> {
-        if self.rust_watched.is_empty() {
+        if self.rust_watched.is_empty() && !self.rust_failed {
             let (_, restart) = self.reload_internal(paths, detected);
             if restart {
                 self.stop_for_process_restart(RUST_RESTART_MESSAGE);
                 return Some(WatchExit::Restart);
             }
-            watcher.watch(&self.all_watched());
+            self.update_watcher(watcher);
             self.catch_up();
             return None;
         }
         let mut rust_paths = Vec::new();
         let mut prism_paths = Vec::new();
         for path in paths {
-            if self.rust_watched.contains(path) {
+            if self.rust_watched.contains(path) || (self.rust_failed && self.is_in_rust_crate(path))
+            {
                 rust_paths.push(path.clone());
             } else {
                 prism_paths.push(path.clone());
@@ -1088,6 +1149,19 @@ impl WatchSession {
             }
         });
         if rust_changed {
+            let mut watched_grew = false;
+            for path in &rust_paths {
+                if !self.rust_watched.contains(path) {
+                    self.rust_watched.push(path.clone());
+                    watched_grew = true;
+                }
+            }
+            if watched_grew {
+                self.rust_watched.sort();
+                self.rust_watched.dedup();
+                self.update_watcher(watcher);
+            }
+            self.rust_dirty_retried = false;
             self.snapshot_rust_hashes();
             if !prism_paths.is_empty() {
                 let changed_prism: Vec<PathBuf> = prism_paths
@@ -1125,7 +1199,7 @@ impl WatchSession {
                 self.stop_for_process_restart(RUST_RESTART_MESSAGE);
                 return Some(WatchExit::Restart);
             }
-            watcher.watch(&self.all_watched());
+            self.update_watcher(watcher);
             self.catch_up();
         }
         None
@@ -1139,16 +1213,21 @@ impl WatchSession {
         watcher: &mut FileWatcher,
     ) -> Option<WatchExit> {
         self.rust_building = None;
+        let built_dirty = matches!(&result, Ok((library, _)) if library.dirty_during_build);
         let disk_changed = self.rust_watched.iter().any(|path| {
             self.rust_hashes
                 .get(path)
-                .is_some_and(|recorded| hash_file(path) != *recorded)
+                .is_none_or(|recorded| hash_file(path) != *recorded)
         });
-        if std::mem::take(&mut self.rust_rebuild_queued) || disk_changed {
+        let queued = std::mem::take(&mut self.rust_rebuild_queued);
+        let dirty_retry = built_dirty && !self.rust_dirty_retried;
+        if queued || disk_changed || dirty_retry {
+            self.rust_dirty_retried = !(queued || disk_changed) && dirty_retry;
             self.snapshot_rust_hashes();
             self.start_rust_build();
             return None;
         }
+        self.rust_dirty_retried = false;
         let prism_changed = std::mem::take(&mut self.prism_changed_during_rust_build);
         match result {
             Err(rust_error) => {
@@ -1164,8 +1243,8 @@ impl WatchSession {
                         }
                         self.failed = true;
                         self.rust_failed = true;
-                        self.add_fallback_rust_watches(&crates);
-                        watcher.watch(&self.all_watched());
+                        self.add_fallback_rust_watches(&crates, false);
+                        self.update_watcher(watcher);
                         self.catch_up();
                     }
                     Ok(_) => {
@@ -1176,7 +1255,7 @@ impl WatchSession {
                             self.stop_for_process_restart(RUST_RESTART_MESSAGE);
                             return Some(WatchExit::Restart);
                         }
-                        watcher.watch(&self.all_watched());
+                        self.update_watcher(watcher);
                         self.catch_up();
                     }
                 }
@@ -1188,7 +1267,7 @@ impl WatchSession {
                 }
                 self.rust_failed = false;
                 self.set_rust_watches(library.watch_inputs());
-                watcher.watch(&self.all_watched());
+                self.update_watcher(watcher);
                 if self.rust_library.is_none() && !self.running {
                     // The session never loaded a Rust library yet (e.g. a crate failed at
                     // startup and was just fixed): start directly in this process.
@@ -1197,7 +1276,7 @@ impl WatchSession {
                         self.stop_for_process_restart(RUST_RESTART_MESSAGE);
                         return Some(WatchExit::Restart);
                     }
-                    watcher.watch(&self.all_watched());
+                    self.update_watcher(watcher);
                     self.catch_up();
                     return None;
                 }
@@ -1215,7 +1294,7 @@ impl WatchSession {
                             eprintln!("watch: waiting for changes");
                         }
                         self.failed = true;
-                        watcher.watch(&self.all_watched());
+                        self.update_watcher(watcher);
                         self.catch_up();
                         None
                     }
@@ -1234,7 +1313,7 @@ impl WatchSession {
                                 self.stop_for_process_restart(RUST_RESTART_MESSAGE);
                                 return Some(WatchExit::Restart);
                             }
-                            watcher.watch(&self.all_watched());
+                            self.update_watcher(watcher);
                             self.catch_up();
                         }
                         None
@@ -1359,6 +1438,16 @@ impl WatchSession {
             .join("/")
     }
 
+    /// Stops any running program and reports that `--edits` cannot replace the process to load a
+    /// different Rust library.
+    fn fail_script_rust_restart(&mut self) -> i32 {
+        self.stop_for_process_restart("");
+        eprintln!(
+            "watch: restarting the process for a changed Rust library is not supported with --edits"
+        );
+        1
+    }
+
     /// Runs the session following `script` (D16): starts the program, applies each group of
     /// edits at its trigger, and ends once no step is left and no program runs.
     pub fn run_script(&mut self, script: EditScript) -> i32 {
@@ -1375,7 +1464,9 @@ impl WatchSession {
                 if !self.running {
                     return self.exit_status();
                 }
-                self.wait_for_end();
+                if self.wait_for_end() {
+                    return self.fail_script_rust_restart();
+                }
                 continue;
             };
             match group.trigger {
@@ -1391,29 +1482,49 @@ impl WatchSession {
                         Some(SessionEvent::LineWritten(_)) => {
                             let group = groups.next().expect("a group is next");
                             let changed = self.apply_edits(group);
-                            self.reload(&changed, Instant::now());
+                            let (_, restart) = self.reload_internal(&changed, Instant::now());
+                            if restart {
+                                reload::request(PendingReload::restart(String::new()));
+                                self.resume();
+                                return self.fail_script_rust_restart();
+                            }
                             self.arm(groups.peek());
                             self.resume();
                         }
                         Some(SessionEvent::MainReturned(status)) => {
-                            self.program_ended(status, false)
+                            if self.program_ended_internal(status, false) {
+                                return self.fail_script_rust_restart();
+                            }
                         }
-                        Some(SessionEvent::Stopped(status)) => self.program_ended(status, true),
+                        Some(SessionEvent::Stopped(status)) => {
+                            if self.program_ended_internal(status, true) {
+                                return self.fail_script_rust_restart();
+                            }
+                        }
                         Some(SessionEvent::FilesChanged(..))
                         | Some(SessionEvent::RustBuilt { .. }) => {}
-                        Some(SessionEvent::ScriptedEdit(edits)) => self.scripted_edit(edits),
+                        Some(SessionEvent::ScriptedEdit(edits)) => {
+                            if self.scripted_edit(edits) {
+                                return self.fail_script_rust_restart();
+                            }
+                        }
                         None => return self.exit_status(),
                     }
                 }
                 Trigger::Exit => {
                     if self.running {
-                        self.wait_for_end();
+                        if self.wait_for_end() {
+                            return self.fail_script_rust_restart();
+                        }
                         continue;
                     }
                     let group = groups.next().expect("a group is next");
                     let changed = self.apply_edits(group);
                     self.arm(groups.peek());
-                    self.reload(&changed, Instant::now());
+                    let (_, restart) = self.reload_internal(&changed, Instant::now());
+                    if restart {
+                        return self.fail_script_rust_restart();
+                    }
                 }
             }
         }
@@ -1430,18 +1541,32 @@ impl WatchSession {
         }
     }
 
-    /// Waits until the running program's `main` returns or it stops.
-    fn wait_for_end(&mut self) {
+    /// Waits until the running program's `main` returns or it stops. Returns whether an edit or
+    /// restart during the wait required replacing the process for a changed Rust library.
+    fn wait_for_end(&mut self) -> bool {
         while self.running {
             match self.next_event() {
-                Some(SessionEvent::MainReturned(status)) => self.program_ended(status, false),
-                Some(SessionEvent::Stopped(status)) => self.program_ended(status, true),
+                Some(SessionEvent::MainReturned(status)) => {
+                    if self.program_ended_internal(status, false) {
+                        return true;
+                    }
+                }
+                Some(SessionEvent::Stopped(status)) => {
+                    if self.program_ended_internal(status, true) {
+                        return true;
+                    }
+                }
                 Some(SessionEvent::LineWritten(_)) => self.resume(),
                 Some(SessionEvent::FilesChanged(..)) | Some(SessionEvent::RustBuilt { .. }) => {}
-                Some(SessionEvent::ScriptedEdit(edits)) => self.scripted_edit(edits),
-                None => return,
+                Some(SessionEvent::ScriptedEdit(edits)) => {
+                    if self.scripted_edit(edits) {
+                        return true;
+                    }
+                }
+                None => return false,
             }
         }
+        false
     }
 
     /// Applies the edits of `group` to the overlay, returning their targets.
@@ -1474,11 +1599,28 @@ impl WatchSession {
             )
             .cloned()
             .collect();
-        if !self.rust_watched.is_empty() && self.rust_building.is_none() {
+        if std::mem::take(&mut self.rust_dirty_pending)
+            && self.rust_building.is_none()
+            && !self.rust_crates.is_empty()
+        {
+            self.rust_dirty_retried = true;
+            self.snapshot_rust_hashes();
+            self.start_rust_build();
+        }
+        if self.rust_building.is_none() {
             for path in &self.rust_watched {
                 if let Some(previous) = self.rust_hashes.get(path) {
                     if hash_file(path) != *previous {
                         changed.push(path.clone());
+                    }
+                }
+            }
+            if self.rust_failed {
+                for directory in &self.rust_crates {
+                    for path in fallback_crate_files(directory) {
+                        if !self.rust_hashes.contains_key(&path) && path.is_file() {
+                            changed.push(path);
+                        }
                     }
                 }
             }
@@ -1525,7 +1667,7 @@ impl WatchSession {
         self.install_edit_hook();
         let mut watcher = FileWatcher::start(self.sender());
         self.start();
-        watcher.watch(&self.all_watched());
+        self.update_watcher(&mut watcher);
         self.catch_up();
         loop {
             // Checked before each wait: a root removed before the watcher registered its
@@ -1551,12 +1693,27 @@ impl WatchSession {
                         return exit;
                     }
                 }
-                Some(SessionEvent::MainReturned(status)) => self.program_ended(status, false),
-                Some(SessionEvent::Stopped(status)) => self.program_ended(status, true),
+                Some(SessionEvent::MainReturned(status)) => {
+                    if self.program_ended_internal(status, false) {
+                        self.stop_for_process_restart(RUST_RESTART_MESSAGE);
+                        return WatchExit::Restart;
+                    }
+                    self.update_watcher(&mut watcher);
+                }
+                Some(SessionEvent::Stopped(status)) => {
+                    if self.program_ended_internal(status, true) {
+                        self.stop_for_process_restart(RUST_RESTART_MESSAGE);
+                        return WatchExit::Restart;
+                    }
+                    self.update_watcher(&mut watcher);
+                }
                 Some(SessionEvent::LineWritten(_)) => self.resume(),
                 Some(SessionEvent::ScriptedEdit(edits)) => {
-                    self.scripted_edit(edits);
-                    watcher.watch(&self.all_watched());
+                    if self.scripted_edit(edits) {
+                        self.stop_for_process_restart(RUST_RESTART_MESSAGE);
+                        return WatchExit::Restart;
+                    }
+                    self.update_watcher(&mut watcher);
                 }
                 None => return WatchExit::Exit(self.exit_status()),
             }
@@ -1845,17 +2002,42 @@ const LONGEST_WAIT: Duration = Duration::from_millis(100);
 /// The interval of the polling fallback.
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 
+/// Whether `relative` (a path inside a failing Rust crate) is a Rust source or manifest file
+/// whose creation or edit should trigger a rebuild.
+fn is_failed_crate_source(relative: &Path) -> bool {
+    let mut components = relative.components();
+    let Some(first) = components.next() else {
+        return false;
+    };
+    let first_name = first.as_os_str().to_string_lossy();
+    if first_name == "target" || first_name.starts_with('.') {
+        return false;
+    }
+    if relative.extension().and_then(|ext| ext.to_str()) == Some("rs") {
+        return true;
+    }
+    matches!(
+        relative.file_name().and_then(|name| name.to_str()),
+        Some("Cargo.toml" | "Cargo.lock" | "rust-toolchain.toml" | "rust-toolchain")
+    )
+}
+
 /// Watches the directories that hold the program's files, non-recursively, and reports changes
 /// of those files as [`SessionEvent::FilesChanged`], debounced: after the first relevant event
 /// it waits for [`QUIET`] without events, and at most [`LONGEST_WAIT`] (D15). Watching
 /// directories rather than files sees editors that save by renaming a temporary file over the
-/// original. When the platform's events are unavailable it polls.
+/// original. While a Rust crate build is failing, its `src/` directory is also watched
+/// recursively so creating a missing `mod` file (such as `src/extra.rs`) triggers a rebuild.
+/// When the platform's events are unavailable it polls.
 pub struct FileWatcher {
     watcher: Box<dyn notify::Watcher + Send>,
-    directories: HashSet<PathBuf>,
+    directories: HashMap<PathBuf, notify::RecursiveMode>,
     /// Each watched file by its canonical spelling, which events use, with the session's
     /// spelling.
     files: Arc<Mutex<HashMap<PathBuf, PathBuf>>>,
+    /// Failing Rust crates as `(canonical_directory, session_directory)` pairs so newly created
+    /// `.rs` files inside them are delivered until the crate builds again.
+    failed_crates: Arc<Mutex<Vec<(PathBuf, PathBuf)>>>,
 }
 
 impl FileWatcher {
@@ -1863,10 +2045,12 @@ impl FileWatcher {
     pub fn start(events: Sender<SessionEvent>) -> FileWatcher {
         let (sender, receiver) = mpsc::channel::<notify::Result<notify::Event>>();
         let files: Arc<Mutex<HashMap<PathBuf, PathBuf>>> = Arc::default();
+        let failed_crates: Arc<Mutex<Vec<(PathBuf, PathBuf)>>> = Arc::default();
         let debounced = Arc::clone(&files);
+        let debounced_crates = Arc::clone(&failed_crates);
         std::thread::Builder::new()
             .name("watch".to_string())
-            .spawn(move || debounce(receiver, debounced, events))
+            .spawn(move || debounce(receiver, debounced, debounced_crates, events))
             .expect("the watcher's thread starts");
         let native = notify::recommended_watcher(sender.clone());
         let watcher: Box<dyn notify::Watcher + Send> = match native {
@@ -1884,16 +2068,23 @@ impl FileWatcher {
         };
         FileWatcher {
             watcher,
-            directories: HashSet::new(),
+            directories: HashMap::new(),
             files,
+            failed_crates,
         }
     }
 
     /// Watches exactly `files`, registering the directories that hold them and dropping those
     /// that hold none any more.
     pub fn watch(&mut self, files: &[PathBuf]) {
+        self.watch_with_failed_crates(files, &[]);
+    }
+
+    /// Watches `files` non-recursively and each failing Rust crate's `src/` directory
+    /// recursively so newly created Rust modules are seen before cargo emits dep-info for them.
+    pub fn watch_with_failed_crates(&mut self, files: &[PathBuf], failed_crates: &[PathBuf]) {
         let mut canonical = HashMap::new();
-        let mut directories = HashSet::new();
+        let mut directories: HashMap<PathBuf, notify::RecursiveMode> = HashMap::new();
         for file in files {
             let Some(parent) = file.parent() else {
                 continue;
@@ -1904,19 +2095,41 @@ impl FileWatcher {
             if let Some(name) = file.file_name() {
                 canonical.insert(directory.join(name), file.clone());
             }
-            directories.insert(directory);
+            directories
+                .entry(directory)
+                .or_insert(notify::RecursiveMode::NonRecursive);
+        }
+        let mut canonical_crates = Vec::new();
+        for crate_directory in failed_crates {
+            let Ok(canonical_crate) = crate_directory.canonicalize() else {
+                continue;
+            };
+            directories
+                .entry(canonical_crate.clone())
+                .or_insert(notify::RecursiveMode::NonRecursive);
+            let source = canonical_crate.join("src");
+            if source.is_dir() {
+                directories.insert(source, notify::RecursiveMode::Recursive);
+            }
+            canonical_crates.push((canonical_crate, crate_directory.clone()));
         }
         *self
             .files
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = canonical;
-        for directory in self.directories.difference(&directories) {
-            let _ = self.watcher.unwatch(directory);
+        *self
+            .failed_crates
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = canonical_crates;
+        for (directory, old_mode) in &self.directories {
+            if directories.get(directory) != Some(old_mode) {
+                let _ = self.watcher.unwatch(directory);
+            }
         }
-        for directory in directories.difference(&self.directories) {
-            let _ = self
-                .watcher
-                .watch(directory, notify::RecursiveMode::NonRecursive);
+        for (directory, new_mode) in &directories {
+            if self.directories.get(directory) != Some(new_mode) {
+                let _ = self.watcher.watch(directory, *new_mode);
+            }
         }
         self.directories = directories;
     }
@@ -1934,6 +2147,7 @@ fn canonical(path: &Path) -> Option<PathBuf> {
 fn debounce(
     receiver: Receiver<notify::Result<notify::Event>>,
     files: Arc<Mutex<HashMap<PathBuf, PathBuf>>>,
+    failed_crates: Arc<Mutex<Vec<(PathBuf, PathBuf)>>>,
     events: Sender<SessionEvent>,
 ) {
     let relevant = |event: notify::Result<notify::Event>| -> Vec<PathBuf> {
@@ -1946,6 +2160,9 @@ fn debounce(
         let files = files
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let failed_crates = failed_crates
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut changed = Vec::new();
         for path in &event.paths {
             // A path whose directory is gone cannot be canonicalized; the platform reports
@@ -1953,6 +2170,24 @@ fn debounce(
             let key = canonical(path).unwrap_or_else(|| path.clone());
             if let Some(file) = files.get(&key) {
                 changed.push(file.clone());
+                continue;
+            }
+            let mut matched_failed = false;
+            for (canonical_crate, session_crate) in failed_crates.iter() {
+                if let Ok(relative) = key.strip_prefix(canonical_crate) {
+                    if is_failed_crate_source(relative) {
+                        changed.push(session_crate.join(relative));
+                        matched_failed = true;
+                        break;
+                    }
+                    if relative == Path::new("src") && key.is_dir() {
+                        changed.push(session_crate.join("src/lib.rs"));
+                        matched_failed = true;
+                        break;
+                    }
+                }
+            }
+            if matched_failed {
                 continue;
             }
             // An event on a watched directory itself, as when it is removed or renamed: each

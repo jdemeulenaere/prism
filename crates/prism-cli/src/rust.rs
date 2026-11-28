@@ -8,7 +8,9 @@
 use prism_bindings::umbrella::{BuildError, BuiltLibrary, RustBuild};
 use prism_bindings::{BindingItem, BindingModule};
 use prism_codegen::ForeignFunction;
-use prism_object::foreign::{ForeignType, LibraryInfo, LIBRARY_INIT_SYMBOL, RECORD_VERSION};
+use prism_object::foreign::{
+    ForeignType, LibraryInfo, LIBRARY_INIT_SYMBOL, RECORD_HEADER_SIZE, RECORD_MAGIC, RECORD_VERSION,
+};
 use prism_pipeline::WorkspaceError;
 use prism_resolver::{DependencyGraph, RustModuleError, RustModuleSource, RustModules};
 use prism_runtime::RuntimeType;
@@ -398,12 +400,13 @@ pub fn load_library(path: &Path, modules: &[&BindingModule]) -> Result<(), Works
     let mut symbols = Vec::new();
     for module in modules {
         for item in &module.items {
-            // SAFETY: the record is an exported `[u8; N]` static; its address is read as bytes
-            // of the length the checked record has, and only compared.
-            let exported = library
+            // SAFETY: every exported `prism_record_*` static starts with the fixed 6-byte
+            // header (`PRB`, version, body length). Validate the header's length first before
+            // reading the full body so a shorter rebuilt record is never read out of bounds.
+            let matches = library
                 .symbol(&item.record_symbol())
-                .map(|address| unsafe { std::slice::from_raw_parts(address, item.record.len()) });
-            if exported != Some(item.record.as_slice()) {
+                .is_some_and(|address| unsafe { exported_record_matches(address, &item.record) });
+            if !matches {
                 return Err(refuse(format!(
                     "it does not export the record of '{}' the program was checked against: \
                      the library changed after the check",
@@ -425,6 +428,36 @@ pub fn load_library(path: &Path, modules: &[&BindingModule]) -> Result<(), Works
         entry.symbols.extend(symbols);
     }
     Ok(())
+}
+
+/// Whether the exported `prism_record_*` static at `address` equals `expected`, validating its
+/// fixed 6-byte header (`RECORD_MAGIC`, `RECORD_VERSION`, `body_len`) before constructing a slice
+/// of the full record so a rebuilt library with a shorter record is never read out of bounds.
+///
+/// # Safety
+///
+/// `address` must point to a readable `prism_record_*` static of at least `RECORD_HEADER_SIZE`
+/// bytes whose declared `RECORD_HEADER_SIZE + body_len` bytes are readable when magic and version
+/// match.
+unsafe fn exported_record_matches(address: *const u8, expected: &[u8]) -> bool {
+    if address.is_null() || expected.len() < RECORD_HEADER_SIZE {
+        return false;
+    }
+    // SAFETY: caller promises at least `RECORD_HEADER_SIZE` readable bytes at `address`.
+    let header = unsafe { std::slice::from_raw_parts(address, RECORD_HEADER_SIZE) };
+    if header[..3] != RECORD_MAGIC || header[3] != RECORD_VERSION {
+        return false;
+    }
+    let body_length = u16::from_le_bytes([header[4], header[5]]) as usize;
+    let Some(total_length) = RECORD_HEADER_SIZE.checked_add(body_length) else {
+        return false;
+    };
+    if total_length != expected.len() {
+        return false;
+    }
+    // SAFETY: magic, version and `total_length == expected.len()` all matched.
+    let exported = unsafe { std::slice::from_raw_parts(address, total_length) };
+    exported == expected
 }
 
 /// Calls the library's initialization entry with the runtime table and checks what it was built
@@ -506,5 +539,34 @@ mod tests {
         assert!(accept(&records, true)
             .unwrap_err()
             .contains("format version"));
+    }
+
+    #[test]
+    fn a_shorter_exported_record_is_rejected_without_reading_past_its_length() {
+        let mut expected = vec![b'P', b'R', b'B', RECORD_VERSION, 0, 0];
+        let body = b"long expected record body with extra bytes";
+        expected[4..6].copy_from_slice(&(body.len() as u16).to_le_bytes());
+        expected.extend_from_slice(body);
+
+        // A valid shorter record of only 8 bytes: must fail at the 6-byte header length check
+        // without ever reading `expected.len()` bytes from `shorter`.
+        let shorter: Vec<u8> = vec![b'P', b'R', b'B', RECORD_VERSION, 2, 0, b'o', b'k'];
+        // SAFETY: `shorter` is an 8-byte readable buffer with valid 6-byte header declaring 2 body bytes.
+        assert!(!unsafe { exported_record_matches(shorter.as_ptr(), &expected) });
+
+        // Exact match succeeds.
+        // SAFETY: `expected` has a valid header matching its full length.
+        assert!(unsafe { exported_record_matches(expected.as_ptr(), &expected) });
+
+        // Same length, different body byte fails.
+        let mut mutated = expected.clone();
+        *mutated.last_mut().unwrap() ^= 1;
+        // SAFETY: `mutated` has the same valid length.
+        assert!(!unsafe { exported_record_matches(mutated.as_ptr(), &expected) });
+
+        // Wrong magic fails at the 6-byte header.
+        let bad_magic = [b'X', b'Y', b'Z', RECORD_VERSION, 0, 0];
+        // SAFETY: 6 readable bytes.
+        assert!(!unsafe { exported_record_matches(bad_magic.as_ptr(), &expected) });
     }
 }

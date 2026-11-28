@@ -207,12 +207,34 @@ impl BindingModule {
             }
         }
         for item in &items {
+            if !is_valid_prism_identifier(&item.symbol) {
+                return Err(RecordError(format!(
+                    "the Rust function '{}' has shim symbol '{}', which is not a valid Prism identifier",
+                    item.rust_name, item.symbol
+                )));
+            }
             let names = std::iter::once(&item.prism_name)
                 .chain(item.parameters.iter().map(|(name, _)| name));
             for name in names {
                 if prism_lexer::TokenKind::keyword_from_str(name).is_some() {
                     return Err(RecordError(format!(
                         "the Rust function '{}' uses the name '{}', a keyword of Prism",
+                        item.rust_name, name
+                    )));
+                }
+                if !is_valid_prism_identifier(name) {
+                    return Err(RecordError(format!(
+                        "the Rust function '{}' uses the name '{}', which is not a valid Prism identifier",
+                        item.rust_name, name
+                    )));
+                }
+            }
+            let mut seen_parameters =
+                std::collections::HashSet::with_capacity(item.parameters.len());
+            for (name, _) in &item.parameters {
+                if !seen_parameters.insert(name.as_str()) {
+                    return Err(RecordError(format!(
+                        "the Rust function '{}' has duplicate parameter name '{}' in Prism",
                         item.rust_name, name
                     )));
                 }
@@ -231,10 +253,18 @@ impl BindingModule {
 
     /// The module of the records in the library file `file`.
     pub fn from_library_bytes(file: &[u8]) -> Result<Self, RecordError> {
-        let section = object_file::records_section(file).map_err(RecordError)?;
-        Self::new(parse_records(section.unwrap_or_default())?)
+        Self::new(read_library_items(file)?)
     }
+}
 
+/// All raw binding items in the records section of the library file `file`, before per-module
+/// sorting and duplicate-name checks.
+pub fn read_library_items(file: &[u8]) -> Result<Vec<BindingItem>, RecordError> {
+    let section = object_file::records_section(file).map_err(RecordError)?;
+    parse_records(section.unwrap_or_default())
+}
+
+impl BindingModule {
     /// The item named `name` in Prism.
     pub fn item(&self, name: &str) -> Option<&BindingItem> {
         self.items
@@ -316,6 +346,16 @@ impl BindingModule {
             .flat_map(|item| item.record.iter().copied())
             .collect()
     }
+}
+
+/// Whether `name` is a lexically valid Prism identifier (non-empty ASCII `[A-Za-z_][A-Za-z0-9_]*`).
+fn is_valid_prism_identifier(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    !bytes.is_empty()
+        && (bytes[0].is_ascii_alphabetic() || bytes[0] == b'_')
+        && bytes[1..]
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
 }
 
 /// The identifiers of `source`, each once: a cheap over-approximation of the names a file uses,

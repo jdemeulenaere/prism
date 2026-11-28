@@ -101,7 +101,7 @@ Grace
 
 - **A folder with a `Cargo.toml` is a module.** When an import path has no matching `.prism` file and names a directory containing `Cargo.toml`, Prism treats that directory as a Rust module.
 - **A `.prism` file of the same name wins.** If `core.prism` exists beside `core/`, `import /core` resolves to `core.prism` and the crate is not built.
-- **One module per crate.** Every `#[prism::export]` function in the crate — whichever Rust `mod` defines it — appears in that one Prism module. The crate's Cargo package name (`greet-core`) does not affect the import path.
+- **One module per crate.** Every `#[prism::export]` function in the crate — whichever Rust `mod` defines it — appears in that one Prism module. A crate's Cargo name (`greet-core`) need not match its import path, though two crates imported by one program must declare distinct Cargo package and crate names (colliding names report `E1011`).
 - **No Prism build files.** `Cargo.toml` is Rust's own manifest; Prism adds no configuration file and writes no generated file into your workspace.
 - **Using crates.io dependencies.** Add third-party crates to your workspace crate's `Cargo.toml` and export the functions your Prism code calls.
 

@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: A Crate in the Workspace Is a Module
-An import whose path names a directory holding a `Cargo.toml`, and no `.prism` file of that path, MUST give the importing file every function the crate exports with `#[prism::export]`, whatever the Rust module that declares it, with no Prism build file and nothing generated among the sources. The crate's Cargo name MUST NOT matter.
+An import whose path names a directory holding a `Cargo.toml`, and no `.prism` file of that path, MUST give the importing file every function the crate exports with `#[prism::export]`, whatever the Rust module that declares it, with no Prism build file and nothing generated among the sources. A crate's Cargo name need not match its import path, and two crates imported by one program MUST declare distinct Cargo package and library crate names.
 
 #### Scenario: A function called
 - **WHEN** `core/src/lib.rs` has `#[prism::export] pub fn greet(name: &str) -> String { format!("Hello, {name}!") }` and `ui/main.prism` has `import /core` and prints `greet("Ada")`
@@ -10,6 +10,10 @@ An import whose path names a directory holding a `Cargo.toml`, and no `.prism` f
 #### Scenario: A file of the same name wins
 - **WHEN** `core.prism` exists beside the directory `core/`
 - **THEN** `import /core` is the file, and the crate is not built
+
+#### Scenario: Two crates with the same Cargo name
+- **WHEN** a program imports `/a` and `/b`, and both crates declare the same Cargo package name or library crate name
+- **THEN** `prism check` reports `E1011` naming both crate directories and the colliding name
 
 ### Requirement: A Binding Is Written Once, in Rust
 The signature Prism checks a call against MUST be read from the built library's records, which the attribute emits with the shim, and the library MUST NOT be loaded to check a program. `#[prism::export]` MUST accept a `pub fn` whose parameters are `i8`, `i16`, `i32`, `i64`, `isize`, `usize`, `f32`, `f64`, `bool`, `&str` or `String` and whose result is one of them but `&str`, or `()`.

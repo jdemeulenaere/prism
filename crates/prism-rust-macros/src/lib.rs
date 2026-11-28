@@ -114,13 +114,15 @@ fn expand(function: &ItemFn) -> syn::Result<TokenStream2> {
         length += 1 + name.len() + 1;
         let ty = static_lifetimes(&typed.ty);
         let span = typed.ty.span();
-        let raw = format_ident!("p{}", index);
-        let holder = format_ident!("h{}", index);
+        let raw = format_ident!("__prism_p{}", index);
+        let holder = format_ident!("__prism_h{}", index);
         raws.push(quote_spanned!(span=> #raw: <#ty as ::prism::__private::Parameter>::Raw));
         holds.push(quote_spanned!(span=>
-            let #holder = unsafe { <#ty as ::prism::__private::Parameter>::hold(#raw) };
+            let mut #holder = unsafe { <#ty as ::prism::__private::Parameter>::hold(#raw) };
         ));
-        lends.push(quote_spanned!(span=> <#ty as ::prism::__private::Parameter>::lend(&#holder)));
+        lends.push(
+            quote_spanned!(span=> <#ty as ::prism::__private::Parameter>::lend(&mut #holder)),
+        );
         entries.push(quote_spanned!(span=> (#name, <#ty as ::prism::__private::Parameter>::TYPE)));
     }
     length += 1;
@@ -142,15 +144,15 @@ fn expand(function: &ItemFn) -> syn::Result<TokenStream2> {
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn #shim(
             #(#raws,)*
-            location: *const ::prism::__private::Location,
+            __prism_location: *const ::prism::__private::Location,
         ) -> <#result as ::prism::__private::Return>::Raw {
-            let outcome = ::prism::__private::catch(move || {
+            let __prism_outcome = ::prism::__private::catch(move || {
                 #(#holds)*
-                let value: #result = #function_name(#(#lends),*);
-                <#result as ::prism::__private::Return>::into_raw(value)
+                let __prism_value: #result = #function_name(#(#lends),*);
+                <#result as ::prism::__private::Return>::into_raw(__prism_value)
             });
             // SAFETY: the frame holds only the outcome's plain values when it raises.
-            unsafe { ::prism::__private::finish(outcome, location) }
+            unsafe { ::prism::__private::finish(__prism_outcome, __prism_location) }
         }
 
         #[doc(hidden)]

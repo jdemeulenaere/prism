@@ -39,7 +39,7 @@ pub trait Parameter {
     unsafe fn hold(raw: Self::Raw) -> Self::Holder;
 
     /// The value the function is called with.
-    fn lend(holder: &Self::Holder) -> Self::Lent<'_>;
+    fn lend(holder: &mut Self::Holder) -> Self::Lent<'_>;
 }
 
 /// A type an exported function can return to Prism.
@@ -69,7 +69,7 @@ macro_rules! number {
                 raw
             }
             #[inline(always)]
-            fn lend(holder: &$rust) -> $rust {
+            fn lend(holder: &mut $rust) -> $rust {
                 *holder
             }
         }
@@ -106,7 +106,7 @@ macro_rules! size {
                     .unwrap_or_else(|_| panic!("{} is not a {}", raw, stringify!($rust)))
             }
             #[inline(always)]
-            fn lend(holder: &$rust) -> $rust {
+            fn lend(holder: &mut $rust) -> $rust {
                 *holder
             }
         }
@@ -135,7 +135,7 @@ impl Parameter for bool {
         raw != 0
     }
     #[inline(always)]
-    fn lend(holder: &bool) -> bool {
+    fn lend(holder: &mut bool) -> bool {
         *holder
     }
 }
@@ -213,7 +213,7 @@ impl Parameter for &'static str {
         unsafe { hold_text(*raw) }
     }
     #[inline(always)]
-    fn lend(holder: &StrHolder) -> &str {
+    fn lend(holder: &mut StrHolder) -> &str {
         holder.as_str()
     }
 }
@@ -232,8 +232,8 @@ impl Parameter for String {
         }
     }
     #[inline(always)]
-    fn lend(holder: &String) -> String {
-        holder.clone()
+    fn lend(holder: &mut String) -> String {
+        std::mem::take(holder)
     }
 }
 
