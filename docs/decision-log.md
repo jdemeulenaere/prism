@@ -4,6 +4,20 @@ Major decisions by the owner (see [`north-star.md`](north-star.md)): those that 
 
 Newest first.
 
+## D-028 (2026-11-28): Fixed lent calling conventions and linear single-run count removal
+
+Decided, built, reviewed, and archived by `count-optimizer` (stage 5 of `docs/design/memory-model.md`; `24839891`); recorded because it fixes the calling convention across all Prism code and sets the compiler's count-removal architecture.
+
+- **Fixed calling conventions for counted references (`OwnedParameters`)**: every counted parameter, receiver (`this`), context parameter, and class-initializer `this` is **lent** by the caller (callee neither drops nor shadow-records it, and retains only if it keeps the value); every return value and every constructor/initializer value parameter is **owned**. Convention is determined purely from the declaration kind (`None`, `All`, or `AllButLast` stored as one byte on MIR bodies and calls and carried by the codec) — never inferred from bodies, preserving hermetic single-file builds.
+- **Local, linear counted-MIR pass (`MirPhase::Counted`)**: runs per lowered body after borrow checking and compose transform, read in place by lowering (`BodyCounts`: `lent`, `handed_shares`, `skipped_drops`) with thread-local scratch reuse. Three rules remove counts without alias analysis: **R1** lends arguments from declaration-level stable places (`val` class/struct paths on unchanged unexposed/lent/capture roots) and unconsumed `val` locals (including generic `#word` bindings and counted `Box`/`WrapNullable` chains); **R2** fuses shares before any code point, omits drops/records on known immediates, and lends `WordArray.set`/`fill` elements; **R3** turns a whole local's consumed last use in the same run into a move when no alias or borrow is live.
+- **No backward liveness solve for cross-run R3**: measured across 2,964 passing fixtures (5,852 shares) and the `todo` app (316 whole / 39 app-only shares), dead shares across runs are only 0.3% / 0.6% / 0.0% — not worth ~3% of check compile time and drop-flag branches. Same-run R3 for owned constructor/initializer parameters (6.2% of fixture shares) stays a linear follow-up in `ROADMAP.md`.
+- **ABI-identical naive differential reference (`PRISM_COUNTS=naive`)**: keeps the lent convention with all removals off, allowing body-by-body mixing with the precompiled library and automatic bisection via `PRISM_COUNTS_LIMIT=<n>`, backed by an independent quadratic `verify_counted` checker and the `count_programs` aliasing fuzzer.
+- **Measured**: five-call chain 140 → 0 instructions, member call 12 → 0, `h.child.id` 177 → 0 (via D8 removing field-guard accesses on class share reads + R2), generic-form call 41 → 10, `Comparator<Int>` thunk 71 → 37, `ArrayList` index loop 37.0 → 27.1, `ArrayList.add` 183.8 → 130.0 (zero shares, drops, or shadow frame), map `get` Int/String 481.0 → 441.2 / 790.9 → 755.1; 120 of 125 `compile_timing` shapes have `count` ≤ 3.0% of `lower` (max 4.68% on `string-shares`, 0 `count` misses).
+
+Rejected: keeping owned parameters everywhere; cross-function borrow inference (breaks hermetic builds); per-parameter store annotations; backward liveness solve for cross-run R3.
+
+Would reverse the single-run R3 choice: real app profiles showing >2% frame time in cross-run dead shares that same-run constructor-parameter R3 does not capture.
+
 ## D-027 (2026-11-20; archived 2026-11-28): Rust interop begins: a crate in the workspace is a module
 
 Decided, built, reviewed and archived by `rust-packages` (the first packet of `docs/design/interop.md` that a developer can use; `--watch` background rebuilds + `execv` process restarts and `docs/guide/calling-rust.md` landed and archived 2026-11-28); recorded because it is what users write.

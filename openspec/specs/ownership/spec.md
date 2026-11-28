@@ -712,11 +712,19 @@ A consuming position ("Consuming Positions") whose value is a place of class typ
 - **THEN** the file passes `prism check`: `r.name` and `s` are shared like class values (`Consuming a String Takes a Share`), and `s` stays usable after `val a = s`
 
 ### Requirement: A Binding Holds Its Object Until Its Scope Ends
-A binding of class type MUST hold its reference from its initialization to the end of its scope, whatever uses consume it in between; a parameter and `this` to the end of the callee; a temporary to the end of its statement. An object MUST be destroyed when its last reference is released, and its properties released then in declaration order. An assignment to a `var` binding or property of class type MUST store the new reference before it releases the old one.
+A binding of a counted type MUST hold its reference from its initialization to the end of its scope, unless its last use in the same run of code hands the reference on (a store, a return, an argument of a constructor), after which the receiver holds it; a temporary MUST hold its own to the end of its statement. An object MUST be destroyed when its last reference is released, its properties then in declaration order. A write MUST store the new reference before it releases the old one.
 
 #### Scenario: An object outlives the binding that made it
 - **WHEN** `class Node(val id: Int)`, `class Holder { var node: Node? = null }` and `fun fill(h: Holder) { val n = Node(9); h.node = n }` are declared and `fun main() { val h = Holder(); fill(h); println(h.node?.id ?: 0); h.node = Node(1); println(h.node?.id ?: 0) }` runs with `--check-allocations`
 - **THEN** stdout is `9` and `1`, one per line, the exit status is 0 and no object is reported leaked or freed twice
+
+#### Scenario: A last use hands the reference on
+- **WHEN** `class Node(val id: Int)`, `class Box(val node: Node)` and `fun wrap(): Box { val n = Node(3); return Box(n) }` are declared and `fun main() { println(wrap().node.id) }` runs with `--check-allocations` in every counting mode
+- **THEN** stdout is `3`, the exit status is 0, and `prism dump-mir --counted` shows `n` moved into the constructor's argument and not dropped
+
+#### Scenario: A use after a store keeps the binding
+- **WHEN** `class Node(val id: Int)` and `class Box(val node: Node)` are declared and `fun main() { val n = Node(4); val b = Box(n); println(n.id + b.node.id) }` runs with `--check-allocations`
+- **THEN** stdout is `8`, and `prism dump-mir --counted` shows `n` shared into the constructor's argument and dropped at the end of its scope
 
 ### Requirement: Closures That Own Their Captures Share Class Values
 A closure that owns its captures (`references`) and reads a path through a class value MUST take, where it is built, a reference to the first class value on the path that no `var` property precedes, and MUST read the rest of the path through it when it runs. It MUST NOT copy a property read through a class value where it is built. The captured binding MUST stay usable.
@@ -889,3 +897,18 @@ A compound assignment to a property of a type parameter that the receiver's argu
 #### Scenario: A compound assignment to a word property
 - **WHEN** `class Box<T>(var value: T)`, `open class Counter<T>(var count: T)` and `class Clicks : Counter<Int>(0) { fun click() { count += 1 } }` are declared and a `main` runs `val box = Box(1); box.value += 1; box.value *= 5; box.value++; println(box.value)`, `text.value += "b"` on a `Box("a")`, `long.value -= 3L` on a `Box(2L)`, `make(made).value += 4` where `make` counts its calls, and two clicks, with `--check-allocations`
 - **THEN** stdout is `11`, `ab`, `-1`, `1` and `2`, and the exit status is 0: the receiver of `make(made).value += 4` is evaluated once
+
+### Requirement: Parameters and Receivers Are Lent
+A parameter of a counted type (a class, interface or string value, a word, an array, or a nullable of one) and every receiver MUST be lent by the caller: the object MUST stay alive for the whole call without a reference of the callee's own, and the callee MUST take one only where it keeps the value. Results, and the value parameters of constructors and class initializers, MUST be owned. Nothing about a body MAY change how it is called.
+
+#### Scenario: A lent argument is kept by a store
+- **WHEN** `class Node(val id: Int)`, `class Holder { var node: Node? = null }` and `fun keep(h: Holder, n: Node) { h.node = n }` are declared and `fun main() { val h = Holder(); val n = Node(5); keep(h, n); println(n.id + (h.node?.id ?: 0)) }` runs with `--check-allocations`
+- **THEN** stdout is `10`, the exit status is 0, and `prism dump-mir --counted` shows `keep`'s `n` lent and shared into the property, and no drop of `h` or `n` in `keep`
+
+#### Scenario: A value read from a var property is retained for the call
+- **WHEN** `class Child(val id: Int)`, `class Holder(var child: Child)` and `fun replace(h: Holder, c: Child): Int { h.child = Child(9); return c.id }` are declared and `fun main() { val h = Holder(Child(1)); println(replace(h, h.child)); println(h.child.id) }` runs with `--check-allocations` in every counting mode
+- **THEN** stdout is `1` and `9`, one per line, and the exit status is 0: the caller holds a reference to the old child until `replace` returns
+
+#### Scenario: An element given to a call that clears its list
+- **WHEN** `class Child(val id: Int)` and `fun clearing(xs: MutableList<Child>, c: Child): Int { xs.clear(); return c.id }` are declared and `fun main() { val xs = mutableListOf(Child(7)); println(clearing(xs, xs[0])) }` runs with `--check-allocations` in every counting mode
+- **THEN** stdout is `7`, and the exit status is 0
