@@ -658,6 +658,9 @@ impl TypeChecker {
         if self.types.is_interface(&owner) {
             return false;
         }
+        if self.member_tracks_caller(&owner, key) != self.member_tracks_caller(introducer, key) {
+            return true;
+        }
         match (
             self.known_member_form(&owner, key),
             self.known_member_form(introducer, key),

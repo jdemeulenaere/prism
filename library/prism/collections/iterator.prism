@@ -3,8 +3,10 @@
 package prism.collections
 
 // A walk over the elements of a collection: `hasNext()` before each element, `next()` for it.
-// `next()` past the last element raises `NoSuchElementException`.
+// `next()` tracks its caller (`state-objects` D10) so that `NoSuchElementException` or
+// `ConcurrentModificationException` raised by an explicit `it.next()` names the caller's line.
 public interface Iterator<out T> {
+    @TrackCaller
     public operator fun next(): T
     public operator fun hasNext(): Boolean
 }

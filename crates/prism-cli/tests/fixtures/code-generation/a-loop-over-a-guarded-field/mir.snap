@@ -140,7 +140,7 @@ fun main::sum(_1: &Bag): Int @7:1
     storage_live _29 @9:15
     _29 = share _11 @9:15
     _28 = move _29 @9:15
-    _27 = call interface prism/collections/iterator::Iterator.next[1](move _28) -> bb29 @9:15
+    _27 = call interface prism/collections/iterator::Iterator.next[1](move _28, const caller_location) -> bb29 @9:15
   bb24:
     storage_dead _21 @9:5
     storage_dead _20 @9:5

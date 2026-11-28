@@ -728,17 +728,34 @@ impl TypeChecker {
             .with_signature(self.own_extension_signature(f, receiver_ty, &context_ty)),
             _ => self.own_function_path(f),
         };
-        // A member, or an accessor, that tracks its caller receives the call's location
-        // (`state-objects` D10).
+        // A member, accessor, or interface thunk that tracks its caller receives the call's
+        // location (`state-objects` D10).
         if let Some(Type::Class { id, .. } | Type::Interface { id, .. }) = &path.receiver {
-            let key = if path.name.ends_with(prism_ast::decl::SETTER_SUFFIX)
-                || self.is_member_property(id, &path.name)
-            {
-                path.name.clone()
+            let tracks = if path.name.contains("#as(") {
+                self.types.class_hierarchy(id).is_some_and(|hierarchy| {
+                    hierarchy.thunks.iter().any(|(key, introducer)| {
+                        let expected = format!(
+                            "{}#as({})",
+                            prism_typed_tree::hierarchy::thunk_member_name(key),
+                            introducer.name
+                        );
+                        expected == path.name && self.member_tracks_caller(introducer, key)
+                    })
+                })
             } else {
-                prism_typed_tree::hierarchy::function_key_of(&path.name, path.signature.as_deref())
+                let key = if self.accessor_of.is_some()
+                    || path.name.ends_with(prism_ast::decl::SETTER_SUFFIX)
+                {
+                    path.name.clone()
+                } else {
+                    prism_typed_tree::hierarchy::function_key_of(
+                        &path.name,
+                        path.signature.as_deref(),
+                    )
+                };
+                self.member_tracks_caller(id, &key)
             };
-            if self.member_tracks_caller(id, &key) {
+            if tracks {
                 self.track_caller.insert(path.clone());
             }
         }

@@ -42,6 +42,7 @@ internal class StateListIterator<T>(
         structure = stateList.structure
     }
 
+    @TrackCaller
     private fun validateModification() {
         if (stateList.structure != structure) prism_rt_raise_concurrent_modification()
     }
@@ -49,6 +50,7 @@ internal class StateListIterator<T>(
 
 // Raises `IndexOutOfBoundsException` unless `index` is in `0 until size`, as Compose's
 // `validateRange`.
+@TrackCaller
 private fun validateRange(index: Int, size: Int) {
     if (index < 0 || index >= size) {
         prism_rt_raise_index_out_of_bounds_message("index ($index) is out of bound of [0, $size)")

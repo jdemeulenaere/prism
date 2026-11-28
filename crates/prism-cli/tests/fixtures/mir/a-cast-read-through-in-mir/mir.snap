@@ -151,7 +151,7 @@ fun main::total(_1: &Any): Long @6:1
     storage_live _26 @8:5
     storage_live _27 @8:15
     _27 = share _11 @8:15
-    _26 = call interface prism/collections/iterator::Iterator.next[1](move _27) -> bb29 @8:15
+    _26 = call interface prism/collections/iterator::Iterator.next[1](move _27, const caller_location) -> bb29 @8:15
   bb24:
     storage_dead _21 @8:5
     storage_dead _20 @8:5

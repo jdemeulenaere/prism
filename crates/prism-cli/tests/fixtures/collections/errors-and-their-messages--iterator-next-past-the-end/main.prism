@@ -1,0 +1,10 @@
+// expect: ok
+// run: 101
+import /prism/collections/list_of
+import /prism/core
+
+fun main() {
+    val it = listOf(1).iterator()
+    println(it.next())
+    println(it.next())
+}

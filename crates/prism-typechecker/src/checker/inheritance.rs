@@ -1317,14 +1317,6 @@ impl TypeChecker {
             .any(|supertype| self.declares_accessor(supertype, table_key, setter, depth + 1))
     }
 
-    /// Whether `name` is a property of the class or interface `id`: its getter's key is its
-    /// name.
-    pub(super) fn is_member_property(&self, id: &NominalId, name: &str) -> bool {
-        self.classes
-            .get(id)
-            .is_some_and(|info| matches!(info.members.get(name), Some(Member::Property(_))))
-    }
-
     /// The table key of the member `member` (`name#set` for a setter) a call of `extension`
     /// names, as [`Self::member_callee`] keys it, with the class or interface it is a member
     /// of.

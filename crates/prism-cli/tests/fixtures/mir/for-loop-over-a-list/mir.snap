@@ -138,7 +138,7 @@ fun main::f(_1: Any): Unit @3:1
     storage_live _25 @3:24
     storage_live _26 @3:34
     _26 = share _10 @3:34
-    _25 = call interface prism/collections/iterator::Iterator.next[1](move _26) -> bb29 @3:34
+    _25 = call interface prism/collections/iterator::Iterator.next[1](move _26, const caller_location) -> bb29 @3:34
   bb24:
     storage_dead _20 @3:24
     storage_dead _19 @3:24

@@ -1,0 +1,30 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+open class Base {
+    var n: Int = 3
+
+    open operator fun next(): Int {
+        val current = n
+        n -= 1
+        return current
+    }
+}
+
+class Countdown : Base(), Iterator<Int> {
+    override fun hasNext(): Boolean = n > 0
+}
+
+class Sequence {
+    operator fun iterator(): Iterator<Int> = Countdown()
+}
+
+fun main() {
+    for (x in Sequence()) print("$x ")
+    println()
+    val it: Iterator<Int> = Countdown()
+    println(it.next())
+    val base: Base = Countdown()
+    println(base.next())
+}

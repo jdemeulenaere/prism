@@ -130,7 +130,7 @@ fun main::f(_1: Any): Int @3:1
     storage_live _24 @5:5
     storage_live _25 @5:15
     _25 = share _11 @5:15
-    _24 = call interface prism/collections/iterator::Iterator.next[1](move _25) -> bb29 @5:15
+    _24 = call interface prism/collections/iterator::Iterator.next[1](move _25, const caller_location) -> bb29 @5:15
   bb24:
     storage_dead _20 @5:5
     storage_dead _19 @5:5

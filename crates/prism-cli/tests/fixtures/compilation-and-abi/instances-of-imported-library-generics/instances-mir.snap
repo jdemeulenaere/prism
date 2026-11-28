@@ -146,7 +146,7 @@ fun prism/collections/map::Iterable.map<Int, Int>(_1: Any, _2: (Int) -> Int): An
     storage_live _27 @10:5
     storage_live _28 @10:21
     _28 = share _12 @10:21
-    _27 = call interface prism/collections/iterator::Iterator.next[1](move _28) -> bb30 @10:21
+    _27 = call interface prism/collections/iterator::Iterator.next[1](move _28, const caller_location) -> bb30 @10:21
   bb25:
     storage_dead _21 @10:5
     storage_dead _20 @10:5

@@ -1,0 +1,11 @@
+// expect: ok
+// run: 101
+import /prism/collections/map_of
+import /prism/core
+import /prism/core/pair
+
+fun main() {
+    val it = mapOf("a" to 1).keys.iterator()
+    println(it.next())
+    println(it.next())
+}
