@@ -70,6 +70,7 @@ pub use allocation::{
     INVALID_FREE_MESSAGE, QUARANTINE_ALLOCATIONS, QUARANTINE_BYTES, TOP_LEVEL_VALUE_DROPPED,
 };
 pub use array::array_list_refill;
+pub use comparable::{prism_rt_double_compare, prism_rt_float_compare};
 pub use double::format_double;
 pub use function_value::{
     prism_rt_closure_allocate, prism_rt_closure_discard, prism_rt_closure_discard_at,

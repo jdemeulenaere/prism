@@ -1,0 +1,37 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/comparable
+
+fun <T> Comparable<T>.lt(other: T): Boolean = compareTo(other) < 0
+
+fun <T> Comparable<T>.pick(other: T): Int = compareTo(other)
+
+fun <T> Comparable<T>.pick(other: T, negate: Boolean): Int =
+    if (negate) -compareTo(other) else compareTo(other)
+
+operator fun <T> Comparable<T>.get(other: T): Int = compareTo(other)
+
+operator fun <T> Comparable<T>.contains(other: T): Boolean = compareTo(other) == 0
+
+fun main() {
+    val maybeLong: Long? = 6L
+    val nullLong: Long? = null
+    val maybeInt: Int? = 5
+    val nullInt: Int? = null
+    val maybeDouble: Double? = -0.0
+    val nullDouble: Double? = null
+    val maybeStr: String? = "abc"
+    val nullStr: String? = null
+
+    println("${maybeLong?.lt(10L)} ${maybeLong?.lt(3L)} ${nullLong?.lt(10L)}")
+    println("${maybeInt?.lt(10)} ${maybeInt?.lt(3)} ${nullInt?.lt(10)}")
+    println("${maybeDouble?.lt(0.0)} ${nullDouble?.lt(0.0)}")
+    println("${maybeStr?.lt("abd")} ${nullStr?.lt("abd")}")
+    println("${maybeLong?.pick(3L)} ${maybeLong?.pick(3L, true)} ${nullLong?.pick(3L, true)}")
+    println("${maybeInt?.pick(10)} ${maybeInt?.pick(10, true)} ${nullInt?.pick(10)}")
+
+    println("${(6L)[3L]} ${(3L)[6L]} ${(5)[3]} ${(3)[5]}")
+    val negZero = -0.0
+    println("${negZero[0.0]} ${false[true]} ${'a'['c']} ${"abc" in "abc"} ${"abd" in "abc"} ${6L in 6L}")
+}

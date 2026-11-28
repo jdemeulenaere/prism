@@ -387,8 +387,8 @@ pub fn type_from_abi(ty: &AbiType, parameters: &[TypeParameter]) -> Type {
     }
 }
 
-/// The type parameters an ABI records for a declaration, as semantic type parameters.
-pub fn type_parameters_from_abi(parameters: &[AbiTypeParameter]) -> Vec<TypeParameter> {
+/// The type parameters an ABI records for a declaration, before lowering their type bounds.
+fn bare_type_parameters_from_abi(parameters: &[AbiTypeParameter]) -> Vec<TypeParameter> {
     parameters
         .iter()
         .enumerate()
@@ -404,6 +404,30 @@ pub fn type_parameters_from_abi(parameters: &[AbiTypeParameter]) -> Vec<TypePara
         .collect()
 }
 
+/// Populates `upper_bound` on `converted` from `parameters`, once each parameter's `owner` and
+/// `is_word` are settled (a bound may mention the declaration's parameters, `T : Comparable<T>`).
+fn resolve_abi_upper_bounds(converted: &mut [TypeParameter], parameters: &[AbiTypeParameter]) {
+    if parameters
+        .iter()
+        .any(|parameter| parameter.upper_bound.is_some())
+    {
+        let unbounded = converted.to_vec();
+        for (parameter, written) in converted.iter_mut().zip(parameters) {
+            parameter.upper_bound = written
+                .upper_bound
+                .as_ref()
+                .map(|bound| Box::new(type_from_abi(bound, &unbounded)));
+        }
+    }
+}
+
+/// The type parameters an ABI records for a declaration, as semantic type parameters.
+pub fn type_parameters_from_abi(parameters: &[AbiTypeParameter]) -> Vec<TypeParameter> {
+    let mut converted = bare_type_parameters_from_abi(parameters);
+    resolve_abi_upper_bounds(&mut converted, parameters);
+    converted
+}
+
 /// The type parameters an ABI records for a function, each a word when it has a type bound or
 /// when the function's signature, `signature` (its parameters', receiver's and return types),
 /// gives it to a class or an interface (D4 of `generic-classes`), as the declaring file's
@@ -413,15 +437,20 @@ pub fn function_type_parameters_from_abi<'a>(
     parameters: &[AbiTypeParameter],
     signature: impl IntoIterator<Item = &'a AbiType>,
 ) -> Vec<TypeParameter> {
-    let mut converted = type_parameters_from_abi(parameters);
-    if converted.iter().all(|parameter| parameter.is_word) {
-        return converted;
-    }
-    for ty in signature {
-        for parameter in converted.iter_mut().filter(|parameter| !parameter.is_word) {
-            parameter.is_word = abi_gives_to_object(ty, parameter.index);
+    let mut converted = bare_type_parameters_from_abi(parameters);
+    if !converted.iter().all(|parameter| parameter.is_word) {
+        for ty in signature {
+            for parameter in converted.iter_mut().filter(|parameter| !parameter.is_word) {
+                parameter.is_word = abi_gives_to_object(ty, parameter.index);
+            }
+        }
+        for ty in parameters.iter().filter_map(|p| p.upper_bound.as_ref()) {
+            for parameter in converted.iter_mut().filter(|parameter| !parameter.is_word) {
+                parameter.is_word = abi_gives_to_object(ty, parameter.index);
+            }
         }
     }
+    resolve_abi_upper_bounds(&mut converted, parameters);
     converted
 }
 
@@ -709,19 +738,12 @@ fn supertype_arguments(ty: &AbiType, parameters: &[TypeParameter]) -> Vec<Type> 
 /// The type parameters of a class's or an interface's entry: words, with their variance and
 /// bounds (D17 of `generic-classes`).
 pub fn class_type_parameters_from_abi(parameters: &[AbiTypeParameter]) -> Vec<TypeParameter> {
-    let mut converted = type_parameters_from_abi(parameters);
+    let mut converted = bare_type_parameters_from_abi(parameters);
     for parameter in &mut converted {
         parameter.owner = prism_typed_tree::ParameterOwner::Class;
         parameter.is_word = true;
     }
-    // A bound may mention the declaration's parameters (`T : Comparable<T>`).
-    let unbounded = converted.clone();
-    for (parameter, written) in converted.iter_mut().zip(parameters) {
-        parameter.upper_bound = written
-            .upper_bound
-            .as_ref()
-            .map(|bound| Box::new(type_from_abi(bound, &unbounded)));
-    }
+    resolve_abi_upper_bounds(&mut converted, parameters);
     converted
 }
 

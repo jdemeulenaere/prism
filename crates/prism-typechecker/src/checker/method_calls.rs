@@ -207,6 +207,28 @@ impl TypeChecker {
             }
         }
 
+        // A synthesized interface thunk forwarding to an inherited implementation calls the
+        // implementing supertype directly so supertype declaration order cannot cycle back into
+        // the thunk's own interface table.
+        if let Some((ref thunk_class, ref target_owner, ref target_name)) = self.thunk_target {
+            if target_name == member
+                && matches!(peel_indirection(&receiver_ty), Type::Class { id, .. } if id == thunk_class)
+            {
+                let target_owner = target_owner.clone();
+                let upcast = self.receiver_upcast_to(receiver, &target_owner);
+                let call = MethodCall {
+                    callee,
+                    target,
+                    member,
+                    is_safe_nav,
+                    type_arguments,
+                    args,
+                    expected,
+                };
+                return self.method_call_on(call, upcast, false, false, span);
+            }
+        }
+
         // A member the receiver's type inherits is called on the receiver upcast to the
         // supertype that declares it (D6 of `interfaces-and-inheritance`). When an extension
         // of the receiver's own type has the name too, the call chooses among the members and
@@ -505,7 +527,13 @@ impl TypeChecker {
                         // as an inherited member does (D3 of
                         // `class-constructors-and-overloads`).
                         if let ExtensionLookup::Found { extension, .. } = &found {
-                            if let Some((upcast, target)) =
+                            if through_nullable {
+                                if let Some(target) =
+                                    self.owner_target(&reached, &extension.receiver)
+                                {
+                                    reached = target;
+                                }
+                            } else if let Some((upcast, target)) =
                                 self.upcast_to_owner(receiver, &reached, &extension.receiver)
                             {
                                 receiver = upcast;
@@ -865,8 +893,17 @@ impl TypeChecker {
         if self.errors.len() > reported {
             self.explain_accessor_write(receiver);
         }
-        let (joined, receiver_argument) =
+        let (joined, mut receiver_argument) =
             self.apply_receiver_adjustment(receiver, adjustment, &reached);
+        // A safe call (`?.`) opens the nullable chain here before calling an extension found
+        // on a supertype or `Comparable<T>`: upcast or box the unwrapped receiver to `reached`
+        // inside the chain so `null` skips boxing and non-null matches the extension's ABI.
+        if through_nullable {
+            let arg_ty = self.ty(receiver_argument);
+            if arg_ty != reached && arg_ty.is_assignable_in(&reached, &self.types) {
+                receiver_argument = self.coerce_to(receiver_argument, &reached);
+            }
+        }
         let call = MethodCall {
             callee,
             target,
@@ -1508,7 +1545,7 @@ impl TypeChecker {
             other => (other, false),
         };
         // Borrowed until a property is found, so a field read pays no clone.
-        let mut reached = peel_indirection(base_ty);
+        let reached = peel_indirection(base_ty);
         let field_or_variant = match reached {
             // A hidden field leaves the name to properties (D5 of `field-visibility`).
             Type::Struct { id, .. } => self.visible_field_index(id, member).is_some(),
@@ -1523,28 +1560,16 @@ impl TypeChecker {
         if field_or_variant {
             return None;
         }
-        // A property the struct lacks is read on its embedded field (D7 of `library-state`).
-        let embedded_ty;
+        // A property the struct lacks is read on its embedded field (D7 of `library-state`),
+        // or on a supertype / `Comparable<T>` for a built-in scalar or string.
+        let mut reached = reached.clone();
         let mut through_embedded = false;
-        if self.member(reached, member).is_none() && !self.names_extension_property(reached, member)
-        {
-            match self.embedded_field(reached) {
-                Some((_, _, field_ty)) if self.names_extension_property(&field_ty, member) => {
-                    embedded_ty = field_ty;
-                    reached = &embedded_ty;
-                    through_embedded = true;
-                }
-                _ => return None,
-            }
-        }
-        let extension = match self.member(reached, member) {
+        let mut through_ancestor = false;
+        let extension = match self.member(&reached, member) {
             Some(found) if found.property && found.builtin.is_none() => found.clone(),
             Some(_) => return None,
-            None => {
-                if !self.names_extension_property(reached, member) {
-                    return None;
-                }
-                match self.find_extension(reached, member) {
+            None if self.names_extension_property(&reached, member) => {
+                match self.find_extension(&reached, member) {
                     ExtensionLookup::Found { extension, .. } if extension.property => *extension,
                     ExtensionLookup::Ambiguous(modules) => {
                         self.errors.push(TypeError::AmbiguousImport {
@@ -1557,9 +1582,50 @@ impl TypeChecker {
                     _ => return None,
                 }
             }
+            None => match self.embedded_field(&reached) {
+                Some((_, _, field_ty)) if self.names_extension_property(&field_ty, member) => {
+                    reached = field_ty;
+                    through_embedded = true;
+                    match self.find_extension(&reached, member) {
+                        ExtensionLookup::Found { extension, .. } if extension.property => {
+                            *extension
+                        }
+                        ExtensionLookup::Ambiguous(modules) => {
+                            self.errors.push(TypeError::AmbiguousImport {
+                                name: format!("{}.{}", reached, member),
+                                modules,
+                                span,
+                            });
+                            return Some(self.error_node(vec![target], span));
+                        }
+                        _ => return None,
+                    }
+                }
+                _ => match self.ancestor_extension(&reached, member) {
+                    Some((ExtensionLookup::Found { extension, .. }, ancestor))
+                        if extension.property =>
+                    {
+                        reached = ancestor;
+                        through_ancestor = true;
+                        *extension
+                    }
+                    Some((ExtensionLookup::Ambiguous(modules), ancestor)) => {
+                        self.errors.push(TypeError::AmbiguousImport {
+                            name: format!("{}.{}", ancestor, member),
+                            modules,
+                            span,
+                        });
+                        return Some(self.error_node(vec![target], span));
+                    }
+                    _ => return None,
+                },
+            },
         };
-        let reached = reached.clone();
-        if (!self.inherited_receivers.contains(&target)
+        if through_nullable && !is_safe_nav && through_ancestor {
+            return None;
+        }
+        if (!through_ancestor
+            && !self.inherited_receivers.contains(&target)
             && self.reject_unimported_members(&reached, span))
             || !self.check_visibility(&extension.symbol, span)
         {
@@ -1588,6 +1654,15 @@ impl TypeChecker {
             self.embedded_place(base)
         } else {
             base
+        };
+        let base = {
+            let base_ty = self.ty(base);
+            if base_ty != reached && base_ty.is_assignable_in(&reached, &self.types) {
+                let consumed = self.consume(base);
+                self.coerce_to(consumed, &reached)
+            } else {
+                base
+            }
         };
         let receiver = self.accessor_receiver(&extension, base);
         // The getter takes no argument, no type argument and no context, so the call's

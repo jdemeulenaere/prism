@@ -795,8 +795,13 @@ impl Validator<'_> {
                                     }
                             }) || value_ty.as_ref().is_some_and(|found| {
                                 // A class's type parameter is the word it holds (D11 of
-                                // `generic-classes`).
-                                (is_class_word(found) && ty.is_word())
+                                // `generic-classes`), so upcasting it to a word or interface
+                                // supertype keeps the word.
+                                (is_class_word(found)
+                                    && (ty.is_word()
+                                        || (matches!(payload(&ty), Type::Interface { .. })
+                                            && !(matches!(found, Type::Nullable(_))
+                                                && !matches!(ty, Type::Nullable(_))))))
                                     || (found.is_word() && is_class_word(&ty))
                                     || (*found == Type::Nullable(Box::new(Type::Any))
                                         && ty == Type::Any)

@@ -1,0 +1,20 @@
+error[E4021]: type argument 'Int?' of extension 'Iterable<T>.sorted' does not satisfy the bound 'T : Comparable<Int?>': 'Int?' is not a 'Comparable<Int?>'
+  --> main.prism:7:13
+    7 |     val a = xs.sorted()
+      |             ^
+error[E4021]: type argument 'Int?' of extension 'Iterable<T>.minOrNull' does not satisfy the bound 'T : Comparable<Int?>': 'Int?' is not a 'Comparable<Int?>'
+  --> main.prism:8:13
+    8 |     val b = xs.minOrNull()
+      |             ^
+error[E4021]: type argument 'Int?' of extension 'Iterable<T>.maxOrNull' does not satisfy the bound 'T : Comparable<Int?>': 'Int?' is not a 'Comparable<Int?>'
+  --> main.prism:9:13
+    9 |     val c = xs.maxOrNull()
+      |             ^
+error[E4021]: type argument 'Int?' of extension 'MutableList<T>.sort' does not satisfy the bound 'T : Comparable<Int?>': 'Int?' is not a 'Comparable<Int?>'
+  --> main.prism:11:5
+   11 |     ys.sort()
+      |     ^
+error[E4021]: type argument 'String?' of extension 'Iterable<T>.sortedDescending' does not satisfy the bound 'T : Comparable<String?>': 'String?' is not a 'Comparable<String?>'
+  --> main.prism:13:13
+   13 |     val d = zs.sortedDescending()
+      |             ^

@@ -1,0 +1,72 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/comparable
+
+class BoxedNum(val n: Int) : Comparable<BoxedNum> {
+    override fun compareTo(other: BoxedNum): Int = n.compareTo(other.n)
+}
+
+class Holder<T : Comparable<T>>(val value: T) {
+    fun asComp(): Comparable<T> = value
+}
+
+fun <T : Comparable<T>> asComp(a: T, b: T): Int {
+    val c: Comparable<T> = a
+    return c.compareTo(b)
+}
+
+fun <T : Comparable<T>> asCompNull(a: T?, b: T): Int? {
+    val c: Comparable<T>? = a
+    return c?.compareTo(b)
+}
+
+fun <T : Comparable<T>> asCompWrap(a: T, b: T): Int? {
+    val c: Comparable<T>? = a
+    return c?.compareTo(b)
+}
+
+fun <T : Comparable<Int>?> asCompNullableInt(a: T): Comparable<Int>? {
+    val c: Comparable<Int>? = a
+    return c
+}
+
+fun <T : Comparable<Long>?> asCompNullableLong(a: T): Comparable<Long>? {
+    val c: Comparable<Long>? = a
+    return c
+}
+
+fun main() {
+    println("${asComp(6L, 3L)} ${asComp(3L, 6L)} ${asComp(6L, 6L)}")
+    println("${asComp(5, 3)} ${asComp(3, 5)} ${asComp(5, 5)}")
+    val negZero = -0.0
+    val posZero = 0.0
+    val nan = 0.0 / 0.0
+    println("${asComp(negZero, posZero)} ${asComp(nan, 1.0)} ${asComp(nan, nan)}")
+    println("${asComp(-0.0f, 0.0f)} ${asComp(2.toByte(), 5.toByte())} ${asComp(5.toShort(), 2.toShort())}")
+    println("${asComp('a', 'c')} ${asComp(false, true)} ${asComp("abc", "abd")}")
+    println("${asComp(BoxedNum(1), BoxedNum(4))}")
+
+    val maybeL: Long? = 6L
+    val nullL: Long? = null
+    val maybeI: Int? = 5
+    val nullI: Int? = null
+    val maybeS: String? = "hi"
+    val nullS: String? = null
+    println("${asCompNull(maybeL, 3L)} ${asCompNull(nullL, 3L)} ${asCompNull(maybeI, 10)} ${asCompNull(nullI, 10)}")
+    println("${asCompNull(maybeS, "hi")} ${asCompNull(nullS, "hi")}")
+    println("${asCompWrap(6L, 3L)} ${asCompWrap(5, 3)} ${asCompWrap("b", "a")}")
+
+    val nb1 = asCompNullableInt<Int?>(7)
+    val nb2 = asCompNullableInt<Int?>(null)
+    val nb3 = asCompNullableLong<Long?>(9L)
+    val nb4 = asCompNullableLong<Long?>(null)
+    val nb5 = asCompNullableInt<Int>(7)
+    val nb6 = asCompNullableLong<Long>(9L)
+    println("${nb1?.compareTo(5)} ${nb2 == null} ${nb3?.compareTo(10L)} ${nb4 == null} ${nb5?.compareTo(7)} ${nb6?.compareTo(1L)}")
+
+    val h1 = Holder(6L)
+    val h2 = Holder(5)
+    val h3 = Holder("abc")
+    println("${h1.asComp().compareTo(3L)} ${h2.asComp().compareTo(10)} ${h3.asComp().compareTo("abd")}")
+}

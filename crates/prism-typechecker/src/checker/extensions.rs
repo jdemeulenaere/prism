@@ -566,7 +566,11 @@ impl TypeChecker {
     /// `Collection<T>.last` on a `MutableList`, whose interfaces are walked by name), the first
     /// in the walk among several. A name no extension of the file or its imports has costs one
     /// set lookup.
-    fn ancestor_extension(&self, reached: &Type, member: &str) -> Option<(ExtensionLookup, Type)> {
+    pub(super) fn ancestor_extension(
+        &self,
+        reached: &Type,
+        member: &str,
+    ) -> Option<(ExtensionLookup, Type)> {
         if reached.is_comparable_builtin() {
             if !self.receiver_names.contains(member)
                 || !self.extension_keys.iter().any(|(_, name)| name == member)

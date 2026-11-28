@@ -215,6 +215,18 @@ pub unsafe extern "C" fn compare_string(receiver: u64, other: u64) -> i32 {
     crate::string::compare::compare(StringView::of(left), StringView::of(right))
 }
 
+/// `Float.compareTo` called directly: Kotlin's total order (`-0.0f < 0.0f`, `NaN == NaN > +Inf`).
+#[no_mangle]
+pub extern "C" fn prism_rt_float_compare(left: f32, right: f32) -> i32 {
+    total_order(f64::from(left), f64::from(right))
+}
+
+/// `Double.compareTo` called directly: Kotlin's total order (`-0.0 < 0.0`, `NaN == NaN > +Inf`).
+#[no_mangle]
+pub extern "C" fn prism_rt_double_compare(left: f64, right: f64) -> i32 {
+    total_order(left, right)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

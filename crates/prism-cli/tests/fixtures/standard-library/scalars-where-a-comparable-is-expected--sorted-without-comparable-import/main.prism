@@ -1,0 +1,14 @@
+// expect: ok
+// run: 0
+import /prism/collections/{list_of, min_max, mutable_list_of, sort_in_place, sorted}
+import /prism/core
+
+fun main() {
+    println(listOf(3, 1, 2).sorted())
+    println(listOf("b", "a", "c").sortedDescending())
+    println(listOf(3L, 1L, 2L).minOrNull())
+    println(listOf(-0.0, 0.0, -1.0).maxOrNull())
+    val ys = mutableListOf(5, 2, 4)
+    ys.sort()
+    println(ys)
+}

@@ -1,0 +1,15 @@
+public open class Base<T>(val x: T) {
+    public open operator fun next(): T = x
+    public open operator fun hasNext(): Boolean = true
+}
+
+public interface RawNext<out T> {
+    public operator fun next(): T
+}
+
+public interface SubIter : Iterator<Int> {
+    public override operator fun next(): Int = 77
+    public override operator fun hasNext(): Boolean = true
+}
+
+public open class Parent : SubIter, RawNext<Int>

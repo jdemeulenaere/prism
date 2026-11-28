@@ -1,0 +1,36 @@
+// expect: ok
+// run: 0
+import base
+import /prism/core
+
+class Child<T>(x: T) : Base<T>(x), Iterator<T>
+
+class Dual<T>(val x: T) : RawNext<T>, Iterator<T> {
+    override operator fun next(): T = x
+    override operator fun hasNext(): Boolean = true
+}
+
+class GrandChild : Parent()
+
+class SubOver : Parent() {
+    override operator fun next(): Int = 88
+}
+
+fun main() {
+    val c: Iterator<Int> = Child<Int>(10)
+    println(c.next())
+    val cs: Iterator<String> = Child<String>("hi")
+    println(cs.next())
+    val d1: Iterator<Long> = Dual<Long>(99L)
+    val d2: RawNext<Long> = Dual<Long>(42L)
+    println(d1.next())
+    println(d2.next())
+    val g1: Iterator<Int> = GrandChild()
+    val g2: RawNext<Int> = GrandChild()
+    println(g1.next())
+    println(g2.next())
+    val s1: Iterator<Int> = SubOver()
+    val s2: RawNext<Int> = SubOver()
+    println(s1.next())
+    println(s2.next())
+}

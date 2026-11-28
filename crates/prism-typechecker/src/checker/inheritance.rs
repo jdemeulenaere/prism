@@ -1107,6 +1107,36 @@ impl TypeChecker {
         upcast
     }
 
+    /// The supertype `owner` instantiated with the type arguments `reached` gives it, or `None`
+    /// when `reached` is already `owner` or cannot convert to it.
+    pub(super) fn owner_target(&self, reached: &Type, owner: &Type) -> Option<Type> {
+        let (Type::Class { id: owner, .. } | Type::Interface { id: owner, .. }) = owner else {
+            return None;
+        };
+        if reached.is_comparable_builtin() && owner.is_comparable() {
+            return Some(Type::Interface {
+                id: owner.clone(),
+                arguments: vec![reached.clone()],
+            });
+        }
+        let (Type::Class { id, .. } | Type::Interface { id, .. }) = reached else {
+            return None;
+        };
+        if id == owner {
+            return None;
+        }
+        Some(
+            match (
+                self.object_type(owner),
+                self.arguments_toward(reached, owner),
+            ) {
+                (Type::Class { id, .. }, Some(arguments)) => Type::Class { id, arguments },
+                (Type::Interface { id, .. }, Some(arguments)) => Type::Interface { id, arguments },
+                (target, _) => target,
+            },
+        )
+    }
+
     /// The receiver `receiver` of type `reached` upcast to `owner`, the class or interface type
     /// that declares a member chosen among overloads, with the arguments `reached` gives it;
     /// `None` when `reached` is that type already.
@@ -1116,30 +1146,7 @@ impl TypeChecker {
         reached: &Type,
         owner: &Type,
     ) -> Option<(prism_typed_tree::ExpressionId, Type)> {
-        let (Type::Class { id: owner, .. } | Type::Interface { id: owner, .. }) = owner else {
-            return None;
-        };
-        let target = if reached.is_comparable_builtin() && owner.is_comparable() {
-            Type::Interface {
-                id: owner.clone(),
-                arguments: vec![reached.clone()],
-            }
-        } else {
-            let (Type::Class { id, .. } | Type::Interface { id, .. }) = reached else {
-                return None;
-            };
-            if id == owner {
-                return None;
-            }
-            match (
-                self.object_type(owner),
-                self.arguments_toward(reached, owner),
-            ) {
-                (Type::Class { id, .. }, Some(arguments)) => Type::Class { id, arguments },
-                (Type::Interface { id, .. }, Some(arguments)) => Type::Interface { id, arguments },
-                (target, _) => target,
-            }
-        };
+        let target = self.owner_target(reached, owner)?;
         let object = self.peel_indirection_nodes(receiver);
         let object = self.consume(object);
         let upcast = self.coerce_to(object, &target);

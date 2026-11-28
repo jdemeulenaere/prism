@@ -93,7 +93,21 @@ fn interface_filler(
     interface: &NominalId,
     key: &str,
 ) -> Filler {
+    let class_impl = types.implementation(class, key);
     for ancestor in types.superclass_chain(class) {
+        // When `ancestor` inherited an interface default that a subclass overrode, its thunk
+        // bridged that interface default's form rather than the subclass override's.
+        if &ancestor != class {
+            let ancestor_impl = types.implementation(&ancestor, key);
+            if matches!(
+                &ancestor_impl,
+                prism_typed_tree::hierarchy::Implementation::Declared(owner)
+                    if types.is_interface(owner)
+            ) && ancestor_impl != class_impl
+            {
+                continue;
+            }
+        }
         let Some(hierarchy) = types.class_hierarchy(&ancestor) else {
             continue;
         };

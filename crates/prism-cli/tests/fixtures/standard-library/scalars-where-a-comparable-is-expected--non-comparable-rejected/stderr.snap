@@ -1,0 +1,32 @@
+error[E4021]: type argument 'Plain' of extension 'Iterable<T>.sorted' does not satisfy the bound 'T : Comparable<Plain>': 'Plain' is not a 'Comparable<Plain>'
+  --> main.prism:16:13
+   16 |     val a = xs.sorted()
+      |             ^
+error[E4021]: type argument 'Plain' of extension 'Iterable<T>.min' does not satisfy the bound 'T : Comparable<Plain>': 'Plain' is not a 'Comparable<Plain>'
+  --> main.prism:17:13
+   17 |     val b = xs.min()
+      |             ^
+error[E4021]: type argument 'Plain' of extension 'Iterable<T>.max' does not satisfy the bound 'T : Comparable<Plain>': 'Plain' is not a 'Comparable<Plain>'
+  --> main.prism:18:13
+   18 |     val c = xs.max()
+      |             ^
+error[E4021]: type argument 'Plain' of extension 'Iterable<T>.minOrNull' does not satisfy the bound 'T : Comparable<Plain>': 'Plain' is not a 'Comparable<Plain>'
+  --> main.prism:19:13
+   19 |     val d = xs.minOrNull()
+      |             ^
+error[E4021]: type argument 'Plain' of extension 'Iterable<T>.maxOrNull' does not satisfy the bound 'T : Comparable<Plain>': 'Plain' is not a 'Comparable<Plain>'
+  --> main.prism:20:13
+   20 |     val e = xs.maxOrNull()
+      |             ^
+error[E4021]: type argument 'Plain' of extension 'Iterable<T>.sortedBy' does not satisfy the bound 'R : Comparable<Plain>': 'Plain' is not a 'Comparable<Plain>'
+  --> main.prism:21:13
+   21 |     val f = xs.sortedBy { it }
+      |             ^
+error[E4021]: type argument 'Plain' of extension 'MutableList<T>.sort' does not satisfy the bound 'T : Comparable<Plain>': 'Plain' is not a 'Comparable<Plain>'
+  --> main.prism:23:5
+   23 |     ys.sort()
+      |     ^
+error[E4021]: type argument 'Plain' of 'larger' does not satisfy the bound 'T : Comparable<Plain>': 'Plain' is not a 'Comparable<Plain>'
+  --> main.prism:24:13
+   24 |     val g = larger(Plain(1), Plain(2))
+      |             ^

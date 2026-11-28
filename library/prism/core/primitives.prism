@@ -57,6 +57,27 @@ public fun Char.hashCode(): Int = code
 // Kotlin's hash code of this `Boolean`: 1231 for `true`, 1237 for `false`.
 public fun Bool.hashCode(): Int = if (this) 1231 else 1237
 
+// Kotlin's order of two `Byte`s: -1, 0 or 1.
+public fun Byte.compareTo(other: Byte): Int = if (this < other) -1 else if (this > other) 1 else 0
+
+// Kotlin's order of two `Short`s: -1, 0 or 1.
+public fun Short.compareTo(other: Short): Int = if (this < other) -1 else if (this > other) 1 else 0
+
+// Kotlin's order of two `Int`s: -1, 0 or 1.
+public fun Int.compareTo(other: Int): Int = if (this < other) -1 else if (this > other) 1 else 0
+
+// Kotlin's order of two `Long`s: -1, 0 or 1.
+public fun Long.compareTo(other: Long): Int = if (this < other) -1 else if (this > other) 1 else 0
+
+// Kotlin's total order of two `Float`s: -0.0f < 0.0f, and every NaN equal and above +Infinity.
+public fun Float.compareTo(other: Float): Int = prism_rt_float_compare(this, other)
+
+// Kotlin's total order of two `Double`s: -0.0 < 0.0, and every NaN equal and above +Infinity.
+public fun Double.compareTo(other: Double): Int = prism_rt_double_compare(this, other)
+
+// Kotlin's order of two `Char`s: -1, 0 or 1.
+public fun Char.compareTo(other: Char): Int = if (this < other) -1 else if (this > other) 1 else 0
+
 // Kotlin's `equals`: whether this value equals `other`, as `==` says. An object of a class
 // that overrides `equals` answers through its override.
 public fun Any.equals(other: Any?): Boolean = prism_rt_word_equals_at(this, other)
@@ -142,3 +163,9 @@ private external fun prism_rt_float_hash(value: Float): Int
 
 // The runtime's hash code of a `Double`.
 private external fun prism_rt_double_hash(value: Double): Int
+
+// The runtime's total order of two `Float`s.
+private external fun prism_rt_float_compare(left: Float, right: Float): Int
+
+// The runtime's total order of two `Double`s.
+private external fun prism_rt_double_compare(left: Double, right: Double): Int

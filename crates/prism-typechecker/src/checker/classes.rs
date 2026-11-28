@@ -2191,7 +2191,9 @@ impl TypeChecker {
         // The thunks the class defines, bodies of its own (D9 of `generic-classes`).
         for thunk in self.pending_thunks.remove(&id).unwrap_or_default() {
             if joined {
-                self.check_function_body(&thunk);
+                let saved_target = std::mem::replace(&mut self.thunk_target, thunk.target_owner);
+                self.check_function_body(&thunk.declaration);
+                self.thunk_target = saved_target;
             }
         }
         self.check_overrides(class, &id);

@@ -1,0 +1,6 @@
+// expect: E4021
+import /prism/collections/{list_of, sorted}
+
+class Plain(val n: Int)
+
+fun check(): List<Plain> = listOf(Plain(1), Plain(2)).sorted()

@@ -419,7 +419,11 @@ pub struct TypeChecker {
     pub(crate) word_return: bool,
     /// The thunks each class of the file defines, checked with its members (D9 of
     /// `generic-classes`).
-    pub(crate) pending_thunks: HashMap<NominalId, Vec<prism_ast::FunctionDecl>>,
+    pub(crate) pending_thunks: HashMap<NominalId, Vec<generic_members::PendingThunk>>,
+    /// While checking a synthesized thunk that forwards to an inherited implementation
+    /// `(class, owner, member_name)`, directs `this.<member_name>(...)` straight to `owner`
+    /// so supertype declaration order cannot cycle back into the thunk's own interface table.
+    pub(crate) thunk_target: Option<(NominalId, NominalId, String)>,
     /// How many object expressions each enclosing declaration has declared, by its name.
     object_names: HashMap<String, usize>,
     /// The enclosing receivers each object class captured, innermost first: its properties
@@ -539,6 +543,7 @@ impl TypeChecker {
             imported_conventions_applied: false,
             word_return: false,
             pending_thunks: HashMap::new(),
+            thunk_target: None,
             object_names: HashMap::new(),
             object_outer: HashMap::new(),
             object_captures: HashMap::new(),

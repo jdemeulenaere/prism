@@ -1,0 +1,71 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+open class Base<T>(val x: T, var left: Int = 1) {
+    open operator fun next(): T {
+        left -= 1
+        return x
+    }
+
+    open operator fun hasNext(): Boolean = left > 0
+}
+
+class Child<T>(x: T, left: Int = 1) : Base<T>(x, left), Iterator<T>
+
+class ChildOverride<T>(x: T, left: Int = 1) : Base<T>(x, left), Iterator<T> {
+    override operator fun next(): T = super.next()
+}
+
+interface RawNext<out T> {
+    operator fun next(): T
+}
+
+class Dual<T>(val x: T, var left: Int = 2) : RawNext<T>, Iterator<T> {
+    override operator fun next(): T {
+        left -= 1
+        return x
+    }
+
+    override operator fun hasNext(): Boolean = left > 0
+}
+
+class DualRev<T>(val x: T, var left: Int = 2) : Iterator<T>, RawNext<T> {
+    override operator fun next(): T {
+        left -= 1
+        return x
+    }
+
+    override operator fun hasNext(): Boolean = left > 0
+}
+
+class WrapChild(val n: Int) {
+    operator fun iterator(): Iterator<Int> = Child(5, n)
+}
+
+class WrapDual(val n: Int) {
+    operator fun iterator(): Iterator<Int> = Dual(2, n)
+}
+
+fun <T> viaIter(it: Iterator<T>): T = it.next()
+fun <T> viaRaw(r: RawNext<T>): T = r.next()
+
+fun main() {
+    println("${viaIter(Child(42))} ${viaIter(Child(99L))} ${viaIter(Child("hi"))}")
+    println("${viaIter(ChildOverride(7))} ${viaIter(ChildOverride(12L))} ${viaIter(ChildOverride("ok"))}")
+
+    val d1 = Dual(10)
+    val d2 = Dual(20L)
+    val d3 = Dual("ab")
+    println("${viaRaw(d1)} ${viaIter(d1)} ${viaRaw(d2)} ${viaIter(d2)} ${viaRaw(d3)} ${viaIter(d3)}")
+
+    val r1 = DualRev(30)
+    val r2 = DualRev(40L)
+    val r3 = DualRev("cd")
+    println("${viaRaw(r1)} ${viaIter(r1)} ${viaRaw(r2)} ${viaIter(r2)} ${viaRaw(r3)} ${viaIter(r3)}")
+
+    var sum = 0
+    for (v in WrapChild(3)) sum += v
+    for (v in WrapDual(2)) sum += v
+    println(sum)
+}

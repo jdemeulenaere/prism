@@ -680,13 +680,7 @@ fn type_parameter_text(parameters: &[AbiTypeParameter]) -> String {
     if parameters.is_empty() {
         return String::new();
     }
-    let parameters: Vec<String> = parameters
-        .iter()
-        .map(|p| match p.bound {
-            Some(bound) => format!("{} : {}", p.name, bound.as_str()),
-            None => p.name.clone(),
-        })
-        .collect();
+    let parameters: Vec<String> = parameters.iter().map(ToString::to_string).collect();
     format!("<{}> ", parameters.join(", "))
 }
 
@@ -1288,24 +1282,49 @@ fn symbol_reach<'t>(symbol: &'t ExportedSymbol, out: &mut Vec<(&'t str, &'t str)
 fn symbol_types(symbol: &ExportedSymbol) -> Vec<&AbiType> {
     match symbol {
         ExportedSymbol::Function {
+            type_parameters,
             receiver,
             context,
             params,
             return_type,
             ..
-        } => receiver
+        } => type_parameters
             .iter()
-            .map(|r| &r.ty)
+            .filter_map(|parameter| parameter.upper_bound.as_ref())
+            .chain(receiver.iter().map(|r| &r.ty))
             .chain(context.iter())
             .chain(params.iter().map(|parameter| &parameter.ty))
             .chain(std::iter::once(return_type))
             .collect(),
-        ExportedSymbol::Struct { fields, .. } => fields.iter().map(|(_, _, ty)| ty).collect(),
-        ExportedSymbol::Enum { variants, .. } => {
-            variants.iter().flat_map(|(_, payloads)| payloads).collect()
-        }
+        ExportedSymbol::Struct {
+            type_parameters,
+            fields,
+            ..
+        } => type_parameters
+            .iter()
+            .filter_map(|parameter| parameter.upper_bound.as_ref())
+            .chain(fields.iter().map(|(_, _, ty)| ty))
+            .collect(),
+        ExportedSymbol::Enum {
+            type_parameters,
+            variants,
+            ..
+        } => type_parameters
+            .iter()
+            .filter_map(|parameter| parameter.upper_bound.as_ref())
+            .chain(variants.iter().flat_map(|(_, payloads)| payloads))
+            .collect(),
         ExportedSymbol::Var { ty, .. } => vec![ty],
-        ExportedSymbol::ExtensionProperty { receiver, ty, .. } => vec![receiver, ty],
+        ExportedSymbol::ExtensionProperty {
+            type_parameters,
+            receiver,
+            ty,
+            ..
+        } => type_parameters
+            .iter()
+            .filter_map(|parameter| parameter.upper_bound.as_ref())
+            .chain([receiver, ty])
+            .collect(),
         ExportedSymbol::Class { class, .. } => class.types(),
     }
 }

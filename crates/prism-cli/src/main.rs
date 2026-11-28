@@ -1024,13 +1024,7 @@ fn type_parameter_list(parameters: &[prism_abi::AbiTypeParameter]) -> String {
     if parameters.is_empty() {
         return String::new();
     }
-    let parameters: Vec<String> = parameters
-        .iter()
-        .map(|p| match p.bound {
-            Some(bound) => format!("{} : {}", p.name, bound.as_str()),
-            None => p.name.clone(),
-        })
-        .collect();
+    let parameters: Vec<String> = parameters.iter().map(ToString::to_string).collect();
     format!("<{}>", parameters.join(", "))
 }
 

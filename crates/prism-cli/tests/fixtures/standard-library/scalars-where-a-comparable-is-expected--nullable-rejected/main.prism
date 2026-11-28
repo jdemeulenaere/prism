@@ -1,0 +1,14 @@
+// expect: E4021
+// run: 1
+import /prism/collections/{list_of, min_max, mutable_list_of, sort_in_place, sorted}
+
+fun check() {
+    val xs: List<Int?> = listOf(2, null, 1)
+    val a = xs.sorted()
+    val b = xs.minOrNull()
+    val c = xs.maxOrNull()
+    val ys: MutableList<Int?> = mutableListOf(2, null, 1)
+    ys.sort()
+    val zs: List<String?> = listOf("a", null)
+    val d = zs.sortedDescending()
+}

@@ -1,0 +1,53 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/comparable
+
+class Score(val n: Int) : Comparable<Score> {
+    override fun compareTo(other: Score): Int = n.compareTo(other.n)
+}
+
+val <T> Comparable<T>.selfZero: Int get() = compareTo(this as T)
+
+val Comparable<Int>.signOf: Int get() = compareTo(0)
+
+fun main() {
+    val b1: Byte = -128
+    val b2: Byte = 127
+    println("Byte: ${b1.compareTo(b2)} ${b2.compareTo(b1)} ${b1.compareTo(b1)}")
+
+    val s1: Short = -32768
+    val s2: Short = 32767
+    println("Short: ${s1.compareTo(s2)} ${s2.compareTo(s1)} ${s1.compareTo(s1)}")
+
+    val imin = -2147483647 - 1
+    val imax = 2147483647
+    println("Int: ${5.compareTo(3)} ${3.compareTo(5)} ${5.compareTo(5)} ${imin.compareTo(imax)} ${imax.compareTo(imin)}")
+
+    val lmin = -9223372036854775807L - 1L
+    val lmax = 9223372036854775807L
+    println("Long: ${5L.compareTo(3L)} ${3L.compareTo(5L)} ${5L.compareTo(5L)} ${lmin.compareTo(lmax)} ${lmax.compareTo(lmin)}")
+
+    val fneg = -0.0f
+    val fpos = 0.0f
+    val fnan = 0.0f / 0.0f
+    val finf = 1.0f / 0.0f
+    println("Float: ${fneg.compareTo(fpos)} ${fpos.compareTo(fneg)} ${fnan.compareTo(finf)} ${finf.compareTo(fnan)} ${fnan.compareTo(fnan)}")
+
+    val dneg = -0.0
+    val dpos = 0.0
+    val dnan = 0.0 / 0.0
+    val dinf = 1.0 / 0.0
+    println("Double: ${dneg.compareTo(dpos)} ${dpos.compareTo(dneg)} ${dnan.compareTo(dinf)} ${dinf.compareTo(dnan)} ${dnan.compareTo(dnan)}")
+
+    println("Char: ${'a'.compareTo('c')} ${'z'.compareTo('a')} ${'m'.compareTo('m')}")
+    println("String: ${"abc".compareTo("abd")} ${"b".compareTo("a")} ${"a".compareTo("a")}")
+
+    val maybeL: Long? = 6L
+    val nullL: Long? = null
+    val maybeI: Int? = -7
+    val nullI: Int? = null
+    println("Props: ${5.selfZero} ${(6L).selfZero} ${(-0.0).selfZero} ${"hi".selfZero} ${Score(3).selfZero}")
+    println("Sign: ${5.signOf} ${0.signOf} ${(-3).signOf}")
+    println("SafeProps: ${maybeL?.selfZero} ${nullL?.selfZero} ${maybeI?.signOf} ${nullI?.signOf}")
+}

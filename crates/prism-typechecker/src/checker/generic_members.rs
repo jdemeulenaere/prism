@@ -585,6 +585,15 @@ fn convention_of(base: &Type, written: &Type) -> Option<Type> {
 /// Where the positions of the thunks the checker writes start: past any source text.
 pub(super) const THUNK_POSITIONS: usize = 1 << 40;
 
+/// A thunk the checker synthesizes for a class's interface table (D9 of `generic-classes`),
+/// together with the implementing supertype its body forwards to when the class inherits the
+/// implementation rather than declaring it itself.
+#[derive(Debug, Clone)]
+pub(crate) struct PendingThunk {
+    pub(crate) declaration: prism_ast::FunctionDecl,
+    pub(crate) target_owner: Option<(NominalId, NominalId, String)>,
+}
+
 /// The machine form of a member's signature `ty`: its types as the stages after the type
 /// checker see them, a class's parameters the word (D9).
 fn machine_form(ty: &Type) -> Type {
@@ -648,14 +657,15 @@ impl TypeChecker {
     }
 
     /// Whether the class `id` implements the member keyed `key` of its interface `introducer`
-    /// by a class's member whose form differs from the introducer's.
+    /// by a class's or another interface's member whose form or caller-tracking differs from
+    /// the introducer's.
     fn forms_differ(&self, id: &NominalId, key: &str, introducer: &NominalId) -> bool {
         let prism_typed_tree::hierarchy::Implementation::Declared(owner) =
             self.types.implementation(id, key)
         else {
             return false;
         };
-        if self.types.is_interface(&owner) {
+        if &owner == introducer {
             return false;
         }
         if self.member_tracks_caller(&owner, key) != self.member_tracks_caller(introducer, key) {
@@ -680,19 +690,32 @@ impl TypeChecker {
     }
 
     /// The members the class `id` joins in two forms (D9): a member of an interface the class
-    /// implements, filled by a class's member whose form is not the interface's, unless its
-    /// superclass joined them already.
+    /// implements, filled by a class's or another interface's member whose form or
+    /// caller-tracking is not the interface's, unless its superclass joined them already.
     fn joined_members(&self, id: &NominalId) -> Vec<(String, NominalId)> {
-        // A class that lists no interface joins nothing its superclass did not: the forms of
-        // its members are its superclass's (one probe, so a chain of classes stays linear).
-        if self
-            .types
-            .class_hierarchy(id)
-            .is_none_or(|hierarchy| hierarchy.interfaces.is_empty())
+        // A class that lists no interface joins nothing its superclass did not, unless it
+        // overrides an interface default method inherited by its superclass (which can adopt
+        // a different interface's form or caller-tracking than the default's).
+        let superclass = self.types.superclass(id).cloned();
+        let overrides_interface_default = superclass.as_ref().is_some_and(|superclass| {
+            self.classes.get(id).is_some_and(|info| {
+                info.members.keys().any(|key| {
+                    matches!(
+                        self.types.implementation(superclass, key),
+                        prism_typed_tree::hierarchy::Implementation::Declared(owner)
+                            if self.types.is_interface(&owner)
+                    )
+                })
+            })
+        });
+        if !overrides_interface_default
+            && self
+                .types
+                .class_hierarchy(id)
+                .is_none_or(|hierarchy| hierarchy.interfaces.is_empty())
         {
             return Vec::new();
         }
-        let superclass = self.types.superclass(id).cloned();
         let mut thunks: Vec<(String, NominalId)> = Vec::new();
         for interface in self.types.implemented_interfaces(id) {
             for key in self.types.interface_table(&interface) {
@@ -708,9 +731,20 @@ impl TypeChecker {
                     continue;
                 }
                 let joined_above = superclass.as_ref().is_some_and(|superclass| {
-                    self.types
-                        .implemented_interfaces(superclass)
-                        .contains(&introducer)
+                    let super_impl = self.types.implementation(superclass, &key);
+                    let same_or_class_owner = match &super_impl {
+                        prism_typed_tree::hierarchy::Implementation::Declared(owner)
+                            if self.types.is_interface(owner) =>
+                        {
+                            self.types.implementation(id, &key) == super_impl
+                        }
+                        _ => true,
+                    };
+                    same_or_class_owner
+                        && self
+                            .types
+                            .implemented_interfaces(superclass)
+                            .contains(&introducer)
                         && self.forms_differ(superclass, &key, &introducer)
                 });
                 if !joined_above {
@@ -744,18 +778,22 @@ impl TypeChecker {
             return;
         }
         let mut declarations = Vec::new();
+        let mut built = Vec::new();
         let written: usize = self.pending_thunks.values().map(Vec::len).sum();
-        for (key, introducer) in &thunks {
+        for (key, introducer) in thunks {
             let index = written + declarations.len();
-            if let Some(declaration) = self.thunk_declaration(id, key, introducer, index) {
-                declarations.push(declaration);
+            if let Some(pending) = self.thunk_declaration(id, &key, &introducer, index) {
+                declarations.push(pending);
+                built.push((key, introducer));
             }
         }
-        if let Some(mut hierarchy) = self.types.class_hierarchy(id).cloned() {
-            hierarchy.thunks = thunks;
-            self.types.set_class_hierarchy(id, hierarchy);
+        if !built.is_empty() {
+            if let Some(mut hierarchy) = self.types.class_hierarchy(id).cloned() {
+                hierarchy.thunks = built;
+                self.types.set_class_hierarchy(id, hierarchy);
+            }
+            self.pending_thunks.insert(id.clone(), declarations);
         }
-        self.pending_thunks.insert(id.clone(), declarations);
     }
 
     /// The declaration of the thunk of the class `id` for the member keyed `key` that
@@ -768,7 +806,7 @@ impl TypeChecker {
         key: &str,
         introducer: &NominalId,
         index: usize,
-    ) -> Option<prism_ast::FunctionDecl> {
+    ) -> Option<PendingThunk> {
         use prism_ast::expr::{CallArg, Expr, ExprKind};
         let name = prism_typed_tree::hierarchy::member_symbol(key);
         let super::classes::Member::Function(declared) =
@@ -789,14 +827,6 @@ impl TypeChecker {
             .map(|param| param.substitute(&arguments))
             .collect();
         let given_ret = ret.substitute(&arguments);
-        // A thunk of a generic class's member over its own parameters is not written yet.
-        if given
-            .iter()
-            .chain(std::iter::once(&given_ret))
-            .any(Type::mentions_parameter)
-        {
-            return None;
-        }
         // A position of its own, past any source text, so that its item is its own.
         let start = THUNK_POSITIONS + index;
         let span = Span {
@@ -810,7 +840,11 @@ impl TypeChecker {
         for (index, (param, given)) in params.iter().zip(&given).enumerate() {
             let parameter = format!("value{}", index);
             let word = is_word_position(param) || param.is_word();
-            let declared_ty = if word { nullable_any() } else { given.clone() };
+            let declared_ty = if word && !is_word_position(given) {
+                nullable_any()
+            } else {
+                given.clone()
+            };
             thunk_params.push(prism_ast::Param {
                 annotations: Vec::new(),
                 name: parameter.clone(),
@@ -821,7 +855,7 @@ impl TypeChecker {
                 span,
             });
             let read = Expr::new(ExprKind::Ident(parameter), span);
-            let value = if word && !given.is_word() {
+            let value = if word && !given.is_word() && !is_word_position(given) {
                 Expr::new(
                     ExprKind::Cast {
                         expr: Box::new(read),
@@ -846,8 +880,9 @@ impl TypeChecker {
         } else {
             given_ret
         };
-        // A generic class's thunk takes its receiver as `C<*, ...>`: the forms it joins do
-        // not mention the class's parameters (above), so the star reads nothing it needs.
+        // A generic class's thunk takes its receiver with the class's own type parameters
+        // (`C<T, ...>`), so its body checks once over words with `T` in scope, just as the
+        // class's own member functions do.
         let receiver_ty = match self.own_object_type(id) {
             Type::Class { arguments, .. } if arguments.is_empty() => {
                 prism_ast::types::Type::named(id.name.clone(), span)
@@ -856,11 +891,17 @@ impl TypeChecker {
                 id.name.clone(),
                 arguments
                     .iter()
-                    .map(|_| prism_ast::types::Type::new(prism_ast::types::TypeKind::Star, span))
+                    .map(|argument| written_type(argument, span))
                     .collect(),
                 span,
             ),
             _ => return None,
+        };
+        let target_owner = match self.types.implementation(id, key) {
+            prism_typed_tree::hierarchy::Implementation::Declared(owner) if owner != *id => {
+                Some((id.clone(), owner, name.to_string()))
+            }
+            _ => None,
         };
         let call = Expr::new(
             ExprKind::Call {
@@ -870,7 +911,7 @@ impl TypeChecker {
             },
             span,
         );
-        Some(prism_ast::FunctionDecl {
+        let declaration = prism_ast::FunctionDecl {
             annotations: Vec::new(),
             context: None,
             visibility: prism_ast::Visibility::Public,
@@ -881,13 +922,21 @@ impl TypeChecker {
                 mode: prism_ast::ReceiverMode::Consuming,
                 span,
             })),
-            name: format!("{}#as({})", name, introducer.name),
+            name: format!(
+                "{}#as({})",
+                prism_typed_tree::hierarchy::thunk_member_name(key),
+                introducer.name
+            ),
             type_parameters: Vec::new(),
             params: thunk_params,
             return_type: Some(written_type(&ret_ty, span)),
             body: Some(prism_ast::FunctionBody::Expr(call)),
             library: None,
             span,
+        };
+        Some(PendingThunk {
+            declaration,
+            target_owner,
         })
     }
 }

@@ -1,0 +1,20 @@
+// expect: ok
+// run: 101
+import /prism/collections/list_of
+import /prism/core
+
+interface RawNext {
+    operator fun next(): Int
+}
+
+interface SubIter : Iterator<Int> {
+    override operator fun next(): Int = emptyList<Int>().iterator().next()
+    override operator fun hasNext(): Boolean = false
+}
+
+class Impl : SubIter, RawNext
+
+fun main() {
+    val raw: RawNext = Impl()
+    println(raw.next())
+}

@@ -135,22 +135,27 @@ impl TypeChecker {
             self.find_extension_through_indirection(receiver_ty.clone(), use_.name, &mut layers);
         // An operator extension found on an ancestor of the receiver's class or interface
         // receives the value as that ancestor, as a method call's does (`xs + ys` on a
-        // `List<Int>` calls `Iterable<T>.plus`).
+        // `List<Int>` calls `Iterable<T>.plus`), and likewise for a scalar or string reaching
+        // an operator extension on `Comparable<T>`.
         if !matches!(lookup, ExtensionLookup::None) {
             let value_type = super::ownership::peel_references(&receiver_ty).clone();
-            if let (
-                Type::Class { id, .. } | Type::Interface { id, .. },
-                Type::Class { id: owner, .. } | Type::Interface { id: owner, .. },
-            ) = (&value_type, &reached)
-            {
-                if id != owner && self.types.ancestors(id).contains(owner) {
-                    if let Some((upcast, target)) =
-                        self.upcast_to_owner(use_.receiver, &value_type, &reached.clone())
-                    {
-                        use_.receiver = upcast;
-                        use_.is_place = false;
-                        reached = target;
-                    }
+            let needs_upcast = match (&value_type, &reached) {
+                (
+                    Type::Class { id, .. } | Type::Interface { id, .. },
+                    Type::Class { id: owner, .. } | Type::Interface { id: owner, .. },
+                ) => id != owner && self.types.ancestors(id).contains(owner),
+                (found, Type::Interface { id: owner, .. }) => {
+                    found.is_comparable_builtin() && owner.is_comparable()
+                }
+                _ => false,
+            };
+            if needs_upcast {
+                if let Some((upcast, target)) =
+                    self.upcast_to_owner(use_.receiver, &value_type, &reached.clone())
+                {
+                    use_.receiver = upcast;
+                    use_.is_place = false;
+                    reached = target;
                 }
             }
         }

@@ -11,6 +11,7 @@ use crate::allocation::{
 use crate::array::{
     prism_rt_array_copy_into, prism_rt_array_copy_of, prism_rt_array_fill, prism_rt_array_new,
 };
+use crate::comparable::{prism_rt_double_compare, prism_rt_float_compare};
 use crate::errors::{
     prism_rt_fatal, prism_rt_raise, prism_rt_raise_class_cast,
     prism_rt_raise_concurrent_modification, prism_rt_raise_illegal_argument,
@@ -1128,6 +1129,22 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         name: "prism_rt_double_hash",
         address: RuntimeAddress(prism_rt_double_hash as *const u8),
         parameters: &[F64],
+        result: Some(I32),
+        never_returns: false,
+        raises: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_float_compare",
+        address: RuntimeAddress(prism_rt_float_compare as *const u8),
+        parameters: &[F32, F32],
+        result: Some(I32),
+        never_returns: false,
+        raises: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_double_compare",
+        address: RuntimeAddress(prism_rt_double_compare as *const u8),
+        parameters: &[F64, F64],
         result: Some(I32),
         never_returns: false,
         raises: false,

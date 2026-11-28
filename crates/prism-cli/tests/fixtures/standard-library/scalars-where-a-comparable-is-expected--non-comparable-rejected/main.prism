@@ -1,4 +1,5 @@
 // expect: E4021
+// run: 1
 import /prism/collections/list_of
 import /prism/collections/min_max
 import /prism/collections/mutable_list_of

@@ -19,6 +19,25 @@ use prism_typed_tree::{CoercionKind, ExpressionId, ExpressionKind, SafeNavigatio
 /// The conversion of a class or interface value of type `found` to `expected` up its
 /// hierarchy, both or neither nullable, which the caller found assignable.
 fn object_conversion(found: &Type, expected: &Type) -> Option<CoercionKind> {
+    // A type parameter whose bound is nullable (`T : Comparable<T>?`) may stand for a nullable
+    // value, so converting it to a nullable interface boxes directly (as for `Any?`), never
+    // through a non-null interface.
+    if let (Type::Parameter(parameter), Type::Nullable(inner)) = (found, expected) {
+        if parameter
+            .upper_bound
+            .as_deref()
+            .is_some_and(|bound| matches!(bound, Type::Nullable(_)))
+            && matches!(inner.as_ref(), Type::Interface { .. })
+        {
+            return Some(
+                if parameter.owner == prism_typed_tree::ParameterOwner::Class {
+                    CoercionKind::Upcast
+                } else {
+                    CoercionKind::Box
+                },
+            );
+        }
+    }
     let (found, expected) = match (found, expected) {
         (Type::Nullable(found), Type::Nullable(expected)) => (found.as_ref(), expected.as_ref()),
         (Type::Nullable(_), _) | (_, Type::Nullable(_)) => return None,
@@ -28,6 +47,16 @@ fn object_conversion(found: &Type, expected: &Type) -> Option<CoercionKind> {
         (Type::Class { .. }, Type::Class { .. }) => Some(CoercionKind::Upcast),
         (Type::Class { .. }, Type::Interface { .. }) => Some(CoercionKind::Box),
         (Type::Interface { .. }, Type::Interface { .. } | Type::Any) => Some(CoercionKind::Upcast),
+        // A generic class's type parameter is already a word (`Upcast`); a generic function's
+        // type parameter may instantiate to a scalar or class and must box into the interface
+        // word (`Box`, which is a no-op when instantiated to an interface or `Any`).
+        (Type::Parameter(parameter), Type::Interface { .. }) => Some(
+            if parameter.owner == prism_typed_tree::ParameterOwner::Class {
+                CoercionKind::Upcast
+            } else {
+                CoercionKind::Box
+            },
+        ),
         (found, Type::Interface { id, .. })
             if found.is_comparable_builtin() && id.is_comparable() =>
         {

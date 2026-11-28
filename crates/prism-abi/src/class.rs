@@ -653,6 +653,11 @@ impl AbiClass {
                     .chain(member.return_type.iter())
             })
             .chain(self.properties.iter().filter_map(|p| p.ty.as_ref()))
+            .chain(
+                self.type_parameters
+                    .iter()
+                    .filter_map(|parameter| parameter.upper_bound.as_ref()),
+            )
             // The supertypes, whose entries another file needs for the class's tables (D19
             // of `interfaces-and-inheritance`).
             .chain(self.superclass.iter())

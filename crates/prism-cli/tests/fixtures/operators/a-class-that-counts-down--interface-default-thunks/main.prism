@@ -1,0 +1,63 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+interface RawNext {
+    operator fun next(): Int
+}
+
+interface SubIter : Iterator<Int> {
+    override operator fun next(): Int = 42
+    override operator fun hasNext(): Boolean = false
+}
+
+class Impl1 : SubIter, RawNext
+
+class Impl1Rev : RawNext, SubIter
+
+open class OpenImpl1 : RawNext, SubIter
+
+class Sub1 : OpenImpl1() {
+    override operator fun next(): Int = 55
+}
+
+interface RawDefault {
+    operator fun next(): Int = 99
+}
+
+class Impl2 : RawDefault, Iterator<Int> {
+    override operator fun hasNext(): Boolean = false
+}
+
+class Impl2Rev : Iterator<Int>, RawDefault {
+    override operator fun hasNext(): Boolean = false
+}
+
+open class OpenImpl2 : Iterator<Int>, RawDefault {
+    override operator fun hasNext(): Boolean = false
+}
+
+class Sub2 : OpenImpl2() {
+    override operator fun next(): Int = 77
+}
+
+fun readRaw(r: RawNext): Int = r.next()
+fun readRawDefault(r: RawDefault): Int = r.next()
+fun readIter(it: Iterator<Int>): Int = it.next()
+fun readSubIter(it: SubIter): Int = it.next()
+
+fun main() {
+    val a = Impl1()
+    val b = Impl1Rev()
+    val c = Sub1()
+    println("${readRaw(a)} ${readIter(a)} ${readSubIter(a)}")
+    println("${readRaw(b)} ${readIter(b)} ${readSubIter(b)}")
+    println("${readRaw(c)} ${readIter(c)} ${readSubIter(c)}")
+
+    val d = Impl2()
+    val e = Impl2Rev()
+    val f = Sub2()
+    println("${readRawDefault(d)} ${readIter(d)}")
+    println("${readRawDefault(e)} ${readIter(e)}")
+    println("${readRawDefault(f)} ${readIter(f)}")
+}
