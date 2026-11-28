@@ -1,0 +1,30 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/state
+import /prism/core
+
+fun makeOther(label: String): () -> Unit = { println("other $label") }
+
+compose fun Button(onClick: &() -> Unit) {
+    onClick()
+}
+
+compose fun Screen(flag: MutableState<Bool>, tick: MutableState<Int>) {
+    val n = tick.value
+    val label = "v" + n.toString()
+    Button(onClick = if (flag.value) ({ println("copy $n") }) else makeOther(label))
+    Button(onClick = if (flag.value) ({ println("text $label") }) else makeOther("fixed"))
+}
+
+fun main() {
+    val flag = mutableStateOf(false)
+    val tick = mutableStateOf(1)
+    val c = composition { Screen(flag, tick) }
+    flag.value = true
+    c.recompose()
+    tick.value = 2
+    c.recompose()
+    flag.value = false
+    c.recompose()
+}

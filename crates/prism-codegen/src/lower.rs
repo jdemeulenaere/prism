@@ -354,22 +354,30 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         let mut written = vec![0u8; local_count];
         for (_, block) in self.body.blocks.iter() {
             for statement in &block.statements {
-                let StatementKind::Assign(place, rvalue) = &statement.kind else {
-                    continue;
-                };
-                let count = &mut written[place.local.0 as usize];
-                *count = count.saturating_add(1);
-                if let Rvalue::Closure { body, .. } = rvalue.as_ref() {
-                    if let Some(local) = place.as_local() {
-                        let entry = &mut closures[local.0 as usize];
-                        match entry {
-                            Some((_, count)) => *count = count.saturating_add(1),
-                            None => {
-                                *entry = Some((*body, 1));
-                                closure_locals.push(local);
+                match &statement.kind {
+                    StatementKind::Assign(place, rvalue) => {
+                        let count = &mut written[place.local.0 as usize];
+                        *count = count.saturating_add(1);
+                        if let Rvalue::Closure { body, .. } = rvalue.as_ref() {
+                            if let Some(local) = place.as_local() {
+                                let entry = &mut closures[local.0 as usize];
+                                match entry {
+                                    Some((_, count)) => *count = count.saturating_add(1),
+                                    None => {
+                                        *entry = Some((*body, 1));
+                                        closure_locals.push(local);
+                                    }
+                                }
                             }
                         }
                     }
+                    StatementKind::Destructure { parts, .. } => {
+                        for (_, target) in parts {
+                            let count = &mut written[target.0 as usize];
+                            *count = count.saturating_add(1);
+                        }
+                    }
+                    _ => {}
                 }
             }
             if let TerminatorKind::Call { destination, .. }
@@ -400,6 +408,12 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             let Some((body, 1)) = closures[local.0 as usize] else {
                 continue;
             };
+            // A local written anywhere else (e.g. another branch of a conditional expression
+            // or destructuring) or whose address is taken may hold a value other than this
+            // closure, so it must neither be framed nor skip drops/records.
+            if written[local.0 as usize] != 1 || self.borrowed[local.0 as usize] {
+                continue;
+            }
             // A closure owns something exactly when a capture is owned or a pointer, which
             // its capture modes say without a layout.
             let owns = self.context.file.bodies[body]
@@ -426,10 +440,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 {
                     framed.insert(local, layout.counts());
                 }
-            } else if written[local.0 as usize] == 1
-                && matches!(kind, LocalKind::Temporary | LocalKind::User)
-                && !self.borrowed[local.0 as usize]
-            {
+            } else if matches!(kind, LocalKind::Temporary | LocalKind::User) {
                 unowning[local.0 as usize] = true;
             }
         }
@@ -4615,16 +4626,17 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         // released in line, through the runtime only when it was the last reference, which
         // destroys the object as its descriptor says (D6 of `object-headers`).
         if let Some(nullable) = counted_pointer(ty) {
-            let location = self.location(place)?;
-            let reference = self.read_location(location, ty)?.scalar()?;
             // A local that only ever holds a static closure or one in this frame owns
             // nothing: its release would change nothing (D2 of `shared-function-values`).
+            // Return before reading the place so lowering emits no dead load or `use_var`.
             if place
                 .as_local()
                 .is_some_and(|local| self.unowning[local.0 as usize])
             {
                 return Ok(());
             }
+            let location = self.location(place)?;
+            let reference = self.read_location(location, ty)?.scalar()?;
             // A candidate of the composition dropped on a path that never reaches it gives
             // up the captures its frame object owns (D10 of `shared-function-values`).
             if place

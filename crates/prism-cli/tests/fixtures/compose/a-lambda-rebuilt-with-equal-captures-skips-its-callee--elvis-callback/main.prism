@@ -1,0 +1,29 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/state
+import /prism/core
+
+fun makeCustom(tag: String): () -> Unit = { println("custom $tag") }
+
+compose fun Button(onClick: &() -> Unit) {
+    onClick()
+}
+
+compose fun Screen(useCustom: MutableState<Bool>, tick: MutableState<Int>) {
+    val n = tick.value
+    val custom: (() -> Unit)? = if (useCustom.value) { makeCustom("ok") } else { null }
+    Button(onClick = custom ?: ({ println("fallback $n") }))
+}
+
+fun main() {
+    val useCustom = mutableStateOf(true)
+    val tick = mutableStateOf(1)
+    val c = composition { Screen(useCustom, tick) }
+    useCustom.value = false
+    c.recompose()
+    tick.value = 2
+    c.recompose()
+    useCustom.value = true
+    c.recompose()
+}
