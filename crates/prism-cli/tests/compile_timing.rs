@@ -4802,7 +4802,10 @@ fn constructs() -> Vec<Construct> {
         record,
     };
     vec![
-        construct("statements", construct_statements, 1_081_833),
+        // Lowered from 1_081_833 (−2.04 %; `count` now 2,700 instructions/item inside `lower`
+        // 127,728) after `count-optimizer` task 7.3 compacted `LocalScan`/`Windows` and reused
+        // scratch tables across bodies in `prism-mir::counts`.
+        construct("statements", construct_statements, 1_059_764),
         construct("while-loop", construct_while_loop, 3_062_652),
         construct("range-loop", construct_range_loop, 3_326_433),
         construct("array-list-loop", construct_array_list_loop, 4_361_196),

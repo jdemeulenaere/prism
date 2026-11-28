@@ -15,6 +15,7 @@ use crate::mir::*;
 use crate::raise;
 use prism_typed_tree::{BuiltinFunction, DeclarationPath, Type, TypeTable};
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -29,17 +30,21 @@ use std::sync::{Mutex, OnceLock};
 /// share of its contents, an interface type and a class's type parameter as the word they are
 /// lowered to (`Type::lowered_classes`), so that a caller and its callee decide alike what is
 /// lent (D3).
-pub fn is_counted(ty: &Type) -> bool {
-    let object = |ty: &Type| {
-        matches!(
-            ty,
-            Type::Rc(_) | Type::Class { .. } | Type::Interface { .. }
-        ) || ty.is_class_parameter()
-    };
-    match ty {
-        Type::Nullable(inner) if object(inner) => true,
-        other => object(other) || other.is_counted_reference(),
+#[inline]
+pub fn is_counted(mut ty: &Type) -> bool {
+    while let Type::Nullable(inner) = ty {
+        ty = inner;
     }
+    matches!(
+        ty,
+        Type::Rc(_)
+            | Type::Class { .. }
+            | Type::Interface { .. }
+            | Type::String
+            | Type::Any
+            | Type::WordArray
+            | Type::IntArray
+    ) || matches!(ty, Type::Parameter(parameter) if parameter.is_class_parameter() || parameter.is_word)
 }
 
 /// Whether `callee` is a Prism body, which takes its counted parameters by the fixed
@@ -65,12 +70,21 @@ pub fn may_lend_arguments(callee: &Callee) -> bool {
 }
 
 /// Whether a parameter declared `ty` by a callee called with `type_arguments` is of a counted
-/// type, as the callee's body, or its instance for those arguments, has it.
-fn counted_parameter(ty: &Type, type_arguments: &[Type]) -> bool {
+/// type, as the callee's body, or its instance for those arguments, has it, without allocating
+/// a substituted [`Type`].
+#[inline]
+fn counted_parameter(mut ty: &Type, type_arguments: &[Type]) -> bool {
     if type_arguments.is_empty() {
-        is_counted(ty)
-    } else {
-        is_counted(&ty.substitute(type_arguments))
+        return is_counted(ty);
+    }
+    while let Type::Nullable(inner) = ty {
+        ty = inner;
+    }
+    match ty {
+        Type::Parameter(parameter) => type_arguments
+            .get(parameter.index as usize)
+            .map_or_else(|| is_counted(ty), is_counted),
+        other => is_counted(other),
     }
 }
 
@@ -571,6 +585,23 @@ fn for_each_successor(terminator: &TerminatorKind, mut visit: impl FnMut(BlockId
     }
 }
 
+/// The single block continued directly after `terminator` in the same run, without allocating a
+/// successor list.
+#[inline]
+fn continued_successor(terminator: &TerminatorKind, continued: &[bool]) -> Option<BlockId> {
+    match terminator {
+        TerminatorKind::Goto(successor)
+        | TerminatorKind::Drop {
+            target: successor, ..
+        }
+        | TerminatorKind::Call {
+            target: Some(successor),
+            ..
+        } if continued[successor.0 as usize] => Some(*successor),
+        _ => None,
+    }
+}
+
 /// The runs of `body`: each a block that is not continued, then the blocks continued into it,
 /// in order.
 pub fn runs(body: &Body) -> Vec<Vec<BlockId>> {
@@ -582,17 +613,18 @@ pub fn runs(body: &Body) -> Vec<Vec<BlockId>> {
         }
         let mut run = vec![BlockId(index as u32)];
         let mut block = BlockId(index as u32);
-        while let [next] = body.blocks[block].terminator.kind.successors().as_slice() {
-            if !continued[next.0 as usize] {
-                break;
-            }
-            block = *next;
+        while let Some(next) = continued_successor(&body.blocks[block].terminator.kind, &continued)
+        {
+            block = next;
             run.push(block);
         }
         runs.push(run);
     }
     runs
 }
+
+/// Sentinel for "no parent local" in compact `u32` tables.
+const NO_LOCAL: LocalId = LocalId(u32::MAX);
 
 /// What the count pass decides for one body (D2 and R3 of `count-optimizer`), read in place by
 /// the lowering and the shadow plan without copying the body.
@@ -638,6 +670,126 @@ impl BodyCounts {
     }
 }
 
+/// Reusable scratch storage for the count pass on one thread, avoiding per-body heap
+/// allocations and `memset` passes across the bodies of a unit. Every sparse per-local index
+/// table (`windows.slot`, `temp_state`, `roots`, `pending_slot`, `shared_by`) is maintained
+/// all-zero between bodies by clearing only touched entries.
+#[derive(Default)]
+struct CountScratch {
+    locals: Vec<LocalScan>,
+    whole_shares: Vec<(LocalId, LocalId)>,
+    windows: Windows,
+    operands: Vec<LocalId>,
+    changed: Vec<u32>,
+    lend_clock: u32,
+    temp_state: Vec<u32>,
+    lend_entries: Vec<LendEntry>,
+    touched_temps: Vec<LocalId>,
+    roots: Vec<u32>,
+    chain: Vec<usize>,
+    pending_slot: Vec<u32>,
+    shared_by: Vec<u32>,
+    pending_pool: Vec<PendingHandOn>,
+    opened: Vec<LocalId>,
+    marked: Vec<LocalId>,
+    fused: Vec<Fusion>,
+    lendings: Vec<Lending>,
+    handed: Vec<HandOn>,
+}
+
+/// Upper bound on retained per-local scratch capacity on a thread so one unusually wide body
+/// does not pin megabytes permanently.
+const MAX_RETAINED_SCRATCH: usize = 65_536;
+
+impl CountScratch {
+    fn maybe_shrink(&mut self) {
+        if self.locals.capacity() > MAX_RETAINED_SCRATCH {
+            *self = CountScratch::default();
+        }
+    }
+}
+
+thread_local! {
+    static COUNT_SCRATCH: RefCell<CountScratch> = RefCell::new(CountScratch::default());
+}
+
+fn with_scratch<R>(run: impl FnOnce(&mut CountScratch) -> R) -> R {
+    COUNT_SCRATCH.with(|cell| {
+        if let Ok(mut scratch) = cell.try_borrow_mut() {
+            let result = run(&mut scratch);
+            scratch.maybe_shrink();
+            result
+        } else {
+            let mut scratch = CountScratch::default();
+            run(&mut scratch)
+        }
+    })
+}
+
+/// Runs R2, R1 and R3 on body `id` of `file`, writing the decided removals into
+/// `scratch.fused`, `scratch.lendings` and `scratch.handed`. Both [`body_counts_in`] and
+/// [`count_body`] share this entry point so their decisions and decision numbering agree
+/// identically.
+fn analyze_body(
+    file: &MirFile,
+    id: BodyId,
+    continued: &[bool],
+    mode: &Mode,
+    decisions: &Decisions,
+    scratch: &mut CountScratch,
+) {
+    scratch.fused.clear();
+    scratch.lendings.clear();
+    scratch.handed.clear();
+    if mode.is_naive() {
+        return;
+    }
+    let body = &file.bodies[id];
+    let Some(summary) = scan_into(body, mode, scratch) else {
+        return;
+    };
+    if summary.do_fuse {
+        fuse(file, id, body, continued, mode, decisions, scratch);
+        for fusion in &scratch.fused {
+            scratch.locals[fusion.local.0 as usize].flags |= FLAG_FUSED | FLAG_LENT;
+        }
+    }
+    if summary.do_lend_calls {
+        lend(
+            file, id, body, continued, mode, decisions, &summary, scratch,
+        );
+        for lending in &scratch.lendings {
+            scratch.locals[lending.local.0 as usize].flags |= FLAG_LENT;
+        }
+    } else if summary.do_lend_user {
+        lend_user_only(
+            file,
+            id,
+            body,
+            continued,
+            mode,
+            decisions,
+            summary.user_lend_count,
+            scratch,
+        );
+        for lending in &scratch.lendings {
+            scratch.locals[lending.local.0 as usize].flags |= FLAG_LENT;
+        }
+    }
+    if may_hand_on(mode, scratch) {
+        hand_on(
+            file,
+            id,
+            body,
+            continued,
+            mode,
+            decisions,
+            summary.has_any_borrow,
+            scratch,
+        );
+    }
+}
+
 /// The lent locals the pass makes of body `id` of `file`, by local index, empty when it makes
 /// none: what the backend lowers a composed body with, reading a share into a lent local as an
 /// uncounted copy and a drop of one as nothing, which is the counted body [`count_body`] writes
@@ -667,40 +819,26 @@ pub fn body_counts_in(
             skipped_drops: Vec::new(),
         };
     }
-    let lending = may_lend(body, mode);
-    let Some(scan) = scan(body, lending) else {
-        return BodyCounts {
-            lent,
-            handed_shares: Vec::new(),
-            skipped_drops: Vec::new(),
-        };
-    };
-    let fused = fuse(file, id, body, continued, mode, decisions, &scan);
-    let lendings = if lending {
-        lend(file, id, body, continued, mode, decisions, &scan, &fused)
-    } else {
-        Vec::new()
-    };
-    if !(fused.is_empty() && lendings.is_empty()) {
-        if lent.is_empty() {
-            lent.resize(body.locals.len(), false);
+    with_scratch(|scratch| {
+        analyze_body(file, id, continued, mode, decisions, scratch);
+        if !(scratch.fused.is_empty() && scratch.lendings.is_empty()) {
+            if lent.is_empty() {
+                lent.resize(body.locals.len(), false);
+            }
+            for fusion in &scratch.fused {
+                lent[fusion.local.0 as usize] = true;
+            }
+            for lending in &scratch.lendings {
+                lent[lending.local.0 as usize] = true;
+            }
         }
-        for fusion in fused {
-            lent[fusion.local.0 as usize] = true;
-        }
-        for lending in lendings {
-            lent[lending.local.0 as usize] = true;
-        }
-    }
-    let (handed_shares, skipped_drops) = if may_hand_on(mode, &scan, &lent) {
-        let handed = hand_on(file, id, body, continued, mode, decisions, &scan, &lent);
-        if handed.is_empty() {
+        let (handed_shares, skipped_drops) = if scratch.handed.is_empty() {
             (Vec::new(), Vec::new())
         } else {
             let mut shares = vec![false; body.locals.len()];
             let mut drops = vec![false; body.blocks.len()];
-            for hand_on in handed {
-                debug_assert_eq!(scan.writes[hand_on.target.0 as usize], 1);
+            for hand_on in &scratch.handed {
+                debug_assert_eq!(scratch.locals[hand_on.target.0 as usize].writes(), 1);
                 debug_assert!(!lent
                     .get(hand_on.target.0 as usize)
                     .copied()
@@ -709,15 +847,13 @@ pub fn body_counts_in(
                 drops[hand_on.drop.0 as usize] = true;
             }
             (shares, drops)
+        };
+        BodyCounts {
+            lent,
+            handed_shares,
+            skipped_drops,
         }
-    } else {
-        (Vec::new(), Vec::new())
-    };
-    BodyCounts {
-        lent,
-        handed_shares,
-        skipped_drops,
-    }
+    })
 }
 
 /// R3's decisions written into `body`: each share a move of the local it shares, each drop of
@@ -747,228 +883,639 @@ pub fn count_body<'a>(
     decisions: &Decisions,
 ) -> Cow<'a, Body> {
     let body = &file.bodies[id];
-    let lending = may_lend(body, mode);
-    let mut handed = Vec::new();
-    let (fused, lendings) = match scan(body, lending) {
-        Some(scan) if !mode.is_naive() => {
-            let continued = continued_blocks(body);
-            let fused = fuse(file, id, body, &continued, mode, decisions, &scan);
-            let lendings = if lending {
-                lend(file, id, body, &continued, mode, decisions, &scan, &fused)
-            } else {
-                Vec::new()
-            };
-            if mode.enables(Rule::LastUse) && !scan.whole_shares.is_empty() {
-                let mut lent = Vec::new();
-                mark_lent_arguments(body, &mut lent);
-                lent.resize(body.locals.len(), false);
-                for local in fused
-                    .iter()
-                    .map(|fusion| fusion.local)
-                    .chain(lendings.iter().map(|lending| lending.local))
-                {
-                    lent[local.0 as usize] = true;
-                }
-                if may_hand_on(mode, &scan, &lent) {
-                    handed = hand_on(file, id, body, &continued, mode, decisions, &scan, &lent);
-                }
-            }
-            (fused, lendings)
-        }
-        _ => (Vec::new(), Vec::new()),
-    };
     let mut lent = Vec::new();
     mark_lent_arguments(body, &mut lent);
-    if fused.is_empty()
-        && lendings.is_empty()
-        && handed.is_empty()
-        && lent.is_empty()
-        && !lends_some_argument(body)
-    {
-        return Cow::Borrowed(body);
-    }
-    let mut counted = body.clone();
-    lent.resize(counted.locals.len(), false);
-    counted.lent_locals = lent;
-    // The removals first, at the positions their walks saw: the conventions insert statements
-    // and blocks.
-    let uncounted = |counted: &mut Body, (block, index): (BlockId, usize)| {
-        let statement = &mut counted.blocks[block].statements[index];
-        let span = statement.span;
-        if let StatementKind::Assign(_, rvalue) = &mut statement.kind {
-            match &**rvalue {
-                Rvalue::Share(place) => {
-                    **rvalue = Rvalue::Use(Operand::Copy(place.clone(), span));
-                }
-                // A lent temporary handed to another (a receiver's upcast, a counted value boxed
-                // into a word, or a nullable wrap), or a lent argument bound to a `val` local.
-                Rvalue::Use(Operand::Move(place, read)) => {
-                    **rvalue = Rvalue::Use(Operand::Copy(place.clone(), *read));
-                }
-                Rvalue::Subtype(Operand::Move(place, read)) => {
-                    **rvalue = Rvalue::Subtype(Operand::Copy(place.clone(), *read));
-                }
-                Rvalue::Box(Operand::Move(place, read)) => {
-                    **rvalue = Rvalue::Box(Operand::Copy(place.clone(), *read));
-                }
-                Rvalue::WrapNullable(Operand::Move(place, read)) => {
-                    **rvalue = Rvalue::WrapNullable(Operand::Copy(place.clone(), *read));
-                }
-                _ => {}
-            }
+    with_scratch(|scratch| {
+        if mode.is_naive() || !has_counted_local(body) {
+            scratch.fused.clear();
+            scratch.lendings.clear();
+            scratch.handed.clear();
+        } else {
+            let continued = continued_blocks(body);
+            analyze_body(file, id, &continued, mode, decisions, scratch);
         }
-    };
-    for fusion in fused {
-        counted.lent_locals[fusion.local.0 as usize] = true;
-        if let Some(share) = fusion.share {
-            uncounted(&mut counted, share);
+        if scratch.fused.is_empty()
+            && scratch.lendings.is_empty()
+            && scratch.handed.is_empty()
+            && lent.is_empty()
+            && !lends_some_argument(body)
+        {
+            return Cow::Borrowed(body);
         }
-        let terminator = &mut counted.blocks[fusion.drop].terminator;
-        if let TerminatorKind::Drop { target, .. } = terminator.kind {
-            terminator.kind = TerminatorKind::Goto(target);
-        }
-    }
-    for lending in lendings {
-        counted.lent_locals[lending.local.0 as usize] = true;
-        if let Some(write) = lending.write {
-            uncounted(&mut counted, write);
-        }
-    }
-    apply_hand_ons(&mut counted, &handed);
-    apply_conventions(&mut counted, &file.types);
-    Cow::Owned(counted)
-}
-
-/// What one pre-scan of a body says of each of its locals, which the removals read (D1): the
-/// walks then decide by comparisons, and no rule scans the body again.
-struct Scan {
-    /// The mentions of each local, a whole drop of it included. The counters are 32 bits wide:
-    /// the tables of a body of thousands of locals are read at every statement of the walks,
-    /// and their size is what the walks cost in time.
-    total: Vec<u32>,
-    /// Its whole writes.
-    writes: Vec<u32>,
-    /// The moves out of it, whole or in part; a drop is none.
-    moves: Vec<u32>,
-    /// Whether it is exposed (D5): the body takes `&mut` of a place rooted at it, or a closure
-    /// captures it by borrow or by pointer.
-    exposed: Vec<bool>,
-    /// Whether some statement or call could open a window of R2: a share, a box, an element.
-    opens: bool,
-    /// Whether some statement shares a place or moves a lent argument into a binding.
-    shares: bool,
-    /// Whether some statement boxes a value into a word (`Rule::Immediates` in `lend`).
-    boxes: bool,
-    /// `(target, source)` pairs of `target = share source` where `target` is a temporary and
-    /// `source` is a whole counted `User` or `Temporary` local: the only statements R3 can hand
-    /// on.
-    whole_shares: Vec<(LocalId, LocalId)>,
-}
-
-/// The pre-scan of `body`, or none when it holds no counted local a rule could make lent,
-/// which most bodies do not. The moves and the exposed locals, which R1 alone reads, are
-/// tallied only when `lending`: their tables are not made for a body R1 does not walk.
-fn scan(body: &Body, lending: bool) -> Option<Scan> {
-    if !body.locals.iter().any(|(_, declaration)| {
-        matches!(declaration.kind, LocalKind::Temporary | LocalKind::User)
-            && is_counted(&declaration.ty)
-    }) {
-        return None;
-    }
-    let count = body.locals.len();
-    let mut scan = Scan {
-        total: vec![0; count],
-        writes: vec![0; count],
-        moves: vec![0; if lending { count } else { 0 }],
-        exposed: vec![false; if lending { count } else { 0 }],
-        opens: false,
-        shares: false,
-        boxes: false,
-        whole_shares: Vec::new(),
-    };
-    let mut buffer: Vec<(LocalId, Touch)> = Vec::new();
-    let tally = |scan: &mut Scan, touches: &[(LocalId, Touch)]| {
-        for (local, touch) in touches {
-            let index = local.0 as usize;
-            scan.total[index] += 1;
-            match touch {
-                Touch::Write | Touch::WriteNull => scan.writes[index] += 1,
-                Touch::Move if lending => scan.moves[index] += 1,
-                Touch::Move | Touch::Use => {}
-            }
-        }
-    };
-    for (_, data) in body.blocks.iter() {
-        for statement in &data.statements {
-            statement_touches_into(statement, &mut buffer);
-            tally(&mut scan, &buffer);
-            if let StatementKind::Assign(place, rvalue) = &statement.kind {
+        let mut counted = body.clone();
+        lent.resize(counted.locals.len(), false);
+        counted.lent_locals = lent;
+        // The removals first, at the positions their walks saw: the conventions insert statements
+        // and blocks.
+        let uncounted = |counted: &mut Body, (block, index): (BlockId, usize)| {
+            let statement = &mut counted.blocks[block].statements[index];
+            let span = statement.span;
+            if let StatementKind::Assign(_, rvalue) = &mut statement.kind {
                 match &**rvalue {
-                    Rvalue::Share(of) => {
-                        scan.shares = true;
-                        scan.opens = true;
-                        if of.projections.is_empty() {
-                            if let Some(target) = place.as_local() {
-                                let source = &body.locals[of.local];
-                                if body.locals[target].kind == LocalKind::Temporary
-                                    && matches!(source.kind, LocalKind::User | LocalKind::Temporary)
-                                    && is_counted(&source.ty)
-                                {
-                                    scan.whole_shares.push((target, of.local));
-                                }
-                            }
-                        }
+                    Rvalue::Share(place) => {
+                        **rvalue = Rvalue::Use(Operand::Copy(place.clone(), span));
                     }
-                    Rvalue::Use(Operand::Move(of, _)) | Rvalue::Subtype(Operand::Move(of, _))
-                        if lending
-                            && !of.projections.contains(&Projection::Deref)
-                            && is_lent_argument(body, of.local) =>
-                    {
-                        scan.shares = true;
+                    // A lent temporary handed to another (a receiver's upcast, a counted value boxed
+                    // into a word, or a nullable wrap), or a lent argument bound to a `val` local.
+                    Rvalue::Use(Operand::Move(place, read)) => {
+                        **rvalue = Rvalue::Use(Operand::Copy(place.clone(), *read));
                     }
-                    Rvalue::Box(_) => {
-                        scan.opens = true;
-                        scan.boxes = true;
+                    Rvalue::Subtype(Operand::Move(place, read)) => {
+                        **rvalue = Rvalue::Subtype(Operand::Copy(place.clone(), *read));
                     }
-                    Rvalue::Borrow {
-                        mutable: true,
-                        place,
-                        ..
-                    } if lending => scan.exposed[place.local.0 as usize] = true,
-                    Rvalue::Closure { captures, .. } if lending => {
-                        for capture in captures {
-                            if let Capture::Borrowed(place) | Capture::Pointer(place) = capture {
-                                scan.exposed[place.local.0 as usize] = true;
-                            }
-                        }
+                    Rvalue::Box(Operand::Move(place, read)) => {
+                        **rvalue = Rvalue::Box(Operand::Copy(place.clone(), *read));
+                    }
+                    Rvalue::WrapNullable(Operand::Move(place, read)) => {
+                        **rvalue = Rvalue::WrapNullable(Operand::Copy(place.clone(), *read));
                     }
                     _ => {}
                 }
             }
-        }
-        terminator_touches_into(&data.terminator.kind, &mut buffer);
-        tally(&mut scan, &buffer);
-        match &data.terminator.kind {
-            // A whole drop is a mention, and no move.
-            TerminatorKind::Drop { place, .. } if place.projections.is_empty() => {
-                scan.total[place.local.0 as usize] += 1;
+        };
+        for fusion in &scratch.fused {
+            counted.lent_locals[fusion.local.0 as usize] = true;
+            if let Some(share) = fusion.share {
+                uncounted(&mut counted, share);
             }
-            TerminatorKind::Call {
-                callee: Callee::Builtin(builtin),
-                ..
-            } if shares_out_an_element(*builtin) => scan.opens = true,
-            _ => {}
+            let terminator = &mut counted.blocks[fusion.drop].terminator;
+            if let TerminatorKind::Drop { target, .. } = terminator.kind {
+                terminator.kind = TerminatorKind::Goto(target);
+            }
         }
-    }
-    Some(scan)
+        for lending in &scratch.lendings {
+            counted.lent_locals[lending.local.0 as usize] = true;
+            if let Some(write) = lending.write {
+                uncounted(&mut counted, write);
+            }
+        }
+        apply_hand_ons(&mut counted, &scratch.handed);
+        apply_conventions(&mut counted, &file.types);
+        Cow::Owned(counted)
+    })
 }
 
-/// A decided lending (R1 of D6): the local made lent, and the statement that writes it, a
-/// share or a move of another lent temporary, turned into an uncounted copy; none for a word
-/// made from a known immediate, which is written as it was.
+/// Bit-packed flags of [`LocalScan`]: 8 bytes total per local in one contiguous array,
+/// combining the counts and per-local predicates that R1, R2 and R3 read.
+const WRITES_MASK: u32 = 0b11;
+const MOVES_SHIFT: u32 = 2;
+const MOVES_MASK: u32 = 0b11 << MOVES_SHIFT;
+const FLAG_COUNTED: u32 = 1 << 4;
+const FLAG_TEMP: u32 = 1 << 5;
+const FLAG_USER: u32 = 1 << 6;
+const FLAG_COMPILER_USER: u32 = 1 << 7;
+const FLAG_LENT_ARG: u32 = 1 << 8;
+const FLAG_OWNED_CAPTURE: u32 = 1 << 9;
+const FLAG_EXPOSED: u32 = 1 << 10;
+const FLAG_BORROWED: u32 = 1 << 11;
+const FLAG_DROPPED: u32 = 1 << 12;
+const FLAG_FUSE_OPEN: u32 = 1 << 13;
+const FLAG_FUSED: u32 = 1 << 14;
+const FLAG_LENT: u32 = 1 << 15;
+const FLAG_LENT_CALL_ARG: u32 = 1 << 16;
+const FLAG_BOXED: u32 = 1 << 17;
+const FLAG_TEMP_HAND_OFF_SRC: u32 = 1 << 18;
+const FLAG_LEND_WRITE: u32 = 1 << 19;
+
+#[derive(Clone, Copy, Default)]
+struct LocalScan {
+    /// Total mentions of the local, whole drops included.
+    total: u32,
+    /// Packed 2-bit saturating `writes`/`moves` counters and boolean flags.
+    flags: u32,
+}
+
+impl LocalScan {
+    #[inline]
+    fn add_write(&mut self) {
+        if (self.flags & WRITES_MASK) < 2 {
+            self.flags += 1;
+        }
+    }
+
+    #[inline]
+    fn add_move(&mut self) {
+        if (self.flags & MOVES_MASK) < (2 << MOVES_SHIFT) {
+            self.flags += 1 << MOVES_SHIFT;
+        }
+    }
+
+    #[inline]
+    fn writes(self) -> u32 {
+        self.flags & WRITES_MASK
+    }
+
+    #[inline]
+    fn moves(self) -> u32 {
+        (self.flags & MOVES_MASK) >> MOVES_SHIFT
+    }
+
+    #[inline]
+    fn is_counted(self) -> bool {
+        self.flags & FLAG_COUNTED != 0
+    }
+
+    #[inline]
+    fn is_temp(self) -> bool {
+        self.flags & FLAG_TEMP != 0
+    }
+
+    #[inline]
+    fn is_user(self) -> bool {
+        self.flags & FLAG_USER != 0
+    }
+
+    #[inline]
+    fn is_user_or_temp(self) -> bool {
+        self.flags & (FLAG_USER | FLAG_TEMP) != 0
+    }
+
+    #[inline]
+    fn is_fuse_kind(self) -> bool {
+        self.flags & (FLAG_TEMP | FLAG_COMPILER_USER) != 0
+    }
+
+    #[inline]
+    fn is_lent_arg(self) -> bool {
+        self.flags & FLAG_LENT_ARG != 0
+    }
+
+    #[inline]
+    fn is_owned_capture(self) -> bool {
+        self.flags & FLAG_OWNED_CAPTURE != 0
+    }
+
+    #[inline]
+    fn is_exposed(self) -> bool {
+        self.flags & FLAG_EXPOSED != 0
+    }
+
+    #[inline]
+    fn is_borrowed(self) -> bool {
+        self.flags & FLAG_BORROWED != 0
+    }
+
+    #[inline]
+    fn is_dropped(self) -> bool {
+        self.flags & FLAG_DROPPED != 0
+    }
+
+    #[inline]
+    fn is_fused(self) -> bool {
+        self.flags & FLAG_FUSED != 0
+    }
+
+    #[inline]
+    fn is_lent(self) -> bool {
+        self.flags & FLAG_LENT != 0
+    }
+
+    #[inline]
+    fn is_lent_call_arg(self) -> bool {
+        self.flags & FLAG_LENT_CALL_ARG != 0
+    }
+
+    /// Whether a temporary can reach a lending call (directly or through a temporary hand-off).
+    #[inline]
+    fn may_reach_lent_call(self) -> bool {
+        self.flags & (FLAG_LENT_CALL_ARG | FLAG_TEMP_HAND_OFF_SRC) != 0
+    }
+
+    /// Whether R2 could ever fuse this local: opened by a share/box/element, whole-dropped in
+    /// the body, single-write, never moved, and of a fusible counted kind.
+    #[inline]
+    fn is_fuse_candidate(self) -> bool {
+        const REQUIRED: u32 = FLAG_FUSE_OPEN | FLAG_DROPPED | FLAG_COUNTED;
+        (self.flags & REQUIRED) == REQUIRED
+            && self.is_fuse_kind()
+            && self.writes() == 1
+            && self.moves() == 0
+    }
+
+    /// Whether this local is a root that lives, unchanged, for the whole body (D5, (a) and
+    /// (b)): a lent argument never written or exposed (even if composed MIR moves it), or an
+    /// owned capture the body never writes, moves or exposes.
+    #[inline]
+    fn lives_for_the_body(self) -> bool {
+        if self.writes() != 0 || self.is_exposed() {
+            return false;
+        }
+        self.is_lent_arg() || (self.is_owned_capture() && self.moves() == 0)
+    }
+}
+
+/// Which rule walks need to run on the scanned body, with exact candidate counts for early
+/// termination once all candidates in a body have been processed.
+struct ScanSummary {
+    do_fuse: bool,
+    do_lend_calls: bool,
+    do_lend_user: bool,
+    has_lent_box: bool,
+    lend_temp_targets: u32,
+    user_lend_count: u32,
+    has_any_borrow: bool,
+}
+
+#[inline]
+fn has_counted_local(body: &Body) -> bool {
+    body.locals.iter().any(|(_, declaration)| {
+        matches!(declaration.kind, LocalKind::Temporary | LocalKind::User)
+            && is_counted(&declaration.ty)
+    })
+}
+
+#[inline]
+fn tally_one(locals: &mut [LocalScan], local: LocalId, touch: Touch) {
+    let info = &mut locals[local.0 as usize];
+    info.total += 1;
+    match touch {
+        Touch::Write | Touch::WriteNull => info.add_write(),
+        Touch::Move => info.add_move(),
+        Touch::Use => {}
+    }
+}
+
+#[inline]
+fn tally_operand(locals: &mut [LocalScan], operand: &Operand) {
+    match operand {
+        Operand::Copy(place, _) => locals[place.local.0 as usize].total += 1,
+        Operand::Move(place, _) if place.projections.contains(&Projection::Deref) => {
+            locals[place.local.0 as usize].total += 1;
+        }
+        Operand::Move(place, _) => {
+            let info = &mut locals[place.local.0 as usize];
+            info.total += 1;
+            info.add_move();
+        }
+        Operand::Constant(_) => {}
+    }
+}
+
+#[inline]
+fn tally_destination(locals: &mut [LocalScan], place: &Place) {
+    let info = &mut locals[place.local.0 as usize];
+    info.total += 1;
+    if place.projections.is_empty() {
+        info.add_write();
+    }
+}
+
+/// One pre-scan of `body` into `scratch.locals` and `scratch.whole_shares` (D1), returning
+/// `None` when the body holds no counted `Temporary` or `User` local. Computes exact gates so
+/// bodies with no eligible R2, R1 or R3 candidates skip those walks altogether.
+fn scan_into(body: &Body, mode: &Mode, scratch: &mut CountScratch) -> Option<ScanSummary> {
+    if !has_counted_local(body) {
+        return None;
+    }
+    let allow_fusion = mode.enables(Rule::Fusion);
+    let allow_immediates = mode.enables(Rule::Immediates);
+    let allow_lent = mode.enables(Rule::Lent);
+    let allow_last_use = mode.enables(Rule::LastUse);
+
+    scratch.locals.clear();
+    scratch.locals.reserve(body.locals.len());
+    let first_capture = body.argument_count + 1;
+    let last_capture = first_capture + body.capture_count;
+    let mut has_body_root = body.capture_count > 0;
+    for (local, declaration) in body.locals.iter() {
+        let index = local.0 as usize;
+        let mut flags = 0u32;
+        let counted = is_counted(&declaration.ty);
+        if counted {
+            flags |= FLAG_COUNTED;
+        }
+        match declaration.kind {
+            LocalKind::Temporary => flags |= FLAG_TEMP,
+            LocalKind::User => {
+                flags |= FLAG_USER;
+                if declaration
+                    .name
+                    .as_deref()
+                    .is_some_and(|name| name.contains('#'))
+                {
+                    flags |= FLAG_COMPILER_USER;
+                }
+            }
+            _ => {}
+        }
+        if counted
+            && index >= 1
+            && index <= body.argument_count
+            && !body.owned_arguments.owns(index - 1, body.argument_count)
+        {
+            flags |= FLAG_LENT_ARG | FLAG_LENT;
+            has_body_root = true;
+        }
+        if index >= first_capture
+            && index < last_capture
+            && body.capture_modes.get(index - first_capture) == Some(&CaptureMode::Owned)
+        {
+            flags |= FLAG_OWNED_CAPTURE;
+        }
+        scratch.locals.push(LocalScan { total: 0, flags });
+    }
+    scratch.whole_shares.clear();
+    let mut has_fuse_open = false;
+    let mut has_shares_for_lend = false;
+    let mut user_lend_count = 0u32;
+    let mut has_lends_temp_at_call = false;
+    let mut has_boxes = false;
+    let mut has_any_borrow = false;
+    let locals = &mut scratch.locals;
+    for (_, data) in body.blocks.iter() {
+        for statement in &data.statements {
+            match &statement.kind {
+                StatementKind::StorageLive(_)
+                | StatementKind::StorageDead(_)
+                | StatementKind::GroupStart(_)
+                | StatementKind::GroupEnd(_)
+                | StatementKind::AccessDepth { .. }
+                | StatementKind::EndAccesses { .. } => {}
+                StatementKind::Read(place)
+                | StatementKind::KeepShare(place)
+                | StatementKind::CheckInitialized { place, .. }
+                | StatementKind::BeginAccess { place, .. } => {
+                    locals[place.local.0 as usize].total += 1;
+                }
+                StatementKind::Destructure { source, parts, .. } => {
+                    let info = &mut locals[source.0 as usize];
+                    info.total += 1;
+                    info.add_move();
+                    for (_, part) in parts {
+                        let part_info = &mut locals[part.0 as usize];
+                        part_info.total += 1;
+                        part_info.add_write();
+                    }
+                }
+                StatementKind::Assign(place, rvalue) => match &**rvalue {
+                    Rvalue::Share(of) => {
+                        locals[of.local.0 as usize].total += 1;
+                        has_shares_for_lend = true;
+                        if place.projections.is_empty() {
+                            let dest = place.local;
+                            let dest_flags = {
+                                let info = &mut locals[dest.0 as usize];
+                                info.total += 1;
+                                info.add_write();
+                                if info.is_counted() {
+                                    if allow_fusion && info.is_fuse_kind() {
+                                        info.flags |= FLAG_FUSE_OPEN;
+                                        has_fuse_open = true;
+                                    }
+                                    if allow_lent && info.is_temp() {
+                                        info.flags |= FLAG_LEND_WRITE;
+                                    }
+                                }
+                                info.flags
+                            };
+                            if allow_lent
+                                && (dest_flags & (FLAG_USER | FLAG_COUNTED))
+                                    == (FLAG_USER | FLAG_COUNTED)
+                            {
+                                user_lend_count += 1;
+                            }
+                            if allow_last_use
+                                && of.projections.is_empty()
+                                && (dest_flags & FLAG_TEMP) != 0
+                            {
+                                let source_info = locals[of.local.0 as usize];
+                                if source_info.is_user_or_temp() && source_info.is_counted() {
+                                    scratch.whole_shares.push((dest, of.local));
+                                }
+                            }
+                        } else {
+                            locals[place.local.0 as usize].total += 1;
+                        }
+                    }
+                    Rvalue::Borrow {
+                        mutable, place: of, ..
+                    } => {
+                        let of_info = &mut locals[of.local.0 as usize];
+                        of_info.total += 1;
+                        of_info.flags |= FLAG_BORROWED;
+                        has_any_borrow = true;
+                        if *mutable {
+                            of_info.flags |= FLAG_EXPOSED;
+                        }
+                        tally_destination(locals, place);
+                    }
+                    Rvalue::Box(operand) => {
+                        tally_operand(locals, operand);
+                        tally_destination(locals, place);
+                        if place.projections.is_empty() {
+                            if allow_lent {
+                                if let Operand::Move(of, _) = operand {
+                                    if of.projections.is_empty() {
+                                        let dest_info = locals[place.local.0 as usize];
+                                        let of_info = locals[of.local.0 as usize];
+                                        if dest_info.is_temp()
+                                            && dest_info.is_counted()
+                                            && of_info.is_temp()
+                                            && of_info.is_counted()
+                                        {
+                                            locals[of.local.0 as usize].flags |=
+                                                FLAG_TEMP_HAND_OFF_SRC;
+                                            locals[place.local.0 as usize].flags |= FLAG_LEND_WRITE;
+                                        }
+                                    }
+                                }
+                            }
+                            if allow_immediates {
+                                let dest = &mut locals[place.local.0 as usize];
+                                if dest.is_counted() {
+                                    if dest.is_fuse_kind() {
+                                        dest.flags |= FLAG_FUSE_OPEN;
+                                        has_fuse_open = true;
+                                    }
+                                    if dest.is_temp() {
+                                        dest.flags |= FLAG_BOXED | FLAG_LEND_WRITE;
+                                        has_boxes = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Rvalue::Closure { captures, .. } => {
+                        for capture in captures {
+                            match capture {
+                                Capture::Owned(operand) => tally_operand(locals, operand),
+                                Capture::Borrowed(of) | Capture::Pointer(of) => {
+                                    let of_info = &mut locals[of.local.0 as usize];
+                                    of_info.total += 1;
+                                    of_info.flags |= FLAG_EXPOSED | FLAG_BORROWED;
+                                    has_any_borrow = true;
+                                }
+                            }
+                        }
+                        tally_destination(locals, place);
+                    }
+                    Rvalue::Use(operand @ Operand::Move(of, _))
+                    | Rvalue::Subtype(operand @ Operand::Move(of, _)) => {
+                        tally_operand(locals, operand);
+                        if allow_lent && !of.projections.contains(&Projection::Deref) {
+                            let of_info = locals[of.local.0 as usize];
+                            if of_info.is_lent_arg() {
+                                has_shares_for_lend = true;
+                                if place.projections.is_empty() {
+                                    let dest_info = locals[place.local.0 as usize];
+                                    if dest_info.is_user() && dest_info.is_counted() {
+                                        user_lend_count += 1;
+                                    }
+                                }
+                            } else if of.projections.is_empty()
+                                && place.projections.is_empty()
+                                && of_info.is_temp()
+                                && of_info.is_counted()
+                            {
+                                let dest_info = locals[place.local.0 as usize];
+                                if dest_info.is_temp() && dest_info.is_counted() {
+                                    locals[of.local.0 as usize].flags |= FLAG_TEMP_HAND_OFF_SRC;
+                                    locals[place.local.0 as usize].flags |= FLAG_LEND_WRITE;
+                                }
+                            }
+                        }
+                        tally_destination(locals, place);
+                    }
+                    Rvalue::WrapNullable(operand @ Operand::Move(of, _)) => {
+                        tally_operand(locals, operand);
+                        if allow_lent && of.projections.is_empty() && place.projections.is_empty() {
+                            let of_info = locals[of.local.0 as usize];
+                            let dest_info = locals[place.local.0 as usize];
+                            if of_info.is_temp()
+                                && of_info.is_counted()
+                                && dest_info.is_temp()
+                                && dest_info.is_counted()
+                            {
+                                locals[of.local.0 as usize].flags |= FLAG_TEMP_HAND_OFF_SRC;
+                                locals[place.local.0 as usize].flags |= FLAG_LEND_WRITE;
+                            }
+                        }
+                        tally_destination(locals, place);
+                    }
+                    other => {
+                        visit_rvalue(other, |local, touch| tally_one(locals, local, touch));
+                        tally_destination(locals, place);
+                    }
+                },
+            }
+        }
+        match &data.terminator.kind {
+            TerminatorKind::Goto(_) | TerminatorKind::Return | TerminatorKind::Unreachable => {}
+            TerminatorKind::Drop { place, .. } => {
+                let info = &mut locals[place.local.0 as usize];
+                info.total += 1;
+                if place.projections.is_empty() {
+                    info.flags |= FLAG_DROPPED;
+                }
+            }
+            TerminatorKind::SwitchInt { value, .. } => tally_operand(locals, value),
+            TerminatorKind::Remembered {
+                composer,
+                destination,
+                ..
+            } => {
+                tally_operand(locals, composer);
+                tally_destination(locals, destination);
+            }
+            call @ TerminatorKind::Call {
+                callee,
+                arguments,
+                destination,
+                ..
+            } => {
+                if let Callee::Value(place, _) = callee {
+                    locals[place.local.0 as usize].total += 1;
+                }
+                let may_lend_call = (allow_lent || allow_immediates) && may_lend_arguments(callee);
+                for (position, argument) in arguments.iter().enumerate() {
+                    tally_operand(locals, argument);
+                    if may_lend_call {
+                        if let Operand::Move(place, _) = argument {
+                            if place.projections.is_empty()
+                                && locals[place.local.0 as usize].is_temp()
+                                && lends_argument(call, position)
+                            {
+                                locals[place.local.0 as usize].flags |= FLAG_LENT_CALL_ARG;
+                                has_lends_temp_at_call = true;
+                            }
+                        }
+                    }
+                }
+                tally_destination(locals, destination);
+                if allow_fusion {
+                    if let (Callee::Builtin(builtin), Some(result)) =
+                        (callee, destination.as_local())
+                    {
+                        if shares_out_an_element(*builtin) {
+                            let info = &mut locals[result.0 as usize];
+                            if info.is_counted() && info.is_fuse_kind() {
+                                info.flags |= FLAG_FUSE_OPEN;
+                                has_fuse_open = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let do_fuse = has_fuse_open && scratch.locals.iter().any(|info| info.is_fuse_candidate());
+    let mut has_lent_box = false;
+    let mut lend_temp_targets = 0u32;
+    let check_lend_temps = has_lends_temp_at_call
+        && ((allow_lent && has_shares_for_lend) || (allow_immediates && has_boxes));
+    if check_lend_temps {
+        const LEND_TARGET: u32 = FLAG_LEND_WRITE | FLAG_LENT_CALL_ARG | FLAG_COUNTED | FLAG_TEMP;
+        const BOX_CALL_ARG: u32 = FLAG_BOXED | FLAG_LENT_CALL_ARG;
+        for info in &scratch.locals {
+            if (info.flags & LEND_TARGET) == LEND_TARGET
+                && info.writes() == 1
+                && info.total == 2
+                && info.moves() == 1
+            {
+                lend_temp_targets += 1;
+                if allow_immediates && (info.flags & BOX_CALL_ARG) == BOX_CALL_ARG {
+                    has_lent_box = true;
+                }
+            }
+        }
+    }
+    let do_lend_calls = lend_temp_targets > 0;
+    let do_lend_user = allow_lent && user_lend_count > 0 && has_body_root;
+    Some(ScanSummary {
+        do_fuse,
+        do_lend_calls,
+        do_lend_user,
+        has_lent_box,
+        lend_temp_targets,
+        user_lend_count,
+        has_any_borrow,
+    })
+}
+
+/// A decided lending (R1 of D6): the local made lent, the statement that writes it (a share or
+/// a move of another lent temporary, turned into an uncounted copy; none for a word made from
+/// a known immediate, which is written as it was), and its direct alias parent for R3's
+/// `alias_roots`.
+#[derive(Clone, Copy)]
 struct Lending {
     local: LocalId,
     write: Option<(BlockId, usize)>,
+    parent: LocalId,
+}
+
+/// One candidate temporary tracked during [`lend`]: either a share chain (`at > 0`) or a known
+/// immediate (`at == 0`).
+#[derive(Clone, Copy)]
+struct LendEntry {
+    local: LocalId,
+    at: u32,
+    share_block: BlockId,
+    share_stmt: u32,
+    /// Previous entry in `scratch.lend_entries` (`u32::MAX` for the root share).
+    hop_prev: u32,
+    hop_block: BlockId,
+    hop_stmt: u32,
+    parent: LocalId,
 }
 
 /// Whether the projections of `place` keep what its root holds reachable and unchanged
@@ -1033,69 +1580,96 @@ fn stable_projections_of_any(body: &Body, types: &TypeTable, place: &Place) -> b
     true
 }
 
-/// Whether `local` is a root that lives, unchanged, for the whole body (D5, (a) and (b)): a
-/// lent argument never written or exposed (even if composed MIR moves it, e.g. a generic
-/// override's prologue binding it to a `val`), or an owned capture the body never writes, moves
-/// or exposes.
-fn lives_for_the_body(
+/// The direct alias parent of a known immediate `Box(operand)` for R3's `alias_roots`.
+#[inline]
+fn box_alias_parent(rvalue: &Rvalue, destination: LocalId) -> LocalId {
+    match rvalue {
+        Rvalue::Box(Operand::Copy(of, _) | Operand::Move(of, _)) if of.local != destination => {
+            of.local
+        }
+        _ => NO_LOCAL,
+    }
+}
+
+/// R1(b) alone when the body has no call that lends a temporary: checks only `User` bindings
+/// rooted at a lent argument or owned capture, in run order so decision numbering matches
+/// [`lend`].
+#[allow(clippy::too_many_arguments)]
+fn lend_user_only(
+    file: &MirFile,
+    id: BodyId,
     body: &Body,
-    local: LocalId,
-    writes: &[u32],
-    moves: &[u32],
-    exposed: &[bool],
-) -> bool {
-    let index = local.0 as usize;
-    if writes[index] != 0 || exposed[index] {
-        return false;
-    }
-    if is_lent_argument(body, local) {
-        return true;
-    }
-    if moves[index] != 0 {
-        return false;
-    }
-    let first_capture = body.argument_count + 1;
-    index >= first_capture
-        && index < first_capture + body.capture_count
-        && body.capture_modes.get(index - first_capture) == Some(&CaptureMode::Owned)
-}
-
-/// Whether R1 could lend something in `body`: a call moves a counted temporary for a
-/// parameter it lends (a), or the body has a counted binding and a root that lives for the
-/// whole of it (b). The terminators and the locals say so, before any statement is read: a
-/// body that fails this gate is neither walked for R1 nor scanned for what only R1 reads.
-fn may_lend(body: &Body, mode: &Mode) -> bool {
-    if !mode.enables(Rule::Lent) && !mode.enables(Rule::Immediates) {
-        return false;
-    }
-    let lends = body
-        .blocks
-        .iter()
-        .any(|(_, data)| match &data.terminator.kind {
-            call @ TerminatorKind::Call {
-                callee, arguments, ..
-            } if may_lend_arguments(callee) => {
-                arguments.iter().enumerate().any(|(position, argument)| {
-                    matches!(argument, Operand::Move(place, _)
-                    if place.projections.is_empty()
-                        && body.locals[place.local].kind == LocalKind::Temporary)
-                        && lends_argument(call, position)
-                })
+    continued: &[bool],
+    mode: &Mode,
+    decisions: &Decisions,
+    mut remaining_users: u32,
+    scratch: &mut CountScratch,
+) {
+    let types = &file.types;
+    let locals = &scratch.locals;
+    'runs: for first in 0..body.blocks.len() {
+        if continued[first] {
+            continue;
+        }
+        let mut block = BlockId(first as u32);
+        loop {
+            let data = &body.blocks[block];
+            for (index, statement) in data.statements.iter().enumerate() {
+                let StatementKind::Assign(place, rvalue) = &statement.kind else {
+                    continue;
+                };
+                let Some(local) = place.as_local() else {
+                    continue;
+                };
+                let info = locals[local.0 as usize];
+                if !info.is_user() || !info.is_counted() {
+                    continue;
+                }
+                let source = match &**rvalue {
+                    Rvalue::Share(source) => source,
+                    Rvalue::Use(Operand::Move(source, _))
+                    | Rvalue::Subtype(Operand::Move(source, _))
+                        if !source.projections.contains(&Projection::Deref)
+                            && locals[source.local.0 as usize].is_lent_arg() =>
+                    {
+                        source
+                    }
+                    _ => continue,
+                };
+                remaining_users = remaining_users.saturating_sub(1);
+                if info.writes() == 1
+                    && info.moves() == 0
+                    && !info.is_exposed()
+                    && !info.is_fused()
+                    && locals[source.local.0 as usize].lives_for_the_body()
+                    && stable_projections(body, types, source)
+                    && decisions.decide(mode, Rule::Lent, || {
+                        describe(file, id, body, (block, Some(index)))
+                    })
+                {
+                    scratch.lendings.push(Lending {
+                        local,
+                        write: Some((block, index)),
+                        parent: if source.local != local {
+                            source.local
+                        } else {
+                            NO_LOCAL
+                        },
+                    });
+                }
+                if remaining_users == 0 {
+                    break 'runs;
+                }
             }
-            _ => false,
-        });
-    let binds = mode.enables(Rule::Lent)
-        && (body.capture_count > 0
-            || (1..=body.argument_count)
-                .any(|index| is_lent_argument(body, LocalId(index as u32))))
-        && body.locals.iter().any(|(_, declaration)| {
-            declaration.kind == LocalKind::User && is_counted(&declaration.ty)
-        });
-    lends || binds
+            match continued_successor(&data.terminator.kind, continued) {
+                Some(next) => block = next,
+                None => break,
+            }
+        }
+    }
 }
 
-/// R1 of D6, lent arguments and lent locals from stable places (D5), in one pre-scan of the
-/// body and one walk of each run:
+/// R1 of D6, lent arguments and lent locals from stable places (D5), in one walk of each run:
 ///
 /// - (a) a temporary `t = share P` whose only use is as an argument a call of the same run
 ///   lends, `P` being stable at the call, is an uncounted copy: the caller holds no count of
@@ -1107,8 +1681,9 @@ fn may_lend(body: &Body, mode: &Mode) -> bool {
 /// A root that is a local of the body is stable from the read to the call when it is not
 /// exposed (no `&mut` of a place rooted at it, no capture of it by borrow or by pointer) and
 /// nothing between them, nor another argument of the call, writes it whole or in part, moves
-/// it, drops it or takes it apart. Positions are counted along the walk, so each test is a
-/// comparison: the walk is linear in the body's statements.
+/// it, drops it or takes it apart. Positions are stamped into a monotonically-clocked table
+/// only while a share candidate is open in the run, so statements outside a candidate window
+/// do no change-stamping work.
 #[allow(clippy::too_many_arguments)]
 fn lend(
     file: &MirFile,
@@ -1117,149 +1692,272 @@ fn lend(
     continued: &[bool],
     mode: &Mode,
     decisions: &Decisions,
-    scan: &Scan,
-    fused: &[Fusion],
-) -> Vec<Lending> {
+    summary: &ScanSummary,
+    scratch: &mut CountScratch,
+) {
     let types = &file.types;
     let count = body.locals.len();
     let allow_lent = mode.enables(Rule::Lent);
     let allow_immediates = mode.enables(Rule::Immediates);
-    if !(allow_lent && scan.shares) && !(allow_immediates && scan.boxes) {
-        return Vec::new();
+    let has_lent_box = summary.has_lent_box;
+    let mut remaining_targets = summary.lend_temp_targets;
+    let mut remaining_users = if summary.do_lend_user {
+        summary.user_lend_count
+    } else {
+        0
+    };
+    if scratch.lend_clock > u32::MAX / 2 {
+        scratch.changed.fill(0);
+        scratch.lend_clock = 0;
     }
-    let (total, writes, moves, exposed) = (&scan.total, &scan.writes, &scan.moves, &scan.exposed);
-    let mut buffer: Vec<(LocalId, Touch)> = Vec::new();
-    let mut is_fused = vec![false; count];
-    for fusion in fused {
-        is_fused[fusion.local.0 as usize] = true;
+    if scratch.changed.len() < count {
+        scratch.changed.resize(count, 0);
     }
-    let mut lendings = Vec::new();
-    // The position of the last change of each local (a write whole or in part, a move, a drop,
-    // a destructuring), along the walk; and each candidate temporary's share.
-    let mut changed = vec![0u32; count];
-    let mut shared: Vec<Option<(u32, BlockId, usize)>> = vec![None; count];
-    // A candidate temporary moved whole into another one (a receiver's upcast): the temporary
-    // it came from and the statement of the move. The newer one stands for the share.
-    let mut handed: Vec<Option<(LocalId, BlockId, usize)>> = vec![None; count];
-    // The temporaries that hold a word made from a known immediate, which owns nothing.
-    let mut immediate = vec![false; count];
-    let mut now = 0u32;
+    if scratch.temp_state.len() < count {
+        scratch.temp_state.resize(count, 0);
+    }
+    scratch.lend_entries.clear();
+    scratch.touched_temps.clear();
+
+    let locals = &scratch.locals;
+    let changed = &mut scratch.changed;
+    let temp_state = &mut scratch.temp_state;
+    let entries = &mut scratch.lend_entries;
+    let touched = &mut scratch.touched_temps;
+    let lendings = &mut scratch.lendings;
+    let mut now = scratch.lend_clock;
+
     let change = |changed: &mut [u32], place: &Place, now: u32| {
         if !place.projections.contains(&Projection::Deref) {
             changed[place.local.0 as usize] = now;
         }
     };
-    for index in 0..body.blocks.len() {
-        if continued[index] {
+
+    'runs: for first in 0..body.blocks.len() {
+        if continued[first] {
             continue;
         }
-        let run_start = now + 1;
-        let mut block = BlockId(index as u32);
+        now += 1;
+        let run_start = now;
+        let mut open_shares = 0u32;
+        let mut block = BlockId(first as u32);
         loop {
             let data = &body.blocks[block];
             for (index, statement) in data.statements.iter().enumerate() {
-                now += 1;
                 match &statement.kind {
                     StatementKind::Assign(place, rvalue) => {
-                        // What the rvalue moves out of, whole or in part, is changed.
-                        buffer.clear();
-                        touch_rvalue(rvalue, &mut buffer);
-                        for (moved, touch) in &buffer {
-                            if *touch == Touch::Move {
+                        if open_shares > 0 {
+                            now += 1;
+                            visit_rvalue_moves(rvalue, |moved| {
                                 changed[moved.0 as usize] = now;
-                            }
+                            });
+                            change(changed, place, now);
                         }
-                        change(&mut changed, place, now);
-                        let Some(local) = place.as_local() else {
-                            continue;
-                        };
-                        let slot = local.0 as usize;
-                        let declaration = &body.locals[local];
-                        if writes[slot] != 1 || is_fused[slot] || !is_counted(&declaration.ty) {
-                            continue;
-                        }
-                        let passed_on = declaration.kind == LocalKind::Temporary
-                            && total[slot] == 2
-                            && moves[slot] == 1;
-                        let source = match &**rvalue {
-                            Rvalue::Share(source) if allow_lent => source,
-                            // A lent argument moved into a `val` local (such as a generic
-                            // override's prologue binding a class type-parameter word): the
-                            // caller keeps the argument alive for the whole body.
-                            Rvalue::Use(Operand::Move(source, _))
-                            | Rvalue::Subtype(Operand::Move(source, _))
-                                if allow_lent
-                                    && declaration.kind == LocalKind::User
-                                    && !source.projections.contains(&Projection::Deref)
-                                    && is_lent_argument(body, source.local) =>
-                            {
-                                source
-                            }
-                            // A candidate handed whole to another temporary of the run (a
-                            // receiver's upcast, a counted value boxed to `Any`/`Any?`, or
-                            // wrapped as a nullable pointer — all word-value identities). Only
-                            // counted sources match here so boxing a moved immediate scalar falls
-                            // through to `is_known_immediate` below.
-                            Rvalue::Use(Operand::Move(moved, _))
-                            | Rvalue::Subtype(Operand::Move(moved, _))
-                            | Rvalue::Box(Operand::Move(moved, _))
-                            | Rvalue::WrapNullable(Operand::Move(moved, _))
-                                if allow_lent
-                                    && passed_on
-                                    && moved
-                                        .as_local()
-                                        .is_some_and(|from| is_counted(&body.locals[from].ty)) =>
-                            {
-                                let from = moved.local;
-                                if let Some((at, _, _)) = shared[from.0 as usize] {
-                                    if at >= run_start {
-                                        shared[slot] = shared[from.0 as usize];
-                                        handed[slot] = Some((from, block, index));
+                        let mut handled_hand_off = false;
+                        if let Some(local) = place.as_local() {
+                            let slot = local.0 as usize;
+                            let info = locals[slot];
+                            if info.is_counted() {
+                                if info.writes() == 1 && !info.is_fused() {
+                                    let passed_on = info.is_temp()
+                                        && info.total == 2
+                                        && info.moves() == 1
+                                        && info.may_reach_lent_call();
+                                    match &**rvalue {
+                                        Rvalue::Share(source) if allow_lent => {
+                                            if passed_on {
+                                                if open_shares == 0 {
+                                                    now += 1;
+                                                }
+                                                let entry_index = entries.len() as u32;
+                                                entries.push(LendEntry {
+                                                    local,
+                                                    at: now,
+                                                    share_block: block,
+                                                    share_stmt: index as u32,
+                                                    hop_prev: u32::MAX,
+                                                    hop_block: block,
+                                                    hop_stmt: index as u32,
+                                                    parent: if source.local != local {
+                                                        source.local
+                                                    } else {
+                                                        NO_LOCAL
+                                                    },
+                                                });
+                                                temp_state[slot] = entry_index + 1;
+                                                touched.push(local);
+                                                open_shares += 1;
+                                            } else if info.is_user() {
+                                                remaining_users = remaining_users.saturating_sub(1);
+                                                if info.moves() == 0
+                                                    && !info.is_exposed()
+                                                    && locals[source.local.0 as usize]
+                                                        .lives_for_the_body()
+                                                    && stable_projections(body, types, source)
+                                                    && decisions.decide(mode, Rule::Lent, || {
+                                                        describe(
+                                                            file,
+                                                            id,
+                                                            body,
+                                                            (block, Some(index)),
+                                                        )
+                                                    })
+                                                {
+                                                    lendings.push(Lending {
+                                                        local,
+                                                        write: Some((block, index)),
+                                                        parent: if source.local != local {
+                                                            source.local
+                                                        } else {
+                                                            NO_LOCAL
+                                                        },
+                                                    });
+                                                }
+                                            }
+                                        }
+                                        // A lent argument moved into a `val` local (such as a
+                                        // generic override's prologue binding a class
+                                        // type-parameter word): the caller keeps the argument
+                                        // alive for the whole body.
+                                        Rvalue::Use(Operand::Move(source, _))
+                                        | Rvalue::Subtype(Operand::Move(source, _))
+                                            if allow_lent
+                                                && info.is_user()
+                                                && !source
+                                                    .projections
+                                                    .contains(&Projection::Deref)
+                                                && locals[source.local.0 as usize]
+                                                    .is_lent_arg() =>
+                                        {
+                                            remaining_users = remaining_users.saturating_sub(1);
+                                            if info.moves() == 0
+                                                && !info.is_exposed()
+                                                && locals[source.local.0 as usize]
+                                                    .lives_for_the_body()
+                                                && stable_projections(body, types, source)
+                                                && decisions.decide(mode, Rule::Lent, || {
+                                                    describe(file, id, body, (block, Some(index)))
+                                                })
+                                            {
+                                                lendings.push(Lending {
+                                                    local,
+                                                    write: Some((block, index)),
+                                                    parent: if source.local != local {
+                                                        source.local
+                                                    } else {
+                                                        NO_LOCAL
+                                                    },
+                                                });
+                                            }
+                                        }
+                                        // A candidate handed whole to another temporary of the
+                                        // run (a receiver's upcast, a counted value boxed to
+                                        // `Any`/`Any?`, or wrapped as a nullable pointer — all
+                                        // word-value identities). Only counted sources match here
+                                        // so boxing a moved immediate scalar falls through to
+                                        // `is_known_immediate` below.
+                                        Rvalue::Use(Operand::Move(moved, _))
+                                        | Rvalue::Subtype(Operand::Move(moved, _))
+                                        | Rvalue::Box(Operand::Move(moved, _))
+                                        | Rvalue::WrapNullable(Operand::Move(moved, _))
+                                            if allow_lent
+                                                && passed_on
+                                                && moved.as_local().is_some_and(|from| {
+                                                    locals[from.0 as usize].is_counted()
+                                                }) =>
+                                        {
+                                            let from = moved.local;
+                                            let from_state = temp_state[from.0 as usize];
+                                            if from_state != 0 {
+                                                let prev = entries[(from_state - 1) as usize];
+                                                if prev.at >= run_start {
+                                                    let entry_index = entries.len() as u32;
+                                                    entries.push(LendEntry {
+                                                        local,
+                                                        at: prev.at,
+                                                        share_block: prev.share_block,
+                                                        share_stmt: prev.share_stmt,
+                                                        hop_prev: from_state - 1,
+                                                        hop_block: block,
+                                                        hop_stmt: index as u32,
+                                                        parent: if from != local {
+                                                            from
+                                                        } else {
+                                                            NO_LOCAL
+                                                        },
+                                                    });
+                                                    temp_state[slot] = entry_index + 1;
+                                                    touched.push(local);
+                                                    temp_state[from.0 as usize] = 0;
+                                                    handled_hand_off = true;
+                                                }
+                                            }
+                                        }
+                                        // A word that owns nothing: lent wherever it is passed.
+                                        rvalue
+                                            if passed_on
+                                                && allow_immediates
+                                                && info.is_lent_call_arg()
+                                                && is_known_immediate(body, types, rvalue) =>
+                                        {
+                                            let entry_index = entries.len() as u32;
+                                            entries.push(LendEntry {
+                                                local,
+                                                at: 0,
+                                                share_block: block,
+                                                share_stmt: index as u32,
+                                                hop_prev: u32::MAX,
+                                                hop_block: block,
+                                                hop_stmt: index as u32,
+                                                parent: box_alias_parent(rvalue, local),
+                                            });
+                                            temp_state[slot] = entry_index + 1;
+                                            touched.push(local);
+                                        }
+                                        _ => {}
+                                    }
+                                } else if remaining_users > 0
+                                    && allow_lent
+                                    && info.is_user()
+                                    && matches!(
+                                        &**rvalue,
+                                        Rvalue::Share(_)
+                                            | Rvalue::Use(Operand::Move(..))
+                                            | Rvalue::Subtype(Operand::Move(..))
+                                    )
+                                {
+                                    // Keep `remaining_users` exact for multi-write or fused `User`
+                                    // bindings counted in `scan_into`.
+                                    let is_user_lend = match &**rvalue {
+                                        Rvalue::Share(_) => true,
+                                        Rvalue::Use(Operand::Move(source, _))
+                                        | Rvalue::Subtype(Operand::Move(source, _)) => {
+                                            !source.projections.contains(&Projection::Deref)
+                                                && locals[source.local.0 as usize].is_lent_arg()
+                                        }
+                                        _ => false,
+                                    };
+                                    if is_user_lend {
+                                        remaining_users = remaining_users.saturating_sub(1);
                                     }
                                 }
-                                continue;
                             }
-                            // A word that owns nothing: lent wherever it is passed.
-                            rvalue
-                                if passed_on
-                                    && allow_immediates
-                                    && is_known_immediate(body, types, rvalue) =>
-                            {
-                                immediate[slot] = true;
-                                continue;
-                            }
-                            _ => continue,
-                        };
-                        match declaration.kind {
-                            // (a): decided at the call that moves it.
-                            LocalKind::Temporary if total[slot] == 2 && moves[slot] == 1 => {
-                                shared[slot] = Some((now, block, index));
-                            }
-                            // (b): decided here, from the pre-scan's facts.
-                            LocalKind::User
-                                if moves[slot] == 0
-                                    && !exposed[slot]
-                                    && lives_for_the_body(
-                                        body,
-                                        source.local,
-                                        writes,
-                                        moves,
-                                        exposed,
-                                    )
-                                    && stable_projections(body, types, source)
-                                    && decisions.decide(mode, Rule::Lent, || {
-                                        describe(file, id, body, (block, Some(index)))
-                                    }) =>
-                            {
-                                lendings.push(Lending {
-                                    local,
-                                    write: Some((block, index)),
-                                });
-                            }
-                            _ => {}
+                        }
+                        // Any open share temporary moved by this statement (other than a hand-off
+                        // already transferred above) has spent its single move and can never reach
+                        // a later call.
+                        if open_shares > 0 && !handled_hand_off {
+                            visit_rvalue_moves(rvalue, |moved| {
+                                let state = temp_state[moved.0 as usize];
+                                if state != 0 && entries[(state - 1) as usize].at >= run_start {
+                                    temp_state[moved.0 as usize] = 0;
+                                    open_shares -= 1;
+                                }
+                            });
                         }
                     }
-                    StatementKind::Destructure { source, parts, .. } => {
+                    StatementKind::Destructure { source, parts, .. } if open_shares > 0 => {
+                        now += 1;
                         changed[source.0 as usize] = now;
                         for (_, part) in parts {
                             changed[part.0 as usize] = now;
@@ -1268,111 +1966,184 @@ fn lend(
                     _ => {}
                 }
             }
-            now += 1;
             match &data.terminator.kind {
-                call @ TerminatorKind::Call {
+                TerminatorKind::Call {
                     callee,
                     arguments,
                     destination,
                     ..
                 } => {
-                    // What the call moves is changed by it: stamped before the decisions, so
-                    // that a root another argument of the call moves is not stable at it,
-                    // without a scan of the arguments for each of them (a call of thousands
-                    // of arguments would be quadratic).
-                    for argument in arguments {
-                        if let Operand::Move(place, _) = argument {
-                            change(&mut changed, place, now);
-                        }
-                    }
-                    if may_lend_arguments(callee) {
-                        for (position, argument) in arguments.iter().enumerate() {
-                            let Operand::Move(place, _) = argument else {
-                                continue;
-                            };
-                            let Some(temporary) = place.as_local() else {
-                                continue;
-                            };
-                            // A word made from an immediate owns nothing: no count to hold
-                            // for the call, no record, nothing to release after it.
-                            if immediate[temporary.0 as usize] {
-                                if lends_argument(call, position)
-                                    && decisions.decide(mode, Rule::Immediates, || {
-                                        describe(file, id, body, (block, None))
+                    if open_shares > 0 || has_lent_box {
+                        let lends_call = may_lend_arguments(callee);
+                        if !lends_call {
+                            if open_shares > 0 {
+                                now += 1;
+                                for argument in arguments {
+                                    if let Operand::Move(place, _) = argument {
+                                        change(changed, place, now);
+                                        if place.projections.is_empty() {
+                                            let state = temp_state[place.local.0 as usize];
+                                            if state != 0
+                                                && entries[(state - 1) as usize].at >= run_start
+                                            {
+                                                temp_state[place.local.0 as usize] = 0;
+                                                open_shares -= 1;
+                                            }
+                                        }
+                                    }
+                                }
+                                if open_shares > 0 {
+                                    change(changed, destination, now);
+                                }
+                            }
+                        } else {
+                            // Fast path for the common single-argument call moving the sole open
+                            // share temporary: no other argument can move its root.
+                            let single_open_move = open_shares == 1
+                                && arguments.len() == 1
+                                && matches!(
+                                    &arguments[0],
+                                    Operand::Move(place, _)
+                                        if place.projections.is_empty()
+                                            && temp_state[place.local.0 as usize] != 0
+                                            && entries[(temp_state[place.local.0 as usize] - 1)
+                                                as usize]
+                                                .at
+                                                >= run_start
+                                );
+                            if open_shares > 0 && !single_open_move {
+                                now += 1;
+                                for argument in arguments {
+                                    if let Operand::Move(place, _) = argument {
+                                        change(changed, place, now);
+                                    }
+                                }
+                            }
+                            for argument in arguments {
+                                let Operand::Move(place, _) = argument else {
+                                    continue;
+                                };
+                                let Some(temporary) = place.as_local() else {
+                                    continue;
+                                };
+                                let state = temp_state[temporary.0 as usize];
+                                if state == 0 {
+                                    continue;
+                                }
+                                let entry_index = (state - 1) as usize;
+                                let entry = entries[entry_index];
+                                let is_lent_arg = locals[temporary.0 as usize].is_lent_call_arg();
+                                if is_lent_arg {
+                                    remaining_targets = remaining_targets.saturating_sub(1);
+                                }
+                                // A word made from an immediate owns nothing: no count to hold
+                                // for the call, no record, nothing to release after it.
+                                if entry.at == 0 {
+                                    temp_state[temporary.0 as usize] = 0;
+                                    if is_lent_arg
+                                        && decisions.decide(mode, Rule::Immediates, || {
+                                            describe(file, id, body, (block, None))
+                                        })
+                                    {
+                                        lendings.push(Lending {
+                                            local: temporary,
+                                            write: None,
+                                            parent: entry.parent,
+                                        });
+                                    }
+                                    continue;
+                                }
+                                // Every `temp_state` temporary has `moves == 1`: this call spends
+                                // its unique move.
+                                temp_state[temporary.0 as usize] = 0;
+                                if entry.at < run_start {
+                                    continue;
+                                }
+                                open_shares -= 1;
+                                if !is_lent_arg {
+                                    continue;
+                                }
+                                let StatementKind::Assign(_, rvalue) = &body.blocks
+                                    [entry.share_block]
+                                    .statements[entry.share_stmt as usize]
+                                    .kind
+                                else {
+                                    continue;
+                                };
+                                let Rvalue::Share(source) = &**rvalue else {
+                                    continue;
+                                };
+                                let root = source.local;
+                                let root_info = locals[root.0 as usize];
+                                let stable_root = root_info.lives_for_the_body()
+                                    || (root_info.is_user_or_temp()
+                                        && !root_info.is_exposed()
+                                        && !root_info.is_fused()
+                                        && changed[root.0 as usize] <= entry.at
+                                        && destination.local != root);
+                                if stable_root
+                                    && stable_projections(body, types, source)
+                                    && decisions.decide(mode, Rule::Lent, || {
+                                        describe(
+                                            file,
+                                            id,
+                                            body,
+                                            (entry.share_block, Some(entry.share_stmt as usize)),
+                                        )
                                     })
                                 {
-                                    lendings.push(Lending {
-                                        local: temporary,
-                                        write: None,
-                                    });
+                                    // The temporaries the share was handed through, then its own.
+                                    let mut cursor = entry_index;
+                                    loop {
+                                        let step = entries[cursor];
+                                        if step.hop_prev == u32::MAX {
+                                            lendings.push(Lending {
+                                                local: step.local,
+                                                write: Some((
+                                                    step.share_block,
+                                                    step.share_stmt as usize,
+                                                )),
+                                                parent: step.parent,
+                                            });
+                                            break;
+                                        }
+                                        lendings.push(Lending {
+                                            local: step.local,
+                                            write: Some((step.hop_block, step.hop_stmt as usize)),
+                                            parent: step.parent,
+                                        });
+                                        cursor = step.hop_prev as usize;
+                                    }
                                 }
-                                continue;
                             }
-                            let Some((at, share_block, share_index)) = shared[temporary.0 as usize]
-                            else {
-                                continue;
-                            };
-                            if at < run_start || !lends_argument(call, position) {
-                                continue;
-                            }
-                            let StatementKind::Assign(_, rvalue) =
-                                &body.blocks[share_block].statements[share_index].kind
-                            else {
-                                continue;
-                            };
-                            let Rvalue::Share(source) = &**rvalue else {
-                                continue;
-                            };
-                            let root = source.local;
-                            let slot = root.0 as usize;
-                            let stable_root =
-                                lives_for_the_body(body, root, writes, moves, exposed)
-                                    || (matches!(
-                                        body.locals[root].kind,
-                                        LocalKind::User | LocalKind::Temporary
-                                    ) && !exposed[slot]
-                                        && !is_fused[slot]
-                                        && changed[slot] <= at
-                                        && destination.local != root);
-                            if stable_root
-                                && stable_projections(body, types, source)
-                                && decisions.decide(mode, Rule::Lent, || {
-                                    describe(file, id, body, (share_block, Some(share_index)))
-                                })
-                            {
-                                // The temporaries the share was handed through, then its own.
-                                let mut local = temporary;
-                                while let Some((from, hop_block, hop_index)) =
-                                    handed[local.0 as usize]
-                                {
-                                    lendings.push(Lending {
-                                        local,
-                                        write: Some((hop_block, hop_index)),
-                                    });
-                                    local = from;
-                                }
-                                lendings.push(Lending {
-                                    local,
-                                    write: Some((share_block, share_index)),
-                                });
+                            if open_shares > 0 {
+                                change(changed, destination, now);
                             }
                         }
                     }
-                    change(&mut changed, destination, now);
                 }
-                TerminatorKind::Drop { place, .. } => change(&mut changed, place, now),
-                TerminatorKind::Remembered { destination, .. } => {
-                    change(&mut changed, destination, now)
+                TerminatorKind::Drop { place, .. }
+                | TerminatorKind::Remembered {
+                    destination: place, ..
+                } if open_shares > 0 => {
+                    now += 1;
+                    change(changed, place, now);
                 }
                 _ => {}
             }
-            match data.terminator.kind.successors().as_slice() {
-                [next] if continued[next.0 as usize] => block = *next,
-                _ => break,
+            if remaining_targets == 0 && remaining_users == 0 {
+                break 'runs;
+            }
+            match continued_successor(&data.terminator.kind, continued) {
+                Some(next) => block = next,
+                None => break,
             }
         }
     }
-    lendings
+    scratch.lend_clock = now;
+    for local in touched.drain(..) {
+        temp_state[local.0 as usize] = 0;
+    }
 }
 
 /// Whether some call of `body` lends an argument it moves: what the conventions rewrite.
@@ -1677,27 +2448,40 @@ enum Origin {
 }
 
 /// A decided fusion: the temporary made lent, its share statement turned into an uncounted
-/// copy (none for an immediate or an element), and the block whose drop of it goes.
+/// copy (none for an immediate or an element), the block whose drop of it goes, and its direct
+/// alias parent for R3's `alias_roots`.
+#[derive(Clone, Copy)]
 struct Fusion {
     local: LocalId,
     share: Option<(BlockId, usize)>,
     drop: BlockId,
+    parent: LocalId,
 }
 
 /// A temporary whose window is open in the current run.
+#[derive(Clone, Copy)]
 struct Candidate {
+    local: LocalId,
     origin: Origin,
-    /// Where it was written: a statement, or the terminator of a block (`None`).
-    written: (BlockId, Option<usize>),
-    /// Its mentions in the run so far, its write included.
-    seen: usize,
     /// Its last use was the operand of a built-in that reads first, then releases: only its
     /// drop may follow.
     finished: bool,
+    /// Where it was written: a statement (`written_stmt != u32::MAX`), or the terminator of
+    /// `written_block` (`written_stmt == u32::MAX`).
+    written_block: BlockId,
+    written_stmt: u32,
+    /// Its mentions in the run so far, its write included.
+    seen: u32,
+    /// Head of the singly-linked list of borrow aliases in [`Windows::aliases`] (`u32::MAX`
+    /// for none).
+    first_alias: u32,
+    /// Direct alias parent local for R3's `alias_roots`.
+    parent: LocalId,
 }
 
 /// Whether `ty` is a scalar a word holds as an immediate: at most 32 bits (D6 of
 /// `uniform-words`).
+#[inline]
 fn is_immediate_scalar(ty: &Type) -> bool {
     matches!(
         ty,
@@ -1709,13 +2493,25 @@ fn is_immediate_scalar(ty: &Type) -> bool {
 /// `null` (D6, known immediates).
 pub fn is_known_immediate(body: &Body, types: &TypeTable, rvalue: &Rvalue) -> bool {
     match rvalue {
-        Rvalue::Box(Operand::Constant(Constant::Null(_))) => true,
-        Rvalue::Box(Operand::Constant(constant)) => {
-            constant.ty().is_some_and(|ty| is_immediate_scalar(&ty))
+        Rvalue::Box(Operand::Constant(constant)) => matches!(
+            constant,
+            Constant::Null(_)
+                | Constant::Byte(_)
+                | Constant::Short(_)
+                | Constant::Int(_)
+                | Constant::Float(_)
+                | Constant::Bool(_)
+                | Constant::Char(_)
+        ),
+        Rvalue::Box(Operand::Copy(place, _) | Operand::Move(place, _)) => {
+            if place.projections.is_empty() {
+                is_immediate_scalar(&body.locals[place.local].ty)
+            } else {
+                place
+                    .try_ty(body, types)
+                    .is_some_and(|ty| is_immediate_scalar(&ty))
+            }
         }
-        Rvalue::Box(Operand::Copy(place, _) | Operand::Move(place, _)) => place
-            .try_ty(body, types)
-            .is_some_and(|ty| is_immediate_scalar(&ty)),
         _ => false,
     }
 }
@@ -1737,102 +2533,85 @@ fn fuse(
     continued: &[bool],
     mode: &Mode,
     decisions: &Decisions,
-    scan: &Scan,
-) -> Vec<Fusion> {
+    scratch: &mut CountScratch,
+) {
     let types = &file.types;
     let count = body.locals.len();
-    let mut buffer: Vec<(LocalId, Touch)> = Vec::new();
-    if !scan.opens {
-        return Vec::new();
-    }
-    let (total, writes) = (&scan.total, &scan.writes);
+    let allow_fusion = mode.enables(Rule::Fusion);
+    let allow_immediates = mode.enables(Rule::Immediates);
     let ignores_calls = mode.fault() == Some(Fault::FusionIgnoresCalls);
-    let eligible = |local: LocalId, rule: Rule| {
-        let declaration = &body.locals[local];
-        // A temporary, or a binding the compiler introduced (`element#3`, a loop's element),
-        // written once: with no code point before its drop, it holds its object to its scope's
-        // end all the same. A `val` the program writes is R1(b)'s, under its own conditions.
-        mode.enables(rule)
-            && match declaration.kind {
-                LocalKind::Temporary => true,
-                LocalKind::User => declaration
-                    .name
-                    .as_deref()
-                    .is_some_and(|name| name.contains('#')),
-                _ => false,
-            }
-            && writes[local.0 as usize] == 1
-            && is_counted(&declaration.ty)
-    };
-    let mut fused = Vec::new();
-    let mut table = Windows::new(count);
-    let mut operands: Vec<LocalId> = Vec::new();
+    let locals = &scratch.locals;
+    let table = &mut scratch.windows;
+    table.prepare(count);
+    let operands = &mut scratch.operands;
+    let fused = &mut scratch.fused;
     // Each run: a block that is not continued, then the blocks continued into it, followed
     // in place as `crossing_locals` follows them, with no list of runs built.
     for first in 0..body.blocks.len() {
         if continued[first] {
             continue;
         }
-        table.end_run();
+        table.close_all();
         let mut next = Some(BlockId(first as u32));
         while let Some(block) = next {
             let data = &body.blocks[block];
-            // A continued block is its predecessor's only successor.
-            next = match &data.terminator.kind {
-                TerminatorKind::Goto(successor)
-                | TerminatorKind::Drop {
-                    target: successor, ..
-                }
-                | TerminatorKind::Call {
-                    target: Some(successor),
-                    ..
-                } if continued[successor.0 as usize] => Some(*successor),
-                _ => None,
-            };
+            next = continued_successor(&data.terminator.kind, continued);
             for (index, statement) in data.statements.iter().enumerate() {
-                statement_touches_into(statement, &mut buffer);
-                let closure = matches!(&statement.kind,
-                    StatementKind::Assign(_, rvalue) if matches!(**rvalue, Rvalue::Closure { .. }));
-                // An alias may be read or lent, never kept: a statement that copies or moves
-                // it whole into a place keeps it.
-                let keeps_whole = |local: LocalId| match &statement.kind {
-                    StatementKind::Assign(_, rvalue) => match &**rvalue {
-                        Rvalue::Use(operand)
-                        | Rvalue::WrapNullable(operand)
-                        | Rvalue::Subtype(operand)
-                        | Rvalue::Keep(operand)
-                        | Rvalue::Box(operand) => operand_is_whole(operand, local),
-                        Rvalue::Aggregate(_, parts) => {
-                            parts.iter().any(|part| operand_is_whole(part, local))
-                        }
-                        _ => false,
-                    },
-                    _ => false,
-                };
-                table.uses(&buffer, |local| closure || keeps_whole(local));
+                if table.open_count > 0 {
+                    match &statement.kind {
+                        StatementKind::StorageLive(_)
+                        | StatementKind::StorageDead(_)
+                        | StatementKind::GroupStart(_)
+                        | StatementKind::GroupEnd(_)
+                        | StatementKind::AccessDepth { .. }
+                        | StatementKind::EndAccesses { .. } => continue,
+                        _ => {}
+                    }
+                    visit_statement_touches(statement, |local, touch| {
+                        table.use_one(local, touch, |alias| {
+                            statement_keeps_alias(statement, alias)
+                        });
+                    });
+                }
                 if let StatementKind::Assign(place, rvalue) = &statement.kind {
                     if let Some(destination) = place.as_local() {
+                        let info = locals[destination.0 as usize];
                         match &**rvalue {
-                            Rvalue::Share(_) if eligible(destination, Rule::Fusion) => {
-                                table.open(destination, Origin::Share, (block, Some(index)));
+                            Rvalue::Share(of) if allow_fusion && info.is_fuse_candidate() => {
+                                table.open(
+                                    destination,
+                                    Origin::Share,
+                                    block,
+                                    index as u32,
+                                    if of.local != destination {
+                                        of.local
+                                    } else {
+                                        NO_LOCAL
+                                    },
+                                );
                             }
                             rvalue
-                                if eligible(destination, Rule::Immediates)
+                                if allow_immediates
+                                    && info.is_fuse_candidate()
                                     && is_known_immediate(body, types, rvalue) =>
                             {
-                                table.open(destination, Origin::Immediate, (block, Some(index)));
+                                table.open(
+                                    destination,
+                                    Origin::Immediate,
+                                    block,
+                                    index as u32,
+                                    box_alias_parent(rvalue, destination),
+                                );
                             }
                             Rvalue::Borrow {
                                 place: borrowed, ..
-                            } if body.locals[destination].kind == LocalKind::Temporary
-                                && writes[destination.0 as usize] == 1 =>
-                            {
+                            } if table.open_count > 0 && info.is_temp() && info.writes() == 1 => {
                                 table.borrow(destination, borrowed.local);
                             }
                             _ => {}
                         }
                     }
-                    if rvalue_releases(rvalue) {
+                    if table.open_count > 0 && rvalue_releases(rvalue) {
                         table.close_all();
                     }
                 }
@@ -1840,98 +2619,164 @@ fn fuse(
             let terminator = &data.terminator.kind;
             match terminator {
                 TerminatorKind::Drop { place, .. } if place.projections.is_empty() => {
-                    let local = place.local;
-                    match table.take(local) {
-                        Some(mut candidate) => {
-                            candidate.seen += 1;
-                            let whole = candidate.seen == total[local.0 as usize] as usize
-                                && table.aliases_seen(local, total);
-                            let rule = match candidate.origin {
-                                Origin::Immediate => Rule::Immediates,
-                                Origin::Share | Origin::Element => Rule::Fusion,
-                            };
-                            let decided = whole
-                                && decisions.decide(mode, rule, || {
-                                    describe(file, id, body, candidate.written)
-                                });
-                            if decided {
-                                fused.push(Fusion {
-                                    local,
-                                    share: match (candidate.origin, candidate.written) {
-                                        (Origin::Share, (block, Some(index))) => {
-                                            Some((block, index))
-                                        }
-                                        _ => None,
-                                    },
-                                    drop: block,
-                                });
-                            } else {
+                    if table.open_count > 0 {
+                        let local = place.local;
+                        match table.take(local) {
+                            Some(mut candidate) => {
+                                candidate.seen += 1;
+                                let whole = candidate.seen == locals[local.0 as usize].total
+                                    && table.aliases_seen(candidate.first_alias, locals);
+                                let rule = match candidate.origin {
+                                    Origin::Immediate => Rule::Immediates,
+                                    Origin::Share | Origin::Element => Rule::Fusion,
+                                };
+                                let written = (
+                                    candidate.written_block,
+                                    (candidate.written_stmt != u32::MAX)
+                                        .then_some(candidate.written_stmt as usize),
+                                );
+                                let decided = whole
+                                    && decisions
+                                        .decide(mode, rule, || describe(file, id, body, written));
+                                if decided {
+                                    fused.push(Fusion {
+                                        local,
+                                        share: match (candidate.origin, written) {
+                                            (Origin::Share, (block, Some(index))) => {
+                                                Some((block, index))
+                                            }
+                                            _ => None,
+                                        },
+                                        drop: block,
+                                        parent: candidate.parent,
+                                    });
+                                    if table.open_count == 0 {
+                                        table.close_all();
+                                    }
+                                } else {
+                                    table.close_all();
+                                }
+                            }
+                            None => {
+                                table.use_one(local, Touch::Move, |_| false);
                                 table.close_all();
                             }
-                        }
-                        None => {
-                            table.uses(&[(local, Touch::Move)], |_| false);
-                            table.close_all();
                         }
                     }
                 }
                 TerminatorKind::Call {
                     callee,
+                    arguments,
                     destination,
                     ..
                 } => {
-                    terminator_touches_into(terminator, &mut buffer);
-                    let written_from = buffer
-                        .iter()
-                        .position(|(_, touch)| matches!(touch, Touch::Write | Touch::WriteNull))
-                        .unwrap_or(buffer.len());
-                    operands.clear();
-                    operands.extend(
-                        buffer[..written_from]
-                            .iter()
-                            .map(|(local, _)| table.root(*local)),
-                    );
-                    table.uses(&buffer[..written_from], |_| false);
-                    let effect = match callee {
-                        Callee::Builtin(_) => callee_effect(callee),
-                        _ if ignores_calls => BuiltinEffect::RunsNoCode,
-                        callee => callee_effect(callee),
-                    };
-                    match effect {
-                        BuiltinEffect::RunsNoCode => {}
-                        BuiltinEffect::ReadsThenReleases => table.finish_all_but(&operands),
-                        BuiltinEffect::RunsCode => table.close_all(),
+                    if table.open_count > 0 {
+                        let effect = match callee {
+                            Callee::Builtin(_) => callee_effect(callee),
+                            _ if ignores_calls => BuiltinEffect::RunsNoCode,
+                            callee => callee_effect(callee),
+                        };
+                        let record_operands = effect == BuiltinEffect::ReadsThenReleases;
+                        if record_operands {
+                            operands.clear();
+                        }
+                        if let Callee::Value(place, _) = callee {
+                            if record_operands {
+                                operands.push(table.root(place.local));
+                            }
+                            table.use_one(place.local, Touch::Use, |_| false);
+                        }
+                        for argument in arguments {
+                            visit_operand(argument, &mut |local, touch| {
+                                if record_operands {
+                                    operands.push(table.root(local));
+                                }
+                                table.use_one(local, touch, |_| false);
+                            });
+                        }
+                        if !destination.projections.is_empty() {
+                            if record_operands {
+                                operands.push(table.root(destination.local));
+                            }
+                            table.use_one(destination.local, Touch::Use, |_| false);
+                        }
+                        match effect {
+                            BuiltinEffect::RunsNoCode => {}
+                            BuiltinEffect::ReadsThenReleases => table.finish_all_but(operands),
+                            BuiltinEffect::RunsCode => table.close_all(),
+                        }
+                        if destination.projections.is_empty() && table.open_count > 0 {
+                            table.use_one(destination.local, Touch::Write, |_| false);
+                        }
                     }
-                    table.uses(&buffer[written_from..], |_| false);
-                    if let (Callee::Builtin(builtin), Some(result)) =
-                        (callee, destination.as_local())
-                    {
-                        if shares_out_an_element(*builtin) && eligible(result, Rule::Fusion) {
-                            table.open(result, Origin::Element, (block, None));
+                    if allow_fusion {
+                        if let (Callee::Builtin(builtin), Some(result)) =
+                            (callee, destination.as_local())
+                        {
+                            if shares_out_an_element(*builtin)
+                                && locals[result.0 as usize].is_fuse_candidate()
+                            {
+                                let parent = match arguments.first() {
+                                    Some(Operand::Copy(list, _) | Operand::Move(list, _))
+                                        if list.local != result =>
+                                    {
+                                        list.local
+                                    }
+                                    _ => NO_LOCAL,
+                                };
+                                table.open(result, Origin::Element, block, u32::MAX, parent);
+                            }
                         }
                     }
                 }
                 TerminatorKind::Remembered { .. } | TerminatorKind::Drop { .. } => {
-                    all_terminator_touches_into(terminator, &mut buffer);
-                    table.uses(&buffer, |_| false);
-                    table.close_all();
+                    if table.open_count > 0 {
+                        visit_all_terminator_touches(terminator, |local, touch| {
+                            table.use_one(local, touch, |_| false);
+                        });
+                        table.close_all();
+                    }
                 }
                 TerminatorKind::Goto(_)
                 | TerminatorKind::SwitchInt { .. }
                 | TerminatorKind::Return
                 | TerminatorKind::Unreachable => {
-                    all_terminator_touches_into(terminator, &mut buffer);
-                    table.uses(&buffer, |_| false);
+                    if table.open_count > 0 {
+                        visit_all_terminator_touches(terminator, |local, touch| {
+                            table.use_one(local, touch, |_| false);
+                        });
+                    }
                 }
             }
         }
     }
-    fused
+    table.close_all();
+}
+
+/// Whether `statement` keeps the borrow alias `local` (copied/moved whole into a place or
+/// captured by a closure). Only called when `local` is an active borrow alias of an open
+/// fusion candidate.
+#[inline]
+fn statement_keeps_alias(statement: &Statement, local: LocalId) -> bool {
+    match &statement.kind {
+        StatementKind::Assign(_, rvalue) => match &**rvalue {
+            Rvalue::Closure { .. } => true,
+            Rvalue::Use(operand)
+            | Rvalue::WrapNullable(operand)
+            | Rvalue::Subtype(operand)
+            | Rvalue::Keep(operand)
+            | Rvalue::Box(operand) => operand_is_whole(operand, local),
+            Rvalue::Aggregate(_, parts) => parts.iter().any(|part| operand_is_whole(part, local)),
+            _ => false,
+        },
+        _ => false,
+    }
 }
 
 /// A decided last-use move (R3 of D6): the share `t = share L` at `share` (writing `target`,
 /// written once in the body) made `t = move L`, and the drop of `L` that ends the block `drop`
 /// made a goto.
+#[derive(Clone, Copy)]
 pub struct HandOn {
     share: (BlockId, usize),
     target: LocalId,
@@ -1940,6 +2785,7 @@ pub struct HandOn {
 
 /// A share of a whole owned local that may become its last use: where, the temporary it writes,
 /// and whether that temporary (or one it was handed to whole) was consumed since.
+#[derive(Clone, Copy)]
 struct PendingHandOn {
     share: (BlockId, usize),
     target: LocalId,
@@ -1948,6 +2794,7 @@ struct PendingHandOn {
 
 /// The root a lent local reaches: the local `local` is an alias of (a lent copy of a place
 /// rooted at it, an element lent out of a list it lends), or `local` itself.
+#[inline]
 fn alias_root(roots: &[u32], local: LocalId) -> LocalId {
     match roots[local.0 as usize] {
         0 => local,
@@ -1955,15 +2802,38 @@ fn alias_root(roots: &[u32], local: LocalId) -> LocalId {
     }
 }
 
-/// The lent aliases of the body's locals (see [`alias_root`]), by local index, `0` for none,
-/// and the locals ineligible for R3 hand-on (`blocked`: any local borrowed by `&` or `&mut`,
-/// captured by borrow or pointer, or reached through a lent alias that is borrowed or captured).
-///
-/// Lent locals are single-write, so their alias graph is a forest: one pass records direct
-/// parents in any block order, path compression resolves every chain transitively in O(n), and
-/// any borrow/capture on a lent alias propagates to its root. Treating all borrowed locals as
-/// ineligible for R3 closes copied borrows, branch-merged borrows, closures capturing borrows,
-/// and borrow-returning calls without multi-root flow analysis.
+/// Path-compresses the single-write lent parent links in `roots` for every index in `indices`
+/// with a cycle guard of `max_hops`, resolving multi-hop chains regardless of block order in
+/// O(|indices|).
+fn compress_alias_chains(
+    roots: &mut [u32],
+    chain: &mut Vec<usize>,
+    indices: impl IntoIterator<Item = usize>,
+    max_hops: usize,
+) {
+    for index in indices {
+        if roots[index] == 0 {
+            continue;
+        }
+        chain.clear();
+        let mut cursor = index;
+        while let Some(next) = roots[cursor].checked_sub(1) {
+            let next = next as usize;
+            if next == cursor || chain.len() >= max_hops {
+                cursor = next;
+                break;
+            }
+            chain.push(cursor);
+            cursor = next;
+        }
+        for &node in chain.iter() {
+            roots[node] = if cursor == node { 0 } else { cursor as u32 + 1 };
+        }
+    }
+}
+
+/// Test helper preserving the direct body-scan form of [`alias_roots`] for unit tests.
+#[cfg(test)]
 fn alias_roots(body: &Body, lent: &[bool], known_exposed: &[bool]) -> (Vec<u32>, Vec<bool>) {
     let count = body.locals.len();
     let mut roots = vec![0u32; count];
@@ -2025,29 +2895,8 @@ fn alias_roots(body: &Body, lent: &[bool], known_exposed: &[bool]) -> (Vec<u32>,
             }
         }
     }
-    // Resolve multi-hop lent chains transitively regardless of block order (O(n) with path
-    // compression and a cycle guard).
     let mut chain = Vec::new();
-    for index in 0..count {
-        if roots[index] == 0 {
-            continue;
-        }
-        chain.clear();
-        let mut cursor = index;
-        while let Some(next) = roots[cursor].checked_sub(1) {
-            let next = next as usize;
-            if next == cursor || chain.len() >= count {
-                cursor = next;
-                break;
-            }
-            chain.push(cursor);
-            cursor = next;
-        }
-        for &node in &chain {
-            roots[node] = if cursor == node { 0 } else { cursor as u32 + 1 };
-        }
-    }
-    // Any borrow or capture of a lent alias also blocks its root from R3 hand-on.
+    compress_alias_chains(&mut roots, &mut chain, 0..count, count);
     for index in 0..count {
         if blocked[index] {
             let root = alias_root(&roots, LocalId(index as u32));
@@ -2059,14 +2908,15 @@ fn alias_roots(body: &Body, lent: &[bool], known_exposed: &[bool]) -> (Vec<u32>,
 
 /// Whether R3 could hand a local on in `body`: the rule is on and at least one share of a whole
 /// counted `User` or `Temporary` local into a single-write temporary survived fusion and lending
-/// without either local becoming lent. A body that fails this is not walked for R3.
-fn may_hand_on(mode: &Mode, scan: &Scan, lent: &[bool]) -> bool {
-    if !mode.enables(Rule::LastUse) || mode.is_naive() || scan.whole_shares.is_empty() {
+/// without either local becoming lent, with the source whole-dropped and not directly borrowed.
+fn may_hand_on(mode: &Mode, scratch: &CountScratch) -> bool {
+    if !mode.enables(Rule::LastUse) || mode.is_naive() || scratch.whole_shares.is_empty() {
         return false;
     }
-    let is_lent = |local: LocalId| lent.get(local.0 as usize).copied().unwrap_or(false);
-    scan.whole_shares.iter().any(|&(target, source)| {
-        scan.writes[target.0 as usize] == 1 && !is_lent(target) && !is_lent(source)
+    scratch.whole_shares.iter().any(|&(target, source)| {
+        let t = scratch.locals[target.0 as usize];
+        let s = scratch.locals[source.0 as usize];
+        t.writes() == 1 && !t.is_lent() && !s.is_lent() && !s.is_borrowed() && s.is_dropped()
     })
 }
 
@@ -2086,91 +2936,249 @@ fn hand_on(
     continued: &[bool],
     mode: &Mode,
     decisions: &Decisions,
-    scan: &Scan,
-    lent: &[bool],
-) -> Vec<HandOn> {
-    let is_lent = |local: LocalId| lent.get(local.0 as usize).copied().unwrap_or(false);
-    let (roots, blocked) = alias_roots(body, lent, &scan.exposed);
-    let candidate = |local: LocalId| {
-        let declaration = &body.locals[local];
-        matches!(declaration.kind, LocalKind::User | LocalKind::Temporary)
-            && !is_lent(local)
-            && !blocked[local.0 as usize]
-            && is_counted(&declaration.ty)
-    };
-    let mut pending: Vec<Option<PendingHandOn>> = (0..body.locals.len()).map(|_| None).collect();
-    // The locals with a pending share in the current run, cleared when it ends.
-    let mut opened: Vec<LocalId> = Vec::new();
-    // The temporaries that carry a pending share's count in the current run, cleared with it.
-    let mut marked: Vec<LocalId> = Vec::new();
-    // Each temporary's pending share, by the temporary: its root, so that consuming it marks it.
-    let mut shared_by: Vec<u32> = vec![0; body.locals.len()];
-    let mut handed = Vec::new();
-    let mut buffer: Vec<(LocalId, Touch)> = Vec::new();
-    // A mention of `local` (other than by the share or the decided drop) cancels a pending share
-    // of it, and of the root it aliases.
-    let cancel = |pending: &mut Vec<Option<PendingHandOn>>, local: LocalId| {
-        pending[local.0 as usize] = None;
-        let root = alias_root(&roots, local);
-        if root != local {
-            pending[root.0 as usize] = None;
+    has_any_borrow: bool,
+    scratch: &mut CountScratch,
+) {
+    let count = body.locals.len();
+    let lent_count = scratch.fused.len() + scratch.lendings.len();
+    let has_roots = lent_count > 0;
+    if has_roots {
+        if scratch.roots.len() < count {
+            scratch.roots.resize(count, 0);
         }
-    };
-    let consume = |pending: &mut Vec<Option<PendingHandOn>>, shared_by: &[u32], t: LocalId| {
-        if let Some(root) = shared_by[t.0 as usize].checked_sub(1) {
-            if let Some(share) = pending[root as usize].as_mut() {
-                share.consumed = true;
+        let mut has_multi_hop = false;
+        for fusion in &scratch.fused {
+            if fusion.parent != NO_LOCAL && fusion.parent != fusion.local {
+                scratch.roots[fusion.local.0 as usize] = fusion.parent.0 + 1;
+                if scratch.locals[fusion.parent.0 as usize].is_lent() {
+                    has_multi_hop = true;
+                }
             }
         }
-    };
-    for first in 0..body.blocks.len() {
-        if continued[first] {
-            continue;
+        for lending in &scratch.lendings {
+            if lending.parent != NO_LOCAL && lending.parent != lending.local {
+                scratch.roots[lending.local.0 as usize] = lending.parent.0 + 1;
+                if scratch.locals[lending.parent.0 as usize].is_lent() {
+                    has_multi_hop = true;
+                }
+            }
         }
+        if has_multi_hop {
+            compress_alias_chains(
+                &mut scratch.roots,
+                &mut scratch.chain,
+                scratch
+                    .fused
+                    .iter()
+                    .map(|f| f.local.0 as usize)
+                    .chain(scratch.lendings.iter().map(|l| l.local.0 as usize)),
+                lent_count.min(count),
+            );
+        }
+        // Any borrow or capture of a lent alias also blocks its root from R3 hand-on.
+        if has_any_borrow {
+            for fusion in &scratch.fused {
+                if scratch.locals[fusion.local.0 as usize].is_borrowed() {
+                    let root = alias_root(&scratch.roots, fusion.local);
+                    scratch.locals[root.0 as usize].flags |= FLAG_BORROWED;
+                }
+            }
+            for lending in &scratch.lendings {
+                if scratch.locals[lending.local.0 as usize].is_borrowed() {
+                    let root = alias_root(&scratch.roots, lending.local);
+                    scratch.locals[root.0 as usize].flags |= FLAG_BORROWED;
+                }
+            }
+        }
+    }
+
+    let mut remaining_shares = 0u32;
+    for &(target, source) in &scratch.whole_shares {
+        let t = scratch.locals[target.0 as usize];
+        let s = scratch.locals[source.0 as usize];
+        if t.writes() == 1 && !t.is_lent() && !s.is_lent() && !s.is_borrowed() && s.is_dropped() {
+            remaining_shares += 1;
+        }
+    }
+    if remaining_shares == 0 {
+        if has_roots {
+            for fusion in &scratch.fused {
+                scratch.roots[fusion.local.0 as usize] = 0;
+            }
+            for lending in &scratch.lendings {
+                scratch.roots[lending.local.0 as usize] = 0;
+            }
+        }
+        return;
+    }
+
+    if scratch.pending_slot.len() < count {
+        scratch.pending_slot.resize(count, 0);
+    }
+    if scratch.shared_by.len() < count {
+        scratch.shared_by.resize(count, 0);
+    }
+    scratch.pending_pool.clear();
+    scratch.opened.clear();
+    scratch.marked.clear();
+
+    let locals = &scratch.locals;
+    let roots = &scratch.roots;
+    let pending_slot = &mut scratch.pending_slot;
+    let shared_by = &mut scratch.shared_by;
+    let pending_pool = &mut scratch.pending_pool;
+    let opened = &mut scratch.opened;
+    let marked = &mut scratch.marked;
+    let handed = &mut scratch.handed;
+
+    let mut open_pending = 0u32;
+
+    let reset_run = |pending_slot: &mut [u32],
+                     shared_by: &mut [u32],
+                     pending_pool: &mut Vec<PendingHandOn>,
+                     opened: &mut Vec<LocalId>,
+                     marked: &mut Vec<LocalId>,
+                     open_pending: &mut u32| {
         for local in opened.drain(..) {
-            pending[local.0 as usize] = None;
+            pending_slot[local.0 as usize] = 0;
         }
         for temporary in marked.drain(..) {
             shared_by[temporary.0 as usize] = 0;
         }
+        pending_pool.clear();
+        *open_pending = 0;
+    };
+
+    // A mention of `local` (other than by the share or the decided drop) cancels a pending
+    // share of it, and of the root it aliases.
+    let cancel = |pending_slot: &mut [u32], open_pending: &mut u32, local: LocalId| {
+        if pending_slot[local.0 as usize] != 0 {
+            pending_slot[local.0 as usize] = 0;
+            *open_pending -= 1;
+        }
+        if has_roots {
+            let root = alias_root(roots, local);
+            if root != local && pending_slot[root.0 as usize] != 0 {
+                pending_slot[root.0 as usize] = 0;
+                *open_pending -= 1;
+            }
+        }
+    };
+
+    let consume = |pending_slot: &[u32],
+                   pending_pool: &mut [PendingHandOn],
+                   shared_by: &[u32],
+                   temporary: LocalId| {
+        if let Some(root) = shared_by[temporary.0 as usize].checked_sub(1) {
+            let slot = pending_slot[root as usize];
+            if slot != 0 {
+                pending_pool[(slot - 1) as usize].consumed = true;
+            }
+        }
+    };
+
+    let is_r3_source = |info: LocalScan| {
+        info.is_user_or_temp()
+            && !info.is_lent()
+            && !info.is_borrowed()
+            && info.is_counted()
+            && info.is_dropped()
+    };
+
+    'runs: for first in 0..body.blocks.len() {
+        if continued[first] {
+            continue;
+        }
+        if !opened.is_empty() || !marked.is_empty() {
+            reset_run(
+                pending_slot,
+                shared_by,
+                pending_pool,
+                opened,
+                marked,
+                &mut open_pending,
+            );
+        }
+        if remaining_shares == 0 {
+            break;
+        }
         let mut next = Some(BlockId(first as u32));
         while let Some(block) = next {
             let data = &body.blocks[block];
-            next = match &data.terminator.kind {
-                TerminatorKind::Goto(successor)
-                | TerminatorKind::Drop {
-                    target: successor, ..
-                }
-                | TerminatorKind::Call {
-                    target: Some(successor),
-                    ..
-                } if continued[successor.0 as usize] => Some(*successor),
-                _ => None,
-            };
+            next = continued_successor(&data.terminator.kind, continued);
             for (index, statement) in data.statements.iter().enumerate() {
-                statement_touches_into(statement, &mut buffer);
+                if open_pending == 0 {
+                    if remaining_shares == 0 {
+                        break 'runs;
+                    }
+                    if !marked.is_empty() {
+                        reset_run(
+                            pending_slot,
+                            shared_by,
+                            pending_pool,
+                            opened,
+                            marked,
+                            &mut open_pending,
+                        );
+                    }
+                    if let StatementKind::Assign(place, rvalue) = &statement.kind {
+                        if let (Some(t), Rvalue::Share(of)) = (place.as_local(), &**rvalue) {
+                            if of.projections.is_empty() {
+                                let t_info = locals[t.0 as usize];
+                                if t_info.is_temp()
+                                    && t_info.writes() == 1
+                                    && !t_info.is_lent()
+                                    && is_r3_source(locals[of.local.0 as usize])
+                                {
+                                    let slot_idx = pending_pool.len() as u32;
+                                    pending_pool.push(PendingHandOn {
+                                        share: (block, index),
+                                        target: t,
+                                        consumed: false,
+                                    });
+                                    pending_slot[of.local.0 as usize] = slot_idx + 1;
+                                    opened.push(of.local);
+                                    open_pending = 1;
+                                    shared_by[t.0 as usize] = of.local.0 + 1;
+                                    marked.push(t);
+                                    remaining_shares = remaining_shares.saturating_sub(1);
+                                }
+                            }
+                        }
+                    }
+                    continue;
+                }
+                match &statement.kind {
+                    StatementKind::StorageLive(_)
+                    | StatementKind::StorageDead(_)
+                    | StatementKind::GroupStart(_)
+                    | StatementKind::GroupEnd(_)
+                    | StatementKind::AccessDepth { .. }
+                    | StatementKind::EndAccesses { .. } => continue,
+                    _ => {}
+                }
                 // A move into a temporary hands the count on rather than consuming it.
                 let hands_to_temporary = matches!(&statement.kind,
                 StatementKind::Assign(place, rvalue)
                     if place.as_local().is_some_and(|destination| {
-                        body.locals[destination].kind == LocalKind::Temporary
+                        locals[destination.0 as usize].is_temp()
                     }) && match &**rvalue {
                         Rvalue::Use(_) | Rvalue::Subtype(_) | Rvalue::WrapNullable(_) => true,
                         Rvalue::Box(Operand::Move(from, _)) => from
                             .as_local()
-                            .is_some_and(|local| is_counted(&body.locals[local].ty)),
+                            .is_some_and(|local| locals[local.0 as usize].is_counted()),
                         _ => false,
                     });
-                for (local, touch) in &buffer {
-                    if *touch == Touch::Move && !hands_to_temporary {
-                        consume(&mut pending, &shared_by, *local);
+                visit_statement_touches(statement, |local, touch| {
+                    if touch == Touch::Move && !hands_to_temporary {
+                        consume(pending_slot, pending_pool, shared_by, local);
                     }
                     // The temporary of a pending share is no alias of its root: its own
                     // mentions are its consumption, or uses of the count it holds.
                     if shared_by[local.0 as usize] == 0 {
-                        cancel(&mut pending, *local);
+                        cancel(pending_slot, &mut open_pending, local);
                     }
-                }
+                });
                 if let StatementKind::Assign(place, rvalue) = &statement.kind {
                     // A temporary the share's temporary is handed to whole (an upcast, a
                     // nullable's wrap, or boxing a counted value) carries the same count: its
@@ -2184,36 +3192,61 @@ fn hand_on(
                         | Rvalue::Box(Operand::Move(from, _)),
                     ) = (hands_to_temporary, place.as_local(), &**rvalue)
                     {
-                        if from.projections.is_empty() && scan.writes[to.0 as usize] == 1 {
-                            shared_by[to.0 as usize] = shared_by[from.local.0 as usize];
-                            marked.push(to);
+                        if from.projections.is_empty() && locals[to.0 as usize].writes() == 1 {
+                            let from_root = shared_by[from.local.0 as usize];
+                            if from_root != 0 {
+                                if shared_by[to.0 as usize] == 0 {
+                                    marked.push(to);
+                                }
+                                shared_by[to.0 as usize] = from_root;
+                            }
                         }
                     }
                     if let (Some(t), Rvalue::Share(of)) = (place.as_local(), &**rvalue) {
-                        if of.projections.is_empty()
-                            && candidate(of.local)
-                            && body.locals[t].kind == LocalKind::Temporary
-                            && scan.writes[t.0 as usize] == 1
-                            && !is_lent(t)
-                        {
-                            pending[of.local.0 as usize] = Some(PendingHandOn {
-                                share: (block, index),
-                                target: t,
-                                consumed: false,
-                            });
-                            shared_by[t.0 as usize] = of.local.0 + 1;
-                            marked.push(t);
-                            opened.push(of.local);
+                        if of.projections.is_empty() {
+                            let t_info = locals[t.0 as usize];
+                            if t_info.is_temp()
+                                && t_info.writes() == 1
+                                && !t_info.is_lent()
+                                && is_r3_source(locals[of.local.0 as usize])
+                            {
+                                let slot_idx = pending_pool.len() as u32;
+                                pending_pool.push(PendingHandOn {
+                                    share: (block, index),
+                                    target: t,
+                                    consumed: false,
+                                });
+                                if pending_slot[of.local.0 as usize] == 0 {
+                                    open_pending += 1;
+                                    opened.push(of.local);
+                                }
+                                pending_slot[of.local.0 as usize] = slot_idx + 1;
+                                if shared_by[t.0 as usize] == 0 {
+                                    marked.push(t);
+                                }
+                                shared_by[t.0 as usize] = of.local.0 + 1;
+                                remaining_shares = remaining_shares.saturating_sub(1);
+                            }
                         }
                     }
                 }
+            }
+            if open_pending == 0 {
+                if remaining_shares == 0 {
+                    break 'runs;
+                }
+                continue;
             }
             let terminator = &data.terminator.kind;
             match terminator {
                 TerminatorKind::Drop { place, .. } if place.projections.is_empty() => {
                     let local = place.local;
-                    let decided = match pending[local.0 as usize].take() {
-                        Some(share) if share.consumed => {
+                    let slot = pending_slot[local.0 as usize];
+                    let decided = if slot != 0 {
+                        pending_slot[local.0 as usize] = 0;
+                        open_pending -= 1;
+                        let share = pending_pool[(slot - 1) as usize];
+                        if share.consumed {
                             let decided = decisions.decide(mode, Rule::LastUse, || {
                                 describe(file, id, body, (share.share.0, Some(share.share.1)))
                             });
@@ -2225,12 +3258,15 @@ fn hand_on(
                                 });
                             }
                             decided
+                        } else {
+                            false
                         }
-                        _ => false,
+                    } else {
+                        false
                     };
                     if !decided {
                         // A drop releases: what it frees may be an alias's object.
-                        cancel(&mut pending, local);
+                        cancel(pending_slot, &mut open_pending, local);
                     }
                 }
                 TerminatorKind::Call {
@@ -2241,43 +3277,55 @@ fn hand_on(
                 } => {
                     if let Callee::Value(place, _) = callee {
                         if shared_by[place.local.0 as usize] == 0 {
-                            cancel(&mut pending, place.local);
+                            cancel(pending_slot, &mut open_pending, place.local);
                         }
                     }
                     for (argument_index, argument) in arguments.iter().enumerate() {
-                        buffer.clear();
-                        touch_operand(argument, &mut buffer);
                         // Use the true argument index in `arguments`, not an index into a
                         // flattened touches list (which omits `Operand::Constant`).
                         let lent_argument = lends_argument(terminator, argument_index);
-                        for &(local, touch) in &buffer {
+                        visit_operand(argument, &mut |local, touch| {
                             if touch == Touch::Move && !lent_argument {
-                                consume(&mut pending, &shared_by, local);
+                                consume(pending_slot, pending_pool, shared_by, local);
                             }
                             if shared_by[local.0 as usize] == 0 {
-                                cancel(&mut pending, local);
+                                cancel(pending_slot, &mut open_pending, local);
                             }
-                        }
+                        });
                     }
                     if shared_by[destination.local.0 as usize] == 0 {
-                        cancel(&mut pending, destination.local);
+                        cancel(pending_slot, &mut open_pending, destination.local);
                     }
                 }
                 _ => {
-                    all_terminator_touches_into(terminator, &mut buffer);
-                    for (local, touch) in &buffer {
-                        if *touch == Touch::Move {
-                            consume(&mut pending, &shared_by, *local);
+                    visit_all_terminator_touches(terminator, |local, touch| {
+                        if touch == Touch::Move {
+                            consume(pending_slot, pending_pool, shared_by, local);
                         }
                         if shared_by[local.0 as usize] == 0 {
-                            cancel(&mut pending, *local);
+                            cancel(pending_slot, &mut open_pending, local);
                         }
-                    }
+                    });
                 }
             }
         }
     }
-    handed
+    reset_run(
+        pending_slot,
+        shared_by,
+        pending_pool,
+        opened,
+        marked,
+        &mut open_pending,
+    );
+    if has_roots {
+        for fusion in &scratch.fused {
+            scratch.roots[fusion.local.0 as usize] = 0;
+        }
+        for lending in &scratch.lendings {
+            scratch.roots[lending.local.0 as usize] = 0;
+        }
+    }
 }
 
 /// Whether `operand` is the whole local `local`, copied or moved.
@@ -2286,138 +3334,183 @@ fn operand_is_whole(operand: &Operand, local: LocalId) -> bool {
         if place.local == local && place.projections.is_empty())
 }
 
-/// The touches of `terminator`, its drop's place included, into `touches`.
-fn all_terminator_touches_into(terminator: &TerminatorKind, touches: &mut Vec<(LocalId, Touch)>) {
-    terminator_touches_into(terminator, touches);
-    if let TerminatorKind::Drop { place, .. } = terminator {
-        if place.projections.is_empty() {
-            touches.push((place.local, Touch::Move));
-        }
-    }
+/// Tag bit on [`Windows::slot`] distinguishing a borrow alias from an open candidate.
+const ALIAS_TAG: u32 = 1 << 31;
+
+/// One temporary borrow of an open fusion candidate, linked on its root candidate.
+#[derive(Clone, Copy)]
+struct AliasEntry {
+    local: LocalId,
+    root: LocalId,
+    seen: u32,
+    next_of_root: u32,
 }
 
-/// The open windows of the walk, by local: tables indexed by local with lists of what they
-/// hold, so that every step is constant time and closing every window visits each one once
-/// (a table of closed windows visited at every code point made the probe of the proposal, and
-/// this walk's first version, quadratic on one long run: `counted-calls`).
+/// The open windows of the R2 walk, by local: one 4-byte-per-local sparse index (`slot`,
+/// kept all-zero between runs and bodies) indexing compact dense pools of active candidates
+/// and borrow aliases, so every step is constant time and the working set stays 20x smaller
+/// than per-local option/vector tables (keeping `string-fields-4096` inside cache).
+#[derive(Default)]
 struct Windows {
-    candidates: Vec<Option<Candidate>>,
-    /// The locals of `candidates` that may be open.
-    open: Vec<LocalId>,
-    /// The candidate each borrow held by a temporary is of: its uses are the candidate's.
-    alias_of: Vec<Option<LocalId>>,
-    /// Each borrow's mentions in the run.
-    seen_alias: Vec<usize>,
-    /// The borrows of `alias_of`, to reset at a run's end, with their candidate.
-    aliases: Vec<(LocalId, LocalId)>,
-    /// The borrows of each candidate, by candidate.
-    borrows_of: Vec<Vec<LocalId>>,
+    /// Per local: `0` = inactive, `idx + 1` = open candidate in `pool[idx]`,
+    /// `ALIAS_TAG | idx` = borrow alias in `aliases[idx]`.
+    slot: Vec<u32>,
+    pool: Vec<Candidate>,
+    open_count: u32,
+    aliases: Vec<AliasEntry>,
 }
 
 impl Windows {
-    fn new(count: usize) -> Self {
-        Windows {
-            candidates: (0..count).map(|_| None).collect(),
-            open: Vec::new(),
-            alias_of: vec![None; count],
-            seen_alias: vec![0; count],
-            aliases: Vec::new(),
-            borrows_of: (0..count).map(|_| Vec::new()).collect(),
+    fn prepare(&mut self, count: usize) {
+        if self.slot.len() < count {
+            self.slot.resize(count, 0);
         }
+        self.pool.clear();
+        self.aliases.clear();
+        self.open_count = 0;
     }
 
-    /// Ends the run: no window stays open across runs, and the borrows are forgotten.
-    fn end_run(&mut self) {
-        self.close_all();
-        for (alias, root) in self.aliases.drain(..) {
-            self.alias_of[alias.0 as usize] = None;
-            self.seen_alias[alias.0 as usize] = 0;
-            self.borrows_of[root.0 as usize].clear();
-        }
-    }
-
-    fn open(&mut self, local: LocalId, origin: Origin, written: (BlockId, Option<usize>)) {
-        self.candidates[local.0 as usize] = Some(Candidate {
+    fn open(
+        &mut self,
+        local: LocalId,
+        origin: Origin,
+        written_block: BlockId,
+        written_stmt: u32,
+        parent: LocalId,
+    ) {
+        let index = self.pool.len() as u32;
+        self.pool.push(Candidate {
+            local,
             origin,
-            written,
-            seen: 1,
             finished: false,
+            written_block,
+            written_stmt,
+            seen: 1,
+            first_alias: u32::MAX,
+            parent,
         });
-        self.open.push(local);
+        self.slot[local.0 as usize] = index + 1;
+        self.open_count += 1;
     }
 
-    /// A code point: every window closes, its candidate no longer fusible.
+    /// A code point or run end: every window closes and every borrow alias is forgotten.
     fn close_all(&mut self) {
-        for local in self.open.drain(..) {
-            self.candidates[local.0 as usize] = None;
+        if self.pool.is_empty() && self.aliases.is_empty() {
+            return;
         }
+        for candidate in self.pool.drain(..) {
+            self.slot[candidate.local.0 as usize] = 0;
+        }
+        for alias in self.aliases.drain(..) {
+            self.slot[alias.local.0 as usize] = 0;
+        }
+        self.open_count = 0;
     }
 
     /// A built-in that reads `operands` first, then releases: the candidates among its
     /// operands may only be dropped from now on, every other window closes.
     fn finish_all_but(&mut self, operands: &[LocalId]) {
-        let open = std::mem::take(&mut self.open);
-        for local in open {
-            let slot = &mut self.candidates[local.0 as usize];
-            match slot {
-                Some(candidate) if operands.contains(&local) => {
-                    candidate.finished = true;
-                    self.open.push(local);
-                }
-                _ => *slot = None,
+        for candidate in &mut self.pool {
+            let slot = &mut self.slot[candidate.local.0 as usize];
+            if *slot == 0 {
+                continue;
             }
+            if operands.contains(&candidate.local) {
+                candidate.finished = true;
+            } else {
+                *slot = 0;
+                self.open_count -= 1;
+            }
+        }
+        if self.open_count == 0 {
+            self.close_all();
         }
     }
 
     /// The candidate `local` stands for: itself, or the candidate it borrows.
+    #[inline]
     fn root(&self, local: LocalId) -> LocalId {
-        self.alias_of[local.0 as usize].unwrap_or(local)
+        let entry = self.slot[local.0 as usize];
+        if entry & ALIAS_TAG != 0 {
+            self.aliases[(entry & !ALIAS_TAG) as usize].root
+        } else {
+            local
+        }
     }
 
     fn borrow(&mut self, alias: LocalId, borrowed: LocalId) {
         let root = self.root(borrowed);
-        if self.candidates[root.0 as usize].is_some() {
-            self.alias_of[alias.0 as usize] = Some(root);
-            self.seen_alias[alias.0 as usize] = 1;
-            self.aliases.push((alias, root));
-            self.borrows_of[root.0 as usize].push(alias);
+        let root_entry = self.slot[root.0 as usize];
+        if root_entry == 0 || (root_entry & ALIAS_TAG != 0) || self.slot[alias.0 as usize] != 0 {
+            return;
         }
+        let root_candidate = &mut self.pool[(root_entry - 1) as usize];
+        let alias_index = self.aliases.len() as u32;
+        self.aliases.push(AliasEntry {
+            local: alias,
+            root,
+            seen: 1,
+            next_of_root: root_candidate.first_alias,
+        });
+        root_candidate.first_alias = alias_index;
+        self.slot[alias.0 as usize] = ALIAS_TAG | alias_index;
     }
 
     /// Removes the candidate `local` from the table, at its drop.
+    #[inline]
     fn take(&mut self, local: LocalId) -> Option<Candidate> {
-        self.candidates[local.0 as usize].take()
+        let entry = self.slot[local.0 as usize];
+        if entry == 0 || (entry & ALIAS_TAG != 0) {
+            return None;
+        }
+        self.slot[local.0 as usize] = 0;
+        self.open_count -= 1;
+        Some(self.pool[(entry - 1) as usize])
     }
 
-    /// Whether every borrow of `local` was mentioned in the run as often as in the body.
-    fn aliases_seen(&self, local: LocalId, total: &[u32]) -> bool {
-        self.borrows_of[local.0 as usize]
-            .iter()
-            .all(|alias| self.seen_alias[alias.0 as usize] == total[alias.0 as usize] as usize)
-    }
-
-    /// Applies uses to the open windows: a candidate used after the last use a built-in that
-    /// reads first allowed, moved whole, written again, or kept through a borrow (`keeps` says
-    /// which borrows a statement keeps) leaves the table; each mention is counted.
-    fn uses(&mut self, touches: &[(LocalId, Touch)], keeps: impl Fn(LocalId) -> bool) {
-        for (local, touch) in touches {
-            let (root, through_alias) = match self.alias_of[local.0 as usize] {
-                Some(root) => {
-                    self.seen_alias[local.0 as usize] += 1;
-                    (root, true)
-                }
-                None => (*local, false),
-            };
-            let slot = &mut self.candidates[root.0 as usize];
-            let Some(candidate) = slot else {
-                continue;
-            };
-            if !through_alias {
-                candidate.seen += 1;
+    /// Whether every borrow of a candidate was mentioned in the run as often as in the body.
+    #[inline]
+    fn aliases_seen(&self, first_alias: u32, locals: &[LocalScan]) -> bool {
+        let mut cursor = first_alias;
+        while cursor != u32::MAX {
+            let alias = &self.aliases[cursor as usize];
+            if alias.seen != locals[alias.local.0 as usize].total {
+                return false;
             }
-            let consumed = !through_alias && *touch != Touch::Use;
-            if candidate.finished || consumed || (through_alias && keeps(*local)) {
-                *slot = None;
+            cursor = alias.next_of_root;
+        }
+        true
+    }
+
+    /// Applies one local touch to the open windows: a candidate used after the last use a
+    /// built-in that reads first allowed, moved whole, written again, or kept through a borrow
+    /// (`keeps` says whether this statement keeps the borrow) leaves the table; each mention is
+    /// counted.
+    #[inline]
+    fn use_one(&mut self, local: LocalId, touch: Touch, keeps: impl FnOnce(LocalId) -> bool) {
+        let entry = self.slot[local.0 as usize];
+        if entry == 0 {
+            return;
+        }
+        if entry & ALIAS_TAG != 0 {
+            let alias = &mut self.aliases[(entry & !ALIAS_TAG) as usize];
+            alias.seen += 1;
+            let root = alias.root;
+            let root_entry = self.slot[root.0 as usize];
+            if root_entry == 0 || (root_entry & ALIAS_TAG != 0) {
+                return;
+            }
+            let candidate = &self.pool[(root_entry - 1) as usize];
+            if candidate.finished || keeps(local) {
+                self.slot[root.0 as usize] = 0;
+                self.open_count -= 1;
+            }
+        } else {
+            let candidate = &mut self.pool[(entry - 1) as usize];
+            candidate.seen += 1;
+            if candidate.finished || touch != Touch::Use {
+                self.slot[local.0 as usize] = 0;
+                self.open_count -= 1;
             }
         }
     }
@@ -2559,23 +3652,30 @@ enum Touch {
     WriteNull,
 }
 
-fn touch_place(place: &Place, touches: &mut Vec<(LocalId, Touch)>) {
-    touches.push((place.local, Touch::Use));
-}
-
-fn touch_operand(operand: &Operand, touches: &mut Vec<(LocalId, Touch)>) {
+#[inline]
+fn visit_operand(operand: &Operand, visit: &mut impl FnMut(LocalId, Touch)) {
     match operand {
-        Operand::Copy(place, _) => touch_place(place, touches),
+        Operand::Copy(place, _) => visit(place.local, Touch::Use),
         // A move through a reference moves nothing of the local's own.
         Operand::Move(place, _) if place.projections.contains(&Projection::Deref) => {
-            touch_place(place, touches)
+            visit(place.local, Touch::Use);
         }
-        Operand::Move(place, _) => touches.push((place.local, Touch::Move)),
+        Operand::Move(place, _) => visit(place.local, Touch::Move),
         Operand::Constant(_) => {}
     }
 }
 
-fn touch_rvalue(rvalue: &Rvalue, touches: &mut Vec<(LocalId, Touch)>) {
+#[inline]
+fn visit_operand_move(operand: &Operand, visit: &mut impl FnMut(LocalId)) {
+    if let Operand::Move(place, _) = operand {
+        if !place.projections.contains(&Projection::Deref) {
+            visit(place.local);
+        }
+    }
+}
+
+#[inline]
+fn visit_rvalue(rvalue: &Rvalue, mut visit: impl FnMut(LocalId, Touch)) {
     match rvalue {
         Rvalue::Use(operand)
         | Rvalue::Unary(_, operand)
@@ -2586,77 +3686,116 @@ fn touch_rvalue(rvalue: &Rvalue, touches: &mut Vec<(LocalId, Touch)>) {
         | Rvalue::UnboxOrNull(operand)
         | Rvalue::IsType(operand, _)
         | Rvalue::Convert(operand)
-        | Rvalue::Keep(operand) => touch_operand(operand, touches),
+        | Rvalue::Keep(operand) => visit_operand(operand, &mut visit),
         Rvalue::Binary(_, left, right) | Rvalue::Bits(_, left, right) => {
-            touch_operand(left, touches);
-            touch_operand(right, touches);
+            visit_operand(left, &mut visit);
+            visit_operand(right, &mut visit);
         }
         Rvalue::Aggregate(_, parts) => {
             for part in parts {
-                touch_operand(part, touches);
+                visit_operand(part, &mut visit);
             }
         }
-        Rvalue::Template(_) => {
-            for operand in rvalue.template_operands() {
-                touch_operand(operand, touches);
+        Rvalue::Template(parts) => {
+            for part in parts {
+                if let TemplatePart::Value(operand) = part {
+                    visit_operand(operand, &mut visit);
+                }
             }
         }
         Rvalue::Closure { captures, .. } => {
             for capture in captures {
                 match capture {
-                    Capture::Owned(operand) => touch_operand(operand, touches),
+                    Capture::Owned(operand) => visit_operand(operand, &mut visit),
                     Capture::Borrowed(place) | Capture::Pointer(place) => {
-                        touch_place(place, touches)
+                        visit(place.local, Touch::Use);
                     }
                 }
             }
         }
         Rvalue::Borrow { place, .. } | Rvalue::Discriminant(place) | Rvalue::Share(place) => {
-            touch_place(place, touches)
+            visit(place.local, Touch::Use);
         }
+    }
+}
+
+/// Calls `visit` with every local moved out of (whole or in part, not behind a `Deref`) by
+/// `rvalue`.
+#[inline]
+fn visit_rvalue_moves(rvalue: &Rvalue, mut visit: impl FnMut(LocalId)) {
+    match rvalue {
+        Rvalue::Use(operand)
+        | Rvalue::Unary(_, operand)
+        | Rvalue::WrapNullable(operand)
+        | Rvalue::Subtype(operand)
+        | Rvalue::Box(operand)
+        | Rvalue::Unbox(operand)
+        | Rvalue::UnboxOrNull(operand)
+        | Rvalue::IsType(operand, _)
+        | Rvalue::Convert(operand)
+        | Rvalue::Keep(operand) => visit_operand_move(operand, &mut visit),
+        Rvalue::Binary(_, left, right) | Rvalue::Bits(_, left, right) => {
+            visit_operand_move(left, &mut visit);
+            visit_operand_move(right, &mut visit);
+        }
+        Rvalue::Aggregate(_, parts) => {
+            for part in parts {
+                visit_operand_move(part, &mut visit);
+            }
+        }
+        Rvalue::Template(parts) => {
+            for part in parts {
+                if let TemplatePart::Value(operand) = part {
+                    visit_operand_move(operand, &mut visit);
+                }
+            }
+        }
+        Rvalue::Closure { captures, .. } => {
+            for capture in captures {
+                if let Capture::Owned(operand) = capture {
+                    visit_operand_move(operand, &mut visit);
+                }
+            }
+        }
+        Rvalue::Borrow { .. } | Rvalue::Discriminant(_) | Rvalue::Share(_) => {}
     }
 }
 
 /// The written place of an assignment or a call: a whole write of a local, or a use of the
 /// local the place is reached through.
-fn touch_destination(place: &Place, touches: &mut Vec<(LocalId, Touch)>) {
+#[inline]
+fn visit_destination(place: &Place, visit: &mut impl FnMut(LocalId, Touch)) {
     if place.projections.is_empty() {
-        touches.push((place.local, Touch::Write));
+        visit(place.local, Touch::Write);
     } else {
-        touch_place(place, touches);
+        visit(place.local, Touch::Use);
     }
 }
 
-/// How `statement` touches locals, in order: what it reads and moves, then what it writes.
-fn statement_touches(statement: &Statement) -> Vec<(LocalId, Touch)> {
-    let mut touches = Vec::new();
-    statement_touches_into(statement, &mut touches);
-    touches
-}
-
-/// [`statement_touches`] into `touches`, which it empties first: the walk reuses one buffer.
-fn statement_touches_into(statement: &Statement, touches: &mut Vec<(LocalId, Touch)>) {
-    touches.clear();
+/// Visits every local touch of `statement` in order (reads/moves, then writes) without
+/// allocating a scratch vector.
+#[inline]
+fn visit_statement_touches(statement: &Statement, mut visit: impl FnMut(LocalId, Touch)) {
     match &statement.kind {
         StatementKind::Assign(place, rvalue) => {
-            touch_rvalue(rvalue, touches);
+            visit_rvalue(rvalue, &mut visit);
             match &**rvalue {
                 Rvalue::Use(Operand::Constant(Constant::Null(_)))
                     if place.projections.is_empty() =>
                 {
-                    touches.push((place.local, Touch::WriteNull))
+                    visit(place.local, Touch::WriteNull);
                 }
-                _ => touch_destination(place, touches),
+                _ => visit_destination(place, &mut visit),
             }
         }
         StatementKind::Read(place)
         | StatementKind::KeepShare(place)
         | StatementKind::CheckInitialized { place, .. }
-        | StatementKind::BeginAccess { place, .. } => touch_place(place, touches),
+        | StatementKind::BeginAccess { place, .. } => visit(place.local, Touch::Use),
         StatementKind::Destructure { source, parts, .. } => {
-            touches.push((*source, Touch::Move));
+            visit(*source, Touch::Move);
             for (_, part) in parts {
-                touches.push((*part, Touch::Write));
+                visit(*part, Touch::Write);
             }
         }
         StatementKind::StorageLive(_)
@@ -2668,18 +3807,12 @@ fn statement_touches_into(statement: &Statement, touches: &mut Vec<(LocalId, Tou
     }
 }
 
-/// How `terminator` touches locals before it transfers control (a drop's release is apart).
-fn terminator_touches(terminator: &TerminatorKind) -> Vec<(LocalId, Touch)> {
-    let mut touches = Vec::new();
-    terminator_touches_into(terminator, &mut touches);
-    touches
-}
-
-/// [`terminator_touches`] into `touches`, which it empties first.
-fn terminator_touches_into(terminator: &TerminatorKind, touches: &mut Vec<(LocalId, Touch)>) {
-    touches.clear();
+/// Visits every local touch of `terminator` before it transfers control (a drop's release is
+/// apart).
+#[inline]
+fn visit_terminator_touches(terminator: &TerminatorKind, mut visit: impl FnMut(LocalId, Touch)) {
     match terminator {
-        TerminatorKind::SwitchInt { value, .. } => touch_operand(value, touches),
+        TerminatorKind::SwitchInt { value, .. } => visit_operand(value, &mut visit),
         TerminatorKind::Call {
             callee,
             arguments,
@@ -2687,29 +3820,57 @@ fn terminator_touches_into(terminator: &TerminatorKind, touches: &mut Vec<(Local
             ..
         } => {
             if let Callee::Value(place, _) = callee {
-                touch_place(place, touches);
+                visit(place.local, Touch::Use);
             }
             for argument in arguments {
-                touch_operand(argument, touches);
+                visit_operand(argument, &mut visit);
             }
-            touch_destination(destination, touches);
+            visit_destination(destination, &mut visit);
         }
         TerminatorKind::Remembered {
             composer,
             destination,
             ..
         } => {
-            touch_operand(composer, touches);
-            touch_destination(destination, touches);
+            visit_operand(composer, &mut visit);
+            visit_destination(destination, &mut visit);
         }
         TerminatorKind::Drop { place, .. } if !place.projections.is_empty() => {
-            touch_place(place, touches)
+            visit(place.local, Touch::Use);
         }
         TerminatorKind::Drop { .. }
         | TerminatorKind::Goto(_)
         | TerminatorKind::Return
         | TerminatorKind::Unreachable => {}
     }
+}
+
+/// Visits the touches of `terminator`, its whole drop's place included.
+#[inline]
+fn visit_all_terminator_touches(
+    terminator: &TerminatorKind,
+    mut visit: impl FnMut(LocalId, Touch),
+) {
+    visit_terminator_touches(terminator, &mut visit);
+    if let TerminatorKind::Drop { place, .. } = terminator {
+        if place.projections.is_empty() {
+            visit(place.local, Touch::Move);
+        }
+    }
+}
+
+/// How `statement` touches locals, in order: what it reads and moves, then what it writes.
+fn statement_touches(statement: &Statement) -> Vec<(LocalId, Touch)> {
+    let mut touches = Vec::new();
+    visit_statement_touches(statement, |local, touch| touches.push((local, touch)));
+    touches
+}
+
+/// How `terminator` touches locals before it transfers control (a drop's release is apart).
+fn terminator_touches(terminator: &TerminatorKind) -> Vec<(LocalId, Touch)> {
+    let mut touches = Vec::new();
+    visit_terminator_touches(terminator, |local, touch| touches.push((local, touch)));
+    touches
 }
 
 /// Forward state of [`Checker`]: each tracked local's possible [`Holding`] bits and, for every
@@ -4180,5 +5341,84 @@ mod tests {
             blocked[owner.0 as usize],
             "borrow on lent hop3 must block owner"
         );
+    }
+
+    #[test]
+    fn scratch_tables_reset_cleanly_between_bodies() {
+        let mut file = small_file();
+        file.phase = MirPhase::Composed;
+        let body = &mut file.bodies[BodyId(0)];
+        let owner = body
+            .locals
+            .alloc(local(Type::String, LocalKind::User, None));
+        let share_tmp = body
+            .locals
+            .alloc(local(Type::String, LocalKind::Temporary, None));
+        let borrow_tmp = body.locals.alloc(local(
+            Type::Reference {
+                mutable: false,
+                inner: Box::new(Type::String),
+            },
+            LocalKind::Temporary,
+            None,
+        ));
+        body.blocks = Default::default();
+        // bb0: share_tmp = share owner; borrow_tmp = &share_tmp; drop share_tmp -> bb1
+        body.blocks.alloc(BasicBlock {
+            statements: vec![
+                statement(StatementKind::Assign(
+                    Place::local(owner),
+                    Box::new(Rvalue::Use(Operand::Constant(Constant::String(
+                        "a".to_string(),
+                    )))),
+                )),
+                statement(StatementKind::Assign(
+                    Place::local(share_tmp),
+                    Box::new(Rvalue::Share(Place::local(owner))),
+                )),
+                statement(StatementKind::Assign(
+                    Place::local(borrow_tmp),
+                    Box::new(Rvalue::Borrow {
+                        mutable: false,
+                        origin: crate::mir::BorrowOrigin::Written,
+                        place: Place::local(share_tmp),
+                    }),
+                )),
+                statement(StatementKind::Read(Place::local(borrow_tmp))),
+            ],
+            terminator: terminator(TerminatorKind::Drop {
+                place: Place::local(share_tmp),
+                target: BlockId(1),
+            }),
+        });
+        body.blocks.alloc(BasicBlock {
+            statements: Vec::new(),
+            terminator: terminator(TerminatorKind::Drop {
+                place: Place::local(owner),
+                target: BlockId(2),
+            }),
+        });
+        body.blocks.alloc(BasicBlock {
+            statements: Vec::new(),
+            terminator: terminator(TerminatorKind::Return),
+        });
+        let continued = continued_blocks(&file.bodies[BodyId(0)]);
+        let mut scratch = CountScratch::default();
+        let mode = Mode::all();
+        let decisions = Decisions::default();
+        analyze_body(
+            &file,
+            BodyId(0),
+            &continued,
+            &mode,
+            &decisions,
+            &mut scratch,
+        );
+        assert_eq!(scratch.fused.len(), 1);
+        assert!(scratch.windows.slot.iter().all(|&v| v == 0));
+        assert!(scratch.temp_state.iter().all(|&v| v == 0));
+        assert!(scratch.roots.iter().all(|&v| v == 0));
+        assert!(scratch.pending_slot.iter().all(|&v| v == 0));
+        assert!(scratch.shared_by.iter().all(|&v| v == 0));
     }
 }
