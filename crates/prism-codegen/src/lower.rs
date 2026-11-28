@@ -1266,15 +1266,28 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         if self.shadow.is_none() {
             return Ok(());
         }
+        // For wide calls with many lent arguments (`arguments-clone`), avoid scanning `self.held`
+        // once per operand (O(n²)) by indexing held locals in an FxHashSet.
+        let held_locals = (self.held.len() > 8).then(|| {
+            self.held
+                .iter()
+                .filter_map(crate::shadow::owned_local)
+                .collect::<rustc_hash::FxHashSet<LocalId>>()
+        });
         for operand in operands {
             if let Operand::Move(place, _) = operand {
+                let Some(local) = crate::shadow::owned_local(place) else {
+                    continue;
+                };
                 // What a call is lent stays the caller's, and recorded, until the call returned.
-                if self.held.contains(place) {
+                let is_held = match &held_locals {
+                    Some(set) => set.contains(&local),
+                    None => self.held.contains(place),
+                };
+                if is_held {
                     continue;
                 }
-                if let Some(local) = crate::shadow::owned_local(place) {
-                    self.clear_record(local)?;
-                }
+                self.clear_record(local)?;
             }
         }
         Ok(())
