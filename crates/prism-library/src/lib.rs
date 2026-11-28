@@ -322,12 +322,20 @@ pub const MODULES: &[(&str, &str)] = &[
         include_str!("../../../library/prism/text/is_blank.prism"),
     ),
     (
+        "prism/text/lines",
+        include_str!("../../../library/prism/text/lines.prism"),
+    ),
+    (
         "prism/text/pad",
         include_str!("../../../library/prism/text/pad.prism"),
     ),
     (
         "prism/text/replace",
         include_str!("../../../library/prism/text/replace.prism"),
+    ),
+    (
+        "prism/text/split",
+        include_str!("../../../library/prism/text/split.prism"),
     ),
     (
         "prism/text/starts_with",
@@ -340,6 +348,10 @@ pub const MODULES: &[(&str, &str)] = &[
     (
         "prism/text/substring_before",
         include_str!("../../../library/prism/text/substring_before.prism"),
+    ),
+    (
+        "prism/text/to_list",
+        include_str!("../../../library/prism/text/to_list.prism"),
     ),
     (
         "prism/text/to_number",

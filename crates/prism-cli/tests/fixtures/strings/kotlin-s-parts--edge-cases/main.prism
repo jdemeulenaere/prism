@@ -1,0 +1,98 @@
+// expect: ok
+// run: 0
+import /prism/collections/{join_to_string, list_of, map, to_list}
+import /prism/core
+import /prism/text/{lines, split, to_list}
+
+fun fmt(xs: List<String>): String = xs.joinToString(", ", "[", "]") { "\"$it\"" }
+
+fun main() {
+    println("01: " + fmt("a,b,,c".split(",")))
+    println("02: " + fmt("a,b,,c".split(",", limit = 0)))
+    println("03: " + fmt("a,b,,c".split(",", limit = 1)))
+    println("04: " + fmt("a,b,,c".split(",", limit = 2)))
+    println("05: " + fmt("a,b,,c".split(",", limit = 3)))
+    println("06: " + fmt("a,b,,c".split(",", limit = 4)))
+    println("07: " + fmt("a,b,,c".split(",", limit = 10)))
+    println("08: " + fmt("a,b,,c".split(",", limit = 2147483647)))
+
+    println("09: " + fmt("".split(",")))
+    println("10: " + fmt(",".split(",")))
+    println("11: " + fmt(",,".split(",")))
+    println("12: " + fmt(",a,".split(",")))
+    println("13: " + fmt(",a,".split(",", limit = 2)))
+    println("14: " + fmt("abc".split(",")))
+
+    println("15: " + fmt("ab".split("")))
+    println("16: " + fmt("".split("")))
+    println("17: " + fmt("a".split("")))
+    println("18: " + fmt("ab".split("", limit = 1)))
+    println("19: " + fmt("ab".split("", limit = 2)))
+    println("20: " + fmt("ab".split("", limit = 3)))
+    println("21: " + fmt("ab".split("", limit = 4)))
+    println("22: " + fmt("ab".split("", limit = 5)))
+    println("23: " + fmt("".split("", limit = 1)))
+    println("24: " + fmt("".split("", limit = 2)))
+    println("25: " + fmt("".split("", limit = 3)))
+
+    println("26: " + fmt("abc".split(*emptyList<String>())))
+    println("27: " + fmt("".split(*emptyList<String>())))
+    println("28: " + fmt("abc".split(*emptyList<Char>())))
+
+    println("29: " + fmt("a,b;c:d".split(",", ";", ":")))
+    println("30: " + fmt("a,b;c:d".split(",", ";", ":", limit = 1)))
+    println("31: " + fmt("a,b;c:d".split(",", ";", ":", limit = 2)))
+    println("32: " + fmt("a,b;c:d".split(",", ";", ":", limit = 3)))
+    println("33: " + fmt("ab".split("a", "ab")))
+    println("34: " + fmt("ab".split("ab", "a")))
+    println("35: " + fmt("aab".split("a", "ab")))
+    println("36: " + fmt("aab".split("ab", "a")))
+    println("37: " + fmt("a--b-c".split("-", "--")))
+    println("38: " + fmt("a--b-c".split("--", "-")))
+    println("39: " + fmt("xabcy".split("bc", "ab")))
+    println("40: " + fmt("xabcy".split("ab", "bc")))
+    println("41: " + fmt("xyz".split("z", "y", limit = 2)))
+    println("42: " + fmt("ab".split("", "a")))
+    println("43: " + fmt("ab".split("a", "")))
+    println("44: " + fmt("ab".split("b", "")))
+    println("45: " + fmt("ab".split("a", "", "b")))
+    println("46: " + fmt("ab".split("b", "", limit = 2)))
+    println("47: " + fmt("ab".split("b", "", limit = 3)))
+    println("48: " + fmt("ab".split("b", "", limit = 4)))
+
+    println("49: " + fmt("aXbxcXd".split("x", ignoreCase = true)))
+    println("50: " + fmt("aXbxcXd".split("x", ignoreCase = false)))
+    println("51: " + fmt("aAbBcCd".split("ab", "BC", ignoreCase = true)))
+    println("52: " + fmt("aAbBcCd".split("AB", "b", ignoreCase = true, limit = 2)))
+    println("53: " + fmt("äöü".split("Ä", "Ü", ignoreCase = true)))
+    println("54: " + fmt("a\uD801\uDC28b".split("\uD801\uDC00", ignoreCase = true)))
+
+    println("55: " + fmt("a,b,c".split(',')))
+    println("56: " + fmt("a,b,c".split(',', limit = 1)))
+    println("57: " + fmt("a,b,c".split(',', limit = 2)))
+    println("58: " + fmt("aXbxc".split('x', ignoreCase = true)))
+    println("59: " + fmt("a,b;c:d".split(',', ';', ':')))
+    println("60: " + fmt("a,b;c:d".split(',', ';', ':', limit = 2)))
+    println("61: " + fmt("aXbYcZd".split('x', 'y', ignoreCase = true)))
+    println("62: " + fmt("aXbYcZd".split('x', 'y', ignoreCase = true, limit = 2)))
+    println("63: " + fmt("abc".split(',', ';')))
+    println("64: " + fmt("aÄbÜc".split('ä', 'ü', ignoreCase = true)))
+
+    println("65: " + fmt("".lines()))
+    println("66: " + fmt("a".lines()))
+    println("67: " + fmt("\n".lines()))
+    println("68: " + fmt("\r".lines()))
+    println("69: " + fmt("\r\n".lines()))
+    println("70: " + fmt("\n\r".lines()))
+    println("71: " + fmt("\r\r\n".lines()))
+    println("72: " + fmt("\r\n\r".lines()))
+    println("73: " + fmt("a\r\nb\rc\nd\n".lines()))
+    println("74: " + fmt("a\rb\r\nc\n\rd".lines()))
+
+    val rocket = "\uD83D\uDE80"
+    println("75: " + rocket.split("").map { it.length }.toString())
+    println("76: " + "".toList().toString())
+    println("77: " + "ab".toList().toString())
+    println("78: " + rocket.toList().map { it.code }.toString())
+    println("79: " + listOf(1, 2).toList().toString())
+}

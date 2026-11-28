@@ -227,6 +227,9 @@ fn the_files_of_each_directory() {
             "get_or_null",
             "to_number",
             "char",
+            "split",
+            "lines",
+            "to_list",
         ])
     );
     // No other directory, and no file outside these.

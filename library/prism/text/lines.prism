@@ -1,0 +1,32 @@
+// `lines`: splits a string into lines at `\r\n`, `\n` and `\r`, as Kotlin's
+// `CharSequence.lines`.
+package prism.text
+
+import /prism/collections/{array_list, list}
+import /prism/core/primitives
+import /prism/text/substring
+
+// The lines of this string, split at `\r\n`, `\n` and `\r`, keeping empty lines (including a
+// trailing empty line after a final line terminator, and `[""]` for an empty string).
+public fun String.lines(): List<String> {
+    val result = ArrayList<String>()
+    val len = length
+    var start = 0
+    var index = 0
+    while (index < len) {
+        val unit = this[index]
+        if (unit == '\n') {
+            result.add(substring(start, index))
+            index += 1
+            start = index
+        } else if (unit == '\r') {
+            result.add(substring(start, index))
+            index += if (index + 1 < len && this[index + 1] == '\n') 2 else 1
+            start = index
+        } else {
+            index += 1
+        }
+    }
+    result.add(substring(start, len))
+    return result
+}

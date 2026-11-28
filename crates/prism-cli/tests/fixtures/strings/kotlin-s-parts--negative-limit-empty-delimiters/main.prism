@@ -1,0 +1,9 @@
+// expect: ok
+// run: 101
+import /prism/collections/list_of
+import /prism/core
+import /prism/text/split
+
+fun main() {
+    println("a,b".split(*emptyList<String>(), limit = -2))
+}

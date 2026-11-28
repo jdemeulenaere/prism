@@ -1,0 +1,192 @@
+// `split`: divides a string at occurrences of one or more string or character delimiters,
+// keeping empty parts, as Kotlin's `kotlin.text.split`.
+package prism.text
+
+import /prism/collections/{array_list, collection, iterable, iterator, list}
+import /prism/core/primitives
+import /prism/text/{index_of, starts_with, substring}
+
+// The parts of this string around occurrences of `delimiters`, in order, empty parts kept.
+// `limit` caps the number of parts (0 means no cap); a negative `limit` raises
+// `IllegalArgumentException`.
+@TrackCaller
+public fun String.split(
+    vararg delimiters: String,
+    ignoreCase: Boolean = false,
+    limit: Int = 0,
+): List<String> {
+    requireNonNegativeLimit(limit)
+    if (limit == 1 || delimiters.isEmpty()) {
+        return singlePart(this)
+    }
+    if (delimiters.size == 1) {
+        val delimiter = delimiters[0]
+        if (delimiter.length > 0) {
+            return splitSingleString(this, delimiter, ignoreCase, limit)
+        }
+    }
+    return splitMultipleStrings(this, delimiters, ignoreCase, limit)
+}
+
+// The parts of this string around occurrences of character `delimiters`, in order, empty parts
+// kept. `limit` caps the number of parts (0 means no cap); a negative `limit` raises
+// `IllegalArgumentException`.
+@TrackCaller
+public fun String.split(
+    vararg delimiters: Char,
+    ignoreCase: Boolean = false,
+    limit: Int = 0,
+): List<String> {
+    requireNonNegativeLimit(limit)
+    if (limit == 1 || delimiters.isEmpty()) {
+        return singlePart(this)
+    }
+    if (delimiters.size == 1) {
+        return splitSingleChar(this, delimiters[0], ignoreCase, limit)
+    }
+    if (!ignoreCase) {
+        return splitMultipleCharsExact(this, delimiters, limit)
+    }
+    val texts = ArrayList<String>(delimiters.size)
+    for (delimiter in delimiters) {
+        texts.add(delimiter.toString())
+    }
+    return splitMultipleStrings(this, texts, true, limit)
+}
+
+// A one-element list holding `text`, for `limit == 1`, no delimiters or no match.
+private fun singlePart(text: String): List<String> {
+    val result = ArrayList<String>(1)
+    result.add(text)
+    return result
+}
+
+// Splits `text` on a single non-empty string `delimiter` with `limit >= 0` and `limit != 1`.
+private fun splitSingleString(
+    text: String,
+    delimiter: String,
+    ignoreCase: Boolean,
+    limit: Int,
+): List<String> {
+    var currentOffset = 0
+    var nextIndex = text.indexOf(delimiter, currentOffset, ignoreCase)
+    if (nextIndex == -1) return singlePart(text)
+    val limited = limit > 0
+    val result = ArrayList<String>(if (limited && limit < 10) limit else 10)
+    while (true) {
+        result.add(text.substring(currentOffset, nextIndex))
+        currentOffset = nextIndex + delimiter.length
+        if (limited && result.size == limit - 1) break
+        nextIndex = text.indexOf(delimiter, currentOffset, ignoreCase)
+        if (nextIndex == -1) break
+    }
+    result.add(text.substring(currentOffset, text.length))
+    return result
+}
+
+// Splits `text` on `delimiters`, picking the leftmost match and breaking ties at the same
+// offset by delimiter order, as Kotlin's `findAnyOf` and `DelimitedRangesSequence`.
+private fun splitMultipleStrings(
+    text: String,
+    delimiters: List<String>,
+    ignoreCase: Boolean,
+    limit: Int,
+): List<String> {
+    val limited = limit > 0
+    val result = ArrayList<String>(if (limited && limit < 10) limit else 10)
+    val textLength = text.length
+    val delimiterCount = delimiters.size
+    var currentStart = 0
+    var searchIndex = 0
+    while (searchIndex <= textLength) {
+        var matchedLength = -1
+        var d = 0
+        while (d < delimiterCount) {
+            val delimiter = delimiters[d]
+            if (text.regionMatches(searchIndex, delimiter, 0, delimiter.length, ignoreCase)) {
+                matchedLength = delimiter.length
+                break
+            }
+            d += 1
+        }
+        if (matchedLength >= 0) {
+            result.add(text.substring(currentStart, searchIndex))
+            currentStart = searchIndex + matchedLength
+            if (limited && result.size == limit - 1) break
+            searchIndex = currentStart + (if (matchedLength == 0) 1 else 0)
+        } else {
+            searchIndex += 1
+        }
+    }
+    result.add(text.substring(currentStart, textLength))
+    return result
+}
+
+// Splits `text` on a single character `delimiter` with `limit >= 0` and `limit != 1`.
+private fun splitSingleChar(
+    text: String,
+    delimiter: Char,
+    ignoreCase: Boolean,
+    limit: Int,
+): List<String> {
+    var currentOffset = 0
+    var nextIndex = text.indexOf(delimiter, currentOffset, ignoreCase)
+    if (nextIndex == -1) return singlePart(text)
+    val limited = limit > 0
+    val result = ArrayList<String>(if (limited && limit < 10) limit else 10)
+    while (true) {
+        result.add(text.substring(currentOffset, nextIndex))
+        currentOffset = nextIndex + 1
+        if (limited && result.size == limit - 1) break
+        nextIndex = text.indexOf(delimiter, currentOffset, ignoreCase)
+        if (nextIndex == -1) break
+    }
+    result.add(text.substring(currentOffset, text.length))
+    return result
+}
+
+// Splits `text` on multiple exact characters without case folding.
+private fun splitMultipleCharsExact(
+    text: String,
+    delimiters: List<Char>,
+    limit: Int,
+): List<String> {
+    val limited = limit > 0
+    val result = ArrayList<String>(if (limited && limit < 10) limit else 10)
+    val textLength = text.length
+    val delimiterCount = delimiters.size
+    var currentStart = 0
+    var index = 0
+    while (index < textLength) {
+        val unit = text[index]
+        var matched = false
+        var d = 0
+        while (d < delimiterCount) {
+            if (unit == delimiters[d]) {
+                matched = true
+                break
+            }
+            d += 1
+        }
+        if (matched) {
+            result.add(text.substring(currentStart, index))
+            currentStart = index + 1
+            if (limited && result.size == limit - 1) break
+        }
+        index += 1
+    }
+    result.add(text.substring(currentStart, textLength))
+    return result
+}
+
+// Raises Kotlin's `IllegalArgumentException` when `limit` is negative.
+@TrackCaller
+private fun requireNonNegativeLimit(limit: Int) {
+    if (limit < 0) {
+        prism_rt_raise_illegal_argument("Limit must be non-negative, but was " + limit.toString())
+    }
+}
+
+// Raises `IllegalArgumentException` with `message`.
+@TrackCaller
+private external fun prism_rt_raise_illegal_argument(message: &String): Nothing

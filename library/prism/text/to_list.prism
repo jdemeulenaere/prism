@@ -1,0 +1,19 @@
+// `String.toList`: the UTF-16 `Char` units of a string as a list, as Kotlin's
+// `CharSequence.toList`.
+package prism.text
+
+import /prism/collections/{array_list, list}
+import /prism/core/primitives
+
+// The UTF-16 `Char` units of this string, in order. A supplementary character contributes its
+// high and low surrogates as two elements.
+public fun String.toList(): List<Char> {
+    val len = length
+    val result = ArrayList<Char>(len)
+    var index = 0
+    while (index < len) {
+        result.add(this[index])
+        index += 1
+    }
+    return result
+}

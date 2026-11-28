@@ -1,0 +1,11 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/text/{lines, split, to_list}
+
+fun main() {
+    println("a,b,,c".split(","))
+    println("a\nb\r\nc".lines())
+    println("a-b-c".split("-", limit = 2))
+    println("ab".toList())
+}
