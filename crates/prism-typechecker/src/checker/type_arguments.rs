@@ -130,17 +130,8 @@ impl TypeChecker {
         valid
     }
 
-    /// The help of `E4021` for `argument` against the type bound `bound` (D13 of
-    /// `generic-classes`): numbers and strings implement no interface yet.
-    pub(super) fn bound_help(&self, argument: &Type, bound: &Type) -> Option<String> {
-        let scalar =
-            argument.is_number() || matches!(argument, Type::Char | Type::Bool | Type::String);
-        if scalar && bound.is_interface() {
-            return Some(
-                "numbers and strings implement 'Comparable' and other interfaces once the collections land; compare them with '<' directly"
-                    .to_string(),
-            );
-        }
+    /// The help of `E4021` for `argument` against the type bound `bound`.
+    pub(super) fn bound_help(&self, _argument: &Type, _bound: &Type) -> Option<String> {
         None
     }
 }

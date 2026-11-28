@@ -25,6 +25,11 @@
 //!
 //! No function here trusts a word: each tests for 0 and for bit 0 before it reads a header.
 
+use crate::comparable::{
+    BOOLEAN_COMPARABLE_TABLE, BYTE_COMPARABLE_TABLE, CHAR_COMPARABLE_TABLE,
+    DOUBLE_COMPARABLE_TABLE, FLOAT_COMPARABLE_TABLE, INT_COMPARABLE_TABLE, LONG_COMPARABLE_TABLE,
+    SHORT_COMPARABLE_TABLE,
+};
 use crate::object;
 use crate::type_registry;
 use prism_object::word::{
@@ -32,8 +37,8 @@ use prism_object::word::{
     FLOAT, INT, SHORT,
 };
 use prism_object::{
-    Location, ObjectHeader, TypeDescriptor, BOX_FLAG, CLASS_FLAG, EQUALS_TAKES_WORD_FLAG,
-    NO_CYCLE_FLAG,
+    Location, ObjectHeader, SingleInterfaceDescriptor, SingleSlotInterfaceTable, TypeDescriptor,
+    BOX_FLAG, CLASS_FLAG, COMPARABLE_INTERFACE_ID, EQUALS_TAKES_WORD_FLAG, NO_CYCLE_FLAG,
 };
 use std::cell::Cell;
 
@@ -62,81 +67,123 @@ const fn runtime_fingerprint(name: &str) -> [u8; 32] {
 /// integer type (item 3 of `uniform-words`' landing orders with `numeric-tower`).
 const LONG_NAME: &str = "Long";
 
-/// The descriptor of every box of a 64-bit integer: 8 bytes, no drop and no trace entry, a
-/// leaf and a box. One per process; its address is what tells such a box from any other
-/// object.
-#[export_name = "prism_rt_long_descriptor"]
-pub static LONG_DESCRIPTOR: TypeDescriptor = TypeDescriptor {
-    flags: NO_CYCLE_FLAG | BOX_FLAG,
-    equals: Some(long_equals),
-    hash: Some(long_hash),
-    text: Some(long_text),
-    ..TypeDescriptor::new(LONG_NAME, 8, 8, runtime_fingerprint(LONG_NAME))
-};
+/// The descriptor of every box of a 64-bit integer, with a one-entry directory for
+/// `Comparable` (D17 of `kotlin-collections`): 8 bytes, no drop and no trace entry, a leaf and
+/// a box. One per process; its address is what tells such a box from any other object.
+static LONG_DESCRIPTOR_RECORD: SingleInterfaceDescriptor = SingleInterfaceDescriptor::new(
+    COMPARABLE_INTERFACE_ID,
+    &LONG_COMPARABLE_TABLE,
+    TypeDescriptor {
+        flags: NO_CYCLE_FLAG | BOX_FLAG,
+        equals: Some(long_equals),
+        hash: Some(long_hash),
+        text: Some(long_text),
+        ..TypeDescriptor::new(LONG_NAME, 8, 8, runtime_fingerprint(LONG_NAME))
+    },
+);
 
-/// The descriptor of every box of a `Double`, as [`LONG_DESCRIPTOR`] is of an integer's.
-#[export_name = "prism_rt_double_descriptor"]
-pub static DOUBLE_DESCRIPTOR: TypeDescriptor = TypeDescriptor {
-    flags: NO_CYCLE_FLAG | BOX_FLAG,
-    equals: Some(double_equals),
-    hash: Some(double_hash),
-    text: Some(double_text),
-    ..TypeDescriptor::new("Double", 8, 8, runtime_fingerprint("Double"))
-};
+/// The descriptor of every box of a `Double`, as [`LONG_DESCRIPTOR_RECORD`] is of an integer's.
+static DOUBLE_DESCRIPTOR_RECORD: SingleInterfaceDescriptor = SingleInterfaceDescriptor::new(
+    COMPARABLE_INTERFACE_ID,
+    &DOUBLE_COMPARABLE_TABLE,
+    TypeDescriptor {
+        flags: NO_CYCLE_FLAG | BOX_FLAG,
+        equals: Some(double_equals),
+        hash: Some(double_hash),
+        text: Some(double_text),
+        ..TypeDescriptor::new("Double", 8, 8, runtime_fingerprint("Double"))
+    },
+);
 
-/// The symbol under which generated code imports [`LONG_DESCRIPTOR`].
+/// The runtime's descriptor of every box of a `Long`, laid out inside its
+/// [`SingleInterfaceDescriptor`] so that `descriptor - 16` holds its `Comparable` directory.
+pub const fn long_descriptor() -> &'static TypeDescriptor {
+    &LONG_DESCRIPTOR_RECORD.descriptor
+}
+
+/// The runtime's descriptor of every box of a `Double`, laid out inside its
+/// [`SingleInterfaceDescriptor`] so that `descriptor - 16` holds its `Comparable` directory.
+pub const fn double_descriptor() -> &'static TypeDescriptor {
+    &DOUBLE_DESCRIPTOR_RECORD.descriptor
+}
+
+/// The symbol under which generated code imports [`long_descriptor`].
 pub const LONG_DESCRIPTOR_SYMBOL: &str = "prism_rt_long_descriptor";
 
-/// The symbol under which generated code imports [`DOUBLE_DESCRIPTOR`].
+/// The symbol under which generated code imports [`double_descriptor`].
 pub const DOUBLE_DESCRIPTOR_SYMBOL: &str = "prism_rt_double_descriptor";
 
-/// The descriptor of the immediates of id [`BOOLEAN`]: one byte, 0 or 1.
-static BOOLEAN_DESCRIPTOR: TypeDescriptor = TypeDescriptor {
-    flags: NO_CYCLE_FLAG,
-    equals: Some(boolean_equals),
-    hash: Some(boolean_hash),
-    text: Some(boolean_text),
-    tag: tag(BOOLEAN),
-    ..TypeDescriptor::new("Boolean", 1, 1, runtime_fingerprint("Boolean"))
-};
+/// The descriptor of the immediates of id [`BOOLEAN`]: one byte, 0 or 1, with `Comparable`.
+static BOOLEAN_DESCRIPTOR: SingleInterfaceDescriptor = SingleInterfaceDescriptor::new(
+    COMPARABLE_INTERFACE_ID,
+    &BOOLEAN_COMPARABLE_TABLE,
+    TypeDescriptor {
+        flags: NO_CYCLE_FLAG,
+        equals: Some(boolean_equals),
+        hash: Some(boolean_hash),
+        text: Some(boolean_text),
+        tag: tag(BOOLEAN),
+        ..TypeDescriptor::new("Boolean", 1, 1, runtime_fingerprint("Boolean"))
+    },
+);
 
-/// The descriptor of the immediates of id [`CHAR`]: a Unicode scalar value in four bytes.
-static CHAR_DESCRIPTOR: TypeDescriptor = TypeDescriptor {
-    flags: NO_CYCLE_FLAG,
-    equals: Some(char_equals),
-    hash: Some(char_hash),
-    text: Some(char_text),
-    tag: tag(CHAR),
-    ..TypeDescriptor::new("Char", 4, 4, runtime_fingerprint("Char"))
-};
-
-/// The descriptors of the immediates of ids [`BYTE`], [`SHORT`] and [`INT`]: an integer
-/// sign-extended to the payload's 32 bits (D2 of `uniform-words`, item 2 of its landing orders
-/// with `numeric-tower`).
-static BYTE_DESCRIPTOR: TypeDescriptor = integer_descriptor("Byte", 1, BYTE);
-static SHORT_DESCRIPTOR: TypeDescriptor = integer_descriptor("Short", 2, SHORT);
-static INT_DESCRIPTOR: TypeDescriptor = integer_descriptor("Int", 4, INT);
-
-const fn integer_descriptor(name: &'static str, size: u32, id: u32) -> TypeDescriptor {
+/// The descriptor of the immediates of id [`CHAR`]: a UTF-16 unit in four bytes, with `Comparable`.
+static CHAR_DESCRIPTOR: SingleInterfaceDescriptor = SingleInterfaceDescriptor::new(
+    COMPARABLE_INTERFACE_ID,
+    &CHAR_COMPARABLE_TABLE,
     TypeDescriptor {
         flags: NO_CYCLE_FLAG,
         equals: Some(char_equals),
         hash: Some(char_hash),
-        text: Some(integer_text),
-        tag: tag(id),
-        ..TypeDescriptor::new(name, size as usize, size, runtime_fingerprint(name))
-    }
+        text: Some(char_text),
+        tag: tag(CHAR),
+        ..TypeDescriptor::new("Char", 4, 4, runtime_fingerprint("Char"))
+    },
+);
+
+/// The descriptors of the immediates of ids [`BYTE`], [`SHORT`] and [`INT`]: an integer
+/// sign-extended to the payload's 32 bits (D2 of `uniform-words`, item 2 of its landing orders
+/// with `numeric-tower`), each with its `Comparable` directory.
+static BYTE_DESCRIPTOR: SingleInterfaceDescriptor =
+    integer_descriptor("Byte", 1, BYTE, &BYTE_COMPARABLE_TABLE);
+static SHORT_DESCRIPTOR: SingleInterfaceDescriptor =
+    integer_descriptor("Short", 2, SHORT, &SHORT_COMPARABLE_TABLE);
+static INT_DESCRIPTOR: SingleInterfaceDescriptor =
+    integer_descriptor("Int", 4, INT, &INT_COMPARABLE_TABLE);
+
+const fn integer_descriptor(
+    name: &'static str,
+    size: u32,
+    id: u32,
+    table: &'static SingleSlotInterfaceTable,
+) -> SingleInterfaceDescriptor {
+    SingleInterfaceDescriptor::new(
+        COMPARABLE_INTERFACE_ID,
+        table,
+        TypeDescriptor {
+            flags: NO_CYCLE_FLAG,
+            equals: Some(char_equals),
+            hash: Some(char_hash),
+            text: Some(integer_text),
+            tag: tag(id),
+            ..TypeDescriptor::new(name, size as usize, size, runtime_fingerprint(name))
+        },
+    )
 }
 
-/// The descriptor of the immediates of id [`FLOAT`]: a `Float` by its bits.
-static FLOAT_DESCRIPTOR: TypeDescriptor = TypeDescriptor {
-    flags: NO_CYCLE_FLAG,
-    equals: Some(float_equals),
-    hash: Some(float_hash),
-    text: Some(float_text),
-    tag: tag(FLOAT),
-    ..TypeDescriptor::new("Float", 4, 4, runtime_fingerprint("Float"))
-};
+/// The descriptor of the immediates of id [`FLOAT`]: a `Float` by its bits, with `Comparable`.
+static FLOAT_DESCRIPTOR: SingleInterfaceDescriptor = SingleInterfaceDescriptor::new(
+    COMPARABLE_INTERFACE_ID,
+    &FLOAT_COMPARABLE_TABLE,
+    TypeDescriptor {
+        flags: NO_CYCLE_FLAG,
+        equals: Some(float_equals),
+        hash: Some(float_hash),
+        text: Some(float_text),
+        tag: tag(FLOAT),
+        ..TypeDescriptor::new("Float", 4, 4, runtime_fingerprint("Float"))
+    },
+);
 
 /// The descriptor of the runtime's one `REMOVED` object (D3 of `kotlin-collections`): no
 /// entry, no identity but its address.
@@ -189,12 +236,12 @@ pub extern "C" fn prism_rt_removed_word() -> u64 {
 /// start.
 pub(crate) fn built_in_descriptor(id: u32) -> Option<&'static TypeDescriptor> {
     match id {
-        BOOLEAN => Some(&BOOLEAN_DESCRIPTOR),
-        BYTE => Some(&BYTE_DESCRIPTOR),
-        SHORT => Some(&SHORT_DESCRIPTOR),
-        CHAR => Some(&CHAR_DESCRIPTOR),
-        INT => Some(&INT_DESCRIPTOR),
-        FLOAT => Some(&FLOAT_DESCRIPTOR),
+        BOOLEAN => Some(&BOOLEAN_DESCRIPTOR.descriptor),
+        BYTE => Some(&BYTE_DESCRIPTOR.descriptor),
+        SHORT => Some(&SHORT_DESCRIPTOR.descriptor),
+        CHAR => Some(&CHAR_DESCRIPTOR.descriptor),
+        INT => Some(&INT_DESCRIPTOR.descriptor),
+        FLOAT => Some(&FLOAT_DESCRIPTOR.descriptor),
         _ => None,
     }
 }
@@ -347,7 +394,7 @@ fn owned_text(text: &str) -> *mut u8 {
 /// other case is a function this one jumps to, so the entry keeps no frame.
 #[no_mangle]
 pub unsafe extern "C" fn prism_rt_box_long(value: i64, site: *const Location) -> u64 {
-    let reference = object::allocate_quickly(&LONG_DESCRIPTOR);
+    let reference = object::allocate_quickly(long_descriptor());
     if reference.is_null() {
         return box_long_slowly(value, site);
     }
@@ -359,7 +406,7 @@ pub unsafe extern "C" fn prism_rt_box_long(value: i64, site: *const Location) ->
 #[cold]
 #[inline(never)]
 unsafe extern "C" fn box_long_slowly(value: i64, site: *const Location) -> u64 {
-    let reference = object::allocate_slowly(&LONG_DESCRIPTOR, site);
+    let reference = object::allocate_slowly(long_descriptor(), site);
     (reference as *mut i64).write(value);
     reference as u64
 }
@@ -371,7 +418,7 @@ unsafe extern "C" fn box_long_slowly(value: i64, site: *const Location) -> u64 {
 /// As [`prism_rt_box_long`].
 #[no_mangle]
 pub unsafe extern "C" fn prism_rt_box_double(value: f64, site: *const Location) -> u64 {
-    let reference = object::allocate_quickly(&DOUBLE_DESCRIPTOR);
+    let reference = object::allocate_quickly(double_descriptor());
     if reference.is_null() {
         return box_double_slowly(value, site);
     }
@@ -383,7 +430,7 @@ pub unsafe extern "C" fn prism_rt_box_double(value: f64, site: *const Location) 
 #[cold]
 #[inline(never)]
 unsafe extern "C" fn box_double_slowly(value: f64, site: *const Location) -> u64 {
-    let reference = object::allocate_slowly(&DOUBLE_DESCRIPTOR, site);
+    let reference = object::allocate_slowly(double_descriptor(), site);
     (reference as *mut f64).write(value);
     reference as u64
 }
@@ -991,8 +1038,11 @@ mod tests {
         let fingerprint = runtime_fingerprint("Double");
         assert_eq!(&fingerprint[..20], b"prism-runtime:Double");
         assert!(fingerprint[20..].iter().all(|byte| *byte == 0));
-        assert_ne!(LONG_DESCRIPTOR.fingerprint, DOUBLE_DESCRIPTOR.fingerprint);
-        assert!(!LONG_DESCRIPTOR.matches(&DOUBLE_DESCRIPTOR));
+        assert_ne!(
+            long_descriptor().fingerprint,
+            double_descriptor().fingerprint
+        );
+        assert!(!long_descriptor().matches(double_descriptor()));
     }
 
     #[test]

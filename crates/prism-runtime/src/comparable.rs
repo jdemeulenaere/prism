@@ -12,11 +12,30 @@
 //! calls generated code.
 
 use crate::errors::class_cast_error;
-use crate::string::{prism_rt_string_descriptor, StringView};
-use crate::word::{DOUBLE_DESCRIPTOR, LONG_DESCRIPTOR};
+use crate::string::{string_descriptor, StringView};
+use crate::word::{double_descriptor, long_descriptor};
 use prism_object::word::{id_of, is_narrow, is_reference, payload, tag_of};
 use prism_object::word::{BOOLEAN, BYTE, CHAR, FLOAT, INT, SHORT};
-use prism_object::{ObjectHeader, TypeDescriptor};
+use prism_object::{ObjectHeader, SingleSlotInterfaceTable, StaticCodeSlot, TypeDescriptor};
+
+/// Defines the one-slot `Comparable` interface table for a runtime descriptor, pointing through
+/// a static slot (D-019) to its `compare_*` entry.
+macro_rules! comparable_table {
+    ($slot:ident, $table:ident, $entry:ident) => {
+        static $slot: StaticCodeSlot = StaticCodeSlot($entry as *const u8);
+        pub(crate) static $table: SingleSlotInterfaceTable = SingleSlotInterfaceTable([&$slot]);
+    };
+}
+
+comparable_table!(BOOLEAN_SLOT, BOOLEAN_COMPARABLE_TABLE, compare_boolean);
+comparable_table!(BYTE_SLOT, BYTE_COMPARABLE_TABLE, compare_byte);
+comparable_table!(SHORT_SLOT, SHORT_COMPARABLE_TABLE, compare_short);
+comparable_table!(CHAR_SLOT, CHAR_COMPARABLE_TABLE, compare_char);
+comparable_table!(INT_SLOT, INT_COMPARABLE_TABLE, compare_int);
+comparable_table!(FLOAT_SLOT, FLOAT_COMPARABLE_TABLE, compare_float);
+comparable_table!(LONG_SLOT, LONG_COMPARABLE_TABLE, compare_long);
+comparable_table!(DOUBLE_SLOT, DOUBLE_COMPARABLE_TABLE, compare_double);
+comparable_table!(STRING_SLOT, STRING_COMPARABLE_TABLE, compare_string);
 
 /// The payload of `word` when it is a narrow immediate of `id`.
 fn immediate(word: u64, id: u32) -> Option<u32> {
@@ -154,11 +173,12 @@ pub unsafe extern "C" fn compare_float(receiver: u64, other: u64) -> i32 {
 ///
 /// As for [`compare_int`].
 pub unsafe extern "C" fn compare_long(receiver: u64, other: u64) -> i32 {
-    let Some(left) = object_of(receiver, &LONG_DESCRIPTOR) else {
-        not_comparable(receiver, &LONG_DESCRIPTOR, "Long")
+    let descriptor = long_descriptor();
+    let Some(left) = object_of(receiver, descriptor) else {
+        not_comparable(receiver, descriptor, "Long")
     };
-    let Some(right) = object_of(other, &LONG_DESCRIPTOR) else {
-        not_comparable(other, &LONG_DESCRIPTOR, "Long")
+    let Some(right) = object_of(other, descriptor) else {
+        not_comparable(other, descriptor, "Long")
     };
     sign((*(left as *const i64)).cmp(&*(right as *const i64)))
 }
@@ -169,11 +189,12 @@ pub unsafe extern "C" fn compare_long(receiver: u64, other: u64) -> i32 {
 ///
 /// As for [`compare_int`].
 pub unsafe extern "C" fn compare_double(receiver: u64, other: u64) -> i32 {
-    let Some(left) = object_of(receiver, &DOUBLE_DESCRIPTOR) else {
-        not_comparable(receiver, &DOUBLE_DESCRIPTOR, "Double")
+    let descriptor = double_descriptor();
+    let Some(left) = object_of(receiver, descriptor) else {
+        not_comparable(receiver, descriptor, "Double")
     };
-    let Some(right) = object_of(other, &DOUBLE_DESCRIPTOR) else {
-        not_comparable(other, &DOUBLE_DESCRIPTOR, "Double")
+    let Some(right) = object_of(other, descriptor) else {
+        not_comparable(other, descriptor, "Double")
     };
     total_order(*(left as *const f64), *(right as *const f64))
 }
@@ -184,56 +205,14 @@ pub unsafe extern "C" fn compare_double(receiver: u64, other: u64) -> i32 {
 ///
 /// As for [`compare_int`].
 pub unsafe extern "C" fn compare_string(receiver: u64, other: u64) -> i32 {
-    let Some(left) = object_of(receiver, &prism_rt_string_descriptor) else {
-        not_comparable(receiver, &prism_rt_string_descriptor, "String")
+    let descriptor = string_descriptor();
+    let Some(left) = object_of(receiver, descriptor) else {
+        not_comparable(receiver, descriptor, "String")
     };
-    let Some(right) = object_of(other, &prism_rt_string_descriptor) else {
-        not_comparable(other, &prism_rt_string_descriptor, "String")
+    let Some(right) = object_of(other, descriptor) else {
+        not_comparable(other, descriptor, "String")
     };
     crate::string::compare::compare(StringView::of(left), StringView::of(right))
-}
-
-/// `compareTo` of two words of a scalar or a string, as the receiver's kind's `Comparable`
-/// gives it: the collections' sorting and `min`/`max` compare elements that are not objects
-/// through it (the twelfth implementer of `kotlin-collections`), until the descriptors carry
-/// their `Comparable` tables (task 3.5). A word of any other kind raises the class-cast error
-/// to `Comparable`, as Kotlin's sort of elements that are not comparable does on the JVM.
-///
-/// # Safety
-///
-/// `receiver` and `other` must point at words whose references, if any, are live; the caller
-/// keeps both.
-#[no_mangle]
-pub unsafe extern "C" fn prism_rt_compare_scalar_words(
-    receiver: *const u64,
-    other: *const u64,
-) -> i32 {
-    let (receiver, other) = (*receiver, *other);
-    if is_narrow(receiver) {
-        let compare = match id_of(tag_of(receiver)) {
-            INT => compare_int,
-            SHORT => compare_short,
-            BYTE => compare_byte,
-            CHAR => compare_char,
-            BOOLEAN => compare_boolean,
-            FLOAT => compare_float,
-            _ => not_comparable(receiver, std::ptr::null(), "Comparable"),
-        };
-        return compare(receiver, other);
-    }
-    if is_reference(receiver) {
-        let held = (*ObjectHeader::of(receiver as *mut u8)).descriptor;
-        if std::ptr::eq(held, &LONG_DESCRIPTOR) {
-            return compare_long(receiver, other);
-        }
-        if std::ptr::eq(held, &DOUBLE_DESCRIPTOR) {
-            return compare_double(receiver, other);
-        }
-        if std::ptr::eq(held, &prism_rt_string_descriptor) {
-            return compare_string(receiver, other);
-        }
-    }
-    not_comparable(receiver, std::ptr::null(), "Comparable")
 }
 
 #[cfg(test)]
@@ -355,5 +334,67 @@ mod tests {
         }
         assert_eq!(allocation_statistics().live_allocations, 0);
         start_tracking(false);
+    }
+
+    /// Simulates the backend's directory probe and slot lookup on every scalar and string
+    /// descriptor, verifying that `descriptor - 16` holds `Comparable`'s id, `descriptor - 8`
+    /// reaches its `compare_*` entry through one slot indirection, and `descriptor + TABLES_OFFSET`
+    /// holds an empty display of depth 0.
+    #[test]
+    fn runtime_descriptors_dispatch_comparable_through_their_directories() {
+        use prism_object::{
+            directory_index, directory_word, ClassTables, COMPARABLE_INTERFACE_ID,
+            DIRECTORY_ENTRY_SIZE, TABLES_OFFSET,
+        };
+        let cases: [(&TypeDescriptor, *const u8); 9] = [
+            (
+                crate::word::built_in_descriptor(BOOLEAN).unwrap(),
+                compare_boolean as *const u8,
+            ),
+            (
+                crate::word::built_in_descriptor(BYTE).unwrap(),
+                compare_byte as *const u8,
+            ),
+            (
+                crate::word::built_in_descriptor(SHORT).unwrap(),
+                compare_short as *const u8,
+            ),
+            (
+                crate::word::built_in_descriptor(CHAR).unwrap(),
+                compare_char as *const u8,
+            ),
+            (
+                crate::word::built_in_descriptor(INT).unwrap(),
+                compare_int as *const u8,
+            ),
+            (
+                crate::word::built_in_descriptor(FLOAT).unwrap(),
+                compare_float as *const u8,
+            ),
+            (long_descriptor(), compare_long as *const u8),
+            (double_descriptor(), compare_double as *const u8),
+            (string_descriptor(), compare_string as *const u8),
+        ];
+        for (descriptor, expected_code) in cases {
+            assert_eq!(descriptor.directory, directory_word(0, 0));
+            assert_eq!(
+                directory_index(descriptor.directory, COMPARABLE_INTERFACE_ID),
+                0
+            );
+            // SAFETY: every listed descriptor lives inside a `SingleInterfaceDescriptor`.
+            unsafe {
+                let base = descriptor as *const TypeDescriptor as *const u8;
+                let entry_id = *(base.sub(DIRECTORY_ENTRY_SIZE) as *const u64);
+                assert_eq!(entry_id, COMPARABLE_INTERFACE_ID);
+                let table = *(base.sub(DIRECTORY_ENTRY_SIZE - 8) as *const *const *const *const u8);
+                let slot = *table;
+                let code = *slot;
+                assert_eq!(code, expected_code);
+                let tables = &*(base.add(TABLES_OFFSET) as *const ClassTables);
+                assert_eq!(tables.depth, 0);
+                assert_eq!(tables.table_length, 0);
+                assert!(tables.display.iter().all(|&entry| entry == 0));
+            }
+        }
     }
 }

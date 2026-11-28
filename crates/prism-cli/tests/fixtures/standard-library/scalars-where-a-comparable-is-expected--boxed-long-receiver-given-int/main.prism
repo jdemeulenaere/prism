@@ -1,0 +1,10 @@
+// expect: ok
+// run: 101
+import /prism/core
+import /prism/core/comparable
+
+fun main() {
+    val held: Any = 5L
+    val c = held as Comparable<Int>
+    println(c.compareTo(1))
+}

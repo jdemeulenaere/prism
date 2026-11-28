@@ -3,8 +3,9 @@ package prism.core
 
 // A value ordered against `other`: negative, zero or positive as this value is less than,
 // equal to or greater than it. `a < b`, `a <= b`, `a > b` and `a >= b` compare `a.compareTo(b)`
-// with zero. `in T`: a `Comparable<Any>` orders values of every type. Numbers and strings do
-// not implement it until the collections give their descriptors tables.
+// with zero. `in T`: a `Comparable<Any>` orders values of every type. The built-in scalars
+// (`Byte`, `Short`, `Int`, `Long`, `Float`, `Double`, `Boolean`, `Char`) and `String` implement
+// `Comparable<Self>`.
 public interface Comparable<in T> {
     public operator fun compareTo(other: T): Int
 }

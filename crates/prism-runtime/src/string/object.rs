@@ -8,12 +8,13 @@
 //! a function of its two words ([`string_contents_size`]), which the allocation here and the
 //! free in `crate::object` both call.
 
+use crate::comparable::STRING_COMPARABLE_TABLE;
 use crate::panic::{panic_without_location, PanicKind};
 use prism_object::{
     string_byte_length, string_contents_size, string_index_count, string_index_offset,
-    ObjectHeader, StringContents, TypeDescriptor, NO_CYCLE_FLAG, ONE_REFERENCE, STATIC_COUNT_WORD,
-    STRING_MAXIMUM_BYTES, STRING_SURROGATE_BIT, STRING_TEXT_OFFSET, VALUE_FLAG,
-    VARIABLE_KIND_STRING, VARIABLE_SIZE_FLAG,
+    ObjectHeader, SingleInterfaceDescriptor, StringContents, TypeDescriptor,
+    COMPARABLE_INTERFACE_ID, NO_CYCLE_FLAG, ONE_REFERENCE, STATIC_COUNT_WORD, STRING_MAXIMUM_BYTES,
+    STRING_SURROGATE_BIT, STRING_TEXT_OFFSET, VALUE_FLAG, VARIABLE_KIND_STRING, VARIABLE_SIZE_FLAG,
 };
 use std::marker::PhantomData;
 
@@ -30,24 +31,33 @@ const STRING_FINGERPRINT: [u8; 32] = {
     fingerprint
 };
 
-/// The symbol of [`prism_rt_string_descriptor`], which a literal's header names.
+/// The symbol of [`string_descriptor`], which a literal's header names.
 pub const STRING_DESCRIPTOR_SYMBOL: &str = "prism_rt_string_descriptor";
 
-/// The one descriptor of every string, literals of every unit included (D19): no drop entry
-/// and no trace entry, so a string is freed by the release of its last reference and never
-/// visited by the collector; variable-size, its allocation computed from its contents; a value
-/// without identity. Its equality, hash and text entries are the string's `==`, `hashCode()`
-/// and `toString()`, the last another reference to the string itself.
-#[allow(non_upper_case_globals)]
-#[no_mangle]
-pub static prism_rt_string_descriptor: TypeDescriptor = TypeDescriptor {
-    flags: NO_CYCLE_FLAG | VARIABLE_SIZE_FLAG | VALUE_FLAG,
-    equals: Some(super::compare::equals_entry),
-    hash: Some(super::compare::hash_entry),
-    text: Some(text_entry),
-    variable_kind: VARIABLE_KIND_STRING,
-    ..TypeDescriptor::new("String", 0, 8, STRING_FINGERPRINT)
-};
+/// The one descriptor of every string, literals of every unit included (D19), wrapped with a
+/// one-entry `Comparable` directory (D17 of `kotlin-collections`): no drop entry and no trace
+/// entry, so a string is freed by the release of its last reference and never visited by the
+/// collector; variable-size, its allocation computed from its contents; a value without
+/// identity. Its equality, hash and text entries are the string's `==`, `hashCode()` and
+/// `toString()`, the last another reference to the string itself.
+static STRING_DESCRIPTOR_RECORD: SingleInterfaceDescriptor = SingleInterfaceDescriptor::new(
+    COMPARABLE_INTERFACE_ID,
+    &STRING_COMPARABLE_TABLE,
+    TypeDescriptor {
+        flags: NO_CYCLE_FLAG | VARIABLE_SIZE_FLAG | VALUE_FLAG,
+        equals: Some(super::compare::equals_entry),
+        hash: Some(super::compare::hash_entry),
+        text: Some(text_entry),
+        variable_kind: VARIABLE_KIND_STRING,
+        ..TypeDescriptor::new("String", 0, 8, STRING_FINGERPRINT)
+    },
+);
+
+/// The runtime's descriptor of every `String`, laid out inside its [`SingleInterfaceDescriptor`]
+/// so that `descriptor - 16` holds its `Comparable` directory.
+pub const fn string_descriptor() -> &'static TypeDescriptor {
+    &STRING_DESCRIPTOR_RECORD.descriptor
+}
 
 /// The descriptor's text entry: the string `reference` refers to, another reference to it for
 /// the caller to own.
@@ -290,7 +300,7 @@ pub(crate) unsafe fn allocate(byte_length: usize, length: usize, lone_surrogate:
         };
     let length = length as u32;
     let size = string_contents_size(bytes, length);
-    let reference = crate::object::allocate_variable(&prism_rt_string_descriptor, size);
+    let reference = crate::object::allocate_variable(string_descriptor(), size);
     (reference as *mut StringContents).write(StringContents { bytes, length });
     // The padding after the text, so that the index starts on its own bytes.
     let text_end = STRING_TEXT_OFFSET + byte_length;
@@ -336,7 +346,7 @@ impl<const N: usize> StaticString<N> {
     const fn of(text: [u8; N]) -> StaticString<N> {
         StaticString {
             count: std::cell::UnsafeCell::new(STATIC_COUNT_WORD),
-            descriptor: &prism_rt_string_descriptor,
+            descriptor: string_descriptor(),
             contents: StringContents {
                 bytes: N as u32,
                 length: N as u32,
@@ -405,7 +415,7 @@ mod tests {
         assert_eq!(reference as usize % 16, 0);
         // SAFETY: the header precedes the contents.
         let header = unsafe { &*ObjectHeader::of(reference) };
-        assert!(std::ptr::eq(header.descriptor, &prism_rt_string_descriptor));
+        assert!(std::ptr::eq(header.descriptor, string_descriptor()));
         for _ in 0..100_000 {
             // SAFETY: the static bit keeps the object from being destroyed.
             unsafe { crate::object::release(reference) };

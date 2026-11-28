@@ -1053,14 +1053,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         raises: false,
     },
     RuntimeFunction {
-        name: "prism_rt_compare_scalar_words",
-        address: RuntimeAddress(crate::comparable::prism_rt_compare_scalar_words as *const u8),
-        parameters: &[Pointer, Pointer],
-        result: Some(I32),
-        never_returns: false,
-        raises: true,
-    },
-    RuntimeFunction {
         name: "prism_rt_word_equals",
         address: RuntimeAddress(prism_rt_word_equals as *const u8),
         parameters: &[I64, I64],

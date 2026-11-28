@@ -475,20 +475,24 @@ impl Linker {
                             .cast::<u8>(),
                     ),
                     // The descriptors of boxes, whose addresses tests compare with (D3 of
-                    // `uniform-words`).
+                    // `uniform-words`), inside their `SingleInterfaceDescriptor` records (D17 of
+                    // `kotlin-collections`).
                     (
                         prism_runtime::LONG_DESCRIPTOR_SYMBOL,
-                        std::ptr::addr_of!(prism_runtime::LONG_DESCRIPTOR).cast::<u8>(),
+                        (prism_runtime::long_descriptor() as *const prism_object::TypeDescriptor)
+                            .cast::<u8>(),
                     ),
                     (
                         prism_runtime::DOUBLE_DESCRIPTOR_SYMBOL,
-                        std::ptr::addr_of!(prism_runtime::DOUBLE_DESCRIPTOR).cast::<u8>(),
+                        (prism_runtime::double_descriptor() as *const prism_object::TypeDescriptor)
+                            .cast::<u8>(),
                     ),
                     // The descriptor of every string, which a literal's header names (D7 of
-                    // `strings-as-objects`).
+                    // `strings-as-objects`), with its `Comparable` directory.
                     (
                         prism_runtime::STRING_DESCRIPTOR_SYMBOL,
-                        std::ptr::addr_of!(prism_runtime::prism_rt_string_descriptor).cast::<u8>(),
+                        (prism_runtime::string_descriptor() as *const prism_object::TypeDescriptor)
+                            .cast::<u8>(),
                     ),
                 ]),
         );

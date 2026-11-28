@@ -1,0 +1,15 @@
+// expect: ok
+// run: 0
+import /prism/collections/list_of
+import /prism/collections/sorted
+import /prism/core
+import /prism/core/comparable
+
+fun <T : Comparable<T>> larger(a: T, b: T): T = if (a > b) a else b
+
+fun main() {
+    val nan = 0.0 / 0.0
+    println(
+        "${larger(1, 2)} ${larger("b", "a")} ${larger(-0.0, 0.0)} ${listOf(3, 1, 2).sorted()} ${listOf(nan, 1.0).sorted()}",
+    )
+}

@@ -1116,22 +1116,29 @@ impl TypeChecker {
         reached: &Type,
         owner: &Type,
     ) -> Option<(prism_typed_tree::ExpressionId, Type)> {
-        let (Type::Class { id, .. } | Type::Interface { id, .. }) = reached else {
-            return None;
-        };
         let (Type::Class { id: owner, .. } | Type::Interface { id: owner, .. }) = owner else {
             return None;
         };
-        if id == owner {
-            return None;
-        }
-        let target = match (
-            self.object_type(owner),
-            self.arguments_toward(reached, owner),
-        ) {
-            (Type::Class { id, .. }, Some(arguments)) => Type::Class { id, arguments },
-            (Type::Interface { id, .. }, Some(arguments)) => Type::Interface { id, arguments },
-            (target, _) => target,
+        let target = if reached.is_comparable_builtin() && owner.is_comparable() {
+            Type::Interface {
+                id: owner.clone(),
+                arguments: vec![reached.clone()],
+            }
+        } else {
+            let (Type::Class { id, .. } | Type::Interface { id, .. }) = reached else {
+                return None;
+            };
+            if id == owner {
+                return None;
+            }
+            match (
+                self.object_type(owner),
+                self.arguments_toward(reached, owner),
+            ) {
+                (Type::Class { id, .. }, Some(arguments)) => Type::Class { id, arguments },
+                (Type::Interface { id, .. }, Some(arguments)) => Type::Interface { id, arguments },
+                (target, _) => target,
+            }
         };
         let object = self.peel_indirection_nodes(receiver);
         let object = self.consume(object);

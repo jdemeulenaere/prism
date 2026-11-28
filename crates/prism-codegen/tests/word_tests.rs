@@ -11,8 +11,8 @@ mod test_support;
 use prism_codegen::{check_file, Program};
 use prism_runtime::word_layout::{is_reference, narrow, BOOLEAN, CHAR};
 use prism_runtime::{
-    allocation_statistics, box_counts, prism_rt_word_release, reset_box_counts, ObjectHeader,
-    LONG_DESCRIPTOR, NEW_COUNT_WORD, ONE_REFERENCE,
+    allocation_statistics, box_counts, long_descriptor, prism_rt_word_release, reset_box_counts,
+    ObjectHeader, NEW_COUNT_WORD, ONE_REFERENCE,
 };
 use test_support::lower_source;
 
@@ -82,7 +82,7 @@ fn a_64_bit_integer_is_a_box() {
         let header = &*ObjectHeader::of(word as *mut u8);
         assert_eq!(header.count, 65536);
         assert_eq!(header.count, NEW_COUNT_WORD);
-        assert!(std::ptr::eq(header.descriptor, &LONG_DESCRIPTOR));
+        assert!(std::ptr::eq(header.descriptor, long_descriptor()));
         assert_eq!((*header.descriptor).name(), "Long");
         assert_eq!(*(word as *const i64), 7);
         // The box is the one allocation, of 24 bytes.
@@ -516,7 +516,7 @@ fn tracing_visits_words_that_are_references() {
         assert!(visits.iter().all(|(_, word)| is_reference(*word)));
         assert!(std::ptr::eq(
             (*ObjectHeader::of(slot.c as *mut u8)).descriptor,
-            &prism_runtime::DOUBLE_DESCRIPTOR
+            prism_runtime::double_descriptor()
         ));
         // Tracing took no reference, and entered no object.
         assert_eq!((*ObjectHeader::of(slot.c as *mut u8)).count, NEW_COUNT_WORD);

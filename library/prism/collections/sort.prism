@@ -13,15 +13,14 @@ internal fun sortWords(words: WordArray, size: Int, compare: (Any?, Any?) -> Int
     mergeSort(words, WordArray(size), 0, size, compare)
 }
 
-// Kotlin's `compareValues` of two words: `null` first, then the receiver's `compareTo`. A word
-// that is not comparable raises its class-cast error. Numbers, characters, booleans and strings
-// are compared by the runtime until their descriptors carry `Comparable` (task 3.5).
+// Kotlin's `compareValues` of two words: `null` first, then the receiver's `compareTo`. Every
+// built-in scalar, `String` and `Comparable` class implements `Comparable` through its
+// descriptor's directory (D17); a word that is not comparable raises its class-cast error.
 internal fun compareWords(a: Any?, b: Any?): Int {
     if (a === b) return 0
     if (a == null) return -1
     if (b == null) return 1
-    if (a is Comparable<*>) return (a as Comparable<Any?>).compareTo(b)
-    return prism_rt_compare_scalar_words(a, b)
+    return (a as Comparable<Any?>).compareTo(b)
 }
 
 // Sorts the words `from..<to` of `words`, `buffer` holding a copy of them while two sorted
@@ -83,7 +82,3 @@ private fun insertionSort(words: WordArray, from: Int, to: Int, compare: &(Any?,
         next += 1
     }
 }
-
-// `compareTo` of two words of a number, a character, a boolean or a string; another kind
-// raises its class-cast error to `Comparable`.
-private external fun prism_rt_compare_scalar_words(a: &Any, b: &Any): Int

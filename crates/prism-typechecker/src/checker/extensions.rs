@@ -567,6 +567,21 @@ impl TypeChecker {
     /// in the walk among several. A name no extension of the file or its imports has costs one
     /// set lookup.
     fn ancestor_extension(&self, reached: &Type, member: &str) -> Option<(ExtensionLookup, Type)> {
+        if reached.is_comparable_builtin() {
+            if !self.receiver_names.contains(member)
+                || !self.extension_keys.iter().any(|(_, name)| name == member)
+            {
+                return None;
+            }
+            let comparable = Type::Interface {
+                id: NominalId::comparable(),
+                arguments: vec![reached.clone()],
+            };
+            return match self.find_extension(&comparable, member) {
+                ExtensionLookup::None => None,
+                lookup => Some((lookup, comparable)),
+            };
+        }
         let (Type::Class { id, .. } | Type::Interface { id, .. }) = reached else {
             return None;
         };

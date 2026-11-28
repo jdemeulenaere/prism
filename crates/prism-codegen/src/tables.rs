@@ -403,4 +403,18 @@ mod tests {
         // No interface: one empty entry.
         assert_eq!(directory(&[]), (vec![None], 0));
     }
+
+    #[test]
+    fn comparable_interface_id_matches_prism_object() {
+        let id = type_id(&NominalId::new(
+            prism_object::COMPARABLE_MODULE,
+            prism_object::COMPARABLE_NAME,
+        ));
+        assert_eq!(
+            id,
+            prism_object::COMPARABLE_INTERFACE_ID,
+            "COMPARABLE_INTERFACE_ID should be 0x{:016x}",
+            id
+        );
+    }
 }

@@ -1740,11 +1740,11 @@ fn flags_of_a_holder_of_a_word() {
         Some("main#trace(main::Slot)")
     );
     assert_eq!(
-        prism_runtime::DOUBLE_DESCRIPTOR.flags,
+        prism_runtime::double_descriptor().flags,
         prism_runtime::NO_CYCLE_FLAG | prism_runtime::BOX_FLAG
     );
-    assert_eq!(prism_runtime::DOUBLE_DESCRIPTOR.flags, 3);
-    assert!(prism_runtime::DOUBLE_DESCRIPTOR.trace.is_none());
+    assert_eq!(prism_runtime::double_descriptor().flags, 3);
+    assert!(prism_runtime::double_descriptor().trace.is_none());
 }
 
 /// What can and cannot hold a share or a function value (D3 and D8 of `object-headers`):
@@ -2584,6 +2584,25 @@ fn array_list_contents_is_the_class_layout() {
     );
     let hierarchy = file.types.class_hierarchy(&id).expect("a class");
     assert!(!hierarchy.is_open && !hierarchy.is_abstract);
+}
+
+/// D17 of `kotlin-collections`: the runtime's scalar and string descriptors carry a one-slot
+/// `Comparable` interface table at position 0; compiling the real `comparable.prism` must agree
+/// on its interface id and its single member key `compareTo()`.
+#[test]
+fn comparable_interface_table_matches_runtime_contract() {
+    use prism_typed_tree::NominalId;
+    let files = lower_files(&with_library(&[prism_object::COMPARABLE_MODULE], &[]));
+    let file = file_named(files, prism_object::COMPARABLE_MODULE);
+    let id = NominalId::new(
+        prism_object::COMPARABLE_MODULE.to_string(),
+        prism_object::COMPARABLE_NAME.to_string(),
+    );
+    assert_eq!(
+        crate::tables::type_id(&id),
+        prism_object::COMPARABLE_INTERFACE_ID
+    );
+    assert_eq!(file.types.interface_table(&id), vec!["compareTo()"]);
 }
 
 /// code-generation: "The word of an entry" (D9 of `data-enum-sealed`): an entry of an enum

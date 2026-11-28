@@ -1,0 +1,24 @@
+// expect: E4021
+import /prism/collections/list_of
+import /prism/collections/min_max
+import /prism/collections/mutable_list_of
+import /prism/collections/sort_in_place
+import /prism/collections/sorted
+import /prism/core/comparable
+
+class Plain(val n: Int)
+
+fun <T : Comparable<T>> larger(a: T, b: T): T = if (a > b) a else b
+
+fun check() {
+    val xs = listOf(Plain(1), Plain(2))
+    val a = xs.sorted()
+    val b = xs.min()
+    val c = xs.max()
+    val d = xs.minOrNull()
+    val e = xs.maxOrNull()
+    val f = xs.sortedBy { it }
+    val ys = mutableListOf(Plain(1), Plain(2))
+    ys.sort()
+    val g = larger(Plain(1), Plain(2))
+}

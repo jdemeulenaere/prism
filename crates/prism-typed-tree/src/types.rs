@@ -53,12 +53,42 @@ impl NominalId {
     pub fn list_interface() -> Self {
         Self::new(LIST_MODULE, "List")
     }
+
+    /// Kotlin's `Comparable` interface of `/prism/core/comparable` (D17 of `kotlin-collections`).
+    pub fn comparable() -> Self {
+        Self::new(COMPARABLE_MODULE, "Comparable")
+    }
+
+    /// Whether this nominal id names `/prism/core/comparable::Comparable`.
+    pub fn is_comparable(&self) -> bool {
+        self.module == COMPARABLE_MODULE && self.name == "Comparable"
+    }
 }
 
 /// The member file that declares `List` and `MutableList` (D-021).
 pub const LIST_MODULE: &str = "prism/collections/list";
 
+/// The library file that declares `Comparable<in T>` (D17 of `kotlin-collections`).
+pub const COMPARABLE_MODULE: &str = "prism/core/comparable";
+
 impl Type {
+    /// Whether this type is one of the built-in scalars or `String` that implement
+    /// `/prism/core/comparable::Comparable<Self>` (D17 of `kotlin-collections`).
+    pub fn is_comparable_builtin(&self) -> bool {
+        matches!(
+            self,
+            Type::Byte
+                | Type::Short
+                | Type::Int
+                | Type::Long
+                | Type::Float
+                | Type::Double
+                | Type::Bool
+                | Type::Char
+                | Type::String
+        )
+    }
+
     /// `List<element>`, Kotlin's read-only list interface (D11 of `kotlin-collections`).
     pub fn list_of(element: Type) -> Type {
         Type::Interface {

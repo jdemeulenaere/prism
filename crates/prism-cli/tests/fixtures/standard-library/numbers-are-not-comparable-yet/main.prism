@@ -1,6 +1,0 @@
-// expect: E4021
-import /prism/core/comparable
-
-fun <T : Comparable<T>> larger(a: T, b: T): T = if (a > b) a else b
-
-fun f(): Int = larger(1, 2)

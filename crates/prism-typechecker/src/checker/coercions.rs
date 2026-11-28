@@ -28,6 +28,11 @@ fn object_conversion(found: &Type, expected: &Type) -> Option<CoercionKind> {
         (Type::Class { .. }, Type::Class { .. }) => Some(CoercionKind::Upcast),
         (Type::Class { .. }, Type::Interface { .. }) => Some(CoercionKind::Box),
         (Type::Interface { .. }, Type::Interface { .. } | Type::Any) => Some(CoercionKind::Upcast),
+        (found, Type::Interface { id, .. })
+            if found.is_comparable_builtin() && id.is_comparable() =>
+        {
+            Some(CoercionKind::Box)
+        }
         _ => None,
     }
 }

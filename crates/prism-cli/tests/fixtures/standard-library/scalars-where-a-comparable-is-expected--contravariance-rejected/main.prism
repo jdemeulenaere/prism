@@ -1,0 +1,16 @@
+// expect: E4002 E4004 E4021
+import /prism/core/comparable
+
+fun <T : Comparable<T>> larger(a: T, b: T): T = if (a > b) a else b
+
+fun take(c: Comparable<Any>) {}
+
+fun check(x: Int?, y: Int?) {
+    // `Comparable<in T>` is contravariant: `Int` is not `Comparable<Any>` or `Comparable<Long>`.
+    val n = 5
+    val a: Comparable<Any> = n
+    val b: Comparable<Long> = n
+    take(n)
+    // A nullable scalar is not `Comparable`.
+    val c = larger(x, y)
+}

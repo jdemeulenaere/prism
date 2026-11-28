@@ -10,12 +10,12 @@ use prism_runtime::word_layout::{
     is_reference, narrow, tag, BOOLEAN, CHAR, FIRST_ASSIGNED_ID, FLOAT, INT,
 };
 use prism_runtime::{
-    allocation_statistics, box_counts, prism_rt_box_double, prism_rt_box_long,
-    prism_rt_object_allocate, prism_rt_object_release, prism_rt_word_clone_at,
+    allocation_statistics, box_counts, double_descriptor, long_descriptor, prism_rt_box_double,
+    prism_rt_box_long, prism_rt_object_allocate, prism_rt_object_release, prism_rt_word_clone_at,
     prism_rt_word_equals, prism_rt_word_equals_at, prism_rt_word_hash, prism_rt_word_is,
     prism_rt_word_release, prism_rt_word_release_at, prism_rt_word_retain, prism_rt_word_to_string,
     reset_box_counts, type_registry, ObjectHeader, SharedString, TypeDescriptor, BOX_FLAG,
-    DOUBLE_DESCRIPTOR, LONG_DESCRIPTOR, NEW_COUNT_WORD, NO_CYCLE_FLAG, ONE_REFERENCE,
+    NEW_COUNT_WORD, NO_CYCLE_FLAG, ONE_REFERENCE,
 };
 use std::sync::Mutex;
 
@@ -78,7 +78,7 @@ fn a_box_made_by_the_runtime() {
         assert_eq!(count_word(word), 65536);
         assert_eq!(count_word(word), NEW_COUNT_WORD);
         let descriptor = descriptor_of(word);
-        assert!(std::ptr::eq(descriptor, &DOUBLE_DESCRIPTOR));
+        assert!(std::ptr::eq(descriptor, double_descriptor()));
         assert_eq!(descriptor.name(), "Double");
         assert_eq!((descriptor.size, descriptor.alignment), (8, 8));
         assert_eq!(descriptor.flags, 3);
@@ -100,7 +100,7 @@ fn a_box_made_by_the_runtime() {
         // The integer box: the same shape, another descriptor, named after the 64-bit integer.
         let word = prism_rt_box_long(-7, std::ptr::null());
         let descriptor = descriptor_of(word);
-        assert!(std::ptr::eq(descriptor, &LONG_DESCRIPTOR));
+        assert!(std::ptr::eq(descriptor, long_descriptor()));
         assert_eq!(descriptor.name(), "Long");
         assert_eq!((descriptor.size, descriptor.flags), (8, 3));
         assert_eq!(*(word as *const i64), -7);
@@ -138,7 +138,7 @@ fn counting_words_tests_for_null_and_immediates() {
             let mut copy = 0u64;
             prism_rt_word_clone_at(&mut copy, &word);
             assert_eq!(copy, word);
-            assert_eq!(prism_rt_word_is(word, &DOUBLE_DESCRIPTOR), 0);
+            assert_eq!(prism_rt_word_is(word, double_descriptor()), 0);
         }
 
         let word = prism_rt_box_double(2.5, std::ptr::null());
@@ -523,9 +523,9 @@ fn equality_hash_and_text_of_every_kind_of_word() {
         assert_eq!(prism_rt_word_is(point, &POINT_ELSEWHERE), 1);
         assert_eq!(prism_rt_word_is(size, &POINT), 0);
         assert_eq!(prism_rt_word_is(seven, &POINT), 0);
-        assert_eq!(prism_rt_word_is(point, &LONG_DESCRIPTOR), 0);
-        assert_eq!(prism_rt_word_is(seven, &LONG_DESCRIPTOR), 1);
-        assert_eq!(prism_rt_word_is(seven, &DOUBLE_DESCRIPTOR), 0);
+        assert_eq!(prism_rt_word_is(point, long_descriptor()), 0);
+        assert_eq!(prism_rt_word_is(seven, long_descriptor()), 1);
+        assert_eq!(prism_rt_word_is(seven, double_descriptor()), 0);
 
         for (_, word) in words {
             prism_rt_word_release(word);

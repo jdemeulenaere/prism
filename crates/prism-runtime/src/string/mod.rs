@@ -18,7 +18,7 @@ pub(crate) mod template;
 pub use create::literal_contents;
 pub use entries::*;
 pub use library::*;
-pub use object::{prism_rt_string_descriptor, SharedString, StringView, STRING_DESCRIPTOR_SYMBOL};
+pub use object::{string_descriptor, SharedString, StringView, STRING_DESCRIPTOR_SYMBOL};
 
 /// The runtime table's `string_from_utf8` (D19): a new string of the `length` bytes at
 /// `bytes`, counted once. Text that is not valid UTF-8 has U+FFFD for each invalid sequence.

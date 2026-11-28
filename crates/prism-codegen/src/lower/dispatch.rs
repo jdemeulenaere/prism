@@ -166,6 +166,42 @@ impl<M: Module> BodyLowering<'_, '_, M> {
     ) -> Result<(), BackendError> {
         let pointer = self.pointer();
         let id = self.context.claimed_type_id(target);
+        if self.context.file.types.is_interface(target)
+            && id == prism_object::COMPARABLE_INTERFACE_ID
+        {
+            // Scalars implement `Comparable` as narrow immediates (D17 of `kotlin-collections`):
+            // references take the fast path through their header; non-references check in a cold
+            // block whether the word is an immediate (fetching its descriptor from the registry)
+            // or `null` (which fails).
+            let from_header = self.builder.create_block();
+            let not_reference = self.builder.create_block();
+            let from_registry = self.builder.create_block();
+            let probe = self.builder.create_block();
+            self.builder.append_block_param(probe, pointer);
+            let reference = crate::word::is_reference(&mut self.builder, word);
+            self.builder
+                .ins()
+                .brif(reference, from_header, &[], not_reference, &[]);
+            self.builder.switch_to_block(from_header);
+            let descriptor = crate::word::descriptor_word(&mut self.builder, pointer, word);
+            self.builder.ins().jump(probe, &[descriptor.into()]);
+            self.builder.switch_to_block(not_reference);
+            self.builder.set_cold_block(not_reference);
+            let immediate = self.builder.ins().band_imm_u(word, 1);
+            self.builder
+                .ins()
+                .brif(immediate, from_registry, &[], fail, &[]);
+            self.builder.switch_to_block(from_registry);
+            self.builder.set_cold_block(from_registry);
+            let function = self.runtime_function("prism_rt_word_descriptor")?;
+            let call = self.builder.ins().call(function, &[word]);
+            let descriptor = self.builder.inst_results(call)[0];
+            self.builder.ins().jump(probe, &[descriptor.into()]);
+            self.builder.switch_to_block(probe);
+            let descriptor = self.builder.block_params(probe)[0];
+            self.directory_probe(descriptor, id, pass, fail);
+            return Ok(());
+        }
         let load = self.builder.create_block();
         let reference = crate::word::is_reference(&mut self.builder, word);
         self.builder.ins().brif(reference, load, &[], fail, &[]);

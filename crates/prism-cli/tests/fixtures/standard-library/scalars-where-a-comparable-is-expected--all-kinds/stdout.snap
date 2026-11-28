@@ -1,0 +1,14 @@
+-255 -499 -1 1 0
+-1 1 -1 1 0
+-2 -1 1 0
+-1 1 0 -2 -10178
+7 20 0.0 beta
+-1 -1 1
+1 true true 5 false
+-1 0
+true true
+1 -1
+true false true
+true true true true false false
+[-128, 127] [1, 500] [false, true]
+[-0.0, 0.0, NaN] 1 3

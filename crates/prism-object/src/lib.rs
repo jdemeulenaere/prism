@@ -427,6 +427,78 @@ pub const ARRAY_LIST_LENGTH_OFFSET: usize = core::mem::offset_of!(ArrayListConte
 pub const ARRAY_LIST_MODIFICATIONS_OFFSET: usize =
     core::mem::offset_of!(ArrayListContents, modifications);
 
+/// The module of `Comparable`'s file, from which, with its name, its interface id is derived
+/// (D17 of `kotlin-collections`).
+pub const COMPARABLE_MODULE: &str = "prism/core/comparable";
+
+/// The name of the interface `Comparable`.
+pub const COMPARABLE_NAME: &str = "Comparable";
+
+/// The interface id of `/prism/core/comparable::Comparable`: the first eight bytes of the
+/// nominal fingerprint that `prism_codegen::tables::type_id` computes for it, pinned by a test
+/// in `prism-codegen`. The runtime's descriptors of the scalars and `String` hold this id in
+/// their one-entry directories so that interface calls and `is`/`as` reach `Comparable` without
+/// claiming a separate id.
+pub const COMPARABLE_INTERFACE_ID: u64 = 0xd9c6_58ab_f851_6f42;
+
+/// One slot of a static interface table: the address of the function implementing a member,
+/// read through one indirection as a generated slot is (D-019).
+#[repr(transparent)]
+pub struct StaticCodeSlot(pub *const u8);
+
+// SAFETY: a static slot holds the immutable address of a runtime function.
+unsafe impl Sync for StaticCodeSlot {}
+unsafe impl Send for StaticCodeSlot {}
+
+/// A one-member static interface table holding the address of its single [`StaticCodeSlot`].
+#[repr(transparent)]
+pub struct SingleSlotInterfaceTable(pub [*const StaticCodeSlot; 1]);
+
+// SAFETY: a static interface table holds the immutable address of a static slot.
+unsafe impl Sync for SingleSlotInterfaceTable {}
+unsafe impl Send for SingleSlotInterfaceTable {}
+
+/// A runtime descriptor with a one-entry interface directory (D17 of `kotlin-collections`),
+/// laid out around the [`TypeDescriptor`] exactly as the backend lays out a class descriptor:
+///
+/// - `descriptor - 16`: entry 0 of the directory (`interface_id`, `interface_table`)
+/// - `descriptor .. descriptor + 128`: the [`TypeDescriptor`] with `directory: directory_word(0, 0)`
+/// - `descriptor + 128 ..`: an empty [`ClassTables`] of depth 0, whose display holds only 0s so
+///   that no class test or `ArrayList` fast-path check ever matches it.
+#[repr(C)]
+pub struct SingleInterfaceDescriptor {
+    pub interface_id: u64,
+    pub interface_table: *const SingleSlotInterfaceTable,
+    pub descriptor: TypeDescriptor,
+    pub tables: ClassTables,
+}
+
+// SAFETY: static, read-only descriptor and table addresses.
+unsafe impl Sync for SingleInterfaceDescriptor {}
+unsafe impl Send for SingleInterfaceDescriptor {}
+
+impl SingleInterfaceDescriptor {
+    /// A static descriptor whose directory holds one entry for `interface_id` pointing at
+    /// `interface_table`, followed by empty class tables of depth 0.
+    pub const fn new(
+        interface_id: u64,
+        interface_table: &'static SingleSlotInterfaceTable,
+        mut descriptor: TypeDescriptor,
+    ) -> SingleInterfaceDescriptor {
+        descriptor.directory = directory_word(0, 0);
+        SingleInterfaceDescriptor {
+            interface_id,
+            interface_table: interface_table as *const SingleSlotInterfaceTable,
+            descriptor,
+            tables: ClassTables {
+                depth: 0,
+                table_length: 0,
+                display: [0; DISPLAY_LENGTH],
+            },
+        }
+    }
+}
+
 /// The offset, from a class's descriptor, of its [`ClassTables`] (D8 of
 /// `interfaces-and-inheritance`): right after the descriptor.
 pub const TABLES_OFFSET: usize = 128;
@@ -850,6 +922,20 @@ mod tests {
         // One entry, at shift 0: every id is entry 0, and the word is not 0.
         assert_eq!(directory_index(directory_word(0, 0), u64::MAX), 0);
         assert_ne!(directory_word(0, 0), 0);
+        assert_eq!(offset_of!(SingleInterfaceDescriptor, interface_id), 0);
+        assert_eq!(offset_of!(SingleInterfaceDescriptor, interface_table), 8);
+        assert_eq!(
+            offset_of!(SingleInterfaceDescriptor, descriptor),
+            DIRECTORY_ENTRY_SIZE
+        );
+        assert_eq!(
+            offset_of!(SingleInterfaceDescriptor, tables),
+            DIRECTORY_ENTRY_SIZE + TABLES_OFFSET
+        );
+        assert_eq!(
+            offset_of!(SingleInterfaceDescriptor, tables) + offset_of!(ClassTables, display),
+            DIRECTORY_ENTRY_SIZE + DISPLAY_OFFSET
+        );
         let mut fingerprint = [0u8; 32];
         fingerprint[0] = 0x34;
         fingerprint[1] = 0x12;

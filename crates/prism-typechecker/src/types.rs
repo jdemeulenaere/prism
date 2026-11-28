@@ -113,6 +113,24 @@ impl TypeRelations for Type {
             }
         }
 
+        // Built-in scalars and `String` implement `Comparable<Self>` (D17 of `kotlin-collections`).
+        // `Comparable<in T>` is contravariant, so `Self` is assignable to `Comparable<A>` when `A`
+        // is `*`, `Error`, or assignable to `Self` (`Self` or `Nothing`), or raw `Comparable`.
+        if self.is_comparable_builtin() {
+            if let Type::Interface { id, arguments } = expected {
+                if id.is_comparable() {
+                    if arguments.is_empty() {
+                        return true;
+                    }
+                    if let [wanted] = arguments.as_slice() {
+                        if wanted.is_star() || wanted.is_assignable_in(self, hierarchy) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+
         // A value of a type parameter is a value of its bound, and a word parameter's is an
         // `Any?` (D6 of `generic-classes`).
         if let Type::Parameter(parameter) = self {

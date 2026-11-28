@@ -446,24 +446,29 @@ impl TypeChecker {
                 self.find_extension_through_indirection(start, &mutable, &mut layers);
         }
         // An extension found on an ancestor of the receiver's class or interface receives the
-        // value as that ancestor (Kotlin's extension resolution).
+        // value as that ancestor (Kotlin's extension resolution), and likewise for a scalar or
+        // string reaching an extension on `Comparable<T>`.
         if !matches!(lookup, ExtensionLookup::None) && !through_nullable {
             let value_type = peel_references(&receiver_ty).clone();
-            if let (
-                Type::Class { id, .. } | Type::Interface { id, .. },
-                Type::Class { id: owner, .. } | Type::Interface { id: owner, .. },
-            ) = (&value_type, &reached)
-            {
-                if id != owner && self.types.ancestors(id).contains(owner) {
-                    if let Some((upcast, target)) =
-                        self.upcast_to_owner(receiver, &value_type, &reached.clone())
-                    {
-                        receiver = upcast;
-                        receiver_ty = target.clone();
-                        reached = target;
-                        is_place = false;
-                        layers.clear();
-                    }
+            let needs_upcast = match (&value_type, &reached) {
+                (
+                    Type::Class { id, .. } | Type::Interface { id, .. },
+                    Type::Class { id: owner, .. } | Type::Interface { id: owner, .. },
+                ) => id != owner && self.types.ancestors(id).contains(owner),
+                (found, Type::Interface { id: owner, .. }) => {
+                    found.is_comparable_builtin() && owner.is_comparable()
+                }
+                _ => false,
+            };
+            if needs_upcast {
+                if let Some((upcast, target)) =
+                    self.upcast_to_owner(receiver, &value_type, &reached.clone())
+                {
+                    receiver = upcast;
+                    receiver_ty = target.clone();
+                    reached = target;
+                    is_place = false;
+                    layers.clear();
                 }
             }
         }

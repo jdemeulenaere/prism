@@ -1,28 +1,24 @@
 // `sorted`, `sortedDescending`, `sortedBy`, `sortedByDescending` and `sortedWith`, as Kotlin's:
 // a new list of the elements in order, equal ones in the order they had (stable).
-//
-// Kotlin bounds the elements, or what the selector gives, by `Comparable`; numbers and strings
-// are not `Comparable` to the checker until task 3.5, so these take any element and compare it
-// by its natural order when sorting (`compareWords`): a list of elements that are not
-// comparable raises a class-cast error to `Comparable` where Kotlin rejects the call.
 package prism.collections
 
-import /prism/core/comparator
+import /prism/core/{comparable, comparator}
 import {array_list, iterable, iterator, list, sort}
 
 // A new list of the elements in their natural order.
-public fun <T> Iterable<T>.sorted(): List<T> = sortedByWords { a, b -> compareWords(a, b) }
+public fun <T : Comparable<T>> Iterable<T>.sorted(): List<T> =
+    sortedByWords { a, b -> compareWords(a, b) }
 
 // A new list of the elements in the reverse of their natural order.
-public fun <T> Iterable<T>.sortedDescending(): List<T> =
+public fun <T : Comparable<T>> Iterable<T>.sortedDescending(): List<T> =
     sortedByWords { a, b -> compareWords(b, a) }
 
 // A new list of the elements in the natural order of what `selector` gives for each.
-public fun <T, R : Any?> Iterable<T>.sortedBy(selector: (T) -> R): List<T> =
+public fun <T, R : Comparable<R>> Iterable<T>.sortedBy(selector: (T) -> R): List<T> =
     sortedByWords { a, b -> compareWords(selector(a as T), selector(b as T)) }
 
 // A new list of the elements in the reverse natural order of what `selector` gives for each.
-public fun <T, R : Any?> Iterable<T>.sortedByDescending(selector: (T) -> R): List<T> =
+public fun <T, R : Comparable<R>> Iterable<T>.sortedByDescending(selector: (T) -> R): List<T> =
     sortedByWords { a, b -> compareWords(selector(b as T), selector(a as T)) }
 
 // A new list of the elements in the order of `comparator`.

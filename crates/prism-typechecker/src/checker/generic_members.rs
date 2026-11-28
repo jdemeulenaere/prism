@@ -123,6 +123,14 @@ impl TypeChecker {
                     _ => found.clone(),
                 }
             }
+            (Type::Interface { id: wanted, .. }, found)
+                if wanted.is_comparable() && found.is_comparable_builtin() =>
+            {
+                Type::Interface {
+                    id: wanted.clone(),
+                    arguments: vec![found.clone()],
+                }
+            }
             _ => found.clone(),
         }
     }
@@ -135,6 +143,9 @@ impl TypeChecker {
             Type::Nullable(inner) => peel_indirection(inner),
             other => other,
         };
+        if reached.is_comparable_builtin() && owner.is_comparable() {
+            return Some(vec![reached.clone()]);
+        }
         let (id, arguments) = match reached {
             Type::Class { id, arguments } | Type::Interface { id, arguments } => (id, arguments),
             _ => return None,
