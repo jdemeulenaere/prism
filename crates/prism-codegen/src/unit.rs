@@ -155,14 +155,15 @@ impl CodeUnit {
                 Function::with_name_signature(UserFuncName::user(0, id.as_u32()), signature);
             // The count pass, on every body the backend lowers, instances included (D1 of
             // `count-optimizer`), in the run's counting mode.
-            // The pass's lent locals, which the lowering reads in place of a rewritten body; a
-            // counted file (`count_file`) carries its own.
+            // The pass's decisions (lent locals and R3's last-use moves), read in place by the
+            // lowering and shadow plan without copying the body; a counted file (`count_file`)
+            // carries its own.
             // The runs of the body, which the pass and the lowering both read.
             let continued = prism_mir::counts::continued_blocks(body);
-            let (lent, rewritten) = if file.phase == prism_mir::MirPhase::Counted {
-                (Vec::new(), None)
+            let counts = if file.phase == prism_mir::MirPhase::Counted {
+                prism_mir::counts::BodyCounts::default()
             } else {
-                prism_mir::counts::lent_locals_in(
+                prism_mir::counts::body_counts_in(
                     file,
                     body_id,
                     &continued,
@@ -170,12 +171,11 @@ impl CodeUnit {
                     prism_mir::counts::run_decisions(),
                 )
             };
-            let body = rewritten.as_ref().unwrap_or(body);
             BodyLowering::lower(
                 &mut context,
                 body_id,
                 body,
-                lent,
+                counts,
                 continued,
                 &mut function,
                 &mut builder_context,

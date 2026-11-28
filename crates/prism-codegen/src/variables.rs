@@ -53,6 +53,7 @@ pub(crate) fn shared_variables(
     body: &Body,
     candidates: &[Option<MachineType>],
     in_memory_when_long_lived: &[bool],
+    skipped_drops: &[bool],
 ) -> Variables {
     let count = body.blocks.len();
     // For each block, the candidates it mentions, each with whether it is read before it is
@@ -127,7 +128,9 @@ pub(crate) fn shared_variables(
                 write(destination, &mut note);
             }
             TerminatorKind::Drop { place, .. } => {
-                place_reads(place, &mut |local| note(local, false))
+                if !skipped_drops.get(index).copied().unwrap_or(false) {
+                    place_reads(place, &mut |local| note(local, false));
+                }
             }
             TerminatorKind::Remembered {
                 composer,

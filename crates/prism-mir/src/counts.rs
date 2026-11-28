@@ -575,40 +575,86 @@ pub fn runs(body: &Body) -> Vec<Vec<BlockId>> {
     runs
 }
 
-/// Body `id` of `file` through the count pass in `mode`, its removal decisions numbered by
-/// `decisions` (D1): the body itself when the pass changes nothing.
+/// What the count pass decides for one body (D2 and R3 of `count-optimizer`), read in place by
+/// the lowering and the shadow plan without copying the body.
+///
+/// Each table is empty when no decision of its kind was made for the body, so checking it costs
+/// one branch on bodies where the rule did not fire.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct BodyCounts {
+    /// Locals that hold a reference without a count (D2): lent arguments, fused temporaries,
+    /// lent arguments and locals from stable places, and known immediates.
+    pub lent: Vec<bool>,
+    /// Temporaries (each written once in the body) whose `Rvalue::Share` of a whole local is
+    /// lowered as a move (R3, last-use moves).
+    pub handed_shares: Vec<bool>,
+    /// Blocks whose `TerminatorKind::Drop` is paired with a last-use move and lowered as a
+    /// `Goto` (R3).
+    pub skipped_drops: Vec<bool>,
+}
+
+impl BodyCounts {
+    /// Whether `local` is lent by the pass's decisions.
+    #[inline]
+    pub fn is_lent(&self, local: LocalId) -> bool {
+        self.lent.get(local.0 as usize).copied().unwrap_or(false)
+    }
+
+    /// Whether the single share writing `local` is handed on as a move (R3).
+    #[inline]
+    pub fn is_handed_share(&self, local: LocalId) -> bool {
+        self.handed_shares
+            .get(local.0 as usize)
+            .copied()
+            .unwrap_or(false)
+    }
+
+    /// Whether `block`'s `Drop` terminator is paired with a last-use move and skipped (R3).
+    #[inline]
+    pub fn skips_drop(&self, block: BlockId) -> bool {
+        self.skipped_drops
+            .get(block.0 as usize)
+            .copied()
+            .unwrap_or(false)
+    }
+}
+
 /// The lent locals the pass makes of body `id` of `file`, by local index, empty when it makes
 /// none: what the backend lowers a composed body with, reading a share into a lent local as an
 /// uncounted copy and a drop of one as nothing, which is the counted body [`count_body`] writes
 /// out without copying it.
 pub fn lent_locals(file: &MirFile, id: BodyId, mode: &Mode, decisions: &Decisions) -> Vec<bool> {
     let continued = continued_blocks(&file.bodies[id]);
-    lent_locals_in(file, id, &continued, mode, decisions).0
+    body_counts_in(file, id, &continued, mode, decisions).lent
 }
 
-/// [`lent_locals`] with the body's runs given (`continued_blocks`), which the backend computes
-/// once for the pass and the lowering, and the body rewritten by R3 when it hands a local on
-/// (a share made a move, a drop made a goto), which the backend lowers in place of the body.
-pub fn lent_locals_in(
+/// The pass's decisions for body `id` of `file` with the body's runs given (`continued_blocks`),
+/// which the backend computes once for the pass and the lowering: the lent set and R3's
+/// last-use moves, both read in place without copying the body (task 7.8 of `count-optimizer`).
+pub fn body_counts_in(
     file: &MirFile,
     id: BodyId,
     continued: &[bool],
     mode: &Mode,
     decisions: &Decisions,
-) -> (Vec<bool>, Option<Body>) {
+) -> BodyCounts {
     let body = &file.bodies[id];
     let mut lent = Vec::new();
     mark_lent_arguments(body, &mut lent);
-    if mode.is_naive()
-        || !(mode.enables(Rule::Fusion)
-            || mode.enables(Rule::Immediates)
-            || mode.enables(Rule::LastUse))
-    {
-        return (lent, None);
+    if mode.is_naive() {
+        return BodyCounts {
+            lent,
+            handed_shares: Vec::new(),
+            skipped_drops: Vec::new(),
+        };
     }
     let lending = may_lend(body, mode);
     let Some(scan) = scan(body, lending) else {
-        return (lent, None);
+        return BodyCounts {
+            lent,
+            handed_shares: Vec::new(),
+            skipped_drops: Vec::new(),
+        };
     };
     let fused = fuse(file, id, body, continued, mode, decisions, &scan);
     let lendings = if lending {
@@ -627,24 +673,37 @@ pub fn lent_locals_in(
             lent[lending.local.0 as usize] = true;
         }
     }
-    let rewritten = if may_hand_on(mode, &scan) {
+    let (handed_shares, skipped_drops) = if may_hand_on(mode, &scan, &lent) {
         let handed = hand_on(file, id, body, continued, mode, decisions, &scan, &lent);
-        (!handed.is_empty()).then(|| {
-            let mut rewritten = body.clone();
-            apply_hand_ons(&mut rewritten, &handed);
-            rewritten
-        })
+        if handed.is_empty() {
+            (Vec::new(), Vec::new())
+        } else {
+            let mut shares = vec![false; body.locals.len()];
+            let mut drops = vec![false; body.blocks.len()];
+            for hand_on in handed {
+                debug_assert_eq!(scan.writes[hand_on.target.0 as usize], 1);
+                debug_assert!(!lent
+                    .get(hand_on.target.0 as usize)
+                    .copied()
+                    .unwrap_or(false));
+                shares[hand_on.target.0 as usize] = true;
+                drops[hand_on.drop.0 as usize] = true;
+            }
+            (shares, drops)
+        }
     } else {
-        None
+        (Vec::new(), Vec::new())
     };
-    (lent, rewritten)
+    BodyCounts {
+        lent,
+        handed_shares,
+        skipped_drops,
+    }
 }
 
 /// R3's decisions written into `body`: each share a move of the local it shares, each drop of
-/// that local a goto. The rest of the body, its runs included, is unchanged. The backend lowers
-/// such a copy of a composed body, which costs about a fourteenth of the body's lowering
-/// (`compile_timing`'s `durable-arguments`): a lowering that reads the decisions in place, as
-/// it reads the lent set, is the follow-up (`design.md`, "The fifth implementer").
+/// that local a goto. Used by [`count_body`] for `prism dump-mir --counted` and the checker;
+/// the backend reads [`BodyCounts`] in place without copying the body.
 fn apply_hand_ons(body: &mut Body, handed: &[HandOn]) {
     for hand_on in handed {
         let (block, index) = hand_on.share;
@@ -680,7 +739,7 @@ pub fn count_body<'a>(
             } else {
                 Vec::new()
             };
-            if may_hand_on(mode, &scan) {
+            if mode.enables(Rule::LastUse) && !scan.whole_shares.is_empty() {
                 let mut lent = Vec::new();
                 mark_lent_arguments(body, &mut lent);
                 lent.resize(body.locals.len(), false);
@@ -691,7 +750,9 @@ pub fn count_body<'a>(
                 {
                     lent[local.0 as usize] = true;
                 }
-                handed = hand_on(file, id, body, &continued, mode, decisions, &scan, &lent);
+                if may_hand_on(mode, &scan, &lent) {
+                    handed = hand_on(file, id, body, &continued, mode, decisions, &scan, &lent);
+                }
             }
             (fused, lendings)
         }
@@ -770,8 +831,10 @@ struct Scan {
     opens: bool,
     /// Whether some statement shares a place.
     shares: bool,
-    /// Whether some statement shares a whole local into a temporary: a candidate of R3.
-    shares_whole: bool,
+    /// `(target, source)` pairs of `target = share source` where `target` is a temporary and
+    /// `source` is a whole counted `User` or `Temporary` local: the only statements R3 can hand
+    /// on.
+    whole_shares: Vec<(LocalId, LocalId)>,
 }
 
 /// The pre-scan of `body`, or none when it holds no counted local a rule could make lent,
@@ -792,7 +855,7 @@ fn scan(body: &Body, lending: bool) -> Option<Scan> {
         exposed: vec![false; if lending { count } else { 0 }],
         opens: false,
         shares: false,
-        shares_whole: false,
+        whole_shares: Vec::new(),
     };
     let mut buffer: Vec<(LocalId, Touch)> = Vec::new();
     let tally = |scan: &mut Scan, touches: &[(LocalId, Touch)]| {
@@ -810,15 +873,21 @@ fn scan(body: &Body, lending: bool) -> Option<Scan> {
         for statement in &data.statements {
             statement_touches_into(statement, &mut buffer);
             tally(&mut scan, &buffer);
-            if let StatementKind::Assign(_, rvalue) = &statement.kind {
+            if let StatementKind::Assign(place, rvalue) = &statement.kind {
                 match &**rvalue {
                     Rvalue::Share(of) => {
                         scan.shares = true;
                         scan.opens = true;
-                        if of.projections.is_empty()
-                            && statement_destination_is_temporary(body, statement)
-                        {
-                            scan.shares_whole = true;
+                        if of.projections.is_empty() {
+                            if let Some(target) = place.as_local() {
+                                let source = &body.locals[of.local];
+                                if body.locals[target].kind == LocalKind::Temporary
+                                    && matches!(source.kind, LocalKind::User | LocalKind::Temporary)
+                                    && is_counted(&source.ty)
+                                {
+                                    scan.whole_shares.push((target, of.local));
+                                }
+                            }
                         }
                     }
                     Rvalue::Box(_) => scan.opens = true,
@@ -1779,17 +1848,20 @@ fn fuse(
     fused
 }
 
-/// A decided last-use move (R3 of D6): the share `t = share L` at `share` made `t = move L`, and
-/// the drop of `L` that ends the block `drop` made a goto.
+/// A decided last-use move (R3 of D6): the share `t = share L` at `share` (writing `target`,
+/// written once in the body) made `t = move L`, and the drop of `L` that ends the block `drop`
+/// made a goto.
 pub struct HandOn {
     share: (BlockId, usize),
+    target: LocalId,
     drop: BlockId,
 }
 
-/// A share of a whole owned local that may become its last use: where, and whether the
-/// temporary it writes (or one that temporary was handed to whole) was consumed since.
+/// A share of a whole owned local that may become its last use: where, the temporary it writes,
+/// and whether that temporary (or one it was handed to whole) was consumed since.
 struct PendingHandOn {
     share: (BlockId, usize),
+    target: LocalId,
     consumed: bool,
 }
 
@@ -1804,10 +1876,19 @@ fn alias_root(roots: &[u32], local: LocalId) -> LocalId {
 }
 
 /// The aliases of the body's locals (see [`alias_root`]), by local index, `0` for none: one pass
-/// over the body's statements and calls, for R3 alone. A lent local is one of `lent`.
-fn alias_roots(body: &Body, lent: &[bool]) -> (Vec<u32>, Vec<bool>) {
+/// over the body's statements and calls, for R3 alone. A lent local is one of `lent`; when the
+/// pre-scan already collected `known_exposed`, it is reused without rescanning exposures.
+fn alias_roots<'a>(
+    body: &Body,
+    lent: &[bool],
+    known_exposed: &'a [bool],
+) -> (Vec<u32>, Cow<'a, [bool]>) {
     let mut roots = vec![0u32; body.locals.len()];
-    let mut exposed = vec![false; body.locals.len()];
+    let mut exposed = if known_exposed.is_empty() {
+        Some(vec![false; body.locals.len()])
+    } else {
+        None
+    };
     let is_lent = |local: LocalId| lent.get(local.0 as usize).copied().unwrap_or(false);
     let link = |roots: &mut Vec<u32>, alias: LocalId, of: LocalId| {
         let root = alias_root(roots, of);
@@ -1820,20 +1901,22 @@ fn alias_roots(body: &Body, lent: &[bool]) -> (Vec<u32>, Vec<bool>) {
             let StatementKind::Assign(place, rvalue) = &statement.kind else {
                 continue;
             };
-            match &**rvalue {
-                Rvalue::Borrow {
-                    mutable: true,
-                    place: of,
-                    ..
-                } => exposed[of.local.0 as usize] = true,
-                Rvalue::Closure { captures, .. } => {
-                    for capture in captures {
-                        if let Capture::Borrowed(of) | Capture::Pointer(of) = capture {
-                            exposed[of.local.0 as usize] = true;
+            if let Some(exposed) = exposed.as_mut() {
+                match &**rvalue {
+                    Rvalue::Borrow {
+                        mutable: true,
+                        place: of,
+                        ..
+                    } => exposed[of.local.0 as usize] = true,
+                    Rvalue::Closure { captures, .. } => {
+                        for capture in captures {
+                            if let Capture::Borrowed(of) | Capture::Pointer(of) = capture {
+                                exposed[of.local.0 as usize] = true;
+                            }
                         }
                     }
+                    _ => {}
                 }
-                _ => {}
             }
             let Some(destination) = place.as_local() else {
                 continue;
@@ -1866,20 +1949,24 @@ fn alias_roots(body: &Body, lent: &[bool]) -> (Vec<u32>, Vec<bool>) {
             }
         }
     }
+    let exposed = match exposed {
+        Some(exposed) => Cow::Owned(exposed),
+        None => Cow::Borrowed(known_exposed),
+    };
     (roots, exposed)
 }
 
-/// Whether R3 could hand a local on in `body`: the rule is on and some statement shares a
-/// whole local into a temporary, which the pre-scan saw. A body that fails this is not walked
-/// for it.
-fn may_hand_on(mode: &Mode, scan: &Scan) -> bool {
-    mode.enables(Rule::LastUse) && !mode.is_naive() && scan.shares_whole
-}
-
-/// Whether `statement` writes a whole temporary of `body`.
-fn statement_destination_is_temporary(body: &Body, statement: &Statement) -> bool {
-    matches!(&statement.kind, StatementKind::Assign(place, _)
-        if place.as_local().is_some_and(|local| body.locals[local].kind == LocalKind::Temporary))
+/// Whether R3 could hand a local on in `body`: the rule is on and at least one share of a whole
+/// counted `User` or `Temporary` local into a single-write temporary survived fusion and lending
+/// without either local becoming lent. A body that fails this is not walked for R3.
+fn may_hand_on(mode: &Mode, scan: &Scan, lent: &[bool]) -> bool {
+    if !mode.enables(Rule::LastUse) || mode.is_naive() || scan.whole_shares.is_empty() {
+        return false;
+    }
+    let is_lent = |local: LocalId| lent.get(local.0 as usize).copied().unwrap_or(false);
+    scan.whole_shares.iter().any(|&(target, source)| {
+        scan.writes[target.0 as usize] == 1 && !is_lent(target) && !is_lent(source)
+    })
 }
 
 /// R3 of D6, last-use moves, first cut: a share `t = share L` of a whole owned local `L` (a
@@ -1902,7 +1989,7 @@ fn hand_on(
     lent: &[bool],
 ) -> Vec<HandOn> {
     let is_lent = |local: LocalId| lent.get(local.0 as usize).copied().unwrap_or(false);
-    let (roots, exposed) = alias_roots(body, lent);
+    let (roots, exposed) = alias_roots(body, lent, &scan.exposed);
     let candidate = |local: LocalId| {
         let declaration = &body.locals[local];
         matches!(declaration.kind, LocalKind::User | LocalKind::Temporary)
@@ -2003,6 +2090,7 @@ fn hand_on(
                         {
                             pending[of.local.0 as usize] = Some(PendingHandOn {
                                 share: (block, index),
+                                target: t,
                                 consumed: false,
                             });
                             shared_by[t.0 as usize] = of.local.0 + 1;
@@ -2024,6 +2112,7 @@ fn hand_on(
                             if decided {
                                 handed.push(HandOn {
                                     share: share.share,
+                                    target: share.target,
                                     drop: block,
                                 });
                             }

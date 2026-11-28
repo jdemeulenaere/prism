@@ -3394,7 +3394,7 @@ fn compile(program: &Generated, compiled: bool) -> [Option<Cost>; 11] {
             .zip(&runs)
         {
             for (id, continued) in bodies {
-                std::hint::black_box(prism_mir::counts::lent_locals_in(
+                std::hint::black_box(prism_mir::counts::body_counts_in(
                     file, *id, continued, &mode, &decisions,
                 ));
             }

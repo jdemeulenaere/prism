@@ -169,6 +169,7 @@ pub(crate) fn crossing_locals(
     body: &Body,
     types: &TypeTable,
     continued: &[bool],
+    counts: &prism_mir::counts::BodyCounts,
     external_raises: &dyn Fn(&DeclarationPath) -> bool,
 ) -> Vec<bool> {
     let mut crossing = vec![false; body.locals.len()];
@@ -186,6 +187,16 @@ pub(crate) fn crossing_locals(
                 }
                 match &statement.kind {
                     StatementKind::Assign(place, rvalue) => {
+                        // A share handed on by R3 is lowered as a move: settle the source
+                        // local as moved so it is not recorded across later raise sites.
+                        if let Rvalue::Share(shared) = &**rvalue {
+                            if place
+                                .as_local()
+                                .is_some_and(|local| counts.is_handed_share(local))
+                            {
+                                pending.settle(shared);
+                            }
+                        }
                         for moved in moved_places(rvalue) {
                             pending.settle(moved);
                         }
@@ -251,7 +262,11 @@ pub(crate) fn crossing_locals(
                         pending.push(destination.local);
                     }
                 }
-                TerminatorKind::Drop { place, .. } => pending.settle(place),
+                TerminatorKind::Drop { place, .. } => {
+                    if !counts.skips_drop(block) {
+                        pending.settle(place);
+                    }
+                }
                 // The result is the caller's once the function returns.
                 TerminatorKind::Return => pending.remove(LocalId::RETURN),
                 _ => {}
@@ -323,12 +338,23 @@ pub fn external_raises(path: &DeclarationPath) -> bool {
 /// tests' checker of counted MIR compares the holdings at raise sites with
 /// (`prism_mir::counts::verify_counted`); the frame leaves out those without drop glue.
 pub fn record_candidates(body: &Body, types: &TypeTable) -> Vec<bool> {
+    let counts = prism_mir::counts::BodyCounts::default();
+    record_candidates_with_counts(body, types, &counts)
+}
+
+/// [`record_candidates`] reading the count pass's decisions in place on a composed body, as
+/// `BodyLowering::plan_shadow` does.
+pub fn record_candidates_with_counts(
+    body: &Body,
+    types: &TypeTable,
+    counts: &prism_mir::counts::BodyCounts,
+) -> Vec<bool> {
     let continued = prism_mir::counts::continued_blocks(body);
-    let crossing = crossing_locals(body, types, &continued, &external_raises);
+    let crossing = crossing_locals(body, types, &continued, counts, &external_raises);
     body.locals
         .iter()
         .map(|(local, declaration)| {
-            !body.is_lent(local)
+            !(counts.is_lent(local) || body.is_lent(local))
                 && match declaration.kind {
                     prism_mir::LocalKind::Argument => true,
                     prism_mir::LocalKind::Return
@@ -385,7 +411,8 @@ mod tests {
             .find(|body| owner_name(body) == name)
             .expect("the body");
         let continued = prism_mir::counts::continued_blocks(body);
-        let crossing = crossing_locals(body, &file.types, &continued, &|_| false);
+        let counts = prism_mir::counts::BodyCounts::default();
+        let crossing = crossing_locals(body, &file.types, &continued, &counts, &|_| false);
         body.locals
             .iter()
             .filter(|(local, _)| crossing[local.0 as usize])

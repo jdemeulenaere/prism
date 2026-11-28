@@ -381,3 +381,211 @@ fn stable_places_are_lent_and_others_retained() {
         assert!(report.is_empty(), "{}", report.join("\n"));
     }
 }
+
+/// Task 7.8 of `count-optimizer`: reading R3's last-use moves in place agrees with `count_body`
+/// on decisions, shadow frame records and generated CLIF, including with raise sites before and
+/// after the move and with a local whose first drop is handed on while a later drop still runs.
+#[test]
+fn in_place_last_use_moves_agree_with_count_body() {
+    use prism_mir::counts::{body_counts_in, continued_blocks};
+
+    let source = "class Child(val id: Int)\n\
+        class Box(val child: Child)\n\
+        class Pair(val a: Child, val b: Child)\n\
+        fun simple(): Box { val l = Child(1); return Box(l) }\n\
+        fun raiseBetween(n: Int): Pair {\n\
+            val l = Child(1)\n\
+            return Pair(l, Child(100 / n))\n\
+        }\n\
+        fun raiseBeforeAndAfter(n: Int): Pair {\n\
+            val l = Child(1)\n\
+            val k = 100 / n\n\
+            return Pair(l, Child(k))\n\
+        }\n\
+        fun earlyReturnBranch(flag: Boolean): Box {\n\
+            val l = Child(1)\n\
+            if (flag) { return Box(l) }\n\
+            return Box(Child(2))\n\
+        }\n\
+        fun looped(n: Int): Box {\n\
+            var kept = Box(Child(0))\n\
+            var i = 0\n\
+            while (i < n) {\n\
+                val l = Child(i)\n\
+                kept = Box(l)\n\
+                i += 1\n\
+            }\n\
+            return kept\n\
+        }\n\
+        fun usedAfter(): Int {\n\
+            val l = Child(1)\n\
+            val b = Box(l)\n\
+            return b.child.id + l.id\n\
+        }\n\
+        fun inBranchJoined(flag: Boolean): Box {\n\
+            val l = Child(1)\n\
+            var kept = Box(Child(0))\n\
+            if (flag) { kept = Box(l) }\n\
+            return kept\n\
+        }\n";
+    let composed = lower_source(source);
+
+    // Every mode makes the same decisions in `body_counts_in` and `count_file`, and the shadow
+    // plan agrees on every original local.
+    let modes = [
+        Mode::all(),
+        Mode::naive(),
+        Mode::parse(Some("-fusion,-immediates,-last-use"), None, None).unwrap(),
+        Mode::parse(Some("-lent,-fusion,-immediates"), None, None).unwrap(),
+        Mode::parse(None, Some("2"), None).unwrap(),
+    ];
+    for mode in &modes {
+        let in_place_decisions = Decisions::default();
+        let counted_decisions = Decisions::default();
+        let counted = count_file(&composed, mode, &counted_decisions);
+        for (id, body) in composed.bodies.iter() {
+            if !body.type_parameters.is_empty() {
+                continue;
+            }
+            let continued = continued_blocks(body);
+            let counts = body_counts_in(&composed, id, &continued, mode, &in_place_decisions);
+            let counted_body = &counted.bodies[id];
+            for (local, _) in body.locals.iter() {
+                assert_eq!(
+                    counts.is_lent(local),
+                    counted_body.is_lent(local),
+                    "lent mismatch for _{} in {} under {:?}",
+                    local.0,
+                    composed.body_name(id),
+                    mode
+                );
+            }
+            let in_place_recorded =
+                crate::shadow::record_candidates_with_counts(body, &composed.types, &counts);
+            let counted_recorded = crate::record_candidates(counted_body, &counted.types);
+            assert_eq!(
+                in_place_recorded,
+                counted_recorded[..body.locals.len()],
+                "shadow records mismatch in {} under {:?}\n{}",
+                composed.body_name(id),
+                mode,
+                counted.dump()
+            );
+            let report = verify_counted(
+                &counted,
+                id,
+                Some(&counted_recorded),
+                &crate::external_raises,
+            );
+            assert!(
+                report.is_empty(),
+                "verify_counted failed under {:?}:\n{}",
+                mode,
+                report.join("\n")
+            );
+        }
+        assert_eq!(
+            in_place_decisions.made(),
+            counted_decisions.made(),
+            "decision count mismatch under {:?}",
+            mode
+        );
+    }
+
+    // Confirm R3 actually fired on the expected functions and did not fire on the counter-cases.
+    let counts_of = |name: &str| {
+        let id = body_id(&composed, name);
+        let body = &composed.bodies[id];
+        let continued = continued_blocks(body);
+        body_counts_in(
+            &composed,
+            id,
+            &continued,
+            &Mode::all(),
+            &Decisions::default(),
+        )
+    };
+    for name in [
+        "simple",
+        "raiseBetween",
+        "raiseBeforeAndAfter",
+        "earlyReturnBranch",
+        "looped",
+    ] {
+        let counts = counts_of(name);
+        assert!(
+            counts.handed_shares.contains(&true) && counts.skipped_drops.contains(&true),
+            "expected R3 hand-on in {}:\n{}",
+            name,
+            composed.dump()
+        );
+    }
+    for name in ["usedAfter", "inBranchJoined"] {
+        let counts = counts_of(name);
+        assert!(
+            counts.handed_shares.is_empty() && counts.skipped_drops.is_empty(),
+            "expected no R3 hand-on in {}",
+            name
+        );
+    }
+    // In `earlyReturnBranch`, `l` has two whole drops (one on the early return, one on the
+    // fall-through): only the early return's drop is skipped; the fall-through's drop runs.
+    let branch_id = body_id(&composed, "earlyReturnBranch");
+    let branch_body = &composed.bodies[branch_id];
+    let branch_l = branch_body
+        .locals
+        .iter()
+        .find(|(_, decl)| decl.name.as_deref() == Some("l"))
+        .map(|(local, _)| local)
+        .expect("l");
+    let l_drops: Vec<BlockId> = branch_body
+        .blocks
+        .iter()
+        .filter_map(|(block, data)| match &data.terminator.kind {
+            TerminatorKind::Drop { place, .. } if place.as_local() == Some(branch_l) => Some(block),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        l_drops.len(),
+        2,
+        "expected two drops of l in earlyReturnBranch"
+    );
+    let branch_counts = counts_of("earlyReturnBranch");
+    assert_eq!(
+        l_drops
+            .iter()
+            .filter(|block| branch_counts.skips_drop(**block))
+            .count(),
+        1,
+        "only the early return's drop of l should be skipped"
+    );
+
+    // In `raiseBetween`, `l` is moved before `100 / n`, so it is not recorded across the raise.
+    let between_id = body_id(&composed, "raiseBetween");
+    let between_body = &composed.bodies[between_id];
+    let between_l = between_body
+        .locals
+        .iter()
+        .find(|(_, decl)| decl.name.as_deref() == Some("l"))
+        .map(|(local, _)| local)
+        .expect("l");
+    let between_counts = counts_of("raiseBetween");
+    let between_recorded = crate::shadow::record_candidates_with_counts(
+        between_body,
+        &composed.types,
+        &between_counts,
+    );
+    assert!(
+        !between_recorded[between_l.0 as usize],
+        "l is moved before 100 / n and should not be recorded"
+    );
+
+    // Lowering composed MIR in place produces byte-for-byte identical CLIF to lowering the
+    // `count_file` output (this program has no lent-call rewrites, so `count_file` only applies
+    // R3 and lent conventions).
+    let counted = count_file(&composed, &Mode::all(), &Decisions::default());
+    let in_place_clif = crate::dump_file(&composed).expect("in-place CLIF");
+    let counted_clif = crate::dump_file(&counted).expect("counted CLIF");
+    assert_eq!(in_place_clif, counted_clif);
+}

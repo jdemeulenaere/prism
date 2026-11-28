@@ -1751,10 +1751,13 @@ fn counted_violations(
     units: &[prism_mir::MirFile],
     violations: &mut Vec<String>,
 ) -> CountTally {
-    use prism_mir::counts::{count_file, verify_counted, Decisions, Mode};
+    use prism_mir::counts::{
+        body_counts_in, continued_blocks, count_file, verify_counted, Decisions, Mode,
+    };
     let mut tally = CountTally::default();
     for mode in [Mode::naive(), Mode::all()] {
         let decisions = Decisions::default();
+        let in_place_decisions = Decisions::default();
         for unit in units {
             let counted = count_file(unit, &mode, &decisions);
             if mode == Mode::all() {
@@ -1774,6 +1777,24 @@ fn counted_violations(
                     continue;
                 }
                 let recorded = prism_codegen::record_candidates(body, &counted.types);
+                // The backend reads lent locals and R3 hand-ons in place on the composed body:
+                // verify that it makes the same lent and shadow-record decisions as `count_file`.
+                let composed_body = &unit.bodies[id];
+                let continued = continued_blocks(composed_body);
+                let counts = body_counts_in(unit, id, &continued, &mode, &in_place_decisions);
+                let in_place_recorded = prism_codegen::record_candidates_with_counts(
+                    composed_body,
+                    &unit.types,
+                    &counts,
+                );
+                if in_place_recorded != recorded[..composed_body.locals.len()] {
+                    violations.push(format!(
+                        "{} ({}): in-place shadow records disagree with count_body in {}",
+                        label,
+                        mode.key(),
+                        unit.body_name(id)
+                    ));
+                }
                 for violation in verify_counted(
                     &counted,
                     id,
@@ -1783,6 +1804,15 @@ fn counted_violations(
                     violations.push(format!("{} ({}): {}", label, mode.key(), violation));
                 }
             }
+        }
+        if in_place_decisions.made() != decisions.made() {
+            violations.push(format!(
+                "{} ({}): in-place decision count ({}) disagrees with count_file ({})",
+                label,
+                mode.key(),
+                in_place_decisions.made(),
+                decisions.made()
+            ));
         }
     }
     tally

@@ -207,11 +207,11 @@ pub(crate) struct BodyLowering<'a, 'm, M: Module> {
     /// a static object or one in this frame, which owns nothing. Their drop does nothing and
     /// they need no record (D2 of `shared-function-values`: nothing at the end of the scope).
     unowning: Vec<bool>,
-    /// The body's lent locals, by local index, as the count pass decided them
-    /// (`prism_mir::counts::lent_locals`, D2 of `count-optimizer`): a share into one is an
-    /// uncounted copy and a drop of one does nothing, which is what the counted MIR the pass
-    /// would write says, without the copy of the body that writing it costs.
-    lent: Vec<bool>,
+    /// The count pass's decisions for the body (`prism_mir::counts::body_counts_in`, D2 and R3 of
+    /// `count-optimizer`), read in place without copying the body: a share into a lent local is an
+    /// uncounted copy, a share handed on by R3 is a move, and a drop of a lent local or a skipped
+    /// R3 drop does nothing.
+    counts: prism_mir::counts::BodyCounts,
     /// Which parameters the callee of the call being lowered owns (D3 of `count-optimizer`).
     owned_parameters: prism_mir::OwnedParameters,
     /// The places the call being lowered lends from: what the caller holds across the call
@@ -276,14 +276,15 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         context: &'a mut UnitContext<'m, M>,
         body_id: BodyId,
         body: &'a Body,
-        lent: Vec<bool>,
+        counts: prism_mir::counts::BodyCounts,
         continued: Vec<bool>,
         function: &'a mut Function,
         builder_context: &'a mut FunctionBuilderContext,
     ) -> Result<(), BackendError> {
         let builder = FunctionBuilder::new(function, builder_context);
         let unreached = unreached_blocks(body);
-        let (block_local, long_lived_in_run) = scan_runs(body, &continued, &unreached);
+        let (block_local, long_lived_in_run) =
+            scan_runs(body, &continued, &unreached, &counts.skipped_drops);
         let mut lowering = BodyLowering {
             context,
             body_id,
@@ -310,7 +311,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             replaced: HashMap::new(),
             framed: HashMap::new(),
             unowning: Vec::new(),
-            lent,
+            counts,
             owned_parameters: prism_mir::OwnedParameters::None,
             held: Vec::new(),
             unreached,
@@ -630,7 +631,8 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             vec![false; candidates.len()]
         };
         let (classes, shared) = if any_candidate {
-            let variables = shared_variables(self.body, &candidates, &counted);
+            let variables =
+                shared_variables(self.body, &candidates, &counted, &self.counts.skipped_drops);
             let shared: Vec<Variable> = variables
                 .types
                 .into_iter()
@@ -720,6 +722,19 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     };
                     let copy = Rvalue::Use(Operand::Copy(shared.clone(), statement.span));
                     self.assign_recorded(place, &copy, statement.span)?
+                }
+                // A share handed on at its source's last use is a move (R3 of `count-optimizer`).
+                StatementKind::Assign(place, rvalue)
+                    if matches!(**rvalue, Rvalue::Share(_))
+                        && place
+                            .as_local()
+                            .is_some_and(|local| self.counts.is_handed_share(local)) =>
+                {
+                    let Rvalue::Share(shared) = &**rvalue else {
+                        unreachable!("matched above")
+                    };
+                    let moved = Rvalue::Use(Operand::Move(shared.clone(), statement.span));
+                    self.assign_recorded(place, &moved, statement.span)?
                 }
                 StatementKind::Assign(place, rvalue) => {
                     self.assign_recorded(place, rvalue, statement.span)?
@@ -961,7 +976,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
     /// Whether `local` is lent: by the count pass's decision, or by the body's own set when it
     /// was counted already (a file of counted MIR).
     fn is_lent(&self, local: LocalId) -> bool {
-        self.lent.get(local.0 as usize).copied().unwrap_or(false) || self.body.is_lent(local)
+        self.counts.is_lent(local) || self.body.is_lent(local)
     }
 
     fn plan_shadow(&mut self) -> Result<(), BackendError> {
@@ -975,6 +990,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 self.body,
                 &file.types,
                 &self.continued,
+                &self.counts,
                 &external_raises,
             )
         } else {
@@ -4577,9 +4593,11 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             } => self.remembered(composer, slot_type, destination, *found, *missing, span)?,
             // A value that owns storage runs its drop glue; any other drop does nothing (D14 of
             // `codegen-aggregates`). Drop flags are tested before the drop, in the MIR.
-            // A lent local holds no count: its drop does nothing (D2 of `count-optimizer`).
+            // A lent local holds no count, and a drop paired with a last-use move was handed on:
+            // neither releases anything (D2 and R3 of `count-optimizer`).
             TerminatorKind::Drop { place, target }
-                if place.as_local().is_some_and(|local| self.is_lent(local)) =>
+                if self.counts.skips_drop(self.current_block)
+                    || place.as_local().is_some_and(|local| self.is_lent(local)) =>
             {
                 self.go_to(*target);
             }
@@ -4748,7 +4766,12 @@ fn unreached_blocks(body: &Body) -> Vec<bool> {
 ///    whole write within a single run (matching `variables::SHARED_LIVE_BLOCKS`), which are
 ///    guaranteed to exceed `SHARED_LIVE_BLOCKS` in `shared_variables`. Counted locals among them
 ///    go straight to a stack slot without entering `shared_variables`.
-fn scan_runs(body: &Body, continued: &[bool], unreached: &[bool]) -> (Vec<bool>, Vec<bool>) {
+fn scan_runs(
+    body: &Body,
+    continued: &[bool],
+    unreached: &[bool],
+    skipped_drops: &[bool],
+) -> (Vec<bool>, Vec<bool>) {
     const MAX_RUN_SPAN: usize = 8;
     const LONG_LIVED_RUN_SPAN: usize = 32;
     #[derive(Clone, Copy, PartialEq)]
@@ -4929,7 +4952,9 @@ fn scan_runs(body: &Body, continued: &[bool], unreached: &[bool]) -> (Vec<bool>,
                     }
                 }
                 TerminatorKind::Drop { place, .. } => {
-                    scan.mention_place(place, run, step);
+                    if !skipped_drops.get(block.0 as usize).copied().unwrap_or(false) {
+                        scan.mention_place(place, run, step);
+                    }
                 }
                 TerminatorKind::Remembered {
                     composer,

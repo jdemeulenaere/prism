@@ -54,6 +54,6 @@ pub use layout::{dump_layouts, Layout, LayoutTable};
 pub use link::{compiled_code_bytes, FunctionTable, Linker, SlotChange, ValueKeys, ValueTable};
 pub use program::{Program, RunningProgram, PROGRAM_STACK_SIZE};
 pub use reload::{LiveProgram, PreparedReload, ReloadWrites, SlotKind};
-pub use shadow::{external_raises, record_candidates};
+pub use shadow::{external_raises, record_candidates, record_candidates_with_counts};
 pub use supported::check_file;
 pub use unit::CodeUnit;
