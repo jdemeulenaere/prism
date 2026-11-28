@@ -59,7 +59,7 @@ use prism_runtime::{
     TEMPLATE_STRING, TEMPLATE_TEXT,
 };
 use prism_typed_tree::{BinaryOperator, BuiltinFunction, DeclarationPath, Type, UnaryOperator};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 mod array_lists;
@@ -152,6 +152,7 @@ fn aligned() -> MemFlagsData {
 /// The lowering of one body into one function.
 pub(crate) struct BodyLowering<'a, 'm, M: Module> {
     context: &'a mut UnitContext<'m, M>,
+    body_id: BodyId,
     body: &'a Body,
     builder: FunctionBuilder<'a>,
     blocks: Vec<Block>,
@@ -163,10 +164,14 @@ pub(crate) struct BodyLowering<'a, 'm, M: Module> {
     locals: Vec<Storage>,
     /// The value of each local of [`Storage::Value`], once assigned.
     values: Vec<Option<Value>>,
-    /// The temporaries that can be of [`Storage::Value`] ([`block_local_temporaries`]).
+    /// The temporaries that can be of [`Storage::Value`] ([`scan_runs`]).
     block_local: Vec<bool>,
-    /// The locals whose address is taken.
-    borrowed: HashSet<LocalId>,
+    /// The locals read more than [`LONG_LIVED_RUN_SPAN`] blocks after their last write within one
+    /// straight-line run ([`scan_runs`]): guaranteed long-lived in [`shared_variables`], so
+    /// counted ones go straight to a stack slot without entering it.
+    long_lived_in_run: Vec<bool>,
+    /// The locals whose address is taken, indexed by local index.
+    borrowed: Vec<bool>,
     runtime: HashMap<&'static str, ir::FuncRef>,
     /// The glue functions the function calls.
     glue: HashMap<Glue, ir::FuncRef>,
@@ -180,7 +185,7 @@ pub(crate) struct BodyLowering<'a, 'm, M: Module> {
     /// reference of the closure object the body was called through.
     environment: Option<Value>,
     /// A closure body's environment layout: where each capture is (D8 of `escaping-closures`).
-    environment_layout: Option<EnvironmentLayout>,
+    environment_layout: Option<Rc<EnvironmentLayout>>,
     /// The environment slot of each closure body this body builds a value of, with captures
     /// (D5 of `closures`).
     environments: HashMap<BodyId, ir::StackSlot>,
@@ -201,7 +206,7 @@ pub(crate) struct BodyLowering<'a, 'm, M: Module> {
     /// The locals assigned once, the value of a closure that captures nothing or only borrows:
     /// a static object or one in this frame, which owns nothing. Their drop does nothing and
     /// they need no record (D2 of `shared-function-values`: nothing at the end of the scope).
-    unowning: HashSet<LocalId>,
+    unowning: Vec<bool>,
     /// The body's lent locals, by local index, as the count pass decided them
     /// (`prism_mir::counts::lent_locals`, D2 of `count-optimizer`): a share into one is an
     /// uncounted copy and a drop of one does nothing, which is what the counted MIR the pass
@@ -269,6 +274,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
     /// Lowers `body` into `function`, whose signature is the body's.
     pub fn lower(
         context: &'a mut UnitContext<'m, M>,
+        body_id: BodyId,
         body: &'a Body,
         lent: Vec<bool>,
         continued: Vec<bool>,
@@ -276,8 +282,11 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         builder_context: &'a mut FunctionBuilderContext,
     ) -> Result<(), BackendError> {
         let builder = FunctionBuilder::new(function, builder_context);
+        let unreached = unreached_blocks(body);
+        let (block_local, long_lived_in_run) = scan_runs(body, &continued, &unreached);
         let mut lowering = BodyLowering {
             context,
+            body_id,
             body,
             builder,
             blocks: Vec::new(),
@@ -285,7 +294,8 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             continuation: None,
             locals: Vec::new(),
             values: vec![None; body.locals.len()],
-            block_local: block_local_temporaries(body),
+            block_local,
+            long_lived_in_run,
             borrowed: borrowed_locals(body),
             runtime: HashMap::new(),
             glue: HashMap::new(),
@@ -299,11 +309,11 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             failure_words: None,
             replaced: HashMap::new(),
             framed: HashMap::new(),
-            unowning: HashSet::new(),
+            unowning: Vec::new(),
             lent,
             owned_parameters: prism_mir::OwnedParameters::None,
             held: Vec::new(),
-            unreached: unreached_blocks(body),
+            unreached,
             deferred_raises: Vec::new(),
             records: Vec::new(),
             shadow: None,
@@ -335,11 +345,13 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
     /// And, beside them, the locals that own nothing ([`Self::unowning`]): written once in the
     /// whole body, by a closure value that is static or borrows, and never borrowed, so that
     /// nothing else can be stored in them.
-    fn framed_closures(&self) -> (HashMap<LocalId, bool>, HashSet<LocalId>) {
-        let mut closures: HashMap<LocalId, (BodyId, usize)> = HashMap::new();
-        let mut kept = HashSet::new();
+    fn framed_closures(&mut self) -> (HashMap<LocalId, bool>, Vec<bool>) {
+        let local_count = self.body.locals.len();
+        let mut closures: Vec<Option<(BodyId, u8)>> = vec![None; local_count];
+        let mut closure_locals: Vec<LocalId> = Vec::new();
+        let mut kept: Vec<bool> = Vec::new();
         // How many times each local is written at all, up to two.
-        let mut written = vec![0u8; self.body.locals.len()];
+        let mut written = vec![0u8; local_count];
         for (_, block) in self.body.blocks.iter() {
             for statement in &block.statements {
                 let StatementKind::Assign(place, rvalue) = &statement.kind else {
@@ -349,7 +361,14 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 *count = count.saturating_add(1);
                 if let Rvalue::Closure { body, .. } = rvalue.as_ref() {
                     if let Some(local) = place.as_local() {
-                        closures.entry(local).or_insert((*body, 0)).1 += 1;
+                        let entry = &mut closures[local.0 as usize];
+                        match entry {
+                            Some((_, count)) => *count = count.saturating_add(1),
+                            None => {
+                                *entry = Some((*body, 1));
+                                closure_locals.push(local);
+                            }
+                        }
                     }
                 }
             }
@@ -367,32 +386,39 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             {
                 if let Some(Operand::Move(moved, _)) = arguments.get(1) {
                     if let Some(local) = moved.as_local() {
-                        kept.insert(local);
+                        if kept.is_empty() {
+                            kept.resize(local_count, false);
+                        }
+                        kept[local.0 as usize] = true;
                     }
                 }
             }
         }
         let mut framed = HashMap::new();
-        let mut unowning = HashSet::new();
-        for (local, (body, assignments)) in closures {
-            if assignments != 1 {
+        let mut unowning = vec![false; local_count];
+        for local in closure_locals {
+            let Some((body, 1)) = closures[local.0 as usize] else {
                 continue;
-            }
+            };
             // A closure owns something exactly when a capture is owned or a pointer, which
             // its capture modes say without a layout.
-            let closure = &self.context.file.bodies[body];
-            let owns = closure.capture_modes.iter().any(|mode| {
-                matches!(
-                    mode,
-                    prism_mir::CaptureMode::Owned | prism_mir::CaptureMode::Pointer
-                )
-            });
+            let owns = self.context.file.bodies[body]
+                .capture_modes
+                .iter()
+                .any(|mode| {
+                    matches!(
+                        mode,
+                        prism_mir::CaptureMode::Owned | prism_mir::CaptureMode::Pointer
+                    )
+                });
             let kind = self.body.locals[local].kind;
             if owns {
-                if !kept.contains(&local) || kind != LocalKind::Temporary {
+                if !kept.get(local.0 as usize).copied().unwrap_or(false)
+                    || kind != LocalKind::Temporary
+                {
                     continue;
                 }
-                let Ok(layout) = self.context.layouts.environment_layout(closure) else {
+                let Ok(layout) = self.context.environment_layout(body) else {
                     continue;
                 };
                 if layout.kind == EnvironmentKind::Allocated
@@ -402,9 +428,9 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 }
             } else if written[local.0 as usize] == 1
                 && matches!(kind, LocalKind::Temporary | LocalKind::User)
-                && !self.borrowed.contains(&local)
+                && !self.borrowed[local.0 as usize]
             {
-                unowning.insert(local);
+                unowning[local.0 as usize] = true;
             }
         }
         (framed, unowning)
@@ -454,7 +480,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         if self.body.owner.is_closure() {
             // The closure object's reference: the address of its captures.
             self.environment = Some(next()?);
-            self.environment_layout = Some(self.environment_layout(self.body)?);
+            self.environment_layout = Some(self.context.environment_layout(self.body_id)?);
         }
         let mut scalars = Vec::new();
         for local in self.body.arguments() {
@@ -551,6 +577,17 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
     fn declare_locals(&mut self, received: &HashMap<LocalId, Value>) -> Result<(), BackendError> {
         // The scalars held in variables share them when their live blocks never meet, except
         // the result and the arguments, which the entry writes ([`crate::variables`]).
+        let long_lived_counted: Vec<bool> = self
+            .body
+            .locals
+            .iter()
+            .map(|(local, declaration)| {
+                matches!(declaration.kind, LocalKind::User | LocalKind::Temporary)
+                    && self.long_lived_in_run[local.0 as usize]
+                    && self.counted(&declaration.ty)
+            })
+            .collect();
+        let mut any_candidate = false;
         let candidates: Vec<Option<ir::Type>> = self
             .body
             .locals
@@ -559,30 +596,39 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 |(local, declaration)| match self.representation(&declaration.ty) {
                     Some(Representation::Scalar(machine))
                         if matches!(declaration.kind, LocalKind::User | LocalKind::Temporary)
-                            && !self.borrowed.contains(&local)
-                            && !self.block_local[local.0 as usize] =>
+                            && !self.borrowed[local.0 as usize]
+                            && !self.block_local[local.0 as usize]
+                            && !long_lived_counted[local.0 as usize] =>
                     {
+                        any_candidate = true;
                         Some(machine)
                     }
                     _ => None,
                 },
             )
             .collect();
-        let counted: Vec<bool> = self
-            .body
-            .locals
-            .iter()
-            .map(|(local, declaration)| {
-                candidates[local.0 as usize].is_some() && self.counted(&declaration.ty)
-            })
-            .collect();
-        let variables = shared_variables(self.body, &candidates, &counted);
-        let classes = variables.classes;
-        let shared: Vec<Variable> = variables
-            .types
-            .into_iter()
-            .map(|machine| self.builder.declare_var(machine))
-            .collect();
+        let counted: Vec<bool> = if any_candidate {
+            self.body
+                .locals
+                .iter()
+                .map(|(local, declaration)| {
+                    candidates[local.0 as usize].is_some() && self.counted(&declaration.ty)
+                })
+                .collect()
+        } else {
+            vec![false; candidates.len()]
+        };
+        let (classes, shared) = if any_candidate {
+            let variables = shared_variables(self.body, &candidates, &counted);
+            let shared: Vec<Variable> = variables
+                .types
+                .into_iter()
+                .map(|machine| self.builder.declare_var(machine))
+                .collect();
+            (variables.classes, shared)
+        } else {
+            (vec![None; candidates.len()], Vec::new())
+        };
         for (local, declaration) in self.body.locals.iter() {
             if let Some(class) = classes[local.0 as usize] {
                 self.locals.push(Storage::Variable(shared[class]));
@@ -605,8 +651,9 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 // the end of its scope, and a variable live across many branches would make
                 // Cranelift's SSA construction visit every merge once per flag.
                 Some(Representation::Scalar(_))
-                    if self.borrowed.contains(&local)
+                    if self.borrowed[local.0 as usize]
                         || counted[local.0 as usize]
+                        || long_lived_counted[local.0 as usize]
                         || declaration.kind == LocalKind::DropFlag
                         || declaration.kind == LocalKind::AccessRecord =>
                 {
@@ -950,7 +997,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             // A candidate of the composition that owns nothing needs no record; one that owns
             // counted captures gives them up when an error unwinds its frame.
             let framed = self.framed.get(&local).copied();
-            if !wanted || framed == Some(false) || self.unowning.contains(&local) {
+            if !wanted || framed == Some(false) || self.unowning[local.0 as usize] {
                 continue;
             }
             let kind = match storage {
@@ -2063,19 +2110,6 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         self.write_place(place, Lowered::Scalar(result), false)
     }
 
-    /// The environment layout of the closure body `body`.
-    fn environment_layout(&self, body: &Body) -> Result<EnvironmentLayout, BackendError> {
-        self.context
-            .layouts
-            .environment_layout(body)
-            .map_err(|construct| {
-                BackendError::new(format!(
-                    "no layout for a closure's environment: {}",
-                    construct.description()
-                ))
-            })
-    }
-
     /// A closure object of `layout` in the stack slot `slot` of this function (D2 of
     /// `shared-function-values`): its count word, which says it is in a frame, and the
     /// descriptor of `body`. The result is its reference, the address of its captures, which
@@ -2084,7 +2118,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         &mut self,
         slot: ir::StackSlot,
         body: BodyId,
-        written: &Type,
+        written: Option<&Type>,
         span: Span,
     ) -> Result<Value, BackendError> {
         let pointer = self.pointer();
@@ -2128,9 +2162,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         span: Span,
     ) -> Result<(), BackendError> {
         let pointer = self.pointer();
-        let layout = self.environment_layout(&self.context.file.bodies[body])?;
-        let written = place.ty(self.body, self.types());
-        let written = &written;
+        let layout = self.context.environment_layout(body)?;
         if layout.captures.len() != captures.len() {
             return Err(BackendError::new(format!(
                 "a closure value with {} captures for an environment of {}",
@@ -2141,7 +2173,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         let reference = match layout.kind {
             // The static object's reference: its address past its header.
             EnvironmentKind::None => {
-                let object = self.context.closure_object(body, written, span)?;
+                let object = self.context.closure_object(body, span)?;
                 let address = self.data(object);
                 self.builder
                     .ins()
@@ -2156,7 +2188,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                         slot
                     }
                 };
-                let environment = self.frame_closure(slot, body, written, span)?;
+                let environment = self.frame_closure(slot, body, None, span)?;
                 self.fill_environment(environment, &layout, captures, span)?;
                 environment
             }
@@ -2169,14 +2201,21 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             {
                 let values = self.capture_values(&layout, captures, span)?;
                 let slot = self.closure_slot(&layout);
-                let environment = self.frame_closure(slot, body, written, span)?;
+                let written = &self.body.locals[place.local].ty;
+                let environment = self.frame_closure(slot, body, Some(written), span)?;
                 self.write_environment(environment, &layout, values)?;
                 environment
             }
             // The object's creation site is its lambda's, which its descriptor holds.
             EnvironmentKind::Allocated => {
                 let values = self.capture_values(&layout, captures, span)?;
-                let descriptor = self.context.descriptor(body, written, span)?;
+                let descriptor = if place.projections.is_empty() {
+                    let written = &self.body.locals[place.local].ty;
+                    self.context.descriptor(body, Some(written), span)?
+                } else {
+                    let written = place.ty(self.body, self.types());
+                    self.context.descriptor(body, Some(&written), span)?
+                };
                 let descriptor = self.data(descriptor);
                 let environment =
                     self.call_runtime(crate::glue::ALLOCATE_CLOSURE, &[descriptor])?[0];
@@ -2219,6 +2258,13 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         values: Vec<Lowered>,
     ) -> Result<(), BackendError> {
         for (field, value) in layout.captures.iter().zip(values) {
+            if !field.owned {
+                let value = value.scalar()?;
+                self.builder
+                    .ins()
+                    .store(aligned(), value, environment, field.offset as i32);
+                continue;
+            }
             let address = self.add(environment, field.offset);
             self.write_location(Location::Memory(address), &field.ty, value, false)?;
         }
@@ -3054,7 +3100,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 let mut result_temporary = None;
                 if self.is_memory(&result_type) {
                     let direct = destination.projections.is_empty()
-                        && !self.borrowed.contains(&destination.local)
+                        && !self.borrowed[destination.local.0 as usize]
                         && !arguments.iter().any(|argument| {
                             argument.place().map(|p| p.local) == Some(destination.local)
                         })
@@ -4575,7 +4621,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             // nothing: its release would change nothing (D2 of `shared-function-values`).
             if place
                 .as_local()
-                .is_some_and(|local| self.unowning.contains(&local))
+                .is_some_and(|local| self.unowning[local.0 as usize])
             {
                 return Ok(());
             }
@@ -4679,163 +4725,239 @@ fn unreached_blocks(body: &Body) -> Vec<bool> {
     reached.into_iter().map(|reached| !reached).collect()
 }
 
-/// The temporaries of `body` that are wholly assigned once, by a statement, and mentioned
-/// otherwise only after that assignment and in its block: their value never crosses a block, so
-/// they need no Cranelift variable. A temporary read by a later block, written by a call or
-/// assigned twice (a loop's) is not one.
-fn block_local_temporaries(body: &Body) -> Vec<bool> {
+/// Walks each reached straight-line run (`continued`) of `body` in execution order and returns:
+///
+/// 1. `block_local`: temporaries wholly assigned once, by a statement or a returning call, and
+///    mentioned otherwise only after that assignment within a few blocks of the same run. Their
+///    defining Cranelift block dominates every use, so they need no Cranelift variable. Limiting
+///    the span keeps long-lived temporaries in `shared_variables` (and in memory when counted),
+///    so register allocation never carries thousands of SSA values across a long run of calls.
+/// 2. `long_lived_in_run`: locals read more than `LONG_LIVED_RUN_SPAN` blocks after their last
+///    whole write within a single run (matching `variables::SHARED_LIVE_BLOCKS`), which are
+///    guaranteed to exceed `SHARED_LIVE_BLOCKS` in `shared_variables`. Counted locals among them
+///    go straight to a stack slot without entering `shared_variables`.
+fn scan_runs(body: &Body, continued: &[bool], unreached: &[bool]) -> (Vec<bool>, Vec<bool>) {
+    const MAX_RUN_SPAN: usize = 8;
+    const LONG_LIVED_RUN_SPAN: usize = 32;
     #[derive(Clone, Copy, PartialEq)]
     enum Seen {
         Never,
-        /// Assigned in this block, and maybe used after it there.
-        Assigned(usize),
+        /// Assigned in straight-line run `run` at `step` blocks from its start.
+        Assigned {
+            run: usize,
+            step: usize,
+        },
         Disqualified,
     }
-    let mut seen = vec![Seen::Never; body.locals.len()];
-    fn mention(seen: &mut [Seen], local: LocalId, block: usize, whole_assignment: bool) {
-        let entry = &mut seen[local.0 as usize];
-        *entry = match *entry {
-            Seen::Never if whole_assignment => Seen::Assigned(block),
-            Seen::Assigned(assigned) if assigned == block && !whole_assignment => *entry,
-            _ => Seen::Disqualified,
-        };
+    struct RunScan {
+        seen: Vec<Seen>,
+        /// The `(run, step)` of each local's most recent whole write.
+        last_write: Vec<(usize, usize)>,
+        long_lived: Vec<bool>,
     }
-    fn operand_place(operand: &Operand) -> Option<&Place> {
-        match operand {
-            Operand::Copy(place, _) | Operand::Move(place, _) => Some(place),
-            Operand::Constant(_) => None,
+    impl RunScan {
+        fn mention(&mut self, local: LocalId, run: usize, step: usize, whole_assignment: bool) {
+            let index = local.0 as usize;
+            if whole_assignment {
+                self.last_write[index] = (run, step);
+            } else {
+                let (write_run, write_step) = self.last_write[index];
+                let span = if write_run == run {
+                    step.saturating_sub(write_step)
+                } else {
+                    step
+                };
+                if span > LONG_LIVED_RUN_SPAN {
+                    self.long_lived[index] = true;
+                }
+            }
+            let entry = &mut self.seen[index];
+            *entry = match *entry {
+                Seen::Never if whole_assignment => Seen::Assigned { run, step },
+                Seen::Assigned {
+                    run: assigned_run,
+                    step: assigned_step,
+                } if assigned_run == run
+                    && !whole_assignment
+                    && step.saturating_sub(assigned_step) <= MAX_RUN_SPAN =>
+                {
+                    *entry
+                }
+                _ => Seen::Disqualified,
+            };
+        }
+
+        fn mention_place(&mut self, place: &Place, run: usize, step: usize) {
+            for projection in &place.projections {
+                if let Projection::Index(index) = projection {
+                    self.mention(*index, run, step, false);
+                }
+            }
+            self.mention(place.local, run, step, false);
+        }
+
+        fn mention_operand(&mut self, operand: &Operand, run: usize, step: usize) {
+            match operand {
+                Operand::Copy(place, _) | Operand::Move(place, _) => {
+                    self.mention_place(place, run, step)
+                }
+                Operand::Constant(_) => {}
+            }
         }
     }
-    for (block, data) in body.blocks.iter() {
-        let block = block.0 as usize;
-        for statement in &data.statements {
-            match &statement.kind {
-                StatementKind::Assign(destination, rvalue) => {
-                    let mut used: Vec<&Place> = Vec::new();
-                    match rvalue.as_ref() {
-                        Rvalue::Use(operand)
-                        | Rvalue::Unary(_, operand)
-                        | Rvalue::Convert(operand)
-                        | Rvalue::Box(operand)
-                        | Rvalue::Unbox(operand)
-                        | Rvalue::UnboxOrNull(operand)
-                        | Rvalue::IsType(operand, _)
-                        | Rvalue::WrapNullable(operand)
-                        | Rvalue::Subtype(operand)
-                        | Rvalue::Keep(operand) => used.extend(operand_place(operand)),
-                        Rvalue::Binary(_, left, right) | Rvalue::Bits(_, left, right) => {
-                            used.extend(operand_place(left));
-                            used.extend(operand_place(right));
-                        }
-                        Rvalue::Aggregate(_, operands) => {
-                            used.extend(operands.iter().filter_map(operand_place))
-                        }
-                        Rvalue::Borrow { place, .. }
-                        | Rvalue::Discriminant(place)
-                        | Rvalue::Share(place) => used.push(place),
-                        Rvalue::Closure { captures, .. } => {
-                            used.extend(captures.iter().filter_map(Capture::place))
-                        }
-                        Rvalue::Template(_) => {
-                            used.extend(rvalue.template_operands().filter_map(operand_place))
-                        }
-                    }
-                    for place in used {
-                        mention(&mut seen, place.local, block, false);
-                    }
-                    mention(
-                        &mut seen,
-                        destination.local,
-                        block,
-                        destination.projections.is_empty(),
-                    );
-                }
-                StatementKind::Read(place)
-                | StatementKind::KeepShare(place)
-                | StatementKind::CheckInitialized { place, .. } => {
-                    mention(&mut seen, place.local, block, false)
-                }
-                StatementKind::Destructure { source, parts, .. } => {
-                    mention(&mut seen, *source, block, false);
-                    for (_, target) in parts {
-                        mention(&mut seen, *target, block, true);
-                    }
-                }
-                StatementKind::StorageLive(_)
-                | StatementKind::StorageDead(_)
-                | StatementKind::GroupStart(_)
-                | StatementKind::GroupEnd(_) => {}
-                StatementKind::BeginAccess { place, record, .. } => {
-                    mention(&mut seen, place.local, block, false);
-                    for projection in &place.projections {
-                        if let Projection::Index(index) = projection {
-                            mention(&mut seen, *index, block, false);
-                        }
-                    }
-                    mention(&mut seen, *record, block, true);
-                }
-                StatementKind::AccessDepth { record, .. } => {
-                    mention(&mut seen, *record, block, true)
-                }
-                StatementKind::EndAccesses { start, end, .. } => {
-                    mention(&mut seen, *start, block, false);
-                    if let Some(end) = end {
-                        mention(&mut seen, *end, block, false);
-                    }
-                }
-            }
+    let count = body.locals.len();
+    let mut scan = RunScan {
+        seen: vec![Seen::Never; count],
+        last_write: vec![(usize::MAX, 0); count],
+        long_lived: vec![false; count],
+    };
+    for run in 0..body.blocks.len() {
+        if continued[run] || unreached[run] {
+            continue;
         }
-        match &data.terminator.kind {
-            TerminatorKind::SwitchInt { value, .. } => {
-                if let Some(place) = operand_place(value) {
-                    mention(&mut seen, place.local, block, false);
+        let mut block = prism_mir::BlockId(run as u32);
+        let mut step = 0usize;
+        loop {
+            let data = &body.blocks[block];
+            for statement in &data.statements {
+                match &statement.kind {
+                    StatementKind::Assign(destination, rvalue) => {
+                        match rvalue.as_ref() {
+                            Rvalue::Use(operand)
+                            | Rvalue::Unary(_, operand)
+                            | Rvalue::Convert(operand)
+                            | Rvalue::Box(operand)
+                            | Rvalue::Unbox(operand)
+                            | Rvalue::UnboxOrNull(operand)
+                            | Rvalue::IsType(operand, _)
+                            | Rvalue::WrapNullable(operand)
+                            | Rvalue::Subtype(operand)
+                            | Rvalue::Keep(operand) => scan.mention_operand(operand, run, step),
+                            Rvalue::Binary(_, left, right) | Rvalue::Bits(_, left, right) => {
+                                scan.mention_operand(left, run, step);
+                                scan.mention_operand(right, run, step);
+                            }
+                            Rvalue::Aggregate(_, operands) => {
+                                for operand in operands {
+                                    scan.mention_operand(operand, run, step);
+                                }
+                            }
+                            Rvalue::Borrow { place, .. }
+                            | Rvalue::Discriminant(place)
+                            | Rvalue::Share(place) => scan.mention_place(place, run, step),
+                            Rvalue::Closure { captures, .. } => {
+                                for place in captures.iter().filter_map(Capture::place) {
+                                    scan.mention_place(place, run, step);
+                                }
+                            }
+                            Rvalue::Template(_) => {
+                                for operand in rvalue.template_operands() {
+                                    scan.mention_operand(operand, run, step);
+                                }
+                            }
+                        }
+                        if destination.projections.is_empty() {
+                            scan.mention(destination.local, run, step, true);
+                        } else {
+                            scan.mention_place(destination, run, step);
+                        }
+                    }
+                    StatementKind::Read(place)
+                    | StatementKind::KeepShare(place)
+                    | StatementKind::CheckInitialized { place, .. } => {
+                        scan.mention_place(place, run, step)
+                    }
+                    StatementKind::Destructure { source, parts, .. } => {
+                        scan.mention(*source, run, step, false);
+                        for (_, target) in parts {
+                            scan.mention(*target, run, step, true);
+                        }
+                    }
+                    StatementKind::StorageLive(_)
+                    | StatementKind::StorageDead(_)
+                    | StatementKind::GroupStart(_)
+                    | StatementKind::GroupEnd(_) => {}
+                    StatementKind::BeginAccess { place, record, .. } => {
+                        scan.mention_place(place, run, step);
+                        scan.mention(*record, run, step, true);
+                    }
+                    StatementKind::AccessDepth { record, .. } => {
+                        scan.mention(*record, run, step, true)
+                    }
+                    StatementKind::EndAccesses { start, end, .. } => {
+                        scan.mention(*start, run, step, false);
+                        if let Some(end) = end {
+                            scan.mention(*end, run, step, false);
+                        }
+                    }
                 }
             }
-            TerminatorKind::Call {
-                callee,
-                arguments,
-                destination,
-                ..
-            } => {
-                if let Callee::Value(place, _) = callee {
-                    mention(&mut seen, place.local, block, false);
+            match &data.terminator.kind {
+                TerminatorKind::SwitchInt { value, .. } => {
+                    scan.mention_operand(value, run, step);
                 }
-                for place in arguments.iter().filter_map(operand_place) {
-                    mention(&mut seen, place.local, block, false);
+                TerminatorKind::Call {
+                    callee,
+                    arguments,
+                    destination,
+                    target,
+                    ..
+                } => {
+                    if let Callee::Value(place, _) = callee {
+                        scan.mention_place(place, run, step);
+                    }
+                    for argument in arguments {
+                        scan.mention_operand(argument, run, step);
+                    }
+                    if target.is_some() && destination.projections.is_empty() {
+                        scan.mention(destination.local, run, step, true);
+                    } else {
+                        scan.mention_place(destination, run, step);
+                        scan.seen[destination.local.0 as usize] = Seen::Disqualified;
+                    }
                 }
-                seen[destination.local.0 as usize] = Seen::Disqualified;
+                TerminatorKind::Drop { place, .. } => {
+                    scan.mention_place(place, run, step);
+                }
+                TerminatorKind::Remembered {
+                    composer,
+                    destination,
+                    ..
+                } => {
+                    scan.mention_operand(composer, run, step);
+                    scan.mention_place(destination, run, step);
+                    scan.seen[destination.local.0 as usize] = Seen::Disqualified;
+                }
+                TerminatorKind::Goto(_) | TerminatorKind::Return | TerminatorKind::Unreachable => {}
             }
-            TerminatorKind::Drop { place, .. } => mention(&mut seen, place.local, block, false),
-            TerminatorKind::Remembered {
-                composer,
-                destination,
-                ..
-            } => {
-                if let Some(place) = operand_place(composer) {
-                    mention(&mut seen, place.local, block, false);
+            match data.terminator.kind.successors().as_slice() {
+                [next] if continued[next.0 as usize] => {
+                    block = *next;
+                    step += 1;
                 }
-                seen[destination.local.0 as usize] = Seen::Disqualified;
+                _ => break,
             }
-            TerminatorKind::Goto(_) | TerminatorKind::Return | TerminatorKind::Unreachable => {}
         }
     }
-    body.locals
+    let block_local = body
+        .locals
         .iter()
         .map(|(local, declaration)| {
             declaration.kind == LocalKind::Temporary
-                && matches!(seen[local.0 as usize], Seen::Assigned(_))
+                && matches!(scan.seen[local.0 as usize], Seen::Assigned { .. })
         })
-        .collect()
+        .collect();
+    (block_local, scan.long_lived)
 }
 
 /// The locals whose address is taken: a borrow of the local itself, rather than of what it
 /// points at, or a capture of it by a closure, whose environment holds its address (D5 of
 /// `closures`), and the locals a closure copies, read from memory where it is built.
-fn borrowed_locals(body: &Body) -> HashSet<LocalId> {
-    let mut borrowed = HashSet::new();
+fn borrowed_locals(body: &Body) -> Vec<bool> {
+    let mut borrowed = vec![false; body.locals.len()];
     let mut take_address = |place: &Place| {
         if place.projections.first() != Some(&Projection::Deref) {
-            borrowed.insert(place.local);
+            borrowed[place.local.0 as usize] = true;
         }
     };
     for (_, block) in body.blocks.iter() {

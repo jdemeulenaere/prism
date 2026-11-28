@@ -926,17 +926,7 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
         lowering.builder.switch_to_block(entry);
         let environment = lowering.builder.block_params(entry)[0];
         lowering.check_stack()?;
-        let file = lowering.context.file;
-        let layout = lowering
-            .context
-            .layouts
-            .environment_layout(&file.bodies[body])
-            .map_err(|construct| {
-                BackendError::new(format!(
-                    "no layout for a closure's environment: {}",
-                    construct.description()
-                ))
-            })?;
+        let layout = lowering.context.environment_layout(body)?;
         for field in layout.captures.iter().filter(|field| field.owned) {
             let address = if field.offset == 0 {
                 environment
@@ -978,17 +968,7 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
             .append_block_params_for_function_params(entry);
         lowering.builder.switch_to_block(entry);
         let parameters = lowering.builder.block_params(entry).to_vec();
-        let file = lowering.context.file;
-        let layout = lowering
-            .context
-            .layouts
-            .environment_layout(&file.bodies[body])
-            .map_err(|construct| {
-                BackendError::new(format!(
-                    "no layout for a closure's environment: {}",
-                    construct.description()
-                ))
-            })?;
+        let layout = lowering.context.environment_layout(body)?;
         let pointer = lowering.context.pointer;
         let flags = MemFlagsData::trusted();
         match function {

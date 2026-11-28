@@ -21,7 +21,7 @@ use crate::artifact::{BaseCell, ClassLayout, OffsetCell, SizedDescriptor, ValueR
 use crate::contract::{accessor_contract, slot_contract, TypeFingerprints};
 use crate::error::BackendError;
 use crate::glue::{GlueKind, GlueTable};
-use crate::layout::{EnvironmentKind, LayoutTable, Shape};
+use crate::layout::{EnvironmentKind, EnvironmentLayout, LayoutTable, Shape};
 use crate::lower::BodyLowering;
 use crate::representation::{body_signature, closure_signature, representation, Representation};
 use crate::supported::is_compiled;
@@ -40,6 +40,7 @@ use prism_mir::{BodyId, BodyOwner, MirFile};
 use prism_runtime::{RuntimeType, STACK_LIMIT_SYMBOL, STRING_DESCRIPTOR_SYMBOL};
 use prism_typed_tree::{ArenaId, DeclarationPath, NominalId, Type};
 use std::collections::HashMap;
+use std::rc::Rc;
 
 /// A function of a unit, lowered to Cranelift IR and declared in the module, not yet compiled.
 pub struct LoweredFunction {
@@ -137,8 +138,7 @@ impl CodeUnit {
             let id = context.declare_function(&symbol, &signature)?;
             let environment = if body.owner.is_closure() {
                 context
-                    .layouts
-                    .environment_layout(body)
+                    .environment_layout(body_id)
                     .ok()
                     .map(|layout| layout.kind)
             } else {
@@ -173,6 +173,7 @@ impl CodeUnit {
             let body = rewritten.as_ref().unwrap_or(body);
             BodyLowering::lower(
                 &mut context,
+                body_id,
                 body,
                 lent,
                 continued,
@@ -406,6 +407,9 @@ pub(crate) struct UnitContext<'m, M: Module> {
     pub call_conv: CallConv,
     /// The layouts of the file's types, shared by its bodies.
     pub layouts: LayoutTable<'m>,
+    /// The environment layout of each closure body of the unit's file, cached by [`BodyId`] so
+    /// the unit computes each once across contract hashing, lowering, descriptors and glue.
+    environment_layouts: Vec<Option<Rc<EnvironmentLayout>>>,
     /// The unit's drop and clone glue.
     pub glue: GlueTable,
     /// The file's path relative to the workspace root, which runtime errors report.
@@ -421,10 +425,10 @@ pub(crate) struct UnitContext<'m, M: Module> {
     error_locations: HashMap<(u32, u32), DataId>,
     runtime: HashMap<&'static str, FuncId>,
     slots: HashMap<String, DataId>,
-    /// The descriptor of each closure body the unit builds a value of.
-    descriptors: HashMap<BodyId, DataId>,
-    /// The static object of each closure body that captures nothing.
-    closure_objects: HashMap<BodyId, DataId>,
+    /// The descriptor of each closure body the unit builds a value of, indexed by [`BodyId`].
+    descriptors: Vec<Option<DataId>>,
+    /// The static object of each closure body that captures nothing, indexed by [`BodyId`].
+    closure_objects: Vec<Option<DataId>>,
     /// The type descriptor of each type the unit constructs a share of, keeps or remembers,
     /// declared on first use with the entries asked for so far, and defined once the unit's
     /// bodies are lowered (D4 of `object-headers`).
@@ -480,6 +484,7 @@ impl<'m, M: Module> UnitContext<'m, M> {
             pointer,
             call_conv,
             layouts: LayoutTable::new(&file.types, pointer),
+            environment_layouts: vec![None; file.bodies.len()],
             glue: GlueTable::default(),
             file_name: (DataId::from_u32(0), 0),
             texts: HashMap::new(),
@@ -488,8 +493,8 @@ impl<'m, M: Module> UnitContext<'m, M> {
             error_locations: HashMap::new(),
             runtime: HashMap::new(),
             slots: HashMap::new(),
-            descriptors: HashMap::new(),
-            closure_objects: HashMap::new(),
+            descriptors: vec![None; file.bodies.len()],
+            closure_objects: vec![None; file.bodies.len()],
             type_descriptors: HashMap::new(),
             type_descriptors_defined: false,
             access_holes: HashMap::new(),
@@ -517,6 +522,29 @@ impl<'m, M: Module> UnitContext<'m, M> {
     /// The symbol of the body `body` of the unit's file.
     pub fn symbol(&self, body: BodyId) -> &str {
         &self.symbols[body.index()]
+    }
+
+    /// The environment layout of the closure body `body` of the unit's file, computed once per
+    /// unit.
+    pub fn environment_layout(
+        &mut self,
+        body: BodyId,
+    ) -> Result<Rc<EnvironmentLayout>, BackendError> {
+        if let Some(layout) = &self.environment_layouts[body.index()] {
+            return Ok(Rc::clone(layout));
+        }
+        let layout = self
+            .layouts
+            .environment_layout(&self.file.bodies[body])
+            .map_err(|construct| {
+                BackendError::new(format!(
+                    "no layout for a closure's environment: {}",
+                    construct.description()
+                ))
+            })?;
+        let layout = Rc::new(layout);
+        self.environment_layouts[body.index()] = Some(Rc::clone(&layout));
+        Ok(layout)
     }
 
     pub(crate) fn declare_function(
@@ -1451,28 +1479,20 @@ impl<'m, M: Module> UnitContext<'m, M> {
     pub fn descriptor(
         &mut self,
         body: BodyId,
-        written: &Type,
+        written: Option<&Type>,
         span: prism_ast::Span,
     ) -> Result<DataId, BackendError> {
         use prism_runtime::closure;
-        if let Some(id) = self.descriptors.get(&body) {
-            return Ok(*id);
+        if let Some(id) = self.descriptors[body.index()] {
+            return Ok(id);
         }
         let symbol = self.symbol(body).to_string();
         let slot = self.slot(&symbol)?;
-        let environment = self
-            .layouts
-            .environment_layout(&self.file.bodies[body])
-            .map_err(|construct| {
-                BackendError::new(format!(
-                    "no layout for a closure's environment: {}",
-                    construct.description()
-                ))
-            })?;
-        let records = environment.records.clone();
-        let record_count = records.as_ref().map_or(0, Vec::len);
+        let environment = self.environment_layout(body)?;
+        let records = environment.records.as_ref();
+        let record_count = records.map_or(0, Vec::len);
         let mut flags = prism_runtime::CLOSURE_FLAG;
-        let cyclic = match &records {
+        let cyclic = match records {
             Some(records) => records.iter().any(|record| {
                 matches!(record.kind, closure::CAPTURE_OBJECT | closure::CAPTURE_WORD)
             }),
@@ -1501,7 +1521,7 @@ impl<'m, M: Module> UnitContext<'m, M> {
         let table = closure::TABLE_OFFSET;
         bytes[table + 16..][..4].copy_from_slice(&table_flags.to_le_bytes());
         bytes[table + 20..][..4].copy_from_slice(&(record_count as u32).to_le_bytes());
-        for (index, record) in records.iter().flatten().enumerate() {
+        for (index, record) in records.into_iter().flatten().enumerate() {
             let at = closure::CAPTURES_OFFSET + 8 * index;
             bytes[at..][..4].copy_from_slice(&record.kind.to_le_bytes());
             bytes[at + 4..][..4].copy_from_slice(&record.offset.to_le_bytes());
@@ -1509,9 +1529,9 @@ impl<'m, M: Module> UnitContext<'m, M> {
         // Only an object on the heap is ever named: by the leak report.
         let heap = environment.kind == EnvironmentKind::Allocated;
         let name = match (heap, written) {
-            (false, _) => String::new(),
-            (true, Type::Nullable(inner)) => inner.to_string(),
-            (true, other) => other.to_string(),
+            (true, Some(Type::Nullable(inner))) => inner.to_string(),
+            (true, Some(other)) => other.to_string(),
+            _ => String::new(),
         };
         if heap {
             bytes[DESCRIPTOR_NAME_LENGTH_OFFSET..][..8]
@@ -1535,7 +1555,7 @@ impl<'m, M: Module> UnitContext<'m, M> {
         }
         let comparable = environment.captures.is_empty()
             || is_comparable_environment(&environment, &self.file.types);
-        let (drop, trace, equals) = match &records {
+        let (drop, trace, equals) = match records {
             Some(_) => (
                 match environment.counts() {
                     true => Some(self.runtime_function("prism_rt_closure_drop")?),
@@ -1573,7 +1593,7 @@ impl<'m, M: Module> UnitContext<'m, M> {
             }
         }
         self.module.define_data(id, &description)?;
-        self.descriptors.insert(body, id);
+        self.descriptors[body.index()] = Some(id);
         Ok(id)
     }
 
@@ -1586,13 +1606,12 @@ impl<'m, M: Module> UnitContext<'m, M> {
     pub fn closure_object(
         &mut self,
         body: BodyId,
-        written: &Type,
         span: prism_ast::Span,
     ) -> Result<DataId, BackendError> {
-        if let Some(id) = self.closure_objects.get(&body) {
-            return Ok(*id);
+        if let Some(id) = self.closure_objects[body.index()] {
+            return Ok(id);
         }
-        let descriptor = self.descriptor(body, written, span)?;
+        let descriptor = self.descriptor(body, None, span)?;
         let name = format!("{}#object", self.symbol(body));
         let id = self
             .module
@@ -1607,7 +1626,7 @@ impl<'m, M: Module> UnitContext<'m, M> {
             .declare_data_in_data(descriptor, &mut description);
         description.write_data_addr(8, descriptor, 0);
         self.module.define_data(id, &description)?;
-        self.closure_objects.insert(body, id);
+        self.closure_objects[body.index()] = Some(id);
         Ok(id)
     }
 

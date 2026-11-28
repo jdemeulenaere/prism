@@ -312,48 +312,77 @@ impl<'t> LayoutTable<'t> {
     /// struct's fields; where its objects are built; and the records of its captures, when
     /// they describe every one (D2 and D9 of `shared-function-values`).
     pub fn environment_layout(&self, closure: &Body) -> Result<EnvironmentLayout, Construct> {
+        if closure.capture_count == 0 {
+            return Ok(EnvironmentLayout {
+                kind: EnvironmentKind::None,
+                size: 0,
+                align: 1,
+                captures: Vec::new(),
+                needs_drop: false,
+                records: Some(Vec::new()),
+            });
+        }
+        // A pointer capture is an address the closure owns, so its environment is never the
+        // frame's (D7 of `composable-arguments-outlive`).
+        let held = (0..closure.capture_count).any(|index| {
+            matches!(
+                closure.capture_modes.get(index),
+                Some(CaptureMode::Owned | CaptureMode::Pointer)
+            )
+        });
+        // A borrowing closure holds one pointer per capture, in capture order: no type
+        // layout lookups or sorting needed.
+        if !held {
+            let word = self.pointer.bytes();
+            let mut captures = Vec::with_capacity(closure.capture_count);
+            let mut records = Vec::with_capacity(closure.capture_count);
+            for index in 0..closure.capture_count {
+                let offset = index as u32 * word;
+                captures.push(EnvironmentField {
+                    offset,
+                    owned: false,
+                    ty: Type::Unit,
+                });
+                records.push(CaptureRecord {
+                    kind: prism_runtime::closure::CAPTURE_ADDRESS,
+                    offset,
+                });
+            }
+            return Ok(EnvironmentLayout {
+                kind: EnvironmentKind::Frame,
+                size: closure.capture_count as u32 * word,
+                align: word,
+                captures,
+                needs_drop: false,
+                records: Some(records),
+            });
+        }
         let mut members = Vec::with_capacity(closure.capture_count);
         let mut owned = Vec::with_capacity(closure.capture_count);
         let mut needs_drop = false;
-        // A pointer capture is an address the closure owns, so its environment is never the
-        // frame's (D7 of `composable-arguments-outlive`).
-        let mut held = false;
         for index in 0..closure.capture_count {
             let local = prism_mir::LocalId((closure.argument_count + 1 + index) as u32);
-            let ty = closure.locals[local].ty.clone();
             let mode = closure.capture_modes.get(index);
             let is_owned = mode == Some(&CaptureMode::Owned);
-            held |= is_owned || mode == Some(&CaptureMode::Pointer);
             if is_owned {
+                let ty = closure.locals[local].ty.clone();
                 needs_drop |= crate::glue::needs_glue(crate::glue::GlueKind::Drop, &ty, self.types);
                 members.push((String::new(), ty));
             } else {
-                members.push((
-                    String::new(),
-                    Type::Reference {
-                        mutable: false,
-                        inner: Box::new(Type::Unit),
-                    },
-                ));
+                // `Type::Any` has pointer size and alignment without allocating a boxed referent.
+                members.push((String::new(), Type::Any));
             }
             owned.push(is_owned);
         }
         let (placed, end, align) = self.place(&members, 0)?;
         let size = round_up(end, align);
-        let kind = if members.is_empty() {
-            EnvironmentKind::None
-        } else if !held {
-            EnvironmentKind::Frame
-        } else {
-            EnvironmentKind::Allocated
-        };
         let captures: Vec<EnvironmentField> = placed
             .into_iter()
             .zip(owned)
             .map(|(member, owned)| EnvironmentField {
                 offset: member.offset,
                 owned,
-                ty: member.ty,
+                ty: if owned { member.ty } else { Type::Unit },
             })
             .collect();
         // One record per word the runtime must know of, or none when a capture is a value
@@ -368,7 +397,7 @@ impl<'t> LayoutTable<'t> {
             }
         }
         Ok(EnvironmentLayout {
-            kind,
+            kind: EnvironmentKind::Allocated,
             size,
             align,
             captures,
@@ -569,7 +598,7 @@ pub struct EnvironmentField {
     /// Whether the capture is held by value; otherwise the field is the captured place's
     /// address.
     pub owned: bool,
-    /// The capture's type when owned, a pointer type otherwise.
+    /// The capture's type when owned; [`Type::Unit`] otherwise (the field holds an address).
     pub ty: Type,
 }
 
