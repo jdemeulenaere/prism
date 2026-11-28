@@ -26,7 +26,7 @@ Each group is one commit or a few, green on its own (`cargo fmt --all -- --check
 - [x] 6.3 `examples/rust/greet` (a command-line program, so it has no event session; `rust_modules.rs` runs it)
 
 ## 7. The restart
-- [ ] 7.1 A `--watch` session watches the crates' files, rebuilds in the background, restarts or reports (D7)
+- [x] 7.1 A `--watch` session watches the crates' files, rebuilds in the background, restarts or reports (D7)
 
 ## 8. Measurements
-- [ ] 8.1 D8's table in `design.md` (done, every row measured); the guide's page on Rust (not done)
+- [x] 8.1 D8's table in `design.md` (every row measured); the guide's page on Rust (`docs/guide/calling-rust.md`)

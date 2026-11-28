@@ -109,6 +109,8 @@ All your code runs on the UI thread. `Dispatchers.Default`, `IO` and `Main` are 
 
 ## 7. Using a Rust crate
 
+> For what today's compiler already supports — exporting functions over numbers, `Boolean` and `String`, `&str` lending, `prism bindings`, panics and `--watch` restarts — see [Calling Rust from Prism](calling-rust.md).
+
 A folder with a `Cargo.toml` is a package named after the folder. Mark what the app uses with `#[prism::export]` and import the folder like a file (`import core`); `prism run` builds the crate.
 
 ```rust
