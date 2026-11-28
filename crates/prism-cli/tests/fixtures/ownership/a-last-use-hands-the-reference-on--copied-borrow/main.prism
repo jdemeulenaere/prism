@@ -1,0 +1,24 @@
+// expect: ok
+// run: 0
+// Case A: a copied shared borrow of `l` outlives `Dropper(l)`: R3 must not hand `l` on.
+import /prism/core
+
+class Inner(val value: Int)
+
+class Outer(val inner: Inner)
+
+class Dropper(owner: Outer) {
+    val tag: Int = owner.inner.value + 1
+}
+
+fun copiedBorrow(): Int {
+    val l = Outer(Inner(42))
+    val r: &Inner = &l.inner
+    val r2: &Inner = r
+    val d = Dropper(l)
+    return r2.value * 100 + d.tag
+}
+
+fun main() {
+    println(copiedBorrow())
+}

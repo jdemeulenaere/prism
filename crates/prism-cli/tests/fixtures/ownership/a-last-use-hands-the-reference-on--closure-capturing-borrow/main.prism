@@ -1,0 +1,25 @@
+// expect: ok
+// run: 0
+// Case C: a closure capturing a borrow of `l` is called after `Dropper(l)`: R3 must not hand
+// `l` on.
+import /prism/core
+
+class Inner(val value: Int)
+
+class Outer(val inner: Inner)
+
+class Dropper(owner: Outer) {
+    val tag: Int = owner.inner.value + 1
+}
+
+fun closureBorrow(): Int {
+    val l = Outer(Inner(53))
+    val r: &Inner = &l.inner
+    val f = { r.value }
+    val d = Dropper(l)
+    return f() * 100 + d.tag
+}
+
+fun main() {
+    println(closureBorrow())
+}

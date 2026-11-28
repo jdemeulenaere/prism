@@ -63,6 +63,12 @@ class Hook(val id: Int, val holder: Holder)
 
 class Named(var name: String)
 
+class Dropper(owner: Holder) {
+    val tag: Int = owner.fixed.id + 1
+}
+
+fun peekFixed(h: &Holder): &Child = &h.fixed
+
 fun two(a: Child, b: Int): Int = a.id * 100 + b
 
 fun callThen(f: () -> Unit, c: Child): Int {
@@ -90,7 +96,7 @@ fn hazards(seed: u64, program: &mut Program) {
         let declarations = &mut program.declarations;
         let main = &mut program.main;
         let expected = &mut program.expected;
-        match rng.below(13) {
+        match rng.below(17) {
             // A callee assigns the property its argument was read from.
             0 => {
                 writeln!(
@@ -241,6 +247,44 @@ fn hazards(seed: u64, program: &mut Program) {
                 )
                 .unwrap();
                 expected.push(3 * (a + b) + 3);
+            }
+            // R3 borrow-alias hazard (Case A): a copied shared borrow of `l` outlives `Dropper(l)`.
+            13 => {
+                writeln!(
+                    main,
+                    "    val oa{n} = Holder(Child({a}), Child({b}))\n    val ra{n}: &Child = &oa{n}.fixed\n    val ra2{n}: &Child = ra{n}\n    val da{n} = Dropper(oa{n})\n    println(ra2{n}.id * 100 + da{n}.tag)"
+                )
+                .unwrap();
+                expected.push(b * 100 + b + 1);
+            }
+            // R3 borrow-alias hazard (Case B): a branch-merged borrow of `l1`/`l2` outlives `Dropper(l1)`.
+            14 => {
+                let taken = rng.below(2) == 0;
+                writeln!(
+                    main,
+                    "    val ob1{n} = Holder(Child({a}), Child({b}))\n    val ob2{n} = Holder(Child({b}), Child({c}))\n    val rb{n}: &Child = if ({}) &ob1{n}.fixed else &ob2{n}.fixed\n    val db{n} = Dropper(ob1{n})\n    println(rb{n}.id * 100 + db{n}.tag)",
+                    if taken { "true" } else { "false" }
+                )
+                .unwrap();
+                expected.push((if taken { b } else { c }) * 100 + b + 1);
+            }
+            // R3 borrow-alias hazard (Case C): a closure capturing a borrow of `l` outlives `Dropper(l)`.
+            15 => {
+                writeln!(
+                    main,
+                    "    val oc{n} = Holder(Child({a}), Child({b}))\n    val rc{n}: &Child = &oc{n}.fixed\n    val fc{n} = {{ rc{n}.id }}\n    val dc{n} = Dropper(oc{n})\n    println(fc{n}() * 100 + dc{n}.tag)"
+                )
+                .unwrap();
+                expected.push(b * 100 + b + 1);
+            }
+            // R3 borrow-alias hazard (Case D): a borrow returned by a call over `&l` outlives `Dropper(l)`.
+            16 => {
+                writeln!(
+                    main,
+                    "    val od{n} = Holder(Child({a}), Child({b}))\n    val rd{n} = peekFixed(&od{n})\n    val dd{n} = Dropper(od{n})\n    println(rd{n}.id * 100 + dd{n}.tag)"
+                )
+                .unwrap();
+                expected.push(b * 100 + b + 1);
             }
             // A release that frees an object holding the next read's holder.
             _ => {

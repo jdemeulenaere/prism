@@ -4979,7 +4979,11 @@ fn scan_runs(
                     }
                 }
                 TerminatorKind::Drop { place, .. } => {
-                    if !skipped_drops.get(block.0 as usize).copied().unwrap_or(false) {
+                    if !skipped_drops
+                        .get(block.0 as usize)
+                        .copied()
+                        .unwrap_or(false)
+                    {
                         scan.mention_place(place, run, step);
                     }
                 }

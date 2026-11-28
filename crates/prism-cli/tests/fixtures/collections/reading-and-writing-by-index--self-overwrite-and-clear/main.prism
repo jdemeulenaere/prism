@@ -1,7 +1,8 @@
 // expect: ok
 // run: 0
-// `ArrayList.add`, `set` (including self-overwrite) and `clear` (which calls `WordArray.fill`)
-// balance their object counts in both counting modes (task 6.2 of `count-optimizer`).
+// `ArrayList.add`, `set` (including self-overwrite at refcount 1 for both class objects and boxed
+// 64-bit `Long` words) and `clear` (which calls `WordArray.fill`) balance their object counts in
+// both counting modes (task 6.2 of `count-optimizer`).
 import /prism/collections/array_list
 import /prism/core
 
@@ -19,7 +20,7 @@ fun main() {
     val xs = ArrayList<Tag>(2)
     val a = Tag("alpha")
     addAllFrom(xs, a)
-    // Self-overwrite must retain before releasing the previous slot.
+    // Self-overwrite with a shared object.
     val same = xs.set(0, xs.get(0))
     println(same.label)
     val replaced = xs.set(1, Tag("beta"))
@@ -30,6 +31,16 @@ fun main() {
     // `clear` fills the backing `WordArray` with `null` and drops every element.
     xs.clear()
     println(xs.size)
-    xs.add(a)
+    // True refcount-1 self-overwrite of a class object: the array slot holds the only reference,
+    // so `WordArray.set` must retain the lent element before releasing the previous slot value.
+    xs.add(Tag("only"))
+    println(xs.set(0, xs.get(0)).label)
     println(xs.get(0).label)
+    // True refcount-1 self-overwrite of a boxed `Long` word.
+    val longs = ArrayList<Long>(2)
+    longs.add(1234567890123L)
+    println(longs.set(0, longs.get(0)))
+    println(longs.get(0))
+    longs.clear()
+    println(longs.size)
 }

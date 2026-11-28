@@ -705,3 +705,251 @@ fn array_list_add_lends_element_and_links_no_shadow_frame() {
         add_clif
     );
 }
+
+/// Regression for Finding 1: `verify_counted` catches a faulty R3 move while an alias (copied
+/// borrow, branch-merged borrow, closure capturing a borrow, or borrow returned by a call) is
+/// still used later, and `count_file` never performs R3 on any of those four shapes.
+#[test]
+fn verify_counted_catches_r3_move_while_borrow_aliased() {
+    let source = "
+        class Inner(val value: Int)
+        class Outer(val inner: Inner)
+        class Dropper(owner: Outer) {
+            val tag: Int = owner.inner.value + 1
+        }
+        fun peek(o: &Outer): &Inner = &o.inner
+
+        fun caseA(): Int {
+            val l = Outer(Inner(42))
+            val r: &Inner = &l.inner
+            val r2: &Inner = r
+            val d = Dropper(l)
+            return r2.value + d.tag
+        }
+
+        fun caseB(flag: Boolean): Int {
+            val l1 = Outer(Inner(17))
+            val l2 = Outer(Inner(29))
+            val r: &Inner = if (flag) &l1.inner else &l2.inner
+            val d = Dropper(l1)
+            return r.value + d.tag
+        }
+
+        fun caseC(): Int {
+            val l = Outer(Inner(53))
+            val r: &Inner = &l.inner
+            val f = { r.value }
+            val d = Dropper(l)
+            return f() + d.tag
+        }
+
+        fun caseD(): Int {
+            val l = Outer(Inner(64))
+            val r = peek(&l)
+            val d = Dropper(l)
+            return r.value + d.tag
+        }
+    ";
+    let mir = lower_source(source);
+    let counted = count_file(&mir, &Mode::all(), &Decisions::default());
+    for name in ["caseA", "caseB", "caseC", "caseD"] {
+        let (id, body) = counted
+            .bodies
+            .iter()
+            .find(|(_, body)| matches!(&body.owner, BodyOwner::Function(path) if path.name == name))
+            .unwrap_or_else(|| panic!("missing {}", name));
+        let recorded = crate::record_candidates(body, &counted.types);
+        let violations = verify_counted(&counted, id, Some(&recorded), &crate::external_raises);
+        assert!(
+            violations.is_empty(),
+            "{} should be balanced:\n{}\n{}",
+            name,
+            violations.join("\n"),
+            counted.dump()
+        );
+
+        // Plant the broken R3 rewrite (`_t = share _l` -> `_t = move _l`, `drop _l` -> `goto`)
+        // for the first `Outer` user local (`l` or `l1`) and assert `verify_counted` rejects it.
+        let mut faulty = counted.clone();
+        let body = &mut faulty.bodies[id];
+        let owner = body
+            .locals
+            .iter()
+            .find_map(|(local, declaration)| {
+                (declaration.kind == prism_mir::LocalKind::User
+                    && matches!(declaration.name.as_deref(), Some("l" | "l1")))
+                .then_some(local)
+            })
+            .expect("owner local");
+        let mut rewrote_share = false;
+        let mut removed_drop = false;
+        for (_, block) in body.blocks.iter_mut() {
+            for statement in &mut block.statements {
+                if let StatementKind::Assign(_, rvalue) = &mut statement.kind {
+                    if let Rvalue::Share(place) = &**rvalue {
+                        if place.as_local() == Some(owner) {
+                            **rvalue = Rvalue::Use(Operand::Move(place.clone(), statement.span));
+                            rewrote_share = true;
+                        }
+                    }
+                }
+            }
+            if let TerminatorKind::Drop { place, target } = &block.terminator.kind {
+                if place.as_local() == Some(owner) {
+                    block.terminator.kind = TerminatorKind::Goto(*target);
+                    removed_drop = true;
+                }
+            }
+        }
+        assert!(
+            rewrote_share && removed_drop,
+            "{}: expected R3 not to have rewritten owner already:\n{}",
+            name,
+            counted.dump()
+        );
+        let report = verify_counted(&faulty, id, None, &crate::external_raises).join("\n");
+        assert!(
+            report.contains("moved or released while aliased"),
+            "{}: verify_counted should report dangling alias:\n{}\n{}",
+            name,
+            report,
+            faulty.dump()
+        );
+    }
+}
+
+/// Regression for Finding 2: boxing a moved 32-bit scalar temporary (`xs.add(n + 1)` and
+/// `takeAny(n + 2)`) is still lent by `Rule::Immediates`, emits no release of the boxed word,
+/// and links no shadow frame.
+#[test]
+fn boxed_computed_immediates_are_lent_and_link_no_shadow_frame() {
+    let source = "
+        import /prism/collections/array_list
+        fun takeAny(x: Any): Int = 1
+        fun callTakeAny(n: Int): Int = takeAny(n + 2)
+        fun pushPlusOne(xs: ArrayList<Int>, n: Int): Boolean = xs.add(n + 1)
+    ";
+    let mut sources = crate::test_support::bundled(&["prism/collections/array_list"]);
+    sources.push(("main", source));
+    let files = crate::test_support::lower_files(&sources);
+    let main_file = files
+        .iter()
+        .find(|file| file.module == "main")
+        .expect("main file");
+    let counted = count_file(main_file, &Mode::all(), &Decisions::default());
+    let clif = crate::dump_file(main_file).expect("main CLIF");
+
+    for name in ["callTakeAny", "pushPlusOne"] {
+        let (id, body) = counted
+            .bodies
+            .iter()
+            .find(|(_, body)| matches!(&body.owner, BodyOwner::Function(path) if path.name == name))
+            .unwrap_or_else(|| panic!("missing {}", name));
+        let recorded = crate::record_candidates(body, &counted.types);
+        let violations = verify_counted(&counted, id, Some(&recorded), &crate::external_raises);
+        assert!(
+            violations.is_empty(),
+            "{}: {}\n{}",
+            name,
+            violations.join("\n"),
+            counted.dump()
+        );
+        let any_box_lent = body.blocks.iter().any(|(_, data)| {
+            data.statements.iter().any(|statement| {
+                matches!(
+                    &statement.kind,
+                    StatementKind::Assign(place, rvalue)
+                        if matches!(**rvalue, Rvalue::Box(_))
+                            && place.as_local().is_some_and(|local| body.is_lent(local))
+                )
+            })
+        });
+        assert!(
+            any_box_lent,
+            "{} should lend its boxed computed immediate:\n{}",
+            name,
+            counted.dump()
+        );
+
+        let symbol = crate::symbols::symbols_of(main_file)[id.0 as usize].clone();
+        let header = format!("function {}", symbol);
+        let start = clif
+            .find(&header)
+            .unwrap_or_else(|| panic!("missing {} in CLIF", header));
+        let rest = &clif[start + header.len()..];
+        let end = rest.find("\nfunction ").unwrap_or(rest.len());
+        let fn_clif = &rest[..end];
+        assert!(
+            !fn_clif.contains(prism_runtime::unwind::SHADOW_HEAD_SYMBOL),
+            "{} should not link a shadow frame:\n{}",
+            name,
+            fn_clif
+        );
+        assert!(
+            !fn_clif.contains("prism_rt_object_release"),
+            "{} should not release a boxed immediate:\n{}",
+            name,
+            fn_clif
+        );
+    }
+}
+
+/// Regression for Finding 3 and Nitpick 1: under `PRISM_COUNTS=-lent`, R3 must not treat a lent
+/// argument after a constant (`take(1, l)`) or a counted value boxed into a lent `Any` parameter
+/// (`takeAny(l)`) as consumed.
+#[test]
+fn r3_does_not_move_lent_arguments_after_constants_or_boxes() {
+    let source = "
+        class Child(val id: Int)
+        fun take(n: Int, c: Child): Int = n + c.id
+        fun takeAny(x: Any): Int = 1
+
+        fun afterConstant(): Int {
+            val l = Child(7)
+            return take(1, l)
+        }
+
+        fun boxedToLent(): Int {
+            val l = Child(9)
+            return takeAny(l)
+        }
+    ";
+    let mir = lower_source(source);
+    let no_lent = Mode::parse(Some("-lent"), None, None).unwrap();
+    let counted = count_file(&mir, &no_lent, &Decisions::default());
+    for name in ["afterConstant", "boxedToLent"] {
+        let (id, body) = counted
+            .bodies
+            .iter()
+            .find(|(_, body)| matches!(&body.owner, BodyOwner::Function(path) if path.name == name))
+            .unwrap_or_else(|| panic!("missing {}", name));
+        let recorded = crate::record_candidates(body, &counted.types);
+        let violations = verify_counted(&counted, id, Some(&recorded), &crate::external_raises);
+        assert!(
+            violations.is_empty(),
+            "{}: {}\n{}",
+            name,
+            violations.join("\n"),
+            counted.dump()
+        );
+        let local_l = body
+            .locals
+            .iter()
+            .find_map(|(local, declaration)| {
+                (declaration.name.as_deref() == Some("l")).then_some(local)
+            })
+            .expect("local l");
+        let kept_drop = body.blocks.iter().any(|(_, data)| {
+            matches!(
+                &data.terminator.kind,
+                TerminatorKind::Drop { place, .. } if place.as_local() == Some(local_l)
+            )
+        });
+        assert!(
+            kept_drop,
+            "{} under -lent must not hand l on at a lent call:\n{}",
+            name,
+            counted.dump()
+        );
+    }
+}

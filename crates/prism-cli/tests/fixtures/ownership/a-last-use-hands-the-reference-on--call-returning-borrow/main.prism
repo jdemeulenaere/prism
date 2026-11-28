@@ -1,0 +1,25 @@
+// expect: ok
+// run: 0
+// Case D: a borrow returned by a call over `&l` outlives `Dropper(l)`: R3 must not hand `l` on.
+import /prism/core
+
+class Inner(val value: Int)
+
+class Outer(val inner: Inner)
+
+class Dropper(owner: Outer) {
+    val tag: Int = owner.inner.value + 1
+}
+
+fun peek(o: &Outer): &Inner = &o.inner
+
+fun callBorrow(): Int {
+    val l = Outer(Inner(64))
+    val r = peek(&l)
+    val d = Dropper(l)
+    return r.value * 100 + d.tag
+}
+
+fun main() {
+    println(callBorrow())
+}
