@@ -4811,7 +4811,9 @@ fn constructs() -> Vec<Construct> {
         construct("string-list-loop", construct_string_list_loop, 5_669_758),
         construct("class-objects", class_objects, 6_049_106),
         construct("many-composables", many_composables, 2_485_594),
-        construct("many-closures", many_closures, 527_054),
+        // Lowered from 527_054 (−3.30 %; `lower` 90,268 -> 73,773) after rebasing onto
+        // `shared-function-values` (`49c11b53`, `scan_runs` + unowning closures).
+        construct("many-closures", many_closures, 509_670),
     ]
 }
 
