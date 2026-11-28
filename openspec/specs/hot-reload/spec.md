@@ -13,7 +13,7 @@ Defines `prism run --watch`: a watch session that keeps a program running while 
 - **THEN** the program prints `2` without being restarted, and stderr holds `reload: applied main.prism` and then `watch: main returned with status 0; waiting for changes`
 
 ### Requirement: Only the Program's Files Are Watched
-A change of a file that is not one of the program's files, nor the target of one of its unresolved imports, MUST not reload the program, and the session MUST NOT read it: neither the other files of the program's directories nor a file created in them. A file the program stops importing is no longer watched, so it MUST be read again when an import brings it back.
+A change of a file that is not one of the program's files, nor the target of one of its unresolved imports, nor a file of the last dep-info of its crates' library or one of their `Cargo.toml` files, MUST not reload the program, and the session MUST NOT read it: neither the other files of the program's directories nor a file created in them. A file the program stops importing is no longer watched, so it MUST be read again when an import brings it back.
 
 #### Scenario: An edit to a file outside the program does nothing
 - **WHEN** `fun main() { println(1) }` runs under `after exit: edit notes.prism notes.prism.v2`, and no file of the program imports `notes.prism`
@@ -494,3 +494,10 @@ An object's instance MUST be kept across a reload that keeps its class's layout 
 #### Scenario: A member edited, the state kept
 - **WHEN** `object Counter { var n: Int = 0; fun bump(): Int { n += 1; return n } }` and a `main` printing `Counter.bump()` in a loop run under an edit that makes `bump` add 10
 - **THEN** the printed numbers go on from the count reached, by steps of 10 after the edit, with no restart line
+
+### Requirement: A Rust Edit Restarts the Program
+On a change of a crate's file, the session MUST rebuild the library while the program runs on; if the Prism files check against the new records it MUST restart the program in a fresh process, with every unchanged Prism unit taken from the cache, and say `watch: rebuilt the Rust library; restarting`, and if not, it MUST report the errors and keep the program. A loaded library MUST NOT be replaced in place.
+
+#### Scenario: A Rust body edit under watch
+- **WHEN** a session runs a program that prints `greet("Ada")` and the body of `greet` changes
+- **THEN** the session prints the restart line and the new greeting, and recompiles no Prism unit

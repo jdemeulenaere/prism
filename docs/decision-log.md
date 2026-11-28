@@ -4,11 +4,11 @@ Major decisions by the owner (see [`north-star.md`](north-star.md)): those that 
 
 Newest first.
 
-## D-027 (2026-11-20): Rust interop begins: a crate in the workspace is a module
+## D-027 (2026-11-20; archived 2026-11-28): Rust interop begins: a crate in the workspace is a module
 
-Decided by `rust-packages` (the first packet of `docs/design/interop.md` that a developer can use; on `main`, its `--watch` restart still to build); recorded because it is what users write.
+Decided, built, reviewed and archived by `rust-packages` (the first packet of `docs/design/interop.md` that a developer can use; `--watch` background rebuilds + `execv` process restarts and `docs/guide/calling-rust.md` landed and archived 2026-11-28); recorded because it is what users write.
 
-- **`import /core`, where `core/` holds a `Cargo.toml`, gives a file the crate's exported functions.** No Prism build file and nothing generated among the sources; a `core.prism` beside the directory wins.
+- **`import /core`, where `core/` holds a `Cargo.toml`, gives a file the crate's exported functions.** No Prism build file and nothing generated among the sources; a `core.prism` beside the directory wins. A crate's Cargo name need not match its import path, and two crates imported by one program must declare distinct Cargo package and library crate names (`E1011`).
 - **`#[prism::export]` on a `pub fn` is the only binding.** In this packet: numbers, `bool`, `&str` and `String`. The attribute emits a shim and a record that `rustc` type-checks; the compiler reads the records from the built library without loading it, and each item has its own hash, so a Rust body edit rechecks no Prism file.
 - **To the compiler a Rust module is a generated Prism file** of `external` shims and public wrappers, checked, cached and compiled like any file.
 - **`prism run` builds what a program imports** through one generated crate in the build cache, only when a crate's files or the toolchain changed (about 2 s the first time, no cargo process after), and refuses a library whose records are not the ones the program was checked against.

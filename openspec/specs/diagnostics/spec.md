@@ -58,6 +58,13 @@ When a bare name or a type named in an annotation (`E4001`), or a member or exte
 - **WHEN** a file that declares `import /prism/compose/material3/text` declares `@Composable fun Screen() { Column { Text("a") } }`
 - **THEN** `prism check` reports `E4001` for `Column` with the help line `'Column' is declared by the library module '/prism/compose/layout/column': add 'import /prism/compose/layout/column'`
 
+### Requirement: Rust Module Errors Have Codes
+A Rust module whose crate does not build, whose library holds no readable records, or whose records give two items one Prism name or a keyword as a name MUST be reported as `E1011` (`RustModule`) at the import that names it. A library that `prism run` refuses to load MUST be reported as `E6006` (`ForeignLibraryRefused`), naming the reason. Both MUST be added to the catalog.
+
+#### Scenario: The catalog lists them
+- **WHEN** the catalog is read
+- **THEN** it lists `E1011` under `E1xxx` and `E6006` under `E6xxx`, with their meanings
+
 ## Catalog
 
 ### E1xxx: Resolution and I/O (`crates/prism-resolver`, `crates/prism-cli`)

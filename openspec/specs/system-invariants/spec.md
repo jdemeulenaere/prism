@@ -25,7 +25,7 @@ Any `.prism` source file MUST compile independently into native machine code, wi
 - **THEN** each use is an unresolved name (`E4001`), and the help of `println` names the import to add (user decision 2026-11-15, D-013)
 
 ### Requirement: Zero Mandatory Build Files and Zero Marker Files
-A Prism workspace MUST require no build configuration files and no marker files (`.prism-root`, `.git`). The build graph MUST be readable from the files themselves: a file's dependencies are the files its import lines name, `import /core/fmt` from the root, `import doo` beside the importing file, one file per name of a group (`import /a/{b, c}`), and the library's two member files, which declare the members of the built-in types, with no directory index and no analysis of the names a file uses.
+A Prism workspace MUST require no build configuration files and no marker files (`.prism-root`, `.git`). The build graph MUST be readable from the files themselves: a file's dependencies are the files its import lines name, a root-anchored or a sibling path, one file per name of a group, the library's member files, and a crate's directory, whose `Cargo.toml` is Rust's own file; no directory index, no analysis of the names a file uses.
 
 #### Scenario: Pure path workspace root discovery
 - **WHEN** the compiler discovers a project root
@@ -39,12 +39,20 @@ A Prism workspace MUST require no build configuration files and no marker files 
 - **WHEN** `app/main.prism` declares `import /lib/{text, math}`, and the directory `lib` also holds `draft.prism`, whatever it contains
 - **THEN** the program's files are `app/main.prism`, `lib/text.prism` and `lib/math.prism`, and `lib/draft.prism` is never read
 
+#### Scenario: A crate needs no Prism file
+- **WHEN** `ui/main.prism` declares `import /core` and `core/` holds a crate's `Cargo.toml` and sources
+- **THEN** the program builds with no other file in the workspace, and the compiler creates no file in it
+
 ### Requirement: Deterministic Hermetic Builds and Compilation Avoidance
-The compilation artifact of any source file MUST be a pure, deterministic function of the file content, direct import ABI hashes, compiler version, and target triple.
+The compilation artifact of any source file MUST be a pure, deterministic function of the file content, its direct imports' ABI hashes (for a Rust module, the hashes of the items the file's text names), the compiler version, and the target triple.
 
 #### Scenario: Identical inputs produce cache hit
 - **WHEN** none of the compilation inputs have changed
 - **THEN** compilation MUST be avoided completely
+
+#### Scenario: A Rust body edit
+- **WHEN** only the body of an exported Rust function changes
+- **THEN** no Prism file's artifact changes
 
 ### Requirement: Kotlin Syntax Familiarity without Grammatical Ambiguity
 Prism syntax MUST provide Kotlin-like ergonomics while maintaining unambiguous, deterministic Pratt parsing.

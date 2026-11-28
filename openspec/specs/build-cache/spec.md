@@ -29,7 +29,7 @@ The cache MUST live in the directory named by the `PRISM_CACHE` environment vari
 - **THEN** the second check reuses every file and the second run loads every unit and instance from the cache, because no cache key contains an absolute path
 
 ### Requirement: Cache Keys Cover Exactly the Compilation Inputs
-A file's check key MUST be a BLAKE3 hash of the cache format version, the compiler's identity, the file's module path, its exact source text, and the ABI hashes of its direct imports in import order, then, for a workspace file, the member modules' ABI hashes (`standard-library`, "Member Files"). So is a library file the precompiled library does not serve. The compiler's identity MUST cover the compiler version and the executable's content. No other input MUST affect a check key.
+A file's check key MUST be a BLAKE3 hash of the cache format version, the compiler's identity, the file's module path, its exact source text, and the ABI hashes of its direct imports in import order, where a Rust module contributes the hashes of its items whose names the file's text contains, then, for a workspace file, the member modules' ABI hashes. So is a library file the precompiled library does not serve. No other input MUST affect a check key.
 
 #### Scenario: Unchanged workspace reuses every file
 - **WHEN** `prism check` runs twice on an unchanged workspace with the same compiler
@@ -54,6 +54,10 @@ A file's check key MUST be a BLAKE3 hash of the cache format version, the compil
 #### Scenario: Grouping imports changes only the key
 - **WHEN** a file imported by another declares `import /lib/a`, `import /lib/b` and `import /lib/c`, the workspace is checked with a cache, the three lines are rewritten as `import /lib/{a, b, c}`, and the workspace is checked again
 - **THEN** that file is checked again, because its source text changed, its importers and the three imported files are reused, and its diagnostics and ABI hash are unchanged
+
+#### Scenario: An item a file does not name
+- **WHEN** a crate a file imports gains an exported function whose name the file's text does not contain
+- **THEN** the file's check key is unchanged
 
 ### Requirement: The Executable's Hash Is Recorded by Its Metadata
 The compiler MAY read the hash of its executable's content from an entry under the cache's `executables` directory, keyed by the executable's path, size, modification and status-change times and file identity. It MUST write such an entry only for an executable whose metadata did not change while it was hashed and that is at least two seconds old, and MUST NOT count these entries among the entries a check or run writes.
@@ -202,3 +206,10 @@ A check or a run MUST neither read nor write a cache entry of a library file the
 #### Scenario: A cold and a warm run of a program over the library
 - **WHEN** `prism run --explain-cache app/main.prism` runs twice with one empty cache on a program whose `main` prints `listOf(1, 2).size` and imports `/prism/core` and `/prism/collections/list_of`
 - **THEN** both runs list every library file as `precompiled`, the first lists `  instantiate prism/collections/list_of::listOf<Int>` and the second `  reused instance prism/collections/list_of::listOf<Int>`, and the cache holds no check, record or unit entry of a library file
+
+### Requirement: Rust Libraries Are Built in the Cache
+The library of a program's crates MUST be built from a generated crate under `rust/` of the cache directory, or of the directory `PRISM_RUST_BUILD` names, by `cargo build --offline`, then without `--offline` when cargo reports a dependency it lacks, and kept there under a name of its content with its fingerprint and records. Without a cache (`PRISM_CACHE=off`), the default directory MUST be used. No file MUST be written in the workspace.
+
+#### Scenario: Two programs share a crate
+- **WHEN** two programs that import only `/core` are run one after the other
+- **THEN** the second starts no cargo process and loads the library the first built
