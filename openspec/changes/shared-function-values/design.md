@@ -309,13 +309,13 @@ Rows two to five are not met and cannot be before task 2.4: a callee still relea
 | `many-closures` | 486.2 and 1,326.0 | 390.2 and 1,325.2 | -19.7 % | -3.6 % |
 | `composable-lambdas` | 644.9 and 1,985.5 | 571.1 and 1,994.3 | -11.4 % | -1.7 % |
 | `handlers-kept-to-end` | 916.6 and 2,463.6 | 807.9 and 2,438.2 | -11.9 % | -2.9 % |
-| `live-handlers` | 644.1 and 1,498.5 | 475.1 and 1,418.9 | -26.3 % | -7.4 % |
+| `live-handlers` | 644.1 and 1,498.5 | 467.1 and 1,413.3 | -27.5 % | -7.8 % |
 
 All six closure shapes now meet D14 (lighter than `main` in both `lower` and whole-pipeline instructions).
 
 What a construct costs to compile (200 functions a file, instructions to `main` less an empty program's, a function; `function_values_cost_to_compile`, vs `main` `4418b922`): a function of three statements 0.37 M (0.37 on `main`); the same passing a lambda with one capture 0.93 M (0.95); without captures 0.83 M (0.85); keeping a lambda with one captured `Int` in a value 1.23 M (1.37); one that captures a string 1.37 M (1.90); calling a function value it was given 0.82 M (0.77: the callee's release of its parameter is in line, three blocks where it was a call of glue, and goes with 2.4).
 
-**Injection and the naive mode.** `PRISM_INJECT=all` over the fixtures (an error injected at every function entry of every executable case, up to 2,000 a case, under the allocation check): 4,348 tests passed before the rebases, and after the unowning-closure and lowering optimizations, targeted sweeps over `references/` (405 passed) and `compose/` (246 passed) passed with zero leaks and zero signals. `PRISM_COUNTS_SAMPLE=all` (every executable case run in the naive counting mode too and compared): 4,348 passed before the rebases, and `references/` (405 passed) and `compose/` (246 passed) passed on the final head.
+**Injection and the naive mode.** `PRISM_INJECT=all` over the fixtures (an error injected at every function entry of every executable case, up to 2,000 a case, under the allocation check): 4,348 tests passed before the rebases, and after the unowning-closure, lowering and review fixes, targeted sweeps over `references/` (405 passed) and `compose/` (249 passed, including the three conditional-callback regression fixtures) passed with zero leaks and zero signals. `PRISM_COUNTS_SAMPLE=all` (every executable case run in the naive counting mode too and compared): 4,348 passed before the rebases, and `references/` (405 passed) and `compose/` (249 passed) passed on the final head.
 
 **Dumps and reports blessed, after reading each**: two layouts (`Task` is 16 bytes and `(() -> Unit)?` a null pointer of 8, where they were 24 and 24 with a tag); five leak reports, which now list each closure object by its function type and the place its lambda is written, and a cycle through a lambda as a cycle. No other fixture's expected output changed.
 
