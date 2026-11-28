@@ -1194,7 +1194,32 @@ impl WatchSession {
                 }
                 return None;
             }
-            let (_, restart) = self.reload_internal(&prism_paths, detected);
+            // When no watched Rust file changed and the session already loaded this crate set
+            // cleanly, reuse its in-memory BuiltLibrary across a Prism-only reload so an untouched
+            // future-mtime Rust file (whose disk `state` was intentionally skipped) does not
+            // re-invoke cargo or trigger a spurious process restart.
+            let reuse_loaded = if !self.failed
+                && !self.rust_failed
+                && !self.rust_crates.is_empty()
+                && !self.rust_watched.iter().any(|path| {
+                    self.rust_hashes
+                        .get(path)
+                        .is_none_or(|recorded| hash_file(path) != *recorded)
+                }) {
+                crate::rust::built_library(&self.rust_crates)
+                    .filter(|library| self.rust_library.as_ref() == Some(&library.library))
+            } else {
+                None
+            };
+            let (_, restart) = match reuse_loaded {
+                Some(library) => {
+                    let crates = self.rust_crates.clone();
+                    crate::rust::with_prebuilt(&crates, Ok(library), || {
+                        self.reload_internal(&prism_paths, detected)
+                    })
+                }
+                None => self.reload_internal(&prism_paths, detected),
+            };
             if restart {
                 self.stop_for_process_restart(RUST_RESTART_MESSAGE);
                 return Some(WatchExit::Restart);
@@ -1301,8 +1326,7 @@ impl WatchSession {
                     Ok(has_rust) => {
                         if has_rust
                             && self.rust_library.is_some()
-                            && (library.built
-                                || self.rust_library.as_ref() != Some(&library.library))
+                            && self.rust_library.as_ref() != Some(&library.library)
                         {
                             self.stop_for_process_restart(RUST_RESTART_MESSAGE);
                             return Some(WatchExit::Restart);

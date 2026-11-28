@@ -1272,3 +1272,85 @@ fn watch_edits_rejects_changing_loaded_rust_library_with_a_compiled_crate() {
         stderr(&output)
     );
 }
+
+/// A Rust input file whose modification time lies in the future (for example clock skew) must
+/// never poison `umbrella/state`, yet must not trigger an infinite `cargo build` + `execv`
+/// restart loop under `--watch`: the session runs once, reloads Prism edits normally, and on a
+/// real Rust edit (even one whose mtime also lies in the future) restarts exactly once.
+#[test]
+fn future_mtime_rust_file_under_watch_does_not_restart_loop_with_a_compiled_crate() {
+    let root = greet_copy("watch-future-mtime");
+    let cache = temporary("watch-future-mtime-cache");
+    let library = root.join("core/src/lib.rs");
+    let main_path = root.join("ui/main.prism");
+
+    let set_future_mtime = |path: &Path| {
+        let future = std::time::SystemTime::now() + Duration::from_secs(60);
+        fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(future)
+            .unwrap();
+    };
+    set_future_mtime(&library);
+
+    let mut session = WatchedRustProgram::start(
+        &root,
+        &["run", "--watch", "--headless", "ui/main.prism"],
+        &cache,
+    );
+    session.wait_stdout(|line| line == "Hello, Ada!");
+    session.wait_stderr(|line| line == "watch: main returned with status 0; waiting for changes");
+
+    // Edit a Prism file while `core/src/lib.rs` still has a future mtime: the watch session must
+    // stay responsive and must not have looped restarts.
+    let prism_source = fs::read_to_string(&main_path).unwrap();
+    fs::write(&main_path, prism_source.replace("Ada", "Grace")).unwrap();
+    session.wait_stdout(|line| line == "Hello, Grace!");
+    session.wait_stderr(|line| line == "watch: main returned with status 0; waiting for changes");
+
+    // Now make a real Rust edit whose mtime is ALSO in the future: must restart exactly once.
+    let rust_source = fs::read_to_string(&library).unwrap();
+    fs::write(
+        &library,
+        rust_source.replace("Hello, {name}!", "Hi, {name}!"),
+    )
+    .unwrap();
+    set_future_mtime(&library);
+    session.wait_stderr(|line| line == "watch: rebuilt the Rust library; restarting");
+    session.wait_stdout(|line| line == "Hi, Grace!");
+    session.wait_stderr(|line| line == "watch: main returned with status 0; waiting for changes");
+
+    // Brief settle window to confirm the fresh process does not immediately kick off a second
+    // restart loop.
+    std::thread::sleep(Duration::from_millis(300));
+    let (printed, errors) = session.stop();
+    let restarts = errors
+        .iter()
+        .filter(|line| line.as_str() == "watch: rebuilt the Rust library; restarting")
+        .count();
+    assert_eq!(
+        restarts, 1,
+        "expected exactly one restart (no future-mtime loop):\n{:#?}",
+        errors
+    );
+    let ada_runs = printed
+        .iter()
+        .filter(|line| line.as_str() == "Hello, Ada!")
+        .count();
+    let hi_runs = printed
+        .iter()
+        .filter(|line| line.as_str() == "Hi, Grace!")
+        .count();
+    assert_eq!(
+        ada_runs, 1,
+        "expected exactly one initial run:\n{:#?}",
+        printed
+    );
+    assert_eq!(
+        hi_runs, 1,
+        "expected exactly one restarted run:\n{:#?}",
+        printed
+    );
+}

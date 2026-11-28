@@ -101,6 +101,106 @@ fn stamp(path: &Path) -> Option<Stamp> {
     })
 }
 
+/// Canonical lookup key for comparing pre- and post-build stamps across symlink aliases
+/// (for example `/tmp` vs `/private/tmp` on macOS).
+fn stamp_key(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Compares two optional file stamps by `(size, modified)`, ignoring path spelling.
+fn same_stamp(before: Option<&Stamp>, after: Option<&Stamp>) -> bool {
+    match (before, after) {
+        (Some(before), Some(after)) => {
+            before.size == after.size && before.modified == after.modified
+        }
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// Collects every manifest, build script and `.rs` file under `src/` of `directory` so the first
+/// build's pre-build snapshot covers untouched crate sources (including files with future mtimes).
+fn crate_pre_build_files(directory: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for file in [
+        "Cargo.toml",
+        "Cargo.lock",
+        "rust-toolchain.toml",
+        "rust-toolchain",
+        "build.rs",
+    ] {
+        let path = directory.join(file);
+        if file == "Cargo.toml" || path.is_file() {
+            files.push(path);
+        }
+    }
+    let source = directory.join("src");
+    if source.is_dir() {
+        let mut pending = vec![source];
+        while let Some(dir) = pending.pop() {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    pending.push(path);
+                } else if path.extension().and_then(|ext| ext.to_str()) == Some("rs") {
+                    files.push(path);
+                }
+            }
+        }
+    }
+    files
+}
+
+/// Whether `post_stamps` (each non-generated input with its post-build stamp) can safely be
+/// cached into `state`, and whether any input actually changed during the `[build_start,
+/// build_end]` build window.
+///
+/// An untouched file whose modification time lies in the future (`modified > build_end` with an
+/// unchanged pre-build stamp) is **not cacheable** (so `state` is never poisoned), yet is **not
+/// dirty during build** (so `--watch` does not spin in an infinite rebuild/restart loop).
+fn classify_build_inputs(
+    post_stamps: &[(PathBuf, Option<Stamp>)],
+    pre_stamps: &std::collections::HashMap<PathBuf, Option<Stamp>>,
+    build_start: Option<u128>,
+    build_end: Option<u128>,
+    is_generated: impl Fn(&Path) -> bool,
+) -> (bool, bool) {
+    let cacheable = build_start.is_some_and(|started| {
+        post_stamps.iter().all(|(path, post)| {
+            if is_generated(path) {
+                return true;
+            }
+            let Some(recorded) = post.as_ref() else {
+                return false;
+            };
+            recorded.modified < started
+                && pre_stamps
+                    .get(&stamp_key(path))
+                    .is_none_or(|before| same_stamp(before.as_ref(), Some(recorded)))
+        })
+    });
+    let dirty_during_build = post_stamps.iter().any(|(path, post)| {
+        if is_generated(path) {
+            return false;
+        }
+        if let Some(before) = pre_stamps.get(&stamp_key(path)) {
+            if !same_stamp(before.as_ref(), post.as_ref()) {
+                return true;
+            }
+        }
+        match (post.as_ref(), build_start, build_end) {
+            (Some(recorded), Some(started), Some(ended)) => {
+                recorded.modified >= started && recorded.modified <= ended
+            }
+            _ => false,
+        }
+    });
+    (cacheable, dirty_during_build)
+}
+
 /// What the state file records.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct State {
@@ -486,28 +586,27 @@ impl RustBuild {
             std::collections::HashMap::new();
         if let Ok(text) = std::fs::read_to_string(built.with_extension("d")) {
             for path in dep_info_files(&text) {
-                pre_stamps.insert(path.clone(), stamp(&path));
+                pre_stamps.insert(stamp_key(&path), stamp(&path));
             }
         }
         for directory in crates {
-            for file in [
-                "Cargo.toml",
-                "Cargo.lock",
-                "rust-toolchain.toml",
-                "rust-toolchain",
-            ] {
-                let path = directory.join(file);
-                if file == "Cargo.toml" || path.is_file() {
-                    pre_stamps.insert(path.clone(), stamp(&path));
-                }
+            for path in crate_pre_build_files(directory) {
+                pre_stamps.insert(stamp_key(&path), stamp(&path));
             }
         }
-        let sentinel = umbrella.join(".build-start");
-        let build_start = std::fs::write(&sentinel, b"")
-            .ok()
-            .and_then(|()| stamp(&sentinel))
-            .map(|stamp| stamp.modified);
-        let _ = std::fs::remove_file(&sentinel);
+        for path in toolchain_inputs() {
+            pre_stamps.insert(stamp_key(&path), stamp(&path));
+        }
+        let sentinel_time = |name: &str| -> Option<u128> {
+            let sentinel = umbrella.join(name);
+            let modified = std::fs::write(&sentinel, b"")
+                .ok()
+                .and_then(|()| stamp(&sentinel))
+                .map(|stamp| stamp.modified);
+            let _ = std::fs::remove_file(&sentinel);
+            modified
+        };
+        let build_start = sentinel_time(".build-start");
         let _ = std::fs::remove_file(umbrella.join("state"));
 
         let run = |offline: bool| -> Result<(bool, String), BuildError> {
@@ -614,37 +713,32 @@ impl RustBuild {
         inputs.extend(toolchain_inputs());
         inputs.sort();
         inputs.dedup();
-        let stamps: Option<Vec<Stamp>> = inputs.iter().map(|path| stamp(path)).collect();
-        let clean = build_start.and_then(|started| {
-            stamps.filter(|stamps| {
-                stamps.iter().all(|recorded| {
-                    recorded.path.starts_with(umbrella)
-                        || recorded.path.starts_with(&target)
-                        || (recorded.modified < started
-                            && pre_stamps
-                                .get(&recorded.path)
-                                .is_none_or(|before| before.as_ref() == Some(recorded)))
-                })
-            })
-        });
-        let dirty_during_build = match clean {
-            Some(stamps) => {
-                let state = State {
-                    library: name,
-                    stamps,
-                    records: modules.iter().map(BindingModule::encode).collect(),
-                };
-                let partial = umbrella.join("state.partial");
-                if std::fs::write(&partial, state.encode()).is_ok() {
-                    let _ = std::fs::rename(&partial, umbrella.join("state"));
-                }
-                false
+        let build_end = sentinel_time(".build-end");
+        let post_stamps: Vec<(PathBuf, Option<Stamp>)> = inputs
+            .iter()
+            .map(|path| (path.clone(), stamp(path)))
+            .collect();
+        let (cacheable, dirty_during_build) =
+            classify_build_inputs(&post_stamps, &pre_stamps, build_start, build_end, |path| {
+                path.starts_with(umbrella) || path.starts_with(&target)
+            });
+        if cacheable {
+            let stamps: Vec<Stamp> = post_stamps
+                .into_iter()
+                .filter_map(|(_, recorded)| recorded)
+                .collect();
+            let state = State {
+                library: name,
+                stamps,
+                records: modules.iter().map(BindingModule::encode).collect(),
+            };
+            let partial = umbrella.join("state.partial");
+            if std::fs::write(&partial, state.encode()).is_ok() {
+                let _ = std::fs::rename(&partial, umbrella.join("state"));
             }
-            None => {
-                let _ = std::fs::remove_file(umbrella.join("state"));
-                true
-            }
-        };
+        } else {
+            let _ = std::fs::remove_file(umbrella.join("state"));
+        }
         Ok(BuiltLibrary {
             library,
             modules,
@@ -818,6 +912,85 @@ mod tests {
         };
         assert_eq!(State::decode(&state.encode()), Some(state));
         assert_eq!(State::decode("prism-rust-state 0\n"), None);
+    }
+
+    #[test]
+    fn classify_build_inputs_separates_future_mtime_from_mid_build_edits() {
+        let source = PathBuf::from("/nonexistent-crate/src/lib.rs");
+        let generated = PathBuf::from("/umbrella/src/lib.rs");
+        let is_generated = |path: &Path| path.starts_with("/umbrella");
+        let make = |path: &Path, size: u64, modified: u128| {
+            Some(Stamp {
+                path: path.to_path_buf(),
+                size,
+                modified,
+            })
+        };
+
+        // 1. Normal untouched file (`modified < build_start`) + generated file inside build window.
+        let mut pre = std::collections::HashMap::new();
+        pre.insert(source.clone(), make(&source, 10, 100));
+        let post = vec![
+            (source.clone(), make(&source, 10, 100)),
+            (generated.clone(), make(&generated, 50, 250)),
+        ];
+        assert_eq!(
+            classify_build_inputs(&post, &pre, Some(200), Some(300), is_generated),
+            (true, false)
+        );
+
+        // 2. Untouched file with future mtime (`modified > build_end`, same stamp before & after):
+        //    not cacheable, and NOT dirty_during_build (no spurious `--watch` rebuild/restart loop).
+        let mut pre = std::collections::HashMap::new();
+        pre.insert(source.clone(), make(&source, 10, 10_000));
+        let post = vec![(source.clone(), make(&source, 10, 10_000))];
+        assert_eq!(
+            classify_build_inputs(&post, &pre, Some(200), Some(300), is_generated),
+            (false, false)
+        );
+
+        // 3. Mid-build edit whose mtime falls inside `[build_start, build_end]`.
+        let mut pre = std::collections::HashMap::new();
+        pre.insert(source.clone(), make(&source, 10, 100));
+        let post = vec![(source.clone(), make(&source, 12, 250))];
+        assert_eq!(
+            classify_build_inputs(&post, &pre, Some(200), Some(300), is_generated),
+            (false, true)
+        );
+
+        // 4. Mid-build edit whose mtime jumped into the future (`pre != post`).
+        let mut pre = std::collections::HashMap::new();
+        pre.insert(source.clone(), make(&source, 10, 100));
+        let post = vec![(source.clone(), make(&source, 12, 10_000))];
+        assert_eq!(
+            classify_build_inputs(&post, &pre, Some(200), Some(300), is_generated),
+            (false, true)
+        );
+
+        // 5. Same-tick file (`modified == build_start == build_end`) with unchanged size.
+        let mut pre = std::collections::HashMap::new();
+        pre.insert(source.clone(), make(&source, 10, 200));
+        let post = vec![(source.clone(), make(&source, 10, 200))];
+        assert_eq!(
+            classify_build_inputs(&post, &pre, Some(200), Some(200), is_generated),
+            (false, true)
+        );
+
+        // 6. Newly discovered input (not in `pre_stamps`) created inside `[build_start, build_end]`.
+        let pre = std::collections::HashMap::new();
+        let post = vec![(source.clone(), make(&source, 10, 250))];
+        assert_eq!(
+            classify_build_inputs(&post, &pre, Some(200), Some(300), is_generated),
+            (false, true)
+        );
+
+        // 7. Newly discovered untouched future-mtime input (`modified > build_end`).
+        let pre = std::collections::HashMap::new();
+        let post = vec![(source.clone(), make(&source, 10, 10_000))];
+        assert_eq!(
+            classify_build_inputs(&post, &pre, Some(200), Some(300), is_generated),
+            (false, false)
+        );
     }
 
     #[test]
