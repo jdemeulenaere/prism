@@ -4,7 +4,7 @@ package prism.collections
 import {array_list, iterable, iterator, list}
 
 // One list of the elements of what `transform` gives for each element, in order.
-public fun <T, R> Iterable<T>.flatMap(transform: (T) -> Iterable<R>): List<R> {
+public inline fun <T, R> Iterable<T>.flatMap(transform: (T) -> Iterable<R>): List<R> {
     val result = ArrayList<R>()
     for (element in this) {
         for (item in transform(element)) result.add(item)

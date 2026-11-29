@@ -19,7 +19,7 @@ public fun <T> Iterable<T>.first(): T {
 
 // The first element that satisfies `predicate`; none raises `NoSuchElementException`.
 @TrackCaller
-public fun <T> Iterable<T>.first(predicate: (T) -> Boolean): T {
+public inline fun <T> Iterable<T>.first(predicate: (T) -> Boolean): T {
     for (element in this) {
         if (predicate(element)) return element
     }
@@ -33,7 +33,7 @@ public fun <T> Iterable<T>.firstOrNull(): T? {
 }
 
 // The first element that satisfies `predicate`, or `null` when none does.
-public fun <T> Iterable<T>.firstOrNull(predicate: (T) -> Boolean): T? {
+public inline fun <T> Iterable<T>.firstOrNull(predicate: (T) -> Boolean): T? {
     for (element in this) {
         if (predicate(element)) return element
     }

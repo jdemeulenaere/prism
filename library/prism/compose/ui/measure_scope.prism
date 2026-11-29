@@ -22,7 +22,7 @@ public struct MeasureResult : Copy {
 
 // Gives the node's content, or the chain from the step, the size `width` × `height`, clamped into
 // its constraints, and runs `placementBlock` at once to place what this measurement measured.
-public fun MeasureScope.layout(
+public inline fun MeasureScope.layout(
     width: Int,
     height: Int,
     placementBlock: PlacementScope.() -> Unit,

@@ -5,7 +5,7 @@ package prism.collections
 import {array_list, iterable, iterator, list}
 
 // A new list of the elements that satisfy `predicate`, in order; the receiver is unchanged.
-public fun <T> Iterable<T>.filter(predicate: (T) -> Boolean): List<T> {
+public inline fun <T> Iterable<T>.filter(predicate: (T) -> Boolean): List<T> {
     val kept = ArrayList<T>()
     for (element in this) {
         if (predicate(element)) {
@@ -16,7 +16,7 @@ public fun <T> Iterable<T>.filter(predicate: (T) -> Boolean): List<T> {
 }
 
 // A new list of the elements that do not satisfy `predicate`, in order.
-public fun <T> Iterable<T>.filterNot(predicate: (T) -> Boolean): List<T> {
+public inline fun <T> Iterable<T>.filterNot(predicate: (T) -> Boolean): List<T> {
     val kept = ArrayList<T>()
     for (element in this) {
         if (!predicate(element)) kept.add(element)
@@ -25,7 +25,7 @@ public fun <T> Iterable<T>.filterNot(predicate: (T) -> Boolean): List<T> {
 }
 
 // A new list of the elements that satisfy `predicate` with their index, in order.
-public fun <T> Iterable<T>.filterIndexed(predicate: (Int, T) -> Boolean): List<T> {
+public inline fun <T> Iterable<T>.filterIndexed(predicate: (Int, T) -> Boolean): List<T> {
     val kept = ArrayList<T>()
     var index = 0
     for (element in this) {

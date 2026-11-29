@@ -14,7 +14,7 @@ internal struct NodeId : Copy { internal val word: Long }
 // node groups match their old siblings in order, and a node of another kind is a new node.
 // Compose's `ComposeNode`.
 @ExplicitGroupsComposable
-internal compose fun Node(kind: Int, update: (NodeId) -> Unit, content: compose () -> Unit) {
+internal inline compose fun Node(kind: Int, update: (NodeId) -> Unit, content: compose () -> Unit) {
     val composer = currentComposer()
     val node = prism_compose_start_node_group(composer, 125, kind)
     update(NodeId(node))
@@ -27,7 +27,7 @@ internal compose fun Node(kind: Int, update: (NodeId) -> Unit, content: compose 
 
 // A node group of `kind` without children: `update` receives its node on every pass.
 @ExplicitGroupsComposable
-internal compose fun LeafNode(kind: Int, update: (NodeId) -> Unit) {
+internal inline compose fun LeafNode(kind: Int, update: (NodeId) -> Unit) {
     val composer = currentComposer()
     val node = prism_compose_start_node_group(composer, 125, kind)
     update(NodeId(node))
@@ -94,7 +94,7 @@ private external fun prism_ui_set_measure_policy(node: Long, policy: Long): Unit
 // node without a measure policy (`error-unwinding`, review R1). It starts no group but its
 // node group, as `Node` does.
 @ExplicitGroupsComposable
-internal compose fun LayoutNode(
+internal inline compose fun LayoutNode(
     kind: Int,
     measurePolicy: &(MeasureScope.(&List<Measurable>, Constraints) -> MeasureResult),
     modifier: Modifier,
@@ -119,7 +119,7 @@ internal compose fun LayoutNode(
 // loops read a child's node with no cast (owner's decision 1 of `kotlin-collections` after its
 // tasks 5.1 to 5.3; Compose's own layouts read their `LayoutNode` children directly too).
 @ExplicitGroupsComposable
-internal compose fun ToolkitLayoutNode(
+internal inline compose fun ToolkitLayoutNode(
     kind: Int,
     measurePolicy: &(MeasureScope.(&List<NodeMeasurable>, Constraints) -> MeasureResult),
     modifier: Modifier,
@@ -142,7 +142,7 @@ internal compose fun ToolkitLayoutNode(
 // A toolkit layout's node group of `kind` without children (`Spacer`), given its policy as
 // `ToolkitLayoutNode` gives it.
 @ExplicitGroupsComposable
-internal compose fun ToolkitLeafLayoutNode(
+internal inline compose fun ToolkitLeafLayoutNode(
     kind: Int,
     measurePolicy: &(MeasureScope.(&List<NodeMeasurable>, Constraints) -> MeasureResult),
     modifier: Modifier,

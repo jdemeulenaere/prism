@@ -8,7 +8,7 @@ import {iterable, iterator, list}
 // so on: the last result, or the one element. An empty collection raises
 // `UnsupportedOperationException`.
 @TrackCaller
-public fun <T> Iterable<T>.reduce(operation: (T, T) -> T): T {
+public inline fun <T> Iterable<T>.reduce(operation: (T, T) -> T): T {
     val cursor = iterator()
     if (!cursor.hasNext())
         prism_rt_raise_unsupported_operation("Empty collection can't be reduced.")
@@ -19,7 +19,7 @@ public fun <T> Iterable<T>.reduce(operation: (T, T) -> T): T {
 
 // As `reduce`, `operation` also given the index of the element it adds.
 @TrackCaller
-public fun <T> Iterable<T>.reduceIndexed(operation: (Int, T, T) -> T): T {
+public inline fun <T> Iterable<T>.reduceIndexed(operation: (Int, T, T) -> T): T {
     val cursor = iterator()
     if (!cursor.hasNext())
         prism_rt_raise_unsupported_operation("Empty collection can't be reduced.")
@@ -33,7 +33,7 @@ public fun <T> Iterable<T>.reduceIndexed(operation: (Int, T, T) -> T): T {
 }
 
 // As `reduce`, or `null` for an empty collection.
-public fun <T> Iterable<T>.reduceOrNull(operation: (T, T) -> T): T? {
+public inline fun <T> Iterable<T>.reduceOrNull(operation: (T, T) -> T): T? {
     val cursor = iterator()
     if (!cursor.hasNext()) return null
     var accumulator = cursor.next()
@@ -44,7 +44,7 @@ public fun <T> Iterable<T>.reduceOrNull(operation: (T, T) -> T): T? {
 // `operation` applied to the last two elements, then to each earlier element and its result:
 // the last result, or the one element. An empty list raises `UnsupportedOperationException`.
 @TrackCaller
-public fun <T> List<T>.reduceRight(operation: (T, T) -> T): T {
+public inline fun <T> List<T>.reduceRight(operation: (T, T) -> T): T {
     if (isEmpty()) prism_rt_raise_unsupported_operation("Empty list can't be reduced.")
     var index = size - 1
     var accumulator = get(index)

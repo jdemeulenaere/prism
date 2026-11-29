@@ -4,14 +4,14 @@ package prism.collections
 import {iterable, iterator}
 
 // Calls `action` on each element, in order.
-public fun <T> Iterable<T>.forEach(action: (T) -> Unit) {
+public inline fun <T> Iterable<T>.forEach(action: (T) -> Unit) {
     for (element in this) {
         action(element)
     }
 }
 
 // Calls `action` on each element, in order, with its index.
-public fun <T> Iterable<T>.forEachIndexed(action: (Int, T) -> Unit) {
+public inline fun <T> Iterable<T>.forEachIndexed(action: (Int, T) -> Unit) {
     var index = 0
     for (element in this) {
         action(index, element)

@@ -4,7 +4,7 @@ package prism.collections
 import {collection, iterable, iterator}
 
 // Whether no element satisfies `predicate`, calling it in order until one does.
-public fun <T> Iterable<T>.none(predicate: (T) -> Boolean): Boolean {
+public inline fun <T> Iterable<T>.none(predicate: (T) -> Boolean): Boolean {
     for (element in this) {
         if (predicate(element)) {
             return false

@@ -19,7 +19,7 @@ public fun <T> Iterable<T>.single(): T {
 // The only element that satisfies `predicate`. None raises `NoSuchElementException` and
 // several `IllegalArgumentException`.
 @TrackCaller
-public fun <T> Iterable<T>.single(predicate: (T) -> Boolean): T {
+public inline fun <T> Iterable<T>.single(predicate: (T) -> Boolean): T {
     var single: Any? = null
     var found = false
     for (element in this) {
@@ -49,7 +49,7 @@ public fun <T> Iterable<T>.singleOrNull(): T? {
 }
 
 // The only element that satisfies `predicate`, or `null` when none or several do.
-public fun <T> Iterable<T>.singleOrNull(predicate: (T) -> Boolean): T? {
+public inline fun <T> Iterable<T>.singleOrNull(predicate: (T) -> Boolean): T? {
     var single: T? = null
     var found = false
     for (element in this) {

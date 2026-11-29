@@ -21,13 +21,15 @@ public fun <T : Comparable<T>> MutableList<T>.sortDescending() {
 
 // Sorts the elements in the natural order of what `selector` gives for each.
 @TrackCaller
-public fun <T, R : Comparable<R>> MutableList<T>.sortBy(selector: (T) -> R) {
+public inline fun <T, R : Comparable<R>> MutableList<T>.sortBy(crossinline selector: (T) -> R) {
     sortByWords { a, b -> compareWords(selector(a as T), selector(b as T)) }
 }
 
 // Sorts the elements in the reverse natural order of what `selector` gives for each.
 @TrackCaller
-public fun <T, R : Comparable<R>> MutableList<T>.sortByDescending(selector: (T) -> R) {
+public inline fun <T, R : Comparable<R>> MutableList<T>.sortByDescending(
+    crossinline selector: (T) -> R,
+) {
     sortByWords { a, b -> compareWords(selector(b as T), selector(a as T)) }
 }
 
@@ -40,7 +42,7 @@ public fun <T> MutableList<T>.sortWith(comparator: Comparator<T>) {
 // Sorts the elements by `compare` over their words: an `ArrayList`'s array in place, any other
 // list's elements copied, sorted and written back.
 @TrackCaller
-private fun <T> MutableList<T>.sortByWords(compare: (Any?, Any?) -> Int) {
+private inline fun <T> MutableList<T>.sortByWords(compare: (Any?, Any?) -> Int) {
     if (size < 2) return
     if (this is ArrayList<*>) {
         val list = this as ArrayList<T>

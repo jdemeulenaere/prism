@@ -792,8 +792,8 @@ fn signatures_of_the_compose_module() {
         "@DrivesComposition public fun Composition.setContent(content: @Composable () -> Unit): Unit",
         "@DrivesComposition public fun Composition.recompose(): Boolean",
         "public fun Composition.dump(): String",
-        "public intrinsic compose fun <T> remember(calculation: () -> T): T",
-        "public intrinsic compose fun key(value: Int, content: @Composable () -> Unit): Unit",
+        "public intrinsic inline compose fun <T> remember(calculation: () -> T): T",
+        "public intrinsic inline compose fun key(value: Int, content: @Composable () -> Unit): Unit",
         "public intrinsic compose fun currentComposer(): Long",
         "public compose fun currentRecomposeScope(): RecomposeScope",
         "public fun RecomposeScope.invalidate(): Unit",
@@ -1700,4 +1700,63 @@ fn a_program_without_exceptions_does_not_link_the_exceptions_module() {
         !has_exceptions,
         "prism/core/exceptions was linked into a program that did not import it"
     );
+}
+
+/// ui: "Content Parameters the Composition Keeps Are Not Inline", and `shared-function-values`
+/// task 4.4: higher-order library operators are `inline`, `sortBy`/`sortedBy` mark `selector`
+/// `crossinline`, and composables that keep their `content` (`Column`, `Row`, `Box`, `Layout`,
+/// `Button`, `Surface`, `runApp`) are not `inline`.
+#[test]
+fn inline_modifiers_of_the_library() {
+    let is_inline = |module: &str, name: &str| {
+        let abis =
+            prism_cli::library_abis(&[module]).unwrap_or_else(|error| panic!("{}", error.render()));
+        abis.iter()
+            .flat_map(|abi| abi.symbols.iter())
+            .any(|symbol| {
+                matches!(
+                    symbol,
+                    prism_abi::ExportedSymbol::Function {
+                        name: n, is_inline: true, ..
+                    } if n == name
+                )
+            })
+    };
+    for (module, name) in [
+        ("prism/collections/for_each", "forEach"),
+        ("prism/collections/map", "map"),
+        ("prism/collections/filter", "filter"),
+        ("prism/collections/fold", "fold"),
+        ("prism/collections/sum_of", "sumOf"),
+        ("prism/collections/sort_in_place", "sortBy"),
+        ("prism/collections/sorted", "sortedBy"),
+        ("prism/text/is_blank", "ifEmpty"),
+        ("prism/text/is_blank", "ifBlank"),
+        ("prism/compose/runtime/remember", "remember"),
+        ("prism/compose/runtime/key", "key"),
+        ("prism/compose/ui/measure_scope", "layout"),
+    ] {
+        assert!(
+            is_inline(module, name),
+            "{} in {} must be declared `inline`",
+            name,
+            module
+        );
+    }
+    for (module, name) in [
+        ("prism/compose/layout/column", "Column"),
+        ("prism/compose/layout/row", "Row"),
+        ("prism/compose/layout/box", "Box"),
+        ("prism/compose/ui/layout", "Layout"),
+        ("prism/compose/material3/button", "Button"),
+        ("prism/compose/material3/surface", "Surface"),
+        ("prism/compose/ui/run_app", "runApp"),
+    ] {
+        assert!(
+            !is_inline(module, name),
+            "{} in {} keeps its content and must not be `inline`",
+            name,
+            module
+        );
+    }
 }

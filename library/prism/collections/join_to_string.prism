@@ -9,7 +9,7 @@ import {iterable, iterator}
 // (`null` for a null one), `separator` between them, `prefix` before and `postfix` after. With
 // a `limit` of zero or more, the elements past the first `limit` are left out and `truncated`
 // stands after the last separator in their place.
-public fun <T> Iterable<T>.joinToString(
+public inline fun <T> Iterable<T>.joinToString(
     separator: String = ", ",
     prefix: String = "",
     postfix: String = "",

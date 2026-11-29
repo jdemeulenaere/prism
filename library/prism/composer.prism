@@ -73,7 +73,7 @@ public fun currentScope(composer: Long): Long = prism_compose_current_scope(comp
 public fun invalidate(scope: Long): Unit = prism_compose_invalidate(scope)
 
 // The word slot of tag `typeTag` at the cursor, or `calc()` stored in a new one.
-public fun rememberInt(composer: Long, typeTag: Int, calc: () -> Int): Int {
+public inline fun rememberInt(composer: Long, typeTag: Int, calc: () -> Int): Int {
     if (prism_compose_has_word(composer, typeTag)) {
         return prism_compose_word(composer).toInt()
     }

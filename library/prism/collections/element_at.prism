@@ -10,7 +10,7 @@ public fun <T> List<T>.getOrNull(index: Int): T? =
     if (index >= 0 && index < size) get(index) else null
 
 // The element at `index`, or what `defaultValue` gives for the index outside `0..<size`.
-public fun <T> List<T>.getOrElse(index: Int, defaultValue: (Int) -> T): T =
+public inline fun <T> List<T>.getOrElse(index: Int, defaultValue: (Int) -> T): T =
     if (index >= 0 && index < size) get(index) else defaultValue(index)
 
 // The element at `index`: a list's `get`, which raises `IndexOutOfBoundsException` outside
@@ -42,7 +42,7 @@ public fun <T> Iterable<T>.elementAtOrNull(index: Int): T? {
 }
 
 // The element at `index`, or what `defaultValue` gives for an index the collection has none at.
-public fun <T> Iterable<T>.elementAtOrElse(index: Int, defaultValue: (Int) -> T): T {
+public inline fun <T> Iterable<T>.elementAtOrElse(index: Int, defaultValue: (Int) -> T): T {
     if (index >= 0) {
         var position = 0
         for (element in this) {

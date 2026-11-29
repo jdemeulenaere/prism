@@ -4,7 +4,7 @@ package prism.collections
 import {collection, iterable, iterator}
 
 // The number of elements that satisfy `predicate`.
-public fun <T> Iterable<T>.count(predicate: (T) -> Boolean): Int {
+public inline fun <T> Iterable<T>.count(predicate: (T) -> Boolean): Int {
     var count = 0
     for (element in this) {
         if (predicate(element)) {

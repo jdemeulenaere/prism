@@ -20,7 +20,7 @@ public fun <T> Iterable<T>.take(n: Int): List<T> {
 }
 
 // The elements before the first that does not satisfy `predicate`.
-public fun <T> Iterable<T>.takeWhile(predicate: (T) -> Boolean): List<T> {
+public inline fun <T> Iterable<T>.takeWhile(predicate: (T) -> Boolean): List<T> {
     val result = ArrayList<T>()
     for (element in this) {
         if (!predicate(element)) break
@@ -41,7 +41,7 @@ public fun <T> List<T>.takeLast(n: Int): List<T> {
 }
 
 // The elements after the last that does not satisfy `predicate`.
-public fun <T> List<T>.takeLastWhile(predicate: (T) -> Boolean): List<T> {
+public inline fun <T> List<T>.takeLastWhile(predicate: (T) -> Boolean): List<T> {
     var start = size
     while (start > 0 && predicate(get(start - 1))) start -= 1
     val result = ArrayList<T>()
@@ -66,7 +66,7 @@ public fun <T> Iterable<T>.drop(n: Int): List<T> {
 }
 
 // The elements from the first that does not satisfy `predicate` on.
-public fun <T> Iterable<T>.dropWhile(predicate: (T) -> Boolean): List<T> {
+public inline fun <T> Iterable<T>.dropWhile(predicate: (T) -> Boolean): List<T> {
     val result = ArrayList<T>()
     var dropping = true
     for (element in this) {
@@ -88,7 +88,7 @@ public fun <T> List<T>.dropLast(n: Int): List<T> {
 }
 
 // The elements up to the last that does not satisfy `predicate`.
-public fun <T> List<T>.dropLastWhile(predicate: (T) -> Boolean): List<T> {
+public inline fun <T> List<T>.dropLastWhile(predicate: (T) -> Boolean): List<T> {
     var end = size
     while (end > 0 && predicate(get(end - 1))) end -= 1
     val result = ArrayList<T>()

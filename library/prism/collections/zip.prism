@@ -19,7 +19,7 @@ public fun <T, R> Iterable<T>.zip(other: Iterable<R>): List<Pair<T, R>> {
 
 // What `transform` gives for the elements of this collection and `other` at the same
 // position, as many as the shorter has.
-public fun <T, R, V> Iterable<T>.zip(other: Iterable<R>, transform: (T, R) -> V): List<V> {
+public inline fun <T, R, V> Iterable<T>.zip(other: Iterable<R>, transform: (T, R) -> V): List<V> {
     val result = ArrayList<V>()
     val others = other.iterator()
     for (element in this) {
@@ -55,7 +55,7 @@ public fun <T> Iterable<T>.zipWithNext(): List<Pair<T, T>> {
 }
 
 // What `transform` gives for each element and the next one.
-public fun <T, R> Iterable<T>.zipWithNext(transform: (T, T) -> R): List<R> {
+public inline fun <T, R> Iterable<T>.zipWithNext(transform: (T, T) -> R): List<R> {
     val result = ArrayList<R>()
     val cursor = iterator()
     if (!cursor.hasNext()) return result

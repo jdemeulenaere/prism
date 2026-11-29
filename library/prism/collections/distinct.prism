@@ -14,7 +14,7 @@ public fun <T> Iterable<T>.distinct(): List<T> {
 }
 
 // The elements whose key `selector` gives has not appeared before, in order.
-public fun <T, K : Any?> Iterable<T>.distinctBy(selector: (T) -> K): List<T> {
+public inline fun <T, K : Any?> Iterable<T>.distinctBy(selector: (T) -> K): List<T> {
     val keys = HashSet<K>()
     val result = ArrayList<T>()
     for (element in this) {

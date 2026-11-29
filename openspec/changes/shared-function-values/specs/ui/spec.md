@@ -14,11 +14,15 @@ The toolkit's callback parameters MUST be function types in Compose's positions 
 - **THEN** the dump holds a text node reading `1`, and the exit status is 0
 
 ### Requirement: Content Parameters the Composition Keeps Are Not Inline
-A composable whose content parameter the composition keeps to restart it (`Column`, `Row`, `Box`, `Button`, `Layout`, `runApp`) MUST NOT be an `inline fun`, whatever Compose's own declaration says, since nothing is expanded at calls and a kept lambda cannot borrow its caller's frame. Each such composable that Compose declares `inline` MUST be listed here.
+A composable whose content parameter the composition keeps to restart it MUST NOT be `inline fun`, since nothing is expanded at calls and a kept lambda cannot borrow its caller's frame. The Compose-`inline` composables in `/prism/compose` kept non-inline for this reason are: `Column`, `Row`, `Box`, and `Layout` (each starts a restart scope keeping `content`; `Button`, `Surface`, `runApp`, `composition`, and `setContent` are non-inline in Compose too, while `remember` and `key` are `inline`).
 
 #### Scenario: Column keeps its content
 - **WHEN** `prism abi` prints the ABI of `/prism/compose/layout/column`
 - **THEN** `Column` is not marked `inline`, and its `content` parameter is a composable function type without a modifier
+
+#### Scenario: Row, Box, and Layout keep their content
+- **WHEN** `prism abi` prints the ABIs of `/prism/compose/layout/row`, `/prism/compose/layout/box`, and `/prism/compose/ui/layout`
+- **THEN** none of `Row`, `Box`, or `Layout` is marked `inline`, and each declares its `content` parameter without `noinline` or `crossinline`
 
 ## MODIFIED Requirements
 

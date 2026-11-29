@@ -5,15 +5,15 @@ package prism.collections
 import {collection, iterable, iterator, list}
 
 // Removes the elements that satisfy `predicate`; whether any was removed.
-public fun <T> MutableList<T>.removeAll(predicate: (T) -> Boolean): Boolean =
+public inline fun <T> MutableList<T>.removeAll(predicate: (T) -> Boolean): Boolean =
     filterInPlace(predicate, true)
 
 // Keeps only the elements that satisfy `predicate`; whether any was removed.
-public fun <T> MutableList<T>.retainAll(predicate: (T) -> Boolean): Boolean =
+public inline fun <T> MutableList<T>.retainAll(predicate: (T) -> Boolean): Boolean =
     filterInPlace(predicate, false)
 
 // Removes the elements that satisfy `predicate`, Java's `removeIf`; whether any was removed.
-public fun <T> MutableCollection<T>.removeIf(predicate: (T) -> Boolean): Boolean {
+public inline fun <T> MutableCollection<T>.removeIf(predicate: (T) -> Boolean): Boolean {
     var removed = false
     val cursor = iterator()
     while (cursor.hasNext()) {
@@ -28,7 +28,7 @@ public fun <T> MutableCollection<T>.removeIf(predicate: (T) -> Boolean): Boolean
 // Keeps the elements for which `predicate` is not `removing`, in order, as Kotlin's
 // `filterInPlace` over a random-access list: the kept ones move down, then the rest is removed
 // from the end.
-private fun <T> MutableList<T>.filterInPlace(
+private inline fun <T> MutableList<T>.filterInPlace(
     predicate: (T) -> Boolean,
     removing: Boolean,
 ): Boolean {

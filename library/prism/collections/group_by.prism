@@ -6,7 +6,7 @@ import {array_list, iterable, iterator, linked_hash_map, list, maps}
 
 // The elements by the key `keySelector` gives each, in a map whose keys keep the order they
 // were first given, each with the list of its elements in order.
-public fun <T, K> Iterable<T>.groupBy(keySelector: (T) -> K): Map<K, List<T>> {
+public inline fun <T, K> Iterable<T>.groupBy(keySelector: (T) -> K): Map<K, List<T>> {
     val groups = LinkedHashMap<K, MutableList<T>>()
     for (element in this) {
         val key = keySelector(element)
@@ -24,7 +24,7 @@ public fun <T, K> Iterable<T>.groupBy(keySelector: (T) -> K): Map<K, List<T>> {
 
 // What `valueTransform` gives for each element, by the key `keySelector` gives it, in a map
 // whose keys keep the order they were first given.
-public fun <T, K, V> Iterable<T>.groupBy(
+public inline fun <T, K, V> Iterable<T>.groupBy(
     keySelector: (T) -> K,
     valueTransform: (T) -> V,
 ): Map<K, List<V>> {
@@ -44,7 +44,7 @@ public fun <T, K, V> Iterable<T>.groupBy(
 }
 
 // The elements that satisfy `predicate` and those that do not, each list in order.
-public fun <T> Iterable<T>.partition(predicate: (T) -> Boolean): Pair<List<T>, List<T>> {
+public inline fun <T> Iterable<T>.partition(predicate: (T) -> Boolean): Pair<List<T>, List<T>> {
     val first = ArrayList<T>()
     val second = ArrayList<T>()
     for (element in this) {

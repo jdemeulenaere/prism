@@ -27,9 +27,9 @@ public fun String.isBlank(): Bool {
 public fun String.isNotBlank(): Bool = !isBlank()
 
 // The string, or what `defaultValue` gives when the string is empty.
-public fun String.ifEmpty(defaultValue: () -> String): String =
+public inline fun String.ifEmpty(defaultValue: () -> String): String =
     if (length == 0) defaultValue() else this
 
 // The string, or what `defaultValue` gives when the string is blank.
-public fun String.ifBlank(defaultValue: () -> String): String =
+public inline fun String.ifBlank(defaultValue: () -> String): String =
     if (isBlank()) defaultValue() else this

@@ -8,7 +8,7 @@ import array
 
 // Sorts the first `size` words of `words` by `compare`, keeping the order of the words it
 // finds equal, as Kotlin's sorts do.
-internal fun sortWords(words: WordArray, size: Int, compare: (Any?, Any?) -> Int) {
+internal inline fun sortWords(words: WordArray, size: Int, compare: (Any?, Any?) -> Int) {
     if (size < 2) return
     mergeSort(words, WordArray(size), 0, size, compare)
 }
@@ -25,12 +25,12 @@ internal fun compareWords(a: Any?, b: Any?): Int {
 
 // Sorts the words `from..<to` of `words`, `buffer` holding a copy of them while two sorted
 // halves merge.
-private fun mergeSort(
+private inline fun mergeSort(
     words: WordArray,
     buffer: WordArray,
     from: Int,
     to: Int,
-    compare: &(Any?, Any?) -> Int,
+    compare: (Any?, Any?) -> Int,
 ) {
     if (to - from <= 16) {
         insertionSort(words, from, to, compare)
@@ -69,7 +69,12 @@ private fun mergeSort(
 }
 
 // Sorts the words `from..<to` of `words` by moving each down past the greater ones before it.
-private fun insertionSort(words: WordArray, from: Int, to: Int, compare: &(Any?, Any?) -> Int) {
+private inline fun insertionSort(
+    words: WordArray,
+    from: Int,
+    to: Int,
+    compare: (Any?, Any?) -> Int,
+) {
     var next = from + 1
     while (next < to) {
         val word = words.get(next)

@@ -26,7 +26,7 @@ public fun <T> List<T>.last(): T {
 // The last element that satisfies `predicate`, walking the whole collection; none raises
 // `NoSuchElementException`.
 @TrackCaller
-public fun <T> Iterable<T>.last(predicate: (T) -> Boolean): T {
+public inline fun <T> Iterable<T>.last(predicate: (T) -> Boolean): T {
     var last: Any? = null
     var found = false
     for (element in this) {
@@ -44,7 +44,7 @@ public fun <T> Iterable<T>.last(predicate: (T) -> Boolean): T {
 // The last element that satisfies `predicate`, tried from the end; none raises
 // `NoSuchElementException`.
 @TrackCaller
-public fun <T> List<T>.last(predicate: (T) -> Boolean): T {
+public inline fun <T> List<T>.last(predicate: (T) -> Boolean): T {
     var index = size - 1
     while (index >= 0) {
         val element = get(index)
@@ -66,7 +66,7 @@ public fun <T> Iterable<T>.lastOrNull(): T? {
 public fun <T> List<T>.lastOrNull(): T? = if (isEmpty()) null else get(size - 1)
 
 // The last element that satisfies `predicate`, walking the whole collection, or `null`.
-public fun <T> Iterable<T>.lastOrNull(predicate: (T) -> Boolean): T? {
+public inline fun <T> Iterable<T>.lastOrNull(predicate: (T) -> Boolean): T? {
     var last: T? = null
     for (element in this) {
         if (predicate(element)) last = element
@@ -75,7 +75,7 @@ public fun <T> Iterable<T>.lastOrNull(predicate: (T) -> Boolean): T? {
 }
 
 // The last element that satisfies `predicate`, tried from the end, or `null`.
-public fun <T> List<T>.lastOrNull(predicate: (T) -> Boolean): T? {
+public inline fun <T> List<T>.lastOrNull(predicate: (T) -> Boolean): T? {
     var index = size - 1
     while (index >= 0) {
         val element = get(index)

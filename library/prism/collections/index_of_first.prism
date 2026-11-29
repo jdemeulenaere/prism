@@ -5,7 +5,7 @@ package prism.collections
 import {iterable, iterator, list}
 
 // The index of the first element that satisfies `predicate`, or `-1`.
-public fun <T> Iterable<T>.indexOfFirst(predicate: (T) -> Boolean): Int {
+public inline fun <T> Iterable<T>.indexOfFirst(predicate: (T) -> Boolean): Int {
     var index = 0
     for (element in this) {
         if (predicate(element)) {
@@ -17,7 +17,7 @@ public fun <T> Iterable<T>.indexOfFirst(predicate: (T) -> Boolean): Int {
 }
 
 // The index of the last element that satisfies `predicate`, or `-1`.
-public fun <T> Iterable<T>.indexOfLast(predicate: (T) -> Boolean): Int {
+public inline fun <T> Iterable<T>.indexOfLast(predicate: (T) -> Boolean): Int {
     var last = -1
     var index = 0
     for (element in this) {
@@ -28,7 +28,7 @@ public fun <T> Iterable<T>.indexOfLast(predicate: (T) -> Boolean): Int {
 }
 
 // The index of the last element that satisfies `predicate`, tried from the end, or `-1`.
-public fun <T> List<T>.indexOfLast(predicate: (T) -> Boolean): Int {
+public inline fun <T> List<T>.indexOfLast(predicate: (T) -> Boolean): Int {
     var index = size - 1
     while (index >= 0) {
         if (predicate(get(index))) return index

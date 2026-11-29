@@ -7,7 +7,7 @@ import {iterable, iterator, linked_hash_map, maps}
 
 // The pairs `transform` gives for the elements, as a map in the order of their keys' first
 // appearance.
-public fun <T, K, V> Iterable<T>.associate(transform: (T) -> Pair<K, V>): Map<K, V> {
+public inline fun <T, K, V> Iterable<T>.associate(transform: (T) -> Pair<K, V>): Map<K, V> {
     val result = LinkedHashMap<K, V>()
     for (element in this) {
         val pair = transform(element)
@@ -17,14 +17,14 @@ public fun <T, K, V> Iterable<T>.associate(transform: (T) -> Pair<K, V>): Map<K,
 }
 
 // The elements by the key `keySelector` gives each.
-public fun <T, K> Iterable<T>.associateBy(keySelector: (T) -> K): Map<K, T> {
+public inline fun <T, K> Iterable<T>.associateBy(keySelector: (T) -> K): Map<K, T> {
     val result = LinkedHashMap<K, T>()
     for (element in this) result.put(keySelector(element), element)
     return result
 }
 
 // What `valueTransform` gives for each element, by the key `keySelector` gives it.
-public fun <T, K, V> Iterable<T>.associateBy(
+public inline fun <T, K, V> Iterable<T>.associateBy(
     keySelector: (T) -> K,
     valueTransform: (T) -> V,
 ): Map<K, V> {
@@ -34,7 +34,7 @@ public fun <T, K, V> Iterable<T>.associateBy(
 }
 
 // Each element as a key, with what `valueSelector` gives for it.
-public fun <K, V> Iterable<K>.associateWith(valueSelector: (K) -> V): Map<K, V> {
+public inline fun <K, V> Iterable<K>.associateWith(valueSelector: (K) -> V): Map<K, V> {
     val result = LinkedHashMap<K, V>()
     for (element in this) result.put(element, valueSelector(element))
     return result

@@ -926,11 +926,29 @@ impl<'a> Graph<'a> {
         for index in (0..self.closures.len()).rev() {
             let closure = &self.closures[index];
             let is_borrowing = self.borrowing_closures.contains(&closure.expression);
-            let kept = !is_borrowing && kept_reasons.get(index).is_some_and(Option::is_some);
+            let is_compose = matches!(
+                self.body.expressions[closure.expression].kind,
+                ExpressionKind::Closure {
+                    is_compose: true,
+                    ..
+                }
+            );
+            // Until Group 5/7 remove `&F` callbacks and `CaptureMode::Pointer`, any non-borrowing
+            // composable lambda inside a composable body (`durability.is_some()`) also participates
+            // in durability-based capture checking so durable `&T`/`&F` parameters can pass through
+            // non-inline composables (`Column`, `Row`, `Box`, `Layout`).
+            let kept = !is_borrowing
+                && (kept_reasons.get(index).is_some_and(Option::is_some)
+                    || (is_compose && self.durability.is_some()));
             let mut reason = if is_borrowing {
                 None
             } else if kept {
-                kept_reasons[index].clone()
+                kept_reasons.get(index).and_then(|r| r.clone()).or_else(|| {
+                    Some(reason(
+                        self.body.expressions[closure.expression].span,
+                        OwnershipReasonKind::NotInlineArgument,
+                    ))
+                })
             } else {
                 Some(reason(
                     self.body.expressions[closure.expression].span,
@@ -1128,6 +1146,9 @@ impl<'a> Graph<'a> {
             .is_some_and(|node| self.body.expressions[node].ty.is_shared_value());
         let copyable = if entry.projections.is_empty() {
             self.types.is_copy(&local.ty)
+                && (!local.ty.contains_reference()
+                    || self.durability.is_some_and(|d| d.is_durable(entry.local))
+                    || self.content_captures(index, entry.local))
         } else {
             !shared_path && entry.refusal(false, self.body, self.types).is_none()
         };
