@@ -2762,8 +2762,22 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         right: Lowered,
     ) -> Result<Value, BackendError> {
         let (mut left, mut right) = (left.scalar()?, right.scalar()?);
-        // The operands may be borrows of the values compared: read through them.
+        // The operands may be borrows of the values compared, including a nullable borrow
+        // `(&T)?` made when viewing a `T?` for comparison: read through them.
         let mut ty = ty;
+        if let Type::Nullable(inner) = ty {
+            if matches!(inner.as_ref(), Type::Reference { .. }) {
+                let mut depth = 0usize;
+                let mut peeled = inner.as_ref();
+                while let Type::Reference { inner: next, .. } = peeled {
+                    depth += 1;
+                    peeled = next;
+                }
+                left = self.deref_nullable_reference(left, depth);
+                right = self.deref_nullable_reference(right, depth);
+                ty = peeled;
+            }
+        }
         while let Type::Reference { inner, .. } = ty {
             left = self.builder.ins().load(types::I64, aligned(), left, 0);
             right = self.builder.ins().load(types::I64, aligned(), right, 0);
@@ -2797,6 +2811,29 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             return Ok(self.builder.block_params(done)[0]);
         }
         Ok(self.builder.ins().icmp(IntCC::Equal, left, right))
+    }
+
+    /// Reads the scalar pointer or word out of a nullable reference `(&T)?` (nested `depth`
+    /// references deep): yields `0` when null, otherwise loads `depth` times.
+    fn deref_nullable_reference(&mut self, value: Value, depth: usize) -> Value {
+        let is_null = self.builder.ins().icmp_imm_s(IntCC::Equal, value, 0);
+        let load_block = self.builder.create_block();
+        let done = self.builder.create_block();
+        self.builder.append_block_param(done, types::I64);
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        self.builder
+            .ins()
+            .brif(is_null, done, &[zero.into()], load_block, &[]);
+        self.builder.seal_block(load_block);
+        self.builder.switch_to_block(load_block);
+        let mut loaded = value;
+        for _ in 0..depth {
+            loaded = self.builder.ins().load(types::I64, aligned(), loaded, 0);
+        }
+        self.builder.ins().jump(done, &[loaded.into()]);
+        self.builder.seal_block(done);
+        self.builder.switch_to_block(done);
+        self.builder.block_params(done)[0]
     }
 
     fn binary(
@@ -3883,6 +3920,20 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 let address = self.call_runtime(allocate, &[descriptor, site])?[0];
                 if *zeroed && in_place {
                     self.clear(address, size);
+                }
+                // `Throwable` and every subclass record the outermost constructor call's location
+                // at `THROWABLE_LOCATION_OFFSET` right after allocation (D1 of
+                // `exceptions-surface`); non-`Throwable` classes pay nothing.
+                if matches!(
+                    contents.as_ref(),
+                    Type::Struct { id, .. } if self.context.file.types.is_throwable_class(id)
+                ) {
+                    self.builder.ins().store(
+                        MemFlagsData::trusted(),
+                        site,
+                        address,
+                        prism_object::THROWABLE_LOCATION_OFFSET as i32,
+                    );
                 }
                 self.write_place(destination, Lowered::Scalar(address), false)?;
             }

@@ -1,0 +1,96 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/exceptions
+
+fun show(label: String, t: Throwable) {
+    println("$label | msg=${t.message} | cause=${t.cause} | str=$t")
+}
+
+fun main() {
+    val t0 = Throwable()
+    val t1 = Throwable("hi")
+    val t2 = Throwable("")
+    val t3 = Throwable(t1)
+    val t4 = Throwable("outer", t1)
+    show("t0", t0)
+    show("t1", t1)
+    show("t2", t2)
+    show("t3", t3)
+    show("t4", t4)
+
+    show("ex0", Exception())
+    show("ex1", Exception("ex"))
+    show("ex2", Exception(t1))
+    show("ex3", Exception("ex", t1))
+
+    show("re0", RuntimeException())
+    show("re1", RuntimeException("re"))
+    show("re2", RuntimeException(t1))
+
+    show("er0", Error())
+    show("er1", Error("er"))
+    show("er2", Error(t1))
+
+    show("iae0", IllegalArgumentException())
+    show("iae1", IllegalArgumentException("bad arg"))
+    show("iae2", IllegalArgumentException(t1))
+    show("iae3", IllegalArgumentException("bad arg", t1))
+
+    show("ise0", IllegalStateException())
+    show("ise1", IllegalStateException("bad state"))
+    show("ise2", IllegalStateException(t1))
+    show("ise3", IllegalStateException("bad state", t1))
+
+    show("iobe0", IndexOutOfBoundsException())
+    show("iobe1", IndexOutOfBoundsException("Index 5 out of bounds for length 3"))
+
+    show("npe0", NullPointerException())
+    show("npe1", NullPointerException("was null"))
+
+    show("cce0", ClassCastException())
+    show("cce1", ClassCastException("Int cannot be cast to String"))
+
+    show("ae0", ArithmeticException())
+    show("ae1", ArithmeticException("/ by zero"))
+
+    show("nsee0", NoSuchElementException())
+    show("nsee1", NoSuchElementException("List is empty."))
+    show("nsee2", NoSuchElementException(t1))
+
+    show("cme0", ConcurrentModificationException())
+    show("cme1", ConcurrentModificationException("modified"))
+    show("cme2", ConcurrentModificationException(t1))
+
+    show("uoe0", UnsupportedOperationException())
+    show("uoe1", UnsupportedOperationException("unsupported"))
+    show("uoe2", UnsupportedOperationException(t1))
+
+    show("nfe0", NumberFormatException())
+    show("nfe1", NumberFormatException("For input string: \"abc\""))
+
+    show("upae0", UninitializedPropertyAccessException())
+    show("upae1", UninitializedPropertyAccessException("lateinit"))
+    show("upae2", UninitializedPropertyAccessException(t1))
+
+    show("nie0", NotImplementedError())
+    show("nie1", NotImplementedError("custom todo"))
+
+    show("assert0", AssertionError())
+    show("assertNull", AssertionError(null))
+    show("assertStr", AssertionError("bad"))
+    show("assertInt", AssertionError(42))
+    show("assertCause", AssertionError(t1))
+    show("assertMsgCause", AssertionError("wrap", t1))
+
+    // Verify Kotlin's parent hierarchy dynamically via `is`.
+    val nfe: Any = NumberFormatException("x")
+    val nie: Any = NotImplementedError()
+    val aerr: Any = AssertionError("x")
+    val ise: Any = IllegalStateException("x")
+    println(nfe is IllegalArgumentException && nfe is RuntimeException && nfe is Exception && nfe is Throwable)
+    println(nie is Error && nie is Throwable && !(nie is Exception))
+    println(aerr is Error && aerr is Throwable && !(aerr is Exception))
+    println(ise is RuntimeException && ise is Exception && ise is Throwable && !(ise is Error))
+    println(t4.cause === t1)
+}

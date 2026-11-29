@@ -2615,6 +2615,48 @@ fn comparable_interface_table_matches_runtime_contract() {
     assert_eq!(file.types.interface_table(&id), vec!["compareTo()"]);
 }
 
+/// D1 of `exceptions-surface`: `ObjectAllocate` and the runtime's exception reporting read and
+/// write `Throwable`'s `message`, `cause` and `location` fields at `ThrowableContents`'s offsets.
+#[test]
+fn throwable_contents_is_the_class_layout() {
+    use crate::layout::{LayoutTable, Shape};
+    use prism_typed_tree::{NominalId, Type};
+    let files = lower_files(&with_library(&[prism_object::THROWABLE_MODULE], &[]));
+    let file = file_named(files, prism_object::THROWABLE_MODULE);
+    let id = NominalId::new(
+        prism_object::THROWABLE_MODULE.to_string(),
+        prism_object::THROWABLE_NAME.to_string(),
+    );
+    let layouts = LayoutTable::new(&file.types, cranelift_codegen::ir::types::I64);
+    let contents = Type::Struct {
+        id: id.clone(),
+        arguments: Vec::new(),
+    };
+    let layout = layouts.layout(&contents).expect("Throwable's layout");
+    let Shape::Struct { fields } = &layout.shape else {
+        panic!("Throwable's contents are not a struct: {:?}", layout.shape);
+    };
+    let offsets: Vec<(&str, u32)> = fields
+        .iter()
+        .map(|field| (field.name.as_str(), field.offset))
+        .collect();
+    assert_eq!(
+        offsets,
+        [
+            ("message", prism_object::THROWABLE_MESSAGE_OFFSET as u32),
+            ("cause", prism_object::THROWABLE_CAUSE_OFFSET as u32),
+            ("location", prism_object::THROWABLE_LOCATION_OFFSET as u32),
+        ]
+    );
+    assert_eq!(fields[2].ty, Type::Long);
+    assert!(file.types.is_throwable_class(&id));
+    let sub = NominalId::new(
+        prism_object::THROWABLE_MODULE.to_string(),
+        "NumberFormatException".to_string(),
+    );
+    assert!(file.types.is_throwable_class(&sub));
+}
+
 /// code-generation: "The word of an entry" (D9 of `data-enum-sealed`): an entry of an enum
 /// class in a word is the narrow immediate of the id the registry gave the enum class's
 /// fingerprint, with the ordinal as payload.

@@ -17,7 +17,7 @@ use crate::errors::{
     prism_rt_raise_concurrent_modification, prism_rt_raise_illegal_argument,
     prism_rt_raise_illegal_state, prism_rt_raise_index_out_of_bounds,
     prism_rt_raise_index_out_of_bounds_message, prism_rt_raise_no_such_element,
-    prism_rt_raise_unsupported_operation,
+    prism_rt_raise_unsupported_operation, prism_rt_simple_class_name, prism_rt_throwable_location,
 };
 use crate::function_value::{
     prism_rt_closure_allocate, prism_rt_closure_discard, prism_rt_closure_discard_at,
@@ -1186,6 +1186,23 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         parameters: &[I32],
         result: None,
         never_returns: true,
+        raises: false,
+    },
+    // The externals of `/prism/core/exceptions` (D1 of `exceptions-surface`).
+    RuntimeFunction {
+        name: "prism_rt_simple_class_name",
+        address: RuntimeAddress(prism_rt_simple_class_name as *const u8),
+        parameters: &[Pointer],
+        result: Some(Pointer),
+        never_returns: false,
+        raises: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_throwable_location",
+        address: RuntimeAddress(prism_rt_throwable_location as *const u8),
+        parameters: &[Pointer],
+        result: Some(I64),
+        never_returns: false,
         raises: false,
     },
 ];

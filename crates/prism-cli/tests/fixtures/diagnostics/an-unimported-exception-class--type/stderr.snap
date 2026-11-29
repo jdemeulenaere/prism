@@ -1,0 +1,5 @@
+error[E4001]: unresolved type 'Throwable'
+  --> main.prism:3:10
+    3 | fun f(e: Throwable) {}
+      |          ^
+   = help: 'Throwable' is declared by the library module '/prism/core/exceptions': add 'import /prism/core/exceptions'

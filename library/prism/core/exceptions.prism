@@ -1,0 +1,166 @@
+// Kotlin's exception hierarchy (`exceptions-surface`, D1): `Throwable`, `Exception`,
+// `RuntimeException`, `Error` and Kotlin's standard subclasses. Imported explicitly with
+// `import /prism/core/exceptions`; a program that does not import this file never links it.
+package prism.core
+
+import /prism/core/primitives
+
+// Base class of every error and exception that `throw` can raise. Records the outermost
+// constructor call's location in `location` (pinned by `prism_object::ThrowableContents`).
+public open class Throwable(
+    public open val message: String?,
+    public open val cause: Throwable?,
+) {
+    internal var location: Long = prism_rt_throwable_location(this)
+
+    public constructor() : this(null, null)
+
+    public constructor(message: String?) : this(message, null)
+
+    public constructor(cause: Throwable?) : this(cause?.toString(), cause)
+
+    public override fun toString(): String {
+        val name = prism_rt_simple_class_name(this)
+        val msg = message
+        return if (msg != null) "$name: $msg" else name
+    }
+}
+
+// Base class for recoverable exceptions that programs may catch.
+public open class Exception(
+    message: String?,
+    cause: Throwable?,
+) : Throwable(message, cause) {
+    public constructor() : this(null, null)
+    public constructor(message: String?) : this(message, null)
+    public constructor(cause: Throwable?) : this(cause?.toString(), cause)
+}
+
+// Base class for unchecked runtime exceptions.
+public open class RuntimeException(
+    message: String?,
+    cause: Throwable?,
+) : Exception(message, cause) {
+    public constructor() : this(null, null)
+    public constructor(message: String?) : this(message, null)
+    public constructor(cause: Throwable?) : this(cause?.toString(), cause)
+}
+
+// Base class for serious failures that programs rarely recover from.
+public open class Error(
+    message: String?,
+    cause: Throwable?,
+) : Throwable(message, cause) {
+    public constructor() : this(null, null)
+    public constructor(message: String?) : this(message, null)
+    public constructor(cause: Throwable?) : this(cause?.toString(), cause)
+}
+
+// Thrown when a function receives an illegal or inappropriate argument.
+public open class IllegalArgumentException(
+    message: String?,
+    cause: Throwable?,
+) : RuntimeException(message, cause) {
+    public constructor() : this(null, null)
+    public constructor(message: String?) : this(message, null)
+    public constructor(cause: Throwable?) : this(cause?.toString(), cause)
+}
+
+// Thrown when a function is called in an illegal or inappropriate state.
+public open class IllegalStateException(
+    message: String?,
+    cause: Throwable?,
+) : RuntimeException(message, cause) {
+    public constructor() : this(null, null)
+    public constructor(message: String?) : this(message, null)
+    public constructor(cause: Throwable?) : this(cause?.toString(), cause)
+}
+
+// Thrown when an index into a collection, array or string is out of range.
+public open class IndexOutOfBoundsException(
+    message: String? = null,
+) : RuntimeException(message)
+
+// Thrown when an application attempts to use null where an object is required.
+public open class NullPointerException(
+    message: String? = null,
+) : RuntimeException(message)
+
+// Thrown when a runtime cast fails because the object is not an instance of the target type.
+public open class ClassCastException(
+    message: String? = null,
+) : RuntimeException(message)
+
+// Thrown when an exceptional arithmetic condition occurs, such as integer division by zero.
+public open class ArithmeticException(
+    message: String? = null,
+) : RuntimeException(message)
+
+// Thrown when no more elements exist or a requested element is absent.
+public open class NoSuchElementException(
+    message: String?,
+    cause: Throwable?,
+) : RuntimeException(message, cause) {
+    public constructor() : this(null, null)
+    public constructor(message: String?) : this(message, null)
+    public constructor(cause: Throwable?) : this(cause?.toString(), cause)
+}
+
+// Thrown when a collection is modified structurally while being iterated.
+public open class ConcurrentModificationException(
+    message: String?,
+    cause: Throwable?,
+) : RuntimeException(message, cause) {
+    public constructor() : this(null, null)
+    public constructor(message: String?) : this(message, null)
+    public constructor(cause: Throwable?) : this(cause?.toString(), cause)
+}
+
+// Thrown to indicate that a requested operation is not supported.
+public open class UnsupportedOperationException(
+    message: String?,
+    cause: Throwable?,
+) : RuntimeException(message, cause) {
+    public constructor() : this(null, null)
+    public constructor(message: String?) : this(message, null)
+    public constructor(cause: Throwable?) : this(cause?.toString(), cause)
+}
+
+// Thrown when parsing a string as a numeric value fails.
+public open class NumberFormatException(
+    message: String? = null,
+) : IllegalArgumentException(message)
+
+// Thrown when a property is read before it has been initialized.
+public open class UninitializedPropertyAccessException(
+    message: String?,
+    cause: Throwable?,
+) : RuntimeException(message, cause) {
+    public constructor() : this(null, null)
+    public constructor(message: String?) : this(message, null)
+    public constructor(cause: Throwable?) : this(cause?.toString(), cause)
+}
+
+// Thrown to indicate that an operation is not implemented yet.
+public open class NotImplementedError(
+    message: String = "An operation is not implemented.",
+) : Error(message)
+
+// Thrown to indicate that an assertion has failed.
+public open class AssertionError(
+    message: String?,
+    cause: Throwable?,
+) : Error(message, cause) {
+    public constructor() : this(null, null)
+
+    public constructor(detailMessage: Any?) : this(
+        if (detailMessage == null) "null" else detailMessage.toString(),
+        detailMessage as? Throwable,
+    )
+}
+
+// Reads the dynamic simple class name from the object's type descriptor.
+private external fun prism_rt_simple_class_name(value: &Throwable): String
+
+// Reads the construction location written at `THROWABLE_LOCATION_OFFSET` upon allocation.
+private external fun prism_rt_throwable_location(value: &Throwable): Long

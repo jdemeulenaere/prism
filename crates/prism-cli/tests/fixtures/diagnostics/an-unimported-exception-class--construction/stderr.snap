@@ -1,0 +1,5 @@
+error[E4001]: unresolved symbol 'IllegalStateException'
+  --> main.prism:4:13
+    4 |     val e = IllegalStateException("boom")
+      |             ^
+   = help: 'IllegalStateException' is declared by the library module '/prism/core/exceptions': add 'import /prism/core/exceptions'

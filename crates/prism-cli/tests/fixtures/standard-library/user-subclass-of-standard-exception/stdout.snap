@@ -1,0 +1,11 @@
+DomainError: bad domain
+SpecificDomainError: specific
+404
+EmptySubError
+CustomMessageError: computed
+CUSTOM(oops)
+NestedError: nested
+SpecificDomainError: specific
+CUSTOM(oops)
+true
+true

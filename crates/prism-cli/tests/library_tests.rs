@@ -64,6 +64,7 @@ fn the_files_of_each_directory() {
             "conversions",
             "bits",
             "equality",
+            "exceptions",
             "comparable",
             "comparator",
             "pair"
@@ -1672,4 +1673,30 @@ fn the_properties_rust_writes_are_vars() {
             property, file, writer
         );
     }
+}
+
+/// D1 and D9 of `exceptions-surface`: `/prism/core/exceptions` is imported explicitly, so a
+/// program that does not import it neither checks nor links it.
+#[test]
+fn a_program_without_exceptions_does_not_link_the_exceptions_module() {
+    let directory =
+        std::env::temp_dir().join(format!("prism_no_exceptions_link_{}", std::process::id()));
+    std::fs::create_dir_all(directory.join("app")).unwrap();
+    let entry = directory.join("app/main.prism");
+    std::fs::write(
+        &entry,
+        "package app\nimport /prism/core\nfun main() { println(1) }\n",
+    )
+    .unwrap();
+    let compiled = prism_cli::compile_program_with(&entry, &prism_cli::RunOptions::default())
+        .expect("compiles");
+    let has_exceptions = compiled
+        .files
+        .iter()
+        .any(|(path, _)| path.to_string_lossy().contains("prism/core/exceptions"));
+    std::fs::remove_dir_all(&directory).ok();
+    assert!(
+        !has_exceptions,
+        "prism/core/exceptions was linked into a program that did not import it"
+    );
 }

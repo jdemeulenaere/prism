@@ -539,6 +539,22 @@ impl TypeTable {
         chain
     }
 
+    /// Whether the class `id` is `/prism/core/exceptions::Throwable` or any subclass of it
+    /// (`exceptions-surface`, D1 and D2). Walks superclasses without allocating.
+    pub fn is_throwable_class(&self, id: &NominalId) -> bool {
+        let mut current = id;
+        for _ in 0..1024 {
+            if current.module == "prism/core/exceptions" && current.name == "Throwable" {
+                return true;
+            }
+            let Some(superclass) = self.superclass(current) else {
+                return false;
+            };
+            current = superclass;
+        }
+        false
+    }
+
     /// Whether the class `id` is declared by another file than the one the table is of.
     pub fn is_imported_class(&self, id: &NominalId) -> bool {
         self.class(id).is_some_and(|class| class.imported)

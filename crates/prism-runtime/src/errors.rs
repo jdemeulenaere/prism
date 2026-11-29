@@ -670,6 +670,44 @@ pub unsafe fn fatal_if_error(word: ErrorWord) {
     }
 }
 
+/// The simple class name of an object described by `descriptor`: after the module's `::` and
+/// any enclosing class's `.` (`prism/core/exceptions::IllegalStateException` ->
+/// `IllegalStateException`, `app/main::Outer.Inner` -> `Inner`).
+pub(crate) fn simple_class_name(descriptor: &TypeDescriptor) -> &str {
+    let name = descriptor.name();
+    let without_module = name.rsplit_once("::").map_or(name, |(_, rest)| rest);
+    without_module
+        .rsplit_once('.')
+        .map_or(without_module, |(_, leaf)| leaf)
+}
+
+/// Returns a new `String` holding the simple class name of the object `value` refers to: what
+/// `Throwable.toString()` calls (`exceptions-surface`, D1).
+///
+/// # Safety
+///
+/// `value` must point at a reference to a live object.
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_simple_class_name(value: *const *const u8) -> *mut u8 {
+    let object = *value as *mut u8;
+    let descriptor = &*(*ObjectHeader::of(object)).descriptor;
+    let name = simple_class_name(descriptor);
+    crate::string::create::from_utf8(name.as_bytes())
+}
+
+/// Reads the construction location (`*const Location`, as a `Long`) stored at
+/// `THROWABLE_LOCATION_OFFSET` of the `Throwable` `value` refers to: what `Throwable#init` calls
+/// to preserve the outermost constructor call's location written by `ObjectAllocate` (D1).
+///
+/// # Safety
+///
+/// `value` must point at a reference to a live `Throwable` (or subclass) object.
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_throwable_location(value: *const *const u8) -> i64 {
+    let object = *value as *const prism_object::ThrowableContents;
+    (*object).location as usize as i64
+}
+
 /// [`fatal`] for generated code: glue that called a hook or an `equals` operator which returned
 /// the error `word` (D15).
 ///

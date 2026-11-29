@@ -1,0 +1,58 @@
+t0 | msg=null | cause=null | str=Throwable
+t1 | msg=hi | cause=null | str=Throwable: hi
+t2 | msg= | cause=null | str=Throwable: 
+t3 | msg=Throwable: hi | cause=Throwable: hi | str=Throwable: Throwable: hi
+t4 | msg=outer | cause=Throwable: hi | str=Throwable: outer
+ex0 | msg=null | cause=null | str=Exception
+ex1 | msg=ex | cause=null | str=Exception: ex
+ex2 | msg=Throwable: hi | cause=Throwable: hi | str=Exception: Throwable: hi
+ex3 | msg=ex | cause=Throwable: hi | str=Exception: ex
+re0 | msg=null | cause=null | str=RuntimeException
+re1 | msg=re | cause=null | str=RuntimeException: re
+re2 | msg=Throwable: hi | cause=Throwable: hi | str=RuntimeException: Throwable: hi
+er0 | msg=null | cause=null | str=Error
+er1 | msg=er | cause=null | str=Error: er
+er2 | msg=Throwable: hi | cause=Throwable: hi | str=Error: Throwable: hi
+iae0 | msg=null | cause=null | str=IllegalArgumentException
+iae1 | msg=bad arg | cause=null | str=IllegalArgumentException: bad arg
+iae2 | msg=Throwable: hi | cause=Throwable: hi | str=IllegalArgumentException: Throwable: hi
+iae3 | msg=bad arg | cause=Throwable: hi | str=IllegalArgumentException: bad arg
+ise0 | msg=null | cause=null | str=IllegalStateException
+ise1 | msg=bad state | cause=null | str=IllegalStateException: bad state
+ise2 | msg=Throwable: hi | cause=Throwable: hi | str=IllegalStateException: Throwable: hi
+ise3 | msg=bad state | cause=Throwable: hi | str=IllegalStateException: bad state
+iobe0 | msg=null | cause=null | str=IndexOutOfBoundsException
+iobe1 | msg=Index 5 out of bounds for length 3 | cause=null | str=IndexOutOfBoundsException: Index 5 out of bounds for length 3
+npe0 | msg=null | cause=null | str=NullPointerException
+npe1 | msg=was null | cause=null | str=NullPointerException: was null
+cce0 | msg=null | cause=null | str=ClassCastException
+cce1 | msg=Int cannot be cast to String | cause=null | str=ClassCastException: Int cannot be cast to String
+ae0 | msg=null | cause=null | str=ArithmeticException
+ae1 | msg=/ by zero | cause=null | str=ArithmeticException: / by zero
+nsee0 | msg=null | cause=null | str=NoSuchElementException
+nsee1 | msg=List is empty. | cause=null | str=NoSuchElementException: List is empty.
+nsee2 | msg=Throwable: hi | cause=Throwable: hi | str=NoSuchElementException: Throwable: hi
+cme0 | msg=null | cause=null | str=ConcurrentModificationException
+cme1 | msg=modified | cause=null | str=ConcurrentModificationException: modified
+cme2 | msg=Throwable: hi | cause=Throwable: hi | str=ConcurrentModificationException: Throwable: hi
+uoe0 | msg=null | cause=null | str=UnsupportedOperationException
+uoe1 | msg=unsupported | cause=null | str=UnsupportedOperationException: unsupported
+uoe2 | msg=Throwable: hi | cause=Throwable: hi | str=UnsupportedOperationException: Throwable: hi
+nfe0 | msg=null | cause=null | str=NumberFormatException
+nfe1 | msg=For input string: "abc" | cause=null | str=NumberFormatException: For input string: "abc"
+upae0 | msg=null | cause=null | str=UninitializedPropertyAccessException
+upae1 | msg=lateinit | cause=null | str=UninitializedPropertyAccessException: lateinit
+upae2 | msg=Throwable: hi | cause=Throwable: hi | str=UninitializedPropertyAccessException: Throwable: hi
+nie0 | msg=An operation is not implemented. | cause=null | str=NotImplementedError: An operation is not implemented.
+nie1 | msg=custom todo | cause=null | str=NotImplementedError: custom todo
+assert0 | msg=null | cause=null | str=AssertionError
+assertNull | msg=null | cause=null | str=AssertionError: null
+assertStr | msg=bad | cause=null | str=AssertionError: bad
+assertInt | msg=42 | cause=null | str=AssertionError: 42
+assertCause | msg=Throwable: hi | cause=Throwable: hi | str=AssertionError: Throwable: hi
+assertMsgCause | msg=wrap | cause=Throwable: hi | str=AssertionError: wrap
+true
+true
+true
+true
+true

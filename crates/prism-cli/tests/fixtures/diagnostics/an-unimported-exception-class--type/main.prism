@@ -1,0 +1,4 @@
+// expect: E4001
+// run: 1
+fun f(e: Throwable) {}
+fun main() {}

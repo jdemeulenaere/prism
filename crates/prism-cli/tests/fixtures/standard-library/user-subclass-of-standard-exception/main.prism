@@ -1,0 +1,51 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/exceptions
+
+open class DomainError(msg: String) : IllegalStateException(msg)
+
+class SpecificDomainError(msg: String, val code: Int) : DomainError(msg)
+
+class EmptySubError : RuntimeException()
+
+class CustomMessageError : Exception() {
+    override val message: String? = "computed"
+}
+
+class CustomToStringError(msg: String) : IllegalArgumentException(msg) {
+    override fun toString(): String = "CUSTOM($message)"
+}
+
+class Outer {
+    class NestedError(msg: String) : IndexOutOfBoundsException(msg)
+}
+
+fun main() {
+    val a = DomainError("bad domain")
+    val b = SpecificDomainError("specific", 404)
+    val c = EmptySubError()
+    val d = CustomMessageError()
+    val e = CustomToStringError("oops")
+    val f = Outer.NestedError("nested")
+
+    println(a.toString())
+    println(b.toString())
+    println(b.code)
+    println(c.toString())
+    println(d.toString())
+    println(e.toString())
+    println(f.toString())
+
+    // Dynamic dispatch through Throwable reference.
+    val asThrowable: Throwable = b
+    println(asThrowable.toString())
+    val customAsThrowable: Throwable = e
+    println(customAsThrowable.toString())
+
+    // Subclass hierarchy checks.
+    val ba: Any = b
+    println(ba is DomainError && ba is IllegalStateException && ba is RuntimeException && ba is Throwable)
+    val fa: Any = f
+    println(fa is IndexOutOfBoundsException && fa is RuntimeException && fa is Throwable)
+}

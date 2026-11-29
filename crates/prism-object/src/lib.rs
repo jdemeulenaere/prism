@@ -427,6 +427,37 @@ pub const ARRAY_LIST_LENGTH_OFFSET: usize = core::mem::offset_of!(ArrayListConte
 pub const ARRAY_LIST_MODIFICATIONS_OFFSET: usize =
     core::mem::offset_of!(ArrayListContents, modifications);
 
+/// The module of `Throwable`'s file (`/prism/core/exceptions`), from which its nominal identity
+/// is known (`exceptions-surface`, D1).
+pub const THROWABLE_MODULE: &str = "prism/core/exceptions";
+
+/// The name of the root exception class `Throwable`.
+pub const THROWABLE_NAME: &str = "Throwable";
+
+/// The fields of a `Throwable` object (`/prism/core/exceptions`), in the order the compiler lays
+/// the class out (D1 of `exceptions-surface`). Pinned by a layout test in `prism-codegen`, so
+/// that `ObjectAllocate` and the runtime's error reporting read and write `location` and
+/// `message` at these exact offsets for `Throwable` and every subclass of it.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ThrowableContents {
+    /// The optional detail message (`String?`), null when absent.
+    pub message: *mut u8,
+    /// The optional cause (`Throwable?`), null when absent.
+    pub cause: *mut u8,
+    /// The recorded construction location (`*const Location`), or null if none.
+    pub location: *const Location,
+}
+
+/// The offset of [`ThrowableContents::message`] from a `Throwable`'s reference.
+pub const THROWABLE_MESSAGE_OFFSET: usize = core::mem::offset_of!(ThrowableContents, message);
+
+/// The offset of [`ThrowableContents::cause`] from a `Throwable`'s reference.
+pub const THROWABLE_CAUSE_OFFSET: usize = core::mem::offset_of!(ThrowableContents, cause);
+
+/// The offset of [`ThrowableContents::location`] from a `Throwable`'s reference.
+pub const THROWABLE_LOCATION_OFFSET: usize = core::mem::offset_of!(ThrowableContents, location);
+
 /// The module of `Comparable`'s file, from which, with its name, its interface id is derived
 /// (D17 of `kotlin-collections`).
 pub const COMPARABLE_MODULE: &str = "prism/core/comparable";
