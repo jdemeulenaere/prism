@@ -1407,6 +1407,21 @@ fn run_prism(file: &Path, dir: &Path, cache: &Path, naive: bool) -> (Option<i32>
     )
 }
 
+fn check_wrap_list_parity(stdout: &str) -> Option<String> {
+    for line in stdout.lines() {
+        if line.starts_with("wrap ") && line != "wrap eq1=true eq2=true h=true t=true" {
+            return Some(format!("WrapList parity mismatch: {line}"));
+        }
+        if let Some(sums) = line.strip_prefix("sums=") {
+            let entries: Vec<&str> = sums.split(',').collect();
+            if entries.len() != 8 || entries.iter().any(|entry| *entry != entries[0]) {
+                return Some(format!("ArrayList/WrapList sum mismatch: {line}"));
+            }
+        }
+    }
+    None
+}
+
 fn check_seed(seed: u64, root: &Path, cache: &Path) -> Result<(), String> {
     let program = generate_program(seed);
     let source = program.prism_source();
@@ -1431,7 +1446,7 @@ fn check_seed(seed: u64, root: &Path, cache: &Path) -> Result<(), String> {
             } else if default_out != naive_out {
                 Some("default stdout differs from PRISM_COUNTS=naive".to_string())
             } else {
-                None
+                check_wrap_list_parity(&default_out)
             }
         }
         Outcome::Raise {
@@ -1608,7 +1623,11 @@ fn collection_programs_match_reference() {
             .ok()
             .and_then(|count| count.parse::<u64>().ok())
             .unwrap_or(2000);
-        let seeds: Vec<u64> = (1..=count).collect();
+        let first = std::env::var("PRISM_FUZZ_SEED")
+            .ok()
+            .and_then(|seed| seed.parse::<u64>().ok())
+            .unwrap_or(1);
+        let seeds: Vec<u64> = (first..first + count).collect();
         export_kotlin(&seeds, Path::new(&dir));
         return;
     }

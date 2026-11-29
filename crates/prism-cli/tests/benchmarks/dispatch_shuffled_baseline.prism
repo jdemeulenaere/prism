@@ -1,6 +1,5 @@
+import /prism/collections/mutable_list_of
 import /prism/core
-import /prism/collections/list_of
-import /prism/collections/list
 
 // The loop of dispatch_shuffled.prism over 4,096 objects of one class: the same calls through
 // the class's table, with a branch the predictor learns.
@@ -24,7 +23,7 @@ fun make(seed: Int): Counter {
 }
 
 fun main() {
-    var all = listOf<Counter>()
+    val all = mutableListOf<Counter>()
     var seed = 12345
     for (i in 0..<4096) {
         seed = (seed * 1103 + 12849) % 65536

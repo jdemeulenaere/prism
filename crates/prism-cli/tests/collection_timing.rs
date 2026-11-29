@@ -193,6 +193,8 @@ fn yardstick_get<K: std::hash::Hash + Eq + Clone>(stored: &[K], queries: &[K]) -
         .map(|_| {
             let start = Instant::now();
             let mut total = 0usize;
+            let map = std::hint::black_box(&map);
+            let queries = std::hint::black_box(queries);
             for _ in 0..rounds {
                 for key in queries {
                     if let Some(&value) = map.get(key) {

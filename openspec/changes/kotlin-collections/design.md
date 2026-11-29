@@ -305,6 +305,18 @@ Differences from the decisions below, with their reasons and costs, by task grou
   - **Run 3 (final clean pass, seeds `1..=2000`, after all fixes):** **2,000 / 2,000 matched (1,600 ok, 400 raising; 51,649 matched lines compared; 0 discrepancies; 0 leaks or invalid frees)** in 251.0 s Kotlin + 20.4 s Prism.
   - **Final verification:** `openspec validate kotlin-collections --strict` valid; `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings` clean; `cargo test --workspace` **6,633 passed; 0 failed; 44 ignored** across 149 suites (`fixture_tests` **4,426 passed; 0 failed** including all 7 `fixture_` meta-tests; `collection_programs` 2 passed / 40 fixed seeds; `library_tests` 28 passed; `precompiled_library_tests` 13 passed); `prism fmt --check examples/`, `prism check` on every non-Rust example, `examples/run/main.prism`, and all 4 UI entries under `--check-allocations --headless` passed with exit 0 and empty stderr; `PRISM_INJECT=all PRISM_COUNTS_SAMPLE=all` passed on all 4 study fixtures and all 4 new regression fixtures. Full release `compile_timing` (`PRISM_ASSERT_TIMING=1`): **0 instruction misses** across all 128 shapes and instance collection (49 time-only misses at 11–13 % background load; `collection-operators` 0 misses in time or instructions: `type` x3.98, `mir` x4.05, `borrow` x4.00, `lower` x4.11, `clif` x4.00 in instructions); all 10 construct records within 2 % (`statements` -0.25 % to `class-list-loop` +0.19 %); `member_files_cost_per_file` **80,279** instructions (bound 300,000); `library_imports_cost_per_file`, `programs_of_many_files_compile_in_linear_time`, and `the_precompiled_library_loads_in_linear_time` ok.
 
+**The sixteenth implementer (2026-11-29): Deletion, Stopping Point 3, final measurements, and documents (tasks 8.1, 8.2, 9.1, 9.2).**
+
+- **Task 8.1 (`3753a6b3`, branch `kotlin-collections-groups8-9` from `5e427ce4`): delete old built-in `Type::List` machinery.** Deleted `crates/prism-runtime/src/list.rs`, `PrismList`, `prism_rt_list*`, `PanicKind::ListIndexOutOfRange` (code 8) / `EmptyList` (code 9) and their raise entries, `AbiType::List`, `Type::List`, `ExpressionKind::Index`, `BuiltinFunction::List*` (`ListSize`..`ListClear`), `ForIteration::List`, MIR's `Projection::Index`, `Shape::List`, `ListField`, and list drop/clone/equality/index-of glue across 10 crates (**76 files changed, +217 / -2,238 lines, net -2,021 lines**). Every retired ABI, MIR, contract, and `PanicKind` tag byte is reserved with a comment and never reused. `grep -rnE 'Type::List|PrismList|prism_rt_list|ForIteration::List' crates/` returns **0 hits**.
+  - **Active `varargList` distinction (departure from 8.1's pre-5.4 `rg` list):** Task 5.4 replaced the old built-in list vararg helper with `library/prism/collections/vararg_list.prism` (`varargList` / `spreadList`) and `BuiltinFunction::VarargList` / `VarargSpread` building `ArrayList`s; those are active Kotlin-collections code and stay. Likewise `BorrowOrigin::Iteration` stays for `ForIteration::Cursor` (only its `ForIteration::List` uses were removed).
+  - **Two latent symbol bugs fixed on the way:** `Signature::text` (`crates/prism-typed-tree/src/tree.rs`) still matched the dead built-in list variant instead of `ty.list_element()`, and `glue::qualified_name` (`crates/prism-codegen/src/glue.rs`) only qualified `Struct` and `Enum` (leaving `Class`, `Interface`, and `EnumClass` unqualified in overload, instance, and glue symbols). Both now qualify every nominal type cleanly.
+- **Task 8.2 (Stopping Point 3, tested at `3753a6b3`, release, `PRISM_ASSERT_TIMING=1`):**
+  - `compile_timing`: **0 shapes over a bound in instructions** across all 128 shapes and instance collection (44 shape stages + 2 instance shapes missed in wall time only at 11–20 % background core load; all linear in instructions: `index-calls` ×3.75–×4.00, `iterable-loops` ×3.72–×4.00, `collection-literals` ×3.83–×4.00, `collection-classes` ×4.00–×4.14, `collection-operators` ×3.98–×4.11, `word-coercions` ×3.65–×4.03, `generic-uses` ×3.87–×4.22, `moves-and-drops` ×3.79–×3.83, `many-instances` ×4.08). All 10 construct records passed within ±2 % (none dropped > 2 %, so no record was changed): `statements` 1,057,862 (-0.18 %), `while-loop` 3,011,455 (-1.67 %), `range-loop` 3,291,116 (-1.06 %), `array-list-loop` 4,365,164 (+0.09 %), `list-loop` 5,449,326 (+0.07 %), `class-list-loop` 5,742,074 (+0.11 %), `string-list-loop` 5,666,838 (-0.05 %), `class-objects` 5,995,764 (-0.88 %), `many-composables` 2,480,907 (-0.19 %), `many-closures` 510,518 (+0.17 %). `member_files_cost_per_file`: **80,212** instructions (bound 300,000); `programs_of_many_files_compile_in_linear_time` and `the_precompiled_library_loads_in_linear_time` (×1.71) passed.
+  - `app_frame_timing` (full 10-run release, load 3.11 -> 2.90, other processes 19 %): **29 targets met, 1 missed, 0 undecided** — every allocation count identical, first frame **17.158 ms cold** (bound 25 ms, gate 50 ms) and **5.240 ms warm** (bound 20 ms), and only the pre-existing documented `todo resize` instruction record missed (**19,416,939, +9.00 %** vs 17,814,261; 0 allocations; p99 cpu 1.171 ms vs 4 ms bound; record not loosened).
+- **Task 9.1 (hardening and final D19/D20 measurements):**
+  - Hardened `collection_programs.rs` (`check_wrap_list_parity` asserts `wrap eq1=true eq2=true h=true t=true` and equality of all 8 `sums=` entries on every `Outcome::Ok` seed; `PRISM_COLLECTIONS_KOTLIN` honors `PRISM_FUZZ_SEED` as start seed), passed `&map` and `queries` through `std::hint::black_box` in `collection_timing.rs::yardstick_get`, and updated `tests/benchmarks/{list_adds,dispatch_shuffled,dispatch_shuffled_baseline}.prism` from pre-flag-day `listOf` + `.add` to `mutableListOf`.
+  - Recorded final post-deletion figures in D19 and D20 below without loosening any bound or record. D19's `lazy-library-bodies` proposal was already superseded and logged in `ROADMAP.md` by `precompiled-library`, with the remaining todo cold-start gap (+2.8 M over 207 M) tracked in `ROADMAP.md` under per-import class definition conversion and on-demand window host loading.
+
 
 ## Measured at stopping point 1
 
@@ -689,6 +701,20 @@ The flag day's commit (5.4) changes the type of every list at once; everything t
 
 **`compile_timing` shapes** (each stage at most x4.6 per x4 in instructions): `collection-literals` (n `listOf`, `mutableListOf` and `mapOf` calls of 8 elements), `iterable-loops` (n `for` loops over lists, sets and maps: D6's two forms), `index-calls` (n `xs[i]` reads and writes on `List` and `MutableList` receivers: D7's two forms), `collection-operators` (n chains of `map`, `filter` and `sortedBy` at n distinct element classes: the instances), `collection-classes` (n classes implementing `List<E>` and `Iterator<E>`). `word-coercions`, `generic-uses`, `many-instances`, `string-shares` and `moves-and-drops` must not move.
 
+**Final measured D19 figures (post-deletion, `3753a6b3`, release, quiet machine load 2.8–3.1, 84 % free memory; bounds not loosened):**
+
+| Program / Metric | Instructions | Wall time | Bound | Status & cause |
+|---|---|---|---|---|
+| `cold_start_timing`: `todo` | **209.8 M** | 15.79–16.02 ms to `main` | 207.0 M | **MISSED** (+2.8 M over bound; `precompiled-library` superseded `lazy-library-bodies` in `ROADMAP.md`; remaining gap tracked in `ROADMAP.md` under per-import class-definition conversion, 4.2 M on `screen`, and on-demand window host loading, ~21 M) |
+| `cold_start_timing`: `todo-warm` | **84.9 M** | 4.62–4.67 ms to `main` | reported | ok |
+| `cold_start_timing`: `list` | **214.2 M** | 15.96–16.06 ms to `main` | reported | ok |
+| `cold_start_timing`: `map-set` | **236.7 M** | 18.11–18.35 ms to `main` | 250.0 M | **met** (-13.3 M margin) |
+| `cold_start_timing`: `println` | **42.7 M** | 1.11–1.16 ms to `main` | 45.0 M | **met** (-2.3 M margin) |
+| `app_frame_timing`: todo first frame cold | — | **17.158 ms** | 25 ms (gate 50 ms) | **met** |
+| `app_frame_timing`: todo first frame warm | — | **5.240 ms** | 20 ms | **met** |
+| `member_files_cost_per_file` | **80,212** / file | 4.37 us delta | 300,000 | **met** (D26 shared layered tables) |
+| `compile_timing` (128 shapes + instances) | **0** shapes over bound in instructions | 46 time-only misses at 11–20 % bg load | ≤ ×4.6 per ×4 | **met** (`index-calls` ×3.75–4.00, `iterable-loops` ×3.72–4.00, `collection-literals` ×3.83–4.00, `collection-classes` ×4.00–4.14, `collection-operators` ×3.98–4.11; all 10 construct records within ±2 %) |
+
 ### D20. Run-time costs, measured and bounded
 
 **Measured** (scratch programs; a Rust model of the generated code, `rustc -O`, best of seven; today's compiler, medians of nine interleaved `prism run`s, differences per operation):
@@ -707,6 +733,41 @@ The flag day's commit (5.4) changes the type of every list at once; everything t
 **Bounds** (`collection_timing.rs`, task group 9, release, on the reference machine; a miss is recorded, not loosened): `add` of an `Int` at most 3 ns amortized; `xs[i]` on an `ArrayList` through `List<Int>` at most 1.2 ns; a `for` over an `ArrayList` at most 1.0 ns an element; through another `List` class at most 10 ns an element plus one allocation per loop; `map` and `filter` at most 6 ns an element each; map `get` at most 25 ns for 8-byte `String` keys and 5 ns for `Int` keys; `put` of a new key at most twice the yardstick's insert; a `Comparable<Int>` call at most 1.5 ns. **`list_timing.rs`** (a million adds and a sum, startup included): 8.1 ms today, at most 12 ms after, against its 20 ms target.
 
 **Frames** (`app_frame_timing`, records of `error-unwinding`'s flip): `COUNTER_CLICK`, `TODO_TOGGLE`, `TODO_TYPING`, `COUNTER_EMPTY_CLICK` and `TODO_EMPTY_CLICK` within 2% of their records (the toggle frame's `count` over 1,000 items reads elements through `get` on an `ArrayList`: +1 to 2 µs, under 0.5%), and allocations equal (3, 3, 3, 0, 0); `TODO_RESIZE` within 3% (D14's interface calls, about +1%) and 0 allocations. A record that moves is rewritten with its reason in the commit that moves it, as the file says. Gate 3's 1 ms of processor time for a sustained frame: toggle 0.29 ms and typing 0.64 ms today; these bounds keep both under 0.66 ms.
+
+**Final measured D20 figures (post-deletion, `3753a6b3`, release, load 2.9–3.0, 84–85 % free memory, other processes 19–20 % of cores; no bound or record loosened):**
+
+*Operations (`collection_timing.rs`, 11 interleaved runs; `list_timing.rs`, 20 runs):*
+
+| Operation | Instructions | Wall time | Rust yardstick | Bound | Status & cause |
+|---|---|---|---|---|---|
+| `add` of an `Int`, amortized | 130.1 | **4.47 ns** | — | 3.0 ns | **MISSED** (interface call, growth copy, two `CheckInitialized` tests on `storage`, Tier 1 code; tracked in `ROADMAP.md`) |
+| `xs[i]` on `ArrayList` via `List<Int>` | 55.0 | **1.29 ns** | — | 1.2 ns | **MISSED** (fast-path raise-site shadow record + owned-result count pair + word unbox; tracked in `ROADMAP.md`) |
+| `xs[i]` on `ArrayList` via `MutableList<Int>` | 55.0 | **1.30 ns** | — | 1.2 ns | **MISSED** (same cause as `List<Int>`) |
+| `for` over `ArrayList` via `List`/`MutableList`/`Collection`/`Iterable`/`ArrayList` | 27.1 | **0.54–0.60 ns** | — | 1.0 ns | **met** (0 extra allocations; 14 total matching range loop) |
+| `for` over program's `List` (protocol) | 225.5 | **6.56 ns** | — | 10.0 ns | **met** (10,001 extra allocations: list + 10,000 iterators) |
+| `for` over `LinkedHashSet` | 390.5 | **11.93 ns** | — | 10.0 ns | **MISSED** (10,000 iterator allocations; `HashMapIterator.advance` calls `prism_rt_removed_word` per step + interface calls + `keyWords` refcount) |
+| `map` over 1,000 `Int`s, per element | 172.6 | **6.13 ns** | — | 6.0 ns | **MISSED** (borderline at 20 % bg load; 6.00 ns at 17 % load in 6.4; non-inline closure call + `ArrayList.add` per element) |
+| `filter` over 1,000 `Int`s, per element | 130.9 | **4.40 ns** | — | 6.0 ns | **met** |
+| map `get`, 8-byte `String` keys | 744.2 | **28.10 ns** | 8.0 ns (`HashMap::get`) | 25.0 ns | **MISSED** (`prism_rt_word_hash`/`_equals`, `findEntry` frame, Tier 1 code; tracked in `ROADMAP.md`) |
+| map `get`, `Int` keys | 435.1 | **13.53 ns** | 4.3 ns (`HashMap::get`) | 5.0 ns | **MISSED** (runtime word hash call instead of inline immediate hash + two frames; tracked in `ROADMAP.md`) |
+| map `put`, new `String` key (1,000 keys) | 1,960.7 | **67.57 ns** | 39.2 ns (`HashMap::insert`) | 78.3 ns (2× Rust) | **met** |
+| map `put`, new `Int` key (1,000 keys) | 827.7 | **29.22 ns** | 22.8 ns (`HashMap::insert`) | 45.5 ns (2× Rust) | **met** |
+| `Comparable<Int>.compareTo` call | 65.0 | **2.07 ns** | — | 1.5 ns | **MISSED** (tagged-immediate interface dispatch calls `prism_rt_word_descriptor` each call + `compare_int` + shadow record) |
+| 1M `add`s + sum (`collection_timing`) | 170.6 M (`main`) | **15.6 ms** (4.0 ms to `main`) | — | 12.0 ms | **MISSED** (~11.6 ms in `main` from `add`'s 130.1 instructions + 4.0 ms startup) |
+| 1M `add`s + sum (`list_timing`, 20 runs) | — | **15.459 ms** median (p90 16.270 ms) | — | 20.0 ms (`list_timing`) / 12.0 ms (D20) | **met** 20 ms `list_timing` target; **MISSED** D20's 12 ms target (same cause) |
+
+*Frames (`app_frame_timing.rs`, full 10 runs; 29 targets met, 1 missed, 0 undecided):*
+
+| Session | Median instructions | Delta vs record | Median allocs | Timing (perf cores / paced) | Status |
+|---|---|---|---|---|---|
+| `counter click` | 65,184 | -0.42 % (of 65,459) | 2 (rec 2) | median 0.003 ms, p99 0.005 ms (bounds 1 / 2 ms) | **met** |
+| `todo toggle` (back to back) | 3,707,898 | -0.13 % (of 3,712,766) | 2 (rec 2) | recompose 0.013 ms, p99 cpu 0.335 ms (bound 1 ms) | **met** |
+| `todo typing` (back to back) | 6,172,228 | +0.03 % (of 6,170,672) | 3 (rec 3) | recompose 0.177 ms, p99 cpu 0.683 ms (bound 1 ms) | **met** |
+| `todo toggle` (paced) | 3,715,622 | +0.08 % (of 3,712,766) | 2 (rec 2) | p99 0.895 ms (bound 8 ms) | **met** |
+| `todo typing` (paced) | 6,185,698 | +0.24 % (of 6,170,672) | 3 (rec 3) | p99 1.636 ms (bound 8 ms) | **met** |
+| `counter empty click` | 9,842 | +0.02 % (of 9,840) | 0 (rec 0) | — | **met** |
+| `todo empty click` | 1,491,896 | +0.02 % (of 1,491,532) | 0 (rec 0) | — | **met** |
+| `todo resize` | **19,416,939** | **+9.00 %** (of 17,814,261) | **0** (rec 0, 300/301) | p99 cpu 1.171 ms (bound 4 ms) | **MISSED** instruction record (~0.49 M lent-result/count pairs, ~0.25 M element class tests, ~0.45 M `ArrayList` loop machinery, ~0.04 M `measurables.size` interface call; record not loosened) |
 
 ### D21. Kotlin fidelity: the generator and its oracle
 
