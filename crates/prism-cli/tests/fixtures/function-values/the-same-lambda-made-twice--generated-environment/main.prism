@@ -46,6 +46,31 @@ fun makeNestedFn(n: Int?, f: escaping (() -> Int)?): () -> Int = {
 
 fun inner(x: Int): () -> Int = { x + 1 }
 
+// >32 fields (exceeds `Comparison::INLINE_BUDGET = 32`) so closure environment equality must
+// keep boxed-float comparison inline instead of falling back to IEEE `equality_glue`.
+struct BigFloatBox(
+    val a01: Int, val a02: Int, val a03: Int, val a04: Int,
+    val a05: Int, val a06: Int, val a07: Int, val a08: Int,
+    val a09: Int, val a10: Int, val a11: Int, val a12: Int,
+    val a13: Int, val a14: Int, val a15: Int, val a16: Int,
+    val a17: Int, val a18: Int, val a19: Int, val a20: Int,
+    val a21: Int, val a22: Int, val a23: Int, val a24: Int,
+    val a25: Int, val a26: Int, val a27: Int, val a28: Int,
+    val a29: Int, val a30: Int, val a31: Int, val a32: Int,
+    val a33: Int,
+    val d: Double,
+)
+
+fun makeBigBox(d: Double): BigFloatBox = BigFloatBox(
+    1, 2, 3, 4, 5, 6, 7, 8,
+    9, 10, 11, 12, 13, 14, 15, 16,
+    17, 18, 19, 20, 21, 22, 23, 24,
+    25, 26, 27, 28, 29, 30, 31, 32,
+    33, d,
+)
+
+fun makeBigCapture(box: BigFloatBox): () -> Double = { box.d + box.a33.toDouble() }
+
 fun main() {
     // 1. Nullable class with raising `equals`: compared by identity, never raises.
     val b1 = Boom()
@@ -89,4 +114,10 @@ fun main() {
     println(makeNestedFn(1, inner(5)) == makeNestedFn(1, inner(6)))
     println(makeNestedFn(1, null) == makeNestedFn(1, null))
     println(makeNestedFn(1, inner(5)) == makeNestedFn(1, null))
+
+    // 6. Large (>32-field) `Copy` struct holding a `Double`: `NaN == NaN` is true, `-0.0 == 0.0` is false.
+    println(makeBigCapture(makeBigBox(dNan)) == makeBigCapture(makeBigBox(dNan)))
+    println(makeBigCapture(makeBigBox(dNegZero)) == makeBigCapture(makeBigBox(dPosZero)))
+    println(makeBigCapture(makeBigBox(1.5)) == makeBigCapture(makeBigBox(1.5)))
+    println(makeBigCapture(makeBigBox(1.5)) == makeBigCapture(makeBigBox(2.5)))
 }

@@ -6135,7 +6135,7 @@ pub fn borrowing_function_locals(
 /// `Callee::Value(local)` (plus whole `Drop` / storage markers): a synchronous callee hold that
 /// never escapes this frame, so codegen retains heap closures inline without promoting frame or
 /// borrowing closures.
-fn callee_hold_function_locals(body: &Body) -> Vec<bool> {
+pub fn callee_hold_function_locals(body: &Body) -> Vec<bool> {
     let has_fn_temp = body.locals.iter().any(|(_, declaration)| {
         declaration.kind == LocalKind::Temporary && declaration.ty.is_function_value()
     });

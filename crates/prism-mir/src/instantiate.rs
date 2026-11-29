@@ -35,8 +35,19 @@ pub fn instantiate(body: &Body, type_arguments: &[Type], types: &TypeTable) -> B
         local.ty = local.ty.substitute(type_arguments);
     }
     if let Some(written) = &mut result.written_signature {
-        for ty in written {
-            *ty = ty.substitute(type_arguments);
+        let is_closure = result.owner.is_closure();
+        for (index, ty) in written.iter_mut().enumerate() {
+            if is_closure && index == 0 && matches!(ty, Type::Fn { .. }) {
+                *ty = substitute_written_closure_type(ty, type_arguments);
+            } else {
+                *ty = ty.map_parameters(&|parameter| {
+                    if parameter.is_class_parameter() || parameter.is_star() {
+                        None
+                    } else {
+                        type_arguments.get(parameter.index as usize).cloned()
+                    }
+                });
+            }
         }
     }
     let blocks: Vec<BasicBlock> = body
@@ -371,5 +382,41 @@ impl Instance<'_> {
                 terminator.clone()
             }
         }
+    }
+}
+
+/// Substitutes type arguments into a closure's written function type (`written_signature[0]`)
+/// without forging an erased `Any` signature: a type argument that mentions `Type::Any` may have
+/// been lowered from an interface (such as `Foo -> Any` or `List<String> -> Any`), so keeping its
+/// `Type::Parameter` un-substituted prevents the closure's runtime descriptor from falsely
+/// matching `is (Any) -> ...` or any unrelated interface.
+fn substitute_written_closure_type(ty: &Type, arguments: &[Type]) -> Type {
+    ty.map_parameters(&|parameter| {
+        if parameter.is_class_parameter() || parameter.is_star() {
+            return None;
+        }
+        let argument = arguments.get(parameter.index as usize)?;
+        if mentions_any(argument) {
+            None
+        } else {
+            Some(argument.clone())
+        }
+    })
+}
+
+fn mentions_any(ty: &Type) -> bool {
+    match ty {
+        Type::Any => true,
+        Type::Reference { inner, .. }
+        | Type::Nullable(inner)
+        | Type::Heap(inner)
+        | Type::Rc(inner)
+        | Type::List(inner) => mentions_any(inner),
+        Type::Struct { arguments, .. }
+        | Type::Enum { arguments, .. }
+        | Type::Class { arguments, .. }
+        | Type::Interface { arguments, .. } => arguments.iter().any(mentions_any),
+        Type::Fn { params, ret, .. } => params.iter().any(mentions_any) || mentions_any(ret),
+        _ => false,
     }
 }

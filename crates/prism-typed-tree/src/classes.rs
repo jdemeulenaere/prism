@@ -138,7 +138,7 @@ fn lower_body(body: &mut Body) {
     for (id, expression) in body.expressions.iter() {
         match &expression.kind {
             ExpressionKind::Closure { captures, .. } => {
-                if expression.ty.mentions_class() {
+                if expression.ty.mentions_class() || expression.ty.mentions_function_parameter() {
                     written.push((WrittenOf::Closure(id), expression.ty.clone()));
                 }
                 for capture in captures {
@@ -154,7 +154,10 @@ fn lower_body(body: &mut Body) {
             | ExpressionKind::Coerce {
                 kind: crate::tree::CoercionKind::Subtype,
                 ..
-            } if matches!(expression.ty, Type::Fn { .. }) && expression.ty.mentions_class() => {
+            } if matches!(expression.ty, Type::Fn { .. })
+                && (expression.ty.mentions_class()
+                    || expression.ty.mentions_function_parameter()) =>
+            {
                 written.push((WrittenOf::Closure(id), expression.ty.clone()));
             }
             _ => {}

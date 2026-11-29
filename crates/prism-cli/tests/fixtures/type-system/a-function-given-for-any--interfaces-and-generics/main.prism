@@ -2,10 +2,12 @@
 // run: 0
 import /prism/core
 import /prism/collections/list_of
+import /prism/compose/runtime/state
 
 // Unrelated interfaces in function types stay distinct in `is`/`as`/`as?` and `toString()`,
-// while star-projected generic class/interface function types match erased runtime fingerprints
-// (`shared-function-values` Group 3 review fix 2).
+// star-projected generic arguments match only in covariant positions (never contravariantly),
+// and closures inside generic functions never forge `(Any) -> ...` for erased interface arguments
+// (`shared-function-values` Group 3 review fixes).
 
 interface Foo {
     fun foo(): Int
@@ -22,6 +24,10 @@ class FooImpl(val n: Int) : Foo {
 class Box<T>(val value: T)
 
 fun namedFoo(x: Foo): Int = x.foo() + 1
+
+fun <T> wrap(f: escaping (T) -> Int): (T) -> Int = { x -> f(x) }
+
+fun <T> makeGetter(producer: escaping () -> T): () -> T = { producer() }
 
 fun main() {
     val f: (Foo) -> Int = { x -> x.foo() }
@@ -49,14 +55,72 @@ fun main() {
     println((ga as? () -> Bar) == null)
     println((ga as () -> Foo)().foo())
 
+    // Contravariant parameter positions must NOT collapse concrete generic arguments to `*`.
     val lf: (List<Int>) -> Int = { xs -> xs.size }
     val la: Any = lf
     println(la is (List<*>) -> Int)
     println(la is (Box<*>) -> Int)
-    println((la as (List<*>) -> Int)(listOf(10, 20, 30)))
 
     val bf: (Box<String>) -> Int = { b -> b.value.length }
     val ba: Any = bf
     println(ba is (Box<*>) -> Int)
     println(ba is (List<*>) -> Int)
+
+    val msf: (MutableState<Int>) -> Unit = { s -> s.value = 42 }
+    val msa: Any = msf
+    println(msa is (MutableState<*>) -> Unit)
+
+    // An actual star-projected parameter closure matches its star-projected test soundly.
+    val starList: (List<*>) -> Int = { xs -> xs.size }
+    val starListAny: Any = starList
+    println(starListAny is (List<*>) -> Int)
+    println((starListAny as (List<*>) -> Int)(listOf(10, 20, 30)))
+
+    val starBox: (Box<*>) -> Int = { _ -> 9 }
+    val starBoxAny: Any = starBox
+    println(starBoxAny is (Box<*>) -> Int)
+
+    // Covariant return positions soundly match star-projected tests.
+    val retList: () -> List<String> = { listOf("a", "b") }
+    val retListAny: Any = retList
+    println(retListAny is () -> List<*>)
+    println((retListAny as () -> List<*>)().size)
+
+    val retBox: () -> Box<String> = { Box("hi") }
+    val retBoxAny: Any = retBox
+    println(retBoxAny is () -> Box<*>)
+
+    val retState: () -> MutableState<Int> = { mutableStateOf(1) }
+    val retStateAny: Any = retState
+    println(retStateAny is () -> MutableState<*>)
+
+    // Closures inside generic functions: erased interface arguments never forge `(Any) -> ...`.
+    val wf: Any = wrap<Foo>({ x -> x.foo() })
+    println(wf is (Any) -> Int)
+    println(wf is (Bar) -> Int)
+    println(wf is (Foo) -> Int)
+
+    val wb: Any = wrap<Box<String>>({ b -> b.value.length })
+    println(wb is (Box<*>) -> Int)
+
+    val wi: Any = wrap<Int>({ x -> x + 1 })
+    println(wi is (Int) -> Int)
+    println((wi as (Int) -> Int)(41))
+
+    val wImpl: Any = wrap<FooImpl>({ x -> x.n })
+    println(wImpl is (FooImpl) -> Int)
+    println((wImpl as (FooImpl) -> Int)(FooImpl(8)))
+
+    val mgFoo: Any = makeGetter<Foo>({ FooImpl(7) })
+    println(mgFoo is () -> Any)
+
+    val mgFn: Any = makeGetter<(Foo) -> Int>({ namedFoo })
+    println(mgFn is () -> ((Any) -> Int))
+
+    val mgBox: Any = makeGetter<Box<String>>({ Box("ok") })
+    println(mgBox is () -> Box<*>)
+
+    val mgInt: Any = makeGetter<Int>({ 12 })
+    println(mgInt is () -> Int)
+    println((mgInt as () -> Int)())
 }

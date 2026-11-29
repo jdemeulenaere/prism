@@ -283,6 +283,9 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     !prism_mir::counts::has_external_fn_call(body),
                 );
             }
+            if counts.callee_hold_locals.is_empty() {
+                counts.callee_hold_locals = prism_mir::counts::callee_hold_function_locals(body);
+            }
         }
         let builder = FunctionBuilder::new(function, builder_context);
         let unreached = unreached_blocks(body);

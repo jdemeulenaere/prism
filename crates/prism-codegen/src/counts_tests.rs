@@ -1430,3 +1430,98 @@ fun callMutable(h: Mutable): Int = h.f()
         assert!(violations.is_empty(), "{:?}", violations);
     }
 }
+
+/// Regression test (`shared-function-values` Group 3 re-review finding 2): lowering a
+/// `MirPhase::Counted` file must recompute `counts.callee_hold_locals` so calling a function
+/// through `&F` retains heap closures without promoting borrowing or frame closures in both
+/// `Mode::all()` and `Mode::naive()`.
+#[test]
+fn counted_mir_callee_hold_does_not_promote_borrowing_closure() {
+    let source = r#"
+class Holder(var f: escaping () -> Int)
+
+fun callRef(r: &(() -> Int)): Int = r()
+
+fun callMutRef(r: &mut (() -> Int)): Int = r()
+
+fun runAll(): Int {
+    var acc = 10
+    val borrow = {
+        acc = acc + 5
+        acc
+    }
+    val a = callRef(&borrow)
+
+    val h = Holder({ 0 })
+    val s = "heap" + "!"
+    h.f = {
+        h.f = { 99 }
+        s.length
+    }
+    val b = callMutRef(&mut h.f)
+    val c = callMutRef(&mut h.f)
+    return a * 1000 + b * 100 + c
+}
+"#;
+    let mir = lower_source(source);
+    let base_files = crate::test_support::lower_files(&crate::test_support::bundled(&[]));
+    for mode in [Mode::all(), Mode::naive()] {
+        let counted = count_file(&mir, &mode, &Decisions::default());
+        let run_all_body = &counted.bodies[body_id(&counted, "runAll")];
+        let closure_locals = prism_mir::counts::classify_closure_locals(&counted, run_all_body);
+        let borrowing = prism_mir::counts::borrowing_function_locals(
+            &counted,
+            run_all_body,
+            &closure_locals,
+            !prism_mir::counts::has_external_fn_call(run_all_body),
+        );
+        assert!(
+            borrowing.iter().any(|&flag| flag),
+            "expected a genuine borrowing closure local in runAll:\n{}",
+            counted.dump()
+        );
+        let call_ref_body = &counted.bodies[body_id(&counted, "callRef")];
+        assert!(
+            prism_mir::counts::callee_hold_function_locals(call_ref_body)
+                .iter()
+                .any(|&flag| flag),
+            "expected a callee-hold temporary in callRef:\n{}",
+            counted.dump()
+        );
+        for (id, body) in counted.bodies.iter() {
+            let recorded = crate::record_candidates(body, &counted.types);
+            let violations = verify_counted(&counted, id, Some(&recorded), &crate::external_raises);
+            assert!(
+                violations.is_empty(),
+                "mode {:?}, {:?}: {}\n{}",
+                mode,
+                body.owner,
+                violations.join("\n"),
+                counted.dump()
+            );
+        }
+        let mut files = base_files.clone();
+        files.push(counted);
+        let program = crate::Program::compile(&files).expect("compile");
+        prism_runtime::unwind::hold_role_on_this_thread();
+        let run_all: extern "C" fn() -> i32 = unsafe {
+            std::mem::transmute_copy(
+                &program
+                    .function_address("main::runAll")
+                    .expect("runAll symbol"),
+            )
+        };
+        let _lock = prism_runtime::test_lock();
+        prism_runtime::start(Vec::new(), true);
+        let result = run_all();
+        let statistics = prism_runtime::allocation_statistics();
+        assert_eq!(prism_runtime::finish(), 0);
+        prism_runtime::start(Vec::new(), false);
+        assert_eq!(result, 15599, "mode {:?}", mode);
+        assert_eq!(
+            statistics.live_allocations, 0,
+            "mode {:?} leaked allocations: {:?}",
+            mode, statistics
+        );
+    }
+}

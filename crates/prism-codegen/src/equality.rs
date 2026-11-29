@@ -461,7 +461,10 @@ impl<'r, 'b, 'm, M: Module> Comparison<'r, 'b, 'm, M> {
             }
             return self.call_equals(ty, left, right);
         }
-        if self.charged || !is_aggregate(ty) {
+        // Boxed-float mode (D8 closure environment equality) always expands aggregates inline so
+        // large `Copy` structs never fall back to `#equals(T)`, which compares floats with IEEE
+        // `fcmp` (`NaN != NaN`, `-0.0 == 0.0`).
+        if self.charged || self.boxed_floats || !is_aggregate(ty) {
             return self.expand(ty, left, right);
         }
         match self.weight(ty, self.budget)? {

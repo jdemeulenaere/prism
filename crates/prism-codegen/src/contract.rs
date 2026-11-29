@@ -98,13 +98,13 @@ impl<'t> TypeFingerprints<'t> {
 
     /// The runtime type-test fingerprint of a canonical function type `ty` (D1 of
     /// `shared-function-values`): preserves written interface and class nominal identities (so
-    /// `(Foo) -> Int`, `(Bar) -> Int`, and `(Any) -> Int` are distinct) while erasing generic
-    /// class/interface type arguments (so `(List<Int>) -> Int` matches `is (List<*>) -> Int` and
-    /// `(Box<String>) -> Int` matches `is (Box<*>) -> Int`). Lowered classes `Rc<Struct(C)>` are
-    /// normalized back to `Class(C)` with empty arguments so written and lowered class mentions
-    /// always hash identically.
+    /// `(Foo) -> Int`, `(Bar) -> Int`, and `(Any) -> Int` are distinct), erases generic
+    /// class/interface arguments in covariant positions (so `() -> List<String>` matches
+    /// `is () -> List<*>`), and preserves concrete vs `*` arguments in contravariant positions
+    /// (so `(List<String>) -> Int` never falsely matches `is (List<*>) -> Int`, while an actual
+    /// `(List<*>) -> Int` closure does).
     pub fn function_type_fingerprint(&mut self, ty: &Type) -> ContentHash {
-        let erased = self.erased_function_type(ty);
+        let erased = self.erased_function_type(ty, true);
         if !erased.mentions_class() {
             return self.fingerprint(&erased);
         }
@@ -116,46 +116,69 @@ impl<'t> TypeFingerprints<'t> {
         hasher.finish()
     }
 
-    /// Normalizes a function type for runtime type-test fingerprinting: strips generic arguments
-    /// from class and interface mentions while preserving their nominal identities, converts any
-    /// lowered `Rc<Struct(C)>` class back to `Class(C)`, and normalizes `Fn` receiver/kinds.
-    fn erased_function_type(&self, ty: &Type) -> Type {
+    /// Normalizes a function type for runtime type-test fingerprinting respecting variance:
+    /// - In covariant positions (`covariant == true`, such as a function's return type), strips
+    ///   generic arguments from `Class` and `Interface` mentions so `() -> List<String>` matches
+    ///   `() -> List<*>`.
+    /// - In contravariant / invariant positions (`covariant == false`, such as a function's
+    ///   parameter or receiver types), keeps concrete generic arguments distinct from `*` so
+    ///   `(List<String>) -> Int` and `(MutableState<Int>) -> Unit` never match `(List<*>) -> Int`
+    ///   or `(MutableState<*>) -> Unit`.
+    /// - Converts lowered `Rc<Struct(C)>` classes back to `Class(C)` and normalizes `Fn`
+    ///   receiver/kinds.
+    fn erased_function_type(&self, ty: &Type, covariant: bool) -> Type {
         match ty {
-            Type::Nullable(inner) => Type::Nullable(Box::new(self.erased_function_type(inner))),
+            Type::Nullable(inner) => {
+                Type::Nullable(Box::new(self.erased_function_type(inner, covariant)))
+            }
             Type::Reference { mutable, inner } => Type::Reference {
                 mutable: *mutable,
-                inner: Box::new(self.erased_function_type(inner)),
+                inner: Box::new(self.erased_function_type(inner, !*mutable && covariant)),
             },
-            Type::Heap(inner) => Type::Heap(Box::new(self.erased_function_type(inner))),
+            Type::Heap(inner) => Type::Heap(Box::new(self.erased_function_type(inner, false))),
             Type::Rc(inner) => match inner.as_ref() {
                 Type::Struct { id, .. } if self.types.is_class(id) => Type::Class {
                     id: id.clone(),
                     arguments: Vec::new(),
                 },
-                other => Type::Rc(Box::new(self.erased_function_type(other))),
+                other => Type::Rc(Box::new(self.erased_function_type(other, false))),
             },
-            Type::List(inner) => Type::List(Box::new(self.erased_function_type(inner))),
+            Type::List(inner) => Type::List(Box::new(self.erased_function_type(inner, false))),
             Type::Struct { id, arguments } => Type::Struct {
                 id: id.clone(),
                 arguments: arguments
                     .iter()
-                    .map(|arg| self.erased_function_type(arg))
+                    .map(|arg| self.erased_function_type(arg, false))
                     .collect(),
             },
             Type::Enum { id, arguments } => Type::Enum {
                 id: id.clone(),
                 arguments: arguments
                     .iter()
-                    .map(|arg| self.erased_function_type(arg))
+                    .map(|arg| self.erased_function_type(arg, false))
                     .collect(),
             },
-            Type::Class { id, .. } => Type::Class {
+            Type::Class { id, arguments } => Type::Class {
                 id: id.clone(),
-                arguments: Vec::new(),
+                arguments: if covariant {
+                    Vec::new()
+                } else {
+                    arguments
+                        .iter()
+                        .map(|arg| self.erased_function_type(arg, false))
+                        .collect()
+                },
             },
-            Type::Interface { id, .. } => Type::Interface {
+            Type::Interface { id, arguments } => Type::Interface {
                 id: id.clone(),
-                arguments: Vec::new(),
+                arguments: if covariant {
+                    Vec::new()
+                } else {
+                    arguments
+                        .iter()
+                        .map(|arg| self.erased_function_type(arg, false))
+                        .collect()
+                },
             },
             Type::Fn {
                 is_compose,
@@ -167,10 +190,10 @@ impl<'t> TypeFingerprints<'t> {
                 receiver: false,
                 params: params
                     .iter()
-                    .map(|param| self.erased_function_type(param))
+                    .map(|param| self.erased_function_type(param, !covariant))
                     .collect(),
                 kinds: vec![prism_typed_tree::ParameterKind::Plain; params.len()],
-                ret: Box::new(self.erased_function_type(ret)),
+                ret: Box::new(self.erased_function_type(ret, covariant)),
             },
             other => other.clone(),
         }
