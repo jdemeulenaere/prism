@@ -76,7 +76,8 @@ pub use function_value::{
     prism_rt_closure_allocate, prism_rt_closure_discard, prism_rt_closure_discard_at,
     prism_rt_closure_drop, prism_rt_closure_equals, prism_rt_closure_hash, prism_rt_closure_move,
     prism_rt_closure_promote, prism_rt_closure_share, prism_rt_closure_text,
-    prism_rt_closure_trace, Descriptor, FrameClosure, FunctionValue, StaticClosure,
+    prism_rt_closure_trace, prism_rt_function_value_equals_at, Descriptor, FrameClosure,
+    FunctionValue, StaticClosure, FRAME_CLOSURE_KEPT_MESSAGE,
 };
 pub use functions::{
     runtime_function, RuntimeAddress, RuntimeFunction, RuntimeType, RUNTIME_FUNCTIONS,
@@ -89,7 +90,7 @@ pub use list::{
 pub use object::{
     object_report, prism_rt_object_allocate, prism_rt_object_allocate_zeroed,
     prism_rt_object_release, prism_rt_object_release_at, prism_rt_object_retain,
-    prism_rt_runtime_table, OBJECT_THREAD_MESSAGE,
+    prism_rt_runtime_table, FRAME_CLOSURE_RETAINED_MESSAGE, OBJECT_THREAD_MESSAGE,
 };
 pub use output::{
     finish, flush_output, format_bool, format_char, format_int, prism_rt_print_bool,

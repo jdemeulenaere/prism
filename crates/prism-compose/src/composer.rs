@@ -388,6 +388,7 @@ impl Composer {
                 let function = value.cast::<FunctionValue>();
                 debug_assert!((*function).is_in_frame(), "a framed value on the heap");
                 let moved = function.read().keep();
+                moved.assert_not_in_frame();
                 function.write(moved);
             }
             Ok(store_new(state, slot_type, value) as *const u8)
@@ -681,6 +682,11 @@ unsafe fn store(state: &mut State, slot_type: *const SlotType, value: *mut u8) -
 ///
 /// As for [`Composer::set_slot`].
 unsafe fn store_new(state: &mut State, slot_type: *const SlotType, value: *mut u8) -> *mut u8 {
+    if (*slot_type).equals.is_some_and(|equals| {
+        equals as usize == prism_runtime::prism_rt_function_value_equals_at as *const () as usize
+    }) {
+        (*value.cast::<FunctionValue>()).assert_not_in_frame();
+    }
     let frame = *state.frames.last().unwrap();
     let cursor = frame.slot_cursor as usize;
     let slots = &mut state.groups.get_mut(frame.group).unwrap().slots;

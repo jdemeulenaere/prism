@@ -65,7 +65,7 @@ use prism_object::{
 };
 use prism_object::{
     Location, ObjectHeader, RuntimeTable, TypeDescriptor, BOX_FLAG, DESTROYING_COUNT_WORD,
-    HEADER_SIZE, NEW_COUNT_WORD, OBJECT_ALIGNMENT, OBJECT_LAYOUT_VERSION, ONE_REFERENCE,
+    FRAME_BIT, HEADER_SIZE, NEW_COUNT_WORD, OBJECT_ALIGNMENT, OBJECT_LAYOUT_VERSION, ONE_REFERENCE,
     RUNTIME_TABLE_VERSION, STATIC_BIT,
 };
 use std::cell::Cell;
@@ -227,6 +227,22 @@ unsafe fn write_header(reference: *mut u8, descriptor: *const TypeDescriptor) ->
     reference
 }
 
+/// The message when a closure object in a frame reaches [`prism_rt_object_retain`] without
+/// being promoted (task 2.1b of `shared-function-values`).
+pub const FRAME_CLOSURE_RETAINED_MESSAGE: &str =
+    "allocation check: a frame closure was retained without promotion";
+
+/// Ends the program when a closure object in a frame is retained as an ordinary object: a
+/// frame closure must be promoted by [`crate::prism_rt_closure_share`] instead.
+#[cold]
+#[inline(never)]
+fn frame_closure_retained() -> ! {
+    if checking() {
+        crate::allocation::report_check_failure(FRAME_CLOSURE_RETAINED_MESSAGE)
+    }
+    crate::panic::report_fatal("internal error: a frame closure was retained without promotion")
+}
+
 /// Takes one more reference to the object `reference` refers to: what generated code does in
 /// place where it clones a share.
 ///
@@ -236,7 +252,11 @@ unsafe fn write_header(reference: *mut u8, descriptor: *const TypeDescriptor) ->
 #[no_mangle]
 pub unsafe extern "C" fn prism_rt_object_retain(reference: *mut u8) {
     let header = ObjectHeader::of(reference);
-    (*header).count = (*header).count.wrapping_add(ONE_REFERENCE);
+    let count = (*header).count;
+    if count & FRAME_BIT != 0 {
+        frame_closure_retained();
+    }
+    (*header).count = count.wrapping_add(ONE_REFERENCE);
 }
 
 /// Gives up one reference to the object `reference` refers to. If it was the last, the object

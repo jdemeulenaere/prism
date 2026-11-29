@@ -39,6 +39,22 @@ use prism_object::{
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+/// The message when a closure object in a frame reaches a runtime entry that keeps a function
+/// value without being promoted (task 2.1b of `shared-function-values`).
+pub const FRAME_CLOSURE_KEPT_MESSAGE: &str =
+    "allocation check: a frame closure was kept without promotion";
+
+/// Ends the program when a closure object in a frame reaches an entry that stores a function
+/// value beyond its frame.
+#[cold]
+#[inline(never)]
+fn frame_closure_kept() -> ! {
+    if crate::allocation::is_checking() {
+        crate::allocation::report_check_failure(FRAME_CLOSURE_KEPT_MESSAGE)
+    }
+    crate::panic::report_fatal("internal error: a frame closure was kept without promotion")
+}
+
 /// The descriptor of a closure written in Rust: a type descriptor followed by its closure
 /// table, as generated code lays out a closure's. For the runtimes' tests and test support,
 /// which build the function values program code would. Its objects hold `size` bytes that a
@@ -417,6 +433,20 @@ impl FunctionValue {
         (*ObjectHeader::of(self.reference)).count & FRAME_BIT != 0
     }
 
+    /// Ends the program when the value's object is still in a frame: every runtime entry that
+    /// keeps a function value must receive a heap or static object (task 2.1b of
+    /// `shared-function-values`).
+    ///
+    /// # Safety
+    ///
+    /// The value must be live.
+    #[inline(always)]
+    pub unsafe fn assert_not_in_frame(&self) {
+        if self.is_in_frame() {
+            frame_closure_kept();
+        }
+    }
+
     /// A share of the value, to keep: a heap object counted once more, a static object as it
     /// is, and an object in a frame promoted ([`prism_rt_closure_promote`]). The result is
     /// never in a frame.
@@ -526,6 +556,108 @@ pub unsafe extern "C" fn prism_rt_closure_share(reference: *mut u8) -> *mut u8 {
     reference
 }
 
+/// Copies `size <= 24` capture bytes from the 16-byte-aligned frame closure `reference` to the
+/// 16-byte-aligned heap closure `object` without calling `memcpy`, so the fast path of
+/// [`prism_rt_closure_promote`] and [`prism_rt_closure_move`] stays a leaf function with no
+/// stack frame.
+#[inline(always)]
+unsafe fn copy_small_captures(reference: *const u8, object: *mut u8, size: usize) {
+    match size {
+        4 => object.cast::<u32>().write(reference.cast::<u32>().read()),
+        8 => object.cast::<u64>().write(reference.cast::<u64>().read()),
+        12 => {
+            object.cast::<u64>().write(reference.cast::<u64>().read());
+            object
+                .add(8)
+                .cast::<u32>()
+                .write(reference.add(8).cast::<u32>().read());
+        }
+        16 => {
+            object.cast::<u64>().write(reference.cast::<u64>().read());
+            object
+                .add(8)
+                .cast::<u64>()
+                .write(reference.add(8).cast::<u64>().read());
+        }
+        24 => {
+            object.cast::<u64>().write(reference.cast::<u64>().read());
+            object
+                .add(8)
+                .cast::<u64>()
+                .write(reference.add(8).cast::<u64>().read());
+            object
+                .add(16)
+                .cast::<u64>()
+                .write(reference.add(16).cast::<u64>().read());
+        }
+        _ => {
+            let mut copied = 0usize;
+            while copied + 8 <= size {
+                object
+                    .add(copied)
+                    .cast::<u64>()
+                    .write(reference.add(copied).cast::<u64>().read());
+                copied += 8;
+            }
+            if copied + 4 <= size {
+                object
+                    .add(copied)
+                    .cast::<u32>()
+                    .write(reference.add(copied).cast::<u32>().read());
+                copied += 4;
+            }
+            while copied < size {
+                object.add(copied).write(reference.add(copied).read());
+                copied += 1;
+            }
+        }
+    }
+}
+
+/// Cold/slow path of [`prism_rt_closure_move`]: validates flags (ending the program on a
+/// borrowing or undescribed closure), allocates via the full allocator path (recording under
+/// `--check-allocations` or refilling the pool), and copies environments of any size.
+/// Declared `extern "C"` so the entry points tail-call it with no stack frame on their fast path.
+#[cold]
+#[inline(never)]
+unsafe extern "C" fn move_closure_slow(reference: *mut u8) -> *mut u8 {
+    let descriptor = (*ObjectHeader::of(reference)).descriptor;
+    let table = &*ClosureTable::of(descriptor);
+    if table.flags & closure::BORROWING != 0 || table.flags & closure::DESCRIBED == 0 {
+        crate::panic::report_fatal(
+            "internal error: a closure that borrows its frame, or holds a value with one owner, was kept by a share",
+        );
+    }
+    let object = crate::object::allocate(descriptor, table.site);
+    std::ptr::copy_nonoverlapping(reference.cast_const(), object, (*descriptor).size);
+    object
+}
+
+/// Cold/slow path of [`prism_rt_closure_promote`]: handles closures with counted captures
+/// (`drop.is_some()`), environments larger than 24 bytes, pool refills, checked runs, and
+/// invalid flag checks.
+/// Declared `extern "C"` so [`prism_rt_closure_promote`] tail-calls it with no stack frame.
+#[cold]
+#[inline(never)]
+unsafe extern "C" fn promote_closure_slow(reference: *mut u8) -> *mut u8 {
+    let object = move_closure_slow(reference);
+    let descriptor = (*ObjectHeader::of(object)).descriptor;
+    if (*descriptor).drop.is_none() {
+        return object;
+    }
+    for capture in (*ClosureTable::of(descriptor)).captures() {
+        let place = object.add(capture.offset as usize);
+        match capture.kind {
+            CAPTURE_STRING | CAPTURE_OBJECT => {
+                crate::object::prism_rt_object_retain(*place.cast::<*mut u8>())
+            }
+            CAPTURE_WORD => crate::word::prism_rt_word_retain(*place.cast::<u64>()),
+            _ => {}
+        }
+    }
+    object
+}
+
 /// Promotes the closure object in a frame `reference` refers to (D3): a new object of its
 /// descriptor on the heap, counted once, holding a copy of its captures with a share of each
 /// string, object and word among them. The frame object stays valid for its frame and keeps
@@ -539,18 +671,20 @@ pub unsafe extern "C" fn prism_rt_closure_share(reference: *mut u8) -> *mut u8 {
 /// `reference` must refer to a live closure object.
 #[no_mangle]
 pub unsafe extern "C" fn prism_rt_closure_promote(reference: *mut u8) -> *mut u8 {
-    let object = prism_rt_closure_move(reference);
-    for capture in table_of(object).captures() {
-        let place = object.add(capture.offset as usize);
-        match capture.kind {
-            CAPTURE_STRING | CAPTURE_OBJECT => {
-                crate::object::prism_rt_object_retain(*place.cast::<*mut u8>())
-            }
-            CAPTURE_WORD => crate::word::prism_rt_word_retain(*place.cast::<u64>()),
-            _ => {}
+    let descriptor = (*ObjectHeader::of(reference)).descriptor;
+    let table = &*ClosureTable::of(descriptor);
+    let size = (*descriptor).size;
+    if table.flags & (closure::BORROWING | closure::DESCRIBED) == closure::DESCRIBED
+        && (*descriptor).drop.is_none()
+        && size <= 24
+    {
+        let object = crate::object::allocate_quickly(descriptor);
+        if !object.is_null() {
+            copy_small_captures(reference.cast_const(), object, size);
+            return object;
         }
     }
-    object
+    promote_closure_slow(reference)
 }
 
 /// Moves the closure object in a frame `reference` refers to onto the heap: a new object of
@@ -568,14 +702,15 @@ pub unsafe extern "C" fn prism_rt_closure_promote(reference: *mut u8) -> *mut u8
 pub unsafe extern "C" fn prism_rt_closure_move(reference: *mut u8) -> *mut u8 {
     let descriptor = (*ObjectHeader::of(reference)).descriptor;
     let table = &*ClosureTable::of(descriptor);
-    if table.flags & closure::BORROWING != 0 || table.flags & closure::DESCRIBED == 0 {
-        crate::panic::report_fatal(
-            "internal error: a closure that borrows its frame, or holds a value with one owner, was kept by a share",
-        );
+    let size = (*descriptor).size;
+    if table.flags & (closure::BORROWING | closure::DESCRIBED) == closure::DESCRIBED && size <= 24 {
+        let object = crate::object::allocate_quickly(descriptor);
+        if !object.is_null() {
+            copy_small_captures(reference.cast_const(), object, size);
+            return object;
+        }
     }
-    let object = crate::object::allocate(descriptor, table.site);
-    std::ptr::copy_nonoverlapping(reference.cast_const(), object, (*descriptor).size);
-    object
+    move_closure_slow(reference)
 }
 
 /// Gives up the closure object `reference` refers to, for its one holder: a candidate the
@@ -1088,5 +1223,91 @@ mod tests {
         }
         drop(text);
         assert_eq!(crate::finish(), 0, "nothing is live");
+    }
+
+    fn run_in_child(test_name: &str, variable: &str, child: fn() -> !) -> std::process::Output {
+        if std::env::var_os(variable).is_some() {
+            child();
+        }
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test_name, "--nocapture", "--test-threads=1"])
+            .env(variable, "1")
+            .output()
+            .unwrap()
+    }
+
+    #[test]
+    fn retaining_a_frame_closure_directly_fails_the_allocation_check() {
+        let output = run_in_child(
+            "function_value::tests::retaining_a_frame_closure_directly_fails_the_allocation_check",
+            "PRISM_RUNTIME_FRAME_RETAIN_CHILD",
+            || {
+                crate::output::start(Vec::new(), true);
+                let descriptor = described(8, DESCRIBED, [capture(CAPTURE_BITS_64, 0)]);
+                let frame = FrameClosure::new(descriptor, 7u64);
+                unsafe { crate::object::prism_rt_object_retain(frame.value().reference) };
+                unreachable!()
+            },
+        );
+        assert_eq!(
+            output.status.code(),
+            Some(crate::ALLOCATION_CHECK_EXIT_STATUS)
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains(crate::FRAME_CLOSURE_RETAINED_MESSAGE),
+            "expected frame-closure retain message, got: {stderr}"
+        );
+    }
+
+    #[test]
+    fn retaining_a_frame_closure_as_a_word_fails_the_allocation_check() {
+        let output = run_in_child(
+            "function_value::tests::retaining_a_frame_closure_as_a_word_fails_the_allocation_check",
+            "PRISM_RUNTIME_FRAME_WORD_RETAIN_CHILD",
+            || {
+                crate::output::start(Vec::new(), true);
+                let descriptor = described(8, DESCRIBED, [capture(CAPTURE_BITS_64, 0)]);
+                let frame = FrameClosure::new(descriptor, 7u64);
+                unsafe { crate::word::prism_rt_word_retain(frame.value().reference as u64) };
+                unreachable!()
+            },
+        );
+        assert_eq!(
+            output.status.code(),
+            Some(crate::ALLOCATION_CHECK_EXIT_STATUS)
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains(crate::FRAME_CLOSURE_RETAINED_MESSAGE),
+            "expected frame-closure retain message, got: {stderr}"
+        );
+    }
+
+    #[test]
+    fn promoting_a_borrowing_closure_fails_fatally() {
+        let output = run_in_child(
+            "function_value::tests::promoting_a_borrowing_closure_fails_fatally",
+            "PRISM_RUNTIME_PROMOTE_BORROWING_CHILD",
+            || {
+                crate::output::start(Vec::new(), true);
+                let descriptor = described(
+                    8,
+                    DESCRIBED | closure::BORROWING,
+                    [capture(CAPTURE_ADDRESS, 0)],
+                );
+                let frame = FrameClosure::new(descriptor, 0x1000u64);
+                unsafe {
+                    let _ = frame.value().share();
+                }
+                unreachable!()
+            },
+        );
+        assert_eq!(output.status.code(), Some(crate::PANIC_EXIT_STATUS));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("borrows its frame"),
+            "expected borrowing-closure promotion error, got: {stderr}"
+        );
     }
 }

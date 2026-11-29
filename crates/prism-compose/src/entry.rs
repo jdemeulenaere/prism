@@ -38,6 +38,7 @@ fn or_misuse<T>(result: ComposeResult<T>) -> T {
 #[no_mangle]
 pub unsafe extern "C" fn prism_compose_start(content: *mut u8) -> u64 {
     let content = FunctionValue::from_reference(content);
+    content.assert_not_in_frame();
     raise_on_error(start(content.into()))
 }
 
@@ -49,6 +50,7 @@ pub unsafe extern "C" fn prism_compose_start(content: *mut u8) -> u64 {
 #[no_mangle]
 pub unsafe extern "C" fn prism_compose_set_content(composition: u64, content: *mut u8) {
     let content = FunctionValue::from_reference(content);
+    content.assert_not_in_frame();
     raise_on_error(set_content(composition, content.into()))
 }
 
@@ -62,8 +64,9 @@ pub unsafe extern "C" fn prism_compose_set_content(composition: u64, content: *m
 /// `content` must be a `compose () -> Unit` function value the caller gives up.
 #[no_mangle]
 pub unsafe extern "C" fn prism_compose_start_composable(content: *mut u8) -> u64 {
-    let content = RootContent::Composable(FunctionValue::from_reference(content));
-    raise_on_error(start(content))
+    let content = FunctionValue::from_reference(content);
+    content.assert_not_in_frame();
+    raise_on_error(start(RootContent::Composable(content)))
 }
 
 /// Replaces a composition's content by the composable `content`, a function value the
@@ -74,8 +77,9 @@ pub unsafe extern "C" fn prism_compose_start_composable(content: *mut u8) -> u64
 /// `content` must be a `compose () -> Unit` function value the caller gives up.
 #[no_mangle]
 pub unsafe extern "C" fn prism_compose_set_composable(composition: u64, content: *mut u8) {
-    let content = RootContent::Composable(FunctionValue::from_reference(content));
-    raise_on_error(set_content(composition, content))
+    let content = FunctionValue::from_reference(content);
+    content.assert_not_in_frame();
+    raise_on_error(set_content(composition, RootContent::Composable(content)))
 }
 
 /// Starts a composition of `content`: its handle, or the error of its first pass after the
@@ -178,6 +182,7 @@ pub extern "C" fn prism_compose_end_group(composer: u64) {
 #[no_mangle]
 pub unsafe extern "C" fn prism_compose_end_restart_group(composer: u64, restart: *mut u8) {
     let restart = FunctionValue::from_reference(restart);
+    restart.assert_not_in_frame();
     or_misuse(Composer(composer).end_restart_group(restart))
 }
 

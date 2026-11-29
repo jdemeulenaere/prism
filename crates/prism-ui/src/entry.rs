@@ -358,9 +358,9 @@ pub unsafe extern "C" fn prism_ui_run_app(
 ) {
     let width = i64::from(width);
     let height = i64::from(height);
-    let content = prism_compose::RootContent::Composable(
-        prism_runtime::FunctionValue::from_reference(content),
-    );
+    let content = prism_runtime::FunctionValue::from_reference(content);
+    content.assert_not_in_frame();
+    let content = prism_compose::RootContent::Composable(content);
     // Held for the call, which borrows it: the app releases the registration when it ends.
     let element_measurer =
         HandlerId(prism_compose::handlers::register_held(element_measurer.cast()).word());
@@ -526,14 +526,14 @@ mod tests {
             unreachable!()
         };
         // Given up by value, as `runApp` gives its content.
-        let mut content = std::mem::ManuallyDrop::new(content);
+        let content = std::mem::ManuallyDrop::new(content);
         let steps = crate::test_support::element_measurer();
         unsafe {
             prism_ui_run_app(
                 &(title.reference() as *const u8),
                 10,
                 10,
-                (&mut *content as *mut FunctionValue).cast(),
+                content.reference,
                 (&steps as *const FunctionValue).cast(),
                 std::ptr::null(),
             )
