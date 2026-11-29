@@ -279,7 +279,7 @@ fun takeUser(u: User) {}
 fun takePoint(p: Point) {}
 fun takeStack(s: Stack) {}
 fun paint(c: Color) {}
-fun run(f: () -> Int): Int = f()
+operator fun Buffer.invoke(): Int = 1
 fun next(): Int = 0
 ";
     let cases: &[(&str, &[&str])] = &[
@@ -313,7 +313,7 @@ fun next(): Int = 0
             &["v", "v"],
         ),
         (
-            "fun f(g: () -> Int): Int { val a = run(g); return g() }",
+            "fun f(g: Buffer): Int { take(g); return g() }",
             &["g", "g"],
         ),
         (

@@ -317,10 +317,18 @@ fn compositions_keep_what_their_content_borrows() {
     );
     assert!(replaced.starts_with("E5005 "), "{}", replaced);
     let stored = rendered(
+        "struct Counter(val n: Int, val name: String)\n\
+         struct App { val c: Composition }\n\
+         fun show(s: &Counter) { println(s.name) }\n\
+         fun main() { val s = Counter(0, \"c\"); val app = App(composition { show(s) }) }\n",
+    );
+    assert!(stored.starts_with("E5007 "), "{}", stored);
+    // A state is a shared object, captured by share (Reconciliation Finding 1 of
+    // `shared-function-values`), so storing a composition over it holds no borrow.
+    passes(
         "struct App { val c: Composition }\n\
          fun main() { val s = mutableStateOf(0); val app = App(composition { println(s.value) }) }\n",
     );
-    assert!(stored.starts_with("E5007 "), "{}", stored);
     passes(
         "fun wrap(content: compose () -> Unit): Composition = composition(content)\n\
          fun main() { val s = mutableStateOf(1); val c = wrap { println(s.value) }; s.value = 2; println(c.recompose()) }\n",

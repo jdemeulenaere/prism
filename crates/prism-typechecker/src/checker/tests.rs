@@ -1528,10 +1528,10 @@ fn copy_and_clone_tables_cover_every_kind_of_type() {
         (Type::String, false, true),
         (nullable(Type::Int), true, true),
         (nullable(Type::String), false, true),
-        (nullable(function.clone()), false, false),
+        (nullable(function.clone()), false, true),
         (heap(Type::Int), false, true),
-        (heap(function.clone()), false, false),
-        (function, false, false),
+        (heap(function.clone()), false, true),
+        (function, false, true),
         (
             Type::Parameter(prism_typed_tree::TypeParameter {
                 index: 0,

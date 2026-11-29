@@ -228,6 +228,38 @@ impl Builder<'_> {
         })
     }
 
+    /// Whether calling the function value at `place` (from `value`) must retain a temporary share
+    /// for the duration of the call so a write to the field, cell, element, or global while the
+    /// closure runs cannot free it mid-call.
+    ///
+    /// A plain non-cell local or a bare `&F` / `&mut F` dereference cannot be overwritten during
+    /// the call (and may hold a borrowing closure), so it is called in place.
+    fn callee_needs_share(&self, mut value: ExpressionId, place: &Place) -> bool {
+        loop {
+            match self.expression(value).kind {
+                ExpressionKind::TopLevelValue(_) => return true,
+                ExpressionKind::SmartCast { place: inner }
+                | ExpressionKind::Share { place: inner }
+                | ExpressionKind::Move { place: inner }
+                | ExpressionKind::Copy { place: inner } => value = inner,
+                _ => break,
+            }
+        }
+        let mut ty = self.locals[place.local].ty.clone();
+        for projection in &place.projections {
+            match projection {
+                Projection::Field(_) | Projection::Index(_) => return true,
+                Projection::Deref if matches!(ty, Type::Rc(_)) => return true,
+                _ => {}
+            }
+            ty = match crate::types::projection_type(&ty, *projection, self.types) {
+                Some(next) => next,
+                None => return false,
+            };
+        }
+        false
+    }
+
     /// [`Self::lower_call`] once the call's scope is decided.
     fn lower_call_operands_and_call(
         &mut self,
@@ -242,7 +274,17 @@ impl Builder<'_> {
             TreeCallee::External(path) => Callee::External(path.clone()),
             TreeCallee::Builtin(builtin) => Callee::Builtin(*builtin),
             TreeCallee::Value(value) => {
-                Callee::Value(self.place(*value), self.expression(*value).span)
+                let place = self.place(*value);
+                let value_span = self.expression(*value).span;
+                let place = if self.current.is_some() && self.callee_needs_share(*value, &place) {
+                    let ty = self.place_type(&place);
+                    let share = self.new_temporary(ty, value_span);
+                    self.share_into(Place::local(share), place, value_span);
+                    Place::local(share)
+                } else {
+                    place
+                };
+                Callee::Value(place, value_span)
             }
             TreeCallee::Dispatched(dispatch) => Callee::Dispatched(dispatch.clone()),
         };

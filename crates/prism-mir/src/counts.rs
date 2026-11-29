@@ -973,9 +973,22 @@ pub struct BodyCounts {
     pub skipped_drops: Vec<bool>,
     /// Single-write frame or static closure locals of the body (empty when none).
     pub closure_locals: Vec<FrameClosureKind>,
+    /// Locals that may hold a borrowing closure (empty when none): any local written a
+    /// `ClosurePlace::Borrowing` closure, and any frame local that receives it via a
+    /// frame-local share or transfer (Group-3 bridge until Group 4 replaces `Plain` with
+    /// `inline`).
+    pub borrowing_locals: Vec<bool>,
 }
 
 impl BodyCounts {
+    /// Whether `local` may hold a borrowing closure in this frame.
+    #[inline]
+    pub fn is_borrowing_local(&self, local: LocalId) -> bool {
+        self.borrowing_locals
+            .get(local.0 as usize)
+            .copied()
+            .unwrap_or(false)
+    }
     /// Whether `local` is lent by the pass's decisions.
     #[inline]
     pub fn is_lent(&self, local: LocalId) -> bool {
@@ -1199,12 +1212,15 @@ pub fn body_counts_in(
     mark_lent_arguments(body, &mut lent);
     let closure_locals = classify_closure_locals(file, body);
     mark_lent_closures(body, &closure_locals, &mut lent);
+    let borrowing_locals =
+        borrowing_function_locals(file, body, &closure_locals, !has_external_fn_call(body));
     if mode.is_naive() {
         return BodyCounts {
             lent,
             handed_shares: Vec::new(),
             skipped_drops: Vec::new(),
             closure_locals,
+            borrowing_locals,
         };
     }
     with_scratch(|scratch| {
@@ -1249,6 +1265,7 @@ pub fn body_counts_in(
             handed_shares,
             skipped_drops,
             closure_locals,
+            borrowing_locals,
         }
     })
 }
@@ -5867,16 +5884,123 @@ fn check_lent(file: &MirFile, body: &Body, recorded: Option<&[bool]>) -> Vec<Str
     violations
 }
 
-/// Enforces the promoting-share and frame-closure safety invariants on counted MIR (D2 and D3
-/// of `shared-function-values`):
+/// Whether `body` contains any `Callee::External` call taking a by-value function parameter.
+pub fn has_external_fn_call(body: &Body) -> bool {
+    body.blocks.iter().any(|(_, block)| {
+        matches!(
+            &block.terminator.kind,
+            TerminatorKind::Call {
+                callee: Callee::External(_),
+                parameters,
+                ..
+            } if parameters.iter().any(|ty| ty.is_function_value())
+        )
+    })
+}
+
+/// Computes the transitive set of locals in `body` that may hold a borrowing closure:
+/// every local written a `ClosurePlace::Borrowing` closure (and, when
+/// `include_plain_arguments` is true, every non-`escaping` function-typed argument), and
+/// every non-return local that receives one through a frame-local share or simple transfer
+/// (`Use`, `Subtype`, `WrapNullable`). Empty when the body has no seeds.
 ///
-/// - a framed closure local (`ClosurePlace::Described`, non-borrowed) never reaches an owned
-///   position (store, return place, aggregate, owned capture, box, non-lending call parameter
-///   other than `KeepValue` argument 1) without a promoting `Rvalue::Share`;
-/// - a borrowing closure (`ClosurePlace::Borrowing`) is never passed to `Rvalue::Share` or
-///   `KeepValue`;
-/// - a lent or framed function value is never boxed to `Any` or stored without a promoting
-///   `Rvalue::Share`.
+/// Linear in the body's locals and statements: one scan collects seeds and edges, then a
+/// worklist propagates through edges in O(|locals| + |edges|).
+pub fn borrowing_function_locals(
+    file: &MirFile,
+    body: &Body,
+    closure_locals: &[FrameClosureKind],
+    include_plain_arguments: bool,
+) -> Vec<bool> {
+    // Fast path: check whether the body has any function-typed local at all.
+    let has_fn = !closure_locals.is_empty()
+        || body
+            .locals
+            .iter()
+            .any(|(_, decl)| decl.ty.is_function_value());
+    if !has_fn {
+        return Vec::new();
+    }
+    let mut borrowing: Vec<bool> = Vec::new();
+    let mut seed_queue: Vec<LocalId> = Vec::new();
+    if include_plain_arguments {
+        for (local, decl) in body.locals.iter() {
+            if decl.kind == LocalKind::Argument
+                && decl.ty.is_function_value()
+                && !decl.parameter_kind.is_escaping()
+            {
+                if borrowing.is_empty() {
+                    borrowing.resize(body.locals.len(), false);
+                }
+                borrowing[local.0 as usize] = true;
+                seed_queue.push(local);
+            }
+        }
+    }
+    for (_, data) in body.blocks.iter() {
+        for statement in &data.statements {
+            if let StatementKind::Assign(place, rvalue) = &statement.kind {
+                if place.projections.is_empty() {
+                    if let Rvalue::Closure { body: closure, .. } = &**rvalue {
+                        if closure_place(file, *closure) == ClosurePlace::Borrowing {
+                            if borrowing.is_empty() {
+                                borrowing.resize(body.locals.len(), false);
+                            }
+                            if !borrowing[place.local.0 as usize] {
+                                borrowing[place.local.0 as usize] = true;
+                                seed_queue.push(place.local);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if borrowing.is_empty() {
+        return borrowing;
+    }
+    // Propagate along frame-local copies/shares so `val g = f; val h = g` is recognized
+    // uniformly in both `all` and `naive` counting modes (and checked by `check_function_values`).
+    let mut edges: Vec<Vec<LocalId>> = vec![Vec::new(); body.locals.len()];
+    for (_, data) in body.blocks.iter() {
+        for statement in &data.statements {
+            let StatementKind::Assign(place, rvalue) = &statement.kind else {
+                continue;
+            };
+            if !place.projections.is_empty() || place.local == LocalId::RETURN {
+                continue;
+            }
+            if !body.locals[place.local].ty.is_function_value() {
+                continue;
+            }
+            let source = match &**rvalue {
+                Rvalue::Share(of) if !of.projections.contains(&Projection::Deref) => Some(of.local),
+                Rvalue::Use(operand) | Rvalue::Subtype(operand) | Rvalue::WrapNullable(operand) => {
+                    operand
+                        .place()
+                        .filter(|of| !of.projections.contains(&Projection::Deref))
+                        .map(|of| of.local)
+                }
+                _ => None,
+            };
+            if let Some(src) = source {
+                if src != place.local {
+                    edges[src.0 as usize].push(place.local);
+                }
+            }
+        }
+    }
+    while let Some(local) = seed_queue.pop() {
+        for &target in &edges[local.0 as usize] {
+            if !borrowing[target.0 as usize] {
+                borrowing[target.0 as usize] = true;
+                seed_queue.push(target);
+            }
+        }
+    }
+    borrowing
+}
+
 pub(crate) fn check_function_values(file: &MirFile, body: &Body) -> Vec<String> {
     let has_fn = body
         .locals
@@ -5895,25 +6019,10 @@ pub(crate) fn check_function_values(file: &MirFile, body: &Body) -> Vec<String> 
         body.locals[local].ty.is_function_value() && (body.is_lent(local) || is_framed(local))
     };
 
-    // Any local that is ever written a borrowing closure (`ClosurePlace::Borrowing`) must never
-    // reach `Rvalue::Share` or `KeepValue`, even when written more than once or borrowed.
-    let mut borrowing_locals: Vec<bool> = Vec::new();
-    for (_, data) in body.blocks.iter() {
-        for statement in &data.statements {
-            if let StatementKind::Assign(place, rvalue) = &statement.kind {
-                if place.projections.is_empty() {
-                    if let Rvalue::Closure { body: closure, .. } = &**rvalue {
-                        if closure_place(file, *closure) == ClosurePlace::Borrowing {
-                            if borrowing_locals.is_empty() {
-                                borrowing_locals.resize(body.locals.len(), false);
-                            }
-                            borrowing_locals[place.local.0 as usize] = true;
-                        }
-                    }
-                }
-            }
-        }
-    }
+    // Any local that may hold a borrowing closure (`ClosurePlace::Borrowing`, directly or via
+    // a frame-local copy/share in Group 3) must never reach an owned/escaping position or
+    // `KeepValue`.
+    let borrowing_locals = borrowing_function_locals(file, body, &closure_kinds, false);
     let is_borrowing = |local: LocalId| {
         borrowing_locals
             .get(local.0 as usize)
@@ -5936,11 +6045,17 @@ pub(crate) fn check_function_values(file: &MirFile, body: &Body) -> Vec<String> 
                 Rvalue::Use(_) | Rvalue::Subtype(_) | Rvalue::WrapNullable(_)
             ) && place.projections.is_empty()
                 && place.local != LocalId::RETURN;
+            let is_frame_local_share = place.projections.is_empty()
+                && place.local != LocalId::RETURN
+                && matches!(
+                    body.locals[place.local].kind,
+                    LocalKind::User | LocalKind::Temporary
+                );
             match &**rvalue {
                 Rvalue::Share(of) => {
-                    if direct_local(of).is_some_and(is_borrowing) {
+                    if !is_frame_local_share && direct_local(of).is_some_and(is_borrowing) {
                         violations.push(format!(
-                            "bb{}[{}]: shares the borrowing closure _{}, which must never be promoted",
+                            "bb{}[{}]: shares the borrowing closure _{} into a non-local place, which must never be promoted",
                             block.0, index, of.local.0
                         ));
                     }

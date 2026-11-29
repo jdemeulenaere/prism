@@ -584,6 +584,28 @@ pub unsafe extern "C" fn prism_rt_closure_share(reference: *mut u8) -> *mut u8 {
     reference
 }
 
+/// Writes to `destination` a promoting share of the function value (or `null`) at `source`:
+/// the clone glue of every function type and nullable function type (D3 of
+/// `shared-function-values`).
+///
+/// # Safety
+///
+/// `source` must hold a live closure object reference or null, and `destination` must be
+/// valid for writing a pointer.
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_closure_share_at(
+    destination: *mut *mut u8,
+    source: *const *mut u8,
+) {
+    let reference = *source;
+    let shared = if reference.is_null() {
+        reference
+    } else {
+        prism_rt_closure_share(reference)
+    };
+    destination.write(shared);
+}
+
 /// Copies `size <= 24` capture bytes from the 16-byte-aligned frame closure `reference` to the
 /// 16-byte-aligned heap closure `object` without calling `memcpy`, so the fast path of
 /// [`prism_rt_closure_promote`] and [`prism_rt_closure_move`] stays a leaf function with no

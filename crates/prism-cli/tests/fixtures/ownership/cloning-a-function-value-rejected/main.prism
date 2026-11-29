@@ -1,4 +1,17 @@
-// expect: E4018
-fun f(g: () -> Unit) {
+// expect: ok
+// run: 0
+// Function values are shared (`Clone`, D3 of `shared-function-values`): `.clone()` takes a share.
+import /prism/core
+
+fun f(g: escaping () -> Int): Int {
     val h = g.clone()
+    return g() + h()
+}
+
+fun main() {
+    val prefix = "hi" + "!"
+    val base = { prefix.length + 1 }
+    val copy = base.clone()
+    println(copy())
+    println(f(base))
 }

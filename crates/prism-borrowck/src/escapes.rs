@@ -48,12 +48,14 @@ pub(crate) fn check_escapes(
     let mut escaped = HashSet::new();
     let mut cursor = flow.cursor(body);
     let mut errors = Vec::new();
+    let (closures, shared_from) = temporary_origins(body);
     let checker = Escapes {
         file,
         body,
         borrows,
         flow: &flow.analysis,
-        closures: temporary_closures(body),
+        closures,
+        shared_from,
     };
     let function_parameters = borrows
         .inputs
@@ -231,6 +233,7 @@ pub(crate) fn check_escapes(
                     .map_or(Value::Other, |place| Value::Local(place.local)),
                 operand_span(operand, statement.span),
             ),
+            Rvalue::Share(place) => (Value::Local(place.local), statement.span),
             Rvalue::Closure { body, captures } => (Value::Closure(*body, captures), statement.span),
             _ => (Value::Other, statement.span),
         };
@@ -264,11 +267,21 @@ struct Escapes<'a> {
     /// The closure each temporary is first assigned, so finding a value's closure takes
     /// constant time at each of a body's escapes.
     closures: HashMap<LocalId, (BodyId, &'a [Capture])>,
+    /// The source local each share temporary was first shared from (`_tmp = share _src`), so
+    /// capture diagnostics name the user binding rather than the temporary.
+    shared_from: HashMap<LocalId, LocalId>,
 }
 
-/// The closure each temporary of `body` is first assigned, in block and statement order.
-fn temporary_closures(body: &Body) -> HashMap<LocalId, (BodyId, &[Capture])> {
+/// The closure and share-source origins of each temporary of `body`, in block and statement order.
+#[allow(clippy::type_complexity)]
+fn temporary_origins(
+    body: &Body,
+) -> (
+    HashMap<LocalId, (BodyId, &[Capture])>,
+    HashMap<LocalId, LocalId>,
+) {
     let mut closures: HashMap<LocalId, (BodyId, &[Capture])> = HashMap::new();
+    let mut shared_from: HashMap<LocalId, LocalId> = HashMap::new();
     for (_, block) in body.blocks.iter() {
         for statement in &block.statements {
             let StatementKind::Assign(place, rvalue) = &statement.kind else {
@@ -280,19 +293,30 @@ fn temporary_closures(body: &Body) -> HashMap<LocalId, (BodyId, &[Capture])> {
             if body.locals[local].kind != LocalKind::Temporary {
                 continue;
             }
-            let closure = match rvalue.as_ref() {
+            match rvalue.as_ref() {
                 Rvalue::Closure {
                     body: closure,
                     captures,
-                } => Some((*closure, captures.as_slice())),
-                _ => None,
-            };
-            if let Some(closure) = closure {
-                closures.entry(local).or_insert(closure);
+                } => {
+                    closures
+                        .entry(local)
+                        .or_insert((*closure, captures.as_slice()));
+                }
+                Rvalue::Share(source) if source.projections.is_empty() => {
+                    if let Some(&closure) = closures.get(&source.local) {
+                        closures.entry(local).or_insert(closure);
+                    }
+                    let origin = shared_from
+                        .get(&source.local)
+                        .copied()
+                        .unwrap_or(source.local);
+                    shared_from.entry(local).or_insert(origin);
+                }
+                _ => {}
             }
         }
     }
-    closures
+    (closures, shared_from)
 }
 
 impl Escapes<'_> {
@@ -367,8 +391,14 @@ impl Escapes<'_> {
                 // A moved input (a `&mut` reference) no longer holds its items where the closure
                 // escapes, so it is matched by its local.
                 Capture::Owned(Operand::Copy(place, span) | Operand::Move(place, span)) => {
+                    let origin = self
+                        .shared_from
+                        .get(&place.local)
+                        .copied()
+                        .unwrap_or(place.local);
                     (self.flow.capture_items(state, capture).contains(&index)
-                        || item == Item::Input(place.local))
+                        || item == Item::Input(place.local)
+                        || item == Item::Input(origin))
                     .then(|| {
                         let widening = self
                             .file
@@ -376,7 +406,7 @@ impl Escapes<'_> {
                             .get(body)
                             .and_then(|closure| closure.capture_widenings.get(position))
                             .and_then(Option::as_ref);
-                        (self.body.locals[place.local].name.clone(), *span, widening)
+                        (self.body.locals[origin].name.clone(), *span, widening)
                     })
                 }
                 _ => None,

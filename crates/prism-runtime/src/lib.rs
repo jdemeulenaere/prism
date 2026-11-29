@@ -74,9 +74,9 @@ pub use double::format_double;
 pub use function_value::{
     prism_rt_closure_allocate, prism_rt_closure_discard, prism_rt_closure_discard_at,
     prism_rt_closure_drop, prism_rt_closure_equals, prism_rt_closure_hash, prism_rt_closure_move,
-    prism_rt_closure_promote, prism_rt_closure_share, prism_rt_closure_text,
-    prism_rt_closure_trace, prism_rt_function_value_equals_at, Descriptor, FrameClosure,
-    FunctionValue, StaticClosure, FRAME_CLOSURE_KEPT_MESSAGE,
+    prism_rt_closure_promote, prism_rt_closure_share, prism_rt_closure_share_at,
+    prism_rt_closure_text, prism_rt_closure_trace, prism_rt_function_value_equals_at, Descriptor,
+    FrameClosure, FunctionValue, StaticClosure, FRAME_CLOSURE_KEPT_MESSAGE,
 };
 pub use functions::{
     runtime_function, RuntimeAddress, RuntimeFunction, RuntimeType, RUNTIME_FUNCTIONS,

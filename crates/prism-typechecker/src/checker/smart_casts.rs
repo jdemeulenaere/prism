@@ -159,6 +159,7 @@ impl TypeChecker {
                 | ExpressionKind::SmartCast { place: next }
                 | ExpressionKind::Move { place: next }
                 | ExpressionKind::Copy { place: next }
+                | ExpressionKind::Share { place: next }
                 | ExpressionKind::Coerce { value: next, .. }
                 | ExpressionKind::Temporary { value: next }
                 | ExpressionKind::Borrow {
@@ -294,6 +295,7 @@ impl TypeChecker {
                 | ExpressionKind::NonNullPayload { nullable: next }
                 | ExpressionKind::Move { place: next }
                 | ExpressionKind::Copy { place: next }
+                | ExpressionKind::Share { place: next }
                 | ExpressionKind::Borrow { place: next, .. } => *next,
                 _ => return,
             };
@@ -431,6 +433,7 @@ impl TypeChecker {
                 | ExpressionKind::SmartCast { place: next }
                 | ExpressionKind::Move { place: next }
                 | ExpressionKind::Copy { place: next }
+                | ExpressionKind::Share { place: next }
                 | ExpressionKind::Borrow { place: next, .. }
                 | ExpressionKind::Coerce { value: next, .. } => *next,
                 ExpressionKind::NonNullPayload { nullable } => {
@@ -491,7 +494,9 @@ impl TypeChecker {
         let mut operand = operand;
         loop {
             match self.builder.kind(operand) {
-                ExpressionKind::Move { place } | ExpressionKind::Copy { place } => {
+                ExpressionKind::Move { place }
+                | ExpressionKind::Copy { place }
+                | ExpressionKind::Share { place } => {
                     operand = *place;
                 }
                 ExpressionKind::Borrow { place, .. } => operand = *place,
@@ -830,8 +835,9 @@ impl TypeChecker {
             return false;
         }
         let mut place = value;
-        while let ExpressionKind::Move { place: inner } | ExpressionKind::Copy { place: inner } =
-            self.builder.kind(place)
+        while let ExpressionKind::Move { place: inner }
+        | ExpressionKind::Copy { place: inner }
+        | ExpressionKind::Share { place: inner } = self.builder.kind(place)
         {
             place = *inner;
         }
@@ -903,6 +909,7 @@ impl TypeChecker {
             current = match self.builder.kind(current) {
                 ExpressionKind::Move { place: inner }
                 | ExpressionKind::Copy { place: inner }
+                | ExpressionKind::Share { place: inner }
                 | ExpressionKind::Coerce { value: inner, .. } => *inner,
                 _ => break,
             };

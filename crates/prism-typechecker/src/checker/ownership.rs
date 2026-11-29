@@ -1651,8 +1651,9 @@ impl TypeChecker {
             (None, receiver)
         };
         let place = self.peel_reference_nodes(base);
-        // `.clone()` of a class value is the share a consuming use takes (D4 of `classes`).
-        if cloned.is_object_type() {
+        // `.clone()` of a class value or a function value is the share a consuming use takes
+        // (D4 of `classes`, D3 of `shared-function-values`).
+        if cloned.is_object_type() || cloned.is_function_value() {
             let shared = self.consume(place);
             return if nullable {
                 self.close_chain(joined, shared, SafeNavigationOrigin::Written, span)

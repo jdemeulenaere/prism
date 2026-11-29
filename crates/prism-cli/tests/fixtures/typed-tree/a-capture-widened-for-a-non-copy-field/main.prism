@@ -1,3 +1,5 @@
 // expect: ok
-struct User { val id: Int, val name: List<Int> }
-fun f(u: User): () -> Int = { u.name.size + u.id }
+struct Tag { val n: Int }
+struct User { val id: Int, val name: Tag }
+fun size(t: &Tag): Int = t.n
+fun f(u: User): () -> Int = { size(u.name) + u.id }

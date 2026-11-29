@@ -294,7 +294,9 @@ pub(crate) fn decide_durability(
     for (borrow, local) in moved {
         let ty = body.expressions[local].ty.clone();
         let span = body.expressions[local].span;
-        let kind = if types.is_copy(&ty) {
+        let kind = if ty.is_shared_value() {
+            ExpressionKind::Share { place: local }
+        } else if types.is_copy(&ty) {
             ExpressionKind::Copy { place: local }
         } else {
             ExpressionKind::Move { place: local }
@@ -409,7 +411,8 @@ impl Walk<'_> {
                     match &body.expressions[value].kind {
                         ExpressionKind::Coerce { value: inner, .. }
                         | ExpressionKind::SmartCast { place: inner }
-                        | ExpressionKind::Move { place: inner } => value = *inner,
+                        | ExpressionKind::Move { place: inner }
+                        | ExpressionKind::Share { place: inner } => value = *inner,
                         ExpressionKind::Closure { captures, .. } => {
                             self.content_captures.insert(
                                 value,
@@ -501,9 +504,9 @@ impl Walk<'_> {
             ExpressionKind::Coerce { value, .. } | ExpressionKind::Temporary { value } => {
                 self.value_origin(*value)
             }
-            ExpressionKind::Copy { place } | ExpressionKind::Move { place } => {
-                self.value_origin(*place)
-            }
+            ExpressionKind::Copy { place }
+            | ExpressionKind::Move { place }
+            | ExpressionKind::Share { place } => self.value_origin(*place),
             // A narrowed optional reference points where the nullable holding it does.
             ExpressionKind::SmartCast { place } => self.value_origin(*place),
             ExpressionKind::Literal(prism_ast::Literal::Null)
@@ -712,6 +715,7 @@ impl Walk<'_> {
             }
             ExpressionKind::Copy { place }
             | ExpressionKind::Move { place }
+            | ExpressionKind::Share { place }
             | ExpressionKind::SmartCast { place } => self.held(*place),
             ExpressionKind::Local(local) => match &self.origins[local.0 as usize] {
                 Origin::Durable | Origin::HoldsDurable => Ok(()),
@@ -821,6 +825,7 @@ impl Walk<'_> {
             }
             ExpressionKind::Copy { place }
             | ExpressionKind::Move { place }
+            | ExpressionKind::Share { place }
             | ExpressionKind::SmartCast { place } => self.held_function(*place),
             ExpressionKind::Closure { captures, .. } => {
                 for capture in captures {
@@ -904,6 +909,7 @@ impl Walk<'_> {
             | ExpressionKind::Borrow { place: value, .. }
             | ExpressionKind::Copy { place: value }
             | ExpressionKind::Move { place: value }
+            | ExpressionKind::Share { place: value }
             | ExpressionKind::SmartCast { place: value }
             | ExpressionKind::Deref { pointer: value } => self.text(*value),
             ExpressionKind::Local(local) => Some(self.local_name(*local)),

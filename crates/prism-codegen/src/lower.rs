@@ -194,9 +194,6 @@ pub(crate) struct BodyLowering<'a, 'm, M: Module> {
     /// blocks it raises to, were lowered with the drop of the old value before it
     /// ([`BodyLowering::replace`]), with how many statements that took.
     replaced: HashMap<prism_mir::BlockId, usize>,
-    /// Cached check of whether `self.body` calls any `Callee::External`, computed lazily only
-    /// when a plain function argument is shared into a frame local (Group-2 bridge).
-    has_external_call: Option<bool>,
     /// The count pass's decisions for the body (`prism_mir::counts::body_counts_in`, D2 and R3 of
     /// `count-optimizer`, D2 and D3 of `shared-function-values`), read in place without copying
     /// the body: a share into a lent local is an uncounted copy, a share handed on by R3 is a
@@ -273,8 +270,19 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         builder_context: &'a mut FunctionBuilderContext,
     ) -> Result<(), BackendError> {
         let mut counts = counts;
-        if context.file.phase == prism_mir::MirPhase::Counted && counts.closure_locals.is_empty() {
-            counts.closure_locals = prism_mir::counts::classify_closure_locals(context.file, body);
+        if context.file.phase == prism_mir::MirPhase::Counted {
+            if counts.closure_locals.is_empty() {
+                counts.closure_locals =
+                    prism_mir::counts::classify_closure_locals(context.file, body);
+            }
+            if counts.borrowing_locals.is_empty() {
+                counts.borrowing_locals = prism_mir::counts::borrowing_function_locals(
+                    context.file,
+                    body,
+                    &counts.closure_locals,
+                    !prism_mir::counts::has_external_fn_call(body),
+                );
+            }
         }
         let builder = FunctionBuilder::new(function, builder_context);
         let unreached = unreached_blocks(body);
@@ -304,7 +312,6 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             span: body.span,
             failure_words: None,
             replaced: HashMap::new(),
-            has_external_call: None,
             counts,
             owned_parameters: prism_mir::OwnedParameters::None,
             held: Vec::new(),
@@ -326,26 +333,6 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
 
     fn pointer(&self) -> ir::Type {
         self.context.pointer
-    }
-
-    /// Whether `self.body` contains any `Callee::External` call taking a by-value function
-    /// parameter (computed lazily on demand).
-    fn has_external_call(&mut self) -> bool {
-        if let Some(has) = self.has_external_call {
-            return has;
-        }
-        let has = self.body.blocks.iter().any(|(_, block)| {
-            matches!(
-                &block.terminator.kind,
-                TerminatorKind::Call {
-                    callee: Callee::External(_),
-                    parameters,
-                    ..
-                } if parameters.iter().any(|ty| ty.is_function_value())
-            )
-        });
-        self.has_external_call = Some(has);
-        has
     }
 
     /// Whether `operand` moves an owning framed closure local (`DescribedOwning`) out whole.
@@ -2498,28 +2485,20 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             )
     }
 
-    /// Whether sharing `source` into `destination` is a Group-2 frame-local copy of a
-    /// non-`escaping` (`ParameterKind::Plain`) function argument in a body without external
-    /// calls: `escapes.rs` guarantees the value never escapes this frame, and the argument may
-    /// hold a borrowing closure (e.g. `val g = f ?: { }` or `val g = f` under naive counting).
-    fn is_frame_local_plain_function_share(&mut self, destination: &Place, source: &Place) -> bool {
+    /// Whether sharing `source` into `destination` is a frame-local copy of a borrowing
+    /// closure or a non-`escaping` (`ParameterKind::Plain`) function argument in a body
+    /// without function-taking externals: `escapes.rs` guarantees the value never escapes
+    /// this frame, so copying it into a local/temporary needs no heap promotion (Group-3
+    /// bridge until Group 4 replaces `Plain` with `inline`).
+    fn is_frame_local_plain_function_share(&self, destination: &Place, source: &Place) -> bool {
         let Some(dest_local) = destination.as_local() else {
             return false;
         };
-        if !matches!(
+        matches!(
             self.body.locals[dest_local].kind,
             LocalKind::User | LocalKind::Temporary
-        ) {
-            return false;
-        }
-        if source.projections.contains(&Projection::Deref) {
-            return false;
-        }
-        let declaration = &self.body.locals[source.local];
-        declaration.kind == LocalKind::Argument
-            && declaration.ty.is_function_value()
-            && !declaration.parameter_kind.is_escaping()
-            && !self.has_external_call()
+        ) && !source.projections.contains(&Projection::Deref)
+            && self.counts.is_borrowing_local(source.local)
     }
 
     /// The value of the argument `argument` of a call that lends it (D4 of
@@ -3504,6 +3483,29 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 let pointer = self.pointer();
                 let shared = self.builder.ins().load(pointer, aligned(), receiver, 0);
                 crate::glue::retain_share(&mut self.builder, shared);
+                self.write_place(destination, Lowered::Scalar(shared), false)?;
+            }
+            // A function value's clone is a promoting share, null-safe for `(() -> T)?` (D3 of
+            // `shared-function-values`).
+            Callee::Builtin(BuiltinFunction::Clone) if result_type.is_function_value() => {
+                let receiver = self.receiver(arguments, span)?;
+                let pointer = self.pointer();
+                let value = self.builder.ins().load(pointer, aligned(), receiver, 0);
+                let shared = if matches!(result_type, Type::Nullable(_)) {
+                    let share = self.builder.create_block();
+                    let done = self.builder.create_block();
+                    self.builder.append_block_param(done, pointer);
+                    self.builder
+                        .ins()
+                        .brif(value, share, &[], done, &[value.into()]);
+                    self.builder.switch_to_block(share);
+                    let promoted = self.call_runtime(crate::glue::SHARE_CLOSURE, &[value])?[0];
+                    self.builder.ins().jump(done, &[promoted.into()]);
+                    self.builder.switch_to_block(done);
+                    self.builder.block_params(done)[0]
+                } else {
+                    self.call_runtime(crate::glue::SHARE_CLOSURE, &[value])?[0]
+                };
                 self.write_place(destination, Lowered::Scalar(shared), false)?;
             }
             // A word's clone: one more reference when it is one, counted in place behind one

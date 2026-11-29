@@ -29,6 +29,13 @@ The type checker MUST decide whether a lambda borrows or owns its captures from 
 - **WHEN** `inline fun run(f: () -> Int): Int = f()` is declared and `fun f(a: Int): Int { val g = { a + 1 }; return run(g) }` is checked and `prism dump-typed-tree` runs
 - **THEN** `g`'s lambda records a copy of `a` although `g` is only passed to an inline parameter: a lambda bound to a variable owns its captures wherever the variable goes
 
+### Requirement: A Function Value Called in a Guarded Field Holds an Access
+A `var` field of function type is a shared counted object (as for `String` and words), so it is not guarded; calling a function value read from a field, cell, element, or top-level binding MUST hold a share of the function value for the call so replacing the place while the closure runs leaves the running closure alive until the call returns.
+
+#### Scenario: Replacing a closure while it runs
+- **WHEN** `struct H { var f: () -> Unit }` and `val G: H = H({ println("a") })` are declared and `fun main() { val s = "x" + "y"; G.f = { G.f = { println("b") }; println(s) }; G.f() }` runs with `--check-allocations`
+- **THEN** it prints `xy`, exits with status 0, and frees the replaced closure and `s` cleanly after the call returns
+
 ## REMOVED Requirements
 
 ### Requirement: Closures That Escape Own Their Captures

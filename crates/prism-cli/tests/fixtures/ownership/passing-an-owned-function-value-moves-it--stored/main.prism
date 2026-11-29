@@ -1,6 +1,16 @@
-// expect: E5001
-fun store(f: escaping () -> Int): Int = 1
+// expect: ok
+// run: 0
+// Function values are shared (D3 of `shared-function-values`): storing `h` leaves `h` callable.
+import /prism/core
+
+class Box(val f: escaping () -> Int)
+fun store(f: escaping () -> Int): Box = Box(f)
 fun f(h: escaping () -> Int): Int {
-    store(h)
-    return h()
+    val box = store(h)
+    return box.f() + h()
+}
+
+fun main() {
+    val s = "prism" + "!"
+    println(f { s.length })
 }

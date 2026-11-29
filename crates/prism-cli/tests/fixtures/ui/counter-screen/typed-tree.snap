@@ -129,7 +129,7 @@ compose fun main::Counter(): Unit @15:1
               call compose prism/compose/material3/button::Button: Unit @19:9
                 argument onClick (moved): borrow (argument): &() -> Unit @19:26
                   temporary: () -> Unit @19:26
-                    closure () captures [pointer %0 *c] (owning: kept by the composition here @19:26): () -> Unit @19:26
+                    closure () captures [share %0 *c] (owning: kept by the composition here @19:26): () -> Unit @19:26
                       block: Unit @19:28
                         expression @19:28
                           block: Unit @19:28

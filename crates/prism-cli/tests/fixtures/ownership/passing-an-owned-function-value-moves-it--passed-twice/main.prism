@@ -1,6 +1,12 @@
-// expect: E5001
+// expect: ok
+// run: 0
+// Function values are shared (D3 of `shared-function-values`): passing `h` twice takes shares.
+import /prism/core
+
 fun run(f: () -> Int): Int = f()
-fun g(h: escaping () -> Int): Int {
-    run(h)
-    return run(h)
+fun g(h: escaping () -> Int): Int = run(h) + run(h)
+
+fun main() {
+    val s = "hello" + "!"
+    println(g { s.length })
 }

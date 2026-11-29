@@ -1,6 +1,11 @@
-// expect: E5001
-fun keep(f: &() -> Unit) {}
-fun hold(f: escaping () -> Unit) {}
+// expect: ok
+// run: 0
+// Plain function values are shared like attached ones (D3 of `shared-function-values`): passing
+// `h` twice takes two shares without `E5001`.
+import /prism/core
+
+fun keep(f: &() -> Unit) { f() }
+fun hold(f: escaping () -> Unit) { f() }
 fun a(onClick: &() -> Unit) {
     keep(onClick)
     keep(onClick)
@@ -8,4 +13,9 @@ fun a(onClick: &() -> Unit) {
 fun b(h: escaping () -> Unit) {
     hold(h)
     hold(h)
+}
+fun main() {
+    val label = "ok" + "!"
+    val f = { println(label) }
+    b(f)
 }

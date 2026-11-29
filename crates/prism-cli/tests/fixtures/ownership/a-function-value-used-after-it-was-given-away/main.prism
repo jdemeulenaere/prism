@@ -1,0 +1,22 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun callTwice(f: escaping () -> Int): Int = f() + f()
+fun identity(f: escaping () -> Int): () -> Int = f
+
+fun main() {
+    val a = { 7 }
+    val b = a
+    println(b())
+    println(a())
+
+    val prefix = "prism" + "!"
+    val f = { prefix.length + 1 }
+    val g = f
+    val h = identity(f)
+    println(g())
+    println(f())
+    println(h())
+    println(callTwice(f))
+}

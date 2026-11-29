@@ -1,5 +1,5 @@
 // expect: ok
-// run: 101
+// run: 0
 import /prism/core
 
 struct H { var f: (&H) -> Unit }

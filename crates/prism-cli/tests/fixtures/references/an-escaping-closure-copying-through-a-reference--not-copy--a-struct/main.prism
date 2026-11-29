@@ -1,0 +1,6 @@
+// expect: E5007
+// The closure owns the reference `t`, because `t.tag` is a non-Copy, non-shared struct.
+struct Tag { val n: Int }
+struct Todo { val id: Int, val tag: Tag }
+fun read(tag: &Tag): Int = tag.n
+fun h(t: &Todo): () -> Int = { read(t.tag) }

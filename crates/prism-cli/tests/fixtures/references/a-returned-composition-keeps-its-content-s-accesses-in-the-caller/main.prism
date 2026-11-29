@@ -1,9 +1,8 @@
-// expect: E5008
-// Since the flag day of `kotlin-collections` the element is a value, a share of the string, which
-// the composition's content captures by borrow: returning the composition returns the borrow of
-// the local, `E5008`, until closures own their captures (`shared-function-values`). Kotlin's
-// closure captures the value. Before the flag day the borrow was of the list's element, whose
-// field access the run held past `main` (a defect of the field guard, left to the migration).
+// expect: ok
+// run: 0
+// Since `shared-function-values` (D7, Reconciliation Finding 1), the composition's content
+// captures the string by a share, matching Kotlin: returning the composition holds no borrow of
+// `first` or `bag`, and recomposing after resetting `bag.items` still prints `x`.
 import /prism/collections/list_of
 import /prism/compose/runtime/composition
 import /prism/core

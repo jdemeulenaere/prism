@@ -104,6 +104,10 @@ pub(crate) const ALLOCATE_CLOSURE: &str = "prism_rt_closure_allocate";
 /// `shared-function-values`).
 pub(crate) const SHARE_CLOSURE: &str = "prism_rt_closure_share";
 
+/// The clone glue of every function type and nullable function type: writes a promoting share
+/// (or `null`) to the destination (D3 of `shared-function-values`).
+pub(crate) const SHARE_CLOSURE_AT: &str = "prism_rt_closure_share_at";
+
 /// The runtime function that promotes a closure object in a frame to the heap, retaining its
 /// counted captures (D3 of `shared-function-values`).
 pub(crate) const PROMOTE_CLOSURE: &str = "prism_rt_closure_promote";
@@ -471,6 +475,11 @@ impl<M: Module> UnitContext<'_, M> {
             (kind, ty)
         {
             return Ok(Some(Glue::Runtime(RELEASE_AT)));
+        }
+        // Cloning a function value or nullable function value takes a promoting share (D3 of
+        // `shared-function-values`).
+        if kind == GlueKind::Clone && ty.is_function_value() {
+            return Ok(Some(Glue::Runtime(SHARE_CLOSURE_AT)));
         }
         // The glue of a word is the runtime's, which tests what the word holds: no unit
         // generates drop, clone or equality glue for `Any` or `Any?` (D10 and D11 of

@@ -490,7 +490,9 @@ impl<'a> Graph<'a> {
                     out.push((local.0 as usize, expression.span));
                 }
             }
-            ExpressionKind::Move { place } | ExpressionKind::Copy { place } => {
+            ExpressionKind::Move { place }
+            | ExpressionKind::Copy { place }
+            | ExpressionKind::Share { place } => {
                 // A narrowed binding holds the function value its nullable holds.
                 let mut place = *place;
                 while let ExpressionKind::SmartCast { place: narrowed } =
@@ -551,6 +553,7 @@ impl<'a> Graph<'a> {
             match &self.body.expressions[id].kind {
                 ExpressionKind::Coerce { value, .. }
                 | ExpressionKind::Move { place: value }
+                | ExpressionKind::Share { place: value }
                 | ExpressionKind::SmartCast { place: value } => id = *value,
                 _ => return id,
             }
@@ -775,6 +778,7 @@ impl<'a> Graph<'a> {
             | ExpressionKind::Coerce { value: child, .. }
             | ExpressionKind::Move { place: child }
             | ExpressionKind::Copy { place: child }
+            | ExpressionKind::Share { place: child }
             | ExpressionKind::Borrow { place: child, .. }
             | ExpressionKind::SafeNavigation { chain: child, .. }
             | ExpressionKind::Unary { operand: child, .. } => self.expression(*child),
@@ -1210,15 +1214,16 @@ impl<'a> Graph<'a> {
             entry.needs_whole = true;
             return;
         }
-        // A string path is not copied: it is a pointer when durable and a share otherwise
-        // (D13 of `strings-as-objects`, decided below as for any path that is not `Copy`).
-        let string_path = entry
+        // A shared value (a class/interface value, state, string, word or function value) is
+        // captured by a share rather than a pointer into the composition slot (Reconciliation
+        // Finding 1 of `shared-function-values`, D7).
+        let shared_path = entry
             .node
-            .is_some_and(|node| self.body.expressions[node].ty.is_string_value());
+            .is_some_and(|node| self.body.expressions[node].ty.is_shared_value());
         let copyable = if entry.projections.is_empty() {
             self.types.is_copy(&local.ty)
         } else {
-            !string_path && entry.refusal(false, self.body, self.types).is_none()
+            !shared_path && entry.refusal(false, self.body, self.types).is_none()
         };
         let keeper_not_durable = entry.projections.is_empty()
             && local.ty.contains_keeper(self.types)
@@ -1234,6 +1239,39 @@ impl<'a> Graph<'a> {
             entry.mode = CaptureMode::Copied;
             return;
         }
+        // A whole `val` binding of a shared value (class, interface, state, string, word or
+        // function value) is shared before falling back to a composition pointer.
+        if entry.projections.is_empty() && local.ty.is_shared_value() {
+            entry.mode = CaptureMode::Share;
+            return;
+        }
+        // A path reading through a class/state object shares that object directly.
+        if let Some(prefix) = entry.share.as_ref().filter(|prefix| {
+            prism_typed_tree::path_type(&local.ty, prefix, self.types)
+                .is_some_and(|ty| ty.is_shared_value())
+        }) {
+            entry.projections = prefix.clone();
+            entry.mode = CaptureMode::Share;
+            entry.node = None;
+            entry.cut = None;
+            entry.widened = None;
+            entry.share = None;
+            entry.mutable_reference = false;
+            entry.variable_field = false;
+            return;
+        }
+        // A `val` path ending at a shared value (e.g. `*c` for a remembered `MutableState<T>`,
+        // or a `val` string/class/function field) shares that value directly.
+        if !entry.projections.is_empty()
+            && shared_path
+            && entry.refusal(false, self.body, self.types).is_none()
+        {
+            entry.mode = CaptureMode::Share;
+            entry.cut = None;
+            entry.widened = None;
+            entry.share = None;
+            return;
+        }
         if let Some(length) = self.durable_prefix(index, entry) {
             entry.projections.truncate(length);
             entry.mode = CaptureMode::Pointer;
@@ -1245,11 +1283,8 @@ impl<'a> Graph<'a> {
             entry.variable_field = false;
             return;
         }
-        // A whole `val` binding of an `Rc`, a class value or a string is shared, as an owning
-        // closure shares it (D13 of `strings-as-objects`).
-        if entry.projections.is_empty()
-            && (matches!(local.ty, Type::Rc(_)) || local.ty.is_shared_value())
-        {
+        // A whole `val` binding of an `Rc` is shared.
+        if entry.projections.is_empty() && matches!(local.ty, Type::Rc(_)) {
             entry.mode = CaptureMode::Share;
             return;
         }
@@ -1440,11 +1475,12 @@ impl<'a> Graph<'a> {
         };
         if !group[0].projections.is_empty() && widening.is_none() {
             for entry in group.iter_mut() {
-                // A string at the end of a path of `val` steps is shared there, as a `Copy`
-                // value is copied (D10 of `strings-as-objects`).
+                // A shared value (string, class/interface, word or function value) at the end
+                // of a path of `val` steps is shared there, as a `Copy` value is copied (D10
+                // of `strings-as-objects`, D7 of `shared-function-values`).
                 let shared = entry
                     .node
-                    .is_some_and(|node| self.body.expressions[node].ty.is_string_value());
+                    .is_some_and(|node| self.body.expressions[node].ty.is_shared_value());
                 entry.mode = if shared {
                     CaptureMode::Share
                 } else {
@@ -1726,9 +1762,9 @@ impl PathEntry {
             Some(WideningReason::VariableBinding)
         } else if self.cut.is_some() {
             Some(WideningReason::VariableField)
-        } else if self.node.is_none() || !(types.is_copy(ty) || ty.is_string_value()) {
-            // A string path is shared where a `Copy` one is copied (D10 of
-            // `strings-as-objects`).
+        } else if self.node.is_none() || !(types.is_copy(ty) || ty.is_shared_value()) {
+            // A shared value path is shared where a `Copy` one is copied (D10 of
+            // `strings-as-objects`, D7 of `shared-function-values`).
             Some(WideningReason::NotCopy)
         } else if self.mutable_reference {
             Some(WideningReason::MutableReference)
@@ -1939,23 +1975,28 @@ mod tests {
         file
     }
 
-    /// D7 of `composable-arguments-outlive`: a closure the composition keeps takes the address
-    /// of a durable place, copies a `Copy` path of `val` fields and shares an owned `val` string
-    /// local of its composable (D13 of `strings-as-objects`), kept by the composition.
+    /// D7 of `composable-arguments-outlive` + Reconciliation Finding 1 of `shared-function-values`:
+    /// a closure the composition keeps shares shared values (`String`, classes, states, functions),
+    /// copies a `Copy` path of `val` fields, and falls back to a pointer only for a durable
+    /// non-shared struct field until Group 7 removes `CaptureMode::Pointer`.
     #[test]
     fn kept_closures_take_pointers_copies_and_moves() {
         let file = checked(
-            "struct Todo { val id: Int, val title: String }\n\
+            "struct Pair { val left: Int, val right: Int }\n\
+             struct Todo { val id: Int, val title: String, val pair: Pair }\n\
              fun look(todo: &Todo) {}\n\
+             fun peek(pair: &Pair) {}\n\
              fun say(s: &String) {}\n\
              compose fun Show(onClick: &() -> Unit) {}\n\
              compose fun a(todo: &Todo) { Show { say(todo.title) } }\n\
+             compose fun p(todo: &Todo) { Show { peek(todo.pair) } }\n\
              compose fun d(todo: &Todo) { Show { look(todo) } }\n\
              compose fun b(todo: &Todo) { Show { println(todo.id) } }\n\
              compose fun c(todo: &Todo) { val s = \"x\" + todo.title; Show { say(s) } }\n",
         );
         for (name, captured, mode) in [
-            ("a", "todo", CaptureMode::Pointer),
+            ("a", "todo", CaptureMode::Share),
+            ("p", "todo", CaptureMode::Pointer),
             ("b", "todo", CaptureMode::Copied),
             ("c", "s", CaptureMode::Share),
             // A durable reference is copied whole: its copy is the address.
@@ -2033,7 +2074,7 @@ mod tests {
             found[0].1,
             Some(OwnershipReasonKind::CapturedByOwningClosure)
         );
-        assert_eq!(found[1].0, vec![("inner".to_string(), Moved)]);
+        assert_eq!(found[1].0, vec![("inner".to_string(), CaptureMode::Share)]);
     }
 
     #[test]
@@ -2104,8 +2145,11 @@ mod tests {
         let file = checked(
             "fun f(c: Bool): Int { var h: () -> Int = { 0 }; if (c) { val s = Buffer(Inner(1)); val g = { greet(s) }; h = { g() } }; return h() }\n",
         );
-        // The outer closure owns `g`, which outlives its block, so `g` owns `s`.
-        assert_eq!(modes(&file, "f"), vec![vec![], vec![Moved], vec![Moved]]);
+        // The outer closure shares `g`, which outlives its block, so `g` owns `s`.
+        assert_eq!(
+            modes(&file, "f"),
+            vec![vec![], vec![Moved], vec![CaptureMode::Share]]
+        );
     }
 
     /// The captures of every closure of function `name`, as their paths' text and modes.
@@ -2241,7 +2285,7 @@ mod tests {
     fn widened_captures_record_the_path_and_why() {
         use prism_typed_tree::{CaptureProjection, WideningReason};
         let file = checked_paths(
-            "fun e(u: Bag): () -> Int = { u.items.size }\n\
+            "fun e(q: Q): () -> Int = { size(q.p) }\n\
              fun g(c: &Counter): () -> Int = { c.n }\n\
              fun h(t: &mut Todo): () -> Int = { t.id }\n",
         );

@@ -1199,60 +1199,40 @@ fn two_promoting_shares_of_same_frame_closure_run_and_free_cleanly() {
         class Pair(val a: escaping () -> Int, val b: escaping () -> Int)
         fun twoUnowning(n: Int): Int {
             val f = { n * 3 + 1 }
-            val g = { n * 3 + 1 }
-            val p = Pair(f, g)
+            val p = Pair(f, f)
             return p.a() + p.b()
         }
         fun twoOwning(n: Int): Int {
             val s = n.toString()
-            val t = n.toString()
             val f = { s.length + n }
-            val g = { t.length + n }
-            val p = Pair(f, g)
+            val p = Pair(f, f)
             return p.a() + p.b()
         }
     ";
     let mir = lower_source(source);
-    let mut counted = count_file(&mir, &Mode::all(), &Decisions::default());
+    let counted = count_file(&mir, &Mode::all(), &Decisions::default());
 
-    // Rewrite each function so the second `Rvalue::Share` shares the FIRST frame closure local `f`
-    // instead of `g`, directly exercising two promoting shares of the same frame closure local!
     for name in ["twoUnowning", "twoOwning"] {
         let id = body_id(&counted, name);
-        let body = &mut counted.bodies[id];
+        let body = &counted.bodies[id];
         let local_f = body
             .locals
             .iter()
             .find_map(|(local, decl)| (decl.name.as_deref() == Some("f")).then_some(local))
             .expect("local f");
-        let local_g = body
-            .locals
+        let shares = body
+            .blocks
             .iter()
-            .find_map(|(local, decl)| (decl.name.as_deref() == Some("g")).then_some(local))
-            .expect("local g");
-        let mut rewrote = 0usize;
-        for (_, data) in body.blocks.iter_mut() {
-            for statement in &mut data.statements {
-                if let StatementKind::Assign(_, rvalue) = &mut statement.kind {
-                    if let Rvalue::Share(of) = &mut **rvalue {
-                        if of.as_local() == Some(local_g) {
-                            *of = prism_mir::Place::local(local_f);
-                            rewrote += 1;
-                        }
-                    }
-                }
-            }
-            // For `twoOwning`, swap `drop f` and `drop g` so `f` stays live across BOTH shares
-            // and is discarded only after the second share (`g` is discarded unused first).
-            if let TerminatorKind::Drop { place, .. } = &mut data.terminator.kind {
-                if place.as_local() == Some(local_f) {
-                    *place = prism_mir::Place::local(local_g);
-                } else if place.as_local() == Some(local_g) {
-                    *place = prism_mir::Place::local(local_f);
-                }
-            }
-        }
-        assert_eq!(rewrote, 1, "{} should rewrite share g -> share f", name);
+            .flat_map(|(_, data)| data.statements.iter())
+            .filter(|statement| {
+                matches!(
+                    &statement.kind,
+                    StatementKind::Assign(_, rvalue)
+                        if matches!(&**rvalue, Rvalue::Share(of) if of.as_local() == Some(local_f))
+                )
+            })
+            .count();
+        assert_eq!(shares, 2, "{} should have two shares of f", name);
         let recorded = crate::record_candidates(&counted.bodies[id], &counted.types);
         let violations = verify_counted(&counted, id, Some(&recorded), &crate::external_raises);
         assert!(
@@ -1286,7 +1266,7 @@ fn two_promoting_shares_of_same_frame_closure_run_and_free_cleanly() {
 
     // Execute both under the runtime allocation check (zero leaks, balanced counts).
     // `twoUnowning`: Pair(1) + 2 promoted closures(2) = 3 objects.
-    // `twoOwning`: 2 strings(2) + Pair(1) + 2 promoted closures(2) = 5 objects.
+    // `twoOwning`: 1 string(1) + Pair(1) + 2 promoted closures(2) = 4 objects.
     let run_checked = |call: &dyn Fn() -> i32| -> (i32, u64) {
         let _lock = prism_runtime::test_lock();
         prism_runtime::start(Vec::new(), true);
@@ -1308,7 +1288,7 @@ fn two_promoting_shares_of_same_frame_closure_run_and_free_cleanly() {
 
     let (res_owning, allocs_owning) = run_checked(&|| two_owning(100));
     assert_eq!(res_owning, 206);
-    assert_eq!(allocs_owning, 5);
+    assert_eq!(allocs_owning, 4);
 }
 
 /// Regression for passing a borrowing closure to a constructor's or `#init`'s plain

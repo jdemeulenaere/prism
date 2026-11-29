@@ -1,0 +1,23 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Row(val onClick: escaping () -> Unit)
+class Button(var onClick: escaping (Button) -> Unit)
+
+fun main() {
+    val label = "row" + "-1"
+    val r = Row { println(label) }
+    val f = r.onClick
+    f()
+    r.onClick()
+
+    val msg = "alive" + "!"
+    val btn = Button { _ -> println("initial") }
+    btn.onClick = { b ->
+        b.onClick = { _ -> println("replaced") }
+        println(msg)
+    }
+    btn.onClick(btn)
+    btn.onClick(btn)
+}

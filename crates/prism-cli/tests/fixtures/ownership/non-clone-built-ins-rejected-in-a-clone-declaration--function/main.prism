@@ -1,2 +1,13 @@
-// expect: E4016
-struct Task : Clone { val run: () -> Unit }
+// expect: ok
+// run: 0
+// Function values are `Clone` (D3 of `shared-function-values`), so a `: Clone` struct may hold one.
+import /prism/core
+
+struct Task : Clone { val run: () -> Int }
+
+fun main() {
+    val s = "ab" + "cd"
+    val t = Task({ s.length })
+    val u = t.clone()
+    println(t.run() + u.run())
+}

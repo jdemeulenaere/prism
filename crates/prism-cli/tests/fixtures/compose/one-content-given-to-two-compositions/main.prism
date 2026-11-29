@@ -1,7 +1,15 @@
-// expect: E5001
+// expect: ok
+// run: 0
+// Function values are shared (D3 of `shared-function-values`), so one composable content can be
+// passed to two compositions without moving it.
 import /prism/compose/runtime/composition
+import /prism/core
 
 fun two(content: compose () -> Unit) {
     val a = composition(content)
     val b = composition(content)
+}
+
+fun main() {
+    two { println("hi") }
 }

@@ -110,10 +110,7 @@ impl TypeChecker {
         };
         match payload {
             Type::Struct { .. } | Type::Enum { .. } if self.types.is_copy(ty) => None,
-            Type::Fn { .. } => Some(
-                "a function value is an object once function values are shared; until then hold it in a class"
-                    .to_string(),
-            ),
+            Type::Fn { .. } => None,
             Type::Struct { id, .. } => Some(format!(
                 "declare it as 'data class {}', or mark the struct 'Copy'",
                 id.name

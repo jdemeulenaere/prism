@@ -22,8 +22,9 @@ use crate::errors::{
 use crate::function_value::{
     prism_rt_closure_allocate, prism_rt_closure_discard, prism_rt_closure_discard_at,
     prism_rt_closure_drop, prism_rt_closure_equals, prism_rt_closure_hash, prism_rt_closure_move,
-    prism_rt_closure_promote, prism_rt_closure_share, prism_rt_closure_text,
-    prism_rt_closure_trace, prism_rt_function_value_equals, prism_rt_function_value_equals_at,
+    prism_rt_closure_promote, prism_rt_closure_share, prism_rt_closure_share_at,
+    prism_rt_closure_text, prism_rt_closure_trace, prism_rt_function_value_equals,
+    prism_rt_function_value_equals_at,
 };
 use crate::object::{
     prism_rt_object_allocate, prism_rt_object_allocate_zeroed, prism_rt_object_release,
@@ -465,6 +466,14 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         address: RuntimeAddress(prism_rt_closure_share as *const u8),
         parameters: &[Pointer],
         result: Some(Pointer),
+        never_returns: false,
+        raises: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_closure_share_at",
+        address: RuntimeAddress(prism_rt_closure_share_at as *const u8),
+        parameters: &[Pointer, Pointer],
+        result: None,
         never_returns: false,
         raises: false,
     },

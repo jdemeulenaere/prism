@@ -1,4 +1,11 @@
-// expect: E5007
-// The closure owns the reference `t`, because `t.title` is not `Copy`.
+// expect: ok
+// run: 0
+import /prism/collections/list_of
+import /prism/core
+// `List<Int>` is a shared collection interface, so `t.title` is captured by a share.
 struct Todo { val id: Int, val title: List<Int> }
 fun h(t: &Todo): () -> Int = { t.title.size }
+fun main() {
+    val t = Todo(1, listOf(10, 20, 30))
+    println(h(t)())
+}

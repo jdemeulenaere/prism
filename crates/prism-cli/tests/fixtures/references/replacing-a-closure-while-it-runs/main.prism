@@ -1,13 +1,13 @@
 // expect: ok
-// run: 101
+// run: 0
 import /prism/core
 
 struct H { var f: () -> Unit }
 val G: H = H({ println("a") })
 fun main() {
     val s = "x" + "y"
-    // The closure replaces itself: the call holds `G.f`, so the write fails before it frees
-    // the closure's environment, which owns `s`.
+    // Function values are shared counted objects: calling `G.f()` holds a share across the call,
+    // so replacing `G.f` while it runs leaves the running closure and `s` alive until it returns.
     G.f = { G.f = { println("b") }; println(s) }
     G.f()
 }

@@ -1193,14 +1193,16 @@ impl TypeTable {
     pub fn is_clone(&self, ty: &Type) -> bool {
         match ty {
             // A share is cloned by taking another share, whatever its contents (D1 of
-            // `shared-references`), and a word by taking one when it holds an object (D4 of
-            // `uniform-words`).
+            // `shared-references`), a word by taking one when it holds an object (D4 of
+            // `uniform-words`), and a function value by a promoting share (D3 of
+            // `shared-function-values`).
             Type::String
             | Type::WordArray
             | Type::IntArray
             | Type::Rc(_)
             | Type::Class { .. }
             | Type::Interface { .. }
+            | Type::Fn { .. }
             | Type::Any => true,
             Type::Nullable(inner) | Type::Heap(inner) => self.is_clone(inner),
             Type::Struct { id, arguments } | Type::Enum { id, arguments } => {
@@ -1523,11 +1525,16 @@ impl Type {
         }
     }
 
-    /// Whether a place of the type is shared where another would move: a class value or a
-    /// string, or the nullable of either (D10 of `strings-as-objects`). A consuming use of such
-    /// a place takes another reference and leaves the place usable.
+    /// Whether a place of the type is shared where another would move: a class value, a
+    /// string, a word, an array, or a function value, or the nullable of one (D10 of
+    /// `strings-as-objects`, D3 of `shared-function-values`). A consuming use of such a place
+    /// takes another reference and leaves the place usable.
     pub fn is_shared_value(&self) -> bool {
-        self.is_class_value() || self.is_string_value() || self.is_word_value() || self.is_array()
+        self.is_class_value()
+            || self.is_string_value()
+            || self.is_word_value()
+            || self.is_array()
+            || self.is_function_value()
     }
 
     /// Whether the type is one of the runtime's arrays, `WordArray` or `IntArray` (D3 of
@@ -1554,7 +1561,10 @@ impl Type {
     /// the object is initialized (D3 of `kotlin-collections`), and replacing it frees nothing a
     /// borrow reaches either.
     pub fn is_counted_reference(&self) -> bool {
-        self.is_string_value() || self.is_word_value() || self.is_array_value()
+        self.is_string_value()
+            || self.is_word_value()
+            || self.is_array_value()
+            || self.is_function_value()
     }
 
     /// Whether the type is an array or the nullable of one.
@@ -2652,6 +2662,7 @@ mod tests {
         // Never `Copy`; always `Clone` as a shared interface value.
         assert!(!table.is_copy(&list(Type::Int)));
         assert!(table.is_clone(&list(Type::Int)) && table.is_clone(&list(Type::String)));
+        assert!(table.is_clone(&list(Type::function(false, Vec::new(), Type::Unit))));
         assert!(table.is_clone(&list(t)));
     }
 
@@ -2670,7 +2681,9 @@ mod tests {
             &pair,
             vec![Type::function(false, Vec::new(), Type::Unit), Type::Int],
         );
-        assert!(!table.is_clone(&functions));
+        assert!(!table.is_copy(&functions) && table.is_clone(&functions));
+        let opaque = nominal(&pair, vec![Type::Opaque("File".to_string()), Type::Int]);
+        assert!(!table.is_clone(&opaque));
         assert!(table.is_copy(&nominal(&handle, vec![Type::String])));
         assert_eq!(
             nominal(&pair, vec![Type::Int, Type::String]).qualified(),

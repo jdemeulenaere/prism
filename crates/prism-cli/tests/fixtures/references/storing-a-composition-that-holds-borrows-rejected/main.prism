@@ -1,9 +1,12 @@
 // expect: E5007
 import /prism/compose/runtime/composition
-import /prism/compose/runtime/state
 import /prism/core
+
+struct Counter(val n: Int, val name: String)
 struct App { val c: Composition }
+fun show(s: &Counter) { println(s.name) }
+
 fun main() {
-    val s = mutableStateOf(0)
-    val app = App(composition { println(s.value) })
+    val s = Counter(0, "c")
+    val app = App(composition { show(s) })
 }

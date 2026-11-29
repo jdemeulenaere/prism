@@ -9,10 +9,11 @@ import /prism/core
 struct Counter(val n: Int, val name: String)
 
 fun consume(s: Counter) {}
+fun show(s: &Counter) { println(s.name) }
 
 fun main() {
     val s = Counter(0, "c")
-    val h = hold { println(s.name) }
+    val h = hold { show(s) }
     consume(s)
     val k = h
 }

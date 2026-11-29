@@ -1,0 +1,18 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+data class Action(val label: String, val run: escaping () -> Int)
+
+fun main() {
+    val tag = "go" + "!"
+    val a = Action(tag, { tag.length + 10 })
+    val (name, fn) = a
+    val b = a.copy(label = "next")
+    println(name)
+    println(fn())
+    println(a.run())
+    println(b.label)
+    println(b.run())
+    println(a == a.copy())
+}
