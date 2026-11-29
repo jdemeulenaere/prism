@@ -1,0 +1,88 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Boxed(val n: Int)
+
+data class Action(val name: String, val run: escaping () -> Int)
+
+fun make(n: Int): () -> Int = { n }
+fun makeOther(n: Int): () -> Int = { n }
+fun makeDouble(d: Double): () -> Double = { d }
+fun makeFloat(f: Float): () -> Float = { f }
+fun makeString(s: String): () -> Int = { s.length }
+fun makeObj(b: Boxed): () -> Int = { b.n }
+fun wrap(f: escaping () -> Int): () -> Int = { f() }
+
+fun makeCellPair(start: Int): () -> Int {
+    var x = start
+    x += 1
+    return { x += 1; x }
+}
+
+fun main() {
+    // Same lambda with equal/unequal Int captures, and distinct lambdas of the same type.
+    println(make(1) == make(1))
+    println(make(1) == make(2))
+    println(make(1) != make(2))
+    println(make(1) == makeOther(1))
+
+    // Float and Double captures use Kotlin's boxed comparison (NaN == NaN, -0.0 != 0.0).
+    val dNan = 0.0 / 0.0
+    println(makeDouble(dNan) == makeDouble(dNan))
+    println(makeDouble(0.0) == makeDouble(-0.0))
+    val fNan = 0.0f / 0.0f
+    println(makeFloat(fNan) == makeFloat(fNan))
+    println(makeFloat(0.0f) == makeFloat(-0.0f))
+
+    // String captures compare by content; class instances and cells compare by identity.
+    println(makeString("a" + "b") == makeString("ab"))
+    println(makeString("a" + "b") == makeString("ac"))
+    val b1 = Boxed(1)
+    val b2 = Boxed(1)
+    println(makeObj(b1) == makeObj(b1))
+    println(makeObj(b1) == makeObj(b2))
+    println(makeCellPair(0) == makeCellPair(0))
+
+    // Nested function capture compares by `==`.
+    println(wrap(make(1)) == wrap(make(1)))
+    println(wrap(make(1)) == wrap(make(2)))
+
+    // Direct .equals / .hashCode / .toString / string templates / nullable ?.
+    val f1 = make(1)
+    val f2 = make(1)
+    val f3 = make(2)
+    println(f1.equals(f2))
+    println(f1.equals(f3))
+    println(f1.equals(null))
+    println(f1.equals(1))
+    println(f1.hashCode() == f2.hashCode())
+    println(f1.toString())
+    println("$f1")
+    println("fn=" + f1)
+    val opt: (() -> Int)? = f1
+    val none: (() -> Int)? = null
+    println(opt?.toString())
+    println(none?.toString())
+    println("$opt $none")
+    println(opt?.equals(f2))
+
+    // Through Any: equals, hashCode, toString, and === comparing word identity.
+    val a1: Any = make(1)
+    val a2: Any = make(1)
+    println(a1 == a2)
+    println(a1 === a1)
+    println(a1 === a2)
+    println(a1.hashCode() == f1.hashCode())
+    println(a1.toString())
+    println("$a1")
+
+    // Data class with a function-typed property.
+    val act1 = Action("go", make(1))
+    val act2 = Action("go", make(1))
+    val act3 = Action("go", make(2))
+    println(act1 == act2)
+    println(act1 == act3)
+    println(act1.hashCode() == act2.hashCode())
+    println(act1.toString())
+}

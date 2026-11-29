@@ -218,6 +218,14 @@ const ROWS: &[Row] = &[
         bound: Bound::Nanoseconds(3.0 + 1.5 + 0.6),
         allocations: None,
     },
+    Row {
+        name: "sharing and releasing a heap closure, over a value holding an Int",
+        program: "share_heap",
+        baseline: "share_heap_baseline",
+        bound: Bound::Nanoseconds(0.6),
+        // One allocation before the 10M-iteration loop for the heap closure itself; zero per iteration.
+        allocations: Some(1),
+    },
 ];
 
 #[test]

@@ -1,0 +1,23 @@
+import /prism/core
+
+// Sharing and releasing a heap closure 10 million times, against
+// function_value_share_heap_baseline.prism: storing a share of a heap closure into a struct
+// field, so each iteration takes one share on the heap fast path and releases it with zero
+// allocations (D14 of `shared-function-values`).
+struct Holder { val f: () -> Int }
+
+fun make(a: Int): () -> Int = { a + 1 }
+
+fun drive(n: Int, f: escaping () -> Int): Int {
+    var total = 0
+    for (i in 0..<n) {
+        val h = Holder(f)
+        total += 1
+    }
+    return total
+}
+
+fun main() {
+    val f = make(1)
+    println(drive(10000000, f))
+}

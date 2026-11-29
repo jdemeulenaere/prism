@@ -1,0 +1,15 @@
+error[E4002]: identity equality '===' for arguments of types '() -> Unit' and '() -> Unit' is prohibited
+  --> main.prism:3:48
+    3 | fun f(a: () -> Unit, b: () -> Unit): Boolean = a === b
+      |                                                ^
+   = help: a '() -> Unit' is a value, whose identity no code can test; compare values with 'a == b'
+error[E4002]: identity equality '!==' for arguments of types '() -> Unit' and '() -> Unit' is prohibited
+  --> main.prism:4:48
+    4 | fun g(a: () -> Unit, b: () -> Unit): Boolean = a !== b
+      |                                                ^
+   = help: a '() -> Unit' is a value, whose identity no code can test; compare values with 'a != b'
+error[E4002]: identity equality '===' for arguments of types '() -> Unit' and 'Any' is prohibited
+  --> main.prism:5:41
+    5 | fun h(a: () -> Unit, x: Any): Boolean = a === x
+      |                                         ^
+   = help: a '() -> Unit' is a value, whose identity no code can test; compare values with 'a == x'

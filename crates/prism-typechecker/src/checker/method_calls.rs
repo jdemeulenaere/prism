@@ -472,6 +472,46 @@ impl TypeChecker {
                 call
             };
         }
+        // `toString()`, `hashCode()` and `equals(other)` on a function value (D8 of
+        // `shared-function-values`), taking the receiver by borrow so frame or borrowing
+        // closures are not promoted.
+        if matches!(member, "toString" | "hashCode" | "equals")
+            && type_arguments.is_empty()
+            && matches!(clone_target(&receiver_ty, is_safe_nav).0, Type::Fn { .. })
+        {
+            let builtin = match (member, args) {
+                ("toString", []) => Some(BuiltinFunction::FunctionText),
+                ("hashCode", []) => Some(BuiltinFunction::FunctionHash),
+                ("equals", [_]) => Some(BuiltinFunction::FunctionEquals),
+                _ => None,
+            };
+            if let Some(builtin) = builtin {
+                let (_, nullable) = clone_target(&receiver_ty, is_safe_nav);
+                let (joined, base) = if nullable {
+                    self.open_chain(receiver)
+                } else {
+                    (None, receiver)
+                };
+                let base = self.peel_reference_nodes(base);
+                let arguments = if builtin == BuiltinFunction::FunctionEquals {
+                    let arg = &args[0];
+                    let checked = self.with_consuming(true, |c| {
+                        c.with_origin(Origin::Argument, |c| {
+                            c.check_expr(&arg.value, &Type::Any.nullable())
+                        })
+                    });
+                    vec![checked]
+                } else {
+                    Vec::new()
+                };
+                let call = self.builtin_member_call(builtin, base, arguments, span);
+                return if nullable {
+                    self.close_chain(joined, call, SafeNavigationOrigin::Written, span)
+                } else {
+                    call
+                };
+            }
+        }
         // The built-in `unbox()` of a box behind references (D6 of `heap-boxes`).
         if member == UNBOX && matches!(clone_target(&receiver_ty, is_safe_nav).0, Type::Heap(_)) {
             let call = UnboxCall {

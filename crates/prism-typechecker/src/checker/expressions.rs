@@ -1037,15 +1037,16 @@ impl TypeChecker {
                             peeled = inner;
                         }
                         peeled.is_string_value()
+                            || peeled.is_function_value()
                             || ty.is_class_value()
                             || ty.is_word()
                             || matches!(ty, Type::Nullable(inner) if inner.is_word())
                             || *ty == null
                     };
-                    // A string and a data class of values have no identity typed code may
-                    // test (D5 of `data-enum-sealed`): Kotlin's would tell two equal values made
-                    // apart, and Prism may store such values inline. A test against `null` asks
-                    // nothing of it.
+                    // A string, a function value (D8 of `shared-function-values`), and a data
+                    // class of values (D5 of `data-enum-sealed`) have no identity typed code may
+                    // test: whether two evaluations are one object is not specified. A test
+                    // against `null` asks nothing of it.
                     let value_without_identity = |checker: &Self, ty: &Type| {
                         let mut peeled = ty;
                         while let Type::Reference { inner, .. } = peeled {
@@ -1055,7 +1056,9 @@ impl TypeChecker {
                             Type::Nullable(inner) => inner.as_ref(),
                             other => other,
                         };
-                        peeled.is_string_value() || checker.is_data_class_of_values(peeled)
+                        peeled.is_string_value()
+                            || peeled.is_function_value()
+                            || checker.is_data_class_of_values(peeled)
                     };
                     let against_null = left_ty == null || right_ty == null;
                     let hidden = [&left_ty, &right_ty]

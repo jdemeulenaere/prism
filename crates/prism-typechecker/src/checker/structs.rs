@@ -814,7 +814,8 @@ impl TypeChecker {
     ) -> ExpressionId {
         let result = match builtin {
             BuiltinFunction::StringCharacter => Type::Char,
-            BuiltinFunction::EnumName => Type::String,
+            BuiltinFunction::EnumName | BuiltinFunction::FunctionText => Type::String,
+            BuiltinFunction::FunctionEquals => Type::Bool,
             _ => Type::Int,
         };
         self.builtin_member_call_typed(builtin, base, arguments, result, span)

@@ -447,6 +447,7 @@ pub fn lends_argument(call: &TerminatorKind, index: usize) -> bool {
         callee if follows_conventions(callee) => !owned_parameters.owns(index, arguments.len()),
         Callee::Builtin(BuiltinFunction::ArraySet) => index == 2,
         Callee::Builtin(BuiltinFunction::ArrayFill) => index == 1,
+        Callee::Builtin(BuiltinFunction::FunctionEquals) => index == 1,
         Callee::External(path) => external_lent_argument(&path.name, index),
         _ => false,
     };
@@ -800,7 +801,10 @@ pub fn builtin_effect(builtin: BuiltinFunction) -> BuiltinEffect {
         | BuiltinFunction::EnumOrdinal
         | BuiltinFunction::EnumHash
         | BuiltinFunction::EnumCompare
-        | BuiltinFunction::EnumValueOf => RunsNoCode,
+        | BuiltinFunction::EnumValueOf
+        | BuiltinFunction::FunctionText
+        | BuiltinFunction::FunctionHash
+        | BuiltinFunction::FunctionEquals => RunsNoCode,
     }
 }
 

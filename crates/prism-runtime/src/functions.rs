@@ -24,7 +24,7 @@ use crate::function_value::{
     prism_rt_closure_drop, prism_rt_closure_equals, prism_rt_closure_hash, prism_rt_closure_move,
     prism_rt_closure_promote, prism_rt_closure_share, prism_rt_closure_share_at,
     prism_rt_closure_text, prism_rt_closure_trace, prism_rt_function_value_equals,
-    prism_rt_function_value_equals_at,
+    prism_rt_function_value_equals_at, prism_rt_function_value_equals_word,
 };
 use crate::object::{
     prism_rt_object_allocate, prism_rt_object_allocate_zeroed, prism_rt_object_release,
@@ -457,6 +457,14 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         name: "prism_rt_function_value_equals",
         address: RuntimeAddress(prism_rt_function_value_equals as *const u8),
         parameters: &[Pointer, Pointer],
+        result: Some(I8),
+        never_returns: false,
+        raises: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_function_value_equals_word",
+        address: RuntimeAddress(prism_rt_function_value_equals_word as *const u8),
+        parameters: &[Pointer, I64],
         result: Some(I8),
         never_returns: false,
         raises: false,

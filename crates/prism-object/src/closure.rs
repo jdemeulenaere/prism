@@ -53,9 +53,9 @@ pub const CAPTURE_BITS_16: u32 = 2;
 pub const CAPTURE_BITS_32: u32 = 3;
 /// A capture of 8 bytes compared as they are: a `Long`.
 pub const CAPTURE_BITS_64: u32 = 4;
-/// A `Float`, compared with `==`.
+/// A `Float`, compared as Kotlin's boxed value (every NaN equal, `-0.0f != 0.0f`; D8).
 pub const CAPTURE_FLOAT: u32 = 5;
-/// A `Double`, compared with `==`.
+/// A `Double`, compared as Kotlin's boxed value (every NaN equal, `-0.0 != 0.0`; D8).
 pub const CAPTURE_DOUBLE: u32 = 6;
 /// A reference to a string, never null: counted, compared by content.
 pub const CAPTURE_STRING: u32 = 7;
@@ -67,6 +67,9 @@ pub const CAPTURE_WORD: u32 = 9;
 /// The address of a place the closure does not own: 8 bytes compared as they are, neither
 /// counted nor traced.
 pub const CAPTURE_ADDRESS: u32 = 10;
+/// A reference to a closure object (or null for a nullable function value): counted, traced,
+/// promoted via `prism_rt_closure_share`, and compared by `FunctionValue::equals` (D8).
+pub const CAPTURE_FUNCTION: u32 = 11;
 
 /// What follows a closure's descriptor.
 #[repr(C)]

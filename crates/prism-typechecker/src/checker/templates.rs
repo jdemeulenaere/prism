@@ -95,12 +95,11 @@ impl TypeChecker {
                 let inner = peel_indirection(inner).clone();
                 return self.nullable_text_form(part, id, is_place, &inner, context);
             }
-            Type::Unit | Type::Fn { .. } | Type::Parameter(_) | Type::Opaque(_) => {
-                Some(NoTextFormReason::NoToString)
-            }
-            // A class value has the `toString()` of `Any` (D16 of `classes`), and so has an
-            // interface value (D15 of `interfaces-and-inheritance`).
-            Type::Class { .. } | Type::Interface { .. } => None,
+            Type::Unit | Type::Parameter(_) | Type::Opaque(_) => Some(NoTextFormReason::NoToString),
+            // A class value has the `toString()` of `Any` (D16 of `classes`), an interface
+            // value (D15 of `interfaces-and-inheritance`), and a function value (D8 of
+            // `shared-function-values`).
+            Type::Class { .. } | Type::Interface { .. } | Type::Fn { .. } => None,
             // An enum class's value has the `toString()` of its entries (D9 of
             // `data-enum-sealed`).
             Type::EnumClass(_) => None,
@@ -167,11 +166,15 @@ impl TypeChecker {
                 self.nullable_text_form_problem(&nested, span)
             }
             Type::Parameter(parameter) if parameter.is_word => None,
-            Type::Unit | Type::Fn { .. } | Type::Parameter(_) | Type::Opaque(_) => {
+            Type::Unit | Type::Parameter(_) | Type::Opaque(_) => {
                 Some((inner.clone(), NoTextFormReason::NoToString))
             }
             ty if ty.is_scalar() || *ty == Type::String => None,
-            Type::Class { .. } | Type::Interface { .. } | Type::Any | Type::EnumClass(_) => None,
+            Type::Class { .. }
+            | Type::Interface { .. }
+            | Type::Any
+            | Type::EnumClass(_)
+            | Type::Fn { .. } => None,
             _ => self
                 .template_to_string_problem(inner, span)
                 .map(|reason| (inner.clone(), reason)),

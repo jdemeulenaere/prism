@@ -2453,12 +2453,12 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     .ins()
                     .brif(shared, share, &[], done, &[shared.into()]);
                 self.builder.switch_to_block(share);
-                let promoted = self.call_runtime(crate::glue::SHARE_CLOSURE, &[shared])?[0];
+                let promoted = self.share_function_value(shared)?;
                 self.builder.ins().jump(done, &[promoted.into()]);
                 self.builder.switch_to_block(done);
                 return Ok(Lowered::Scalar(self.builder.block_params(done)[0]));
             }
-            let promoted = self.call_runtime(crate::glue::SHARE_CLOSURE, &[shared])?[0];
+            let promoted = self.share_function_value(shared)?;
             return Ok(Lowered::Scalar(promoted));
         }
         if nullable {
@@ -2473,6 +2473,46 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             crate::glue::retain_share(&mut self.builder, shared);
         }
         Ok(Lowered::Scalar(shared))
+    }
+
+    /// Takes a promoting share of the non-null function value `shared` (D3 of
+    /// `shared-function-values`): tests `FRAME_BIT` in line so sharing a heap or static closure
+    /// increments its count word with zero calls, and calls `prism_rt_closure_promote` only in a
+    /// cold block when the object lives in a frame. Falls back to `prism_rt_closure_share` when
+    /// the body has reached its in-line join budget.
+    fn share_function_value(&mut self, shared: Value) -> Result<Value, BackendError> {
+        if !self.take_in_line_join() {
+            return Ok(self.call_runtime(crate::glue::SHARE_CLOSURE, &[shared])?[0]);
+        }
+        let pointer = self.pointer();
+        let flags = MemFlagsData::trusted();
+        let offset = -(prism_runtime::HEADER_SIZE as i32);
+        let count = self.builder.ins().load(types::I64, flags, shared, offset);
+        let is_frame = self
+            .builder
+            .ins()
+            .band_imm_s(count, prism_runtime::FRAME_BIT as i64);
+        let promote = self.builder.create_block();
+        let retain = self.builder.create_block();
+        let done = self.builder.create_block();
+        self.builder.set_cold_block(promote);
+        self.builder.append_block_param(done, pointer);
+        self.builder.ins().brif(is_frame, promote, &[], retain, &[]);
+        self.builder.seal_block(retain);
+        self.builder.switch_to_block(retain);
+        let next = self
+            .builder
+            .ins()
+            .iadd_imm_s(count, prism_runtime::ONE_REFERENCE as i64);
+        self.builder.ins().store(flags, next, shared, offset);
+        self.builder.ins().jump(done, &[shared.into()]);
+        self.builder.seal_block(promote);
+        self.builder.switch_to_block(promote);
+        let promoted = self.call_runtime(crate::glue::PROMOTE_CLOSURE, &[shared])?[0];
+        self.builder.ins().jump(done, &[promoted.into()]);
+        self.builder.seal_block(done);
+        self.builder.switch_to_block(done);
+        Ok(self.builder.block_params(done)[0])
     }
 
     /// Whether `place` is a lent argument of the body, or its payload: a reference the
@@ -3511,12 +3551,12 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                         .ins()
                         .brif(value, share, &[], done, &[value.into()]);
                     self.builder.switch_to_block(share);
-                    let promoted = self.call_runtime(crate::glue::SHARE_CLOSURE, &[value])?[0];
+                    let promoted = self.share_function_value(value)?;
                     self.builder.ins().jump(done, &[promoted.into()]);
                     self.builder.switch_to_block(done);
                     self.builder.block_params(done)[0]
                 } else {
-                    self.call_runtime(crate::glue::SHARE_CLOSURE, &[value])?[0]
+                    self.share_function_value(value)?
                 };
                 self.write_place(destination, Lowered::Scalar(shared), false)?;
             }
@@ -3566,6 +3606,38 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 let value =
                     self.enum_builtin(*builtin, arguments, parameters, &result_type, span)?;
                 self.write_place(destination, Lowered::Scalar(value), false)?;
+            }
+            // `toString()`, `hashCode()`, and `equals(other)` on a function value (D8 of
+            // `shared-function-values`): receiver arrives as a shared borrow (`&Fn`), so frame
+            // or borrowing closures are never promoted.
+            Callee::Builtin(
+                builtin @ (BuiltinFunction::FunctionText
+                | BuiltinFunction::FunctionHash
+                | BuiltinFunction::FunctionEquals),
+            ) => {
+                let pointer = self.pointer();
+                let receiver = self.receiver(arguments, span)?;
+                let reference = self.builder.ins().load(pointer, aligned(), receiver, 0);
+                let result = match builtin {
+                    BuiltinFunction::FunctionText => {
+                        self.call_runtime("prism_rt_closure_text", &[reference])?[0]
+                    }
+                    BuiltinFunction::FunctionHash => {
+                        self.call_runtime("prism_rt_closure_hash", &[reference])?[0]
+                    }
+                    BuiltinFunction::FunctionEquals => {
+                        let other = arguments
+                            .get(1)
+                            .ok_or_else(|| BackendError::new("equals without an argument"))?;
+                        let other = self.lent_argument(other, span)?.scalar()?;
+                        self.call_runtime(
+                            "prism_rt_function_value_equals_word",
+                            &[reference, other],
+                        )?[0]
+                    }
+                    _ => unreachable!(),
+                };
+                self.write_place(destination, Lowered::Scalar(result), false)?;
             }
             Callee::Builtin(BuiltinFunction::StringLength) => {
                 // The UTF-16 length, a 32-bit word of the string object (D2 of

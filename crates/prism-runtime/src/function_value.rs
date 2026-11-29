@@ -31,7 +31,7 @@ use crate::errors::ErrorWord;
 use crate::string::SharedString;
 use prism_object::closure::{
     self, Capture, ClosureTable, CAPTURE_BITS_16, CAPTURE_BITS_32, CAPTURE_BITS_8, CAPTURE_DOUBLE,
-    CAPTURE_FLOAT, CAPTURE_OBJECT, CAPTURE_STRING, CAPTURE_WORD,
+    CAPTURE_FLOAT, CAPTURE_FUNCTION, CAPTURE_OBJECT, CAPTURE_STRING, CAPTURE_WORD,
 };
 use prism_object::{
     DropEntry, EqualsEntry, ObjectHeader, TypeDescriptor, VisitFunction, CLOSURE_FLAG, FRAME_BIT,
@@ -499,6 +499,9 @@ impl FunctionValue {
         if self.reference == other.reference {
             return true;
         }
+        if self.reference.is_null() || other.reference.is_null() {
+            return false;
+        }
         let descriptor = self.descriptor();
         if !std::ptr::eq(descriptor, other.descriptor()) {
             return false;
@@ -701,6 +704,12 @@ unsafe extern "C" fn promote_closure_slow(reference: *mut u8) -> *mut u8 {
             CAPTURE_STRING | CAPTURE_OBJECT => {
                 crate::object::prism_rt_object_retain(*place.cast::<*mut u8>())
             }
+            CAPTURE_FUNCTION => {
+                let reference = *place.cast::<*mut u8>();
+                if !reference.is_null() {
+                    *place.cast::<*mut u8>() = prism_rt_closure_share(reference);
+                }
+            }
             CAPTURE_WORD => crate::word::prism_rt_word_retain(*place.cast::<u64>()),
             _ => {}
         }
@@ -807,6 +816,12 @@ pub unsafe extern "C" fn prism_rt_closure_drop(reference: *mut u8) {
             CAPTURE_STRING | CAPTURE_OBJECT => {
                 crate::object::prism_rt_object_release(*place.cast::<*mut u8>())
             }
+            CAPTURE_FUNCTION => {
+                let reference = *place.cast::<*mut u8>();
+                if !reference.is_null() {
+                    crate::object::prism_rt_object_release(reference);
+                }
+            }
             CAPTURE_WORD => crate::word::prism_rt_word_release(*place.cast::<u64>()),
             _ => {}
         }
@@ -829,6 +844,12 @@ pub unsafe extern "C" fn prism_rt_closure_trace(
         let place = reference.add(capture.offset as usize);
         match capture.kind {
             CAPTURE_STRING | CAPTURE_OBJECT => visit(context, *place.cast::<*mut u8>()),
+            CAPTURE_FUNCTION => {
+                let reference = *place.cast::<*mut u8>();
+                if !reference.is_null() {
+                    visit(context, reference);
+                }
+            }
             CAPTURE_WORD => {
                 let word = *place.cast::<u64>();
                 if prism_object::word::is_reference(word) {
@@ -854,20 +875,23 @@ unsafe fn captures_equal(capture: &Capture, left: *const u8, right: *const u8) -
         CAPTURE_BITS_32 => {
             left.cast::<u32>().read_unaligned() == right.cast::<u32>().read_unaligned()
         }
-        // What `==` says of two numbers, as the generated equality of an environment did: a
-        // `NaN` equals nothing. D8's comparison of kept numbers replaces it with the rules
-        // (task 3.4 of `shared-function-values`).
+        // Kotlin's boxed comparison (D8 of `shared-function-values`): every NaN equals itself
+        // and `-0.0` differs from `0.0`.
         CAPTURE_FLOAT => {
-            left.cast::<f32>().read_unaligned() == right.cast::<f32>().read_unaligned()
+            crate::word::float_bits(left.cast::<u32>().read_unaligned())
+                == crate::word::float_bits(right.cast::<u32>().read_unaligned())
         }
         CAPTURE_DOUBLE => {
-            left.cast::<f64>().read_unaligned() == right.cast::<f64>().read_unaligned()
+            crate::word::double_bits(left.cast::<f64>().read_unaligned())
+                == crate::word::double_bits(right.cast::<f64>().read_unaligned())
         }
         CAPTURE_STRING => {
             crate::string::prism_rt_string_equals(*left.cast::<*const u8>(), *right.cast()) != 0
         }
+        CAPTURE_FUNCTION => FunctionValue::from_reference(*left.cast::<*mut u8>())
+            .equals(&FunctionValue::from_reference(*right.cast::<*mut u8>())),
         CAPTURE_WORD => crate::word::prism_rt_word_identical(*left.cast(), *right.cast()) != 0,
-        // An object by identity, an address and 8 bytes as they are.
+        // An object or cell by identity, an address and 8 bytes as they are.
         _ => left.cast::<u64>().read_unaligned() == right.cast::<u64>().read_unaligned(),
     }
 }
@@ -923,6 +947,25 @@ pub unsafe extern "C" fn prism_rt_closure_text(reference: *const u8) -> *mut u8 
 #[no_mangle]
 pub unsafe extern "C" fn prism_rt_function_value_equals(left: *mut u8, right: *mut u8) -> u8 {
     u8::from(FunctionValue::from_reference(left).equals(&FunctionValue::from_reference(right)))
+}
+
+/// `f.equals(other: Any?)` (D8): compares the live closure object `left` (which may live in a
+/// frame) against the uniform word `right` (`null`, immediate, or object reference), without
+/// promoting `left` or taking ownership of `right`.
+///
+/// # Safety
+///
+/// `left` must refer to a live closure object, and `right` must be a valid word whose
+/// reference, if any, is to a live object.
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_function_value_equals_word(left: *const u8, right: u64) -> u8 {
+    if !prism_object::word::is_reference(right) {
+        return 0;
+    }
+    u8::from(
+        FunctionValue::from_reference(left.cast_mut())
+            .equals(&FunctionValue::from_reference(right as *mut u8)),
+    )
 }
 
 /// The equality glue of every function type (`code-generation`, "Kept Values and References
@@ -1113,7 +1156,60 @@ mod tests {
                 nan.value().equals(&nan.value()),
                 "one object, whatever it holds"
             );
-            assert!(!nan.value().equals(&frame(1, f64::NAN).value()));
+            assert!(
+                nan.value().equals(&frame(1, f64::NAN).value()),
+                "D8: NaN equals NaN"
+            );
+            assert!(
+                !frame(1, 0.0).value().equals(&frame(1, -0.0).value()),
+                "D8: -0.0 differs from 0.0"
+            );
+            let floats = described(4, DESCRIBED, [capture(CAPTURE_FLOAT, 0)]);
+            assert!(FrameClosure::new(floats, f32::NAN)
+                .value()
+                .equals(&FrameClosure::new(floats, f32::NAN).value()));
+            assert!(!FrameClosure::new(floats, 0.0f32)
+                .value()
+                .equals(&FrameClosure::new(floats, -0.0f32).value()));
+            // Nested function capture compares by `FunctionValue::equals` and handles null.
+            let wrapper = described(8, DESCRIBED, [capture(CAPTURE_FUNCTION, 0)]);
+            let inner_a = FrameClosure::new(numbers, (1u64, 2.0f64));
+            let inner_b = FrameClosure::new(numbers, (1u64, 2.0f64));
+            let inner_c = FrameClosure::new(numbers, (1u64, 3.0f64));
+            let wrap_a = FrameClosure::new(wrapper, inner_a.value().reference);
+            let wrap_b = FrameClosure::new(wrapper, inner_b.value().reference);
+            let wrap_c = FrameClosure::new(wrapper, inner_c.value().reference);
+            let wrap_null_1 = FrameClosure::new(wrapper, std::ptr::null_mut::<u8>());
+            let wrap_null_2 = FrameClosure::new(wrapper, std::ptr::null_mut::<u8>());
+            assert!(wrap_a.value().equals(&wrap_b.value()));
+            assert!(!wrap_a.value().equals(&wrap_c.value()));
+            assert!(wrap_null_1.value().equals(&wrap_null_2.value()));
+            assert!(!wrap_a.value().equals(&wrap_null_1.value()));
+            assert_eq!(
+                prism_rt_function_value_equals_word(one.value().reference, 0),
+                0
+            );
+            assert_eq!(
+                prism_rt_function_value_equals_word(
+                    one.value().reference,
+                    prism_object::word::narrow(prism_object::word::INT, 1)
+                ),
+                0
+            );
+            assert_eq!(
+                prism_rt_function_value_equals_word(
+                    one.value().reference,
+                    same.value().reference as u64
+                ),
+                1
+            );
+            assert_eq!(
+                prism_rt_function_value_equals_word(
+                    one.value().reference,
+                    other.value().reference as u64
+                ),
+                0
+            );
             // Another closure with equal captures is another function.
             let twin = described(
                 16,

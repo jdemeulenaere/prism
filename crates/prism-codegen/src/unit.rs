@@ -282,8 +282,10 @@ pub(crate) fn is_comparable_environment(
         && environment.captures.iter().all(|field| {
             !field.owned
                 || matches!(field.ty, Type::Rc(_))
+                || matches!(&field.ty, Type::Nullable(inner) if matches!(**inner, Type::Rc(_)))
                 || field.ty.is_word()
                 || field.ty.is_string_value()
+                || field.ty.is_function_value()
                 || field.ty.is_array()
                 || types.is_copy(&field.ty)
         })
@@ -1498,7 +1500,10 @@ impl<'m, M: Module> UnitContext<'m, M> {
         let mut flags = prism_runtime::CLOSURE_FLAG;
         let cyclic = match records {
             Some(records) => records.iter().any(|record| {
-                matches!(record.kind, closure::CAPTURE_OBJECT | closure::CAPTURE_WORD)
+                matches!(
+                    record.kind,
+                    closure::CAPTURE_OBJECT | closure::CAPTURE_FUNCTION | closure::CAPTURE_WORD
+                )
             }),
             // What the records cannot describe may hold anything.
             None => true,
@@ -1588,10 +1593,14 @@ impl<'m, M: Module> UnitContext<'m, M> {
                 },
             ),
         };
+        let hash = Some(self.runtime_function("prism_rt_closure_hash")?);
+        let text = Some(self.runtime_function("prism_rt_closure_text")?);
         for (entry, offset) in [
             (drop, DESCRIPTOR_DROP_OFFSET),
             (trace, DESCRIPTOR_TRACE_OFFSET),
             (equals, DESCRIPTOR_EQUALS_OFFSET),
+            (hash, DESCRIPTOR_HASH_OFFSET),
+            (text, DESCRIPTOR_TEXT_OFFSET),
         ] {
             if let Some(entry) = entry {
                 let entry = self.module.declare_func_in_data(entry, &mut description);

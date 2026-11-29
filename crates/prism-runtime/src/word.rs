@@ -596,7 +596,7 @@ pub unsafe extern "C" fn prism_rt_word_identical(left: u64, right: u64) -> u8 {
     }
     if is_reference(left) {
         let descriptor = &*(*ObjectHeader::of(left as *mut u8)).descriptor;
-        if descriptor.flags & CLASS_FLAG != 0 {
+        if descriptor.flags & (CLASS_FLAG | prism_object::CLOSURE_FLAG) != 0 {
             return 0;
         }
     }

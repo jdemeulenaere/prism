@@ -1,2 +1,3 @@
-// expect: E4026
+// expect: ok
+// Function values now have `toString()` returning their function type's text (`shared-function-values` D8).
 fun g(h: () -> Int): String = "$h"

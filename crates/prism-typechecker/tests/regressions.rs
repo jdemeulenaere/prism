@@ -1221,12 +1221,13 @@ fn a_nullable_part_prints_null() {
         "fun f(u: String?): String = \"${u}\"",
         "fun f(): String = \"${null}\"",
         "fun f(a: Int?, b: Int): String = \"${if (b > 0) a else null}\"",
+        "fun f(g: (() -> Int)?): String = \"$g\"",
     ] {
         let errors = check(source);
         assert!(errors.is_empty(), "{}: {:?}", source, errors);
     }
-    let (message, _) = no_text_form("fun f(g: (() -> Int)?): String = \"$g\"");
-    assert_eq!(message, "'() -> Int' has no text form in a string template");
+    let (message, _) = no_text_form("fun <T> f(t: T?): String = \"$t\"");
+    assert_eq!(message, "'T' has no text form in a string template");
 }
 
 /// A part that binds less tightly than `.` is parenthesized in the help, so that the suggested
@@ -1307,7 +1308,6 @@ fn an_unusable_tostring_rejected() {
 fn unit_and_function_parts_rejected() {
     for (source, ty) in [
         ("fun log() {}\nfun f(): String = \"${log()}\"", "Unit"),
-        ("fun g(h: () -> Int): String = \"$h\"", "() -> Int"),
         ("fun <T> k(t: T): String = \"$t\"", "T"),
     ] {
         let (message, help) = no_text_form(source);
@@ -1317,6 +1317,7 @@ fn unit_and_function_parts_rejected() {
         );
         assert!(help.is_empty(), "{:?}", help);
     }
+    assert!(check("fun g(h: () -> Int): String = \"$h\"").is_empty());
 }
 
 #[test]

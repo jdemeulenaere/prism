@@ -399,13 +399,10 @@ impl<'t> LayoutTable<'t> {
             Type::Float => closure::CAPTURE_FLOAT,
             Type::Double => closure::CAPTURE_DOUBLE,
             Type::String => closure::CAPTURE_STRING,
-            Type::Rc(_) | Type::WordArray | Type::IntArray | Type::Fn { .. } => {
-                closure::CAPTURE_OBJECT
-            }
+            ty if ty.is_function_value() => closure::CAPTURE_FUNCTION,
+            Type::Rc(_) | Type::WordArray | Type::IntArray => closure::CAPTURE_OBJECT,
             Type::Reference { .. } => closure::CAPTURE_ADDRESS,
-            ty if ty.is_word_value() || ty.is_counted_reference() || ty.is_function_value() => {
-                closure::CAPTURE_WORD
-            }
+            ty if ty.is_word_value() || ty.is_counted_reference() => closure::CAPTURE_WORD,
             Type::Nullable(inner) if matches!(**inner, Type::Rc(_)) => closure::CAPTURE_WORD,
             Type::Struct { id, .. }
                 if depth < MAXIMUM_DEPTH
@@ -593,6 +590,7 @@ impl EnvironmentLayout {
                     record.kind,
                     prism_runtime::closure::CAPTURE_STRING
                         | prism_runtime::closure::CAPTURE_OBJECT
+                        | prism_runtime::closure::CAPTURE_FUNCTION
                         | prism_runtime::closure::CAPTURE_WORD
                 )
             })

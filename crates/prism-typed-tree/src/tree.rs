@@ -1129,6 +1129,16 @@ pub enum BuiltinFunction {
     /// `E.valueOf(name)`, called with a shared borrow of the `String` as its receiver: the
     /// entry of that name, or the run-time error `IllegalArgumentException`.
     EnumValueOf,
+    /// `f.toString()` on a function value (D8 of `shared-function-values`): its function type's
+    /// text, called with a shared borrow of the function value as its receiver so a frame or
+    /// borrowing closure is not promoted.
+    FunctionText,
+    /// `f.hashCode()` on a function value (D8 of `shared-function-values`): a hash of its
+    /// descriptor's address, called with a shared borrow of the function value.
+    FunctionHash,
+    /// `f.equals(other: Any?)` on a function value (D8 of `shared-function-values`): called with
+    /// a shared borrow of `f` and a lent `Any?` word.
+    FunctionEquals,
 }
 
 impl BuiltinFunction {
@@ -1179,6 +1189,9 @@ impl BuiltinFunction {
             BuiltinFunction::EnumHash => "hashCode",
             BuiltinFunction::EnumCompare => "compareTo",
             BuiltinFunction::EnumValueOf => "valueOf",
+            BuiltinFunction::FunctionText => "toString",
+            BuiltinFunction::FunctionHash => "hashCode",
+            BuiltinFunction::FunctionEquals => "equals",
         }
     }
 

@@ -1,0 +1,6 @@
+// expect: E4002
+// run: 1
+fun f(a: () -> Unit, b: () -> Unit): Boolean = a === b
+fun g(a: () -> Unit, b: () -> Unit): Boolean = a !== b
+fun h(a: () -> Unit, x: Any): Boolean = a === x
+fun main() {}
