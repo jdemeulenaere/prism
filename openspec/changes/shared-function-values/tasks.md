@@ -21,10 +21,10 @@ Each group is one commit or a few, green on its own (`cargo fmt --all -- --check
 
 ## 3. The rules
 
-- [ ] 3.1 Function values are shared (D3, D7): an owning closure captures a state and a class value by a share where it captures a pointer into a slot today (`CaptureMode::Pointer`; the reconciliation's first finding); a use after `val g = f`, a value passed twice, a property of function type without `escaping`, a data class property, a result; `E5001`, `E4018` and `E4044` no longer name a function value; cases from Kotlin twins
-- [ ] 3.2 Cells (D6): the two runtime descriptors, a captured and reassigned `var` declared as a cell, reads and writes through it, `E4028` narrowed to types without a word form; cases for loops, recursion, nested lambdas, and a variable seen after its function returned, each against Kotlin's output
-- [ ] 3.3 Word form (D1): `has_word_form`, the coercion to `Any` and to a type parameter's word as a share, `List<() -> Unit>`, `MutableState<(() -> Unit)?>`, a map of functions; `E4048` and `E4002` no longer name a function type
-- [ ] 3.4 Equality, hash and text (D8); `===` on function types rejected with help naming `==`
+- [x] 3.1 Function values are shared (D3, D7): an owning closure captures a state and a class value by a share where it captures a pointer into a slot today (`CaptureMode::Pointer`; the reconciliation's first finding); a use after `val g = f`, a value passed twice, a property of function type without `escaping`, a data class property, a result; `E5001`, `E4018` and `E4044` no longer name a function value; cases from Kotlin twins
+- [x] 3.2 Cells (D6): the two runtime descriptors, a captured and reassigned `var` declared as a cell, reads and writes through it, `E4028` narrowed to types without a word form; cases for loops, recursion, nested lambdas, and a variable seen after its function returned, each against Kotlin's output
+- [x] 3.3 Word form (D1): `has_word_form`, the coercion to `Any` and to a type parameter's word as a share, `List<() -> Unit>`, `MutableState<(() -> Unit)?>`, a map of functions; `E4048` and `E4002` no longer name a function type
+- [x] 3.4 Equality, hash and text (D8); `===` on function types rejected with help naming `==`
 
 ## 4. `inline`
 

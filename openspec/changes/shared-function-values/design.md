@@ -399,3 +399,67 @@ Rows 1, 4, 5, 6, and 7 all meet their bounds (5 of 7 met). Rows 2 and 3 remain u
 (Wall-time-only misses in `every_stage_compiles_in_linear_time` were strictly cache-footprint transitions while instruction growth stayed x3.96–x4.17: `borrow` on 4 closure shapes and `library-state-uses`, `mir` on `class-objects`, and `count` on `closures-kept-past-blocks-4096` where instructions were 5.36 M -> 21.48 M = x4.01.)
 
 **Verification (rebased onto `main` `c828de60`).** `openspec validate shared-function-values --strict`, `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (**6,597 passed, 0 failed**, including **4,395** fixtures), all 16 `examples/**/*.prism` checked, formatted, and run headless under `--check-allocations`, `PRISM_COUNTS_SAMPLE=all` (**4,395/4,395 passed**), and `PRISM_INJECT=all` (**4,366/4,366** full pre-rebase sweep + **1,446/1,446** post-rebase sweep over `compose/`, `ui/`, `references/`, `ownership/`, `code-generation/`, `mir/`, and `execution/a-closure-`, 0 leaks, 0 double-frees). Post-rebase `function_value_timing` matched instructions identically (row 6: 137.1 insns / 4.15 ns under load 8.2 vs 137.0 insns / 4.03 ns at load 4.9; row 7: 149.0 insns / 4.36 ns), `constructs_compile_at_their_recorded_cost` passed (all 10 constructs within 2%, `many-closures` +0.02%), and all 6 closure shapes had zero instruction-growth misses.
+
+### Group 3: shared function values, cells, word form, and equality/hash/text (tasks 3.1–3.4)
+
+**What was built (rebased onto `main` `5e427ce4`).**
+
+- **Task 3.1 — Function values are shared (D3, D7):**
+  - `Type::Fn` and `Type::Nullable(Type::Fn)` are shared counted values (`is_shared_value()`, `is_counted_reference()`, `is_clone()`, never `Copy`): consuming a place, reading a function-typed property, or calling `.clone()` takes a promoting `Rvalue::Share`; `E5001`, `E4017`, `E4018`, `E5005`, and `E4044` no longer reject function values or function-typed class / data-class properties. Added null-safe `prism_rt_closure_share_at` for struct/generic clone glue and tracked transitive borrowing function locals in `BodyCounts::borrowing_locals`.
+  - **Reconciliation Finding 1**: `captures.rs::prepare_kept` now captures `MutableState<T>`, classes, strings, and other shared values by `CaptureMode::Share` in owning/kept closures, keeping `CaptureMode::Pointer` only for legacy remembered structs until Group 7.
+  - Indirect calls through fields, cells, elements, or globals (`build/call.rs::callee_needs_share`) retain a temporary share across the call so replacing a `var` callback while it runs (`references/replacing-a-closure-while-it-runs`) stays UAF-free; extended R1 (`counts.rs::lend` and `simply_stable`) to lend that callee temporary when its root and projections are stable (`val` fields of stable locals), keeping zero overhead on immutable callback properties while preserving the share on `var` fields, cells, and elements. Traced `Rvalue::Share` temporaries back to user bindings in `prism-borrowck/src/escapes.rs` for `E5007` labels.
+- **Task 3.2 — Shared cells for captured reassigned `var`s (D6):**
+  - Added two static 24-byte descriptors in `prism-runtime/src/word.rs` (`SCALAR_CELL_DESCRIPTOR` with `NO_CYCLE_FLAG`; `WORD_CELL_DESCRIPTOR` with `cell_word_drop` and `cell_word_trace`), registered in `link.rs`.
+  - Detected local `var`s captured by an owning closure and reassigned anywhere after declaration (`captures.rs`), marked `is_cell: bool` on typed-tree `Local` and MIR `LocalDeclaration` (encoded in `codec.rs`, printed in `dump.rs`), allocated a fresh cell at each declaration via `BuiltinFunction::CellAllocate` (including per loop iteration), lowered reads/writes through `Projection::Deref`, captured cells by share (`CaptureMode::Cell`, identity-compared in D8), marked cell dereferences unstable in `counts.rs::stable_projections`, and narrowed `E4028` to non-word-form written `var`s with help naming `class`.
+- **Task 3.3 — Word form for function types (D1):**
+  - Included `Type::Fn` and `Type::Nullable(Type::Fn)` in `Type::has_word_form()` / `TypeTable::has_word_form()` (keeping `Rc<Fn>` rejected for carrying loans); `E4048` and `E4002` no longer reject function types.
+  - Marked `CoercionKind::Box` as an owning position in `captures.rs`, allowed boxing function values to `Any`/`Any?`/`T` via promoting share, enforced `Rvalue::Box` escape checking in `prism-borrowck/src/escapes.rs` until Group 4 lifts `escaping`, added `f.invoke(...)` / `f?.invoke(...)`, cached canonical function-type fingerprints and display names on closure descriptors (`UnitContext::function_types`), and added `prism_rt_word_is_function` so `is`/`as`/`as?` work on closure words without weakening `TypeDescriptor::matches`'s `CLOSURE_FLAG` short-circuit in `prism_rt_word_equals`.
+- **Task 3.4 — Equality, hash, text, and heap-share benchmark (D8, D14):**
+  - Added `CAPTURE_FUNCTION = 11` in `prism-object/src/closure.rs` (promote, drop, trace, recursive `FunctionValue::equals`), flipped `CAPTURE_FLOAT` / `CAPTURE_DOUBLE` in `prism-runtime/src/function_value.rs` to Kotlin's boxed equality (`NaN == NaN`, `-0.0 != 0.0`), made `FunctionValue::equals` null-safe, added `prism_rt_function_value_equals_word`, included `CLOSURE_FLAG` in `prism_rt_word_identical` so `===` through `Any` compares closure words by identity, and wired `prism_rt_closure_hash` / `prism_rt_closure_text` onto every closure descriptor.
+  - Rejected `===`/`!==` on statically function-typed operands with `E4002` (`IdentityOfValue`, help naming `==`/`!=`), exposed `.toString()`, `.hashCode()`, and `.equals(other: Any?)` directly on function values (and `?.`) via lent `BuiltinFunction::{FunctionText, FunctionHash, FunctionEquals}`, allowed function values in string templates / `println` / `+`, and added an inline `FRAME_BIT` fast path (`BodyLowering::share_function_value`) for promoting shares of heap/static closures.
+  - Added D14 benchmark row 8 (`function_value_share_heap.prism` vs `function_value_share_heap_baseline.prism`, bound 0.6 ns, 0 loop allocations) in `crates/prism-cli/tests/function_value_timing.rs`.
+
+**Fixtures added & updated (zero directories deleted):** Added 16 new executable/diagnostic/typed-tree fixtures across `function-values/` (6), `ownership/` (3), `references/` (1), `type-system/` (5), and `typed-tree/` (1), and updated 14 previously-`E4048`/6 previously-`E4028`/function-move/template/identity fixtures to reflect the Group 3 rules (`E5007` on unmarked parameters remains until Group 4).
+
+**Measured — D14 (`function_value_timing`, release, 9 interleaved runs each, load 3.94, 19% other cores).**
+
+| Row of D14 | Bound | Group 2 | **Group 3 (`e7788f51`)** | Status |
+|---|---|---|---|---|
+| 1. Calling a lent function value, over direct call | 6 insns | 1.0 (0.02 ns) | **1.0 insns (0.04 ns, 0 allocs)** | **met** |
+| 2. 1-capture created & left, over loop | 5 insns | 11.0 (0.27 ns) | **11.0 insns (0.29 ns, 0 allocs)** | MISSED (open Q2: aarch64 materialization) |
+| 3. 3-capture created & left, over loop | 7 insns | 15.0 (0.62 ns) | **15.0 insns (0.61 ns, 0 allocs)** | MISSED (open Q2: aarch64 materialization) |
+| 4. Higher-order call w/ capturing lambda | 14 insns | 11.0 (0.09 ns) | **11.0 insns (0.10 ns, 0 allocs)** | **met** |
+| 5. Higher-order call w/ capture-free lambda | 11 insns | 7.0 (0.23 ns) | **7.0 insns (0.29 ns, 0 allocs)** | **met** |
+| 6. 1-capture kept, called & released | 4.1 ns | 137.0, 4.03 ns | **137.0 insns, 4.18 ns, 1 alloc** | MISSED (+0.08 ns wall noise; identical 137.0 insns) |
+| 7. 3-capture kept, called & released | 5.1 ns | 149.1, 4.30 ns | **149.0 insns, 4.21 ns, 1 alloc** | **met** |
+| 8. Sharing & releasing a heap closure, over loop | 0.6 ns | — | **11.0 insns, 2.10 ns, 0 allocs** | MISSED (see note below) |
+
+*Note on row 8 (`share_heap`):* The loop executes **11.0 instructions** per share+release pair (zero calls, zero allocations — literally +1 aarch64 `tbnz` instruction over a class/`Rc` inline pair's 10.0 instructions). On this machine, the existing `share_timing` benchmark (`shares.prism`, hammering one `Rc` header word per iteration) measures **1.92 ns** (vs our **2.10 ns**), because two consecutive load-modify-store pairs on the same 8-byte header address in a tight loop serialize on Apple Silicon's ~4-cycle store-to-load forwarding latency (~8 cycles ≈ 2.0 ns) regardless of instruction count. Bound kept at 0.6 ns per D14.
+
+`function_values_cost_to_compile` (200 functions, M instructions/function over empty): 3-stmt function **0.37 M**; passing 1-capture lambda **0.94 M** (0.93); passing capture-free lambda **0.83 M** (0.82); keeping 1-capture lambda **1.30 M** (1.25; +0.05 M from 3 descriptor relocations + inline `FRAME_BIT` share); keeping string-capture lambda **1.44 M** (1.38); calling a lent function value **0.56 M** (0.56).
+
+**Measured — `app_frame_timing` (release, `PRISM_FRAME_RUNS=1`, quiet machine 19% other cores): 29 of 30 targets met.**
+
+- Counter click: **65,204** insns (-0.39% vs 65,459 record), 2 allocs, 0.003 ms median / 0.004 ms p99.
+- Todo toggle: **3,707,482** back-to-back (-0.14% vs 3,712,766; -3,782 lighter than Group 2) / **3,714,392** paced (+0.04%), 2 allocs, 0.013 ms recomposition median.
+- Todo typing: **6,175,272** back-to-back (+0.07% vs 6,170,672) / **6,187,557** paced (+0.27%), 3 allocs, 0.175 ms recomposition median.
+- Counter / todo empty clicks: **9,842** (+0.02%) / **1,492,228** (+0.05%), 0 allocs.
+- Todo resize: **19,412,595** insns (pre-existing open miss vs 17,814,261 record; **-10,953 lighter** than Group 2's 19,423,548), 0 allocs.
+- First frame: **16.724 ms** cold (bound 25 ms), **5.134 ms** warm (bound 20 ms).
+
+**Measured — `cold_start_timing` (release):** `todo` **210.1 M** (16.48 ms; pre-existing open miss vs 207.0 M; +2.7 M vs Group 2 reflecting `kotlin-collections` Groups 5–7 on `main` plus the 3 descriptor entries `name`/`hash`/`text`), `todo-warm` **85.3 M** (4.51 ms), `list` **214.5 M** (16.53 ms), `map-set` **236.8 M** (18.41 ms, bound 250 M — met), `println` **42.8 M** (1.32 ms, bound 45 M — met).
+
+**Measured — `compile_timing` (release, `PRISM_ASSERT_TIMING=1`):**
+
+- `constructs_compile_at_their_recorded_cost`: **passed** — all 10 constructs within 2%: `statements` -0.16%, `while-loop` -1.68%, `range-loop` -1.06%, `array-list-loop` +0.19%, `list-loop` +0.15%, `class-list-loop` +0.19%, `string-list-loop` +0.04%, `class-objects` -0.86%, `many-composables` +0.01%, `many-closures` **511,943** vs 509,670 (**+0.45%**).
+- `member_files_cost_per_file`, `programs_of_many_files_compile_in_linear_time`, `the_precompiled_library_loads_in_linear_time`: all **passed**.
+- **Zero instruction-growth misses** across all 125+ shapes in `every_stage_compiles_in_linear_time` and `instances_are_collected_in_linear_time` (all 46 misses were wall-time-only cache-footprint transitions while instruction growth stayed x4.0–x4.1 per x4).
+- Six closure shapes at 4,096 (M instructions):
+  - `many-closures-4096`: lower **313.67** / clif **1,213.93** / count **7.22** (clif -0.04% vs Group 2; lower +2.9% from 3 descriptor entries).
+  - `composable-lambdas-4096`: lower **454.64** / clif **1,843.35** / count **7.60** (clif +0.01%).
+  - `kept-callbacks-4096`: lower **4,582.43** / clif **14,564.24** / count **107.08** (+8.5% lower / +7.9% clif vs Group 2 from inline `FRAME_BIT` share blocks across 16,384 closures; still -37.2% lower / -27.4% clif vs pre-Group-2 `main`).
+  - `closures-kept-past-blocks-4096`: lower **932.33** / clif **2,661.49** / count **25.43** (clif -0.10%).
+  - `handlers-kept-to-end-4096`: lower **633.24** / clif **2,213.32** / count **12.48** (clif +0.02%).
+  - `live-handlers-4096`: lower **380.83** / clif **1,299.71** / count **9.65** (clif -0.07%).
+
+**Verification (`e7788f51` on `sfv-group3-rules-cells-word-eq`, rebased onto `main` `5e427ce4`).** `openspec validate shared-function-values --strict`, `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (**6,652 passed, 0 failed, 44 ignored**, including **4,442** fixtures and all 4 meta-tests: `fixture_names_match_spec_scenarios`, `fixture_codes_match_the_diagnostics_catalog`, `fixture_typed_trees_are_well_formed`, `fixture_counted_mir_is_balanced`), all 16 `examples/**/*.prism` formatted, checked, and runnable apps run `--headless --check-allocations`, and `PRISM_COUNTS_SAMPLE=all PRISM_INJECT=all` sweeps passed **2,774/2,774** across all 12 touched fixture directories (`function-values/`, `ownership/`, `references/`, `classes/`, `collections/`, `execution/`, `type-system/`, `compose/`, `ui/`, `typed-tree/`, `vararg-parameters/`, `generics/`) plus **905/905** re-verified post-`e7788f51` over `function-values/`, `references/`, `classes/`, and `ownership/`.
