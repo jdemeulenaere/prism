@@ -765,6 +765,7 @@ pub fn builtin_effect(builtin: BuiltinFunction) -> BuiltinEffect {
         // Allocations, and moves into or out of a box: nothing is released.
         BuiltinFunction::HeapAllocate
         | BuiltinFunction::RcAllocate
+        | BuiltinFunction::CellAllocate
         | BuiltinFunction::Unbox
         | BuiltinFunction::ObjectAllocate { .. }
         | BuiltinFunction::ArrayNew => RunsNoCode,
@@ -1980,6 +1981,11 @@ struct LendEntry {
 /// `Rc<S>`, which a `&mut` to them can replace whole, `val` fields included; no source can
 /// write the contents of a class's object whole.
 fn stable_projections(body: &Body, types: &TypeTable, place: &Place) -> bool {
+    // A read from a captured mutable variable's cell is never stable: any callee could invoke a
+    // closure that reassigns the cell (D5 of `count-optimizer`, D6 of `shared-function-values`).
+    if body.locals[place.local].is_cell && !place.projections.is_empty() {
+        return false;
+    }
     // The types along the path are read in place: a class's contents and their fields have
     // no type arguments to substitute, so the common path clones no type. A generic struct
     // held inline takes the general walk.
@@ -3150,6 +3156,7 @@ fn share_of(body: &mut Body, types: &TypeTable, place: &Place, span: prism_ast::
         ty,
         kind: LocalKind::Temporary,
         mutable: false,
+        is_cell: false,
         name: None,
         binding: None,
         parameter_kind: crate::ParameterKind::Plain,

@@ -757,6 +757,7 @@ impl TypeChecker {
             name: name.to_string(),
             ty: ty.clone(),
             mutable: mutability == Mutability::Var,
+            is_cell: false,
             kind,
             parameter_kind: ParameterKind::Plain,
             span,

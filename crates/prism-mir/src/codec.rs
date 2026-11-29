@@ -1038,6 +1038,7 @@ impl Codec for BuiltinFunction {
             BuiltinFunction::BitXor => 65,
             BuiltinFunction::BitInvert => 66,
             BuiltinFunction::RcAllocate => 45,
+            BuiltinFunction::CellAllocate => 50,
             BuiltinFunction::StructurallyEqual => 46,
             BuiltinFunction::KeepForReaders => 47,
             BuiltinFunction::ObjectAllocate { zeroed: false } => 48,
@@ -1086,6 +1087,7 @@ impl Codec for BuiltinFunction {
             65 => BuiltinFunction::BitXor,
             66 => BuiltinFunction::BitInvert,
             45 => BuiltinFunction::RcAllocate,
+            50 => BuiltinFunction::CellAllocate,
             46 => BuiltinFunction::StructurallyEqual,
             47 => BuiltinFunction::KeepForReaders,
             48 => BuiltinFunction::ObjectAllocate { zeroed: false },
@@ -1342,6 +1344,7 @@ impl Codec for LocalDeclaration {
             ty,
             kind,
             mutable,
+            is_cell,
             name,
             binding,
             parameter_kind,
@@ -1351,6 +1354,7 @@ impl Codec for LocalDeclaration {
         ty.encode(encoder);
         kind.encode(encoder);
         mutable.encode(encoder);
+        is_cell.encode(encoder);
         name.encode(encoder);
         binding.encode(encoder);
         parameter_kind.encode(encoder);
@@ -1362,6 +1366,7 @@ impl Codec for LocalDeclaration {
             ty: decoder.decode()?,
             kind: decoder.decode()?,
             mutable: decoder.decode()?,
+            is_cell: decoder.decode()?,
             name: decoder.decode()?,
             binding: decoder.decode()?,
             parameter_kind: decoder.decode()?,

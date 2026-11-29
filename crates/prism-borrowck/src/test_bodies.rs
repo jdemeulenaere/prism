@@ -15,6 +15,7 @@ pub(crate) fn body_with_edges(successors: &[&[u32]]) -> Body {
         ty: Type::Unit,
         kind: LocalKind::Return,
         mutable: false,
+        is_cell: false,
         name: None,
         binding: None,
         parameter_kind: prism_typed_tree::ParameterKind::Plain,

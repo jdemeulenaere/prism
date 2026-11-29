@@ -57,6 +57,7 @@ pub(crate) fn elaborate_body(
             ty: Type::Bool,
             kind: LocalKind::DropFlag,
             mutable: false,
+            is_cell: false,
             name: None,
             binding: None,
             parameter_kind: prism_typed_tree::ParameterKind::Plain,

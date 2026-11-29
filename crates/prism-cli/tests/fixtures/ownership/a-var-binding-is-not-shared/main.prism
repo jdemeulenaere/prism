@@ -1,9 +1,20 @@
-// expect: E4028
+// expect: ok
+// run: 0
+// A `var` binding that is never reassigned after declaration is captured by value (share of the
+// `Rc`), without allocating a cell (D6 of `shared-function-values`).
+import /prism/core
+
 struct Counter { var n: Int }
 
-struct Button { val onClick: () -> Unit }
+struct Button { val onClick: () -> Int }
 
 fun f(): Button {
     var c = Rc(Counter(0))
-    return Button({ c.n += 1 })
+    return Button({ c.n += 1; c.n })
+}
+
+fun main() {
+    val b = f()
+    println(b.onClick())
+    println(b.onClick())
 }

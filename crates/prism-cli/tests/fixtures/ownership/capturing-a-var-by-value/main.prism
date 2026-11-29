@@ -1,8 +1,18 @@
-// expect: E4028
+// expect: ok
+// run: 0
+// A reassigned `var` of word form lives in a shared cell (D6 of `shared-function-values`), so
+// the closure sees the later write `n = 2`.
+import /prism/core
+
 struct Button { val onClick: () -> Int }
 fun f(): Button {
     var n = 1
     val b = Button({ n })
     n = 2
     return b
+}
+
+fun main() {
+    val b = f()
+    println(b.onClick())
 }

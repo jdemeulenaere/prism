@@ -116,6 +116,10 @@ struct Graph<'a> {
     /// The bindings each closure writes, assigning them or a field of them or borrowing them
     /// mutably, itself or in a nested closure: (closure index, binding).
     writes: HashSet<(usize, LocalId)>,
+    /// All local bindings assigned anywhere after declaration (in the enclosing body or in any
+    /// closure), excluding mutations of properties of an object the binding refers to (D6 of
+    /// `shared-function-values`).
+    written_locals: HashSet<LocalId>,
     /// The closure each local is declared in, by index, `NONE` outside closures: a closure
     /// captures exactly the bindings it uses that are declared outside it.
     declared_in: Vec<u32>,
@@ -173,11 +177,14 @@ pub(crate) fn decide_captures(
     kind: BodyKind,
     durability: Option<&Durability>,
 ) -> Vec<TypeError> {
-    let decisions = {
+    let (decisions, cells) = {
         let mut graph = Graph::new(body, types, durability);
         graph.walk_body(kind);
         graph.decide()
     };
+    for local in cells {
+        body.locals[local].is_cell = true;
+    }
     let mut errors = Vec::new();
     for decision in decisions {
         errors.extend(decision.errors);
@@ -224,6 +231,7 @@ impl<'a> Graph<'a> {
             roots: Vec::new(),
             scratch: Vec::new(),
             writes: HashSet::new(),
+            written_locals: HashSet::new(),
             declared_in: vec![NONE; local_count],
             position: vec![NONE; local_count],
             whole_use: vec![(NONE, NONE); local_count],
@@ -396,22 +404,45 @@ impl<'a> Graph<'a> {
     /// Records that the closures being walked write the binding at the root of `place`, when
     /// it is a binding or a field path of one.
     fn written(&mut self, place: ExpressionId) {
-        if self.closure_stack.is_empty() {
-            return;
-        }
-        let mut place = place;
+        let mut current = place;
         let local = loop {
-            match &self.body.expressions[place].kind {
+            match &self.body.expressions[current].kind {
                 ExpressionKind::Local(local) => break *local,
-                ExpressionKind::Field { base, .. } => place = *base,
+                ExpressionKind::Field { base, .. } => {
+                    // Writing a property of a class/interface/`Rc` object mutates the object, not
+                    // the binding holding the reference.
+                    let base_ty = &self.body.expressions[*base].ty;
+                    if base_ty.is_object_type() || matches!(base_ty, Type::Rc(_)) {
+                        return;
+                    }
+                    current = *base;
+                }
                 // A compound assignment of a narrowed binding writes the binding.
-                ExpressionKind::SmartCast { place: narrowed } => place = *narrowed,
+                ExpressionKind::SmartCast { place: narrowed }
+                | ExpressionKind::PropertyPayload {
+                    storage: narrowed, ..
+                }
+                | ExpressionKind::NonNullPayload { nullable: narrowed } => current = *narrowed,
                 _ => return,
             }
         };
+        self.written_locals.insert(local);
         for &closure in &self.closure_stack {
             self.writes.insert((closure, local));
         }
+    }
+
+    /// Whether `local` is a `var` binding assigned anywhere after its declaration.
+    fn is_written_var(&self, local: LocalId) -> bool {
+        self.body.locals[local].mutable && self.written_locals.contains(&local)
+    }
+
+    /// Whether a written `var` of type `ty` can live in a shared 24-byte cell (D6 of
+    /// `shared-function-values`): its type has a word form (including function types) and can be
+    /// copied or shared out of the cell without moving.
+    fn can_be_cell(&self, ty: &Type) -> bool {
+        (self.types.has_word_form(ty) || ty.is_function_value())
+            && (self.types.is_copy(ty) || ty.is_shared_value())
     }
 
     fn enter_scope(&mut self) {
@@ -920,7 +951,7 @@ impl<'a> Graph<'a> {
 
     // --- Deciding
 
-    fn decide(mut self) -> Vec<Decision> {
+    fn decide(mut self) -> (Vec<Decision>, HashSet<LocalId>) {
         let node_count = self.local_count + self.closures.len();
         // Sources of each binding (backwards) and bindings of each source (forwards), as
         // compressed adjacency lists.
@@ -1048,6 +1079,7 @@ impl<'a> Graph<'a> {
         let mut entries: Vec<PathEntry> = Vec::new();
         let mut merged: Vec<PathEntry> = Vec::new();
         let mut decisions = Vec::with_capacity(self.closures.len());
+        let mut cells: HashSet<LocalId> = HashSet::new();
         for index in (0..self.closures.len()).rev() {
             let closure = &self.closures[index];
             let node = self.local_count + index;
@@ -1078,7 +1110,7 @@ impl<'a> Graph<'a> {
                 // path it does not cover keeps its own decision (D4 of `shared-references`).
                 for entry in entries.iter_mut() {
                     let ordinal = position[entry.local.0 as usize];
-                    if ordinal == NONE || self.body.locals[entry.local].mutable {
+                    if ordinal == NONE || self.is_written_var(entry.local) {
                         continue;
                     }
                     let owned = owns_all || outlived[index][ordinal as usize];
@@ -1118,9 +1150,9 @@ impl<'a> Graph<'a> {
                     }
                     None
                 } else if kept {
-                    self.decide_kept(index, local_id, group, &reason, &mut errors)
+                    self.decide_kept(index, local_id, group, &reason, &mut cells, &mut errors)
                 } else {
-                    self.decide_owned(index, local_id, group, &reason, &mut errors)
+                    self.decide_owned(index, local_id, group, &reason, &mut cells, &mut errors)
                 };
                 let finals: &[PathEntry] = match &decided {
                     Some(entries) => entries,
@@ -1152,30 +1184,57 @@ impl<'a> Graph<'a> {
                 errors,
             });
         }
-        decisions
+        // Any borrowing closure that captured sub-paths of a local lowered as a cell captures the
+        // whole cell binding once instead, reading fields dynamically through the cell.
+        if !cells.is_empty() {
+            for decision in &mut decisions {
+                let mut seen_cells: HashSet<LocalId> = HashSet::new();
+                for capture in &mut decision.captures {
+                    if cells.contains(&capture.local) && !capture.projections.is_empty() {
+                        capture.projections.clear();
+                        capture.widened = None;
+                    }
+                }
+                decision.captures.retain(|capture| {
+                    !cells.contains(&capture.local) || seen_cells.insert(capture.local)
+                });
+            }
+        }
+        (decisions, cells)
     }
 
     /// Decides how closure `index`, which owns the binding `local_id`, takes the paths `group`
-    /// of it: first, of each path reaching an `Rc` through `val` bindings, a share of the first
-    /// `Rc` on it, which covers the paths through it (D4 of `shared-references`); the other
-    /// paths by [`Graph::decide_unshared`]. Returns the captures replacing `group`, or `None`
-    /// when `group` holds them.
+    /// of it: first, a written `var` of word form gets a shared cell (D6 of
+    /// `shared-function-values`); next, of each path reaching an `Rc` through `val` bindings, a
+    /// share of the first `Rc` on it, which covers the paths through it (D4 of
+    /// `shared-references`); the other paths by [`Graph::decide_unshared`]. Returns the captures
+    /// replacing `group`, or `None` when `group` holds them.
     fn decide_owned(
         &self,
         index: usize,
         local_id: LocalId,
         group: &mut [PathEntry],
         reason: &Option<OwnershipReason>,
+        cells: &mut HashSet<LocalId>,
         errors: &mut Vec<TypeError>,
     ) -> Option<Vec<PathEntry>> {
         let local = &self.body.locals[local_id];
-        // A whole `val` binding of an `Rc` is shared too; a `var` binding may be re-pointed
-        // after the closure is built, which a share would not see, so it is taken by the rules
-        // for any `var` (`E4028`).
-        // A whole `val` binding of a class value or a string is shared alike (D10 of
-        // `strings-as-objects`), whoever owns it: a closure around this one, or a default value's
-        // caller.
-        if !local.mutable && (matches!(local.ty, Type::Rc(_)) || local.ty.is_shared_value()) {
+        if self.is_written_var(local_id) && self.can_be_cell(&local.ty) {
+            let span = group
+                .iter()
+                .map(|entry| entry.span)
+                .min_by_key(|span| span.start)
+                .expect("a group has a path");
+            cells.insert(local_id);
+            let mut entry = PathEntry::whole(local_id, span);
+            entry.mode = CaptureMode::Cell;
+            return Some(vec![entry]);
+        }
+        // A whole binding of an `Rc` or shared value that is not reassigned is shared alike
+        // (D10 of `strings-as-objects`, D6 of `shared-function-values`).
+        if !self.is_written_var(local_id)
+            && (matches!(local.ty, Type::Rc(_)) || local.ty.is_shared_value())
+        {
             for entry in group.iter_mut() {
                 if entry.projections.is_empty() {
                     entry.mode = CaptureMode::Share;
@@ -1205,12 +1264,12 @@ impl<'a> Graph<'a> {
 
     /// Decides how a kept closure takes the path `entry` of a binding it captures, before paths
     /// are merged (D7 of `composable-arguments-outlive`): a copy of a `Copy` path that no write
-    /// could change; else a pointer to the longest durable prefix of the path when its binding
-    /// is durable; else a share of the first `Rc` on it; else the path needs its whole binding,
-    /// which [`Graph::decide_kept`] decides.
+    /// could change; else a share of a shared value; else a pointer to the longest durable prefix
+    /// of the path when its binding is durable; else a share of the first `Rc` on it; else the
+    /// path needs its whole binding, which [`Graph::decide_kept`] decides.
     fn prepare_kept(&self, index: usize, entry: &mut PathEntry) {
         let local = &self.body.locals[entry.local];
-        if local.mutable {
+        if self.is_written_var(entry.local) {
             entry.needs_whole = true;
             return;
         }
@@ -1369,6 +1428,7 @@ impl<'a> Graph<'a> {
         local_id: LocalId,
         group: &mut [PathEntry],
         reason: &Option<OwnershipReason>,
+        cells: &mut HashSet<LocalId>,
         errors: &mut Vec<TypeError>,
     ) -> Option<Vec<PathEntry>> {
         if !group.iter().any(|entry| entry.needs_whole) {
@@ -1394,7 +1454,12 @@ impl<'a> Graph<'a> {
         let owned_by_author = self.declared_in[local_id.0 as usize] == author
             && !matches!(local.ty, Type::Reference { .. })
             && !keeper_not_durable;
-        if local.mutable {
+        if self.is_written_var(local_id) {
+            if self.can_be_cell(&local.ty) {
+                cells.insert(local_id);
+                entry.mode = CaptureMode::Cell;
+                return Some(vec![entry]);
+            }
             let owning = reason.clone().expect("a kept closure has a reason");
             errors.push(TypeError::CannotCaptureByValue {
                 name: local.name.clone(),
@@ -1458,12 +1523,13 @@ impl<'a> Graph<'a> {
         let types = self.types;
         let closure = &self.closures[index];
         let local = &self.body.locals[local_id];
+        let written_var = self.is_written_var(local_id);
         let widening = if group.len() == 1 && group[0].projections.is_empty() {
             None
         } else {
             group.iter().find_map(|entry| {
                 entry
-                    .refusal(local.mutable, self.body, types)
+                    .refusal(written_var, self.body, types)
                     .map(|reason| Widening {
                         projections: entry
                             .cut
@@ -1504,7 +1570,7 @@ impl<'a> Graph<'a> {
         let mut entry = PathEntry::whole(local_id, span);
         entry.widened = widened;
         let copy = types.is_copy(&local.ty);
-        let refusal = if local.mutable {
+        let refusal = if written_var {
             Some(CaptureRefusal::Variable)
         } else if copy {
             None
@@ -1886,17 +1952,13 @@ fn capture_help(
             let field = path.rsplit('.').next().unwrap_or(fresh);
             let fresh = if field == name { fresh } else { field };
             format!(
-                "copy it into a 'val' before the closure and capture that instead: 'val {} = {}'",
-                fresh, path
+                "declare the type of '{}' as a 'class' so it can be shared in a cell, or copy '{}' into a 'val' before the closure: 'val {} = {}'",
+                name, path, fresh, path
             )
         }
-        CaptureRefusal::Variable if written => format!(
-            "the closure writes '{}', and a closure cannot write what it owns: keep it from escaping, so that it borrows '{}'",
-            name, name
-        ),
         CaptureRefusal::Variable => format!(
-            "copy it into a 'val' before the closure and capture that instead: 'val {} = {}'",
-            fresh, name
+            "a captured 'var' of this type cannot live in a cell: declare its type as a 'class', or copy '{}' into a 'val' before the closure",
+            name
         ),
         CaptureRefusal::DefaultValueInput => format!(
             "give '{}' to the closure when it is called, as a parameter, instead of capturing it",
@@ -2354,9 +2416,17 @@ mod tests {
 
     #[test]
     fn captures_that_cannot_be_taken_by_value() {
+        // A written `var` of word form (`Int`) gets a cell; an unwritten `var` is copied; a
+        // written `var` of struct type (`Buffer`, no word form) still reports `E4028`.
+        let file = checked(
+            "fun cell(): Button { var n = 1; val b = Button({ n }); n = 2; return b }\n\
+             fun unwritten(): Button { var n = 1; return Button({ n }) }\n",
+        );
+        assert_eq!(modes(&file, "cell"), vec![vec![CaptureMode::Cell]]);
+        assert_eq!(modes(&file, "unwritten"), vec![vec![Copied]]);
         let (_, codes) = check(&format!(
-            "{}fun f(): Button {{ var n = 1; val b = Button({{ n }}); n = 2; return b }}\n",
-            PRELUDE_BUFFER
+            "{}fun f(): Button {{ var s = Buffer(Inner(1)); val b = Button({{ greet(s) }}); s = Buffer(Inner(2)); return b }}\n",
+            PRELUDE
         ));
         assert_eq!(codes, vec!["E4028"]);
         let (_, codes) = check(&format!(

@@ -1280,8 +1280,25 @@ impl Validator<'_> {
                         );
                         self.report(message);
                     }
+                    if capture.mode == CaptureMode::Cell {
+                        if !capture.projections.is_empty() {
+                            let message =
+                                format!("closure {} captures the path '{}' as a cell", id.0, path);
+                            self.report(message);
+                        }
+                        if !local.is_cell {
+                            let message = format!(
+                                "closure {} captures '{}' as a cell, but it is not marked as a cell",
+                                id.0, path
+                            );
+                            self.report(message);
+                        }
+                    }
                     let widens = capture.mode.is_owned()
-                        && !matches!(capture.mode, CaptureMode::Pointer | CaptureMode::Share)
+                        && !matches!(
+                            capture.mode,
+                            CaptureMode::Pointer | CaptureMode::Share | CaptureMode::Cell
+                        )
                         && capture.projections.is_empty();
                     if capture.widened.is_some() && !widens {
                         let message = format!(
@@ -1758,7 +1775,9 @@ impl Validator<'_> {
     /// `unbox` takes one box that is moved, not borrowed, and has the type of its contents.
     fn builtin_call(&mut self, id: ExpressionId, builtin: BuiltinFunction, call: &Call) {
         match builtin {
-            BuiltinFunction::HeapAllocate | BuiltinFunction::RcAllocate => {
+            BuiltinFunction::HeapAllocate
+            | BuiltinFunction::RcAllocate
+            | BuiltinFunction::CellAllocate => {
                 let parameter = BuiltinFunction::heap_contents_parameter().as_type();
                 let shape = call.parameters.len() == 1
                     && call.parameters[0].1 == parameter
@@ -1774,7 +1793,9 @@ impl Validator<'_> {
                 }
                 let contents = Box::new(call.type_arguments[0].clone());
                 let boxed = match builtin {
-                    BuiltinFunction::RcAllocate => Type::Rc(contents),
+                    BuiltinFunction::RcAllocate | BuiltinFunction::CellAllocate => {
+                        Type::Rc(contents)
+                    }
                     _ => Type::Heap(contents),
                 };
                 self.expect_type_of_node(id, &boxed, "call");
@@ -2081,6 +2102,7 @@ mod tests {
             name: "s".to_string(),
             ty: Type::Int.nullable(),
             mutable: false,
+            is_cell: false,
             kind: LocalKind::Let,
             parameter_kind: ParameterKind::Plain,
             span: Span::dummy(),
@@ -2731,6 +2753,7 @@ mod tests {
             name: "n".to_string(),
             ty: n_type,
             mutable: false,
+            is_cell: false,
             kind: LocalKind::PatternBinding,
             parameter_kind: ParameterKind::Plain,
             span: Span::dummy(),

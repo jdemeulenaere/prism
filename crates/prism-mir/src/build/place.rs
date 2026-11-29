@@ -3,14 +3,14 @@
 
 use super::{Builder, Preallocated};
 use crate::mir::{
-    AggregateKind, Constant, LocalDeclaration, LocalId, LocalKind, Operand, Place, Projection,
-    Rvalue, StatementKind,
+    AggregateKind, Callee, Constant, LocalDeclaration, LocalId, LocalKind, Operand, Place,
+    Projection, Rvalue, StatementKind,
 };
 use prism_ast::{Literal, Span};
 use prism_typed_tree::ParameterKind;
 use prism_typed_tree::{
-    Argument, CoercionKind, ConstructKind, ExpressionId, ExpressionKind, ForIteration, NominalId,
-    StatementId, StatementKind as TreeStatementKind, TemplatePart, Type,
+    Argument, BuiltinFunction, CoercionKind, ConstructKind, ExpressionId, ExpressionKind,
+    ForIteration, NominalId, StatementId, StatementKind as TreeStatementKind, TemplatePart, Type,
 };
 
 impl Builder<'_> {
@@ -1164,10 +1164,17 @@ impl Builder<'_> {
         span: Span,
     ) -> LocalId {
         let local = &self.tree.locals[binding];
+        let is_cell = local.is_cell;
+        let ty = if is_cell {
+            Type::Rc(Box::new(local.ty.clone()))
+        } else {
+            local.ty.clone()
+        };
         let id = self.add_local(LocalDeclaration {
-            ty: local.ty.clone(),
+            ty,
             kind: LocalKind::User,
-            mutable: local.mutable,
+            mutable: local.mutable && !is_cell,
+            is_cell,
             name: Some(local.name.clone()),
             binding: Some(binding),
             parameter_kind: ParameterKind::Plain,
@@ -1175,7 +1182,12 @@ impl Builder<'_> {
             scope_rank: 0,
         });
         self.schedule(id, span);
-        self.bindings.insert(binding, Place::local(id));
+        let place = if is_cell {
+            Place::local(id).project(Projection::Deref)
+        } else {
+            Place::local(id)
+        };
+        self.bindings.insert(binding, place);
         id
     }
 
@@ -1214,6 +1226,36 @@ impl Builder<'_> {
         span: Span,
     ) {
         self.preallocate_extended_temporaries(initializer);
+        if self.tree.locals[binding].is_cell {
+            let value_ty = self.tree.locals[binding].ty.clone();
+            let init_span = self.expression(initializer).span;
+            let cell = self.declare_binding(binding, span);
+            self.push_scope(span);
+            let initial = self.new_temporary(value_ty.clone(), init_span);
+            self.expression_into(Some(&Place::local(initial)), initializer);
+            if self.current.is_some() {
+                let operand = if self.is_copy(&value_ty) {
+                    Operand::Copy(Place::local(initial), init_span)
+                } else {
+                    let operand = Operand::Move(Place::local(initial), init_span);
+                    self.record_operand_moved(&operand);
+                    operand
+                };
+                self.emit_call(
+                    Callee::Builtin(BuiltinFunction::CellAllocate),
+                    vec![operand],
+                    vec![value_ty.clone()],
+                    vec![ParameterKind::Plain],
+                    vec![value_ty],
+                    Place::local(cell),
+                    false,
+                    true,
+                    span,
+                );
+            }
+            self.pop_scope();
+            return;
+        }
         let local = self.declare_binding(binding, span);
         if super::call::may_hold_borrow(&self.locals[local].ty, self.types) {
             self.extend_accesses(initializer);
@@ -1338,7 +1380,12 @@ impl Builder<'_> {
             // is released (D4 of `classes`): the statement keeps a reference to the old one,
             // so the drop below only gives up the place's, and the object is destroyed when
             // the statement's temporaries are, after the write.
-            if self.current.is_some() && self.is_object_reference(&target_ty) {
+            if self.current.is_some()
+                && (self.is_object_reference(&target_ty)
+                    || (self.locals[place.local].is_cell
+                        && !place.projections.is_empty()
+                        && (target_ty.is_counted_reference() || target_ty.is_word_value())))
+            {
                 let old = self.new_temporary(target_ty.clone(), target_span);
                 self.assign(Place::local(old), Rvalue::Share(place.clone()), target_span);
             }

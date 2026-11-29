@@ -71,10 +71,17 @@ impl Builder<'_> {
                 }
                 declared.push(binding);
                 let tree_local = &self.tree.locals[binding];
+                let is_cell = tree_local.is_cell;
+                let local_ty = if is_cell {
+                    Type::Rc(Box::new(tree_local.ty.clone()))
+                } else {
+                    tree_local.ty.clone()
+                };
                 let id = self.add_local(LocalDeclaration {
-                    ty: tree_local.ty.clone(),
+                    ty: local_ty,
                     kind: LocalKind::User,
-                    mutable: tree_local.mutable,
+                    mutable: tree_local.mutable && !is_cell,
+                    is_cell,
                     name: Some(tree_local.name.clone()),
                     binding: Some(binding),
                     parameter_kind: ParameterKind::Plain,
@@ -82,7 +89,12 @@ impl Builder<'_> {
                     scope_rank: 0,
                 });
                 self.schedule_unstarted(id);
-                self.bindings.insert(binding, Place::local(id));
+                let bound_place = if is_cell {
+                    Place::local(id).project(Projection::Deref)
+                } else {
+                    Place::local(id)
+                };
+                self.bindings.insert(binding, bound_place);
                 locals.all.push(id);
             }
         }
@@ -98,6 +110,7 @@ impl Builder<'_> {
                     ty,
                     kind: LocalKind::Temporary,
                     mutable: false,
+                    is_cell: false,
                     name: None,
                     binding: None,
                     parameter_kind: ParameterKind::Plain,
@@ -136,6 +149,7 @@ impl Builder<'_> {
                 },
                 kind: LocalKind::Temporary,
                 mutable: false,
+                is_cell: false,
                 name: None,
                 binding: None,
                 parameter_kind: ParameterKind::Plain,
@@ -212,9 +226,9 @@ impl Builder<'_> {
                 || matches!(
                     sub,
                     Pattern::Binding {
+                        local,
                         mode: BindingMode::Move,
-                        ..
-                    }
+                    } if !self.tree.locals[*local].is_cell
                 )
             {
                 continue;
@@ -388,6 +402,26 @@ impl Builder<'_> {
         match pattern {
             Pattern::Binding { local, mode } => {
                 let binding = self.bindings[local].clone();
+                let binding_span = self.tree.locals[*local].span;
+                if self.tree.locals[*local].is_cell {
+                    if *mode == BindingMode::Move {
+                        return;
+                    }
+                    let value_ty = self.tree.locals[*local].ty.clone();
+                    let operand = Operand::Copy(place.clone(), span);
+                    self.emit_call(
+                        Callee::Builtin(BuiltinFunction::CellAllocate),
+                        vec![operand],
+                        vec![value_ty.clone()],
+                        vec![ParameterKind::Plain],
+                        vec![value_ty],
+                        Place::local(binding.local),
+                        false,
+                        true,
+                        binding_span,
+                    );
+                    return;
+                }
                 let rvalue = match mode {
                     BindingMode::Move => return,
                     BindingMode::Copy => Rvalue::Use(Operand::Copy(place.clone(), span)),
@@ -397,7 +431,6 @@ impl Builder<'_> {
                         place: place.clone(),
                     },
                 };
-                let binding_span = self.tree.locals[*local].span;
                 self.assign(binding, rvalue, binding_span);
             }
             Pattern::NonNull(inner) => {
@@ -494,6 +527,21 @@ impl Builder<'_> {
         {
             // A binding of the whole value (`val all ->` at the top of a branch) takes it whole.
             let binding = self.bindings[local].clone();
+            if self.tree.locals[*local].is_cell {
+                let value_ty = self.tree.locals[*local].ty.clone();
+                self.emit_call(
+                    Callee::Builtin(BuiltinFunction::CellAllocate),
+                    vec![Operand::Move(place, span)],
+                    vec![value_ty.clone()],
+                    vec![ParameterKind::Plain],
+                    vec![value_ty],
+                    Place::local(binding.local),
+                    false,
+                    true,
+                    span,
+                );
+                return;
+            }
             self.assign(binding, Rvalue::Use(Operand::Move(place, span)), span);
             return;
         }
@@ -550,7 +598,7 @@ impl Builder<'_> {
                 Pattern::Binding {
                     local,
                     mode: BindingMode::Move,
-                } => {
+                } if !self.tree.locals[*local].is_cell => {
                     let target = self.bindings[local]
                         .as_local()
                         .expect("a moving binding is a local");

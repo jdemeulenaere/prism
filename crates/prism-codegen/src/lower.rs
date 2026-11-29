@@ -3707,6 +3707,49 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 self.write_location(Location::Memory(address), contents, value, false)?;
                 self.write_place(destination, Lowered::Scalar(address), false)?;
             }
+            // A shared 24-byte cell for a captured reassigned `var` (D6 of
+            // `shared-function-values`): uses one of the two static runtime cell descriptors for
+            // every 8-byte word/scalar type, falling back to a typed object descriptor only for
+            // 16-byte `Long?`/`Double?`.
+            Callee::Builtin(BuiltinFunction::CellAllocate) => {
+                let Type::Rc(contents) = &result_type else {
+                    return Err(BackendError::new(format!(
+                        "cell(...) of type {}",
+                        result_type
+                    )));
+                };
+                let argument = arguments
+                    .first()
+                    .ok_or_else(|| BackendError::new("cell(...) without an argument"))?;
+                let value = self.operand(argument, span)?;
+                let descriptor = if prism_mir::counts::is_counted(contents) {
+                    let symbol = self
+                        .context
+                        .runtime_data(prism_runtime::WORD_CELL_DESCRIPTOR_SYMBOL)?;
+                    self.data(symbol)
+                } else if self.layout(contents)?.size <= 8 {
+                    let symbol = self
+                        .context
+                        .runtime_data(prism_runtime::SCALAR_CELL_DESCRIPTOR_SYMBOL)?;
+                    self.data(symbol)
+                } else {
+                    let symbol = self
+                        .context
+                        .type_descriptor(contents, DescriptorEntries::OBJECT)?;
+                    self.data(symbol)
+                };
+                let site = match self.caller_location()? {
+                    Some(location) => location,
+                    None => {
+                        let record = self.context.caller_location(span.line, span.column)?;
+                        self.data(record)
+                    }
+                };
+                let address =
+                    self.call_runtime(crate::glue::ALLOCATE_OBJECT, &[descriptor, site])?[0];
+                self.write_location(Location::Memory(address), contents, value, false)?;
+                self.write_place(destination, Lowered::Scalar(address), false)?;
+            }
             // The object of a class, made by its constructor from the descriptor of the
             // class's contents and the location of the constructor's call, its one argument
             // (D12 of `classes`). A zeroed one has its contents cleared, so that every property

@@ -1,15 +1,27 @@
-// expect: E4028
+// expect: ok
+// run: 0
+// A reassigned `var` of class type lives in a shared cell (D6 of `shared-function-values`), so
+// the closure sees the reassigned `Counter` object.
+import /prism/core
+
 class Counter {
     var count: Int = 0
 }
 
 struct Button {
-    val onClick: () -> Unit
+    val onClick: () -> Int
 }
 
 fun f(): Button {
     var c = Counter()
-    val b = Button({ c.count += 1 })
+    c.count = 10
+    val b = Button({ c.count += 1; c.count })
     c = Counter()
     return b
+}
+
+fun main() {
+    val b = f()
+    println(b.onClick())
+    println(b.onClick())
 }

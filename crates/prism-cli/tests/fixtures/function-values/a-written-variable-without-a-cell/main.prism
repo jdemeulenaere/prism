@@ -1,0 +1,10 @@
+// expect: E4028
+struct Point { var x: Int, var y: Int }
+
+fun f(): () -> Int {
+    var p = Point(1, 2)
+    return {
+        p.x += 1
+        p.x
+    }
+}

@@ -1361,31 +1361,35 @@ mod tests {
 
     #[test]
     fn test_capturing_a_var_by_value_labels() {
+        // `E4028` is narrowed to a written `var` whose type has no word form (e.g. a struct),
+        // with help naming `class` (D6 of `shared-function-values`).
         let out = render_type_errors(
-            "struct Button { val onClick: () -> Int }\nfun f(): Button { var n = 1; val b = Button({ n }); n = 2; return b }\n",
+            "struct Counter { var n: Int }\nstruct Button { val onClick: () -> Int }\nfun f(): Button { var c = Counter(1); val b = Button({ c.n }); c = Counter(2); return b }\n",
         );
         assert!(
-            out.contains("error[E4028]: cannot capture the variable 'n' by value"),
+            out.contains("error[E4028]: cannot capture the variable 'c' by value"),
             "{out}"
         );
         assert!(
             out.contains("the closure owns its captures because it is stored in a field here"),
             "{out}"
         );
-        assert!(out.contains("help: copy it into a 'val' before the closure and capture that instead: 'val m = n'"), "{out}");
+        assert!(
+            out.contains("declare the type of 'c' as a 'class'"),
+            "{out}"
+        );
     }
 
     /// ownership: "Capturing a written var by value".
     #[test]
     fn test_capturing_a_written_var_by_value_help() {
         let out = render_type_errors(
-            "struct Button { val onClick: () -> Int }\nfun f(): Button { var n = 0; return Button({ n += 1; n }) }\n",
+            "struct Counter { var n: Int }\nstruct Button { val onClick: () -> Int }\nfun f(): Button { var c = Counter(0); return Button({ c.n += 1; c.n }) }\n",
         );
         assert!(
-            out.contains("help: the closure writes 'n', and a closure cannot write what it owns: keep it from escaping, so that it borrows 'n'"),
+            out.contains("a captured 'var' of this type cannot live in a cell: declare its type as a 'class'"),
             "{out}"
         );
-        assert!(!out.contains("'val m = n'"), "{out}");
     }
 
     #[test]

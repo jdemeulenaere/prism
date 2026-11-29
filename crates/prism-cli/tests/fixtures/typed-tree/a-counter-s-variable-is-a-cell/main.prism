@@ -1,0 +1,8 @@
+// expect: ok
+fun counter(): () -> Int {
+    var n = 0
+    return {
+        n += 1
+        n
+    }
+}

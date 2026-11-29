@@ -494,6 +494,20 @@ impl Linker {
                         (prism_runtime::string_descriptor() as *const prism_object::TypeDescriptor)
                             .cast::<u8>(),
                     ),
+                    // The descriptors of 24-byte cells for captured reassigned `var`s (D6 of
+                    // `shared-function-values`).
+                    (
+                        prism_runtime::SCALAR_CELL_DESCRIPTOR_SYMBOL,
+                        (prism_runtime::scalar_cell_descriptor()
+                            as *const prism_object::TypeDescriptor)
+                            .cast::<u8>(),
+                    ),
+                    (
+                        prism_runtime::WORD_CELL_DESCRIPTOR_SYMBOL,
+                        (prism_runtime::word_cell_descriptor()
+                            as *const prism_object::TypeDescriptor)
+                            .cast::<u8>(),
+                    ),
                 ]),
         );
         let resolved: Arc<Mutex<HashMap<String, usize>>> = Arc::default();

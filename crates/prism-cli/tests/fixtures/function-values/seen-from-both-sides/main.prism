@@ -1,0 +1,66 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Box(val label: String)
+
+fun ownUnit(f: escaping () -> Unit): () -> Unit = f
+fun ownInt(f: escaping () -> Int): () -> Int = f
+fun ownString(f: escaping () -> String): () -> String = f
+fun ownLong(f: escaping () -> Long): () -> Long = f
+
+fun runNow(f: () -> Unit) {
+    f()
+}
+
+// D5 count-optimizer stability check: `s` is lent, and `mutate()` reassigns the cell that `s`
+// came from. The caller MUST retain a share of the cell's value across this call.
+fun readAfterMutate(s: String, mutate: () -> Unit): String {
+    mutate()
+    return s
+}
+
+fun main() {
+    // 1. Seen from both sides (owning closure + enclosing body + borrowing closure).
+    var n = 0
+    val bump = ownUnit { n += 1 }
+    val store = ownInt { n }
+    bump()
+    n += 10
+    runNow { n += 100 }
+    bump()
+    println(n)
+    println(store())
+
+    // 2. Counted `String` cell overwritten and read safely across mutating lent call.
+    var text = "first" + "!"
+    val swapText = ownUnit { text = "second" + "!" }
+    val kept = readAfterMutate(text, swapText)
+    println(kept)
+    println(text)
+
+    // 3. Counted `class` cell overwritten and freed cleanly.
+    var box = Box("old" + "!")
+    val replaceBox = ownUnit { box = Box("new" + "!") }
+    val readBox = ownString { box.label }
+    println(readBox())
+    replaceBox()
+    println(readBox())
+    println(box.label)
+
+    // 4. 16-byte nullable scalar cell (`Long?` and `Double?`).
+    var big: Long? = null
+    val setBig = ownLong {
+        big = 9000000000L
+        big ?: 0L
+    }
+    println(big == null)
+    println(setBig())
+    println(big ?: 0L)
+
+    var dbl: Double? = 1.5
+    val clearDbl = ownUnit { dbl = null }
+    println(dbl ?: 0.0)
+    clearDbl()
+    println(dbl == null)
+}

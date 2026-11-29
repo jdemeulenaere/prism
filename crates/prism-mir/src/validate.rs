@@ -861,7 +861,9 @@ impl Validator<'_> {
         destination: &Type,
     ) {
         match builtin {
-            BuiltinFunction::HeapAllocate | BuiltinFunction::RcAllocate => {
+            BuiltinFunction::HeapAllocate
+            | BuiltinFunction::RcAllocate
+            | BuiltinFunction::CellAllocate => {
                 let ([_], [contents]) = (arguments, type_arguments) else {
                     self.report(format!(
                         "{} calls builtin {} with a wrong shape",
@@ -871,7 +873,9 @@ impl Validator<'_> {
                     return;
                 };
                 let boxed = match builtin {
-                    BuiltinFunction::RcAllocate => Type::Rc(Box::new(contents.clone())),
+                    BuiltinFunction::RcAllocate | BuiltinFunction::CellAllocate => {
+                        Type::Rc(Box::new(contents.clone()))
+                    }
                     _ => Type::Heap(Box::new(contents.clone())),
                 };
                 self.expect(

@@ -442,6 +442,9 @@ pub struct LocalDeclaration {
     pub kind: LocalKind,
     /// Whether the binding is a `var`.
     pub mutable: bool,
+    /// Whether the local holds a shared 24-byte cell (`Rc<T>`) for a captured reassigned `var`
+    /// (D6 of `shared-function-values`).
+    pub is_cell: bool,
     /// The name of the binding the local stands for.
     pub name: Option<String>,
     /// The typed-tree binding the local stands for, if any.

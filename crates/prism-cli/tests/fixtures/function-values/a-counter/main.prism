@@ -1,0 +1,108 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun ownInt(f: escaping () -> Int): () -> Int = f
+
+fun counter(start: Int): () -> Int {
+    var n = start
+    return {
+        n += 1
+        n
+    }
+}
+
+fun nestedShared(): () -> Int {
+    var n = 0
+    val make: () -> () -> Int = {
+        val inner: () -> Int = {
+            n += 1
+            n
+        }
+        inner
+    }
+    val f = make()
+    val g = make()
+    println(f())
+    println(g())
+    return f
+}
+
+fun recurse(depth: Int): () -> Int {
+    var local = depth * 10
+    val bump: () -> Int = {
+        local += 1
+        local
+    }
+    if (depth == 0) {
+        return bump
+    }
+    val inner = recurse(depth - 1)
+    bump()
+    val a = inner()
+    val b = bump()
+    return { a + b }
+}
+
+fun main() {
+    // 1. Returned counter outlives its function.
+    val next = counter(0)
+    println(next())
+    println(next())
+    println(next())
+
+    // 2. `var` declared INSIDE a loop gets a fresh cell per iteration.
+    var firstIn: (() -> Int)? = null
+    var secondIn: (() -> Int)? = null
+    var i = 0
+    while (i < 2) {
+        var x = i * 100
+        val bump: () -> Int = {
+            x += 1
+            x
+        }
+        if (i == 0) {
+            firstIn = bump
+        } else {
+            secondIn = bump
+        }
+        i += 1
+    }
+    if (firstIn != null && secondIn != null) {
+        println(firstIn())
+        println(firstIn())
+        println(secondIn())
+        println(firstIn())
+    }
+
+    // 3. `var` declared OUTSIDE a loop shares one cell across iterations.
+    var shared = 0
+    var firstOut: (() -> Int)? = null
+    var secondOut: (() -> Int)? = null
+    var j = 0
+    while (j < 2) {
+        val bump = ownInt {
+            shared += 1
+            shared
+        }
+        if (j == 0) {
+            firstOut = bump
+        } else {
+            secondOut = bump
+        }
+        j += 1
+    }
+    if (firstOut != null && secondOut != null) {
+        println(firstOut())
+        println(secondOut())
+        println(firstOut())
+    }
+
+    // 4. Nested lambdas share the same cell.
+    val f = nestedShared()
+    println(f())
+
+    // 5. Recursive frames each get an independent cell.
+    val rec = recurse(2)
+    println(rec())
+}

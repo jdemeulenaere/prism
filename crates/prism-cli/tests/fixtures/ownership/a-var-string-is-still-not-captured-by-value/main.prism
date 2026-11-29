@@ -1,8 +1,18 @@
-// expect: E4028
+// expect: ok
+// run: 0
+// A reassigned `var` of `String` type lives in a shared cell (D6 of `shared-function-values`),
+// releasing the overwritten string cleanly and letting the closure see the latest value.
+import /prism/core
+
 struct Button { val onClick: () -> Int }
 fun f(): Button {
-    var s = "a"
+    var s = "a" + "!"
     val b = Button({ s.length })
-    s = "bb"
+    s = "bb" + "!"
     return b
+}
+
+fun main() {
+    val b = f()
+    println(b.onClick())
 }

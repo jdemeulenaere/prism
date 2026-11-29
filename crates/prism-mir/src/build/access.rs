@@ -224,6 +224,36 @@ impl Builder<'_> {
         if self.returns_borrow {
             return rvalue;
         }
+        // A shared borrow of a counted cell (`*cell` holding `String`, class, `Any`, or function
+        // value) lends a share taken where the borrow is made, so a closure reassigning the cell
+        // cannot free what the borrow reads (D6 of `shared-function-values`).
+        if self.locals[place.local].is_cell {
+            let (cell_end, payload) = match place.projections.as_slice() {
+                [Projection::Deref] => (1, false),
+                [Projection::Deref, Projection::Payload] => (1, true),
+                _ => (0, false),
+            };
+            if cell_end > 0 {
+                let cell_value = prefix(place, cell_end);
+                let ty = self.place_type(&cell_value);
+                if self.is_object_reference(&ty) || ty.is_counted_reference() || ty.is_word_value()
+                {
+                    let origin = *origin;
+                    let scope = self.access_scope(destination.as_local());
+                    let share = self.new_temporary_in(scope, ty, span);
+                    self.share_into(Place::local(share), cell_value, span);
+                    let mut lent = Place::local(share);
+                    if payload {
+                        lent.projections.push(Projection::Payload);
+                    }
+                    return Rvalue::Borrow {
+                        mutable: false,
+                        place: lent,
+                        origin,
+                    };
+                }
+            }
+        }
         let length = place.projections.len();
         let (field_end, payload) = match place.projections.as_slice() {
             [.., Projection::Field(_)] => (length, false),

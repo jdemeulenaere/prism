@@ -445,6 +445,10 @@ pub struct Local {
     pub ty: Type,
     /// Whether the binding is a `var`.
     pub mutable: bool,
+    /// Whether the binding is lowered as a heap-allocated 24-byte cell (D6 of
+    /// `shared-function-values`): a `var` captured by an owning lambda and assigned after its
+    /// declaration.
+    pub is_cell: bool,
     pub kind: LocalKind,
     /// How a parameter or closure parameter is declared: `escaping`, when its function value
     /// holds no borrow and may be kept (D4 of `escaping-closures`), else plain. Always plain for
@@ -1021,6 +1025,9 @@ pub enum BuiltinFunction {
     /// first share (D1 of `shared-references`). Declared like `fun <T> Rc(value: T): Rc<T>`,
     /// as [`BuiltinFunction::HeapAllocate`] is.
     RcAllocate,
+    /// Allocates a shared 24-byte cell for a captured reassigned `var` and initializes its slot
+    /// with `value` (D6 of `shared-function-values`). Declared like `fun <T> cell(value: T): Rc<T>`.
+    CellAllocate,
     /// `h.unbox()` of a `Heap<T>`, called with the box moved as its receiver: moves the contents
     /// out and frees the box (D6 of `heap-boxes`).
     Unbox,
@@ -1145,6 +1152,7 @@ impl BuiltinFunction {
             BuiltinFunction::StringCharacter => "get",
             BuiltinFunction::HeapAllocate => "Heap",
             BuiltinFunction::RcAllocate => "Rc",
+            BuiltinFunction::CellAllocate => "cell",
             BuiltinFunction::Unbox => "unbox",
             BuiltinFunction::VarargList => "varargList",
             BuiltinFunction::VarargSpread => "varargSpread",
@@ -1196,6 +1204,7 @@ impl BuiltinFunction {
                 | BuiltinFunction::PrintLine
                 | BuiltinFunction::HeapAllocate
                 | BuiltinFunction::RcAllocate
+                | BuiltinFunction::CellAllocate
                 | BuiltinFunction::VarargList
                 | BuiltinFunction::VarargSpread
                 | BuiltinFunction::Remember
@@ -1744,6 +1753,9 @@ pub enum CaptureMode {
     /// closure that owns its captures takes one, of the first `Rc` on a path it reads; the
     /// rest of the path is read through the share when the closure runs.
     Share,
+    /// The closure owns a share of the shared cell holding a captured reassigned `var` (D6 of
+    /// `shared-function-values`). Compared by cell identity in function-value equality (D8).
+    Cell,
 }
 
 impl CaptureMode {

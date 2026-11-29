@@ -131,7 +131,20 @@ pub fn is_prefix(prefix: &Place, place: &Place) -> bool {
 /// what protects a borrow into an object is what protects it against a second reference to
 /// the object, the field guard and `val`.
 pub fn object_holder(body: &Body, types: &TypeTable, place: &Place) -> Option<Place> {
-    if !types.has_classes() || place.projections.is_empty() {
+    if place.projections.is_empty() {
+        return None;
+    }
+    // A captured reassigned `var`'s cell (`Rc<T>`) is a shared mutable container: reads and
+    // writes through `*cell` only read the cell reference itself (D6 of `shared-function-values`).
+    if place.projections[0] == Projection::Deref
+        && body
+            .locals
+            .get(place.local)
+            .is_some_and(|local| local.is_cell)
+    {
+        return Some(Place::local(place.local));
+    }
+    if !types.has_classes() {
         return None;
     }
     let mut ty = body.locals.get(place.local)?.ty.clone();

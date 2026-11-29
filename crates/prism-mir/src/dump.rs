@@ -153,13 +153,14 @@ impl MirFile {
                 LocalKind::AccessRecord => "access record",
             };
             let var = if declaration.mutable { ", var" } else { "" };
+            let cell = if declaration.is_cell { ", cell" } else { "" };
             // Counted MIR marks the locals that hold a reference without a count (D2 of
             // `count-optimizer`).
             let lent = if body.is_lent(local) { ", lent" } else { "" };
             writeln!(
                 out,
-                "  local _{}{}: {} ({}{}{})",
-                local.0, name, declaration.ty, kind, var, lent
+                "  local _{}{}: {} ({}{}{}{})",
+                local.0, name, declaration.ty, kind, var, cell, lent
             )
             .unwrap();
         }
@@ -691,6 +692,7 @@ pub(crate) mod tests {
             ty,
             kind,
             mutable: false,
+            is_cell: false,
             name: name.map(str::to_string),
             binding: None,
             parameter_kind: ParameterKind::Plain,

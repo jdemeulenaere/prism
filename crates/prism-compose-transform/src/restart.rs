@@ -20,6 +20,7 @@ fn local(ty: Type, kind: LocalKind, name: Option<String>, span: Span) -> LocalDe
         ty,
         kind,
         mutable: false,
+        is_cell: false,
         name,
         binding: None,
         parameter_kind: ParameterKind::Plain,

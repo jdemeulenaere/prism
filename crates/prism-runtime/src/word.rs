@@ -113,6 +113,59 @@ pub const LONG_DESCRIPTOR_SYMBOL: &str = "prism_rt_long_descriptor";
 /// The symbol under which generated code imports [`double_descriptor`].
 pub const DOUBLE_DESCRIPTOR_SYMBOL: &str = "prism_rt_double_descriptor";
 
+/// Releases the word stored in a counted cell's 8-byte slot when the cell's last reference ends
+/// (D6 of `shared-function-values`).
+unsafe extern "C" fn cell_word_drop(contents: *mut u8) {
+    let word = *contents.cast::<u64>();
+    if is_reference(word) {
+        object::release(word as *mut u8);
+    }
+}
+
+/// Traces the word stored in a counted cell's 8-byte slot so cycle detection follows captured
+/// mutable variables (D6 of `shared-function-values`).
+unsafe extern "C" fn cell_word_trace(
+    contents: *const u8,
+    visit: prism_object::VisitFunction,
+    context: *mut u8,
+) {
+    let word = *contents.cast::<u64>();
+    if is_reference(word) {
+        visit(context, word as *mut u8);
+    }
+}
+
+/// The descriptor of a 24-byte cell (16-byte header + 8-byte slot) holding a non-counted scalar
+/// value for a captured reassigned `var` (D6 of `shared-function-values`).
+static SCALAR_CELL_DESCRIPTOR: TypeDescriptor = TypeDescriptor {
+    flags: NO_CYCLE_FLAG,
+    ..TypeDescriptor::new("Cell<scalar>", 8, 8, runtime_fingerprint("Cell<scalar>"))
+};
+
+/// The descriptor of a 24-byte cell (16-byte header + 8-byte slot) holding a counted reference or
+/// uniform word for a captured reassigned `var` (D6 of `shared-function-values`).
+static WORD_CELL_DESCRIPTOR: TypeDescriptor = TypeDescriptor {
+    drop: Some(cell_word_drop),
+    trace: Some(cell_word_trace),
+    ..TypeDescriptor::new("Cell<word>", 8, 8, runtime_fingerprint("Cell<word>"))
+};
+
+/// The runtime's descriptor of every scalar cell (`Cell<scalar>`).
+pub const fn scalar_cell_descriptor() -> &'static TypeDescriptor {
+    &SCALAR_CELL_DESCRIPTOR
+}
+
+/// The runtime's descriptor of every counted word/reference cell (`Cell<word>`).
+pub const fn word_cell_descriptor() -> &'static TypeDescriptor {
+    &WORD_CELL_DESCRIPTOR
+}
+
+/// The symbol under which generated code imports [`scalar_cell_descriptor`].
+pub const SCALAR_CELL_DESCRIPTOR_SYMBOL: &str = "prism_rt_scalar_cell_descriptor";
+
+/// The symbol under which generated code imports [`word_cell_descriptor`].
+pub const WORD_CELL_DESCRIPTOR_SYMBOL: &str = "prism_rt_word_cell_descriptor";
+
 /// The descriptor of the immediates of id [`BOOLEAN`]: one byte, 0 or 1, with `Comparable`.
 static BOOLEAN_DESCRIPTOR: SingleInterfaceDescriptor = SingleInterfaceDescriptor::new(
     COMPARABLE_INTERFACE_ID,
@@ -1159,5 +1212,57 @@ mod tests {
         // SAFETY: the text is a string the caller owns.
         let text = unsafe { crate::SharedString::from_owned(default_text("demo::Handle", -1)) };
         assert_eq!(text.view().bytes(), b"demo::Handle@ffffffff");
+    }
+
+    #[test]
+    fn cell_descriptors_drop_and_trace_words() {
+        let _lock = crate::allocation::test_lock();
+        assert_eq!(scalar_cell_descriptor().object_size(), 24);
+        assert_eq!(word_cell_descriptor().object_size(), 24);
+        assert!(scalar_cell_descriptor().flags & NO_CYCLE_FLAG != 0);
+        assert!(word_cell_descriptor().flags & NO_CYCLE_FLAG == 0);
+
+        crate::start(Vec::new(), true);
+        let no_site = std::ptr::null();
+        // SAFETY: cells are allocated with their static descriptors and initialized before release.
+        unsafe {
+            let scalar_cell = object::allocate(scalar_cell_descriptor(), no_site);
+            *scalar_cell.cast::<i32>() = 42;
+            assert_eq!(*scalar_cell.cast::<i32>(), 42);
+            object::release(scalar_cell);
+
+            let word_cell = object::allocate(word_cell_descriptor(), no_site);
+            let boxed = prism_rt_box_long(99, no_site);
+            *word_cell.cast::<u64>() = boxed;
+            // Trace visits the held reference.
+            unsafe extern "C" fn collect(context: *mut u8, reference: *mut u8) {
+                let seen = &mut *context.cast::<Vec<*mut u8>>();
+                seen.push(reference);
+            }
+            let mut seen: Vec<*mut u8> = Vec::new();
+            (word_cell_descriptor().trace.unwrap())(
+                word_cell,
+                collect,
+                (&mut seen as *mut Vec<*mut u8>).cast::<u8>(),
+            );
+            assert_eq!(seen, vec![boxed as *mut u8]);
+            // Releasing the cell releases the held boxed Long too.
+            object::release(word_cell);
+
+            // A word cell holding null (0) or an immediate traces and drops nothing.
+            let immediate_cell = object::allocate(word_cell_descriptor(), no_site);
+            *immediate_cell.cast::<u64>() = prism_object::word::narrow(INT, 7);
+            seen.clear();
+            (word_cell_descriptor().trace.unwrap())(
+                immediate_cell,
+                collect,
+                (&mut seen as *mut Vec<*mut u8>).cast::<u8>(),
+            );
+            assert!(seen.is_empty());
+            object::release(immediate_cell);
+        }
+        assert_eq!(crate::allocation_statistics().live_allocations, 0);
+        assert_eq!(crate::finish(), 0);
+        crate::start(Vec::new(), false);
     }
 }

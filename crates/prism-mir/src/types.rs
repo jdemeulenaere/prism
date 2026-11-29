@@ -176,6 +176,7 @@ mod tests {
                 ty,
                 kind,
                 mutable: false,
+                is_cell: false,
                 name: None,
                 binding: None,
                 parameter_kind: prism_typed_tree::ParameterKind::Plain,

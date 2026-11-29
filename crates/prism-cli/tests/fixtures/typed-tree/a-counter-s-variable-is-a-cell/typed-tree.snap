@@ -1,0 +1,15 @@
+module main
+fun main::counter(): () -> Int @2:1
+  local %0 n: Int (var, cell)
+  block: () -> Int @2:26
+    let %0 n @3:5
+      literal 0: Int @3:13
+    tail: coerce diverge: () -> Int @4:5
+      return: Nothing @4:5
+        closure () captures [cell %0 n] (owning: returned here @4:12): () -> Int @4:12
+          block: Int @5:9
+            compound-assign + @5:9
+              target: local %0 n: Int @5:9
+              value: literal 1: Int @5:14
+            tail: copy: Int @6:9
+              local %0 n: Int @6:9

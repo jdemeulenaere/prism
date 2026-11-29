@@ -325,6 +325,7 @@ impl Printer<'_> {
                 LocalKind::Receiver => "receiver",
                 LocalKind::Parameter if local.parameter_kind.is_escaping() => "escaping parameter",
                 LocalKind::Parameter => "parameter",
+                LocalKind::Let if local.is_cell => "var, cell",
                 LocalKind::Let if local.mutable => "var",
                 LocalKind::Let => "val",
                 LocalKind::ForVariable => "for",
@@ -337,6 +338,7 @@ impl Printer<'_> {
                 }
                 LocalKind::ImplicitClosureParameter => "implicit closure parameter",
                 LocalKind::ClosureReceiver => "closure receiver",
+                LocalKind::PatternBinding if local.is_cell => "pattern var, cell",
                 LocalKind::PatternBinding if local.mutable => "pattern var",
                 LocalKind::PatternBinding => "pattern val",
             };
@@ -544,6 +546,7 @@ impl Printer<'_> {
                                 CaptureMode::Copied => "copy",
                                 CaptureMode::Pointer => "pointer",
                                 CaptureMode::Share => "share",
+                                CaptureMode::Cell => "cell",
                             };
                             let path = match self.body.locals.get(c.local) {
                                 Some(local) => format!(
@@ -1038,6 +1041,7 @@ pub(crate) mod tests {
             name: "a".to_string(),
             ty: Type::Int,
             mutable: false,
+            is_cell: false,
             kind: LocalKind::Parameter,
             parameter_kind: ParameterKind::Plain,
             span: span(1, 7),

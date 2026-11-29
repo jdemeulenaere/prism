@@ -6,4 +6,4 @@ error[E4028]: cannot capture the variable 'p' by value
     5 | fun f(): Button { var p = P(1); val b = Button({ p.x }); p = P(2); return b }
       |                                                ^^^^^^^ the closure owns its captures because it is stored in a field here
    = note: a closure that owns its captures would keep the value 'p' had when it was built, and not see later writes to the 'var'
-   = help: copy it into a 'val' before the closure and capture that instead: 'val x = p.x'
+   = help: declare the type of 'p' as a 'class' so it can be shared in a cell, or copy 'p.x' into a 'val' before the closure: 'val x = p.x'

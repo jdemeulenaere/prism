@@ -77,6 +77,26 @@ impl Builder<'_> {
         }
         for capture in captures {
             let binding = &self.tree.locals[capture.local];
+            if binding.is_cell {
+                let local = closure.add_local(LocalDeclaration {
+                    ty: Type::Rc(Box::new(binding.ty.clone())),
+                    kind: LocalKind::Capture,
+                    mutable: false,
+                    is_cell: true,
+                    name: Some(binding.name.clone()),
+                    binding: Some(capture.local),
+                    parameter_kind: ParameterKind::Plain,
+                    span: capture.span,
+                    scope_rank: 0,
+                });
+                closure.capture_count += 1;
+                closure.capture_widenings.push(None);
+                closure.bindings.insert(
+                    capture.local,
+                    Place::local(local).project(Projection::Deref),
+                );
+                continue;
+            }
             // A captured path is a capture local of the path's type, named by the path, which
             // stands for the path's place (D7 of `path-captures`).
             let ty = match capture.path_type(&binding.ty, self.types) {
@@ -97,6 +117,7 @@ impl Builder<'_> {
                 ty,
                 kind: LocalKind::Capture,
                 mutable,
+                is_cell: false,
                 name: Some(capture.path_text(&binding.name, &binding.ty, self.types)),
                 binding: Some(capture.local),
                 parameter_kind: ParameterKind::Plain,
@@ -150,13 +171,32 @@ impl Builder<'_> {
         let captures = captures
             .iter()
             .map(|capture| {
+                if self.tree.locals[capture.local].is_cell {
+                    let mut cell_place = self.captured_place(capture.local, &[]);
+                    if matches!(cell_place.projections.last(), Some(Projection::Deref)) {
+                        cell_place.projections.pop();
+                    }
+                    return match capture.mode {
+                        TreeCaptureMode::Borrowed => MirCapture::Borrowed(cell_place),
+                        TreeCaptureMode::Cell => {
+                            let share = self.take_share(cell_place, capture.span);
+                            let operand = Operand::Move(Place::local(share), capture.span);
+                            self.record_operand_moved(&operand);
+                            MirCapture::Owned(operand)
+                        }
+                        other => panic!(
+                            "internal error: cell capture of {} with unexpected mode {:?}",
+                            capture.local, other
+                        ),
+                    };
+                }
                 let projections: Vec<Projection> =
                     capture.projections.iter().map(projection).collect();
                 let place = self.captured_place(capture.local, &projections);
                 match capture.mode {
                     TreeCaptureMode::Borrowed => MirCapture::Borrowed(place),
                     // A share of the `Rc` at the path, taken here (D4 of `shared-references`).
-                    TreeCaptureMode::Share => {
+                    TreeCaptureMode::Share | TreeCaptureMode::Cell => {
                         let share = self.take_share(place, capture.span);
                         let operand = Operand::Move(Place::local(share), capture.span);
                         self.record_operand_moved(&operand);
@@ -213,7 +253,10 @@ impl Builder<'_> {
         let ty = self.place_type(&place);
         // Another reference to the object of a class, or `null` (D3 of `classes`), or to a
         // string (D10 of `strings-as-objects`): one share statement.
-        if self.is_object_reference(&ty) || ty.is_counted_reference() {
+        if self.is_object_reference(&ty)
+            || ty.is_counted_reference()
+            || (place.projections.is_empty() && self.locals[place.local].is_cell)
+        {
             let share = self.new_temporary(ty, span);
             self.share_into(Place::local(share), place, span);
             return share;
