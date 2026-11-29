@@ -1048,3 +1048,265 @@ fn r3_does_not_mark_second_unconsumed_share_via_stale_shared_by() {
         }
     }
 }
+
+/// `shared-function-values` `mir` spec scenarios (task 2.4):
+/// - `Holder({ a + 1 })`: closure local is `(lent)`, constructor receives `share`, no drop.
+/// - `run(g)` where `g = { a + 1 }`: `g` is `(lent)`, no `share`, no drop, passed by `copy`.
+#[test]
+fn frame_closure_counted_mir_spec_scenarios() {
+    let source = "
+        class Holder(val f: escaping () -> Int)
+        fun run(f: () -> Int): Int = f()
+        fun runEscaping(f: escaping () -> Int): Int = f()
+        fun make(a: Int): Holder = Holder({ a + 1 })
+        fun directBorrowing(a: Int): Int = run({ a + 1 })
+        fun onceEscaping(a: Int): Int {
+            val g = { a + 1 }
+            return runEscaping(g)
+        }
+    ";
+    let mir = lower_source(source);
+    let counted = count_file(&mir, &Mode::all(), &Decisions::default());
+    let dump = counted.dump();
+
+    // Verify all bodies are balanced and validate cleanly.
+    for name in ["make", "directBorrowing", "onceEscaping"] {
+        let violations = check(&counted, name);
+        assert!(violations.is_empty(), "{}: {}\n{}", name, violations, dump);
+    }
+    assert!(
+        counted.validate().is_empty(),
+        "counted MIR should validate: {:?}\n{}",
+        counted.validate(),
+        dump
+    );
+
+    // 1. `make`: closure local is `(lent)`, constructor receives a `share` of it, nothing dropped.
+    let make_id = body_id(&counted, "make");
+    let make = &counted.bodies[make_id];
+    let closure_local = make
+        .blocks
+        .iter()
+        .find_map(|(_, data)| {
+            data.statements.iter().find_map(|s| match &s.kind {
+                StatementKind::Assign(place, rvalue)
+                    if matches!(&**rvalue, Rvalue::Closure { .. }) =>
+                {
+                    place.as_local()
+                }
+                _ => None,
+            })
+        })
+        .expect("closure local in make");
+    assert!(
+        make.is_lent(closure_local),
+        "make's closure local _{} must be lent:\n{}",
+        closure_local.0,
+        dump
+    );
+    let has_share_of_closure = make.blocks.iter().any(|(_, data)| {
+        data.statements.iter().any(|s| {
+            matches!(
+                &s.kind,
+                StatementKind::Assign(_, rvalue)
+                    if matches!(&**rvalue, Rvalue::Share(of) if of.as_local() == Some(closure_local))
+            )
+        })
+    });
+    assert!(
+        has_share_of_closure,
+        "make must share its closure local _{}:\n{}",
+        closure_local.0, dump
+    );
+    let drops_closure = make.blocks.iter().any(|(_, data)| {
+        matches!(
+            &data.terminator.kind,
+            TerminatorKind::Drop { place, .. } if place.as_local() == Some(closure_local)
+        )
+    });
+    assert!(
+        !drops_closure,
+        "make must not drop its lent closure local _{}:\n{}",
+        closure_local.0, dump
+    );
+
+    // 2. `directBorrowing` and `onceEscaping`: closure local is `(lent)`, has no `share` anywhere
+    // in the body, no `drop`, and is passed as an uncounted `copy` (directly or through a lent
+    // argument temporary).
+    for name in ["directBorrowing", "onceEscaping"] {
+        let id = body_id(&counted, name);
+        let body = &counted.bodies[id];
+        let closure_local = body
+            .blocks
+            .iter()
+            .find_map(|(_, data)| {
+                data.statements.iter().find_map(|s| match &s.kind {
+                    StatementKind::Assign(place, rvalue)
+                        if matches!(&**rvalue, Rvalue::Closure { .. }) =>
+                    {
+                        place.as_local()
+                    }
+                    _ => None,
+                })
+            })
+            .expect("closure local");
+        assert!(
+            body.is_lent(closure_local),
+            "{}'s closure local _{} must be lent:\n{}",
+            name,
+            closure_local.0,
+            dump
+        );
+        let any_share = body.blocks.iter().any(|(_, data)| {
+            data.statements.iter().any(|s| {
+                matches!(
+                    &s.kind,
+                    StatementKind::Assign(_, rvalue) if matches!(&**rvalue, Rvalue::Share(_))
+                )
+            })
+        });
+        assert!(!any_share, "{} must have no share:\n{}", name, dump);
+        let any_drop = body
+            .blocks
+            .iter()
+            .any(|(_, data)| matches!(&data.terminator.kind, TerminatorKind::Drop { .. }));
+        assert!(!any_drop, "{} must have no drop:\n{}", name, dump);
+        let copies_arg = body.blocks.iter().any(|(_, data)| {
+            matches!(
+                &data.terminator.kind,
+                TerminatorKind::Call { arguments, .. }
+                    if arguments.iter().any(|arg| matches!(
+                        arg,
+                        Operand::Copy(place, _) if body.is_lent(place.local)
+                    ))
+            )
+        });
+        assert!(
+            copies_arg,
+            "{} must pass a lent uncounted copy:\n{}",
+            name, dump
+        );
+    }
+}
+
+/// Promoting the SAME frame closure local via TWO `Rvalue::Share` statements — both for a
+/// `DescribedUnowning` closure (`Int` capture) and a `DescribedOwning` closure (`String` capture)
+/// — creates two independent heap closures, retains the captured `String` cleanly for each share,
+/// discards the frame closure cleanly, and leaves zero live allocations under the allocation check.
+#[test]
+fn two_promoting_shares_of_same_frame_closure_run_and_free_cleanly() {
+    let source = "
+        class Pair(val a: escaping () -> Int, val b: escaping () -> Int)
+        fun twoUnowning(n: Int): Int {
+            val f = { n * 3 + 1 }
+            val g = { n * 3 + 1 }
+            val p = Pair(f, g)
+            return p.a() + p.b()
+        }
+        fun twoOwning(n: Int): Int {
+            val s = n.toString()
+            val t = n.toString()
+            val f = { s.length + n }
+            val g = { t.length + n }
+            val p = Pair(f, g)
+            return p.a() + p.b()
+        }
+    ";
+    let mir = lower_source(source);
+    let mut counted = count_file(&mir, &Mode::all(), &Decisions::default());
+
+    // Rewrite each function so the second `Rvalue::Share` shares the FIRST frame closure local `f`
+    // instead of `g`, directly exercising two promoting shares of the same frame closure local!
+    for name in ["twoUnowning", "twoOwning"] {
+        let id = body_id(&counted, name);
+        let body = &mut counted.bodies[id];
+        let local_f = body
+            .locals
+            .iter()
+            .find_map(|(local, decl)| (decl.name.as_deref() == Some("f")).then_some(local))
+            .expect("local f");
+        let local_g = body
+            .locals
+            .iter()
+            .find_map(|(local, decl)| (decl.name.as_deref() == Some("g")).then_some(local))
+            .expect("local g");
+        let mut rewrote = 0usize;
+        for (_, data) in body.blocks.iter_mut() {
+            for statement in &mut data.statements {
+                if let StatementKind::Assign(_, rvalue) = &mut statement.kind {
+                    if let Rvalue::Share(of) = &mut **rvalue {
+                        if of.as_local() == Some(local_g) {
+                            *of = prism_mir::Place::local(local_f);
+                            rewrote += 1;
+                        }
+                    }
+                }
+            }
+            // For `twoOwning`, swap `drop f` and `drop g` so `f` stays live across BOTH shares
+            // and is discarded only after the second share (`g` is discarded unused first).
+            if let TerminatorKind::Drop { place, .. } = &mut data.terminator.kind {
+                if place.as_local() == Some(local_f) {
+                    *place = prism_mir::Place::local(local_g);
+                } else if place.as_local() == Some(local_g) {
+                    *place = prism_mir::Place::local(local_f);
+                }
+            }
+        }
+        assert_eq!(rewrote, 1, "{} should rewrite share g -> share f", name);
+        let recorded = crate::record_candidates(&counted.bodies[id], &counted.types);
+        let violations = verify_counted(&counted, id, Some(&recorded), &crate::external_raises);
+        assert!(
+            violations.is_empty(),
+            "{}: {}\n{}",
+            name,
+            violations.join("\n"),
+            counted.dump()
+        );
+    }
+    assert!(counted.validate().is_empty(), "{:?}", counted.validate());
+
+    let mut files = crate::test_support::lower_files(&crate::test_support::bundled(&[]));
+    files.push(counted);
+    let program = crate::Program::compile(&files).expect("compile");
+    prism_runtime::unwind::hold_role_on_this_thread();
+    let two_unowning: extern "C" fn(i32) -> i32 = unsafe {
+        std::mem::transmute_copy(
+            &program
+                .function_address("main::twoUnowning")
+                .expect("twoUnowning symbol"),
+        )
+    };
+    let two_owning: extern "C" fn(i32) -> i32 = unsafe {
+        std::mem::transmute_copy(
+            &program
+                .function_address("main::twoOwning")
+                .expect("twoOwning symbol"),
+        )
+    };
+
+    // Execute both under the runtime allocation check (zero leaks, balanced counts).
+    // `twoUnowning`: Pair(1) + 2 promoted closures(2) = 3 objects.
+    // `twoOwning`: 2 strings(2) + Pair(1) + 2 promoted closures(2) = 5 objects.
+    let run_checked = |call: &dyn Fn() -> i32| -> (i32, u64) {
+        let _lock = prism_runtime::test_lock();
+        prism_runtime::start(Vec::new(), true);
+        let result = call();
+        let statistics = prism_runtime::allocation_statistics();
+        assert_eq!(prism_runtime::finish(), 0);
+        prism_runtime::start(Vec::new(), false);
+        assert_eq!(
+            statistics.live_allocations, 0,
+            "leaked allocations: {:?}",
+            statistics
+        );
+        (result, statistics.allocations_made)
+    };
+
+    let (res_unowning, allocs_unowning) = run_checked(&|| two_unowning(10));
+    assert_eq!(res_unowning, 62);
+    assert_eq!(allocs_unowning, 3);
+
+    let (res_owning, allocs_owning) = run_checked(&|| two_owning(100));
+    assert_eq!(res_owning, 206);
+    assert_eq!(allocs_owning, 5);
+}

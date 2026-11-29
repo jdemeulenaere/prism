@@ -1,0 +1,28 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Tag(val name: String)
+class Holder(val f: escaping () -> Int)
+
+fun runEscaping(f: escaping () -> Int): Int = f()
+
+fun maybeKeep(keepIt: Boolean, label: String): Holder? {
+    val tag = Tag(label + "!")
+    val prefix = label + ":"
+    val closure = { tag.name.length + prefix.length }
+    if (!keepIt) {
+        println(runEscaping(closure))
+        return null
+    }
+    return Holder(closure)
+}
+
+fun main() {
+    val dropped = maybeKeep(false, "abc")
+    println(dropped == null)
+    val kept = maybeKeep(true, "hello")
+    if (kept != null) {
+        println(kept.f())
+    }
+}

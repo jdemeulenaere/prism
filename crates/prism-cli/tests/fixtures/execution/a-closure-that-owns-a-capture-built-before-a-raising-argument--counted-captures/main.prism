@@ -1,0 +1,14 @@
+// expect: ok
+// run: 101
+import /prism/core
+
+class Box(val label: String)
+
+fun runEscaping(f: escaping () -> Int, x: Int): Int = f() + x
+fun boom(x: Int): Int = 10 / x
+
+fun main() {
+    val s = "captured" + "!"
+    val b = Box("box" + "!")
+    println(runEscaping({ s.length + b.label.length }, boom(0)))
+}

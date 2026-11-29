@@ -1,0 +1,46 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Box(val label: String, val value: Int)
+class Holder(val f: escaping () -> Int)
+class OptHolder(val f: escaping (() -> Int)?)
+
+fun keep(f: escaping () -> Int): Holder = Holder(f)
+fun keepOpt(f: escaping (() -> Int)?): (() -> Int)? = f
+fun storeOpt(f: escaping (() -> Int)?): OptHolder = OptHolder(f)
+fun callOpt(f: (() -> Unit)?) {
+    val g = f ?: {}
+    g()
+}
+
+fun main() {
+    val base = 10
+    val copyClosure = { base + 5 }
+    val beforeCopy = copyClosure()
+    val copyHolder = keep(copyClosure)
+    println(beforeCopy)
+    println(copyHolder.f())
+
+    val text = "hello"
+    val box = Box("prism", 7)
+    val ownedClosure = { text.length + box.label.length + box.value }
+    val beforeOwned = ownedClosure()
+    val ownedHolder = keep(ownedClosure)
+    println(beforeOwned)
+    println(ownedHolder.f())
+
+    val emptyHolder = storeOpt(null)
+    println(emptyHolder.f == null)
+    val storedPresent = storeOpt({ text.length + base })
+    println(storedPresent.f == null)
+    val returnedEmpty = keepOpt(null)
+    println((returnedEmpty ?: { -1 })())
+    val returnedPresent = keepOpt({ text.length + base })
+    println((returnedPresent ?: { -1 })())
+
+    var count = 0
+    callOpt({ count += 5 })
+    callOpt(null)
+    println(count)
+}
