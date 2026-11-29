@@ -1,4 +1,5 @@
 // expect: ok
+// run: 0
 // Accepted since the flag day of `kotlin-collections`: a list is a shared object, so what the
 // old list rejected for its single owner compiles (D13).
 import /prism/collections/list
@@ -6,10 +7,16 @@ import /prism/collections/list_of
 import /prism/compose/runtime/composition
 import /prism/core
 
-compose fun Show(s: &List<Int>) { }
+compose fun Show(s: &List<Int>) {
+    println(s)
+}
 compose fun Hook(onCall: &() -> Unit) { }
 compose fun A(n: Int) {
     val s = listOf(n)
     Show(s)
     Hook(onCall = { val c = composition { println(s.size) } })
+}
+
+fun main() {
+    val c = composition { A(7) }
 }

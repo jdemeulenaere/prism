@@ -1,12 +1,10 @@
 // expect: ok
-// run: 0
+// run: 101
 // entry: app/main.prism
-// Since the flag day of `kotlin-collections` a list is a shared object that no field guard
-// covers: what the old list stopped with "field accessed while borrowed" runs as Kotlin runs it (D13).
+// Rewritten over a `Heap` field since the flag day of `kotlin-collections` (task 5.4b):
+// lists are shared objects outside the field guard, while `Heap` fields keep it.
 package app
 
-import /prism/collections/list_of
-
-struct Bag { var items: List<String> }
-fun clear(a: &Bag, b: &Bag) { for (s in a.items) { b.items = listOf() } }
-fun main() { val bag = Bag(listOf("x")); clear(bag, bag) }
+struct Bag { var item: Heap<Int> }
+fun replace(a: &Bag, b: &Bag): Int { val r = &a.item; b.item = Heap(2); return r }
+fun main() { val bag = Bag(Heap(1)); replace(bag, bag) }

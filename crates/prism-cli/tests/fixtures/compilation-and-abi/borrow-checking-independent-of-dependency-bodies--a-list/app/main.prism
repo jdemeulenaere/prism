@@ -1,7 +1,17 @@
 // expect: ok
+// run: 0
 // entry: app/main.prism
 // Accepted since the flag day of `kotlin-collections`: a list is a shared object, so what the
 // old list rejected for its single owner compiles (D13).
 package app
 import /lib/text
+import /prism/collections/list_of
+import /prism/core
+
 fun f(s: List<Int>): List<Int> = shout(s)
+
+fun main() {
+    val xs = listOf(1, 2)
+    println(f(xs))
+    println(xs)
+}

@@ -1,8 +1,18 @@
 // expect: ok
+// run: 0
 // Accepted since the flag day of `kotlin-collections`: a list is a shared object, so what the
 // old list rejected for its single owner compiles (D13).
+import /prism/collections/list_of
+import /prism/core
+
 struct User { val name: List<Int> }
 
 fun f(u: User): Heap<List<Int>> = Heap(u.name)
 
 fun g(u: User): Heap<User> = Heap(u)
+
+fun main() {
+    val h1 = f(User(listOf(1, 2)))
+    val h2 = g(User(listOf(3, 4)))
+    println("${h1.size} ${h2.name}")
+}

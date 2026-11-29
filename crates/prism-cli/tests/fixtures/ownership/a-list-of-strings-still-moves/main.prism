@@ -1,11 +1,17 @@
 // expect: ok
+// run: 0
 // Accepted since the flag day of `kotlin-collections`: a list is a shared object, so what the
 // old list rejected for its single owner compiles (D13).
 import /prism/collections/list_of
+import /prism/core
 
 fun count(xs: List<String>): Int = xs.size
 fun f(): Int {
     val xs = listOf("a", "b")
     val n = count(xs)
     return n + xs.size
+}
+
+fun main() {
+    println(f())
 }

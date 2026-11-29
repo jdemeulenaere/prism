@@ -1,4 +1,5 @@
 // expect: ok
+// run: 0
 // Accepted since the flag day of `kotlin-collections`: `List` is Kotlin's interface, an object type, so what the built-in list rejected compiles as in Kotlin (D11, D13).
 // A `vararg` parameter of a class's type parameter is a list of it (review R5 of
 // `generic-classes`: it was accepted, and the list of raw `Long`s was released as words).

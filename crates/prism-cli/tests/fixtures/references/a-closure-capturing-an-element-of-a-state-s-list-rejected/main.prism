@@ -1,12 +1,24 @@
 // expect: ok
+// run: 0
 // kotlin-collections (D13): a state list holds objects now, so its element is a class, shared
 // where it is read; what the old list rejected, keeping a borrow of an element, is a share,
 // accepted (`classes`: a class value is never named by E4037).
+import /prism/compose/runtime/composition
 import /prism/compose/runtime/snapshot_state_list
+import /prism/core
+
 class Todo(val id: Int, var done: Bool)
-compose fun Button(onClick: &() -> Unit) { }
+compose fun Button(onClick: &() -> Unit) {
+    onClick()
+}
 compose fun Screen(items: SnapshotStateList<Todo>) {
     for (todo in items) {
         Button(onClick = { todo.done = true })
     }
+}
+
+fun main() {
+    val items = mutableStateListOf(Todo(1, false), Todo(2, false))
+    val c = composition { Screen(items) }
+    println("${items[0].done} ${items[1].done}")
 }

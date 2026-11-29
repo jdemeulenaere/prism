@@ -1,3 +1,11 @@
 // expect: ok
+// run: 0
 // Accepted since the flag day of `kotlin-collections`: `List` is Kotlin's interface, an object type, so what the built-in list rejected compiles as in Kotlin (D11, D13).
+import /prism/core
+
 struct List { val n: Int }
+
+fun main() {
+    val x = List(42)
+    println(x.n)
+}

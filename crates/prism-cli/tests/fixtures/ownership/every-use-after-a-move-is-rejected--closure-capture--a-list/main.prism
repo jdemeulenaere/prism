@@ -1,10 +1,21 @@
 // expect: ok
+// run: 0
 // Accepted since the flag day of `kotlin-collections`: a list is a shared object, so what the
 // old list rejected for its single owner compiles (D13).
-fun take(s: List<Int>) {}
-fun greet(s: &List<Int>): Int = 1
+import /prism/collections/list_of
+import /prism/core
+
+fun take(s: List<Int>) {
+    println(s)
+}
+fun greet(s: &List<Int>): Int = s.size
 fun run(f: () -> Int): Int = f()
 fun f(s: List<Int>) {
     take(s)
     val n = run { greet(s) }
+    println(n)
+}
+
+fun main() {
+    f(listOf(1, 2))
 }

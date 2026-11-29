@@ -1,4 +1,14 @@
 // expect: ok
+// run: 0
 // Accepted since the flag day of `kotlin-collections`: `List` is Kotlin's interface, an object type, so what the built-in list rejected compiles as in Kotlin (D11, D13).
+import /prism/collections/list_of
+import /prism/core
+
 class Box<T>(val value: T)
-fun g(b: Box<List<Int>>) {}
+fun g(b: Box<List<Int>>) {
+    println(b.value)
+}
+
+fun main() {
+    g(Box(listOf(1, 2)))
+}

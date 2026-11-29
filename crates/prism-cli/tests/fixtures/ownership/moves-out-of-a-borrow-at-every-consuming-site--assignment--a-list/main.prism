@@ -1,8 +1,18 @@
 // expect: ok
+// run: 0
 // Accepted since the flag day of `kotlin-collections`: a list is a shared object, so what the
 // old list rejected for its single owner compiles (D13).
 import /prism/collections/list_of
+import /prism/core
+
 fun f(m: &mut List<Int>) {
     var b = listOf(1)
     b = m
+    println(b)
+}
+
+fun main() {
+    var xs = listOf(2, 3)
+    f(&mut xs)
+    println(xs)
 }

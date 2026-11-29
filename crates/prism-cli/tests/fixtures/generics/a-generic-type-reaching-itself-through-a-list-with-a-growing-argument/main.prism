@@ -1,4 +1,14 @@
 // expect: ok
+// run: 0
 // Since the flag day of `kotlin-collections` the list is an interface and `Box` a data class: classes are compiled once over words, so no instance grows and the type is accepted, as in Kotlin (D11).
+import /prism/collections/list_of
+import /prism/core
+
 data class Box<T>(val v: T)
 data class Nest<T>(val v: T, val more: List<Nest<Box<T>>>)
+
+fun main() {
+    val leaf = Nest(Box(2), emptyList<Nest<Box<Box<Int>>>>())
+    val root = Nest(1, listOf(leaf))
+    println("${root.v} ${root.more[0].v.v}")
+}

@@ -1,6 +1,15 @@
 // expect: ok
+// run: 0
 // Accepted since the flag day of `kotlin-collections`: a list is a shared object, so what the
 // old list rejected for its single owner compiles (D13).
+import /prism/collections/list_of
+import /prism/core
+
 struct User { val id: Int, val name: List<Int> }
 struct Tag { val s: List<Int> }
 fun f(u: User): Tag = Tag(u.name)
+
+fun main() {
+    val t = f(User(1, listOf(2, 3)))
+    println(t.s)
+}

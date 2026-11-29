@@ -1,9 +1,17 @@
 // expect: ok
+// run: 0
 // Accepted since the flag day of `kotlin-collections`: a list is a shared object, so what the
 // old list rejected for its single owner compiles (D13).
 import /prism/collections/list_of
-fun List<Int>.shout(): List<Int> = listOf(1)
+import /prism/core
+
+fun List<Int>.shout(): List<Int> = listOf(this.size)
 struct User {
     val name: List<Int>
 }
 fun f(c: Bool, u: User, v: User): List<Int> = (if (c) u.name else v.name).shout()
+
+fun main() {
+    println(f(true, User(listOf(1)), User(listOf(2, 3))))
+    println(f(false, User(listOf(1)), User(listOf(2, 3))))
+}
