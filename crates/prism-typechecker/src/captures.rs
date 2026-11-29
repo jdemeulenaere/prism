@@ -788,6 +788,9 @@ impl<'a> Graph<'a> {
                 self.own(*value, OwnershipReasonKind::Returned);
                 self.expression(*value);
             }
+            ExpressionKind::Throw { value } => {
+                self.expression(*value);
+            }
             ExpressionKind::Borrow {
                 mutable: true,
                 place,

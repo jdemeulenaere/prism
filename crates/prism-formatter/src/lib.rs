@@ -80,3 +80,26 @@ pub fn format_source(source: &str) -> Result<String, FormatError> {
     verify::same_meaning(&source, &input, &output, &reparsed).map_err(FormatError::Internal)?;
     Ok(output)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn throw_formatting_is_idempotent() {
+        let input = "fun f(x: String?, e: Throwable): String {\n\
+            val a = x ?: throw IllegalArgumentException(\"missing\")\n\
+            val b = if (a == \"\") throw e else a\n\
+            val c = (throw e).toString()\n\
+            val d = (throw e) + 1\n\
+            throw e\n\
+        }\n";
+        let once = format_source(input).expect("formats throw forms");
+        let twice = format_source(&once).expect("formatting throw is idempotent");
+        assert_eq!(once, twice);
+        assert!(once.contains("x ?: throw IllegalArgumentException(\"missing\")"));
+        assert!(once.contains("if (a == \"\") throw e else a"));
+        assert!(once.contains("(throw e).toString()"));
+        assert!(once.contains("(throw e) + 1"));
+    }
+}

@@ -1,0 +1,9 @@
+// expect: E4050
+class Plain
+
+fun f(a: Any) {
+    throw "boom"
+    throw 42
+    throw Plain()
+    throw a
+}

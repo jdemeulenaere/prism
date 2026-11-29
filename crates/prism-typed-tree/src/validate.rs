@@ -1199,6 +1199,28 @@ impl Validator<'_> {
                     (None, _) => {}
                 }
             }
+            ExpressionKind::Throw { value } => {
+                self.expression(*value);
+                if self.error_free {
+                    let found = &self.body.expressions[*value].ty;
+                    let valid = *found == Type::Nothing
+                        || matches!(found, Type::Class { id, .. } if self.types.is_throwable_class(id))
+                        || matches!(
+                            found,
+                            Type::Parameter(param)
+                                if matches!(
+                                    param.upper_bound.as_deref(),
+                                    Some(Type::Class { id, .. }) if self.types.is_throwable_class(id)
+                                )
+                        );
+                    if !valid {
+                        self.report(format!(
+                            "throw {} operand {} has non-Throwable type {}",
+                            id.0, value.0, found
+                        ));
+                    }
+                }
+            }
             ExpressionKind::Break { target } | ExpressionKind::Continue { target } => {
                 match target {
                     Some(target) if !self.loops.contains(target) => {

@@ -7,8 +7,8 @@ Each group is one commit or a few, green on its own (`cargo fmt --all -- --check
 
 ## 2. The classes and `throw`
 - [x] 2.1 `/prism/core/exceptions.prism` (D1), the construction location, `toString()`; cases against Kotlin twins for each class's `toString()` and `message`
-- [ ] 2.2 `throw` in the lexer, parser, formatter and checker (`Nothing`, the operand's type, unreachable code and its flow facts); the raise of an object (`errors.rs`); the report of an uncaught object through `toString()` behind a protected call
-- [ ] 2.3 What stays fatal (D6), each with its case
+- [x] 2.2 `throw` in the lexer, parser, formatter and checker (`Nothing`, the operand's type, unreachable code and its flow facts); the raise of an object (`errors.rs`); the report of an uncaught object through `toString()` behind a protected call
+- [x] 2.3 What stays fatal (D6), each with its case
 
 ## 3. `try` and `catch`
 - [ ] 3.1 The grammar, the formatter, the type of a `try` expression, the catch parameter

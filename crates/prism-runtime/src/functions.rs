@@ -17,7 +17,8 @@ use crate::errors::{
     prism_rt_raise_concurrent_modification, prism_rt_raise_illegal_argument,
     prism_rt_raise_illegal_state, prism_rt_raise_index_out_of_bounds,
     prism_rt_raise_index_out_of_bounds_message, prism_rt_raise_no_such_element,
-    prism_rt_raise_unsupported_operation, prism_rt_simple_class_name, prism_rt_throwable_location,
+    prism_rt_raise_unsupported_operation, prism_rt_simple_class_name, prism_rt_throw,
+    prism_rt_throwable_location,
 };
 use crate::function_value::{
     prism_rt_closure_allocate, prism_rt_closure_discard, prism_rt_closure_discard_at,
@@ -1204,6 +1205,14 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(I64),
         never_returns: false,
         raises: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_throw",
+        address: RuntimeAddress(prism_rt_throw as *const u8),
+        parameters: &[Pointer],
+        result: None,
+        never_returns: true,
+        raises: true,
     },
 ];
 

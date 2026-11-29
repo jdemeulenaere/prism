@@ -538,6 +538,7 @@ fn erase_expression(expression: &mut Expr) {
                 erase_expression(value);
             }
         }
+        ExprKind::Throw(value) => erase_expression(value),
         ExprKind::Closure {
             params,
             arrow,

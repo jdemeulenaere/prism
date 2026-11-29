@@ -1,0 +1,8 @@
+// expect: ok
+import /prism/core
+import /prism/core/exceptions
+
+fun f() {
+    throw IllegalArgumentException("x")
+    println("unreachable")
+}

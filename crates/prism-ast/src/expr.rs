@@ -402,6 +402,8 @@ pub enum ExprKind {
     /// lambda the `return` leaves, by the function the lambda is passed to (`return@forEach`).
     /// Boxed, so that the rare label does not grow every expression.
     Return(Option<Box<ReturnLabel>>, Option<Box<Expr>>),
+    /// `throw value`: raises an exception object of a class under `Throwable`. Has type `Nothing`.
+    Throw(Box<Expr>),
     /// `break`: leaves the innermost enclosing loop. It has type `Nothing`.
     Break,
     /// `continue`: starts the next iteration of the innermost enclosing loop. It has type
@@ -685,6 +687,7 @@ impl fmt::Display for Expr {
                     None => Ok(()),
                 }
             }
+            ExprKind::Throw(value) => write!(f, "throw {}", value),
             ExprKind::Break => write!(f, "break"),
             ExprKind::Continue => write!(f, "continue"),
             ExprKind::Closure {

@@ -1,0 +1,12 @@
+// expect: ok
+// run: 101
+import /prism/core/exceptions
+
+class FailureBox<T : Throwable>(val err: T) {
+    fun boom(): Nothing = throw err
+}
+
+fun main() {
+    val box = FailureBox(UnsupportedOperationException("nope"))
+    box.boom()
+}

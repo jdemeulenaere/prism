@@ -1,0 +1,4 @@
+// expect: ok
+import /prism/core/exceptions
+
+fun fail(): Nothing = throw IllegalArgumentException("x")

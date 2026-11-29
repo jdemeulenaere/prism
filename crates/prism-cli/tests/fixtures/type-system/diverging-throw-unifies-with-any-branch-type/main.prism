@@ -1,0 +1,29 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/exceptions
+
+class Positive(val n: Int) {
+    val doubled: Int
+
+    init {
+        if (n <= 0) {
+            throw IllegalArgumentException("must be positive")
+        }
+        doubled = n * 2
+    }
+}
+
+fun pick(ok: Boolean): Int = if (ok) 42 else throw IllegalStateException("nope")
+
+fun label(n: Int): String = when (n) {
+    1 -> "one"
+    else -> throw IllegalArgumentException("unexpected")
+}
+
+fun fail(): Nothing = throw RuntimeException("unreachable")
+
+fun main() {
+    val p = Positive(7)
+    println("${pick(true)} ${label(1)} ${p.doubled}")
+}

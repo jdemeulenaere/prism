@@ -640,6 +640,8 @@ pub enum ExpressionKind {
     },
     /// `return`, of type `Nothing`.
     Return { value: Option<ExpressionId> },
+    /// `throw value`, of type `Nothing`: raises a `Throwable` object (`exceptions-surface`, D2).
+    Throw { value: ExpressionId },
     /// `break`, naming the loop it leaves; `None` only in a tree with type errors.
     Break { target: Option<StatementId> },
     /// `continue`, naming the loop it continues; `None` only in a tree with type errors.
@@ -768,6 +770,7 @@ impl ExpressionKind {
                 children
             }
             ExpressionKind::Return { value } => value.iter().copied().collect(),
+            ExpressionKind::Throw { value } => vec![*value],
             ExpressionKind::Closure { body, .. } => vec![*body],
             ExpressionKind::Error { children } => children.clone(),
         }
@@ -1139,6 +1142,9 @@ pub enum BuiltinFunction {
     /// `f.equals(other: Any?)` on a function value (D8 of `shared-function-values`): called with
     /// a shared borrow of `f` and a lent `Any?` word.
     FunctionEquals,
+    /// `throw e` (`exceptions-surface`, D2): takes an owned `Throwable` object and unwinds to
+    /// the nearest protected call without returning.
+    Throw,
 }
 
 impl BuiltinFunction {
@@ -1192,6 +1198,7 @@ impl BuiltinFunction {
             BuiltinFunction::FunctionText => "toString",
             BuiltinFunction::FunctionHash => "hashCode",
             BuiltinFunction::FunctionEquals => "equals",
+            BuiltinFunction::Throw => "throw",
         }
     }
 
@@ -1226,6 +1233,7 @@ impl BuiltinFunction {
                 | BuiltinFunction::KeepForReaders
                 | BuiltinFunction::CurrentComposer
                 | BuiltinFunction::ObjectAllocate { .. }
+                | BuiltinFunction::Throw
         )
     }
 

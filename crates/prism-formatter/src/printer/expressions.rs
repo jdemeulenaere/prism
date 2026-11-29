@@ -91,6 +91,7 @@ fn is_open_ended(expression: &Expr) -> bool {
             None => !matches!(then_branch.kind, ExprKind::Block(_)),
         },
         ExprKind::Return(_, value) => value.is_some(),
+        ExprKind::Throw(_) => true,
         ExprKind::Unary { expr, .. } => is_open_ended(expr),
         ExprKind::Binary { right, .. } => is_open_ended(right),
         _ => false,
@@ -265,6 +266,7 @@ impl<'a> Printer<'a> {
                     None => text(keyword),
                 }
             }
+            ExprKind::Throw(value) => concat(vec![text("throw "), self.expression(value)]),
             ExprKind::Closure {
                 params,
                 arrow,
@@ -672,6 +674,7 @@ impl<'a> Printer<'a> {
                     | ExprKind::Cast { .. }
                     | ExprKind::If { .. }
                     | ExprKind::Return(..)
+                    | ExprKind::Throw(_)
             )
             || matches!(root.kind, ExprKind::Literal(_))
                 && self.literal_text(root).starts_with('-');

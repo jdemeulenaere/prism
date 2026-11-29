@@ -239,6 +239,7 @@ impl Builder<'_> {
                 close_brace,
             } => self.lower_block(destination, statements, *tail, *close_brace, span),
             ExpressionKind::Return { value } => self.lower_return(*value, span),
+            ExpressionKind::Throw { value } => self.lower_throw(*value, span),
             ExpressionKind::Call(call) => {
                 // A call initializing a binding holds what its callee leaves held for the
                 // binding's block (D5 of `mutable-fields-through-references`).
@@ -732,6 +733,7 @@ impl Builder<'_> {
                     })
             }
             ExpressionKind::Return { value } => value.is_some_and(|value| self.may_write(value)),
+            ExpressionKind::Throw { value } => self.may_write(*value),
         }
     }
 
@@ -1080,6 +1082,26 @@ impl Builder<'_> {
         let mut block = self.return_block.take();
         self.goto_lazy(&mut block, span);
         self.return_block = block;
+    }
+
+    fn lower_throw(&mut self, value: ExpressionId, span: Span) {
+        let operand = self.operand(value);
+        if self.current.is_none() {
+            return;
+        }
+        let operand_ty = self.expression(value).ty.lowered_classes();
+        let destination = Place::local(self.new_temporary(Type::Nothing, span));
+        self.emit_call(
+            Callee::Builtin(BuiltinFunction::Throw),
+            vec![operand],
+            vec![operand_ty],
+            vec![ParameterKind::Plain],
+            Vec::new(),
+            destination,
+            false,
+            false,
+            span,
+        );
     }
 
     /// Lowers a statement in its own temporary scope.

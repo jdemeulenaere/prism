@@ -564,6 +564,7 @@ impl Walk<'_> {
                 self.value_origin(*fallback)
             }
             ExpressionKind::Return { .. }
+            | ExpressionKind::Throw { .. }
             | ExpressionKind::Break { .. }
             | ExpressionKind::Continue { .. }
             | ExpressionKind::Error { .. } => Ok(()),

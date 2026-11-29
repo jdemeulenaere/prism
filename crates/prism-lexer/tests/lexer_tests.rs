@@ -401,3 +401,21 @@ fn surrogate_escapes_in_strings() {
         }
     }
 }
+
+/// syntax: "Throw as a statement and expression".
+#[test]
+fn throw_keyword_tokenizes() {
+    let tokens: Vec<TokenKind> = Lexer::new("throw err")
+        .tokenize_all()
+        .into_iter()
+        .map(|t| t.kind)
+        .collect();
+    assert_eq!(
+        tokens,
+        vec![
+            TokenKind::Throw,
+            TokenKind::Ident("err".to_string()),
+            TokenKind::Eof,
+        ]
+    );
+}

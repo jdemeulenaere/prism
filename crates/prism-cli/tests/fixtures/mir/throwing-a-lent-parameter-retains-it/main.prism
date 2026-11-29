@@ -1,0 +1,11 @@
+// expect: ok
+import /prism/core/exceptions
+
+fun rethrow(e: Throwable): Nothing {
+    throw e
+}
+
+fun consume(): Nothing {
+    val e = IllegalArgumentException("x")
+    throw e
+}

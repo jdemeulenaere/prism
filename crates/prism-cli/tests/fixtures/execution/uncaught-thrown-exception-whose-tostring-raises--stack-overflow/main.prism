@@ -1,0 +1,16 @@
+// expect: ok
+// run: 101
+import /prism/core/exceptions
+
+fun loopForever(n: Int): Int = loopForever(n + 1) + 1
+
+class OverflowingToStringException : RuntimeException("ignored") {
+    override fun toString(): String {
+        val x = loopForever(0)
+        return x.toString()
+    }
+}
+
+fun main() {
+    throw OverflowingToStringException()
+}

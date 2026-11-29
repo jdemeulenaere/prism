@@ -106,6 +106,11 @@ pub static mut prism_rt_protected_head: *mut ProtectedRecord = std::ptr::null_mu
 /// Whether a walk runs: a raise from cleanup is fatal (D8).
 static WALKING: AtomicBool = AtomicBool::new(false);
 
+/// Whether the runtime is currently unwinding shadow frames on the program thread.
+pub(crate) fn is_walking() -> bool {
+    WALKING.load(Ordering::Relaxed)
+}
+
 /// Whether checked runs' check of the frames a raise leaves is armed (D11).
 static CHECKS: AtomicBool = AtomicBool::new(false);
 
@@ -526,6 +531,7 @@ pub fn abandon_role() {
         *std::ptr::addr_of_mut!(prism_rt_protected_head) = std::ptr::null_mut();
     }
     WALKING.store(false, Ordering::Relaxed);
+    crate::errors::reset_reports();
     let lock = ROLE_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -677,6 +683,7 @@ pub fn reset() {
         *std::ptr::addr_of_mut!(prism_rt_protected_head) = std::ptr::null_mut();
     }
     WALKING.store(false, Ordering::Relaxed);
+    crate::errors::reset_reports();
 }
 
 /// Arms the check of checked runs (`--check-allocations`): the frames a raise leaves (D11).

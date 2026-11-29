@@ -1,0 +1,3 @@
+IllegalStateException: broken composable
+  at main.prism:13:15
+  uncaught in a composable

@@ -1,0 +1,16 @@
+// expect: ok
+// run: 101
+import /prism/core/exceptions
+
+fun inner(): Nothing {
+    val cause = IllegalArgumentException("inner " + "cause")
+    val outer = RuntimeException("outer " + "message", cause)
+    throw outer
+}
+
+fun main() {
+    val kept = "still " + "live"
+    if (kept.length > 0) {
+        inner()
+    }
+}

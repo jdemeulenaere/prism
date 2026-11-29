@@ -554,6 +554,11 @@ impl<'a> Pass<'a> {
                 self.children(id);
                 self.state.reachable = false;
             }
+            ExpressionKind::Throw { .. } => {
+                self.children(id);
+                self.raise_site();
+                self.state.reachable = false;
+            }
             ExpressionKind::Block {
                 statements, tail, ..
             } => {

@@ -1,0 +1,31 @@
+// expect: ok
+// run: 101
+import /prism/collections/mutable_list_of
+import /prism/core
+import /prism/core/exceptions
+
+struct Noisy {
+    val label: String,
+}
+
+operator mut fun Noisy.drop() {
+    println("drop ${label}")
+}
+
+fun makeError(detail: String): IllegalStateException {
+    return IllegalStateException(detail)
+}
+
+fun rethrow(e: Throwable): Nothing {
+    val inner = Noisy("inner")
+    throw e
+}
+
+fun main() {
+    val outer = Noisy("outer")
+    val items = mutableListOf<String>()
+    items.add("hello" + " world")
+    val err = makeError("constructed in helper")
+    println("before throw")
+    rethrow(err)
+}

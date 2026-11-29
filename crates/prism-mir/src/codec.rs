@@ -1064,6 +1064,7 @@ impl Codec for BuiltinFunction {
             BuiltinFunction::FunctionText => 88,
             BuiltinFunction::FunctionHash => 89,
             BuiltinFunction::FunctionEquals => 90,
+            BuiltinFunction::Throw => 91,
         });
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -1116,6 +1117,7 @@ impl Codec for BuiltinFunction {
             88 => BuiltinFunction::FunctionText,
             89 => BuiltinFunction::FunctionHash,
             90 => BuiltinFunction::FunctionEquals,
+            91 => BuiltinFunction::Throw,
             _ => return None,
         })
     }

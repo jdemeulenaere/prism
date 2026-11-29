@@ -1,0 +1,24 @@
+module main
+import class prism/core/exceptions::ArithmeticException
+import class prism/core/exceptions::AssertionError
+import class prism/core/exceptions::ClassCastException
+import class prism/core/exceptions::ConcurrentModificationException
+import class prism/core/exceptions::Error
+import class prism/core/exceptions::Exception
+import class prism/core/exceptions::IllegalArgumentException
+import class prism/core/exceptions::IllegalStateException
+import class prism/core/exceptions::IndexOutOfBoundsException
+import class prism/core/exceptions::NoSuchElementException
+import class prism/core/exceptions::NotImplementedError
+import class prism/core/exceptions::NullPointerException
+import class prism/core/exceptions::NumberFormatException
+import class prism/core/exceptions::RuntimeException
+import class prism/core/exceptions::Throwable
+  property 0 var location: Long
+import class prism/core/exceptions::UninitializedPropertyAccessException
+import class prism/core/exceptions::UnsupportedOperationException
+fun main::fail(): Nothing @4:1
+  throw: Nothing @4:23
+    call prism/core/exceptions::IllegalArgumentException(String?): IllegalArgumentException @4:29
+      argument message: coerce wrap nullable: String? @4:54
+        literal "x": String @4:54

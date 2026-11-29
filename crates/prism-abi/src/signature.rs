@@ -2284,5 +2284,9 @@ fn hash_expr_span_free(expr: &Expr, hasher: &mut DeterministicHasher) {
             hash_expr_span_free(expr, hasher);
             hasher.write_str(&ty.to_string());
         }
+        ExprKind::Throw(value) => {
+            hasher.write_u8(38);
+            hash_expr_span_free(value, hasher);
+        }
     }
 }

@@ -4047,3 +4047,29 @@ fn reading_an_object_in_a_loop() {
         bump
     );
 }
+
+/// code-generation: "Thrown object is raised without a wrapper" (D2 of `exceptions-surface`):
+/// `throw expr` clears the moved operand's shadow record and calls `prism_rt_throw` directly with
+/// the `Throwable` object pointer, without allocating a `RuntimeError` wrapper.
+#[test]
+fn thrown_object_is_raised_without_a_wrapper() {
+    let directory = single_file(
+        "throw_no_wrapper",
+        "import /prism/core/exceptions\n\
+         fun fail(): Nothing {\n\
+             val e = IllegalArgumentException(\"bad\")\n\
+             throw e\n\
+         }\n\
+         fun main() { fail() }\n",
+    );
+    let dump = prism(&["dump-clif", "main.prism"], &directory);
+    assert_eq!(dump.status.code(), Some(0), "{}", stderr(&dump));
+    let dump = stdout(&dump);
+    let fail = function_ir(&dump, "main::fail");
+    assert!(fail.contains("prism_rt_throw"), "{}", fail);
+    assert!(
+        !fail.contains("prism_rt_error") && !fail.contains("prism_rt_panic"),
+        "{}",
+        fail
+    );
+}

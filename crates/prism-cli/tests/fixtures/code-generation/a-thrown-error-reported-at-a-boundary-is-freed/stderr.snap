@@ -1,0 +1,2 @@
+RuntimeException: outer message
+  at main.prism:7:17

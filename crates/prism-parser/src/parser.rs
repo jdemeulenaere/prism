@@ -3105,6 +3105,7 @@ impl Parser {
             TokenKind::If => self.parse_if(),
             TokenKind::When => self.parse_when(),
             TokenKind::Return => self.parse_return(),
+            TokenKind::Throw => self.parse_throw(),
             TokenKind::Break | TokenKind::Continue => Ok(self.parse_jump()),
 
             TokenKind::While | TokenKind::Do | TokenKind::For => Err(ParseError::new(
@@ -3398,6 +3399,7 @@ impl Parser {
                 | TokenKind::If
                 | TokenKind::When
                 | TokenKind::Return
+                | TokenKind::Throw
                 | TokenKind::Break
                 | TokenKind::Continue
                 | TokenKind::Annotation { .. }
@@ -4697,6 +4699,13 @@ impl Parser {
         } else {
             Ok(Expr::new(ExprKind::Return(label, None), start))
         }
+    }
+
+    fn parse_throw(&mut self) -> Result<Expr, ParseError> {
+        let start = self.expect(TokenKind::Throw)?.span;
+        let value = self.parse_expr(Precedence::Lowest)?;
+        let span = start.merge(value.span);
+        Ok(Expr::new(ExprKind::Throw(Box::new(value)), span))
     }
 
     fn parse_local_var(&mut self) -> Result<Statement, ParseError> {

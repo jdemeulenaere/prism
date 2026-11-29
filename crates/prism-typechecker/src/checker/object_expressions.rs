@@ -447,6 +447,7 @@ impl FreeNames<'_> {
                     self.expression(value);
                 }
             }
+            ExprKind::Throw(value) => self.expression(value),
             ExprKind::Closure {
                 params,
                 arrow,

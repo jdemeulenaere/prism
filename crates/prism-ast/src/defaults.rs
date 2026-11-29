@@ -131,6 +131,7 @@ impl Reader<'_> {
             ExprKind::Block(_)
             | ExprKind::When { .. }
             | ExprKind::Return(..)
+            | ExprKind::Throw(_)
             | ExprKind::Break
             | ExprKind::Continue
             | ExprKind::Closure { .. }

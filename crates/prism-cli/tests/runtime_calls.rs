@@ -102,6 +102,14 @@ const CONVERSIONS: &[(&str, &str, usize, Kind)] = &[
         1,
         Kind::Protected,
     ),
+    // Reporting an uncaught thrown `Throwable` invokes its `toString()` behind a protected call
+    // (D5 of `exceptions-surface`).
+    (
+        "prism-runtime/src/errors.rs",
+        "throwable_to_string_protected",
+        1,
+        Kind::Protected,
+    ),
     // The descriptors' glue entries (`prism-object`): drop, trace, equality, hash, text.
     ("prism-object/src/lib.rs", "DropEntry", 1, Kind::Glue),
     ("prism-object/src/lib.rs", "TraceEntry", 1, Kind::Glue),

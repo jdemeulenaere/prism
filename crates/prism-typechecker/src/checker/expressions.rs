@@ -746,6 +746,8 @@ impl TypeChecker {
                 self.add(ExpressionKind::Return { value }, Type::Nothing, expr.span)
             }
 
+            ExprKind::Throw(operand) => self.infer_throw(operand, expr.span),
+
             ExprKind::Break | ExprKind::Continue => {
                 // A jump names the innermost loop around it (D9 of `typed-tree`).
                 let target = self.builder.loops.last().copied();
@@ -1916,6 +1918,96 @@ impl TypeChecker {
                     || self.types.is_nominal_subtype(&right, &left)
             }
             _ => false,
+        }
+    }
+
+    /// Whether `ty` is a non-null subtype of `/prism/core/exceptions::Throwable` (either a class
+    /// whose superclass chain reaches `Throwable`, or a type parameter bounded by such a class).
+    pub(super) fn is_throwable_type(&self, ty: &Type) -> bool {
+        match ty {
+            Type::Class { id, .. } => self.types.is_throwable_class(id),
+            Type::Parameter(param) => param
+                .upper_bound
+                .as_deref()
+                .is_some_and(|bound| self.is_throwable_type(bound)),
+            _ => false,
+        }
+    }
+
+    /// Type-checks `throw operand`: operand must be a non-null subtype of
+    /// `/prism/core/exceptions::Throwable` (`E4050`), and the expression has bottom type
+    /// `Nothing` (`exceptions-surface`, D2).
+    fn infer_throw(&mut self, operand: &Expr, span: Span) -> ExpressionId {
+        let mut value_id = self.with_consuming(true, |c| c.infer_expr(operand));
+        let mut found = self.ty(value_id);
+        // If the operand is a reference to a `Throwable` (e.g. `e: &Throwable`), peel the
+        // reference and share out the class value.
+        if let Type::Reference { inner, .. } = &found {
+            let mut peeled = inner.as_ref();
+            while let Type::Reference { inner: next, .. } = peeled {
+                peeled = next;
+            }
+            if self.is_throwable_type(peeled) {
+                let derefed = self.peel_reference_nodes(value_id);
+                value_id = self.consume(derefed);
+                found = self.ty(value_id);
+            }
+        }
+        match &found {
+            Type::Error | Type::Nothing => self.add(
+                ExpressionKind::Throw { value: value_id },
+                Type::Nothing,
+                span,
+            ),
+            Type::Class { id, .. } if self.types.is_throwable_class(id) => self.add(
+                ExpressionKind::Throw { value: value_id },
+                Type::Nothing,
+                span,
+            ),
+            Type::Parameter(param) if self.is_throwable_type(&found) => {
+                if param.is_word {
+                    if let Some(unboxed) = self.bound_receiver(value_id) {
+                        value_id = unboxed;
+                    }
+                }
+                self.add(
+                    ExpressionKind::Throw { value: value_id },
+                    Type::Nothing,
+                    span,
+                )
+            }
+            Type::Nullable(inner) if self.is_throwable_type(inner) => {
+                self.errors.push(TypeError::NotAThrowable {
+                    found,
+                    nullable_throwable: true,
+                    help: Some(
+                        "check for 'null' or provide a non-null fallback with '?:' before throwing"
+                            .to_string(),
+                    ),
+                    span: operand.span,
+                });
+                self.add(
+                    ExpressionKind::Throw { value: value_id },
+                    Type::Nothing,
+                    span,
+                )
+            }
+            _ => {
+                self.errors.push(TypeError::NotAThrowable {
+                    found,
+                    nullable_throwable: false,
+                    help: Some(
+                        "only instances of 'Throwable' (from '/prism/core/exceptions') or its subclasses can be thrown"
+                            .to_string(),
+                    ),
+                    span: operand.span,
+                });
+                self.add(
+                    ExpressionKind::Throw { value: value_id },
+                    Type::Nothing,
+                    span,
+                )
+            }
         }
     }
 }

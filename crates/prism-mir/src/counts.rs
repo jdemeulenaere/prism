@@ -796,7 +796,7 @@ pub fn builtin_effect(builtin: BuiltinFunction) -> BuiltinEffect {
         | BuiltinFunction::ArrayListLength
         | BuiltinFunction::ArrayListNext => RunsNoCode,
         // The member of the class the descriptor names, which registers the class's reads.
-        BuiltinFunction::IterationList => RunsCode,
+        BuiltinFunction::IterationList | BuiltinFunction::Throw => RunsCode,
         BuiltinFunction::EnumName
         | BuiltinFunction::EnumOrdinal
         | BuiltinFunction::EnumHash

@@ -1,0 +1,9 @@
+// expect: ok
+// run: 101
+import /prism/core/exceptions
+
+class MissingRecordException : RuntimeException()
+
+fun main() {
+    throw MissingRecordException()
+}

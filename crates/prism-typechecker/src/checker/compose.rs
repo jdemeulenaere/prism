@@ -318,8 +318,13 @@ fn explicit_groups_violations(
                     _ => {}
                 }
             }
-            // A `return` that only some passes take ends the body before the calls after it.
-            if grouped && matches!(kind, ExpressionKind::Return { .. }) {
+            // A `return` or `throw` that only some passes take ends the body before the calls after it.
+            if grouped
+                && matches!(
+                    kind,
+                    ExpressionKind::Return { .. } | ExpressionKind::Throw { .. }
+                )
+            {
                 *returned = true;
             }
         }

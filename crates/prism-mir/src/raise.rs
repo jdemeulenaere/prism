@@ -138,7 +138,10 @@ pub fn call_raises(callee: &Callee) -> bool {
             | Callee::Default { .. }
             | Callee::Dispatched(_)
             | Callee::Builtin(
-                BuiltinFunction::Remember | BuiltinFunction::Key | BuiltinFunction::IterationList
+                BuiltinFunction::Remember
+                    | BuiltinFunction::Key
+                    | BuiltinFunction::IterationList
+                    | BuiltinFunction::Throw
             )
     )
 }

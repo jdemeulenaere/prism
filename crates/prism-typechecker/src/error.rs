@@ -554,6 +554,15 @@ pub enum TypeError {
         span: Span,
     },
 
+    /// E4050: A `throw` operand or `catch` parameter type is not a non-null subtype of
+    /// `/prism/core/exceptions::Throwable` (D2 of `exceptions-surface`).
+    NotAThrowable {
+        found: Type,
+        nullable_throwable: bool,
+        help: Option<String>,
+        span: Span,
+    },
+
     /// E4048: A type argument of a class or interface, written or inferred, without a word
     /// form (D4 of `generic-classes`): a struct, an enum, a list, a function type, `Unit`, or a
     /// function's type parameter that is not a word. `help` says why and what to write.
@@ -990,6 +999,7 @@ impl TypeError {
             TypeError::UnsatisfiedBound { .. } | TypeError::UnsatisfiedTypeBound { .. } => "E4021",
             TypeError::TypeArgumentNotAnObject { .. } => "E4048",
             TypeError::VarianceConflict { .. } => "E4049",
+            TypeError::NotAThrowable { .. } => "E4050",
             TypeError::BorrowInTypeArgument { .. } => "E4022",
             TypeError::InfinitelySizedType { .. } => "E4023",
             TypeError::InvalidPattern { .. } => "E4024",
@@ -1071,7 +1081,8 @@ impl TypeError {
             TypeError::UnsatisfiedBound { span, .. }
             | TypeError::UnsatisfiedTypeBound { span, .. }
             | TypeError::TypeArgumentNotAnObject { span, .. }
-            | TypeError::VarianceConflict { span, .. } => *span,
+            | TypeError::VarianceConflict { span, .. }
+            | TypeError::NotAThrowable { span, .. } => *span,
             TypeError::BorrowInTypeArgument { span, .. } => *span,
             TypeError::InfinitelySizedType { span, .. } => *span,
             TypeError::InvalidPattern { span, .. } => *span,
@@ -1703,6 +1714,18 @@ impl TypeError {
             TypeError::ArgumentDoesNotOutliveComposable { what, owner, .. } => {
                 format!("{} may not outlive {}", what, owner)
             }
+            TypeError::NotAThrowable {
+                found,
+                nullable_throwable: true,
+                ..
+            } => format!(
+                "cannot throw value of nullable type '{}': expected a non-null subtype of 'Throwable'",
+                found
+            ),
+            TypeError::NotAThrowable { found, .. } => format!(
+                "cannot throw value of type '{}': expected a subtype of 'Throwable'",
+                found
+            ),
         }
     }
 }

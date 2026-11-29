@@ -1,0 +1,14 @@
+// expect: ok
+// run: 101
+import /prism/core/exceptions
+
+class BrokenException : RuntimeException("ignored") {
+    override fun toString(): String {
+        val detail = "broken " + "toString"
+        throw IllegalStateException(detail)
+    }
+}
+
+fun main() {
+    throw BrokenException()
+}

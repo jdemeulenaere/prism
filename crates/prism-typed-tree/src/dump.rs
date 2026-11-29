@@ -520,6 +520,7 @@ impl Printer<'_> {
                 }
             }
             ExpressionKind::Return { .. } => "return".to_string(),
+            ExpressionKind::Throw { .. } => "throw".to_string(),
             ExpressionKind::Break { target } => format!("break {}", target_text(*target)),
             ExpressionKind::Continue { target } => format!("continue {}", target_text(*target)),
             ExpressionKind::Closure {
@@ -715,6 +716,7 @@ impl Printer<'_> {
                     self.expression(*value, depth, "");
                 }
             }
+            ExpressionKind::Throw { value } => self.expression(*value, depth, ""),
             ExpressionKind::Closure { body, .. } => self.expression(*body, depth, ""),
             ExpressionKind::Error { children } => {
                 for child in children {

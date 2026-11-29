@@ -1,0 +1,3 @@
+IllegalStateException: clicked 1
+  at main.prism:20:19
+  uncaught in an event handler

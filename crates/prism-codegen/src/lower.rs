@@ -3981,6 +3981,18 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             Callee::Builtin(
                 builtin @ (BuiltinFunction::VarargList | BuiltinFunction::VarargSpread),
             ) => self.vararg_call(*builtin, arguments, destination, span)?,
+            // `throw e` (`exceptions-surface`, D2): transfer ownership of the moved `Throwable`
+            // object to `prism_rt_throw` BEFORE unwinding so unwinding this frame does not
+            // release it a second time.
+            Callee::Builtin(BuiltinFunction::Throw) => {
+                let argument = arguments
+                    .first()
+                    .ok_or_else(|| BackendError::new("throw without an operand"))?;
+                let object = self.operand(argument, span)?.scalar()?;
+                self.clear_moved_operands(arguments)?;
+                self.call_runtime("prism_rt_throw", &[object])?;
+                return self.finish_call(target);
+            }
             Callee::Builtin(other) => {
                 return Err(BackendError::new(format!(
                     "built-in '{}' is not handled in call lowering",

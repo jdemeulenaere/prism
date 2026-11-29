@@ -503,6 +503,9 @@ pub fn format_type_error(path: &Path, source: Option<&str>, err: &TypeError) -> 
         }
         | TypeError::VarianceConflict {
             help: Some(help), ..
+        }
+        | TypeError::NotAThrowable {
+            help: Some(help), ..
         } => {
             out.push_str(&format!("   = help: {}\n", help));
         }

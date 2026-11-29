@@ -71,7 +71,10 @@ pub use allocation::{
 pub use array::array_list_refill;
 pub use comparable::{prism_rt_double_compare, prism_rt_float_compare};
 pub use double::format_double;
-pub use errors::{prism_rt_simple_class_name, prism_rt_throwable_location};
+pub use errors::{
+    prism_rt_simple_class_name, prism_rt_throw, prism_rt_throwable_location,
+    REPORTING_ERROR_MESSAGE,
+};
 pub use function_value::{
     prism_rt_closure_allocate, prism_rt_closure_discard, prism_rt_closure_discard_at,
     prism_rt_closure_drop, prism_rt_closure_equals, prism_rt_closure_hash, prism_rt_closure_move,

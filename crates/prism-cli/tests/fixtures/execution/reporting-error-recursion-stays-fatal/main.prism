@@ -1,0 +1,28 @@
+// expect: ok
+// run: 101
+import /prism/core
+import /prism/core/exceptions
+
+fun zero(): Int = 0
+
+struct Bomb {
+    val n: Int,
+}
+
+operator mut fun Bomb.drop() {
+    println(n / zero())
+}
+
+class FailingCleanupException : RuntimeException("inner") {
+    val bomb: Bomb = Bomb(1)
+}
+
+class RecursiveReportException : RuntimeException("outer") {
+    override fun toString(): String {
+        throw FailingCleanupException()
+    }
+}
+
+fun main() {
+    throw RecursiveReportException()
+}

@@ -1139,6 +1139,7 @@ const COUNTED_SCENARIOS: &[&str] = &[
     "a-local-written-in-the-argument-list-is-retained",
     "a-local-stored-at-its-last-use",
     "a-last-use-in-a-branch-keeps-its-share",
+    "throwing-a-lent-parameter-retains-it",
 ];
 
 /// The scenarios of the `mir` spec whose cases must hold a `naive-counted-mir.snap`, the

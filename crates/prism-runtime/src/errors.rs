@@ -123,11 +123,40 @@ thread_local! {
     /// How many errors were reported on this thread at a boundary where the program went on,
     /// since the run started: a run that reported one exits with status 101 (D11).
     static REPORTED: Cell<u64> = const { Cell::new(0) };
+    /// Whether this thread is currently formatting or reporting an uncaught or fatal error: a
+    /// recursive entry into reporting ends the program fatally (D6 of `exceptions-surface`).
+    static REPORTING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The fatal message when an error is raised recursively during error reporting (D6 of
+/// `exceptions-surface`).
+pub const REPORTING_ERROR_MESSAGE: &str = "panic: error raised while reporting an error\n";
+
+/// Guards an active report on this thread so that recursive errors during reporting fail fatally
+/// instead of recursing indefinitely (D6 of `exceptions-surface`).
+struct ReportingGuard;
+
+impl ReportingGuard {
+    fn enter() -> Self {
+        REPORTING.with(|reporting| {
+            if reporting.replace(true) {
+                crate::panic::report_fatal(REPORTING_ERROR_MESSAGE);
+            }
+        });
+        ReportingGuard
+    }
+}
+
+impl Drop for ReportingGuard {
+    fn drop(&mut self) {
+        REPORTING.with(|reporting| reporting.set(false));
+    }
 }
 
 /// Forgets the errors reported by an earlier run on this thread.
 pub(crate) fn reset_reports() {
     REPORTED.with(|reported| reported.set(0));
+    REPORTING.with(|reporting| reporting.set(false));
 }
 
 /// Whether an uncaught error was reported on this thread, since the run started, at a boundary
@@ -524,23 +553,129 @@ pub(crate) unsafe fn class_cast_error(
     )
 }
 
-/// The kind of the error `word` refers to.
+/// Whether `word` refers to the runtime's own compact [`RuntimeError`] record rather than a
+/// user-thrown `Throwable` object (`exceptions-surface`, D2 and D4).
 ///
 /// # Safety
 ///
-/// `word` must refer to a live error object.
+/// `word` must refer to a live error object (either `RuntimeError` or a `Throwable` subclass).
+#[inline]
+pub unsafe fn is_runtime_error(word: ErrorWord) -> bool {
+    let descriptor = (*ObjectHeader::of(word.0 as *mut u8)).descriptor;
+    std::ptr::eq(descriptor, &ERROR_DESCRIPTOR)
+}
+
+/// The kind of the runtime error `word` refers to.
+///
+/// # Safety
+///
+/// `word` must refer to a live `RuntimeError` object.
 pub unsafe fn kind_of(word: ErrorWord) -> PanicKind {
     let error = &*(word.0 as *const RuntimeError);
     PanicKind::from_code(error.kind).unwrap_or(PanicKind::Unreachable)
 }
 
-/// The report of the error `word` refers to: `panic: <message>`, then `  at <file>:<line>:
-/// <column>` when it has a location, each followed by a newline.
+/// The report of the error `word` refers to: for a `RuntimeError`, `panic: <message>` (until
+/// Task 5.1 converts older messages to Kotlin's form) and its location; for a thrown `Throwable`
+/// object, its `toString()` (called behind a protected call, falling back to its simple class
+/// name if `toString()` raises) and its recorded construction location (`exceptions-surface`, D5).
 ///
 /// # Safety
 ///
 /// `word` must refer to a live error object.
 pub unsafe fn report_text(word: ErrorWord) -> String {
+    let _guard = ReportingGuard::enter();
+    report_text_inner(word)
+}
+
+unsafe fn report_text_inner(word: ErrorWord) -> String {
+    if is_runtime_error(word) {
+        report_runtime_error(word)
+    } else {
+        report_throwable(word.0 as *mut u8)
+    }
+}
+
+unsafe fn report_throwable(object: *mut u8) -> String {
+    let descriptor = &*(*ObjectHeader::of(object)).descriptor;
+    let fallback_name = simple_class_name(descriptor);
+    let first_line = if crate::unwind::is_walking() {
+        format_throwable_without_code(object, fallback_name)
+    } else {
+        throwable_to_string_protected(object, descriptor, fallback_name)
+    };
+    let mut report = format!("{}\n", first_line);
+    let contents = &*(object as *const prism_object::ThrowableContents);
+    if let Some(location) = contents.location.as_ref() {
+        report.push_str(&format!(
+            "  at {}:{}:{}\n",
+            text(location.file, location.file_length),
+            location.line,
+            location.column
+        ));
+    }
+    report
+}
+
+unsafe fn format_throwable_without_code(object: *mut u8, fallback_name: &str) -> String {
+    let contents = &*(object as *const prism_object::ThrowableContents);
+    if contents.message.is_null() {
+        fallback_name.to_string()
+    } else {
+        let msg = crate::string::StringView::of(contents.message).to_text();
+        format!("{}: {}", fallback_name, msg)
+    }
+}
+
+/// Calls `Throwable.toString()` through class-table slot 2 behind a protected call (D5 of
+/// `exceptions-surface`). If `toString()` raises a catchable error, releases it and returns
+/// `fallback_name`; if `toString()` overflows the stack, ends fatally (D6).
+unsafe fn throwable_to_string_protected(
+    object: *mut u8,
+    descriptor: &TypeDescriptor,
+    fallback_name: &str,
+) -> String {
+    if descriptor.flags & prism_object::CLASS_FLAG == 0 || descriptor.directory == 0 {
+        return fallback_name.to_string();
+    }
+    let class_tables = (descriptor as *const TypeDescriptor as *const u8)
+        .add(prism_object::TABLES_OFFSET)
+        as *const prism_object::ClassTables;
+    if (*class_tables).table_length <= 2 {
+        return fallback_name.to_string();
+    }
+    let tables = (descriptor as *const TypeDescriptor as *const u8)
+        .add(prism_object::CLASS_TABLE_OFFSET) as *const *const usize;
+    let slot = *tables.add(2);
+    if slot.is_null() {
+        return fallback_name.to_string();
+    }
+    let code = *slot;
+    if code == 0 {
+        return fallback_name.to_string();
+    }
+    let (error, result) = crate::unwind::protected_call1(code, object as u64);
+    if error.is_error() {
+        if is_runtime_error(error) && kind_of(error) == PanicKind::StackOverflow {
+            let message = report_runtime_error(error);
+            crate::panic::report_fatal(&message);
+        }
+        crate::stack::error_caught();
+        crate::object::prism_rt_object_release(error.0 as *mut u8);
+        return fallback_name.to_string();
+    }
+    let text_ptr = result as *mut u8;
+    if text_ptr.is_null() {
+        return fallback_name.to_string();
+    }
+    let rendered = crate::string::StringView::of(text_ptr)
+        .to_text()
+        .into_owned();
+    crate::object::prism_rt_object_release(text_ptr);
+    rendered
+}
+
+unsafe fn report_runtime_error(word: ErrorWord) -> String {
     let error = &*(word.0 as *const RuntimeError);
     let kind = PanicKind::from_code(error.kind).unwrap_or(PanicKind::Unreachable);
     let static_text = text(error.text, error.text_length);
@@ -627,7 +762,8 @@ pub unsafe fn report_text(word: ErrorWord) -> String {
 ///
 /// `word` must refer to a live error object, which this takes over.
 pub unsafe fn report_uncaught(word: ErrorWord, boundary: Boundary) {
-    let mut report = report_text(word);
+    let _guard = ReportingGuard::enter();
+    let mut report = report_text_inner(word);
     if let Some(line) = boundary.line() {
         report.push_str(line);
         report.push('\n');
@@ -653,7 +789,8 @@ pub unsafe fn report_uncaught(word: ErrorWord, boundary: Boundary) {
 ///
 /// `word` must refer to a live error object.
 pub unsafe fn fatal(word: ErrorWord) -> ! {
-    let report = report_text(word);
+    let _guard = ReportingGuard::enter();
+    let report = report_text_inner(word);
     crate::panic::report_fatal(&report)
 }
 
@@ -706,6 +843,18 @@ pub unsafe extern "C" fn prism_rt_simple_class_name(value: *const *const u8) -> 
 pub unsafe extern "C" fn prism_rt_throwable_location(value: *const *const u8) -> i64 {
     let object = *value as *const prism_object::ThrowableContents;
     (*object).location as usize as i64
+}
+
+/// Raises the thrown `Throwable` object `object` directly as the error word, taking ownership of
+/// one reference (`exceptions-surface`, D2). Unwinds to the nearest protected call without
+/// allocating a `RuntimeError` wrapper.
+///
+/// # Safety
+///
+/// `object` must refer to a live `Throwable` (or subclass) object that the caller gives up.
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_throw(object: *mut u8) -> ! {
+    crate::unwind::raise(ErrorWord(object as u64))
 }
 
 /// [`fatal`] for generated code: glue that called a hook or an `equals` operator which returned
@@ -838,5 +987,57 @@ mod tests {
             unsafe { crate::word::prism_rt_word_release(word) };
         }
         assert_eq!(crate::word::prism_rt_removed_word(), word);
+    }
+
+    /// `code-generation`, "Thrown object is raised without a wrapper": `prism_rt_throw` raises a
+    /// `Throwable` object directly as the error word without allocating a `RuntimeError`, and
+    /// `report_text` formats its simple class name and recorded construction location.
+    #[test]
+    fn prism_rt_throw_raises_object_directly_without_wrapper() {
+        let _lock = crate::test_lock();
+        crate::allocation::start_tracking(true);
+        static SITE: Location = Location::new("app.prism", 12, 5);
+        static DESCRIPTOR: TypeDescriptor = TypeDescriptor::new(
+            "prism/core/exceptions::IllegalArgumentException",
+            std::mem::size_of::<prism_object::ThrowableContents>(),
+            std::mem::align_of::<prism_object::ThrowableContents>() as u32,
+            [7; 32],
+        );
+        unsafe extern "C" fn throw_it(object: u64) {
+            prism_rt_throw(object as *mut u8)
+        }
+        // SAFETY: allocates a mock ThrowableContents object, throws it through a protected call,
+        // verifies `is_runtime_error` is false and `report_text` uses its simple name and site,
+        // and releases both the message and the object cleanly.
+        unsafe {
+            let object = crate::object::prism_rt_object_allocate(&DESCRIPTOR, &SITE);
+            let message = crate::string::SharedString::new("bad value");
+            let contents = &mut *(object as *mut prism_object::ThrowableContents);
+            contents.message = message.reference();
+            contents.cause = std::ptr::null_mut();
+            contents.location = &SITE;
+            let (word, _) =
+                crate::unwind::protected_call1(throw_it as *const () as usize, object as u64);
+            assert!(word.is_error());
+            assert_eq!(word.0, object as u64);
+            assert!(!is_runtime_error(word));
+            assert_eq!(
+                report_text(word),
+                "IllegalArgumentException\n  at app.prism:12:5\n"
+            );
+            assert_eq!(
+                format_throwable_without_code(object, "IllegalArgumentException"),
+                "IllegalArgumentException: bad value"
+            );
+            contents.message = std::ptr::null_mut();
+            assert_eq!(
+                format_throwable_without_code(object, "IllegalArgumentException"),
+                "IllegalArgumentException"
+            );
+            crate::object::prism_rt_object_release(word.0 as *mut u8);
+            drop(message);
+        }
+        assert_eq!(crate::allocation_statistics().live_allocations, 0);
+        crate::allocation::start_tracking(false);
     }
 }

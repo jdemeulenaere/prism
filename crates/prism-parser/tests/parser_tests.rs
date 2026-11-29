@@ -2038,4 +2038,43 @@ mod tests {
             .iter()
             .all(|arg| matches!(&arg.value.kind, ExprKind::Binary { .. })));
     }
+
+    /// syntax: "Throw as a statement and expression".
+    #[test]
+    fn throw_expression_and_precedence() {
+        let stmts = block_stmts(
+            "fun f(x: String?): String {\n\
+                val a = x ?: throw IllegalArgumentException(\"bad\")\n\
+                val b = if (a == \"\") throw IllegalStateException() else a\n\
+                val c = (throw e).toString()\n\
+                throw a + b\n\
+            }",
+        );
+        assert_eq!(stmts.len(), 4);
+        // `x ?: throw ...` binds `throw` to the right operand of `?:`.
+        let StatementKind::Local { initializer, .. } = &stmts[0].kind else {
+            panic!("Expected local decl");
+        };
+        assert!(matches!(
+            &initializer.kind,
+            ExprKind::Binary {
+                op: BinaryOp::Elvis,
+                right,
+                ..
+            } if matches!(right.kind, ExprKind::Throw(_))
+        ));
+        // `throw a + b` binds the entire `a + b` as the operand of `throw`.
+        assert!(matches!(
+            &expr_of(&stmts[3]).kind,
+            ExprKind::Throw(inner) if matches!(inner.kind, ExprKind::Binary { op: BinaryOp::Add, .. })
+        ));
+        // `throw` as an expression body and in `return throw e`.
+        assert!(matches!(
+            expr_body("fun g(): Nothing = throw e").kind,
+            ExprKind::Throw(_)
+        ));
+        // `throw` without an operand is rejected.
+        assert!(parse_source("fun f() { throw }").is_err());
+        assert!(parse_source("fun f() { throw\nval x = 1 }").is_err());
+    }
 }

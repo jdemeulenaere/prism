@@ -1,0 +1,29 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/exceptions
+
+fun lengthOf(s: String?): Int {
+    if (s == null) {
+        throw IllegalArgumentException("null")
+    }
+    return s.length
+}
+
+fun textLength(x: Any): Int {
+    if (x !is String) {
+        throw IllegalArgumentException("not a string")
+    }
+    return x.length
+}
+
+fun rethrowIfPresent(e: Throwable?) {
+    if (e != null) {
+        throw e
+    }
+}
+
+fun main() {
+    rethrowIfPresent(null)
+    println("${lengthOf("hello")} ${textLength("world")}")
+}

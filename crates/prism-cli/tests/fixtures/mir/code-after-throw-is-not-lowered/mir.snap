@@ -1,0 +1,14 @@
+module main
+fun main::f(): Unit @5:1
+  local _0: Unit (return)
+  local _1: Rc<IllegalArgumentException> (temporary)
+  local _2: String? (temporary)
+  local _3: Nothing (temporary)
+  bb0:
+    storage_live _1 @6:11
+    storage_live _2 @6:36
+    _2 = wrap const "x" @6:36
+    _1 = call prism/core/exceptions::IllegalArgumentException(String?)(move _2, const caller_location) -> bb1 @6:11
+  bb1:
+    storage_live _3 @6:5
+    _3 = call builtin throw(move _1) @6:5

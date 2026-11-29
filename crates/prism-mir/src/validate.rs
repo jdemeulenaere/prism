@@ -821,6 +821,20 @@ impl Validator<'_> {
                     if let Callee::Builtin(builtin) = callee {
                         self.box_builtin(&at, *builtin, arguments, type_arguments, &ty);
                         self.list_builtin(&at, *builtin, parameters, type_arguments, &ty);
+                        if *builtin == BuiltinFunction::Throw {
+                            if arguments.len() != 1 || !type_arguments.is_empty() {
+                                self.report(format!(
+                                    "{} calls builtin throw with a wrong shape",
+                                    at
+                                ));
+                            }
+                            if ty != Type::Nothing {
+                                self.report(format!(
+                                    "{} throw destination has type {}, expected Nothing",
+                                    at, ty
+                                ));
+                            }
+                        }
                     }
                 }
             }

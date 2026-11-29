@@ -1,0 +1,2 @@
+IllegalStateException: constructed in helper
+  at main.prism:16:12
