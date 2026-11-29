@@ -209,10 +209,16 @@ impl Draws {
                 DefaultInputs(self.below(8)),
             ),
         };
+        let inline_modifier = [
+            prism_ast::InlineModifier::None,
+            prism_ast::InlineModifier::Noinline,
+            prism_ast::InlineModifier::Crossinline,
+        ][self.below(3) as usize];
         AbiParameter {
             name,
             ty,
             kind,
+            inline_modifier,
             default,
             default_inputs,
             is_vararg,
@@ -245,6 +251,7 @@ impl Draws {
             modifiers: self.modifiers(),
             name: self.string(),
             is_compose: self.flag(),
+            is_inline: self.flag(),
             is_operator: self.flag(),
             params: self.list(Self::member_parameter),
             return_type: self.option(|draws| draws.ty(1)),
@@ -349,6 +356,7 @@ impl Draws {
                 visibility: self.visibility(),
                 kind: self.function_kind(),
                 is_compose: self.flag(),
+                is_inline: self.flag(),
                 is_operator: self.flag(),
                 drives_composition: self.flag(),
                 track_caller: self.flag(),

@@ -1558,6 +1558,7 @@ impl TypeChecker {
                 name: name.clone(),
                 ty: self.type_syntax(ty.clone(), brace),
                 kind: ParameterKind::Plain,
+                inline_modifier: prism_ast::InlineModifier::None,
                 default_value: None,
                 is_vararg: false,
                 span: brace,
@@ -1587,6 +1588,7 @@ impl TypeChecker {
                 context: None,
                 visibility: Visibility::Public,
                 is_compose,
+                is_inline: false,
                 is_operator: false,
                 receiver: None,
                 name,
@@ -1691,6 +1693,7 @@ fn capture_parameter(
             } else {
                 ParameterKind::Plain
             },
+            inline_modifier: prism_ast::InlineModifier::None,
             default_value: None,
             is_vararg: false,
             span,

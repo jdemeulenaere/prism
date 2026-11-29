@@ -1916,3 +1916,82 @@ fn a_reached_private_subclass_hides_its_superclass_from_abi_and_hash() {
         "changing PrivSub's superclass must not change c's ABI hash"
     );
 }
+
+/// `shared-function-values` D4: `inline`, `noinline` and `crossinline` are recorded in the ABI,
+/// printed in signatures, and covered by the ABI hash (top-level functions and class members).
+#[test]
+fn inline_modifiers_in_abi_and_hash() {
+    let base = "package demo\n\
+        public inline fun apply(\n\
+            body: () -> Int,\n\
+            noinline kept: () -> Int,\n\
+            crossinline nested: () -> Int,\n\
+        ): Int = body()\n";
+    let abi = extract(base);
+    assert_eq!(
+        abi.symbols[0].declaration_text().as_deref(),
+        Some(
+            "public inline fun apply(body: () -> Int, noinline kept: () -> Int, crossinline nested: () -> Int): Int"
+        )
+    );
+    let ExportedSymbol::Function {
+        is_inline, params, ..
+    } = &abi.symbols[0]
+    else {
+        panic!("expected Function");
+    };
+    assert!(*is_inline);
+    assert_eq!(params[0].inline_modifier, prism_ast::InlineModifier::None);
+    assert_eq!(
+        params[1].inline_modifier,
+        prism_ast::InlineModifier::Noinline
+    );
+    assert_eq!(
+        params[2].inline_modifier,
+        prism_ast::InlineModifier::Crossinline
+    );
+
+    assert_hash_differs(
+        "package demo\npublic fun run(f: () -> Int): Int = f()\n",
+        "package demo\npublic inline fun run(f: () -> Int): Int = f()\n",
+        "making a function inline",
+    );
+    assert_hash_differs(
+        "package demo\npublic inline fun run(f: () -> Int): Int = f()\n",
+        "package demo\npublic inline fun run(noinline f: () -> Int): Int = f()\n",
+        "adding noinline to a parameter",
+    );
+    assert_hash_differs(
+        "package demo\npublic inline fun run(noinline f: () -> Int): Int = f()\n",
+        "package demo\npublic inline fun run(crossinline f: () -> Int): Int = f()\n",
+        "changing noinline to crossinline",
+    );
+    assert_hash_differs(
+        "package demo\npublic class Runner {\n    public fun run(f: () -> Int): Int = f()\n}\n",
+        "package demo\npublic class Runner {\n    public inline fun run(f: () -> Int): Int = f()\n}\n",
+        "making a member function inline",
+    );
+    assert_hash_differs(
+        "package demo\npublic class Runner {\n    public inline fun run(f: () -> Int): Int = f()\n}\n",
+        "package demo\npublic class Runner {\n    public inline fun run(noinline f: () -> Int): Int = f()\n}\n",
+        "adding noinline to a member parameter",
+    );
+
+    let member_abi = extract(
+        "package demo\npublic class Runner {\n    public inline fun run(noinline f: () -> Int): Int = f()\n}\n",
+    );
+    let ExportedSymbol::Class {
+        visibility,
+        name,
+        class,
+    } = &member_abi.symbols[0]
+    else {
+        panic!("expected Class");
+    };
+    let lines = class.render(*visibility, name).join("\n");
+    assert!(
+        lines.contains("  inline fun run(noinline f: () -> Int): Int"),
+        "expected inline member in display_lines, got:\n{}",
+        lines
+    );
+}

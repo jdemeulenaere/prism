@@ -13,7 +13,7 @@ use prism_abi::{
     AbiType, AbiTypeDefinition, AbiTypeMembers, AbiTypeParameter, ContentHash, ExportedSymbol,
     FileAbi, FunctionKind, NominalHeader, NominalKind, PrimKind,
 };
-use prism_ast::{ClassKind, DefaultInputs, ReceiverMode, Variance, Visibility};
+use prism_ast::{ClassKind, DefaultInputs, InlineModifier, ReceiverMode, Variance, Visibility};
 
 impl Codec for ContentHash {
     fn encode(&self, encoder: &mut Encoder) {
@@ -278,12 +278,19 @@ impl Codec for AbiReceiver {
     }
 }
 
+tag_codec!(InlineModifier {
+    InlineModifier::None = 0,
+    InlineModifier::Noinline = 1,
+    InlineModifier::Crossinline = 2,
+});
+
 impl Codec for AbiParameter {
     fn encode(&self, encoder: &mut Encoder) {
         let AbiParameter {
             name,
             ty,
             kind,
+            inline_modifier,
             default,
             default_inputs,
             is_vararg,
@@ -291,6 +298,7 @@ impl Codec for AbiParameter {
         name.encode(encoder);
         ty.encode(encoder);
         kind.encode(encoder);
+        inline_modifier.encode(encoder);
         default.encode(encoder);
         default_inputs.encode(encoder);
         is_vararg.encode(encoder);
@@ -300,6 +308,7 @@ impl Codec for AbiParameter {
             name: decoder.decode()?,
             ty: decoder.decode()?,
             kind: decoder.decode()?,
+            inline_modifier: decoder.decode()?,
             default: decoder.decode()?,
             default_inputs: decoder.decode()?,
             is_vararg: decoder.decode()?,
@@ -360,6 +369,7 @@ impl Codec for AbiMember {
             modifiers,
             name,
             is_compose,
+            is_inline,
             is_operator,
             params,
             return_type,
@@ -369,6 +379,7 @@ impl Codec for AbiMember {
         modifiers.encode(encoder);
         name.encode(encoder);
         is_compose.encode(encoder);
+        is_inline.encode(encoder);
         is_operator.encode(encoder);
         params.encode(encoder);
         return_type.encode(encoder);
@@ -380,6 +391,7 @@ impl Codec for AbiMember {
             modifiers: decoder.decode()?,
             name: decoder.decode()?,
             is_compose: decoder.decode()?,
+            is_inline: decoder.decode()?,
             is_operator: decoder.decode()?,
             params: decoder.decode()?,
             return_type: decoder.decode()?,
@@ -597,6 +609,7 @@ impl Codec for ExportedSymbol {
                 visibility,
                 kind,
                 is_compose,
+                is_inline,
                 is_operator,
                 drives_composition,
                 track_caller,
@@ -613,6 +626,7 @@ impl Codec for ExportedSymbol {
                 visibility.encode(encoder);
                 kind.encode(encoder);
                 is_compose.encode(encoder);
+                is_inline.encode(encoder);
                 is_operator.encode(encoder);
                 drives_composition.encode(encoder);
                 track_caller.encode(encoder);
@@ -733,6 +747,7 @@ impl Codec for ExportedSymbol {
                 visibility: decoder.decode()?,
                 kind: decoder.decode()?,
                 is_compose: decoder.decode()?,
+                is_inline: decoder.decode()?,
                 is_operator: decoder.decode()?,
                 drives_composition: decoder.decode()?,
                 track_caller: decoder.decode()?,
@@ -890,6 +905,7 @@ mod tests {
             name: "x".to_string(),
             ty: AbiType::list_of(AbiType::Prim(PrimKind::Double)),
             kind: ParameterKind::Escaping,
+            inline_modifier: InlineModifier::Noinline,
             default: Some("1 + 2".to_string()),
             default_inputs: DefaultInputs(5),
             is_vararg: true,
@@ -914,6 +930,7 @@ mod tests {
                 modifiers,
                 name: "C".to_string(),
                 is_compose: true,
+                is_inline: false,
                 is_operator: true,
                 params: parameters.clone(),
                 return_type: None,
@@ -924,6 +941,7 @@ mod tests {
                 modifiers: AbiModifiers::default(),
                 name: "f".to_string(),
                 is_compose: false,
+                is_inline: true,
                 is_operator: false,
                 params: Vec::new(),
                 return_type: Some(AbiType::Unit),
@@ -955,6 +973,7 @@ mod tests {
                 visibility: Visibility::Public,
                 kind: FunctionKind::External,
                 is_compose: true,
+                is_inline: true,
                 is_operator: true,
                 drives_composition: true,
                 track_caller: true,

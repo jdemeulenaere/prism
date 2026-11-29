@@ -850,6 +850,7 @@ impl TypeChecker {
                 name: parameter.clone(),
                 ty: written_type(&declared_ty, span),
                 kind: prism_ast::ParameterKind::Plain,
+                inline_modifier: prism_ast::InlineModifier::None,
                 default_value: None,
                 is_vararg: false,
                 span,
@@ -916,6 +917,7 @@ impl TypeChecker {
             context: None,
             visibility: prism_ast::Visibility::Public,
             is_compose: false,
+            is_inline: false,
             is_operator: false,
             receiver: Some(Box::new(prism_ast::Receiver {
                 ty: receiver_ty,

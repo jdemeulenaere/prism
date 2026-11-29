@@ -66,6 +66,7 @@ impl ClassDecl {
             context: None,
             visibility,
             is_compose: false,
+            is_inline: false,
             is_operator,
             receiver: None,
             name: name.to_string(),
@@ -110,6 +111,7 @@ impl ClassDecl {
                     ty
                 },
                 kind: ParameterKind::Plain,
+                inline_modifier: crate::decl::InlineModifier::None,
                 default_value: Some(this_property(&parameter.param.name, parameter.param.span)),
                 is_vararg: false,
                 span: parameter.param.span,
@@ -197,6 +199,7 @@ impl ClassDecl {
                     name: "other".to_string(),
                     ty: any(),
                     kind: ParameterKind::Plain,
+                    inline_modifier: crate::decl::InlineModifier::None,
                     default_value: None,
                     is_vararg: false,
                     span,

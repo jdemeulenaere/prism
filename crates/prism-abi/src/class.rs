@@ -94,6 +94,7 @@ pub struct AbiMember {
     /// The function's name; the class's own name for a constructor.
     pub name: String,
     pub is_compose: bool,
+    pub is_inline: bool,
     pub is_operator: bool,
     /// The parameters. A default is recorded by its presence (an empty text) and by the
     /// inputs it reads, never by its syntax.
@@ -354,6 +355,7 @@ fn parameters(
                     lowered
                 },
                 kind: p.kind,
+                inline_modifier: p.inline_modifier,
                 // The presence of a default, not its text.
                 default: p.default_value.as_ref().map(|_| String::new()),
                 default_inputs: p
@@ -508,6 +510,7 @@ impl AbiClass {
                         modifiers: AbiModifiers::default(),
                         name: class.name.clone(),
                         is_compose: false,
+                        is_inline: false,
                         is_operator: false,
                         params: parameters(&params, &names, &scoped, false),
                         return_type: Some(own_type()),
@@ -545,6 +548,7 @@ impl AbiClass {
                     modifiers: AbiModifiers::default(),
                     name: class.name.clone(),
                     is_compose: false,
+                    is_inline: false,
                     is_operator: false,
                     params: Vec::new(),
                     return_type: Some(own_type()),
@@ -564,6 +568,7 @@ impl AbiClass {
                 modifiers: AbiModifiers::default(),
                 name: class.name.clone(),
                 is_compose: false,
+                is_inline: false,
                 is_operator: false,
                 params: parameters(&params, &names, &scoped, false),
                 return_type: Some(own_type()),
@@ -609,6 +614,7 @@ impl AbiClass {
                         },
                         name: function.name.clone(),
                         is_compose: function.is_compose,
+                        is_inline: function.is_inline,
                         is_operator: function.is_operator,
                         params: parameters(&params, &names, &scoped, true),
                         return_type,
@@ -702,7 +708,11 @@ impl AbiClass {
         let member = |member: &AbiMember, hasher: &mut DeterministicHasher| {
             hasher.write_str(member.visibility.as_str());
             hasher.write_str(&member.name);
-            hasher.write_u8(u8::from(member.is_compose) | u8::from(member.is_operator) << 1);
+            hasher.write_u8(
+                u8::from(member.is_compose)
+                    | u8::from(member.is_operator) << 1
+                    | u8::from(member.is_inline) << 2,
+            );
             hasher.write_u8(member.modifiers.bits() | u8::from(member.generated) << 5);
             hasher.write_u64(member.params.len() as u64);
             for parameter in &member.params {
@@ -713,6 +723,9 @@ impl AbiClass {
                     (false, prism_ast::ParameterKind::Plain) => 0,
                     (false, prism_ast::ParameterKind::Escaping) => 1,
                 });
+                if let Some(word) = parameter.inline_modifier.as_str() {
+                    hasher.write_str(word);
+                }
                 // Whether it has a default, and what its generator takes: a caller passes
                 // exactly those inputs. The default's text is no part of the entry.
                 match &parameter.default {
@@ -923,7 +936,7 @@ impl AbiClass {
         }
         for function in &self.functions {
             lines.push(format!(
-                "  {}{}{}{}fun {}{}: {}{}",
+                "  {}{}{}{}{}fun {}{}: {}{}",
                 shown(function.visibility),
                 function.modifiers.text(),
                 if function.is_compose {
@@ -931,6 +944,7 @@ impl AbiClass {
                 } else {
                     ""
                 },
+                if function.is_inline { "inline " } else { "" },
                 if function.is_operator {
                     "operator "
                 } else {

@@ -102,4 +102,39 @@ mod tests {
         assert!(once.contains("(throw e).toString()"));
         assert!(once.contains("(throw e) + 1"));
     }
+
+    #[test]
+    fn inline_noinline_crossinline_canonical_order() {
+        let input = "\
+public operator inline fun Box.invoke(noinline a: () -> Unit, crossinline b: () -> Unit, c: () -> Unit) = c()
+
+@Composable
+public inline fun helper(block: () -> Unit) = block()
+
+class Runner {
+    public inline fun run(block: () -> Unit, noinline kept: () -> Unit) = block()
+}
+";
+        let expected = "\
+public inline operator fun Box.invoke(
+    noinline a: () -> Unit,
+    crossinline b: () -> Unit,
+    c: () -> Unit,
+) = c()
+
+@Composable
+public inline fun helper(block: () -> Unit) = block()
+
+class Runner {
+    public inline fun run(block: () -> Unit, noinline kept: () -> Unit) = block()
+}
+";
+        let formatted = format_source(input).expect("formats cleanly");
+        assert_eq!(formatted, expected);
+        assert_eq!(
+            format_source(&formatted).expect("idempotent"),
+            expected,
+            "formatting inline modifiers is idempotent"
+        );
+    }
 }

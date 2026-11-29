@@ -520,6 +520,9 @@ impl<'a> Printer<'a> {
         if let Some(library) = function.library {
             parts.push(text(format!("{} ", library.kind.as_str())));
         }
+        if function.is_inline {
+            parts.push(text("inline "));
+        }
         if function.is_operator {
             parts.push(text("operator "));
         }
@@ -589,11 +592,16 @@ impl<'a> Printer<'a> {
     }
 
     pub(crate) fn parameter(&mut self, parameter: &Param) -> Document {
+        let inline_modifier = match parameter.inline_modifier {
+            InlineModifier::None => "",
+            InlineModifier::Noinline => "noinline ",
+            InlineModifier::Crossinline => "crossinline ",
+        };
         let modifier = if parameter.is_vararg { "vararg " } else { "" };
         let annotations = inline_annotations(&parameter.annotations);
         let mut parts = vec![text(format!(
-            "{}{}{}: ",
-            annotations, modifier, parameter.name
+            "{}{}{}{}: ",
+            annotations, inline_modifier, modifier, parameter.name
         ))];
         // A comment before the type stays before `escaping`, which its type must follow on
         // the line.

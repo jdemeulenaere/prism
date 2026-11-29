@@ -3622,3 +3622,128 @@ fn infix_calls_and_their_precedence() {
     assert!(expr_body("fun f() = a shl b").is_infix_call());
     assert!(!expr_body("fun f() = a.shl(b)").is_infix_call());
 }
+
+// --- Inline functions and parameter modifiers (`shared-function-values` D4)
+
+/// syntax: "Inline functions and parameter modifiers", "Modifier placement", and "Reified rejected".
+#[test]
+fn inline_functions_and_parameter_modifiers() {
+    use prism_ast::{ClassMember, InlineModifier};
+
+    let file = parse(
+        "public inline fun <T> runWith(\n\
+            body: () -> T,\n\
+            noinline kept: (() -> Unit)?,\n\
+            crossinline nested: () -> Unit,\n\
+        ): T = body()\n\
+        public operator inline fun Box.invoke(f: () -> Unit) = f()\n\
+        @Composable\n\
+        public inline fun helper(f: () -> Unit) = f()\n\
+        class C {\n\
+            public inline fun apply(f: () -> Unit, noinline g: () -> Unit) = f()\n\
+        }\n\
+        interface I {\n\
+            private inline fun assist(f: () -> Unit) = f()\n\
+        }\n\
+        fun names(inline: Int, noinline: Int, crossinline: Int, reified: Int): Int {\n\
+            val x = inline + noinline + crossinline + reified\n\
+            return x\n\
+        }\n",
+    );
+    let Declaration::Function(run_with) = &file.declarations[0] else {
+        panic!("expected Function");
+    };
+    assert!(run_with.is_inline);
+    assert_eq!(run_with.params[0].inline_modifier, InlineModifier::None);
+    assert_eq!(run_with.params[1].inline_modifier, InlineModifier::Noinline);
+    assert_eq!(
+        run_with.params[2].inline_modifier,
+        InlineModifier::Crossinline
+    );
+
+    let Declaration::Function(invoke) = &file.declarations[1] else {
+        panic!("expected Function");
+    };
+    assert!(invoke.is_inline);
+    assert!(invoke.is_operator);
+
+    let Declaration::Function(helper) = &file.declarations[2] else {
+        panic!("expected Function");
+    };
+    assert!(helper.is_inline);
+    assert!(helper.is_compose);
+
+    let Declaration::Class(class) = &file.declarations[3] else {
+        panic!("expected Class");
+    };
+    let ClassMember::Function(member) = &class.members[0] else {
+        panic!("expected member function");
+    };
+    assert!(member.function.is_inline);
+    assert_eq!(
+        member.function.params[1].inline_modifier,
+        InlineModifier::Noinline
+    );
+
+    let Declaration::Class(interface) = &file.declarations[4] else {
+        panic!("expected Interface");
+    };
+    let ClassMember::Function(member) = &interface.members[0] else {
+        panic!("expected interface private inline member");
+    };
+    assert!(member.function.is_inline);
+
+    // Misplaced modifiers all reject with E2001 (parse error).
+    for (source, snippet) in [
+        ("fun f(noinline g: () -> Unit) = g()", "inline fun"),
+        ("fun f(crossinline g: () -> Unit) = g()", "inline fun"),
+        ("inline fun f(noinline x: Int) = x", "function type"),
+        ("inline fun f(crossinline x: String) = x", "function type"),
+        (
+            "inline fun f(noinline crossinline g: () -> Unit) = g()",
+            "cannot be combined",
+        ),
+        (
+            "inline fun f(noinline noinline g: () -> Unit) = g()",
+            "written once",
+        ),
+        (
+            "inline fun f(vararg noinline g: () -> Unit) = Unit",
+            "vararg",
+        ),
+        ("inline fun <reified T> f(): Unit {}", "reified"),
+        ("external inline fun f(g: () -> Unit): Unit", "external"),
+        ("inline fun interface Cb { fun run() }", "fun interface"),
+        ("inline class Box(val x: Int)", "inline"),
+        ("inline struct Pair(val x: Int)", "inline"),
+        ("inline val x: Int = 1", "inline"),
+        ("class C(noinline val f: () -> Unit)", "inline fun"),
+        ("struct S(noinline val f: () -> Unit)", "inline fun"),
+        (
+            "open class B { open inline fun f(g: () -> Unit) = g() }",
+            "final",
+        ),
+        (
+            "abstract class B { abstract inline fun f(g: () -> Unit) }",
+            "final",
+        ),
+        (
+            "open class B { open fun f(g: () -> Unit) = g() }\nclass D : B() { override inline fun f(g: () -> Unit) = g() }",
+            "final",
+        ),
+        (
+            "interface I { inline fun f(g: () -> Unit) = g() }",
+            "private",
+        ),
+    ] {
+        let error = parse_source(source)
+            .expect_err(&format!("expected parse error for:\n{}", source));
+        assert!(
+            error.message.contains(snippet),
+            "expected {:?} in {:?} for:\n{}",
+            snippet,
+            error.message,
+            source
+        );
+    }
+}

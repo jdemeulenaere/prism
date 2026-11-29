@@ -26,6 +26,9 @@ pub struct AbiParameter {
     pub name: String,
     pub ty: AbiType,
     pub kind: ParameterKind,
+    /// The `noinline` or `crossinline` modifier on a parameter of an `inline fun`
+    /// (`shared-function-values` D4).
+    pub inline_modifier: InlineModifier,
     pub default: Option<String>,
     pub default_inputs: prism_ast::DefaultInputs,
     /// Whether the parameter is `vararg` (D14 of `vararg`): `ty` is then the `List<E>` its
@@ -34,12 +37,20 @@ pub struct AbiParameter {
 }
 
 impl AbiParameter {
-    /// The parameter as written in a signature: `name: Type`, `name: escaping () -> Unit`, or
-    /// `vararg name: E` for a vararg of type `List<E>`.
+    /// The parameter as written in a signature: `name: Type`, `name: escaping () -> Unit`,
+    /// `noinline name: () -> Unit`, `crossinline name: () -> Unit`, or `vararg name: E` for a
+    /// vararg of type `List<E>`.
     pub fn signature_text(&self) -> String {
         match (self.ty.list_element(), self.is_vararg) {
             (Some(element), true) => format!("vararg {}: {}", self.name, element),
-            _ => format!("{}: {}{}", self.name, self.kind, self.ty),
+            _ => {
+                let prefix = match self.inline_modifier {
+                    InlineModifier::None => "",
+                    InlineModifier::Noinline => "noinline ",
+                    InlineModifier::Crossinline => "crossinline ",
+                };
+                format!("{}{}: {}{}", prefix, self.name, self.kind, self.ty)
+            }
         }
     }
 }
@@ -99,6 +110,9 @@ pub enum ExportedSymbol {
         /// Whether the function has a body, or is intrinsic or external.
         kind: FunctionKind,
         is_compose: bool,
+        /// Whether it is an `inline` function (`shared-function-values` D4): unmarked
+        /// function-typed parameters are inline parameters.
+        is_inline: bool,
         /// Whether it is an `operator` function, which operator syntax may call (D15 of
         /// `operator-conventions`).
         is_operator: bool,
@@ -225,6 +239,7 @@ impl ExportedSymbol {
                 visibility,
                 kind,
                 is_compose,
+                is_inline,
                 is_operator,
                 drives_composition,
                 track_caller,
@@ -246,6 +261,10 @@ impl ExportedSymbol {
                 });
                 hasher.write_str(visibility.as_str());
                 hasher.write_u8(if *is_compose { 1 } else { 0 });
+                // A function that is not `inline` keeps the bytes it always had.
+                if *is_inline {
+                    hasher.write_str("inline");
+                }
                 // A function that is no operator keeps the bytes it always had.
                 if *is_operator {
                     hasher.write_str("operator");
@@ -296,6 +315,9 @@ impl ExportedSymbol {
                         (false, ParameterKind::Plain) => 0,
                         (false, ParameterKind::Escaping) => 1,
                     });
+                    if let Some(word) = parameter.inline_modifier.as_str() {
+                        hasher.write_str(word);
+                    }
                     if let Some(def) = &parameter.default {
                         hasher.write_u8(1);
                         hasher.write_str(def);
@@ -490,6 +512,7 @@ impl ExportedSymbol {
                 visibility,
                 kind,
                 is_compose,
+                is_inline,
                 is_operator,
                 drives_composition,
                 track_caller,
@@ -522,6 +545,9 @@ impl ExportedSymbol {
                 if *kind != FunctionKind::Prism {
                     text.push_str(kind.as_str());
                     text.push(' ');
+                }
+                if *is_inline {
+                    text.push_str("inline ");
                 }
                 if *is_operator {
                     text.push_str("operator ");
@@ -1653,6 +1679,7 @@ impl FileAbi {
                                 name: p.name.clone(),
                                 ty,
                                 kind: p.kind,
+                                inline_modifier: p.inline_modifier,
                                 default: def_str,
                                 default_inputs,
                                 is_vararg: p.is_vararg,
@@ -1669,6 +1696,7 @@ impl FileAbi {
                         visibility: vis,
                         kind: FunctionKind::of(f),
                         is_compose: f.is_compose,
+                        is_inline: f.is_inline,
                         is_operator: f.is_operator,
                         drives_composition: f.drives_composition(),
                         track_caller: f.tracks_caller(),

@@ -46,7 +46,6 @@ const UNSUPPORTED_MODIFIERS: &[(&str, &str)] = &[
     ("inner", "'inner' classes"),
     ("annotation", "'annotation' classes"),
     ("lateinit", "'lateinit'"),
-    ("inline", "'inline'"),
     ("infix", "'infix'"),
     ("suspend", "'suspend'"),
 ];
@@ -116,6 +115,7 @@ impl Parser {
                 word == CLASS
                     || word == INTERFACE
                     || word == CONSTRUCTOR
+                    || word == "inline"
                     || word == "operator"
                     || word == super::INTERNAL
                     || word == PROTECTED
@@ -884,6 +884,12 @@ impl Parser {
                     break;
                 }
             }
+            if let Some(modifier) = self.at_inline_param_modifier() {
+                return Err(Self::inline_param_modifier_misplaced(
+                    modifier,
+                    self.peek().span,
+                ));
+            }
             // `vararg val xs: Int`, Kotlin's order: read here, and rejected by the type checker,
             // which says why (`E4044`).
             let vararg_property = matches!(self.peek_kind(), TokenKind::Ident(word) if word == "vararg")
@@ -914,7 +920,7 @@ impl Parser {
             if property.is_some() && self.at_vararg_modifier() {
                 return Err(not_supported_yet("'vararg' properties", self.peek().span));
             }
-            let mut param = self.parse_param(has_vararg)?;
+            let mut param = self.parse_param(has_vararg, false)?;
             param.is_vararg |= vararg_property;
             has_vararg |= param.is_vararg;
             // A `val` or `var` parameter is stored in the object, which may outlive what a
@@ -1043,7 +1049,7 @@ impl Parser {
         let takes_modifiers = matches!(
             self.peek_kind(),
             TokenKind::Fun | TokenKind::Val | TokenKind::Var
-        ) || matches!(self.peek_kind(), TokenKind::Ident(word) if word == "operator");
+        ) || matches!(self.peek_kind(), TokenKind::Ident(word) if word == "operator" || word == "inline");
         let data_class = matches!(self.peek_kind(), TokenKind::Ident(word) if word == CLASS)
             && (modifiers.is_data || modifiers.is_sealed)
             && !(modifiers.is_open
@@ -1150,13 +1156,32 @@ impl Parser {
             }
             TokenKind::Fun | TokenKind::Ident(_)
                 if self.peek_kind() == &TokenKind::Fun
-                    || matches!(self.peek_kind(), TokenKind::Ident(word) if word == "operator") =>
+                    || matches!(self.peek_kind(), TokenKind::Ident(word) if word == "operator" || word == "inline") =>
             {
-                let operator = self.parse_operator_modifier()?;
+                let (inline_span, operator) = self.parse_function_modifiers()?;
+                if let Some(span) = inline_span {
+                    if modifiers.is_open || modifiers.is_abstract || modifiers.is_override {
+                        return Err(ParseError::new(
+                            "An 'inline' member function must be final: it cannot be 'open', 'abstract' or 'override'",
+                            span,
+                        ));
+                    }
+                    if place == MemberPlace::Interface && visibility != Some(Visibility::Private) {
+                        return Err(ParseError::new(
+                            "An 'inline' member function in an interface must be 'private': interface members are open, so declare an 'inline' extension function on the interface instead",
+                            span,
+                        ));
+                    }
+                }
                 if self.peek_kind() != &TokenKind::Fun {
                     return Err(ParseError::new(
                         format!(
-                            "Expected 'fun' after 'operator', found '{}'",
+                            "Expected 'fun' after '{}', found '{}'",
+                            if operator.is_some() {
+                                "operator"
+                            } else {
+                                "inline"
+                            },
                             self.peek_kind()
                         ),
                         self.peek().span,
@@ -1173,12 +1198,18 @@ impl Parser {
                 let function = self.parse_function(
                     visibility.unwrap_or(Visibility::Public),
                     composable.is_some(),
+                    inline_span.is_some(),
                     None,
                     None,
                     start_span,
                 );
                 self.member_body_optional = saved;
                 let mut function = function?;
+                if let Some(span) = inline_span {
+                    if function.body.is_none() {
+                        return Err(ParseError::new("An 'inline' function needs a body", span));
+                    }
+                }
                 if let Some(receiver) = &function.receiver {
                     return Err(not_supported_yet(
                         "Members with a receiver (extensions declared in a class)",
@@ -1261,7 +1292,7 @@ impl Parser {
             ));
         }
         self.bump();
-        let params = self.with_newlines(false, Self::parse_params)?;
+        let params = self.with_newlines(false, |parser| parser.parse_params(false))?;
         let mut end_span = self.expect(TokenKind::RParen)?.span;
         let mut delegation = None;
         let mut super_call = false;

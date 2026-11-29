@@ -444,12 +444,28 @@ impl Parser {
     fn is_package_decl_ahead(&self) -> bool {
         // package <ident> ... is a package decl.
         // package fun / package struct / package enum / package val is a package visibility modifier.
-        // `package consuming fun T.name()` is the visibility modifier followed by the receiver
-        // modifier: a package declaration never continues with `fun` on its own line.
-        let consuming_modifier = matches!(self.peek_ahead(1), TokenKind::Ident(name) if name == "consuming")
-            && self.peek_ahead(2) == &TokenKind::Fun
-            && !self.tokens[(self.cursor + 2).min(self.tokens.len() - 1)].is_preceded_by_newline;
-        matches!(self.peek_ahead(1), TokenKind::Ident(_)) && !consuming_modifier
+        // `package consuming fun T.name()`, `package inline fun ...`, `package operator fun ...`
+        // are visibility modifiers followed by function modifiers: a package declaration never
+        // continues with `fun` or another function modifier on its own line.
+        let next_same_line =
+            !self.tokens[(self.cursor + 2).min(self.tokens.len() - 1)].is_preceded_by_newline;
+        let function_modifier = next_same_line
+            && match self.peek_ahead(1) {
+                TokenKind::Ident(name) if name == "consuming" => {
+                    self.peek_ahead(2) == &TokenKind::Fun
+                }
+                TokenKind::Ident(name) if name == "inline" || name == "operator" => {
+                    matches!(
+                        self.peek_ahead(2),
+                        TokenKind::Fun | TokenKind::Compose | TokenKind::Mut
+                    ) || matches!(
+                        self.peek_ahead(2),
+                        TokenKind::Ident(word) if word == "consuming" || word == "operator" || word == "inline"
+                    )
+                }
+                _ => false,
+            };
+        matches!(self.peek_ahead(1), TokenKind::Ident(_)) && !function_modifier
     }
 
     fn parse_package_decl(&mut self) -> Result<PackageDecl, ParseError> {
@@ -1019,13 +1035,21 @@ impl Parser {
 
         // Library modifier (`external fun`, `intrinsic fun`, `intrinsic val`), after the
         // visibility and before everything else (D12 of `standard-library`). It is a modifier
-        // only directly before `compose`, `mut`, `consuming`, `fun` or `val`, so the words stay
-        // names everywhere else.
+        // only directly before `inline`, `operator`, `compose`, `mut`, `consuming`, `fun` or `val`,
+        // so the words stay names everywhere else.
         let library = self.parse_library_modifier()?;
 
-        // The `operator` modifier (D1 of `operator-conventions`), after the library modifier and
-        // before `compose` and the receiver mode.
-        let operator = self.parse_operator_modifier()?;
+        // The `inline` (`shared-function-values` D4) and `operator` (`operator-conventions` D1)
+        // modifiers, after the library modifier and before `compose` and the receiver mode.
+        let (inline_span, operator) = self.parse_function_modifiers()?;
+        if let (Some(modifier), Some(span)) = (library, inline_span) {
+            if modifier.kind == LibraryKind::External {
+                return Err(ParseError::new(
+                    "An 'external' function cannot be 'inline'",
+                    span,
+                ));
+            }
+        }
 
         // Check compose modifier (`compose fun`)
         let mut is_compose = false;
@@ -1118,8 +1142,22 @@ impl Parser {
 
         match self.peek_kind() {
             TokenKind::Fun => {
-                let mut func =
-                    self.parse_function(visibility, is_compose, mode, library, start_span)?;
+                if let Some(span) = inline_span {
+                    if self.at_interface_declaration() {
+                        return Err(ParseError::new(
+                            "'inline' marks a function ('inline fun'), not a 'fun interface'",
+                            span,
+                        ));
+                    }
+                }
+                let mut func = self.parse_function(
+                    visibility,
+                    is_compose,
+                    inline_span.is_some(),
+                    mode,
+                    library,
+                    start_span,
+                )?;
                 func.is_operator = operator.is_some();
                 if let Some(context) = &context {
                     Self::reject_context_type_parameters(context, &func.type_parameters)?;
@@ -1186,6 +1224,7 @@ impl Parser {
         &mut self,
         visibility: Visibility,
         is_compose: bool,
+        is_inline: bool,
         mode: Option<(ReceiverMode, Span)>,
         library: Option<LibraryModifier>,
         start_span: Span,
@@ -1291,7 +1330,7 @@ impl Parser {
 
         // Parameters: (a: Int, b: Double = 0.0)
         self.expect(TokenKind::LParen)?;
-        let params = self.with_newlines(false, Self::parse_params)?;
+        let params = self.with_newlines(false, |parser| parser.parse_params(is_inline))?;
         let rparen_span = self.expect(TokenKind::RParen)?.span;
 
         // Return type: : ReturnType
@@ -1349,6 +1388,7 @@ impl Parser {
             context: None,
             visibility,
             is_compose,
+            is_inline,
             is_operator: false,
             receiver,
             name,
@@ -1361,27 +1401,56 @@ impl Parser {
         })
     }
 
-    /// The `operator` modifier at the cursor, if any: its span. At a declaration's start an
-    /// identifier never starts a declaration, so `operator` there is the modifier; it must come
-    /// directly before `compose`, `mut`, `consuming` or `fun` (after the visibility and the
-    /// library modifier), once.
-    fn parse_operator_modifier(&mut self) -> Result<Option<Span>, ParseError> {
-        if !matches!(self.peek_kind(), TokenKind::Ident(word) if word == "operator") {
-            return Ok(None);
+    /// The `inline` (`shared-function-values` D4) and `operator` (`operator-conventions` D1)
+    /// modifiers at the cursor, in either order, each at most once, before `compose`, `mut`,
+    /// `consuming` or `fun`.
+    pub(super) fn parse_function_modifiers(
+        &mut self,
+    ) -> Result<(Option<Span>, Option<Span>), ParseError> {
+        let mut inline_span: Option<Span> = None;
+        let mut operator_span: Option<Span> = None;
+        loop {
+            match self.peek_kind() {
+                TokenKind::Ident(word) if word == "inline" => {
+                    let span = self.bump().span;
+                    if inline_span.is_some() {
+                        return Err(ParseError::new("'inline' is written once", span));
+                    }
+                    inline_span = Some(span);
+                }
+                TokenKind::Ident(word) if word == "operator" => {
+                    let span = self.bump().span;
+                    if operator_span.is_some() {
+                        return Err(ParseError::new("'operator' is written once", span));
+                    }
+                    operator_span = Some(span);
+                }
+                _ => break,
+            }
         }
-        let span = self.bump().span;
+        if inline_span.is_none() && operator_span.is_none() {
+            return Ok((None, None));
+        }
         let in_order = match self.peek_kind() {
             TokenKind::Fun | TokenKind::Compose | TokenKind::Mut => true,
             TokenKind::Ident(word) => word == "consuming",
             _ => false,
         };
         if !in_order {
-            return Err(ParseError::new(
-                "'operator' is written once, after the visibility and 'external' or 'intrinsic' and before 'compose', 'mut', 'consuming' and 'fun', as in 'public operator mut fun Bag.get(index: Int): &mut Item'",
-                span,
-            ));
+            if let Some(span) = operator_span {
+                return Err(ParseError::new(
+                    "'operator' is written once, after the visibility and 'external' or 'intrinsic' and before 'compose', 'mut', 'consuming' and 'fun', as in 'public operator mut fun Bag.get(index: Int): &mut Item'",
+                    span,
+                ));
+            }
+            if let Some(span) = inline_span {
+                return Err(ParseError::new(
+                    "'inline' marks a function ('inline fun'), written after the visibility and before 'operator', 'compose', 'mut', 'consuming' and 'fun'",
+                    span,
+                ));
+            }
         }
-        Ok(Some(span))
+        Ok((inline_span, operator_span))
     }
 
     /// Whether the next tokens are `context(`, the start of a context parameter: `context` is a
@@ -1408,6 +1477,12 @@ impl Parser {
         if self.at_vararg_modifier() {
             return Err(Self::vararg_misplaced(
                 "a context parameter",
+                self.peek().span,
+            ));
+        }
+        if let Some(modifier) = self.at_inline_param_modifier() {
+            return Err(Self::inline_param_modifier_misplaced(
+                modifier,
                 self.peek().span,
             ));
         }
@@ -1520,7 +1595,7 @@ impl Parser {
             | TokenKind::Val
             | TokenKind::Var
             | TokenKind::Struct => true,
-            TokenKind::Ident(word) => word == "consuming" || word == "operator",
+            TokenKind::Ident(word) => word == "consuming" || word == "operator" || word == "inline",
             _ => false,
         };
         let next = self.peek_ahead(1).clone();
@@ -1919,6 +1994,45 @@ impl Parser {
             && matches!(self.peek_ahead(1), TokenKind::Ident(_) | TokenKind::Compose)
     }
 
+    /// Whether the current token is `noinline` or `crossinline` used as a parameter modifier:
+    /// followed by a parameter's name, another modifier, or `val`/`var` (D4 of
+    /// `shared-function-values`). Anywhere else (such as `noinline: Int`) it is a name.
+    pub(super) fn at_inline_param_modifier(&self) -> Option<InlineModifier> {
+        let modifier = match self.peek_kind() {
+            TokenKind::Ident(word) if word == "noinline" => InlineModifier::Noinline,
+            TokenKind::Ident(word) if word == "crossinline" => InlineModifier::Crossinline,
+            _ => return None,
+        };
+        let followed = matches!(
+            self.peek_ahead(1),
+            TokenKind::Ident(_)
+                | TokenKind::Compose
+                | TokenKind::Val
+                | TokenKind::Var
+                | TokenKind::LParen
+                | TokenKind::Mut
+                | TokenKind::Amp
+                | TokenKind::AmpAmp
+                | TokenKind::Annotation { .. }
+        );
+        followed.then_some(modifier)
+    }
+
+    /// The error for `noinline` or `crossinline` outside an `inline fun`'s function parameters.
+    pub(super) fn inline_param_modifier_misplaced(
+        modifier: InlineModifier,
+        span: Span,
+    ) -> ParseError {
+        let word = modifier.as_str().unwrap_or("noinline");
+        ParseError::new(
+            format!(
+                "'{}' is only allowed on function parameters of an 'inline fun'",
+                word
+            ),
+            span,
+        )
+    }
+
     /// The error for `vararg` where only a `fun` declaration's parameter may carry it.
     fn vararg_misplaced(place: &str, span: Span) -> ParseError {
         ParseError::new(
@@ -1931,13 +2045,13 @@ impl Parser {
     }
 
     /// Function parameters up to (not including) the closing `)`.
-    fn parse_params(&mut self) -> Result<Vec<Param>, ParseError> {
+    fn parse_params(&mut self, in_inline_function: bool) -> Result<Vec<Param>, ParseError> {
         let mut params: Vec<Param> = Vec::new();
         // Kept as the list grows: asking the list for each parameter made a declaration of
         // `n` parameters cost `n^2` (`compile_timing`'s `arguments-*` shapes).
         let mut has_vararg = false;
         while self.peek_kind() != &TokenKind::RParen && !self.is_eof() {
-            let param = self.parse_param(has_vararg)?;
+            let param = self.parse_param(has_vararg, in_inline_function)?;
             has_vararg |= param.is_vararg;
             params.push(param);
             if self.peek_kind() == &TokenKind::Comma {
@@ -1949,23 +2063,66 @@ impl Parser {
         Ok(params)
     }
 
-    /// One parameter of a parameter list: its annotations, an optional `vararg`, its name,
-    /// type and default value. `has_vararg` says that an earlier parameter of the list is a
-    /// vararg.
-    fn parse_param(&mut self, has_vararg: bool) -> Result<Param, ParseError> {
+    /// One parameter of a parameter list: its annotations, an optional `noinline`/`crossinline`
+    /// or `vararg`, its name, type and default value. `has_vararg` says that an earlier parameter
+    /// of the list is a vararg; `in_inline_function` says whether the enclosing function is
+    /// `inline`.
+    fn parse_param(
+        &mut self,
+        has_vararg: bool,
+        in_inline_function: bool,
+    ) -> Result<Param, ParseError> {
         let annotations = self.parse_annotations(AnnotationPlace::Parameter)?;
-        // `vararg` before a parameter's name is the modifier (D1 of `vararg`); followed by
-        // `:` it is the parameter's own name.
-        let vararg_span = if self.at_vararg_modifier() {
-            Some(self.bump().span)
-        } else {
-            None
-        };
+        // `noinline`, `crossinline`, and `vararg` before a parameter's name are modifiers;
+        // followed by `:` each is the parameter's own name.
+        let mut vararg_span: Option<Span> = None;
+        let mut inline_modifier = InlineModifier::None;
+        let mut inline_modifier_span: Option<Span> = None;
+        loop {
+            if self.at_vararg_modifier() {
+                let span = self.bump().span;
+                if vararg_span.is_some() {
+                    return Err(ParseError::new("'vararg' is written once", span));
+                }
+                if let Some(word) = inline_modifier.as_str() {
+                    return Err(ParseError::new(
+                        format!("A 'vararg' parameter cannot be '{}'", word),
+                        inline_modifier_span.unwrap_or(span),
+                    ));
+                }
+                vararg_span = Some(span);
+            } else if let Some(modifier) = self.at_inline_param_modifier() {
+                let span = self.bump().span;
+                let word = modifier.as_str().unwrap_or("noinline");
+                if vararg_span.is_some() {
+                    return Err(ParseError::new(
+                        format!("A 'vararg' parameter cannot be '{}'", word),
+                        span,
+                    ));
+                }
+                if let Some(previous) = inline_modifier.as_str() {
+                    let message = if previous == word {
+                        format!("'{}' is written once", word)
+                    } else {
+                        format!("'{}' and '{}' cannot be combined", previous, word)
+                    };
+                    return Err(ParseError::new(message, span));
+                }
+                if !in_inline_function {
+                    return Err(Self::inline_param_modifier_misplaced(modifier, span));
+                }
+                inline_modifier = modifier;
+                inline_modifier_span = Some(span);
+            } else {
+                break;
+            }
+        }
         let (param_name, name_span) = self.expect_ident()?;
         let p_span = annotations
             .first()
             .map(|annotation| annotation.span)
             .or(vararg_span)
+            .or(inline_modifier_span)
             .unwrap_or(name_span);
         if let Some(span) = vararg_span {
             if has_vararg {
@@ -1983,6 +2140,23 @@ impl Parser {
             ));
         }
         let (kind, ty) = self.parse_parameter_type()?;
+        if let Some(span) = inline_modifier_span {
+            let is_function_type = match &ty.kind {
+                TypeKind::Function { .. } => true,
+                TypeKind::Nullable(inner) => matches!(inner.kind, TypeKind::Function { .. }),
+                _ => false,
+            };
+            if !is_function_type {
+                let word = inline_modifier.as_str().unwrap_or("noinline");
+                return Err(ParseError::new(
+                    format!(
+                        "'{}' is only allowed on parameters of function type, not '{}'",
+                        word, ty
+                    ),
+                    span,
+                ));
+            }
+        }
         let mut default_value = None;
         if self.peek_kind() == &TokenKind::Eq {
             if vararg_span.is_some() {
@@ -2000,6 +2174,7 @@ impl Parser {
             name: param_name,
             ty,
             kind,
+            inline_modifier,
             default_value,
             is_vararg: vararg_span.is_some(),
             span: p_span.merge(end_p_span),
@@ -2040,6 +2215,7 @@ impl Parser {
                         "const"
                             | "external"
                             | "intrinsic"
+                            | "inline"
                             | "operator"
                             | "consuming"
                             | "class"
@@ -2097,6 +2273,12 @@ impl Parser {
                 let field_annotations = self.parse_annotations(AnnotationPlace::Field)?;
                 let f_start = self.peek().span;
                 let field_visibility = self.parse_field_visibility()?;
+                if let Some(modifier) = self.at_inline_param_modifier() {
+                    return Err(Self::inline_param_modifier_misplaced(
+                        modifier,
+                        self.peek().span,
+                    ));
+                }
                 let is_var = match self.peek_kind() {
                     TokenKind::Var => {
                         self.bump();
@@ -2110,6 +2292,12 @@ impl Parser {
                 };
                 if self.at_vararg_modifier() {
                     return Err(Self::vararg_misplaced("a struct's field", self.peek().span));
+                }
+                if let Some(modifier) = self.at_inline_param_modifier() {
+                    return Err(Self::inline_param_modifier_misplaced(
+                        modifier,
+                        self.peek().span,
+                    ));
                 }
                 let (fname, _) = self.expect_ident()?;
                 let (fty, default) = self.parse_field_type_and_default(&fname)?;
@@ -2141,6 +2329,12 @@ impl Parser {
                 let field_annotations = self.parse_annotations(AnnotationPlace::Field)?;
                 let f_start = self.peek().span;
                 let field_visibility = self.parse_field_visibility()?;
+                if let Some(modifier) = self.at_inline_param_modifier() {
+                    return Err(Self::inline_param_modifier_misplaced(
+                        modifier,
+                        self.peek().span,
+                    ));
+                }
                 let is_var = match self.peek_kind() {
                     TokenKind::Var => {
                         self.bump();
@@ -2642,6 +2836,12 @@ impl Parser {
                     self.peek().span,
                 ));
             }
+            if let Some(modifier) = self.at_inline_param_modifier() {
+                return Err(Self::inline_param_modifier_misplaced(
+                    modifier,
+                    self.peek().span,
+                ));
+            }
             if first_modifier.is_none() {
                 if let Some(kind) = self.parameter_modifier_before_type() {
                     first_modifier = Some((kind, self.peek().span));
@@ -2763,6 +2963,15 @@ impl Parser {
         let lt_span = self.expect(TokenKind::Lt)?.span;
         let mut parameters = Vec::new();
         while !self.at_closing_angle() && !self.is_eof() {
+            // `reified` type parameters wait for `inline-functions` (`shared-function-values` D4).
+            if matches!(self.peek_kind(), TokenKind::Ident(word) if word == "reified")
+                && matches!(self.peek_ahead(1), TokenKind::Ident(_))
+            {
+                return Err(ParseError::new(
+                    "'reified' type parameters are not supported yet",
+                    self.peek().span,
+                ));
+            }
             // `out` and `in` are words where a type parameter starts (Kotlin's soft keywords):
             // a parameter named `out` stays legal.
             let mut variance = prism_ast::Variance::Invariant;
@@ -2780,6 +2989,14 @@ impl Parser {
                     }
                     variance = written;
                     self.bump();
+                    if matches!(self.peek_kind(), TokenKind::Ident(word) if word == "reified")
+                        && matches!(self.peek_ahead(1), TokenKind::Ident(_))
+                    {
+                        return Err(ParseError::new(
+                            "'reified' type parameters are not supported yet",
+                            self.peek().span,
+                        ));
+                    }
                 }
             }
             let (name, span) = self.expect_ident()?;
@@ -3490,6 +3707,12 @@ impl Parser {
                 if self.at_vararg_modifier() {
                     return Err(Self::vararg_misplaced(
                         "a closure's parameter",
+                        self.peek().span,
+                    ));
+                }
+                if let Some(modifier) = self.at_inline_param_modifier() {
+                    return Err(Self::inline_param_modifier_misplaced(
+                        modifier,
                         self.peek().span,
                     ));
                 }

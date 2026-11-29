@@ -9,8 +9,8 @@
 //! extension property are.
 
 use crate::decl::{
-    Annotation, FunctionDecl, Getter, Param, Receiver, ReceiverMode, Setter, Visibility,
-    SETTER_SUFFIX,
+    Annotation, FunctionDecl, Getter, InlineModifier, Param, Receiver, ReceiverMode, Setter,
+    Visibility, SETTER_SUFFIX,
 };
 use crate::expr::{CallArg, Expr};
 use crate::span::Span;
@@ -433,6 +433,7 @@ impl ClassDecl {
             context: None,
             visibility: property.visibility.unwrap_or(Visibility::Public),
             is_compose: getter.is_compose,
+            is_inline: false,
             is_operator: false,
             receiver: self.receiver(self.name_span),
             name: property.name.clone(),
@@ -457,6 +458,7 @@ impl ClassDecl {
             context: None,
             visibility: property.setter_visibility().unwrap_or(Visibility::Public),
             is_compose: false,
+            is_inline: false,
             is_operator: false,
             receiver: self.receiver(self.name_span),
             name: format!("{}{}", property.name, SETTER_SUFFIX),
@@ -466,6 +468,7 @@ impl ClassDecl {
                 name: setter.parameter.clone(),
                 ty: parameter_type,
                 kind: ParameterKind::Plain,
+                inline_modifier: InlineModifier::None,
                 default_value: None,
                 is_vararg: false,
                 span: setter.parameter_span,
@@ -498,6 +501,7 @@ impl ClassDecl {
             context: None,
             visibility: visibility.unwrap_or(Visibility::Public),
             is_compose: false,
+            is_inline: false,
             is_operator: false,
             receiver: self.receiver(self.name_span),
             name: if setter {
@@ -512,6 +516,7 @@ impl ClassDecl {
                     name: "value".to_string(),
                     ty: parameter_type,
                     kind: ParameterKind::Plain,
+                    inline_modifier: InlineModifier::None,
                     default_value: None,
                     is_vararg: false,
                     span: property.name_span,

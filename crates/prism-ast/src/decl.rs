@@ -83,6 +83,30 @@ impl ImportDecl {
     }
 }
 
+/// The modifier written before a parameter of an `inline fun` (`shared-function-values` D4):
+/// `noinline` or `crossinline`. Neither is part of a function type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum InlineModifier {
+    #[default]
+    None,
+    /// `noinline`: an ordinary function parameter of an `inline fun` that may be kept.
+    Noinline,
+    /// `crossinline`: a function parameter of an `inline fun` that may also be called from a
+    /// lambda or object expression; for representation it is an ordinary parameter.
+    Crossinline,
+}
+
+impl InlineModifier {
+    /// The modifier keyword as written, or `None` when no modifier is written.
+    pub fn as_str(self) -> Option<&'static str> {
+        match self {
+            InlineModifier::None => None,
+            InlineModifier::Noinline => Some("noinline"),
+            InlineModifier::Crossinline => Some("crossinline"),
+        }
+    }
+}
+
 /// A function parameter.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Param {
@@ -94,6 +118,9 @@ pub struct Param {
     /// How the parameter is written: plain, or `escaping` before a function type, when the
     /// callee may keep its function value.
     pub kind: ParameterKind,
+    /// The `noinline` or `crossinline` modifier before a parameter of an `inline fun` (D4 of
+    /// `shared-function-values`).
+    pub inline_modifier: InlineModifier,
     pub default_value: Option<Expr>,
     /// Whether the parameter is written `vararg name: E` (D1 of `vararg`): its type `ty` is the
     /// element type, and the body sees a `List<E>`.
@@ -370,6 +397,10 @@ pub struct FunctionDecl {
     pub visibility: Visibility,
     /// Native `compose` modifier (`compose fun`) per the first-class compose invariant.
     pub is_compose: bool,
+    /// The `inline` modifier (`inline fun`): unmarked function-typed parameters are called and
+    /// not kept, and lambdas given directly to them borrow their captures (`shared-function-values`
+    /// D4, D5).
+    pub is_inline: bool,
     /// The `operator` modifier (`operator fun Vector2.plus(other: Vector2)`): operator syntax may
     /// call the function (D1 of `operator-conventions`).
     pub is_operator: bool,
@@ -678,6 +709,7 @@ impl ExtensionPropertyDecl {
             context: None,
             visibility: self.visibility,
             is_compose: getter.is_compose,
+            is_inline: false,
             is_operator: false,
             receiver: Some(Box::new(Receiver {
                 ty: self.receiver.clone(),
@@ -720,6 +752,7 @@ impl ExtensionPropertyDecl {
             context: None,
             visibility: self.visibility,
             is_compose: false,
+            is_inline: false,
             is_operator: false,
             receiver: Some(Box::new(Receiver {
                 ty: self.receiver.clone(),
@@ -733,6 +766,7 @@ impl ExtensionPropertyDecl {
                 name: setter.parameter.clone(),
                 ty: parameter_type,
                 kind: ParameterKind::Plain,
+                inline_modifier: InlineModifier::None,
                 default_value: None,
                 is_vararg: false,
                 span: setter.parameter_span,

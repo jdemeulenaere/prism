@@ -380,6 +380,7 @@ impl TypeChecker {
                     visibility,
                     kind,
                     is_compose,
+                    is_inline: _,
                     is_operator,
                     drives_composition,
                     track_caller,

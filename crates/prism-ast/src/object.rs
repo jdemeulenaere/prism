@@ -110,6 +110,7 @@ impl ClassDecl {
                     context: None,
                     visibility: Visibility::Public,
                     is_compose: false,
+                    is_inline: false,
                     is_operator: false,
                     receiver: None,
                     name: name.to_string(),
