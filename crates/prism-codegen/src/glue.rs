@@ -100,6 +100,18 @@ pub(crate) const DISCARD_CLOSURE: &str = "prism_rt_closure_discard";
 /// site is its lambda's (D2 of `shared-function-values`).
 pub(crate) const ALLOCATE_CLOSURE: &str = "prism_rt_closure_allocate";
 
+/// The runtime function that takes a promoting share of a function value (D3 of
+/// `shared-function-values`).
+pub(crate) const SHARE_CLOSURE: &str = "prism_rt_closure_share";
+
+/// The runtime function that promotes a closure object in a frame to the heap, retaining its
+/// counted captures (D3 of `shared-function-values`).
+pub(crate) const PROMOTE_CLOSURE: &str = "prism_rt_closure_promote";
+
+/// The runtime function that moves a closure object in a frame to the heap, taking over its
+/// captures without retaining them again (D10 of `shared-function-values`).
+pub(crate) const MOVE_CLOSURE: &str = "prism_rt_closure_move";
+
 /// The same, with the contents filled with zero bytes (D12 of `classes`).
 pub(crate) const ALLOCATE_OBJECT_ZEROED: &str = "prism_rt_object_allocate_zeroed";
 

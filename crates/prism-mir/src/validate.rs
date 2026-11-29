@@ -93,6 +93,11 @@ impl Validator<'_> {
             self.storage();
         }
         self.regions();
+        if self.file.phase == MirPhase::Counted {
+            for violation in crate::counts::check_function_values(self.file, self.body) {
+                self.report(violation);
+            }
+        }
     }
 
     /// Region markers occur only in composable bodies and are well nested along every path
@@ -505,6 +510,21 @@ impl Validator<'_> {
                         }
                         continue;
                     }
+                    // Or a lent closure value: static, borrowing, or an unowning framed
+                    // closure (D2 and D3 of `shared-function-values`).
+                    if let Rvalue::Closure { body: closure, .. } = &**rvalue {
+                        if matches!(
+                            crate::counts::closure_place(self.file, *closure),
+                            crate::counts::ClosurePlace::Static
+                                | crate::counts::ClosurePlace::Borrowing
+                                | crate::counts::ClosurePlace::Described { counts: false }
+                        ) {
+                            if let Some(ty) = self.place_type(place, &at) {
+                                self.rvalue(rvalue, &ty, &at);
+                            }
+                            continue;
+                        }
+                    }
                     let (Rvalue::Use(Operand::Copy(source, _))
                     | Rvalue::Subtype(Operand::Copy(source, _))
                     | Rvalue::Box(Operand::Copy(source, _))
@@ -617,10 +637,24 @@ impl Validator<'_> {
         // What the call lends, which counted MIR passes as uncounted copies.
         self.lent_copies.clear();
         if self.file.phase == MirPhase::Counted {
-            if let TerminatorKind::Call { arguments, .. } = &data.terminator.kind {
+            if let TerminatorKind::Call {
+                callee, arguments, ..
+            } = &data.terminator.kind
+            {
+                let is_keep_value = matches!(
+                    callee,
+                    Callee::Composer(crate::ComposerOperation::KeepValue(_))
+                );
                 for (index, argument) in arguments.iter().enumerate() {
                     if let Operand::Copy(place, _) = argument {
-                        if crate::counts::lends_argument(&data.terminator.kind, index) {
+                        if crate::counts::lends_argument(&data.terminator.kind, index)
+                            || (is_keep_value
+                                && index == 1
+                                && place.as_local().is_some_and(|local| {
+                                    self.body.is_lent(local)
+                                        && self.body.locals[local].ty.is_function_value()
+                                }))
+                        {
                             self.lent_copies.push(place.clone());
                         }
                     }
@@ -1198,9 +1232,12 @@ impl Validator<'_> {
                     // And of a value of a type parameter shared as its bound (D10 of
                     // `generic-classes`), which each instance resolves.
                     // And of a runtime array (D3 of `kotlin-collections`), counted like a
-                    // string.
-                    if !matches!(shared, Type::Rc(_) | Type::Any | Type::String)
-                        && !found.is_shared_word()
+                    // string; and of a function value (D3 of `shared-function-values`),
+                    // lowered as a promoting share.
+                    if !matches!(
+                        shared,
+                        Type::Rc(_) | Type::Any | Type::String | Type::Fn { .. }
+                    ) && !found.is_shared_word()
                         && !found.is_array_value()
                     {
                         self.report(format!("{} shares a {}, which is no share", at, found));

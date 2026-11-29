@@ -1734,8 +1734,13 @@ fn a_handler_capturing_one_handle_is_one_object() {
     );
     let button = function_ir(&dump, "main::button");
     assert_eq!(
-        calls_of(button, "prism_rt_closure_allocate").len(),
+        calls_of(button, "prism_rt_closure_promote").len(),
         1,
+        "{}",
+        button
+    );
+    assert!(
+        calls_of(button, "prism_rt_closure_allocate").is_empty(),
         "{}",
         button
     );
@@ -1745,8 +1750,8 @@ fn a_handler_capturing_one_handle_is_one_object() {
 
 /// code-generation: "A handler sharing one value allocates nothing" (D5 of
 /// `shared-references`, D6 of `object-headers`), which `shared-function-values` removes (D1):
-/// the handler is one object holding the share, which the runtime's drop entry of closures
-/// releases from the capture table, with no glue of the handler or of the share's type.
+/// the handler is built in the frame and moved to the heap when stored in `Button`, with no
+/// glue of the handler or of the share's type.
 #[test]
 fn a_handler_sharing_one_value_is_one_object() {
     let source = "import /prism/core\nstruct Todo { val n: Int }\n\
@@ -1756,8 +1761,13 @@ fn a_handler_sharing_one_value_is_one_object() {
     let dump = clif_of("inline_share_environment", &[], source);
     let button = function_ir(&dump, "main::button");
     assert_eq!(
-        calls_of(button, "prism_rt_closure_allocate").len(),
+        calls_of(button, "prism_rt_closure_move").len(),
         1,
+        "{}",
+        button
+    );
+    assert!(
+        calls_of(button, "prism_rt_closure_allocate").is_empty(),
         "{}",
         button
     );
@@ -1779,8 +1789,8 @@ fn a_handler_sharing_one_value_is_one_object() {
 }
 
 /// code-generation: "A handler copying a field through a borrow allocates nothing"
-/// (`path-captures`, D8), which `shared-function-values` removes (D1): the handler owns a copy
-/// of `t.id`, held in its one object.
+/// (`path-captures`, D8), which `shared-function-values` removes (D1): the handler is built in
+/// the frame holding a copy of `t.id` and promoted when stored in `Button`.
 #[test]
 fn a_handler_copying_a_field_through_a_borrow_is_one_object() {
     let dump = clif_of(
@@ -1793,8 +1803,13 @@ fn a_handler_copying_a_field_through_a_borrow_is_one_object() {
     );
     let button = function_ir(&dump, "main::button");
     assert_eq!(
-        calls_of(button, "prism_rt_closure_allocate").len(),
+        calls_of(button, "prism_rt_closure_promote").len(),
         1,
+        "{}",
+        button
+    );
+    assert!(
+        calls_of(button, "prism_rt_closure_allocate").is_empty(),
         "{}",
         button
     );

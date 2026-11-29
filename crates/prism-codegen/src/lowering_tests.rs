@@ -1096,29 +1096,39 @@ fn a_repointed_closure_slot_is_followed() {
     assert_eq!(f(), 22);
 }
 
-/// Each kind of closure runs and frees what it allocates (D2 of `shared-function-values`):
-/// a static object, an object in a frame slot holding pointers, and an object on the heap,
-/// whether it holds one word or two.
+/// Each kind of closure runs and frees what it allocates (D2 and D3 of `shared-function-values`):
+/// a static object, a borrowing closure in a frame, and a described owning closure built in the
+/// frame (0 allocations when only lent, 1 allocation when promoted into a holder).
 #[test]
 fn every_kind_of_environment_runs() {
     let program = compile(
-        "fun run(f: () -> Int): Int = f()\n\
+        "struct Holder { val f: () -> Int }\n\
+         fun run(f: () -> Int): Int = f()\n\
          fun store(f: escaping () -> Int): Int = f()\n\
+         fun keep(f: escaping () -> Int): Int { val h = Holder(f); return h.f() }\n\
          fun none(): Int = store { 1 }\n\
          fun frame(n: Int): Int { var count = n; return run { count += 1; count } }\n\
          fun inline(n: Int): Int = store { n * 2 }\n\
-         fun allocated(n: Int): Int { val s = n.toString(); return store { s.length + n } }\n",
+         fun allocated(n: Int): Int { val s = n.toString(); return store { s.length + n } }\n\
+         fun keptInline(n: Int): Int = keep { n * 2 }\n\
+         fun keptAllocated(n: Int): Int { val s = n.toString(); return keep { s.length + n } }\n",
     );
     let none: ToInt = function(&program, "main::none");
     assert_eq!(checked(|| assert_eq!(none(), 1)), 0);
     let frame: IntToInt = function(&program, "main::frame");
     assert_eq!(checked(|| assert_eq!(frame(4), 5)), 0);
-    // One word holds the reference, so a kept closure over one `Int` is an object too.
+    // Built in the frame and lent to `store`: zero heap allocations for the closure.
     let inline: IntToInt = function(&program, "main::inline");
-    assert_eq!(checked(|| assert_eq!(inline(21), 42)), 1);
+    assert_eq!(checked(|| assert_eq!(inline(21), 42)), 0);
     let allocated: IntToInt = function(&program, "main::allocated");
-    // The string, then the closure object.
-    assert_eq!(checked(|| assert_eq!(allocated(123), 126)), 2);
+    // Only the string; the frame closure is discarded without allocating.
+    assert_eq!(checked(|| assert_eq!(allocated(123), 126)), 1);
+    // Promoted onto the heap when stored in `Holder` via the promoting share.
+    let kept_inline: IntToInt = function(&program, "main::keptInline");
+    assert_eq!(checked(|| assert_eq!(kept_inline(21), 42)), 1);
+    let kept_allocated: IntToInt = function(&program, "main::keptAllocated");
+    // The string, then the promoted closure object.
+    assert_eq!(checked(|| assert_eq!(kept_allocated(123), 126)), 2);
 }
 
 /// compose: "A compose entry point declared with the wrong signature".

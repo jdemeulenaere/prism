@@ -21,10 +21,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-/// Whether a value of `ty` is one reference the pass counts (D1): a class value or a user's
-/// share (`Rc<_>`), a string, an array, a word (`Any`, an interface value, a class's type
-/// parameter, a function's bounded one), or the nullable of one. Every other type that needs a
-/// drop is single-owner, and the pass never touches its drops.
+/// Whether a value of `ty` is one reference the pass counts (D1 of `count-optimizer`, D3 of
+/// `shared-function-values`): a class value or a user's share (`Rc<_>`), a string, an array, a
+/// function value, a word (`Any`, an interface value, a class's type parameter, a function's
+/// bounded one), or the nullable of one. Every other type that needs a drop is single-owner,
+/// and the pass never touches its drops.
 ///
 /// A type a call declares for a parameter is read as its body has it: a class type as the
 /// share of its contents, an interface type and a class's type parameter as the word they are
@@ -44,7 +45,320 @@ pub fn is_counted(mut ty: &Type) -> bool {
             | Type::Any
             | Type::WordArray
             | Type::IntArray
+            | Type::Fn { .. }
     ) || matches!(ty, Type::Parameter(parameter) if parameter.is_class_parameter() || parameter.is_word)
+}
+
+/// Where a closure body's objects are built (D2 and D9 of `shared-function-values`): the
+/// type-level twin of `LayoutTable::environment_layout` and `capture_records`, so `prism-mir`
+/// needs no layouts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClosurePlace {
+    /// No captures: one static object in data.
+    Static,
+    /// Only borrowed (`Shared` or `Mutable`) captures: built in the frame, marked `BORROWING`,
+    /// owns nothing, never promoted.
+    Borrowing,
+    /// At least one `Owned` or `Pointer` capture, and every capture is describable by the
+    /// closure table's records: built in the frame, promoted on share. `counts` is `true`
+    /// when at least one capture owns a counted value that must be released on discard.
+    Described { counts: bool },
+    /// At least one capture cannot be described by the closure table's records (a single-owner
+    /// value, an enum, a tagged nullable, etc.): allocated directly on the heap at construction.
+    Heap,
+}
+
+const MAXIMUM_CAPTURE_DEPTH: usize = 64;
+
+/// Type-level twin of `LayoutTable::capture_records`: `Some(counts)` when an owned capture of
+/// type `ty` is described by capture records (`counts == true` if the capture owns a counted
+/// object/string/word that must be released on discard and retained on promotion), or `None`
+/// when the closure keeps generated glue and allocates on the heap.
+fn describe_capture_type(ty: &Type, types: &TypeTable, depth: usize) -> Option<bool> {
+    match ty {
+        Type::Unit
+        | Type::Bool
+        | Type::Byte
+        | Type::Short
+        | Type::Int
+        | Type::Char
+        | Type::EnumClass(_)
+        | Type::Long
+        | Type::Float
+        | Type::Double
+        | Type::Reference { .. } => Some(false),
+        Type::String | Type::Rc(_) | Type::WordArray | Type::IntArray | Type::Fn { .. } => {
+            Some(true)
+        }
+        ty if ty.is_word_value() || ty.is_counted_reference() || ty.is_function_value() => {
+            Some(true)
+        }
+        Type::Nullable(inner) if matches!(**inner, Type::Rc(_)) => Some(true),
+        Type::Struct { id, arguments }
+            if depth < MAXIMUM_CAPTURE_DEPTH
+                && !types.is_class(id)
+                && types.is_copy(ty)
+                && !types.reaches_drop_hook(ty) =>
+        {
+            let fields = types.instantiated_fields(id, arguments)?;
+            let mut counts = false;
+            for (_, _, field_ty) in fields {
+                counts |= describe_capture_type(&field_ty, types, depth + 1)?;
+            }
+            Some(counts)
+        }
+        _ => None,
+    }
+}
+
+/// Where the closure body `id` of `file` builds its objects (D2 and D9 of
+/// `shared-function-values`).
+pub fn closure_place(file: &MirFile, id: BodyId) -> ClosurePlace {
+    let closure = &file.bodies[id];
+    if closure.capture_count == 0 {
+        return ClosurePlace::Static;
+    }
+    let held = (0..closure.capture_count).any(|index| {
+        matches!(
+            closure.capture_modes.get(index),
+            Some(CaptureMode::Owned | CaptureMode::Pointer)
+        )
+    });
+    if !held {
+        return ClosurePlace::Borrowing;
+    }
+    let mut counts = false;
+    for index in 0..closure.capture_count {
+        if closure.capture_modes.get(index) == Some(&CaptureMode::Owned) {
+            let local = LocalId((closure.argument_count + 1 + index) as u32);
+            match describe_capture_type(&closure.locals[local].ty, &file.types, 0) {
+                Some(capture_counts) => counts |= capture_counts,
+                None => return ClosurePlace::Heap,
+            }
+        }
+    }
+    ClosurePlace::Described { counts }
+}
+
+/// Classification of a single-write `Temporary | User` closure local of a body, shared by the
+/// count pass and the backend lowering (D2 and D3 of `shared-function-values`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FrameClosureKind {
+    /// Not a single-write frame or static closure local (or heap-allocated).
+    #[default]
+    None,
+    /// Capture-free static closure, not mutably borrowed; marked lent.
+    Static,
+    /// Borrowing closure, not mutably borrowed and never moved to a non-lending position;
+    /// marked lent.
+    BorrowingLent,
+    /// Borrowing closure moved to another local in the same frame; not lent (moves remain
+    /// pointer moves, never promoted), drop and shadow record skipped.
+    BorrowingMoved,
+    /// Described owning closure with `counts == false`, not borrowed; built in a frame slot
+    /// and marked lent (promoted on share, `framed = true` in `KeepValue`).
+    DescribedUnowning,
+    /// Described owning closure with `counts == true`, not borrowed; built in a frame slot,
+    /// owns its captures (discarded on drop/unwind, `framed = true` in `KeepValue`,
+    /// promoted-moved into other owned positions).
+    DescribedOwning,
+}
+
+impl FrameClosureKind {
+    /// Whether this closure local is marked lent by the representation (never dropped, never
+    /// recorded).
+    #[inline]
+    pub fn is_lent_closure(self) -> bool {
+        matches!(
+            self,
+            FrameClosureKind::Static
+                | FrameClosureKind::BorrowingLent
+                | FrameClosureKind::DescribedUnowning
+        )
+    }
+
+    /// Whether this closure local is a described closure built in a stack slot of the frame.
+    #[inline]
+    pub fn is_described_framed(self) -> bool {
+        matches!(
+            self,
+            FrameClosureKind::DescribedUnowning | FrameClosureKind::DescribedOwning
+        )
+    }
+
+    /// Whether this closure local owns nothing on drop/unwind.
+    #[inline]
+    pub fn is_unowning(self) -> bool {
+        matches!(
+            self,
+            FrameClosureKind::Static
+                | FrameClosureKind::BorrowingLent
+                | FrameClosureKind::BorrowingMoved
+                | FrameClosureKind::DescribedUnowning
+        )
+    }
+}
+
+/// Classifies every single-write `Temporary | User` closure local of `body`. Returns an empty
+/// vector when the body has no eligible closure local (fast-pathing bodies without function
+/// locals in O(|locals|) without touching any blocks).
+pub fn classify_closure_locals(file: &MirFile, body: &Body) -> Vec<FrameClosureKind> {
+    let has_fn_local = body.locals.iter().any(|(_, declaration)| {
+        matches!(declaration.kind, LocalKind::Temporary | LocalKind::User)
+            && matches!(declaration.ty, Type::Fn { .. })
+    });
+    if !has_fn_local {
+        return Vec::new();
+    }
+    const WRITE_ONCE: u8 = 1 << 0;
+    const WRITE_MANY: u8 = 1 << 1;
+    const BORROWED: u8 = 1 << 2;
+    const MUTABLY_BORROWED: u8 = 1 << 3;
+    const MOVED_NON_LENDING: u8 = 1 << 4;
+
+    #[inline]
+    fn record_write(flags: &mut [u8], local: LocalId) -> u8 {
+        let slot = local.0 as usize;
+        let previous = flags[slot];
+        flags[slot] = if previous & WRITE_ONCE != 0 {
+            previous | WRITE_MANY
+        } else {
+            previous | WRITE_ONCE
+        };
+        previous
+    }
+
+    let local_count = body.locals.len();
+    let mut flags = vec![0u8; local_count];
+    let mut candidates: Vec<(LocalId, BodyId)> = Vec::new();
+
+    for (_, data) in body.blocks.iter() {
+        for statement in &data.statements {
+            match &statement.kind {
+                StatementKind::Assign(place, rvalue) => {
+                    if place.projections.is_empty() {
+                        let previous = record_write(&mut flags, place.local);
+                        if previous & WRITE_ONCE == 0 {
+                            if let Rvalue::Closure { body: closure, .. } = &**rvalue {
+                                if matches!(
+                                    body.locals[place.local].kind,
+                                    LocalKind::Temporary | LocalKind::User
+                                ) {
+                                    candidates.push((place.local, *closure));
+                                }
+                            }
+                        }
+                    }
+                    match &**rvalue {
+                        Rvalue::Borrow {
+                            mutable, place: of, ..
+                        } => {
+                            let bit = if *mutable {
+                                BORROWED | MUTABLY_BORROWED
+                            } else {
+                                BORROWED
+                            };
+                            flags[of.local.0 as usize] |= bit;
+                        }
+                        Rvalue::Closure { captures, .. } => {
+                            for capture in captures {
+                                match capture {
+                                    Capture::Owned(operand) => {
+                                        visit_operand_move(operand, &mut |local| {
+                                            flags[local.0 as usize] |= MOVED_NON_LENDING;
+                                        });
+                                    }
+                                    Capture::Borrowed(of) | Capture::Pointer(of) => {
+                                        flags[of.local.0 as usize] |= BORROWED;
+                                    }
+                                }
+                            }
+                        }
+                        other => {
+                            visit_rvalue_moves(other, |local| {
+                                flags[local.0 as usize] |= MOVED_NON_LENDING;
+                            });
+                        }
+                    }
+                }
+                StatementKind::Destructure { source, parts, .. } => {
+                    flags[source.0 as usize] |= MOVED_NON_LENDING;
+                    for (_, target) in parts {
+                        record_write(&mut flags, *target);
+                    }
+                }
+                _ => {}
+            }
+        }
+        match &data.terminator.kind {
+            call @ TerminatorKind::Call {
+                arguments,
+                destination,
+                ..
+            } => {
+                if destination.projections.is_empty() {
+                    record_write(&mut flags, destination.local);
+                }
+                for (position, argument) in arguments.iter().enumerate() {
+                    if !lends_argument(call, position) {
+                        visit_operand_move(argument, &mut |local| {
+                            flags[local.0 as usize] |= MOVED_NON_LENDING;
+                        });
+                    }
+                }
+            }
+            TerminatorKind::Remembered { destination, .. } => {
+                if destination.projections.is_empty() {
+                    record_write(&mut flags, destination.local);
+                }
+            }
+            TerminatorKind::SwitchInt { value, .. } => {
+                visit_operand_move(value, &mut |local| {
+                    flags[local.0 as usize] |= MOVED_NON_LENDING;
+                });
+            }
+            _ => {}
+        }
+    }
+
+    if candidates.is_empty() {
+        return Vec::new();
+    }
+    let mut kinds = vec![FrameClosureKind::None; local_count];
+    let mut any = false;
+    for (local, closure_id) in candidates {
+        let slot = local.0 as usize;
+        let state = flags[slot];
+        if state & (WRITE_ONCE | WRITE_MANY) != WRITE_ONCE {
+            continue;
+        }
+        let kind = match closure_place(file, closure_id) {
+            ClosurePlace::Static if state & MUTABLY_BORROWED == 0 => FrameClosureKind::Static,
+            ClosurePlace::Borrowing if state & MUTABLY_BORROWED == 0 => {
+                if state & MOVED_NON_LENDING != 0 {
+                    FrameClosureKind::BorrowingMoved
+                } else {
+                    FrameClosureKind::BorrowingLent
+                }
+            }
+            ClosurePlace::Described { counts: false } if state & BORROWED == 0 => {
+                FrameClosureKind::DescribedUnowning
+            }
+            ClosurePlace::Described { counts: true } if state & BORROWED == 0 => {
+                FrameClosureKind::DescribedOwning
+            }
+            _ => FrameClosureKind::None,
+        };
+        if kind != FrameClosureKind::None {
+            kinds[slot] = kind;
+            any = true;
+        }
+    }
+    if any {
+        kinds
+    } else {
+        Vec::new()
+    }
 }
 
 /// Whether `callee` is a Prism body, which takes its counted parameters by the fixed
@@ -634,7 +948,8 @@ const NO_LOCAL: LocalId = LocalId(u32::MAX);
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct BodyCounts {
     /// Locals that hold a reference without a count (D2): lent arguments, fused temporaries,
-    /// lent arguments and locals from stable places, and known immediates.
+    /// lent arguments and locals from stable places, known immediates, and lent static,
+    /// borrowing or unowning framed closure locals.
     pub lent: Vec<bool>,
     /// Temporaries (each written once in the body) whose `Rvalue::Share` of a whole local is
     /// lowered as a move (R3, last-use moves).
@@ -642,6 +957,8 @@ pub struct BodyCounts {
     /// Blocks whose `TerminatorKind::Drop` is paired with a last-use move and lowered as a
     /// `Goto` (R3).
     pub skipped_drops: Vec<bool>,
+    /// Single-write frame or static closure locals of the body (empty when none).
+    pub closure_locals: Vec<FrameClosureKind>,
 }
 
 impl BodyCounts {
@@ -667,6 +984,50 @@ impl BodyCounts {
             .get(block.0 as usize)
             .copied()
             .unwrap_or(false)
+    }
+
+    /// The frame/static closure classification of `local`.
+    #[inline]
+    pub fn closure_kind(&self, local: LocalId) -> FrameClosureKind {
+        self.closure_locals
+            .get(local.0 as usize)
+            .copied()
+            .unwrap_or(FrameClosureKind::None)
+    }
+
+    /// Whether `local` is a described closure built in a frame stack slot (`counts` either
+    /// `false` or `true`).
+    #[inline]
+    pub fn is_framed_closure(&self, local: LocalId) -> bool {
+        self.closure_kind(local).is_described_framed()
+    }
+
+    /// Whether `local` is a described closure built in a frame stack slot that owns counted
+    /// captures (`counts == true`).
+    #[inline]
+    pub fn is_owning_frame_closure(&self, local: LocalId) -> bool {
+        self.closure_kind(local) == FrameClosureKind::DescribedOwning
+    }
+
+    /// Whether `local` is a closure local that owns nothing on drop/unwind.
+    #[inline]
+    pub fn is_unowning_closure(&self, local: LocalId) -> bool {
+        self.closure_kind(local).is_unowning()
+    }
+}
+
+/// Marks the lent closure locals (`Static`, `BorrowingLent`, `DescribedUnowning`) in `lent`.
+fn mark_lent_closures(body: &Body, closure_locals: &[FrameClosureKind], lent: &mut Vec<bool>) {
+    if closure_locals.is_empty() {
+        return;
+    }
+    for (index, &kind) in closure_locals.iter().enumerate() {
+        if kind.is_lent_closure() {
+            if lent.is_empty() {
+                lent.resize(body.locals.len(), false);
+            }
+            lent[index] = true;
+        }
     }
 }
 
@@ -743,6 +1104,7 @@ fn analyze_body(
     file: &MirFile,
     id: BodyId,
     continued: &[bool],
+    closure_locals: &[FrameClosureKind],
     mode: &Mode,
     decisions: &Decisions,
     scratch: &mut CountScratch,
@@ -754,7 +1116,7 @@ fn analyze_body(
         return;
     }
     let body = &file.bodies[id];
-    let Some(summary) = scan_into(body, mode, scratch) else {
+    let Some(summary) = scan_into(body, closure_locals, mode, scratch) else {
         return;
     };
     if summary.do_fuse {
@@ -821,15 +1183,26 @@ pub fn body_counts_in(
     let body = &file.bodies[id];
     let mut lent = Vec::new();
     mark_lent_arguments(body, &mut lent);
+    let closure_locals = classify_closure_locals(file, body);
+    mark_lent_closures(body, &closure_locals, &mut lent);
     if mode.is_naive() {
         return BodyCounts {
             lent,
             handed_shares: Vec::new(),
             skipped_drops: Vec::new(),
+            closure_locals,
         };
     }
     with_scratch(|scratch| {
-        analyze_body(file, id, continued, mode, decisions, scratch);
+        analyze_body(
+            file,
+            id,
+            continued,
+            &closure_locals,
+            mode,
+            decisions,
+            scratch,
+        );
         if !(scratch.fused.is_empty() && scratch.lendings.is_empty()) {
             if lent.is_empty() {
                 lent.resize(body.locals.len(), false);
@@ -861,6 +1234,7 @@ pub fn body_counts_in(
             lent,
             handed_shares,
             skipped_drops,
+            closure_locals,
         }
     })
 }
@@ -894,6 +1268,8 @@ pub fn count_body<'a>(
     let body = &file.bodies[id];
     let mut lent = Vec::new();
     mark_lent_arguments(body, &mut lent);
+    let closure_locals = classify_closure_locals(file, body);
+    mark_lent_closures(body, &closure_locals, &mut lent);
     with_scratch(|scratch| {
         if mode.is_naive() || !has_counted_local(body) {
             scratch.fused.clear();
@@ -901,12 +1277,21 @@ pub fn count_body<'a>(
             scratch.handed.clear();
         } else {
             let continued = continued_blocks(body);
-            analyze_body(file, id, &continued, mode, decisions, scratch);
+            analyze_body(
+                file,
+                id,
+                &continued,
+                &closure_locals,
+                mode,
+                decisions,
+                scratch,
+            );
         }
         if scratch.fused.is_empty()
             && scratch.lendings.is_empty()
             && scratch.handed.is_empty()
             && lent.is_empty()
+            && closure_locals.is_empty()
             && !lends_some_argument(body)
         {
             return Cow::Borrowed(body);
@@ -959,7 +1344,7 @@ pub fn count_body<'a>(
             }
         }
         apply_hand_ons(&mut counted, &scratch.handed);
-        apply_conventions(&mut counted, &file.types);
+        apply_conventions(&mut counted, &file.types, &closure_locals);
         Cow::Owned(counted)
     })
 }
@@ -985,6 +1370,7 @@ const FLAG_LENT_CALL_ARG: u32 = 1 << 16;
 const FLAG_BOXED: u32 = 1 << 17;
 const FLAG_TEMP_HAND_OFF_SRC: u32 = 1 << 18;
 const FLAG_LEND_WRITE: u32 = 1 << 19;
+const FLAG_FRAME_CLOSURE: u32 = 1 << 20;
 
 #[derive(Clone, Copy, Default)]
 struct LocalScan {
@@ -1084,6 +1470,11 @@ impl LocalScan {
         self.flags & FLAG_LENT_CALL_ARG != 0
     }
 
+    #[inline]
+    fn is_frame_closure(self) -> bool {
+        self.flags & FLAG_FRAME_CLOSURE != 0
+    }
+
     /// Whether a temporary can reach a lending call (directly or through a temporary hand-off).
     #[inline]
     fn may_reach_lent_call(self) -> bool {
@@ -1172,7 +1563,12 @@ fn tally_destination(locals: &mut [LocalScan], place: &Place) {
 /// One pre-scan of `body` into `scratch.locals` and `scratch.whole_shares` (D1), returning
 /// `None` when the body holds no counted `Temporary` or `User` local. Computes exact gates so
 /// bodies with no eligible R2, R1 or R3 candidates skip those walks altogether.
-fn scan_into(body: &Body, mode: &Mode, scratch: &mut CountScratch) -> Option<ScanSummary> {
+fn scan_into(
+    body: &Body,
+    closure_locals: &[FrameClosureKind],
+    mode: &Mode,
+    scratch: &mut CountScratch,
+) -> Option<ScanSummary> {
     if !has_counted_local(body) {
         return None;
     }
@@ -1220,6 +1616,14 @@ fn scan_into(body: &Body, mode: &Mode, scratch: &mut CountScratch) -> Option<Sca
             && body.capture_modes.get(index - first_capture) == Some(&CaptureMode::Owned)
         {
             flags |= FLAG_OWNED_CAPTURE;
+        }
+        if let Some(&kind) = closure_locals.get(index) {
+            if kind != FrameClosureKind::None {
+                flags |= FLAG_FRAME_CLOSURE;
+                if kind.is_lent_closure() {
+                    flags |= FLAG_LENT;
+                }
+            }
         }
         scratch.locals.push(LocalScan { total: 0, flags });
     }
@@ -1321,6 +1725,7 @@ fn scan_into(body: &Body, mode: &Mode, scratch: &mut CountScratch) -> Option<Sca
                                             && dest_info.is_counted()
                                             && of_info.is_temp()
                                             && of_info.is_counted()
+                                            && !body.locals[of.local].ty.is_function_value()
                                         {
                                             locals[of.local.0 as usize].flags |=
                                                 FLAG_TEMP_HAND_OFF_SRC;
@@ -1363,12 +1768,18 @@ fn scan_into(body: &Body, mode: &Mode, scratch: &mut CountScratch) -> Option<Sca
                         tally_operand(locals, operand);
                         if allow_lent && !of.projections.contains(&Projection::Deref) {
                             let of_info = locals[of.local.0 as usize];
-                            if of_info.is_lent_arg() {
+                            let lent_source = of_info.is_lent_arg()
+                                || (of_info.is_frame_closure() && of_info.is_lent());
+                            if lent_source {
                                 has_shares_for_lend = true;
                                 if place.projections.is_empty() {
                                     let dest_info = locals[place.local.0 as usize];
-                                    if dest_info.is_user() && dest_info.is_counted() {
-                                        user_lend_count += 1;
+                                    if dest_info.is_counted() {
+                                        if dest_info.is_temp() {
+                                            locals[place.local.0 as usize].flags |= FLAG_LEND_WRITE;
+                                        } else if dest_info.is_user() && of_info.is_lent_arg() {
+                                            user_lend_count += 1;
+                                        }
                                     }
                                 }
                             } else if of.projections.is_empty()
@@ -1390,13 +1801,17 @@ fn scan_into(body: &Body, mode: &Mode, scratch: &mut CountScratch) -> Option<Sca
                         if allow_lent && of.projections.is_empty() && place.projections.is_empty() {
                             let of_info = locals[of.local.0 as usize];
                             let dest_info = locals[place.local.0 as usize];
-                            if of_info.is_temp()
-                                && of_info.is_counted()
-                                && dest_info.is_temp()
-                                && dest_info.is_counted()
+                            if of_info.is_counted() && dest_info.is_counted() && dest_info.is_temp()
                             {
-                                locals[of.local.0 as usize].flags |= FLAG_TEMP_HAND_OFF_SRC;
-                                locals[place.local.0 as usize].flags |= FLAG_LEND_WRITE;
+                                if of_info.is_lent_arg()
+                                    || (of_info.is_frame_closure() && of_info.is_lent())
+                                {
+                                    has_shares_for_lend = true;
+                                    locals[place.local.0 as usize].flags |= FLAG_LEND_WRITE;
+                                } else if of_info.is_temp() {
+                                    locals[of.local.0 as usize].flags |= FLAG_TEMP_HAND_OFF_SRC;
+                                    locals[place.local.0 as usize].flags |= FLAG_LEND_WRITE;
+                                }
                             }
                         }
                         tally_destination(locals, place);
@@ -1824,6 +2239,48 @@ fn lend(
                                                 }
                                             }
                                         }
+                                        // A lent argument or lent closure local moved into a
+                                        // call-argument temporary (e.g. `val g = { a + 1 };
+                                        // run(g)` or wrapping a lent argument as nullable):
+                                        // lend the temporary across the call without promoting
+                                        // or sharing.
+                                        Rvalue::Use(Operand::Move(source, _))
+                                        | Rvalue::Subtype(Operand::Move(source, _))
+                                        | Rvalue::WrapNullable(Operand::Move(source, _))
+                                            if allow_lent
+                                                && passed_on
+                                                && !source
+                                                    .projections
+                                                    .contains(&Projection::Deref)
+                                                && (locals[source.local.0 as usize]
+                                                    .is_lent_arg()
+                                                    || (locals[source.local.0 as usize]
+                                                        .is_frame_closure()
+                                                        && locals[source.local.0 as usize]
+                                                            .is_lent())) =>
+                                        {
+                                            if open_shares == 0 {
+                                                now += 1;
+                                            }
+                                            let entry_index = entries.len() as u32;
+                                            entries.push(LendEntry {
+                                                local,
+                                                at: now,
+                                                share_block: block,
+                                                share_stmt: index as u32,
+                                                hop_prev: u32::MAX,
+                                                hop_block: block,
+                                                hop_stmt: index as u32,
+                                                parent: if source.local != local {
+                                                    source.local
+                                                } else {
+                                                    NO_LOCAL
+                                                },
+                                            });
+                                            temp_state[slot] = entry_index + 1;
+                                            touched.push(local);
+                                            open_shares += 1;
+                                        }
                                         // A lent argument moved into a `val` local (such as a
                                         // generic override's prologue binding a class
                                         // type-parameter word): the caller keeps the argument
@@ -1873,6 +2330,10 @@ fn lend(
                                                 && passed_on
                                                 && moved.as_local().is_some_and(|from| {
                                                     locals[from.0 as usize].is_counted()
+                                                        && !(matches!(&**rvalue, Rvalue::Box(_))
+                                                            && body.locals[from]
+                                                                .ty
+                                                                .is_function_value())
                                                 }) =>
                                         {
                                             let from = moved.local;
@@ -2079,8 +2540,12 @@ fn lend(
                                 else {
                                     continue;
                                 };
-                                let Rvalue::Share(source) = &**rvalue else {
-                                    continue;
+                                let source = match &**rvalue {
+                                    Rvalue::Share(source)
+                                    | Rvalue::Use(Operand::Move(source, _))
+                                    | Rvalue::Subtype(Operand::Move(source, _))
+                                    | Rvalue::WrapNullable(Operand::Move(source, _)) => source,
+                                    _ => continue,
                                 };
                                 let root = source.local;
                                 let root_info = locals[root.0 as usize];
@@ -2171,40 +2636,73 @@ fn lends_some_argument(body: &Body) -> bool {
         })
 }
 
-/// Whether `place` is a lent argument of `body`, or its payload, reached without a reference.
-fn is_lent_argument_place(body: &Body, place: &Place) -> bool {
-    !place.projections.contains(&Projection::Deref) && is_lent_argument(body, place.local)
+/// Whether `place` is a lent argument or a lent static/unowning framed closure local whose
+/// move into an owned position must take a share (`Rvalue::Share`).
+fn is_lent_share_place(body: &Body, closure_locals: &[FrameClosureKind], place: &Place) -> bool {
+    if place.projections.contains(&Projection::Deref) {
+        return false;
+    }
+    if is_lent_argument(body, place.local) {
+        return true;
+    }
+    place.projections.is_empty()
+        && matches!(
+            closure_locals
+                .get(place.local.0 as usize)
+                .copied()
+                .unwrap_or(FrameClosureKind::None),
+            FrameClosureKind::Static | FrameClosureKind::DescribedUnowning
+        )
 }
 
-/// Writes the conventions of D3 and D4 into `body`, whose lent arguments are marked: what the
-/// backend does when it lowers the composed body with the pass's lent set.
+/// Whether `place` is a framed described closure local that owns counted captures
+/// (`FrameClosureKind::DescribedOwning`): moving it into an owned position (other than
+/// `KeepValue`) promotes via `Rvalue::Share` and discards the frame closure via `Drop`.
+fn is_owning_frame_closure_place(closure_locals: &[FrameClosureKind], place: &Place) -> bool {
+    place.projections.is_empty()
+        && closure_locals
+            .get(place.local.0 as usize)
+            .copied()
+            .unwrap_or(FrameClosureKind::None)
+            == FrameClosureKind::DescribedOwning
+}
+
+/// Writes the conventions of D3 and D4 (and D3 of `shared-function-values`) into `body`,
+/// whose lent arguments and lent closure locals are marked: what the backend does when it
+/// lowers the composed body with the pass's `BodyCounts`.
 ///
-/// - **Callee**: a drop of a lent argument is deleted, and a move of one into an owned
-///   position is a move of a share of it.
+/// - **Callee / frame closures**: a drop of a lent local is deleted, a move of a lent
+///   argument or lent closure into an owned position is a move of a share of it, and a move
+///   of an owning framed closure into an owned position (other than `KeepValue`) shares it and
+///   drops the frame closure.
 /// - **Caller**: an argument a call lends is passed as an uncounted copy; what the caller
-///   owned of it (a temporary's share, an owned result) is dropped once the call returned, in
-///   blocks of their own on the call's return edge. A lent local passed on, and a literal, hold
-///   no count to drop.
-fn apply_conventions(body: &mut Body, types: &TypeTable) {
+///   owned of it (a temporary's share, an owned result, an owning framed closure) is dropped
+///   once the call returned, in blocks of their own on the call's return edge. A lent local
+///   passed on, and a literal, hold no count to drop.
+fn apply_conventions(body: &mut Body, types: &TypeTable, closure_locals: &[FrameClosureKind]) {
     // The locals from here on are the shares this function makes.
     let first_share = body.locals.len();
-    for index in 0..body.blocks.len() {
-        let block = BlockId(index as u32);
-        // Callee: drops of lent arguments.
+    let original_blocks = body.blocks.len();
+    for index in 0..original_blocks {
+        let mut block = BlockId(index as u32);
+        // Callee: drops of lent arguments and lent closure locals.
         if let TerminatorKind::Drop { place, target } = &body.blocks[block].terminator.kind {
             if place.projections.is_empty() && body.is_lent(place.local) {
                 body.blocks[block].terminator.kind = TerminatorKind::Goto(*target);
             }
         }
-        // Callee: moves of lent arguments in statements.
+        // Callee / frame closures: moves into owned positions in statements.
         let mut statement = 0;
         while statement < body.blocks[block].statements.len() {
             let span = body.blocks[block].statements[statement].span;
-            let mut moved: Vec<Place> = Vec::new();
+            let mut moved_lent: Vec<Place> = Vec::new();
+            let mut moved_owning_frame: Vec<Place> = Vec::new();
+            let stmt_raises =
+                raise::statement_raises(body, types, &body.blocks[block].statements[statement]);
             if let StatementKind::Assign(_, rvalue) = &body.blocks[block].statements[statement].kind
             {
                 if let Rvalue::Use(Operand::Move(place, _)) = &**rvalue {
-                    if is_lent_argument_place(body, place) {
+                    if is_lent_share_place(body, closure_locals, place) {
                         let place = place.clone();
                         if let StatementKind::Assign(_, rvalue) =
                             &mut body.blocks[block].statements[statement].kind
@@ -2214,14 +2712,49 @@ fn apply_conventions(body: &mut Body, types: &TypeTable) {
                         statement += 1;
                         continue;
                     }
+                    if is_owning_frame_closure_place(closure_locals, place) && !stmt_raises {
+                        let place = place.clone();
+                        if let StatementKind::Assign(_, rvalue) =
+                            &mut body.blocks[block].statements[statement].kind
+                        {
+                            **rvalue = Rvalue::Share(place.clone());
+                        }
+                        // Drop the owning frame closure right after the share statement so its
+                        // shadow record agrees with composed MIR.
+                        let rest_statements =
+                            body.blocks[block].statements.split_off(statement + 1);
+                        let original_terminator = std::mem::replace(
+                            &mut body.blocks[block].terminator,
+                            Terminator {
+                                kind: TerminatorKind::Unreachable,
+                                span,
+                            },
+                        );
+                        let rest_block = body.blocks.alloc(BasicBlock {
+                            statements: rest_statements,
+                            terminator: original_terminator,
+                        });
+                        body.blocks[block].terminator = Terminator {
+                            kind: TerminatorKind::Drop {
+                                place,
+                                target: rest_block,
+                            },
+                            span,
+                        };
+                        block = rest_block;
+                        statement = 0;
+                        continue;
+                    }
                 }
                 for place in rvalue_moves(rvalue) {
-                    if is_lent_argument_place(body, place) {
-                        moved.push(place.clone());
+                    if is_lent_share_place(body, closure_locals, place) {
+                        moved_lent.push(place.clone());
+                    } else if is_owning_frame_closure_place(closure_locals, place) {
+                        moved_owning_frame.push(place.clone());
                     }
                 }
             }
-            for place in moved {
+            for place in moved_lent {
                 let share = share_of(body, types, &place, span);
                 if let StatementKind::Assign(_, rvalue) =
                     &mut body.blocks[block].statements[statement].kind
@@ -2255,6 +2788,110 @@ fn apply_conventions(body: &mut Body, types: &TypeTable) {
                 );
                 statement += 2;
             }
+            if !moved_owning_frame.is_empty() {
+                for place in &moved_owning_frame {
+                    let share = share_of(body, types, place, span);
+                    if let StatementKind::Assign(_, rvalue) =
+                        &mut body.blocks[block].statements[statement].kind
+                    {
+                        replace_move(rvalue, place, share);
+                    }
+                    let statements = &mut body.blocks[block].statements;
+                    statements.insert(
+                        statement + 1,
+                        Statement {
+                            kind: StatementKind::StorageDead(share),
+                            span,
+                        },
+                    );
+                    statements.insert(
+                        statement,
+                        Statement {
+                            kind: StatementKind::Assign(
+                                Place::local(share),
+                                Box::new(Rvalue::Share(place.clone())),
+                            ),
+                            span,
+                        },
+                    );
+                    statements.insert(
+                        statement,
+                        Statement {
+                            kind: StatementKind::StorageLive(share),
+                            span,
+                        },
+                    );
+                    statement += 2;
+                }
+                // Place the owning frame closures' drops before the statement when it cannot
+                // raise (so they do not cross anything they did not cross in composed MIR),
+                // or right after it (+ its share StorageDeads) when it can raise.
+                let split_at = if !stmt_raises {
+                    statement
+                } else {
+                    let mut after = statement + 1;
+                    while matches!(
+                        body.blocks[block].statements.get(after),
+                        Some(Statement {
+                            kind: StatementKind::StorageDead(local),
+                            ..
+                        }) if local.0 as usize >= first_share
+                    ) {
+                        after += 1;
+                    }
+                    after
+                };
+                let rest_statements = body.blocks[block].statements.split_off(split_at);
+                let original_terminator = std::mem::replace(
+                    &mut body.blocks[block].terminator,
+                    Terminator {
+                        kind: TerminatorKind::Unreachable,
+                        span,
+                    },
+                );
+                let rest_block = body.blocks.alloc(BasicBlock {
+                    statements: rest_statements,
+                    terminator: original_terminator,
+                });
+                let mut next_target = rest_block;
+                for place in moved_owning_frame.iter().skip(1).rev() {
+                    next_target = body.blocks.alloc(BasicBlock {
+                        statements: Vec::new(),
+                        terminator: Terminator {
+                            kind: TerminatorKind::Drop {
+                                place: place.clone(),
+                                target: next_target,
+                            },
+                            span,
+                        },
+                    });
+                }
+                body.blocks[block].terminator = Terminator {
+                    kind: TerminatorKind::Drop {
+                        place: moved_owning_frame[0].clone(),
+                        target: next_target,
+                    },
+                    span,
+                };
+                block = rest_block;
+                if !stmt_raises {
+                    // Advance past the statement (now at index 0 of `rest_block`) and its
+                    // share `StorageDead`s.
+                    statement = 1;
+                    while matches!(
+                        body.blocks[block].statements.get(statement),
+                        Some(Statement {
+                            kind: StatementKind::StorageDead(local),
+                            ..
+                        }) if local.0 as usize >= first_share
+                    ) {
+                        statement += 1;
+                    }
+                } else {
+                    statement = 0;
+                }
+                continue;
+            }
             // Past the statement and the ends of the shares' storage after it.
             statement += 1;
             while matches!(
@@ -2267,31 +2904,64 @@ fn apply_conventions(body: &mut Body, types: &TypeTable) {
                 statement += 1;
             }
         }
-        // The call: what it lends, and what it moves of the lent arguments into owned
-        // positions.
+        // The call: what it lends, and what it moves of lent arguments or frame closures into
+        // owned positions.
         let span = body.blocks[block].terminator.span;
+        let call_term_raises = raise::terminator_raises(&body.blocks[block].terminator);
         let mut held: Vec<Place> = Vec::new();
         let mut shared: Vec<(usize, Place)> = Vec::new();
-        if let call @ TerminatorKind::Call { arguments, .. } = &body.blocks[block].terminator.kind {
+        let mut pre_dropped_frames: Vec<Place> = Vec::new();
+        let mut keep_value_copy_arg1 = false;
+        if let call @ TerminatorKind::Call {
+            callee, arguments, ..
+        } = &body.blocks[block].terminator.kind
+        {
+            let is_keep_value = matches!(callee, Callee::Composer(ComposerOperation::KeepValue(_)));
             for (position, argument) in arguments.iter().enumerate() {
                 let Operand::Move(place, _) = argument else {
                     continue;
                 };
+                // `KeepValue` compares a framed closure in-frame and promotes only on
+                // mismatch: pass an unowning framed closure as an uncounted copy, and leave
+                // an owning framed closure moved directly into `KeepValue`.
+                if is_keep_value && position == 1 && place.projections.is_empty() {
+                    match closure_locals
+                        .get(place.local.0 as usize)
+                        .copied()
+                        .unwrap_or(FrameClosureKind::None)
+                    {
+                        FrameClosureKind::DescribedUnowning => {
+                            keep_value_copy_arg1 = true;
+                            continue;
+                        }
+                        FrameClosureKind::DescribedOwning => continue,
+                        _ => {}
+                    }
+                }
                 if lends_argument(call, position) {
                     if !(body.is_lent(place.local)
                         && !place.projections.contains(&Projection::Deref))
                     {
                         held.push(place.clone());
                     }
-                } else if is_lent_argument_place(body, place) {
+                } else if is_lent_share_place(body, closure_locals, place) {
                     shared.push((position, place.clone()));
+                } else if is_owning_frame_closure_place(closure_locals, place) {
+                    shared.push((position, place.clone()));
+                    if call_term_raises {
+                        held.push(place.clone());
+                    } else {
+                        pre_dropped_frames.push(place.clone());
+                    }
                 }
             }
         } else {
             continue;
         }
+        let mut call_shares: Vec<LocalId> = Vec::new();
         for (position, place) in shared {
             let share = share_of(body, types, &place, span);
+            call_shares.push(share);
             body.blocks[block].statements.push(Statement {
                 kind: StatementKind::StorageLive(share),
                 span,
@@ -2305,7 +2975,42 @@ fn apply_conventions(body: &mut Body, types: &TypeTable) {
                 arguments[position] = Operand::Move(Place::local(share), span);
             }
         }
-        // The drops of what the call was lent, on its return edge.
+        if !pre_dropped_frames.is_empty() {
+            let call_terminator = std::mem::replace(
+                &mut body.blocks[block].terminator,
+                Terminator {
+                    kind: TerminatorKind::Unreachable,
+                    span,
+                },
+            );
+            let call_block = body.blocks.alloc(BasicBlock {
+                statements: Vec::new(),
+                terminator: call_terminator,
+            });
+            let mut next_target = call_block;
+            for place in pre_dropped_frames.iter().skip(1).rev() {
+                next_target = body.blocks.alloc(BasicBlock {
+                    statements: Vec::new(),
+                    terminator: Terminator {
+                        kind: TerminatorKind::Drop {
+                            place: place.clone(),
+                            target: next_target,
+                        },
+                        span,
+                    },
+                });
+            }
+            body.blocks[block].terminator = Terminator {
+                kind: TerminatorKind::Drop {
+                    place: pre_dropped_frames[0].clone(),
+                    target: next_target,
+                },
+                span,
+            };
+            block = call_block;
+        }
+        // The drops of what the call was lent, and `StorageDead` for any shares created for
+        // its owned arguments, on its return edge.
         let mut next = match &body.blocks[block].terminator.kind {
             TerminatorKind::Call { target, .. } => *target,
             _ => None,
@@ -2324,6 +3029,23 @@ fn apply_conventions(body: &mut Body, types: &TypeTable) {
                     },
                 });
             }
+            if !call_shares.is_empty() {
+                let statements = call_shares
+                    .into_iter()
+                    .rev()
+                    .map(|share| Statement {
+                        kind: StatementKind::StorageDead(share),
+                        span,
+                    })
+                    .collect();
+                entry = body.blocks.alloc(BasicBlock {
+                    statements,
+                    terminator: Terminator {
+                        kind: TerminatorKind::Goto(entry),
+                        span,
+                    },
+                });
+            }
             next = Some(entry);
         }
         if let call @ TerminatorKind::Call { .. } = &mut body.blocks[block].terminator.kind {
@@ -2338,7 +3060,10 @@ fn apply_conventions(body: &mut Body, types: &TypeTable) {
             } = call
             {
                 for (position, argument) in arguments.iter_mut().enumerate() {
-                    if let (true, Operand::Move(place, read)) = (lends[position], &*argument) {
+                    if let (true, Operand::Move(place, read)) = (
+                        lends[position] || (keep_value_copy_arg1 && position == 1),
+                        &*argument,
+                    ) {
                         *argument = Operand::Copy(place.clone(), *read);
                     }
                 }
@@ -2926,7 +3651,12 @@ fn may_hand_on(mode: &Mode, scratch: &CountScratch) -> bool {
     scratch.whole_shares.iter().any(|&(target, source)| {
         let t = scratch.locals[target.0 as usize];
         let s = scratch.locals[source.0 as usize];
-        t.writes() == 1 && !t.is_lent() && !s.is_lent() && !s.is_borrowed() && s.is_dropped()
+        t.writes() == 1
+            && !t.is_lent()
+            && !s.is_lent()
+            && !s.is_borrowed()
+            && !s.is_frame_closure()
+            && s.is_dropped()
     })
 }
 
@@ -3006,7 +3736,13 @@ fn hand_on(
     for &(target, source) in &scratch.whole_shares {
         let t = scratch.locals[target.0 as usize];
         let s = scratch.locals[source.0 as usize];
-        if t.writes() == 1 && !t.is_lent() && !s.is_lent() && !s.is_borrowed() && s.is_dropped() {
+        if t.writes() == 1
+            && !t.is_lent()
+            && !s.is_lent()
+            && !s.is_borrowed()
+            && !s.is_frame_closure()
+            && s.is_dropped()
+        {
             remaining_shares += 1;
         }
     }
@@ -3092,6 +3828,7 @@ fn hand_on(
         info.is_user_or_temp()
             && !info.is_lent()
             && !info.is_borrowed()
+            && !info.is_frame_closure()
             && info.is_counted()
             && info.is_dropped()
     };
@@ -3176,9 +3913,10 @@ fn hand_on(
                         locals[destination.0 as usize].is_temp()
                     }) && match &**rvalue {
                         Rvalue::Use(_) | Rvalue::Subtype(_) | Rvalue::WrapNullable(_) => true,
-                        Rvalue::Box(Operand::Move(from, _)) => from
-                            .as_local()
-                            .is_some_and(|local| locals[local.0 as usize].is_counted()),
+                        Rvalue::Box(Operand::Move(from, _)) => from.as_local().is_some_and(|local| {
+                            locals[local.0 as usize].is_counted()
+                                && !body.locals[local].ty.is_function_value()
+                        }),
                         _ => false,
                     });
                 visit_statement_touches(statement, |local, touch| {
@@ -4496,6 +5234,7 @@ pub fn verify_counted(
         }
     }
     violations.extend(check_lent(file, body, recorded));
+    violations.extend(check_function_values(file, body));
     let name = file.body_name(id);
     violations
         .into_iter()
@@ -4686,7 +5425,24 @@ fn simply_stable(
                 source = copied;
                 write = at;
             }
-            None => return false,
+            None => {
+                // A single-write lent closure local is a stable root of its own (handled below),
+                // not a chain hop through a fused temporary.
+                let is_closure = body.blocks.iter().any(|(_, data)| {
+                    data.statements.iter().any(|statement| {
+                        matches!(
+                            &statement.kind,
+                            StatementKind::Assign(place, rvalue)
+                                if place.as_local() == Some(from)
+                                    && matches!(&**rvalue, Rvalue::Closure { .. })
+                        )
+                    })
+                });
+                if is_closure {
+                    break;
+                }
+                return false;
+            }
         }
     }
     let mut local = local;
@@ -4751,9 +5507,10 @@ fn simply_stable(
     if exposed {
         return false;
     }
-    // A lent root must itself live for the whole body, as a copy of a place that does: a fused
-    // temporary's window ends at the first code point.
+    // A lent root must itself live for the whole body, as a copy of a place that does or a
+    // single-write lent closure local: a fused temporary's window ends at the first code point.
     if body.is_lent(root) {
+        let mut closure_write = false;
         let writes: Vec<&Place> = body
             .blocks
             .iter()
@@ -4763,25 +5520,35 @@ fn simply_stable(
                     match &**rvalue {
                         Rvalue::Use(Operand::Copy(copied, _))
                         | Rvalue::Subtype(Operand::Copy(copied, _)) => Some(copied),
+                        Rvalue::Closure { .. } => {
+                            closure_write = true;
+                            None
+                        }
                         _ => None,
                     }
                 }
                 _ => None,
             })
             .collect();
-        let [copied] = writes.as_slice() else {
-            return false;
-        };
         let written_elsewhere = mentions(body, root)
             .iter()
             .filter(|(_, _, touch)| matches!(touch, Touch::Write | Touch::WriteNull))
             .count()
             != 1;
-        if written_elsewhere
-            || !simply_stable_path(file, body, copied)
-            || !simply_lives_for_the_body(body, copied.local)
-        {
-            return false;
+        if closure_write {
+            if written_elsewhere {
+                return false;
+            }
+        } else {
+            let [copied] = writes.as_slice() else {
+                return false;
+            };
+            if written_elsewhere
+                || !simply_stable_path(file, body, copied)
+                || !simply_lives_for_the_body(body, copied.local)
+            {
+                return false;
+            }
         }
     }
     let uses: Vec<(BlockId, usize, Touch)> = mentions(body, local)
@@ -4943,26 +5710,47 @@ fn check_lent(file: &MirFile, body: &Body, recorded: Option<&[bool]>) -> Vec<Str
             ));
             continue;
         };
-        // An uncounted copy (a fused share), a known immediate, or the element of a built-in
-        // that gives it without a count.
-        let written = match body.blocks[*write_block].statements.get(*write_index) {
-            Some(write) => matches!(&write.kind, StatementKind::Assign(_, rvalue)
-                if matches!(
-                    &**rvalue,
-                    Rvalue::Use(Operand::Copy(..))
-                        | Rvalue::Subtype(Operand::Copy(..))
-                        | Rvalue::Box(Operand::Copy(..))
-                        | Rvalue::WrapNullable(Operand::Copy(..))
-                ) || is_known_immediate(body, &file.types, rvalue)),
-            None => matches!(&body.blocks[*write_block].terminator.kind,
-                TerminatorKind::Call { callee: Callee::Builtin(builtin), .. }
-                    if shares_out_an_element(*builtin)),
+        // An uncounted copy (a fused share), a known immediate, a lent closure value (static,
+        // borrowing, or unowning framed), or the element of a built-in that gives it without a
+        // count.
+        let lent_closure_write = match body.blocks[*write_block].statements.get(*write_index) {
+            Some(Statement {
+                kind: StatementKind::Assign(_, rvalue),
+                ..
+            }) => matches!(
+                &**rvalue,
+                Rvalue::Closure { body: closure, .. }
+                    if matches!(
+                        closure_place(file, *closure),
+                        ClosurePlace::Static
+                            | ClosurePlace::Borrowing
+                            | ClosurePlace::Described { counts: false }
+                    )
+            ),
+            _ => false,
         };
+        let written = lent_closure_write
+            || match body.blocks[*write_block].statements.get(*write_index) {
+                Some(write) => matches!(&write.kind, StatementKind::Assign(_, rvalue)
+                    if matches!(
+                        &**rvalue,
+                        Rvalue::Use(Operand::Copy(..))
+                            | Rvalue::Subtype(Operand::Copy(..))
+                            | Rvalue::Box(Operand::Copy(..))
+                            | Rvalue::WrapNullable(Operand::Copy(..))
+                    ) || is_known_immediate(body, &file.types, rvalue)),
+                None => matches!(&body.blocks[*write_block].terminator.kind,
+                    TerminatorKind::Call { callee: Callee::Builtin(builtin), .. }
+                        if shares_out_an_element(*builtin)),
+            };
         if !written {
             violations.push(format!(
-                "bb{}[{}] writes the lent {} other than by an uncounted copy, an immediate or a lent element",
+                "bb{}[{}] writes the lent {} other than by an uncounted copy, an immediate, a lent closure or a lent element",
                 write_block.0, write_index, name
             ));
+            continue;
+        }
+        if lent_closure_write {
             continue;
         }
         // R1 (D5): a copy of a stable place needs no window without code, re-derived by scans
@@ -5059,6 +5847,186 @@ fn check_lent(file: &MirFile, body: &Body, recorded: Option<&[bool]>) -> Vec<Str
                     file.render_terminator(body, &data.terminator.kind),
                     name
                 ));
+            }
+        }
+    }
+    violations
+}
+
+/// Enforces the promoting-share and frame-closure safety invariants on counted MIR (D2 and D3
+/// of `shared-function-values`):
+///
+/// - a framed closure local (`ClosurePlace::Described`, non-borrowed) never reaches an owned
+///   position (store, return place, aggregate, owned capture, box, non-lending call parameter
+///   other than `KeepValue` argument 1) without a promoting `Rvalue::Share`;
+/// - a borrowing closure (`ClosurePlace::Borrowing`) is never passed to `Rvalue::Share` or
+///   `KeepValue`;
+/// - a lent or framed function value is never boxed to `Any` or stored without a promoting
+///   `Rvalue::Share`.
+pub(crate) fn check_function_values(file: &MirFile, body: &Body) -> Vec<String> {
+    let has_fn = body
+        .locals
+        .iter()
+        .any(|(_, declaration)| declaration.ty.is_function_value());
+    if !has_fn {
+        return Vec::new();
+    }
+    let closure_kinds = classify_closure_locals(file, body);
+    let is_framed = |local: LocalId| {
+        closure_kinds
+            .get(local.0 as usize)
+            .is_some_and(|kind| kind.is_described_framed())
+    };
+    let is_lent_or_framed_fn = |local: LocalId| {
+        body.locals[local].ty.is_function_value() && (body.is_lent(local) || is_framed(local))
+    };
+
+    // Any local that is ever written a borrowing closure (`ClosurePlace::Borrowing`) must never
+    // reach `Rvalue::Share` or `KeepValue`, even when written more than once or borrowed.
+    let mut borrowing_locals: Vec<bool> = Vec::new();
+    for (_, data) in body.blocks.iter() {
+        for statement in &data.statements {
+            if let StatementKind::Assign(place, rvalue) = &statement.kind {
+                if place.projections.is_empty() {
+                    if let Rvalue::Closure { body: closure, .. } = &**rvalue {
+                        if closure_place(file, *closure) == ClosurePlace::Borrowing {
+                            if borrowing_locals.is_empty() {
+                                borrowing_locals.resize(body.locals.len(), false);
+                            }
+                            borrowing_locals[place.local.0 as usize] = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let is_borrowing = |local: LocalId| {
+        borrowing_locals
+            .get(local.0 as usize)
+            .copied()
+            .unwrap_or(false)
+    };
+
+    let mut violations = Vec::new();
+    for (block, data) in body.blocks.iter() {
+        for (index, statement) in data.statements.iter().enumerate() {
+            let StatementKind::Assign(place, rvalue) = &statement.kind else {
+                continue;
+            };
+            match &**rvalue {
+                Rvalue::Share(of) => {
+                    if of.as_local().is_some_and(is_borrowing) {
+                        violations.push(format!(
+                            "bb{}[{}]: shares the borrowing closure _{}, which must never be promoted",
+                            block.0, index, of.local.0
+                        ));
+                    }
+                }
+                Rvalue::Box(operand) => {
+                    if let Some(of) = operand.place() {
+                        if is_lent_or_framed_fn(of.local) {
+                            violations.push(format!(
+                                "bb{}[{}]: boxes the lent or frame function value _{} without a promoting share",
+                                block.0, index, of.local.0
+                            ));
+                        }
+                    }
+                }
+                Rvalue::Aggregate(_, parts) => {
+                    for part in parts {
+                        if let Operand::Copy(of, _) = part {
+                            if of.as_local().is_some_and(is_lent_or_framed_fn) {
+                                violations.push(format!(
+                                    "bb{}[{}]: stores the lent or frame function value _{} into an aggregate without a promoting share",
+                                    block.0, index, of.local.0
+                                ));
+                            }
+                        }
+                    }
+                }
+                Rvalue::Closure { captures, .. } => {
+                    for capture in captures {
+                        if let Capture::Owned(Operand::Copy(of, _)) = capture {
+                            if of.as_local().is_some_and(is_lent_or_framed_fn) {
+                                violations.push(format!(
+                                    "bb{}[{}]: captures the lent or frame function value _{} by copy without a promoting share",
+                                    block.0, index, of.local.0
+                                ));
+                            }
+                        }
+                    }
+                }
+                Rvalue::Keep(Operand::Copy(of, _))
+                    if of.as_local().is_some_and(is_lent_or_framed_fn) =>
+                {
+                    violations.push(format!(
+                        "bb{}[{}]: keeps the lent or frame function value _{} without a promoting share",
+                        block.0, index, of.local.0
+                    ));
+                }
+                _ => {}
+            }
+            for moved in rvalue_moves(rvalue) {
+                if moved.as_local().is_some_and(is_framed) {
+                    violations.push(format!(
+                        "bb{}[{}]: moves the frame closure _{} into an owned position without a promoting share",
+                        block.0, index, moved.local.0
+                    ));
+                }
+            }
+            if !place.projections.is_empty() || !body.is_lent(place.local) {
+                if let Rvalue::Use(Operand::Copy(of, _))
+                | Rvalue::Subtype(Operand::Copy(of, _))
+                | Rvalue::WrapNullable(Operand::Copy(of, _)) = &**rvalue
+                {
+                    if of.as_local().is_some_and(is_lent_or_framed_fn) {
+                        violations.push(format!(
+                            "bb{}[{}]: stores the lent or frame function value _{} without a promoting share",
+                            block.0, index, of.local.0
+                        ));
+                    }
+                }
+            }
+        }
+        if let call @ TerminatorKind::Call {
+            callee, arguments, ..
+        } = &data.terminator.kind
+        {
+            let is_keep_value = matches!(callee, Callee::Composer(ComposerOperation::KeepValue(_)));
+            for (position, argument) in arguments.iter().enumerate() {
+                if is_keep_value && position == 1 {
+                    if let Some(local) = argument.place().and_then(Place::as_local) {
+                        if is_borrowing(local) {
+                            violations.push(format!(
+                                "bb{}: passes the borrowing closure _{} to KeepValue",
+                                block.0, local.0
+                            ));
+                        }
+                    }
+                    continue;
+                }
+                if lends_argument(call, position) {
+                    continue;
+                }
+                match argument {
+                    Operand::Move(moved, _) => {
+                        if moved.as_local().is_some_and(is_framed) {
+                            violations.push(format!(
+                                "bb{}: passes the frame closure _{} to an owned parameter without a promoting share",
+                                block.0, moved.local.0
+                            ));
+                        }
+                    }
+                    Operand::Copy(copied, _) => {
+                        if copied.as_local().is_some_and(is_lent_or_framed_fn) {
+                            violations.push(format!(
+                                "bb{}: passes the lent or frame function value _{} to an owned parameter without a promoting share",
+                                block.0, copied.local.0
+                            ));
+                        }
+                    }
+                    Operand::Constant(_) => {}
+                }
             }
         }
     }
@@ -5419,6 +6387,7 @@ mod tests {
             &file,
             BodyId(0),
             &continued,
+            &[],
             &mode,
             &decisions,
             &mut scratch,
@@ -5609,5 +6578,348 @@ mod tests {
             "drop _2 must stay in bb3:\n{}",
             counted.dump()
         );
+    }
+
+    /// Helper: builds a `MirPhase::Counted` file with `BodyId(0)` as the caller and `BodyId(1)`
+    /// as a closure body (`borrowing` chooses `CaptureMode::Shared` vs `CaptureMode::Owned` of
+    /// `Int`), returning the file, function type, and closure body id.
+    fn counted_closure_file(borrowing: bool) -> (MirFile, Type, BodyId) {
+        let mut file = small_file();
+        file.phase = MirPhase::Counted;
+        let fn_ty = Type::function(false, Vec::new(), Type::Int);
+        let mut closure_locals = prism_typed_tree::Arena::new();
+        let ret = closure_locals.alloc(local(Type::Int, LocalKind::Return, None));
+        let cap_ty = if borrowing {
+            Type::Reference {
+                mutable: false,
+                inner: Box::new(Type::Int),
+            }
+        } else {
+            Type::Int
+        };
+        closure_locals.alloc(local(cap_ty, LocalKind::Capture, Some("a")));
+        let mut closure_blocks = prism_typed_tree::Arena::new();
+        closure_blocks.alloc(BasicBlock {
+            statements: vec![statement(StatementKind::Assign(
+                Place::local(ret),
+                Box::new(Rvalue::Use(Operand::Constant(Constant::Int(1)))),
+            ))],
+            terminator: terminator(TerminatorKind::Return),
+        });
+        let closure_id = file.bodies.alloc(Body {
+            owner: BodyOwner::Closure {
+                parent: BodyId(0),
+                index: 0,
+            },
+            is_compose: false,
+            explicit_groups: false,
+            type_parameters: Vec::new(),
+            type_arguments: Vec::new(),
+            locals: closure_locals,
+            argument_count: 0,
+            capture_count: 1,
+            capture_modes: vec![if borrowing {
+                crate::CaptureMode::Shared
+            } else {
+                crate::CaptureMode::Owned
+            }],
+            ownership_reason: None,
+            capture_widenings: Vec::new(),
+            blocks: closure_blocks,
+            groups: prism_typed_tree::Arena::new(),
+            origin: None,
+            body_key: None,
+            requests_instances: false,
+            lent_locals: Vec::new(),
+            owned_arguments: OwnedParameters::None,
+            caller_location: false,
+            written_signature: None,
+            span: Span::default(),
+        });
+        (file, fn_ty, closure_id)
+    }
+
+    #[test]
+    fn verify_counted_and_validate_reject_unshared_frame_closure_and_borrowing_share() {
+        let none = |_: &DeclarationPath| false;
+
+        // 1. Returning a frame closure without a promoting share (`_0 = move _2`).
+        {
+            let (mut file, fn_ty, closure_id) = counted_closure_file(false);
+            let body = &mut file.bodies[BodyId(0)];
+            body.argument_count = 1;
+            body.locals = prism_typed_tree::Arena::new();
+            let ret = body
+                .locals
+                .alloc(local(fn_ty.clone(), LocalKind::Return, None));
+            let arg = body
+                .locals
+                .alloc(local(Type::Int, LocalKind::Argument, Some("a")));
+            let closure = body
+                .locals
+                .alloc(local(fn_ty, LocalKind::Temporary, Some("f")));
+            body.lent_locals = vec![false, false, true];
+            body.blocks = prism_typed_tree::Arena::new();
+            body.blocks.alloc(BasicBlock {
+                statements: vec![
+                    statement(StatementKind::StorageLive(closure)),
+                    statement(StatementKind::Assign(
+                        Place::local(closure),
+                        Box::new(Rvalue::Closure {
+                            body: closure_id,
+                            captures: vec![Capture::Owned(Operand::Copy(
+                                Place::local(arg),
+                                Span::default(),
+                            ))],
+                        }),
+                    )),
+                    statement(StatementKind::Assign(
+                        Place::local(ret),
+                        Box::new(Rvalue::Use(Operand::Move(
+                            Place::local(closure),
+                            Span::default(),
+                        ))),
+                    )),
+                    statement(StatementKind::StorageDead(closure)),
+                ],
+                terminator: terminator(TerminatorKind::Return),
+            });
+            let violations = verify_counted(&file, BodyId(0), None, &none);
+            assert!(
+                violations
+                    .iter()
+                    .any(|v| v.contains("moves the frame closure _2")),
+                "expected frame closure move rejection, got: {:?}",
+                violations
+            );
+            assert!(
+                !file.validate().is_empty(),
+                "MirFile::validate must reject unshared frame closure return"
+            );
+        }
+
+        // 2. Storing a frame closure into a field projection without a promoting share.
+        {
+            let (mut file, fn_ty, closure_id) = counted_closure_file(false);
+            let holder_id = prism_typed_tree::NominalId::new("main", "Holder");
+            file.types.insert_definition(
+                holder_id.clone(),
+                prism_typed_tree::TypeDef::Struct {
+                    parameters: Vec::new(),
+                    fields: vec![("f".to_string(), true, fn_ty.clone())],
+                },
+            );
+            file.types
+                .insert_marker(holder_id.clone(), None, Vec::new());
+            let holder_ref = Type::Reference {
+                mutable: true,
+                inner: Box::new(Type::plain_struct(holder_id)),
+            };
+            let body = &mut file.bodies[BodyId(0)];
+            body.argument_count = 2;
+            body.locals = prism_typed_tree::Arena::new();
+            body.locals
+                .alloc(local(Type::Unit, LocalKind::Return, None));
+            let holder = body
+                .locals
+                .alloc(local(holder_ref, LocalKind::Argument, Some("h")));
+            let arg = body
+                .locals
+                .alloc(local(Type::Int, LocalKind::Argument, Some("a")));
+            let closure = body
+                .locals
+                .alloc(local(fn_ty, LocalKind::Temporary, Some("f")));
+            body.lent_locals = vec![false, false, false, true];
+            body.blocks = prism_typed_tree::Arena::new();
+            body.blocks.alloc(BasicBlock {
+                statements: vec![
+                    statement(StatementKind::StorageLive(closure)),
+                    statement(StatementKind::Assign(
+                        Place::local(closure),
+                        Box::new(Rvalue::Closure {
+                            body: closure_id,
+                            captures: vec![Capture::Owned(Operand::Copy(
+                                Place::local(arg),
+                                Span::default(),
+                            ))],
+                        }),
+                    )),
+                    statement(StatementKind::Assign(
+                        Place::local(holder)
+                            .project(Projection::Deref)
+                            .project(Projection::Field(0)),
+                        Box::new(Rvalue::Use(Operand::Copy(
+                            Place::local(closure),
+                            Span::default(),
+                        ))),
+                    )),
+                    statement(StatementKind::StorageDead(closure)),
+                ],
+                terminator: terminator(TerminatorKind::Return),
+            });
+            let violations = verify_counted(&file, BodyId(0), None, &none);
+            assert!(
+                violations
+                    .iter()
+                    .any(|v| v.contains("stores the lent or frame function value _3")),
+                "expected field store rejection, got: {:?}",
+                violations
+            );
+            assert!(!file.validate().is_empty());
+        }
+
+        // 3. Passing a frame closure to an owned parameter without a promoting share.
+        {
+            let (mut file, fn_ty, closure_id) = counted_closure_file(false);
+            let body = &mut file.bodies[BodyId(0)];
+            body.argument_count = 1;
+            body.locals = prism_typed_tree::Arena::new();
+            let ret = body
+                .locals
+                .alloc(local(Type::Unit, LocalKind::Return, None));
+            let arg = body
+                .locals
+                .alloc(local(Type::Int, LocalKind::Argument, Some("a")));
+            let closure = body
+                .locals
+                .alloc(local(fn_ty.clone(), LocalKind::Temporary, Some("f")));
+            body.lent_locals = vec![false, false, true];
+            body.blocks = prism_typed_tree::Arena::new();
+            body.blocks.alloc(BasicBlock {
+                statements: vec![
+                    statement(StatementKind::StorageLive(closure)),
+                    statement(StatementKind::Assign(
+                        Place::local(closure),
+                        Box::new(Rvalue::Closure {
+                            body: closure_id,
+                            captures: vec![Capture::Owned(Operand::Copy(
+                                Place::local(arg),
+                                Span::default(),
+                            ))],
+                        }),
+                    )),
+                ],
+                terminator: terminator(TerminatorKind::Call {
+                    callee: Callee::Function(DeclarationPath::new("main", "Holder")),
+                    arguments: vec![Operand::Move(Place::local(closure), Span::default())],
+                    parameters: vec![fn_ty],
+                    parameter_kinds: vec![prism_ast::ParameterKind::Plain],
+                    type_arguments: Vec::new(),
+                    destination: Place::local(ret),
+                    target: Some(BlockId(1)),
+                    is_compose: false,
+                    owned_parameters: OwnedParameters::All,
+                }),
+            });
+            body.blocks.alloc(BasicBlock {
+                statements: vec![statement(StatementKind::StorageDead(closure))],
+                terminator: terminator(TerminatorKind::Return),
+            });
+            let violations = verify_counted(&file, BodyId(0), None, &none);
+            assert!(
+                violations
+                    .iter()
+                    .any(|v| v.contains("passes the frame closure _2 to an owned parameter")),
+                "expected owned parameter rejection, got: {:?}",
+                violations
+            );
+            assert!(!file.validate().is_empty());
+        }
+
+        // 4. Boxing a frame closure without a promoting share (`_0 = box move _2`).
+        {
+            let (mut file, fn_ty, closure_id) = counted_closure_file(false);
+            let body = &mut file.bodies[BodyId(0)];
+            body.argument_count = 1;
+            body.locals = prism_typed_tree::Arena::new();
+            let ret = body.locals.alloc(local(Type::Any, LocalKind::Return, None));
+            let arg = body
+                .locals
+                .alloc(local(Type::Int, LocalKind::Argument, Some("a")));
+            let closure = body
+                .locals
+                .alloc(local(fn_ty, LocalKind::Temporary, Some("f")));
+            body.lent_locals = vec![false, false, true];
+            body.blocks = prism_typed_tree::Arena::new();
+            body.blocks.alloc(BasicBlock {
+                statements: vec![
+                    statement(StatementKind::StorageLive(closure)),
+                    statement(StatementKind::Assign(
+                        Place::local(closure),
+                        Box::new(Rvalue::Closure {
+                            body: closure_id,
+                            captures: vec![Capture::Owned(Operand::Copy(
+                                Place::local(arg),
+                                Span::default(),
+                            ))],
+                        }),
+                    )),
+                    statement(StatementKind::Assign(
+                        Place::local(ret),
+                        Box::new(Rvalue::Box(Operand::Move(
+                            Place::local(closure),
+                            Span::default(),
+                        ))),
+                    )),
+                    statement(StatementKind::StorageDead(closure)),
+                ],
+                terminator: terminator(TerminatorKind::Return),
+            });
+            let violations = verify_counted(&file, BodyId(0), None, &none);
+            assert!(
+                violations
+                    .iter()
+                    .any(|v| v.contains("boxes the lent or frame function value _2")),
+                "expected box rejection, got: {:?}",
+                violations
+            );
+            assert!(!file.validate().is_empty());
+        }
+
+        // 5. Sharing a borrowing closure (`Rvalue::Share`) must be rejected.
+        {
+            let (mut file, fn_ty, closure_id) = counted_closure_file(true);
+            let body = &mut file.bodies[BodyId(0)];
+            body.argument_count = 1;
+            body.locals = prism_typed_tree::Arena::new();
+            let ret = body
+                .locals
+                .alloc(local(fn_ty.clone(), LocalKind::Return, None));
+            let arg = body
+                .locals
+                .alloc(local(Type::Int, LocalKind::Argument, Some("a")));
+            let closure = body
+                .locals
+                .alloc(local(fn_ty, LocalKind::Temporary, Some("f")));
+            body.lent_locals = vec![false, false, true];
+            body.blocks = prism_typed_tree::Arena::new();
+            body.blocks.alloc(BasicBlock {
+                statements: vec![
+                    statement(StatementKind::StorageLive(closure)),
+                    statement(StatementKind::Assign(
+                        Place::local(closure),
+                        Box::new(Rvalue::Closure {
+                            body: closure_id,
+                            captures: vec![Capture::Borrowed(Place::local(arg))],
+                        }),
+                    )),
+                    statement(StatementKind::Assign(
+                        Place::local(ret),
+                        Box::new(Rvalue::Share(Place::local(closure))),
+                    )),
+                    statement(StatementKind::StorageDead(closure)),
+                ],
+                terminator: terminator(TerminatorKind::Return),
+            });
+            let violations = verify_counted(&file, BodyId(0), None, &none);
+            assert!(
+                violations
+                    .iter()
+                    .any(|v| v.contains("shares the borrowing closure _2")),
+                "expected borrowing share rejection, got: {:?}",
+                violations
+            );
+            assert!(!file.validate().is_empty());
+        }
     }
 }

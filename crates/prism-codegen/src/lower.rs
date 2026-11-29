@@ -199,18 +199,14 @@ pub(crate) struct BodyLowering<'a, 'm, M: Module> {
     /// blocks it raises to, were lowered with the drop of the old value before it
     /// ([`BodyLowering::replace`]), with how many statements that took.
     replaced: HashMap<prism_mir::BlockId, usize>,
-    /// The temporaries holding a keepable closure value that the composition keeps, whose
-    /// environment is built in this frame and copied only when it is kept (D10 of
-    /// `composable-arguments-outlive`).
-    framed: HashMap<LocalId, bool>,
-    /// The locals assigned once, the value of a closure that captures nothing or only borrows:
-    /// a static object or one in this frame, which owns nothing. Their drop does nothing and
-    /// they need no record (D2 of `shared-function-values`: nothing at the end of the scope).
-    unowning: Vec<bool>,
+    /// Cached check of whether `self.body` calls any `Callee::External`, computed lazily only
+    /// when a plain function argument is shared into a frame local (Group-2 bridge).
+    has_external_call: Option<bool>,
     /// The count pass's decisions for the body (`prism_mir::counts::body_counts_in`, D2 and R3 of
-    /// `count-optimizer`), read in place without copying the body: a share into a lent local is an
-    /// uncounted copy, a share handed on by R3 is a move, and a drop of a lent local or a skipped
-    /// R3 drop does nothing.
+    /// `count-optimizer`, D2 and D3 of `shared-function-values`), read in place without copying
+    /// the body: a share into a lent local is an uncounted copy, a share handed on by R3 is a
+    /// move, a drop of a lent local or a skipped R3 drop does nothing, and `closure_locals`
+    /// classifies every single-write frame or static closure local.
     counts: prism_mir::counts::BodyCounts,
     /// Which parameters the callee of the call being lowered owns (D3 of `count-optimizer`).
     owned_parameters: prism_mir::OwnedParameters,
@@ -281,6 +277,10 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         function: &'a mut Function,
         builder_context: &'a mut FunctionBuilderContext,
     ) -> Result<(), BackendError> {
+        let mut counts = counts;
+        if context.file.phase == prism_mir::MirPhase::Counted && counts.closure_locals.is_empty() {
+            counts.closure_locals = prism_mir::counts::classify_closure_locals(context.file, body);
+        }
         let builder = FunctionBuilder::new(function, builder_context);
         let unreached = unreached_blocks(body);
         let (block_local, long_lived_in_run) =
@@ -309,8 +309,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             span: body.span,
             failure_words: None,
             replaced: HashMap::new(),
-            framed: HashMap::new(),
-            unowning: Vec::new(),
+            has_external_call: None,
             counts,
             owned_parameters: prism_mir::OwnedParameters::None,
             held: Vec::new(),
@@ -323,7 +322,6 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             current_block: prism_mir::BlockId(0),
             linking: false,
         };
-        (lowering.framed, lowering.unowning) = lowering.framed_closures();
         lowering.lower_body()?;
         let config = lowering.context.module.target_config();
         lowering.builder.seal_all_blocks();
@@ -335,117 +333,33 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         self.context.pointer
     }
 
-    /// The temporaries assigned the value of an owning closure that is keepable, once, and
-    /// moved into the composition (`keep value`): their objects are built in this frame, so a
-    /// closure equal to the one its position kept allocates nothing, and one that is kept is
-    /// moved to the heap by the composition (D10 of `composable-arguments-outlive`, D2 and D10
-    /// of `shared-function-values`). Each with whether its object owns counted captures,
-    /// which it gives up when it is not kept: by the composition, by its drop, or by its
-    /// record when an error unwinds its frame.
-    ///
-    /// And, beside them, the locals that own nothing ([`Self::unowning`]): written once in the
-    /// whole body, by a closure value that is static or borrows, and never borrowed, so that
-    /// nothing else can be stored in them.
-    fn framed_closures(&mut self) -> (HashMap<LocalId, bool>, Vec<bool>) {
-        let local_count = self.body.locals.len();
-        let mut closures: Vec<Option<(BodyId, u8)>> = vec![None; local_count];
-        let mut closure_locals: Vec<LocalId> = Vec::new();
-        let mut kept: Vec<bool> = Vec::new();
-        // How many times each local is written at all, up to two.
-        let mut written = vec![0u8; local_count];
-        for (_, block) in self.body.blocks.iter() {
-            for statement in &block.statements {
-                match &statement.kind {
-                    StatementKind::Assign(place, rvalue) => {
-                        let count = &mut written[place.local.0 as usize];
-                        *count = count.saturating_add(1);
-                        if let Rvalue::Closure { body, .. } = rvalue.as_ref() {
-                            if let Some(local) = place.as_local() {
-                                let entry = &mut closures[local.0 as usize];
-                                match entry {
-                                    Some((_, count)) => *count = count.saturating_add(1),
-                                    None => {
-                                        *entry = Some((*body, 1));
-                                        closure_locals.push(local);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    StatementKind::Destructure { parts, .. } => {
-                        for (_, target) in parts {
-                            let count = &mut written[target.0 as usize];
-                            *count = count.saturating_add(1);
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            if let TerminatorKind::Call { destination, .. }
-            | TerminatorKind::Remembered { destination, .. } = &block.terminator.kind
-            {
-                let count = &mut written[destination.local.0 as usize];
-                *count = count.saturating_add(1);
-            }
-            if let TerminatorKind::Call {
-                callee: Callee::Composer(prism_mir::ComposerOperation::KeepValue(_)),
-                arguments,
-                ..
-            } = &block.terminator.kind
-            {
-                if let Some(Operand::Move(moved, _)) = arguments.get(1) {
-                    if let Some(local) = moved.as_local() {
-                        if kept.is_empty() {
-                            kept.resize(local_count, false);
-                        }
-                        kept[local.0 as usize] = true;
-                    }
-                }
-            }
+    /// Whether `self.body` contains any `Callee::External` call taking a by-value function
+    /// parameter (computed lazily on demand).
+    fn has_external_call(&mut self) -> bool {
+        if let Some(has) = self.has_external_call {
+            return has;
         }
-        let mut framed = HashMap::new();
-        let mut unowning = vec![false; local_count];
-        for local in closure_locals {
-            let Some((body, 1)) = closures[local.0 as usize] else {
-                continue;
-            };
-            // A local written anywhere else (e.g. another branch of a conditional expression
-            // or destructuring) or whose address is taken may hold a value other than this
-            // closure, so it must neither be framed nor skip drops/records.
-            if written[local.0 as usize] != 1 || self.borrowed[local.0 as usize] {
-                continue;
-            }
-            // A closure owns something exactly when a capture is owned or a pointer, which
-            // its capture modes say without a layout.
-            let owns = self.context.file.bodies[body]
-                .capture_modes
-                .iter()
-                .any(|mode| {
-                    matches!(
-                        mode,
-                        prism_mir::CaptureMode::Owned | prism_mir::CaptureMode::Pointer
-                    )
-                });
-            let kind = self.body.locals[local].kind;
-            if owns {
-                if !kept.get(local.0 as usize).copied().unwrap_or(false)
-                    || kind != LocalKind::Temporary
-                {
-                    continue;
-                }
-                let Ok(layout) = self.context.environment_layout(body) else {
-                    continue;
-                };
-                if layout.kind == EnvironmentKind::Allocated
-                    && crate::unit::is_keepable_environment(&layout, self.types())
-                {
-                    framed.insert(local, layout.counts());
-                }
-            } else if matches!(kind, LocalKind::Temporary | LocalKind::User) {
-                unowning[local.0 as usize] = true;
-            }
-        }
-        (framed, unowning)
+        let has = self.body.blocks.iter().any(|(_, block)| {
+            matches!(
+                &block.terminator.kind,
+                TerminatorKind::Call {
+                    callee: Callee::External(_),
+                    parameters,
+                    ..
+                } if parameters.iter().any(|ty| ty.is_function_value())
+            )
+        });
+        self.has_external_call = Some(has);
+        has
+    }
+
+    /// Whether `operand` moves an owning framed closure local (`DescribedOwning`) out whole.
+    fn owning_frame_move_local(&self, operand: &Operand) -> Option<LocalId> {
+        let Operand::Move(place, _) = operand else {
+            return None;
+        };
+        let local = place.as_local()?;
+        self.counts.is_owning_frame_closure(local).then_some(local)
     }
 
     fn types(&self) -> &prism_typed_tree::TypeTable {
@@ -1035,10 +949,11 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 }
                 _ => false,
             };
-            // A candidate of the composition that owns nothing needs no record; one that owns
-            // counted captures gives them up when an error unwinds its frame.
-            let framed = self.framed.get(&local).copied();
-            if !wanted || framed == Some(false) || self.unowning[local.0 as usize] {
+            // A closure local that owns nothing (static, borrowing, or unowning framed) needs
+            // no record; an owning framed closure discards its captures when an error unwinds
+            // its frame (D2 and D10 of `shared-function-values`).
+            let closure_kind = self.counts.closure_kind(local);
+            if !wanted || closure_kind.is_unowning() {
                 continue;
             }
             let kind = match storage {
@@ -1046,9 +961,10 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 Storage::Slot(_) | Storage::Address(_) => crate::shadow::RecordKind::Address,
                 Storage::Empty | Storage::Capture(_) => continue,
             };
-            let glue = match framed {
-                Some(_) => Some(Glue::Runtime(crate::glue::DISCARD_CLOSURE_AT)),
-                None => self.context.record_glue(&declaration.ty)?,
+            let glue = if closure_kind == prism_mir::counts::FrameClosureKind::DescribedOwning {
+                Some(Glue::Runtime(crate::glue::DISCARD_CLOSURE_AT))
+            } else {
+                self.context.record_glue(&declaration.ty)?
             };
             let Some(glue) = glue else {
                 continue;
@@ -1657,9 +1573,26 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
 
     fn operand(&mut self, operand: &Operand, span: Span) -> Result<Lowered, BackendError> {
         Ok(match operand {
-            // A lent argument moved into an owned position is shared: the callee takes a
-            // reference of its own only where it keeps the value (D3 of `count-optimizer`).
-            Operand::Move(place, _) if self.is_lent_argument_place(place) => self.share(place)?,
+            // A lent argument or lent closure local moved into an owned position is shared:
+            // the callee or holder takes a reference of its own (promoting a frame closure,
+            // D3 of `count-optimizer`, D3 of `shared-function-values`).
+            Operand::Move(place, _) if self.is_lent_share_place(place) => self.share(place)?,
+            // An owning framed closure moved into a single-operand owned position is moved to
+            // the heap, transferring its captures without counting them again.
+            Operand::Move(place, read)
+                if place
+                    .as_local()
+                    .is_some_and(|local| self.counts.is_owning_frame_closure(local)) =>
+            {
+                let local = place.local;
+                let outer = std::mem::replace(&mut self.span, *read);
+                let reference = self.read_place(place);
+                self.span = outer;
+                let reference = reference?.scalar()?;
+                let moved = self.call_runtime(crate::glue::MOVE_CLOSURE, &[reference])?[0];
+                self.clear_record(local)?;
+                Lowered::Scalar(moved)
+            }
             Operand::Copy(place, read) | Operand::Move(place, read) => {
                 // An element read here is checked at the read (D8 of `collections`).
                 let outer = std::mem::replace(&mut self.span, *read);
@@ -2030,11 +1963,20 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     Type::Nullable(inner) => inner.as_ref().clone(),
                     other => return Err(BackendError::new(format!("wrap into {}", other))),
                 };
-                let value = self.operand_apart_from(operand, place, span)?;
                 if !self.is_memory(&ty) {
+                    if let Operand::Move(source, _) = operand {
+                        if self.is_lent_argument_place(source)
+                            && self.is_frame_local_plain_function_share(place, source)
+                        {
+                            let value = self.share_with(source, false)?;
+                            return self.write_place(place, value, false);
+                        }
+                    }
+                    let value = self.operand_apart_from(operand, place, span)?;
                     // A nullable pointer is its payload.
                     return self.write_place(place, value, false);
                 }
+                let value = self.operand_apart_from(operand, place, span)?;
                 let layout = self.layout(&ty)?;
                 let Shape::Nullable { payload } = &layout.shape else {
                     return Err(BackendError::new(format!("wrap into {}", ty)));
@@ -2233,6 +2175,27 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
     ) -> Result<(), BackendError> {
         let pointer = self.pointer();
         let layout = self.context.environment_layout(body)?;
+        #[cfg(debug_assertions)]
+        {
+            let expected = prism_mir::counts::closure_place(self.context.file, body);
+            match expected {
+                prism_mir::counts::ClosurePlace::Static => {
+                    debug_assert_eq!(layout.kind, EnvironmentKind::None);
+                }
+                prism_mir::counts::ClosurePlace::Borrowing => {
+                    debug_assert_eq!(layout.kind, EnvironmentKind::Frame);
+                }
+                prism_mir::counts::ClosurePlace::Described { counts } => {
+                    debug_assert_eq!(layout.kind, EnvironmentKind::Allocated);
+                    debug_assert!(layout.records.is_some());
+                    debug_assert_eq!(layout.counts(), counts);
+                }
+                prism_mir::counts::ClosurePlace::Heap => {
+                    debug_assert_eq!(layout.kind, EnvironmentKind::Allocated);
+                    debug_assert!(layout.records.is_none());
+                }
+            }
+        }
         if layout.captures.len() != captures.len() {
             return Err(BackendError::new(format!(
                 "a closure value with {} captures for an environment of {}",
@@ -2262,12 +2225,13 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 self.fill_environment(environment, &layout, captures, span)?;
                 environment
             }
-            // A candidate of the composition is built in the frame, and promoted by the
-            // composition only when it keeps it (D10).
+            // A described owning closure assigned to a single-write local is built in the
+            // frame and promoted on share or kept by the composition (D2, D3, D10 of
+            // `shared-function-values`).
             EnvironmentKind::Allocated
                 if place
                     .as_local()
-                    .is_some_and(|local| self.framed.contains_key(&local)) =>
+                    .is_some_and(|local| self.counts.is_framed_closure(local)) =>
             {
                 let values = self.capture_values(&layout, captures, span)?;
                 let slot = self.closure_slot(&layout);
@@ -2306,15 +2270,30 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         span: Span,
     ) -> Result<Vec<Lowered>, BackendError> {
         let mut values = Vec::with_capacity(captures.len());
-        for capture in captures {
+        let mut frame_moves = Vec::new();
+        for (index, capture) in captures.iter().enumerate() {
             values.push(match capture {
-                Capture::Owned(operand) => self.operand(operand, span)?,
+                Capture::Owned(operand) => {
+                    if let Some(local) = self.owning_frame_move_local(operand) {
+                        let reference = self.read_place(&Place::local(local))?.scalar()?;
+                        frame_moves.push((index, local));
+                        Lowered::Scalar(reference)
+                    } else {
+                        self.operand(operand, span)?
+                    }
+                }
                 // A pointer capture is the address of its durable place (D7 of
                 // `composable-arguments-outlive`), as a borrowed capture's is.
                 Capture::Borrowed(captured) | Capture::Pointer(captured) => {
                     Lowered::Scalar(self.address(captured)?)
                 }
             });
+        }
+        for (index, local) in frame_moves {
+            let reference = values[index].scalar()?;
+            let moved = self.call_runtime(crate::glue::MOVE_CLOSURE, &[reference])?[0];
+            self.clear_record(local)?;
+            values[index] = Lowered::Scalar(moved);
         }
         debug_assert_eq!(values.len(), layout.captures.len());
         Ok(values)
@@ -2360,6 +2339,14 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         operand: &Operand,
         span: Span,
     ) -> Result<(), BackendError> {
+        if let Operand::Move(source, _) = operand {
+            if self.is_lent_argument_place(source)
+                && self.is_frame_local_plain_function_share(place, source)
+            {
+                let value = self.share_with(source, false)?;
+                return self.write_place(place, value, false);
+            }
+        }
         let value = self.operand(operand, span)?;
         let overlap = operand
             .place()
@@ -2377,9 +2364,22 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         operands: &[Operand],
         span: Span,
     ) -> Result<(), BackendError> {
-        let mut values = Vec::new();
-        for operand in operands {
-            values.push(self.operand_apart_from(operand, place, span)?);
+        let mut values = Vec::with_capacity(operands.len());
+        let mut frame_moves = Vec::new();
+        for (index, operand) in operands.iter().enumerate() {
+            if let Some(local) = self.owning_frame_move_local(operand) {
+                let reference = self.read_place(&Place::local(local))?.scalar()?;
+                frame_moves.push((index, local));
+                values.push(Lowered::Scalar(reference));
+            } else {
+                values.push(self.operand_apart_from(operand, place, span)?);
+            }
+        }
+        for (index, local) in frame_moves {
+            let reference = values[index].scalar()?;
+            let moved = self.call_runtime(crate::glue::MOVE_CLOSURE, &[reference])?[0];
+            self.clear_record(local)?;
+            values[index] = Lowered::Scalar(moved);
         }
         let layout = self.layout(ty)?;
         let address = self.address(place)?;
@@ -2411,9 +2411,16 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         Ok(())
     }
 
-    /// Another reference to the object at `place` (D3 of `classes`): the word is loaded and
-    /// its object's count grows by one, in place, unless the word is `null`.
+    /// Another reference to the object at `place` (D3 of `classes`, D3 of
+    /// `shared-function-values`): a function value promotes a frame closure; any other share
+    /// grows its object's count by one in place, unless the word is `null`.
     fn share(&mut self, place: &Place) -> Result<Lowered, BackendError> {
+        self.share_with(place, true)
+    }
+
+    /// [`Self::share`], promoting function values when `promote` is `true` (always, except for
+    /// a Group-2 frame-local copy of a non-`escaping` parameter).
+    fn share_with(&mut self, place: &Place, promote: bool) -> Result<Lowered, BackendError> {
         let place_type = place.ty(self.body, self.types());
         let nullable = matches!(place_type, Type::Nullable(_));
         let shared = self.read_place(place)?.scalar()?;
@@ -2422,6 +2429,41 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         if place_type.is_word() {
             self.retain_word(shared);
             return Ok(Lowered::Scalar(shared));
+        }
+        // A function value's share promotes a closure object in a frame (D3 of
+        // `shared-function-values`), handling `null` for `Nullable(Fn)`.
+        if place_type.is_function_value() && promote {
+            if let Some(local) = place.as_local() {
+                match self.counts.closure_kind(local) {
+                    prism_mir::counts::FrameClosureKind::Static => {
+                        crate::glue::retain_share(&mut self.builder, shared);
+                        return Ok(Lowered::Scalar(shared));
+                    }
+                    prism_mir::counts::FrameClosureKind::DescribedUnowning
+                    | prism_mir::counts::FrameClosureKind::DescribedOwning => {
+                        let promoted =
+                            self.call_runtime(crate::glue::PROMOTE_CLOSURE, &[shared])?[0];
+                        return Ok(Lowered::Scalar(promoted));
+                    }
+                    _ => {}
+                }
+            }
+            if nullable {
+                let share = self.builder.create_block();
+                let done = self.builder.create_block();
+                let pointer = self.pointer();
+                self.builder.append_block_param(done, pointer);
+                self.builder
+                    .ins()
+                    .brif(shared, share, &[], done, &[shared.into()]);
+                self.builder.switch_to_block(share);
+                let promoted = self.call_runtime(crate::glue::SHARE_CLOSURE, &[shared])?[0];
+                self.builder.ins().jump(done, &[promoted.into()]);
+                self.builder.switch_to_block(done);
+                return Ok(Lowered::Scalar(self.builder.block_params(done)[0]));
+            }
+            let promoted = self.call_runtime(crate::glue::SHARE_CLOSURE, &[shared])?[0];
+            return Ok(Lowered::Scalar(promoted));
         }
         if nullable {
             let retain = self.builder.create_block();
@@ -2443,6 +2485,44 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         !place.projections.contains(&Projection::Deref)
             && prism_mir::counts::is_lent_argument(self.body, place.local)
             && self.is_lent(place.local)
+    }
+
+    /// Whether moving `place` into an owned position must take a share: a lent argument (or
+    /// its payload) or a lent static / unowning framed closure local.
+    fn is_lent_share_place(&self, place: &Place) -> bool {
+        if self.is_lent_argument_place(place) {
+            return true;
+        }
+        place.projections.is_empty()
+            && matches!(
+                self.counts.closure_kind(place.local),
+                prism_mir::counts::FrameClosureKind::Static
+                    | prism_mir::counts::FrameClosureKind::DescribedUnowning
+            )
+    }
+
+    /// Whether sharing `source` into `destination` is a Group-2 frame-local copy of a
+    /// non-`escaping` (`ParameterKind::Plain`) function argument in a body without external
+    /// calls: `escapes.rs` guarantees the value never escapes this frame, and the argument may
+    /// hold a borrowing closure (e.g. `val g = f ?: { }` or `val g = f` under naive counting).
+    fn is_frame_local_plain_function_share(&mut self, destination: &Place, source: &Place) -> bool {
+        let Some(dest_local) = destination.as_local() else {
+            return false;
+        };
+        if !matches!(
+            self.body.locals[dest_local].kind,
+            LocalKind::User | LocalKind::Temporary
+        ) {
+            return false;
+        }
+        if source.projections.contains(&Projection::Deref) {
+            return false;
+        }
+        let declaration = &self.body.locals[source.local];
+        declaration.kind == LocalKind::Argument
+            && declaration.ty.is_function_value()
+            && !declaration.parameter_kind.is_escaping()
+            && !self.has_external_call()
     }
 
     /// The value of the argument `argument` of a call that lends it (D4 of
@@ -2499,9 +2579,13 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             Rvalue::IsType(operand, ty) => self.lower_is_type(operand, ty, span),
             Rvalue::Borrow { place, .. } => Ok(Lowered::Scalar(self.address(place)?)),
             Rvalue::Discriminant(place) => Ok(Lowered::Scalar(self.discriminant(place)?)),
-            // Another reference to the object at the place (D3 of `classes`): the word is
-            // loaded and its object's count grows by one, in place, unless the word is `null`.
-            Rvalue::Share(place) => self.share(place),
+            // Another reference to the object at the place (D3 of `classes`, D3 of
+            // `shared-function-values`): a function value promotes a frame closure; any other
+            // share grows its count by one in place, unless the word is `null`.
+            Rvalue::Share(place) => {
+                let promote = !self.is_frame_local_plain_function_share(destination, place);
+                self.share_with(place, promote)
+            }
             Rvalue::Binary(operator, left, right) => {
                 let ty = self
                     .operand_type(left)
@@ -3199,9 +3283,14 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                             .get(index)
                             .is_some_and(prism_mir::counts::is_counted)
                 };
+                let mut frame_moves = Vec::new();
                 for (index, argument) in arguments.iter().enumerate() {
                     let value = if lent(index) {
                         self.lent_argument(argument, span)?
+                    } else if let Some(local) = self.owning_frame_move_local(argument) {
+                        let reference = self.read_place(&Place::local(local))?.scalar()?;
+                        frame_moves.push((values.len(), local));
+                        Lowered::Scalar(reference)
                     } else {
                         self.argument(argument, span)?
                     };
@@ -3209,6 +3298,11 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                         Lowered::Empty => {}
                         Lowered::Scalar(value) | Lowered::Memory(value) => values.push(value),
                     }
+                }
+                for (slot, local) in frame_moves {
+                    let moved = self.call_runtime(crate::glue::MOVE_CLOSURE, &[values[slot]])?[0];
+                    self.clear_record(local)?;
+                    values[slot] = moved;
                 }
                 // An external is a direct call of the runtime's entry point, declared with the
                 // signature its table entry records, which `check_file` compared with the
@@ -3857,12 +3951,21 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 let composer = word(self, 0)?;
                 let record = self.context.type_descriptor(ty, DescriptorEntries::SLOT)?;
                 let record = self.data(record);
-                let framed = arguments
+                let framed_local = arguments
                     .get(1)
                     .and_then(Operand::place)
                     .and_then(Place::as_local)
-                    .is_some_and(|local| self.framed.contains_key(&local));
-                let value = self.slot_value(&arguments[1], ty, span)?;
+                    .filter(|local| self.counts.is_framed_closure(*local));
+                let framed = framed_local.is_some();
+                let value = match framed_local {
+                    Some(local) => {
+                        let reference = self.read_place(&Place::local(local))?.scalar()?;
+                        let temporary = self.temporary(ty)?;
+                        self.builder.ins().store(aligned(), reference, temporary, 0);
+                        temporary
+                    }
+                    None => self.slot_value(&arguments[1], ty, span)?,
+                };
                 let framed = self.builder.ins().iconst(types::I8, i64::from(framed));
                 let kept = self.call_runtime(
                     "prism_compose_keep_value",
@@ -4267,8 +4370,21 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         if builtin == BuiltinFunction::VarargList {
             // Every argument is evaluated, then the buffer allocated once and each moved in.
             let mut values = Vec::with_capacity(arguments.len());
-            for argument in arguments {
-                values.push(self.operand(argument, span)?);
+            let mut frame_moves = Vec::new();
+            for (index, argument) in arguments.iter().enumerate() {
+                if let Some(local) = self.owning_frame_move_local(argument) {
+                    let reference = self.read_place(&Place::local(local))?.scalar()?;
+                    frame_moves.push((index, local));
+                    values.push(Lowered::Scalar(reference));
+                } else {
+                    values.push(self.operand(argument, span)?);
+                }
+            }
+            for (index, local) in frame_moves {
+                let reference = values[index].scalar()?;
+                let moved = self.call_runtime(crate::glue::MOVE_CLOSURE, &[reference])?[0];
+                self.clear_record(local)?;
+                values[index] = Lowered::Scalar(moved);
             }
             let list = self.address(destination)?;
             let count = self.builder.ins().iconst(pointer, values.len() as i64);
@@ -4687,22 +4803,23 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         // released in line, through the runtime only when it was the last reference, which
         // destroys the object as its descriptor says (D6 of `object-headers`).
         if let Some(nullable) = counted_pointer(ty) {
-            // A local that only ever holds a static closure or one in this frame owns
-            // nothing: its release would change nothing (D2 of `shared-function-values`).
-            // Return before reading the place so lowering emits no dead load or `use_var`.
+            // A local that only ever holds a static closure, a borrowing closure, or an
+            // unowning framed closure owns nothing: its release would change nothing (D2 of
+            // `shared-function-values`). Return before reading the place so lowering emits no
+            // dead load or `use_var`.
             if place
                 .as_local()
-                .is_some_and(|local| self.unowning[local.0 as usize])
+                .is_some_and(|local| self.counts.is_unowning_closure(local))
             {
                 return Ok(());
             }
             let location = self.location(place)?;
             let reference = self.read_location(location, ty)?.scalar()?;
-            // A candidate of the composition dropped on a path that never reaches it gives
-            // up the captures its frame object owns (D10 of `shared-function-values`).
+            // A described owning closure in this frame gives up the captures it owns when
+            // discarded (D2 and D10 of `shared-function-values`).
             if place
                 .as_local()
-                .is_some_and(|local| self.framed.get(&local) == Some(&true))
+                .is_some_and(|local| self.counts.is_owning_frame_closure(local))
             {
                 self.call_runtime(crate::glue::DISCARD_CLOSURE, &[reference])?;
                 return Ok(());

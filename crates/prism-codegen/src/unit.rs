@@ -289,17 +289,6 @@ pub(crate) fn is_comparable_environment(
         })
 }
 
-/// Whether a closure of environment `environment` is keepable: comparable and described by
-/// its table, so that a candidate built in the frame is compared with the kept one before
-/// anything is allocated, moved to the heap when the composition keeps it, and gives up what
-/// it captured when it does not (D9 of `compose-transform`, D10 of `shared-function-values`).
-pub(crate) fn is_keepable_environment(
-    environment: &crate::layout::EnvironmentLayout,
-    types: &prism_typed_tree::TypeTable,
-) -> bool {
-    is_comparable_environment(environment, types) && environment.records.is_some()
-}
-
 /// The entries of a type descriptor that some code of a unit needs (D4 of `object-headers`,
 /// D12 of `uniform-words`): the drop, trace and equality entries of the contents of a share it
 /// constructs, the drop and equality entries of a value it keeps or remembers, the drop entry
