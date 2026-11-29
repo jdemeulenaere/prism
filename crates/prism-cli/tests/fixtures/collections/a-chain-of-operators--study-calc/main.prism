@@ -1,0 +1,328 @@
+// expect: ok
+// run: 0
+import /prism/collections/distinct
+import /prism/collections/first
+import /prism/collections/flat_map
+import /prism/collections/fold
+import /prism/collections/join_to_string
+import /prism/collections/list_of
+import /prism/collections/map
+import /prism/collections/map_of
+import /prism/collections/min_max
+import /prism/collections/mutable_list_of
+import /prism/collections/plus
+import /prism/collections/set_of
+import /prism/collections/sorted
+import /prism/core
+import /prism/core/pair
+import /prism/text/char
+import /prism/text/get_or_null
+import /prism/text/is_blank
+import /prism/text/substring
+import /prism/text/substring_before
+import /prism/text/to_number
+import /prism/text/trim
+
+// The collection lines of `docs/design/studies/user-code-samples/calc.kt` that `kotlin-collections`
+// makes writable (`List<Expr>` in a sealed `data class`, `mutableListOf<Expr>`, `args.add`,
+// `Map<String, Double>`, `variables[name]`, `args.map`, `Set<String>`, `emptySet`, `setOf`,
+// `Set + Set`, `flatMap { }.toSet()`, `MutableMap<String, Double>`, `variables[name] = value`,
+// `sorted().joinToString()`, `mutableMapOf("pi" to ...)`, `listOf`, `for (line in lines)`,
+// `args.first()`, `args.min()`, `args.max()`, `args.size`), verified byte-for-byte against
+// Kotlin 2.1.10 running `calc.kt`'s exact input lines plus `avg` and `min`.
+sealed interface Expr {
+    data class Num(val value: Double) : Expr
+    data class Var(val name: String) : Expr
+    data class Neg(val operand: Expr) : Expr
+    data class Binary(val op: Char, val left: Expr, val right: Expr) : Expr
+    data class Call(val function: String, val args: List<Expr>) : Expr
+}
+
+sealed interface ParseResult {
+    data class Ok(val expr: Expr) : ParseResult
+    data class Err(val message: String, val position: Int) : ParseResult
+}
+
+sealed interface EvalResult {
+    data class Ok(val value: Double) : EvalResult
+    data class Err(val message: String) : EvalResult
+}
+
+fun isAsciiDigit(c: Char): Boolean = c >= '0' && c <= '9'
+
+fun isAsciiLetter(c: Char): Boolean = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+
+fun isAsciiLetterOrDigit(c: Char): Boolean = isAsciiLetter(c) || isAsciiDigit(c)
+
+fun simplePow(base: Double, exp: Double): Double {
+    var result = 1.0
+    var n = exp
+    while (n > 0.0) {
+        result *= base
+        n -= 1.0
+    }
+    return result
+}
+
+fun simpleSqrt(x: Double): Double {
+    var guess = x / 2.0
+    if (guess == 0.0) return 0.0
+    for (i in 0..<20) {
+        guess = (guess + x / guess) / 2.0
+    }
+    return guess
+}
+
+class Parser(private val source: String) {
+    private var pos: Int = 0
+    private var errorMessage: String? = null
+    private var errorPos: Int = 0
+
+    fun parse(): ParseResult {
+        val expr = expression()
+        val err = errorMessage
+        if (err != null) return ParseResult.Err(err, errorPos)
+        skipSpaces()
+        if (pos < source.length) {
+            return ParseResult.Err("Unexpected '${source[pos]}'", pos)
+        }
+        return ParseResult.Ok(expr)
+    }
+
+    private fun fail(message: String, at: Int): Expr {
+        if (errorMessage == null) {
+            errorMessage = message
+            errorPos = at
+        }
+        return Expr.Num(0.0)
+    }
+
+    private fun expression(): Expr {
+        var left = term()
+        while (errorMessage == null) {
+            if (match('+')) {
+                left = Expr.Binary('+', left, term())
+            } else if (match('-')) {
+                left = Expr.Binary('-', left, term())
+            } else {
+                return left
+            }
+        }
+        return left
+    }
+
+    private fun term(): Expr {
+        var left = factor()
+        while (errorMessage == null) {
+            if (match('*')) {
+                left = Expr.Binary('*', left, factor())
+            } else if (match('/')) {
+                left = Expr.Binary('/', left, factor())
+            } else {
+                return left
+            }
+        }
+        return left
+    }
+
+    private fun factor(): Expr {
+        if (match('-')) return Expr.Neg(factor())
+        val base = primary()
+        return if (match('^')) Expr.Binary('^', base, factor()) else base
+    }
+
+    private fun primary(): Expr {
+        skipSpaces()
+        val start = pos
+        val c = peek() ?: return fail("Unexpected end of input", pos)
+        if (c == '(') {
+            pos += 1
+            val inner = expression()
+            expect(')')
+            return inner
+        }
+        if (isAsciiDigit(c) || c == '.') {
+            while (true) {
+                val p = peek()
+                if (p != null && (isAsciiDigit(p) || p == '.')) {
+                    pos += 1
+                } else {
+                    break
+                }
+            }
+            val text = source.substring(start, pos)
+            val value = text.toDoubleOrNull()
+                ?: return fail("Invalid number '$text'", start)
+            return Expr.Num(value)
+        }
+        if (isAsciiLetter(c)) {
+            while (true) {
+                val p = peek()
+                if (p != null && isAsciiLetterOrDigit(p)) {
+                    pos += 1
+                } else {
+                    break
+                }
+            }
+            val name = source.substring(start, pos)
+            return if (match('(')) Expr.Call(name, arguments()) else Expr.Var(name)
+        }
+        return fail("Unexpected '$c'", pos)
+    }
+
+    private fun arguments(): List<Expr> {
+        val args = mutableListOf<Expr>()
+        if (match(')')) return args
+        while (errorMessage == null) {
+            args.add(expression())
+            if (!match(',')) break
+        }
+        expect(')')
+        return args
+    }
+
+    private fun peek(): Char? = source.getOrNull(pos)
+
+    private fun match(c: Char): Boolean {
+        skipSpaces()
+        if (peek() != c) return false
+        pos += 1
+        return true
+    }
+
+    private fun expect(c: Char) {
+        if (!match(c)) {
+            fail("Expected '$c'", pos)
+        }
+    }
+
+    private fun skipSpaces() {
+        while (true) {
+            val p = peek()
+            if (p != null && p.isWhitespace()) {
+                pos += 1
+            } else {
+                break
+            }
+        }
+    }
+}
+
+private val knownFunctions: Map<String, Int> = mapOf(
+    "sqrt" to 1,
+    "min" to 2,
+    "max" to 3,
+    "avg" to 4,
+)
+
+fun evaluate(expr: Expr, variables: Map<String, Double>): EvalResult {
+    when (expr) {
+        is Expr.Num -> return EvalResult.Ok(expr.value)
+        is Expr.Var -> {
+            val found = variables[expr.name]
+            if (found == null) {
+                return EvalResult.Err("Unknown variable '${expr.name}'")
+            }
+            return EvalResult.Ok(found)
+        }
+        is Expr.Neg -> {
+            return when (val inner = evaluate(expr.operand, variables)) {
+                is EvalResult.Ok -> EvalResult.Ok(-inner.value)
+                is EvalResult.Err -> inner
+            }
+        }
+        is Expr.Binary -> {
+            val leftRes = evaluate(expr.left, variables)
+            if (leftRes is EvalResult.Err) return leftRes
+            val left = (leftRes as EvalResult.Ok).value
+            val rightRes = evaluate(expr.right, variables)
+            if (rightRes is EvalResult.Err) return rightRes
+            val right = (rightRes as EvalResult.Ok).value
+            return when (expr.op) {
+                '+' -> EvalResult.Ok(left + right)
+                '-' -> EvalResult.Ok(left - right)
+                '*' -> EvalResult.Ok(left * right)
+                '/' -> if (right == 0.0) {
+                    EvalResult.Err("Division by zero")
+                } else {
+                    EvalResult.Ok(left / right)
+                }
+                '^' -> EvalResult.Ok(simplePow(left, right))
+                else -> EvalResult.Err("Unknown operator '${expr.op}'")
+            }
+        }
+        is Expr.Call -> {
+            val kind = knownFunctions[expr.function]
+            if (kind == null) {
+                return EvalResult.Err("Unknown function '${expr.function}'")
+            }
+            val evaluated = expr.args.map { evaluate(it, variables) }
+            val firstErr = evaluated.firstOrNull { it is EvalResult.Err }
+            if (firstErr is EvalResult.Err) return firstErr
+            val args = evaluated.map { (it as EvalResult.Ok).value }
+            if (args.isEmpty()) {
+                return EvalResult.Err("'${expr.function}' needs an argument")
+            }
+            return when (kind) {
+                1 -> EvalResult.Ok(simpleSqrt(args.first()))
+                2 -> EvalResult.Ok(args.min())
+                3 -> EvalResult.Ok(args.max())
+                4 -> EvalResult.Ok(args.fold(0.0) { acc, x -> acc + x } / args.size)
+                else -> EvalResult.Err("Unknown function '${expr.function}'")
+            }
+        }
+    }
+}
+
+fun variablesOf(expr: Expr): Set<String> = when (expr) {
+    is Expr.Num -> emptySet()
+    is Expr.Var -> setOf(expr.name)
+    is Expr.Neg -> variablesOf(expr.operand)
+    is Expr.Binary -> variablesOf(expr.left) + variablesOf(expr.right)
+    is Expr.Call -> expr.args.flatMap { variablesOf(it) }.toSet()
+}
+
+fun runLine(line: String, variables: MutableMap<String, Double>): String {
+    val name = line.substringBefore('=', missingDelimiterValue = "").trim()
+    val source = if (name.isEmpty()) line else line.substringAfter('=')
+    return when (val parsed = Parser(source).parse()) {
+        is ParseResult.Err -> "parse error at ${parsed.position}: ${parsed.message}"
+        is ParseResult.Ok -> {
+            val expr = parsed.expr
+            when (val res = evaluate(expr, variables)) {
+                is EvalResult.Err -> "error: ${res.message}"
+                is EvalResult.Ok -> {
+                    val value = res.value
+                    if (name.isEmpty()) {
+                        "$value"
+                    } else {
+                        variables[name] = value
+                        val sorted = variablesOf(expr).sorted().joinToString()
+                        val inputs = if (sorted.isEmpty()) "constants" else sorted
+                        "$name = $value (from $inputs)"
+                    }
+                }
+            }
+        }
+    }
+}
+
+fun main() {
+    val variables = mutableMapOf("pi" to 3.141592653589793)
+    val lines = listOf(
+        "radius = 2",
+        "area = pi * radius ^ 2",
+        "max(area, 10) / (1 + 1)",
+        "sqrt(16) + -3 * (2 - 5)",
+        "2 * (3 + ",
+        "height * 2",
+        "1 / (radius - 2)",
+        "min()",
+        "min(area, 10)",
+        "avg(10, 20, 30)",
+    )
+    for (line in lines) {
+        println("$line  =>  ${runLine(line, variables)}")
+    }
+    println("defined: ${variables.keys.sorted().joinToString()}")
+}

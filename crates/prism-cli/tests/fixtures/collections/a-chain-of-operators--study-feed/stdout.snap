@@ -1,0 +1,8 @@
+before load find(1)=null
+posts=30
+byAuthor={Ada=8, Grace=8, Linus=7, Barbara=7}
+top: Post #27 by Linus (499 likes)
+top: Post #13 by Ada (481 likes)
+top: Post #26 by Grace (462 likes)
+find(7)=Post #7 by Linus len=239 url=https://picsum.photos/seed/7/600/400
+find(99)=null

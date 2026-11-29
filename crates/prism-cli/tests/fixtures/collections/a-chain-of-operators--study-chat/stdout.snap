@@ -1,0 +1,7 @@
+empty: size=0 nonEmpty=false lastIndex=-1 last=null
+7 messages nonEmpty=true lastIndex=6
+counts=[(Ada, 3), (You, 2), (Grace, 2)]
+Ada -> 3
+You -> 2
+Grace -> 2
+Last message: Ada: Can we talk tomorrow? at 09:10

@@ -1,0 +1,100 @@
+// expect: ok
+// run: 0
+import /prism/collections/for_each
+import /prism/collections/group_by
+import /prism/collections/last
+import /prism/collections/list_of
+import /prism/collections/map_values
+import /prism/collections/mutable_list_of
+import /prism/collections/sorted
+import /prism/collections/to_map
+import /prism/core
+import /prism/core/pair
+import /prism/text/is_blank
+import /prism/text/pad
+import /prism/text/trim
+
+// The collection lines of `docs/design/studies/user-code-samples/chat.kt` that `kotlin-collections`
+// makes writable (`listOf`, `List` view over `MutableList`, `groupBy`/`mapValues`/`toList`/
+// `sortedByDescending` standing for `groupingBy().eachCount()`, `size`, `isNotEmpty`, `lastIndex`,
+// destructuring `forEach`, `lastOrNull`), verified byte-for-byte against Kotlin 2.1.10.
+data class Message(val id: Long, val author: String, val text: String, val sentAt: Long)
+
+private val Me = "You"
+private val Contact = "Ada"
+private val Replies = listOf(
+    "Sounds good!",
+    "Tell me more.",
+    "On my way.",
+    "Can we talk tomorrow?",
+)
+
+class ChatViewModel {
+    private val _messages: MutableList<Message> = mutableListOf()
+    val messages: List<Message> get() = _messages
+
+    var draft: String = ""
+        private set
+
+    val messageCounts: List<Pair<String, Int>>
+        get() = _messages
+            .groupBy { it.author }
+            .mapValues { it.value.size }
+            .toList()
+            .sortedByDescending { it.second }
+
+    private var nextId: Long = 1L
+
+    fun onDraftChange(text: String) {
+        draft = text
+    }
+
+    fun send(sentAt: Long) {
+        val text = draft.trim()
+        if (text.isEmpty()) return
+        val id = nextId
+        nextId += 1L
+        _messages.add(Message(id, Me, text, sentAt))
+        draft = ""
+    }
+
+    fun receive(author: String, replyIndex: Int, sentAt: Long) {
+        val id = nextId
+        nextId += 1L
+        _messages.add(Message(id, author, Replies[replyIndex % Replies.size], sentAt))
+    }
+}
+
+fun formatTime(sentAt: Long): String {
+    val minutes = sentAt / 60000L % (24L * 60L)
+    val hh = (minutes / 60L).toString().padStart(2, '0')
+    val mm = (minutes % 60L).toString().padStart(2, '0')
+    return "$hh:$mm"
+}
+
+fun main() {
+    val vm = ChatViewModel()
+    println("empty: size=${vm.messages.size} nonEmpty=${vm.messages.isNotEmpty()} lastIndex=${vm.messages.lastIndex} last=${vm.messages.lastOrNull()}")
+
+    vm.onDraftChange("   ")
+    vm.send(545L * 60000L)
+    vm.onDraftChange("  Hello Ada!  ")
+    vm.send(545L * 60000L)
+    vm.receive(Contact, 0, 546L * 60000L)
+    vm.receive(Contact, 1, 547L * 60000L)
+    vm.onDraftChange("Working on collections.")
+    vm.send(548L * 60000L)
+    vm.receive("Grace", 2, 549L * 60000L)
+    vm.receive("Grace", 0, 549L * 60000L)
+    vm.receive(Contact, 3, 550L * 60000L)
+
+    println("${vm.messages.size} messages nonEmpty=${vm.messages.isNotEmpty()} lastIndex=${vm.messages.lastIndex}")
+    println("counts=${vm.messageCounts}")
+    vm.messageCounts.forEach { (author, count) ->
+        println("$author -> $count")
+    }
+    val latest = vm.messages.lastOrNull()
+    if (latest != null) {
+        println("Last message: ${latest.author}: ${latest.text} at ${formatTime(latest.sentAt)}")
+    }
+}

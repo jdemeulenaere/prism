@@ -1,0 +1,11 @@
+radius = 2  =>  radius = 2.0 (from constants)
+area = pi * radius ^ 2  =>  area = 12.566370614359172 (from pi, radius)
+max(area, 10) / (1 + 1)  =>  6.283185307179586
+sqrt(16) + -3 * (2 - 5)  =>  13.0
+2 * (3 +   =>  parse error at 9: Unexpected end of input
+height * 2  =>  error: Unknown variable 'height'
+1 / (radius - 2)  =>  error: Division by zero
+min()  =>  error: 'min' needs an argument
+min(area, 10)  =>  10.0
+avg(10, 20, 30)  =>  20.0
+defined: area, pi, radius

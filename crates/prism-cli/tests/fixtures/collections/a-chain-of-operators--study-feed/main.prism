@@ -1,0 +1,96 @@
+// expect: ok
+// run: 0
+import /prism/collections/first
+import /prism/collections/group_by
+import /prism/collections/list_of
+import /prism/collections/map_values
+import /prism/collections/mutable_list_of
+import /prism/collections/sorted
+import /prism/collections/take
+import /prism/core
+import /prism/text/pad
+import /prism/text/trim
+
+// The collection lines of `docs/design/studies/user-code-samples/feed.kt` that `kotlin-collections`
+// makes writable (`listOf`, `Authors[index % Authors.size]`, `List<Post>` in a sealed `data class`
+// and in a function parameter, `posts?.firstOrNull { it.id == id }`), verified byte-for-byte
+// against Kotlin 2.1.10.
+data class Post(
+    val id: Int,
+    val author: String,
+    val title: String,
+    val body: String,
+    val imageUrl: String,
+    val likes: Int,
+)
+
+interface PostsRepository {
+    fun loadPosts(): List<Post>
+}
+
+private val Authors = listOf("Ada", "Grace", "Linus", "Barbara")
+
+class FakePostsRepository : PostsRepository {
+    override fun loadPosts(): List<Post> {
+        val result = mutableListOf<Post>()
+        for (index in 0..<30) {
+            val id = index + 1
+            result.add(
+                Post(
+                    id = id,
+                    author = Authors[index % Authors.size],
+                    title = "Post #$id",
+                    body = "Everything worth knowing about topic $id. ".repeat(6).trim(),
+                    imageUrl = "https://picsum.photos/seed/$id/600/400",
+                    likes = id * 37 % 500,
+                ),
+            )
+        }
+        return result
+    }
+}
+
+sealed interface FeedUiState {
+    data object Loading : FeedUiState
+    data class Success(val posts: List<Post>, val isRefreshing: Boolean = false) : FeedUiState
+    data class Error(val message: String) : FeedUiState
+}
+
+class FeedViewModel(private val repository: PostsRepository) {
+    var uiState: FeedUiState = FeedUiState.Loading
+        private set
+
+    fun refresh() {
+        val current = uiState
+        uiState = when (current) {
+            is FeedUiState.Success -> current.copy(isRefreshing = true)
+            else -> FeedUiState.Loading
+        }
+        uiState = FeedUiState.Success(repository.loadPosts())
+    }
+
+    fun findPost(id: Int): Post? =
+        (uiState as? FeedUiState.Success)?.posts?.firstOrNull { it.id == id }
+}
+
+fun summarizePostList(posts: List<Post>) {
+    println("posts=${posts.size}")
+    println("byAuthor=${posts.groupBy { it.author }.mapValues { it.value.size }}")
+    val top3 = posts.sortedByDescending { it.likes }.take(3)
+    for (p in top3) {
+        println("top: ${p.title} by ${p.author} (${p.likes} likes)")
+    }
+}
+
+fun main() {
+    val vm = FeedViewModel(FakePostsRepository())
+    println("before load find(1)=${vm.findPost(1)}")
+    vm.refresh()
+    val state = vm.uiState
+    if (state is FeedUiState.Success) {
+        summarizePostList(state.posts)
+    }
+    val found = vm.findPost(7)
+    println("find(7)=${found?.title} by ${found?.author} len=${found?.body?.length} url=${found?.imageUrl}")
+    println("find(99)=${vm.findPost(99)}")
+}

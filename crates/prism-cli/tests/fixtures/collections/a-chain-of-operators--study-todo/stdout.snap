@@ -1,0 +1,9 @@
+count=4 left=2
+All: 1:Buy milk(true), 2:Write tests(false), 3:Ship collections(true), 4:Refactor(false)
+Active: 2:Write tests(false), 4:Refactor(false)
+Done: 1:Buy milk(true), 3:Ship collections(true)
+after remove: count=3 left=1
+after clearCompleted: count=1 left=1
+All: 4:Refactor(false)
+Active: 4:Refactor(false)
+Done: 

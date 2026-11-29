@@ -1,0 +1,97 @@
+// expect: ok
+// run: 0
+import /prism/collections/count
+import /prism/collections/filter
+import /prism/collections/for_each
+import /prism/collections/join_to_string
+import /prism/collections/mutable_list_of
+import /prism/collections/remove_all
+import /prism/core
+import /prism/text/is_blank
+import /prism/text/trim
+
+// The collection lines of `docs/design/studies/user-code-samples/todo.kt` that `kotlin-collections`
+// makes writable (`List` view over a `MutableList`, `filter`, `count`, `add`, `remove`,
+// `removeAll`, `TodoFilter.entries.forEach`), verified byte-for-byte against Kotlin 2.1.10.
+class TodoItem(val id: Int, val title: String, initialDone: Boolean = false) {
+    var done: Boolean = initialDone
+}
+
+enum class TodoFilter(val label: String) {
+    All("All"),
+    Active("Active"),
+    Done("Done");
+
+    fun shows(item: TodoItem): Boolean = when (this) {
+        All -> true
+        Active -> !item.done
+        Done -> item.done
+    }
+}
+
+class TodoViewModel {
+    private val _todos: MutableList<TodoItem> = mutableListOf()
+    val todos: List<TodoItem> get() = _todos
+
+    var filter: TodoFilter = TodoFilter.All
+        private set
+
+    val visibleTodos: List<TodoItem> get() = _todos.filter { filter.shows(it) }
+    val itemsLeft: Int get() = _todos.count { !it.done }
+
+    private var nextId: Int = 1
+
+    fun add(title: String) {
+        val trimmed = title.trim()
+        if (trimmed.isEmpty()) return
+        val id = nextId
+        nextId += 1
+        _todos.add(TodoItem(id, trimmed))
+    }
+
+    fun toggle(item: TodoItem) {
+        item.done = !item.done
+    }
+
+    fun remove(item: TodoItem) {
+        _todos.remove(item)
+    }
+
+    fun clearCompleted() {
+        _todos.removeAll { it.done }
+    }
+
+    fun select(filter: TodoFilter) {
+        this.filter = filter
+    }
+}
+
+fun formatVisible(items: List<TodoItem>): String =
+    items.joinToString(", ") { "${it.id}:${it.title}(${it.done})" }
+
+fun main() {
+    val viewModel = TodoViewModel()
+    viewModel.add("  Buy milk  ")
+    viewModel.add("   ")
+    viewModel.add("Write tests")
+    viewModel.add("Ship collections")
+    viewModel.add("Refactor")
+    viewModel.toggle(viewModel.todos[0])
+    viewModel.toggle(viewModel.todos[2])
+
+    println("count=${viewModel.todos.size} left=${viewModel.itemsLeft}")
+    TodoFilter.entries.forEach { f ->
+        viewModel.select(f)
+        println("${f.label}: ${formatVisible(viewModel.visibleTodos)}")
+    }
+
+    viewModel.remove(viewModel.todos[1])
+    println("after remove: count=${viewModel.todos.size} left=${viewModel.itemsLeft}")
+
+    viewModel.clearCompleted()
+    println("after clearCompleted: count=${viewModel.todos.size} left=${viewModel.itemsLeft}")
+    TodoFilter.entries.forEach { f ->
+        viewModel.select(f)
+        println("${f.label}: ${formatVisible(viewModel.visibleTodos)}")
+    }
+}
