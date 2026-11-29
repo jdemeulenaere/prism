@@ -1310,3 +1310,86 @@ fn two_promoting_shares_of_same_frame_closure_run_and_free_cleanly() {
     assert_eq!(res_owning, 206);
     assert_eq!(allocs_owning, 5);
 }
+
+/// Regression for passing a borrowing closure to a constructor's or `#init`'s plain
+/// (non-`escaping`) function parameter: `Runner { x += 1 }`, `Sub { x += 10 }`, and a
+/// secondary constructor forwarding a borrowing closure through `super({ ... })`.
+#[test]
+fn borrowing_closure_passed_to_plain_constructor_and_super_init_is_balanced() {
+    let source = "
+        class Runner(f: () -> Unit) {
+            init {
+                f()
+            }
+        }
+        open class OpenBase(f: () -> Unit) {
+            init {
+                f()
+            }
+        }
+        class Sub(f: () -> Unit) : OpenBase(f)
+        class Box(var value: Int)
+        class SubSuper(b: &Box) : OpenBase({ b.value += 100 })
+        fun forward(f: () -> Unit) {
+            val r = Runner(f)
+        }
+        fun runAll(): Int {
+            var x = 0
+            val r = Runner { x += 1 }
+            val s = Sub { x += 10 }
+            forward { x += 1000 }
+            val b = Box(0)
+            val k = SubSuper(&b)
+            return x + b.value
+        }
+    ";
+    let mir = lower_source(source);
+    for mode in [Mode::all(), Mode::naive()] {
+        let counted = count_file(&mir, &mode, &Decisions::default());
+        let validation = counted.validate();
+        assert!(
+            validation.is_empty(),
+            "mode {:?}: counted.validate() failed: {:?}\n{}",
+            mode,
+            validation,
+            counted.dump()
+        );
+        for (id, body) in counted.bodies.iter() {
+            let recorded = crate::record_candidates(body, &counted.types);
+            let violations = verify_counted(&counted, id, Some(&recorded), &crate::external_raises);
+            assert!(
+                violations.is_empty(),
+                "mode {:?}, {:?}: {}\n{}",
+                mode,
+                body.owner,
+                violations.join("\n"),
+                counted.dump()
+            );
+        }
+    }
+
+    let counted = count_file(&mir, &Mode::all(), &Decisions::default());
+    let mut files = crate::test_support::lower_files(&crate::test_support::bundled(&[]));
+    files.push(counted);
+    let program = crate::Program::compile(&files).expect("compile");
+    prism_runtime::unwind::hold_role_on_this_thread();
+    let run_all: extern "C" fn() -> i32 = unsafe {
+        std::mem::transmute_copy(
+            &program
+                .function_address("main::runAll")
+                .expect("runAll symbol"),
+        )
+    };
+    let _lock = prism_runtime::test_lock();
+    prism_runtime::start(Vec::new(), true);
+    let result = run_all();
+    let statistics = prism_runtime::allocation_statistics();
+    assert_eq!(prism_runtime::finish(), 0);
+    prism_runtime::start(Vec::new(), false);
+    assert_eq!(result, 1111);
+    assert_eq!(
+        statistics.live_allocations, 0,
+        "leaked allocations: {:?}",
+        statistics
+    );
+}

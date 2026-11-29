@@ -1,0 +1,36 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Runner(f: () -> Unit) {
+    init {
+        f()
+    }
+}
+
+open class OpenBase(f: () -> Unit) {
+    init {
+        f()
+    }
+}
+
+class Sub(f: () -> Unit) : OpenBase(f)
+
+class Box(var value: Int)
+
+class SubSuper(b: &Box) : OpenBase({ b.value += 100 })
+
+fun forward(f: () -> Unit) {
+    val r = Runner(f)
+}
+
+fun main() {
+    var x = 0
+    val r = Runner { x += 1 }
+    val s = Sub { x += 10 }
+    forward { x += 1000 }
+    val b = Box(0)
+    val k = SubSuper(&b)
+    println(x)
+    println(b.value)
+}

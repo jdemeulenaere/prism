@@ -6032,7 +6032,10 @@ pub(crate) fn check_function_values(file: &MirFile, body: &Body) -> Vec<String> 
             }
         }
         if let call @ TerminatorKind::Call {
-            callee, arguments, ..
+            callee,
+            arguments,
+            parameter_kinds,
+            ..
         } = &data.terminator.kind
         {
             let is_keep_value = matches!(callee, Callee::Composer(ComposerOperation::KeepValue(_)));
@@ -6054,7 +6057,17 @@ pub(crate) fn check_function_values(file: &MirFile, body: &Body) -> Vec<String> 
                 match argument {
                     Operand::Move(moved, _) => {
                         if let Some(local) = direct_local(moved) {
-                            if is_unpromoted_fn(local) {
+                            // Under Group 2's rules, a constructor or `#init` owns its
+                            // parameters (`OwnedParameters::All` / `AllButLast`) while a
+                            // non-`escaping` (`Plain`) function parameter still accepts a
+                            // borrowing closure moved directly (its `drop` ignores `FRAME_BIT`).
+                            let plain_convention_param = follows_conventions(callee)
+                                && parameter_kinds
+                                    .get(position)
+                                    .is_some_and(|kind| !kind.is_escaping());
+                            if is_lent_or_framed_fn(local)
+                                || (is_borrowing(local) && !plain_convention_param)
+                            {
                                 violations.push(format!(
                                     "bb{}: passes the lent, frame, or borrowing function value _{} to an owned parameter without a promoting share",
                                     block.0, local.0
@@ -6636,15 +6649,7 @@ mod tests {
         let fn_ty = Type::function(false, Vec::new(), Type::Int);
         let mut closure_locals = prism_typed_tree::Arena::new();
         let ret = closure_locals.alloc(local(Type::Int, LocalKind::Return, None));
-        let cap_ty = if borrowing {
-            Type::Reference {
-                mutable: false,
-                inner: Box::new(Type::Int),
-            }
-        } else {
-            Type::Int
-        };
-        closure_locals.alloc(local(cap_ty, LocalKind::Capture, Some("a")));
+        closure_locals.alloc(local(Type::Int, LocalKind::Capture, Some("a")));
         let mut closure_blocks = prism_typed_tree::Arena::new();
         closure_blocks.alloc(BasicBlock {
             statements: vec![statement(StatementKind::Assign(
@@ -7108,6 +7113,119 @@ mod tests {
                 violations
             );
             assert!(!file.validate().is_empty());
+        }
+
+        // 9. Moving a borrowing closure to a constructor's `Plain` (non-`escaping`) owned
+        //    parameter is allowed under Group 2's rules (`Runner { x += 1 }`); moving to an
+        //    `escaping` parameter, moving to an owned `Callee::External`, or copying to any
+        //    owned parameter must still be rejected.
+        for (case, callee, parameter_kind, use_copy, expect_ok) in [
+            (
+                "plain-ctor-move",
+                Callee::Function(DeclarationPath::new("main", "Runner")),
+                prism_ast::ParameterKind::Plain,
+                false,
+                true,
+            ),
+            (
+                "escaping-ctor-move",
+                Callee::Function(DeclarationPath::new("main", "Holder")),
+                prism_ast::ParameterKind::Escaping,
+                false,
+                false,
+            ),
+            (
+                "external-owned-move",
+                Callee::External(DeclarationPath::new("main", "take_fn_owned")),
+                prism_ast::ParameterKind::Plain,
+                false,
+                false,
+            ),
+            (
+                "plain-ctor-copy",
+                Callee::Function(DeclarationPath::new("main", "Runner")),
+                prism_ast::ParameterKind::Plain,
+                true,
+                false,
+            ),
+        ] {
+            let (mut file, fn_ty, closure_id) = counted_closure_file(true);
+            let body = &mut file.bodies[BodyId(0)];
+            body.argument_count = 1;
+            body.locals = prism_typed_tree::Arena::new();
+            let ret = body
+                .locals
+                .alloc(local(Type::Unit, LocalKind::Return, None));
+            let arg = body
+                .locals
+                .alloc(local(Type::Int, LocalKind::Argument, Some("a")));
+            let closure = body
+                .locals
+                .alloc(local(fn_ty.clone(), LocalKind::Temporary, Some("f")));
+            body.lent_locals = vec![false, false, false];
+            let operand = if use_copy {
+                Operand::Copy(Place::local(closure), Span::default())
+            } else {
+                Operand::Move(Place::local(closure), Span::default())
+            };
+            body.blocks = prism_typed_tree::Arena::new();
+            body.blocks.alloc(BasicBlock {
+                statements: vec![
+                    statement(StatementKind::StorageLive(closure)),
+                    statement(StatementKind::Assign(
+                        Place::local(closure),
+                        Box::new(Rvalue::Closure {
+                            body: closure_id,
+                            captures: vec![Capture::Borrowed(Place::local(arg))],
+                        }),
+                    )),
+                ],
+                terminator: terminator(TerminatorKind::Call {
+                    callee,
+                    arguments: vec![operand],
+                    parameters: vec![fn_ty],
+                    parameter_kinds: vec![parameter_kind],
+                    type_arguments: Vec::new(),
+                    destination: Place::local(ret),
+                    target: Some(BlockId(1)),
+                    is_compose: false,
+                    owned_parameters: OwnedParameters::All,
+                }),
+            });
+            body.blocks.alloc(BasicBlock {
+                statements: vec![statement(StatementKind::StorageDead(closure))],
+                terminator: terminator(TerminatorKind::Return),
+            });
+            let violations = verify_counted(&file, BodyId(0), None, &none);
+            let validation = file.validate();
+            if expect_ok {
+                assert!(
+                    violations.is_empty(),
+                    "{}: expected clean check_function_values, got: {:?}",
+                    case,
+                    violations
+                );
+                assert!(
+                    validation.is_empty(),
+                    "{}: expected clean validate(), got: {:?}",
+                    case,
+                    validation
+                );
+            } else {
+                assert!(
+                    violations.iter().any(|v| v.contains(
+                        "passes the lent, frame, or borrowing function value _2 to an owned parameter"
+                    )),
+                    "{}: expected owned-parameter rejection, got: {:?}",
+                    case,
+                    violations
+                );
+                assert!(
+                    !validation.is_empty(),
+                    "{}: expected validate() to reject",
+                    case
+                );
+            }
         }
     }
 }
