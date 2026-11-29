@@ -1079,6 +1079,19 @@ fn building_and_calling_closures_allocates_nothing() {
 }
 
 #[test]
+fn inline_forwarding_and_nullable_allocates_nothing() {
+    let program = compile(
+        "inline fun leaf(f: () -> Unit) { f() }\n\
+         inline fun leafOpt(f: (() -> Unit)?) { if (f != null) f() }\n\
+         inline fun outer(f: () -> Unit) { leaf(f); leafOpt(f) }\n\
+         fun f(n: Int): Int { var sum = 0; var i = 0; while (i < n) { outer { sum += 1 }; i += 1 }; return sum }\n",
+    );
+    let f: IntToInt = function(&program, "main::f");
+    let allocations = checked(|| assert_eq!(f(5), 10));
+    assert_eq!(allocations, 0);
+}
+
+#[test]
 fn a_repointed_closure_slot_is_followed() {
     // The scenario "A repointed closure slot is followed" of the `code-generation` spec: the
     // first closure's values call through its slot, so after the slot is pointed at the second

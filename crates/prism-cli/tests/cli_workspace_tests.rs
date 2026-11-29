@@ -1613,7 +1613,7 @@ fun main() {
 class Keeper(val first: Todo) {
     var onDone: ((Todo) -> Unit)? = null
 
-    fun keep(callback: (Todo) -> Unit) {
+    inline fun keep(callback: (Todo) -> Unit) {
         onDone = callback
     }
 
@@ -1645,7 +1645,7 @@ fun main() {
     let stderr = check("borrowed.prism", borrowed);
     for expected in [
         "   = help: take 'todo' as a reference parameter ('&Todo') so that the result can borrow the caller's value\n",
-        "   = help: declare it as 'callback: escaping (Todo) -> Unit' if the function may keep it\n",
+        "   = help: add 'noinline' to 'callback' so it can be kept or passed as a value: 'noinline callback: ...'\n",
         "   = help: return the value itself instead of a borrow of it: a clone of it, or the object that holds it\n",
     ] {
         assert!(stderr.contains(expected), "missing {:?} in\n{}", expected, stderr);

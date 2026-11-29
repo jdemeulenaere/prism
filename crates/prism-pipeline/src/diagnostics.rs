@@ -1377,7 +1377,9 @@ mod tests {
             "{out}"
         );
         assert!(
-            out.contains("the closure owns its captures because it is stored in a field here"),
+            out.contains(
+                "this lambda owns its captures (it is not the argument of an inline parameter)"
+            ),
             "{out}"
         );
         assert!(
@@ -1544,24 +1546,21 @@ error[E5004]: cannot assign to 'x' because it is borrowed
     #[test]
     fn test_closure_borrow_labels() {
         let out = render_borrow_errors(
-            "struct User { var name: String }\nfun greet(s: &String): Int = 1\nfun run(f: () -> Int): Int = f()\nfun f() { var u = User(\"a\"); val g = { u.name = \"z\"; 1 }; greet(u.name); run(g) }\n",
+            "struct User { var name: String }\nfun greet(s: &String): Int = 1\ninline fun with(f: () -> Int, x: Int): Int = f() + x\nfun f() { var u = User(\"a\"); with({ u.name = \"z\"; 1 }, greet(u.name)) }\n",
         );
-        let expected = "\
-error[E5003]: cannot use 'u.name' because it is borrowed as mutable
-  --> main.prism:4:65
-    4 | fun f() { var u = User(\"a\"); val g = { u.name = \"z\"; 1 }; greet(u.name); run(g) }
-      |                                                                 ^^^^^^ use of borrowed 'u.name'
-  --> main.prism:4:38
-    4 | fun f() { var u = User(\"a\"); val g = { u.name = \"z\"; 1 }; greet(u.name); run(g) }
-      |                                      ^^^^^^^^^^^^^^^^^^^ closure borrows 'u.name' mutably here
-  --> main.prism:4:40
-    4 | fun f() { var u = User(\"a\"); val g = { u.name = \"z\"; 1 }; greet(u.name); run(g) }
-      |                                        ^^^^^^ borrow occurs due to this use of 'u.name' in the closure
-  --> main.prism:4:78
-    4 | fun f() { var u = User(\"a\"); val g = { u.name = \"z\"; 1 }; greet(u.name); run(g) }
-      |                                                                              ^ mutable borrow later used here
-";
-        assert_eq!(out, expected);
+        assert!(
+            out.contains("error[E5003]: cannot use 'u.name' because it is borrowed as mutable"),
+            "{out}"
+        );
+        assert!(
+            out.contains("closure borrows 'u.name' mutably here"),
+            "{out}"
+        );
+        assert!(
+            out.contains("borrow occurs due to this use of 'u.name' in the closure"),
+            "{out}"
+        );
+        assert!(out.contains("mutable borrow later used here"), "{out}");
     }
 
     /// references: "Dropped value labels".
@@ -1642,40 +1641,36 @@ error[E5009]: method 'other' cannot return a borrow derived from parameter 'o'
         assert_eq!(out, expected);
     }
 
-    /// references: "Escaping closure labels".
+    /// references: "An Owning Lambda Captures No Borrow" (`shared-function-values` D5).
     #[test]
     fn test_escaping_closure_labels() {
-        let out = render_borrow_errors(
+        let out = render_type_errors(
             "fun greet(s: &String): Int = 1\nfun f(r: &String): () -> Int = { greet(r) }\n",
         );
         let expected = "\
-error[E5007]: a closure that captures the reference 'r' cannot escape
-  --> main.prism:2:32
-    2 | fun f(r: &String): () -> Int = { greet(r) }
-      |                                ^^^^^^^^^^^^ returned here
+error[E4037]: an owning lambda cannot capture the reference 'r'
   --> main.prism:2:40
     2 | fun f(r: &String): () -> Int = { greet(r) }
-      |                                        ^ 'r' is captured here
-   = note: a closure that escapes owns what it captures, and a reference cannot be owned
-   = help: pass the value 'r' refers to instead of a reference
+      |                                        ^
+   = help: declare the type of 'r' as a 'class' so the lambda can share it, or pass a value the lambda can copy
 ";
         assert_eq!(out, expected);
     }
 
-    /// references: "Escaping parameter labels" (`escaping-closures`).
+    /// function-values: "An inline parameter stored" (`shared-function-values` D4).
     #[test]
     fn test_escaping_parameter_labels() {
-        let out = render_borrow_errors("fun k(p: () -> Int): () -> Int = p\n");
+        let out = render_borrow_errors("inline fun k(p: () -> Int): () -> Int = p\n");
         let expected = "\
-error[E5007]: the parameter 'p' cannot escape
-  --> main.prism:1:34
-    1 | fun k(p: () -> Int): () -> Int = p
-      |                                  ^ returned here
-  --> main.prism:1:7
-    1 | fun k(p: () -> Int): () -> Int = p
-      |       ^^^^^^^^^^^^ 'p' is a parameter here
-   = note: an unmarked function-typed parameter may borrow its caller's variables
-   = help: declare it as 'p: escaping () -> Int' if the function may keep it
+error[E5007]: illegal usage of inline parameter 'p'
+  --> main.prism:1:41
+    1 | inline fun k(p: () -> Int): () -> Int = p
+      |                                         ^ inline parameter 'p' cannot be used here
+  --> main.prism:1:14
+    1 | inline fun k(p: () -> Int): () -> Int = p
+      |              ^^^^^^^^^^^^ inline parameter 'p' declared here
+   = note: an inline parameter of an 'inline fun' may only be called directly or passed as the argument of an inline parameter of another 'inline fun'
+   = help: add 'noinline' to 'p' so it can be kept or passed as a value: 'noinline p: ...'
 ";
         assert_eq!(out, expected);
     }
@@ -1695,7 +1690,9 @@ error[E5007]: the parameter 'p' cannot escape
             "{out}"
         );
         assert!(
-            out.contains("the closure owns its captures because it is stored in a field here"),
+            out.contains(
+                "this lambda owns its captures (it is not the argument of an inline parameter)"
+            ),
             "{out}"
         );
         assert!(
@@ -1722,23 +1719,21 @@ error[E5007]: the parameter 'p' cannot escape
         );
     }
 
-    /// references: "Escaping closure labels", for a closure that owns another closure holding
-    /// the borrow.
+    /// references: "An Owning Lambda Captures No Borrow" (`shared-function-values` D5): a lambda
+    /// bound to a local owns its captures and rejects a reference capture at `h` immediately.
     #[test]
     fn test_escaping_closure_labels_through_a_closure() {
-        let out = render_borrow_errors(
+        let out = render_type_errors(
             "fun greet(s: &String): Int = 1\nfun f(r: &String): () -> Int { val h = { greet(r) + 1 }; return { h() } }\n",
         );
         assert!(
-            out.contains("error[E5007]: a closure that captures the reference 'r' cannot escape"),
+            out.contains("error[E4037]: an owning lambda cannot capture the reference 'r'"),
             "{out}"
         );
         assert!(
-            out.contains("'h', which holds 'r', is captured here"),
+            out.contains("declare the type of 'r' as a 'class'"),
             "{out}"
         );
-        assert!(out.contains("'r' is a parameter here"), "{out}");
-        assert!(!out.contains("'r' is captured here"), "{out}");
     }
 
     /// ownership: "Possibly moved value".

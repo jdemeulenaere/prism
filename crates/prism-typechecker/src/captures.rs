@@ -946,7 +946,7 @@ impl<'a> Graph<'a> {
                 kept_reasons.get(index).and_then(|r| r.clone()).or_else(|| {
                     Some(reason(
                         self.body.expressions[closure.expression].span,
-                        OwnershipReasonKind::NotInlineArgument,
+                        OwnershipReasonKind::KeptByComposition,
                     ))
                 })
             } else {

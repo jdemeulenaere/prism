@@ -128,6 +128,12 @@ fn first_mutable_uses(file: &MirFile, known: &CaptureModes, id: BodyId) -> Vec<O
     let first = body.argument_count + 1;
     let mut uses: Vec<Option<Span>> = vec![None; body.capture_count];
     let mut record = |local: LocalId, span: Span| {
+        // A cell capture holds an immutable `Rc<T>` handle to a shared heap cell: writes go
+        // through the cell's dereference rather than mutating the caller's binding, so borrowing
+        // the cell handle never needs an exclusive capture.
+        if body.locals[local].is_cell {
+            return;
+        }
         let Some(index) = (local.0 as usize).checked_sub(first) else {
             return;
         };

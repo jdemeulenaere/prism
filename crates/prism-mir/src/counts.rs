@@ -262,15 +262,30 @@ pub fn classify_closure_locals(file: &MirFile, body: &Body) -> Vec<FrameClosureK
                             };
                             flags[of.local.0 as usize] |= bit;
                         }
-                        Rvalue::Closure { captures, .. } => {
-                            for capture in captures {
+                        Rvalue::Closure {
+                            body: closure,
+                            captures,
+                        } => {
+                            let modes = &file.bodies[*closure].capture_modes;
+                            for (index, capture) in captures.iter().enumerate() {
                                 match capture {
                                     Capture::Owned(operand) => {
                                         visit_operand_move(operand, &mut |local| {
                                             flags[local.0 as usize] |= MOVED_NON_LENDING;
                                         });
                                     }
-                                    Capture::Borrowed(of) | Capture::Pointer(of) => {
+                                    Capture::Borrowed(of) => {
+                                        let mutable = modes.get(index).is_none_or(|mode| {
+                                            *mode == crate::CaptureMode::Mutable
+                                        });
+                                        let bit = if mutable {
+                                            BORROWED | MUTABLY_BORROWED
+                                        } else {
+                                            BORROWED
+                                        };
+                                        flags[of.local.0 as usize] |= bit;
+                                    }
+                                    Capture::Pointer(of) => {
                                         flags[of.local.0 as usize] |= BORROWED;
                                     }
                                 }
@@ -5864,6 +5879,37 @@ fn check_lent(file: &MirFile, body: &Body, recorded: Option<&[bool]>) -> Vec<Str
                     "bb{}[{}] moves the lent {} into an owned position",
                     block.0, index, name
                 ));
+            }
+            if let Some(Statement {
+                kind: StatementKind::Assign(_, rvalue),
+                ..
+            }) = body.blocks[*block].statements.get(*index)
+            {
+                let mutably_aliased = match &**rvalue {
+                    Rvalue::Borrow {
+                        mutable: true,
+                        place,
+                        ..
+                    } => place.local == local && place.projections.is_empty(),
+                    Rvalue::Closure {
+                        body: closure,
+                        captures,
+                    } => captures.iter().enumerate().any(|(cap_idx, capture)| {
+                        matches!(capture, Capture::Borrowed(place)
+                            if place.local == local && place.projections.is_empty())
+                            && file.bodies[*closure]
+                                .capture_modes
+                                .get(cap_idx)
+                                .is_none_or(|mode| *mode == crate::CaptureMode::Mutable)
+                    }),
+                    _ => false,
+                };
+                if mutably_aliased {
+                    violations.push(format!(
+                        "bb{}[{}] mutably borrows or captures the lent {}, which could overwrite it without a drop",
+                        block.0, index, name
+                    ));
+                }
             }
         }
         let [(write_block, write_index, _)] = writes.as_slice() else {
