@@ -59,6 +59,17 @@ internal object EmptyIterator : Iterator<Nothing> {
     override fun next(): Nothing = prism_rt_raise_no_such_element("")
 }
 
+// Filters nulls out of a vararg's list over words, or gives the empty list when none remain.
+internal fun nonNullList(elements: List<Any?>): List<Any> {
+    if (elements.isEmpty()) return EmptyList
+    val out = ArrayList<Any>(0)
+    for (index in 0..<elements.size) {
+        val element = elements[index]
+        if (element != null) out.add(element)
+    }
+    return if (out.isEmpty()) EmptyList else out
+}
+
 // Raises `IndexOutOfBoundsException` for `index` in `0..<length`.
 @TrackCaller
 private external fun prism_rt_raise_index_out_of_bounds(index: Int, length: Int): Nothing

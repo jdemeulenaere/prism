@@ -36,7 +36,8 @@ internal class HashMapIterator<K, V, T>(
         advance(entry + 1)
         if (kind == 0) return map.keyWords.get(entry) as T
         if (kind == 1) return map.valueWords.get(entry) as T
-        return HashMapEntry(map, entry, map.keyWords.get(entry) as K) as T
+        val k = map.keyWords.get(entry) as K
+        return HashMapEntry(map, entry, k, map.valueWords.get(entry) as V) as T
     }
 
     override fun remove() {
@@ -48,18 +49,35 @@ internal class HashMapIterator<K, V, T>(
     }
 }
 
-// An entry of `map`: its value is the map's while the entry holds `key`.
+// An entry of `map`: tracks its slot across compactions and keeps its last value if removed.
 internal class HashMapEntry<K, V>(
     private val map: HashMap<K, V>,
-    private val entry: Int,
+    private var entry: Int,
     override val key: K,
+    private var cached: V,
 ) : MutableMap.MutableEntry<K, V> {
-    override val value: V get() = map.valueWords.get(entry) as V
+    private fun resolveEntry(): Int {
+        val slot = entry
+        if (slot >= 0 && slot < map.used && map.keyWords.get(slot) === key) return slot
+        val found = map.findEntry(key, hashOf(key))
+        entry = found
+        return found
+    }
+
+    override val value: V get() {
+        val slot = resolveEntry()
+        if (slot < 0) return cached
+        val current = map.valueWords.get(slot) as V
+        cached = current
+        return current
+    }
 
     override fun setValue(newValue: V): V {
-        val replaced = map.valueWords.get(entry)
-        map.valueWords.set(entry, newValue)
-        return replaced as V
+        val slot = resolveEntry()
+        val replaced = if (slot < 0) cached else map.valueWords.get(slot) as V
+        if (slot >= 0) map.valueWords.set(slot, newValue)
+        cached = newValue
+        return replaced
     }
 
     override fun equals(other: Any?): Boolean = entriesEqual(key, value, other)

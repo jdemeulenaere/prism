@@ -1,0 +1,50 @@
+// Shared empty set and map singletons (`EmptySet` and `EmptyMap`, Kotlin's).
+package prism.collections
+
+import {collection, iterator, list, maps, set, vararg_list}
+
+// The empty set, shared: `emptySet()` and 0-argument `setOf()` give it.
+internal object EmptySet : Set<Nothing> {
+    override val size: Int get() = 0
+
+    override fun isEmpty(): Boolean = true
+
+    override fun contains(element: Nothing): Boolean = false
+
+    override fun containsAll(elements: Collection<Nothing>): Boolean = elements.isEmpty()
+
+    override fun iterator(): Iterator<Nothing> = EmptyIterator
+
+    override fun equals(other: Any?): Boolean = other is Set<*> && other.isEmpty()
+
+    override fun hashCode(): Int = 0
+
+    override fun toString(): String = "[]"
+}
+
+// The empty map, shared: `emptyMap()` and 0-argument `mapOf()` give it.
+internal object EmptyMap : Map<Any?, Any?> {
+    override val size: Int get() = 0
+
+    override fun isEmpty(): Boolean = true
+
+    override fun containsKey(key: Any?): Boolean = false
+
+    override fun containsValue(value: Any?): Boolean = false
+
+    override fun get(key: Any?): Any? = null
+
+    override fun getOrDefault(key: Any?, defaultValue: Any?): Any? = defaultValue
+
+    override val keys: Set<Any?> get() = EmptySet
+
+    override val values: Collection<Any?> get() = EmptyList
+
+    override val entries: Set<Map.Entry<Any?, Any?>> get() = EmptySet
+
+    override fun equals(other: Any?): Boolean = other is Map<*, *> && other.isEmpty()
+
+    override fun hashCode(): Int = 0
+
+    override fun toString(): String = "{}"
+}

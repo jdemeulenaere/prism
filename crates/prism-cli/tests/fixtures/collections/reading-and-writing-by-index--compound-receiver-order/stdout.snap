@@ -1,0 +1,17 @@
+A1 old=[10, 25] now=[999]
+A2 r=20 old=[10, 21] now=[999]
+A3 r=21 old=[10, 21] now=[999]
+A4 old=[10, 77] now=[999]
+A5 old=[10, 25] now=[999]
+A6 old=[10, 25] now=[999]
+get-xs
+B1=[17]
+get-xs
+B2=17 [18]
+get-xs
+B3=19 [19]
+make-list
+C1=[103]
+C2=[[1, 6]]
+make-key
+C3=5

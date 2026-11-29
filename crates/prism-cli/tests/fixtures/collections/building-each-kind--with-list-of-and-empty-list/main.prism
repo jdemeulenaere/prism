@@ -4,8 +4,7 @@ import /prism/collections/{list_of, map_of, mutable_list_of, set_of}
 import /prism/core
 import /prism/core/pair
 
-// Exercises `listOf` and `emptyList` beside the mutable/set/map constructors (`listOfNotNull`
-// follows in group 6).
+// Exercises `listOf` and `emptyList` singleton identity beside the mutable/set/map constructors.
 fun main() {
     val a = listOf(1, 2)
     val b = mutableListOf<String>()

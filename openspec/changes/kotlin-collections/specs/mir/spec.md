@@ -1,11 +1,11 @@
 ## ADDED Requirements
 
-### Requirement: Array Operations Are Rvalues
-A `WordArray` or `IntArray` read, write and `size` MUST be MIR rvalues and statements of their own (`array_get`, `array_set`, `array_size`), over an operand of the array and an `Int` index; a read of a word array MUST give an owned share, a write MUST consume its value. Making, copying and filling arrays MUST be calls of runtime entries.
+### Requirement: Array Operations Are Built-In Calls
+A `WordArray` or `IntArray` read, write, `size`, construction, copy and fill MUST be MIR calls of array built-ins (`get`, `set`, `size`, `array`, `copyOf`, `copyInto`, `fill`); a read of a word array MUST give an owned share, and a write MUST take its value and release the replaced word.
 
 #### Scenario: An array read and write in MIR
 - **WHEN** `prism dump-mir` runs on a library test module whose function reads `a.get(i)` and writes `a.set(i, v)` of a `WordArray`
-- **THEN** the body holds an `array_get` and an `array_set` statement, and no call of a list built-in
+- **THEN** the body holds `call builtin set` and `call builtin get`, and no call of a list built-in
 
 ### Requirement: For Loops Over Interfaces Branch on ArrayList
 A `for` loop whose iterable's static type is `ArrayList` or an interface it implements MUST evaluate the iterable once, test its class once (`iterationForm`: `0` for `ArrayList`, `1` for a state list per `state-objects` D11) and build one loop whose head branches on it once an iteration: `arrayListLength` and `arrayListNext` on `ArrayList`, else `hasNext()` and `next()`, each test switching to the exit first, both writing one word unboxed once into a fresh iteration variable.
@@ -43,9 +43,9 @@ A vararg's elements MUST be evaluated in order into the words of its elements, p
 **Migration**: None.
 
 ### Requirement: List Operations Are Built-In Calls
-**Reason**: List operations are member calls; arrays have rvalues ("Array Operations Are Rvalues").
+**Reason**: List operations are member calls; array operations are built-in calls ("Array Operations Are Built-In Calls").
 **Migration**: Dumps show member calls of the interfaces.
 
 ### Requirement: Vararg Lists Are Built Before the Call
 **Reason**: Replaced by "Vararg Lists Are Built by the Library Before the Call".
-**Migration**: Dumps show a call of the builder instead of `builtin varargList`.
+**Migration**: Dumps show `call builtin varargList` over boxed words (and `call builtin varargSpread` for spreads), lowered by the backend to `/prism/collections/vararg_list`.

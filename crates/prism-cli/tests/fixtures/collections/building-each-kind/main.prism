@@ -1,0 +1,46 @@
+// expect: ok
+// run: 0
+import /prism/collections/{list_of, map_of, mutable_list_of, set_of}
+import /prism/core
+import /prism/core/pair
+
+fun main() {
+    val a = listOf(1, 2)
+    val b = mutableListOf<String>()
+    b.add("x")
+    val c = setOf(2, 1, 2)
+    val d = mapOf("k" to 1)
+    println("$a $b $c $d ${emptyList<Int>()} ${emptyMap<String, Int>()} ${listOfNotNull(1, null, 3)}")
+
+    // `listOfNotNull` edge cases.
+    val words = listOfNotNull("a", null, "b")
+    val allNull = listOfNotNull<Int>(null, null)
+    val none = listOfNotNull<String>()
+    val single = listOfNotNull(42)
+    val spread = listOfNotNull(*listOf(1, null, 2))
+    println("$words $allNull $none $single $spread ${allNull === emptyList<Int>()} ${none === emptyList<String>()}")
+
+    // Shared `EmptySet` singleton identity and behavior.
+    val es1 = emptySet<Int>()
+    val es2 = setOf<Int>()
+    val esStr: Any = emptySet<String>()
+    val esInt: Any = es1
+    val elInt: Any = emptyList<Int>()
+    println("${es1 === es2} ${esInt === esStr} ${es1 == mutableSetOf<Int>()} ${es1 == setOf(1)} ${esInt == elInt}")
+    val esStrTyped = emptySet<String>()
+    println("${es1.size} ${es1.isEmpty()} ${es1.contains(1)} ${esStrTyped.contains("a" + "b")} ${es1.containsAll(emptyList<Int>())} ${es1.containsAll(listOf(1))} ${es1.hashCode()} $es1")
+    var setCount = 0
+    for (x in es1) setCount += 1
+
+    // Shared `EmptyMap` singleton identity and behavior.
+    val em1 = emptyMap<String, Int>()
+    val em2 = mapOf<String, Int>()
+    val emAlt: Any = emptyMap<Int, String>()
+    val emAny: Any = em1
+    println("${em1 === em2} ${emAny === emAlt} ${em1 == mutableMapOf<String, Int>()} ${em1 == mapOf("a" to 1)} ${emAny == esInt}")
+    println("${em1.size} ${em1.isEmpty()} ${em1.containsKey("a")} ${em1.containsValue(1)} ${em1["a"]} ${em1.getOrDefault("a", 42)} ${emptyMap<String, String>().getOrDefault("a" + "b", "f" + "b")} ${em1.hashCode()} $em1")
+    println("${em1.keys === emptySet<String>()} ${em1.entries.isEmpty()} ${em1.values.isEmpty()}")
+    var mapCount = 0
+    for ((k, v) in em1) mapCount += 1
+    println("$setCount $mapCount")
+}

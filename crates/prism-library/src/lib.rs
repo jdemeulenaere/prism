@@ -110,6 +110,10 @@ pub const MODULES: &[(&str, &str)] = &[
         include_str!("../../../library/prism/collections/element_at.prism"),
     ),
     (
+        "prism/collections/empty",
+        include_str!("../../../library/prism/collections/empty.prism"),
+    ),
+    (
         "prism/collections/filter",
         include_str!("../../../library/prism/collections/filter.prism"),
     ),

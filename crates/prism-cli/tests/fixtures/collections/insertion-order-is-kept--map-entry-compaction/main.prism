@@ -1,0 +1,60 @@
+// expect: ok
+// run: 0
+import /prism/collections/{hash_map, linked_hash_map, map_of}
+import /prism/core
+import /prism/core/pair
+
+fun findEntryByKey(m: MutableMap<Int, String>, target: Int): MutableMap.MutableEntry<Int, String>? {
+    for (e in m.entries) {
+        if (e.key == target) return e
+    }
+    return null
+}
+
+fun findStringEntry(m: MutableMap<String, String>, target: String): MutableMap.MutableEntry<String, String>? {
+    for (e in m.entries) {
+        if (e.key == target) return e
+    }
+    return null
+}
+
+fun main() {
+    // Reproducer A: compaction shifts live entry from slot 7 into lower slot while slot 7 becomes null.
+    val m1 = HashMap<Int, String>()
+    for (i in 0..<8) m1[i] = "val-$i"
+    val e7 = findEntryByKey(m1, 7)
+    for (i in 0..<6) m1.remove(i)
+    m1[8] = "val-8"
+    m1[9] = "val-9"
+    if (e7 != null) {
+        println("A1=${e7.value}")
+        println("A2=${e7.setValue("updated-7")}")
+        println("A3=${e7.value} m=${m1[7]}")
+    }
+
+    // Reproducer B: compaction shifts key 6 to slot 0 and later puts place key 14 at slot 6.
+    val m2 = LinkedHashMap<Int, String>()
+    for (i in 0..<8) m2[i] = "v$i"
+    val e6 = findEntryByKey(m2, 6)
+    for (i in 0..<6) m2.remove(i)
+    for (i in 8..<16) m2[i] = "v$i"
+    if (e6 != null) {
+        println("B1=${e6.value}")
+        println("B2=${e6.setValue("UPDATED")}")
+        println("B3=${e6.value} m6=${m2[6]} m14=${m2[14]} str=$e6")
+    }
+
+    // Reproducer C: String keys across compaction, then reading/writing an entry after its key is removed.
+    val m3 = mutableMapOf<String, String>()
+    for (i in 0..<8) m3["k$i"] = "s$i"
+    val es7 = findStringEntry(m3, "k7")
+    for (i in 0..<6) m3.remove("k$i")
+    for (i in 8..<16) m3["k$i"] = "s$i"
+    if (es7 != null) {
+        println("C1=${es7.value}")
+        println("C2=${es7.setValue("new-7")} m7=${m3["k7"]} m14=${m3["k14"]}")
+        m3.remove("k7")
+        println("C3=${es7.value}")
+        println("C4=${es7.setValue("detached")} now=${es7.value} inMap=${m3["k7"]}")
+    }
+}

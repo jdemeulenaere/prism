@@ -19,7 +19,7 @@ A `for` loop, `xs[i]` or `xs.size` on a receiver whose static type is an interfa
 - **THEN** the MIR's loop branches on the built-in `iterationForm` (`mir`, "For Loops Over Interfaces Branch on ArrayList") and its read and size are interface calls, which the IR branches on a class test of `xs` into an inline load after the bounds check against the length and the length's load, and the interface call otherwise; the loop's step loads the count, compares it with the one read before the loop, and loads the element after the array's bounds check, with no other compare
 
 ### Requirement: Word Equality, Hash and Text Reach Overrides From Generated Code
-`==`, `hashCode()` and `toString()` on words in generated code MUST test identical words, immediates and null inline and call an object's descriptor entry from generated code, so that an error raised by a user's `equals`, `hashCode` or `toString` unwinds like any other; only the runtime's own Rust callers keep the protected call that ends the program on an error.
+`==`, `hashCode()` and `toString()` on words in generated code MUST allow an error raised by a user's `equals`, `hashCode` or `toString` override to unwind like any other: adapters invoked through the runtime's word operations (`prism_rt_word_equals`, `_equals_at`, `_hash`, `_to_string`, `_default_text`) MUST leave a raised error pending (`prism_rt_pend_error`), and the word operations MUST raise it last holding nothing. Only the runtime's own Rust callers keep the fatal boundary.
 
 #### Scenario: An equals that raises inside contains
 - **WHEN** `class Bad { override fun equals(other: Any?): Boolean = listOf<Int>()[0] == 0 }` is declared and a headless app's handler calls `listOf(Bad()).contains(Bad())`, and the script clicks twice

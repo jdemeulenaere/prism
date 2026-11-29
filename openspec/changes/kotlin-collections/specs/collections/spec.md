@@ -12,7 +12,7 @@ The library MUST declare `Iterator<out T>`, `MutableIterator<out T>`, `Iterable<
 - **THEN** the type checker emits `E4004`: `MutableList<E>` is invariant
 
 ### Requirement: The Collection Classes
-`/prism/collections/array_list` MUST declare `ArrayList<E> : MutableList<E>`, `/prism/collections/hash_map` `HashMap<K, V> : MutableMap<K, V>` and `LinkedHashMap<K, V>`, and `/prism/collections/hash_set` `HashSet<E> : MutableSet<E>` and `LinkedHashSet<E>`, each a generic class compiled once over words. A map or set MUST iterate its entries in the order their keys were first added; a key removed and added again goes last.
+`/prism/collections/array_list` MUST declare `ArrayList<E> : MutableList<E>`, `/prism/collections/hash_map` `HashMap<K, V> : MutableMap<K, V>`, `/prism/collections/linked_hash_map` `LinkedHashMap<K, V> : HashMap<K, V>`, and `/prism/collections/hash_set` `HashSet<E> : MutableSet<E>` and `LinkedHashSet<E>`, each a generic class compiled once over words. A map or set MUST iterate its entries in the order their keys were first added; a key removed and added again goes last.
 
 #### Scenario: Insertion order is kept
 - **WHEN** `fun main() { val m = mutableMapOf("z" to 1, "a" to 2); m.remove("z"); m["z"] = 3; m["a"] = 4; println(m); val s = mutableSetOf(3, 1, 2); s.remove(3); s.add(3); println(s) }` runs with `--check-allocations`
@@ -84,7 +84,7 @@ A structural change (an element added or removed, a new key, `clear`) of a colle
 `==` MUST compare lists element by element and in order, sets and maps by contents, a list never equal to a set; `hashCode()` and `toString()` MUST give Kotlin's: `31 * h + hash` from 1 for a list, the sum for a set, the sum of `key xor value` for a map, `[a, b]`, `{k=v}`, `(this Collection)` and `(this Map)` for a collection holding itself.
 
 #### Scenario: Kotlin's answers
-- **WHEN** a program prints `listOf(1, 2, 3) == mutableListOf(1, 2, 3)`, `listOf(1, 2, 3) == setOf(1, 2, 3)`, `setOf(1, 2, 3) == setOf(3, 2, 1)`, `mapOf("a" to 1, "b" to 2) == mapOf("b" to 2, "a" to 1)`, the hashes of `listOf(1, 2, 3)`, `setOf(1, 2, 3)` and `mapOf("a" to 1)`, `listOf(listOf(1), listOf<Int>())`, `listOf("a", null)` and a list holding itself after `1`
+- **WHEN** a program prints `listOf(1, 2, 3) == mutableListOf(1, 2, 3)`, `val list: Any = listOf(1, 2, 3); list == setOf(1, 2, 3)`, `setOf(1, 2, 3) == setOf(3, 2, 1)`, `mapOf("a" to 1, "b" to 2) == mapOf("b" to 2, "a" to 1)`, the hashes of `listOf(1, 2, 3)`, `setOf(1, 2, 3)` and `mapOf("a" to 1)`, `listOf(listOf(1), listOf<Int>())`, `listOf("a", null)` and a list holding itself after `1`
 - **THEN** it prints `true`, `false`, `true`, `true`, `30817`, `6`, `96`, `[[1], []]`, `[a, null]` and `[1, (this Collection)]`, as Kotlin 2.1
 
 #### Scenario: Elements compare by their equals

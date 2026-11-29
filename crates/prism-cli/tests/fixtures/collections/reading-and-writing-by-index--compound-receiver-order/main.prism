@@ -1,0 +1,105 @@
+// expect: ok
+// run: 0
+import /prism/collections/mutable_list_of
+import /prism/collections/map_of
+import /prism/core
+
+class IdxBox(var xs: MutableList<Int>) {
+    fun bump(): MutableList<Int> {
+        val saved = xs
+        xs[replaceIdx(this)] += 5
+        return saved
+    }
+}
+
+fun replaceIdx(b: IdxBox): Int {
+    b.xs = mutableListOf(999)
+    return 1
+}
+
+fun replaceLocal(xs: &mut MutableList<Int>): Int {
+    *xs = mutableListOf(999)
+    return 1
+}
+
+class GetterBox(val backing: MutableList<Int>) {
+    val xs: MutableList<Int>
+        get() {
+            println("get-xs")
+            return backing
+        }
+}
+
+fun makeList(target: MutableList<Int>): MutableList<Int> {
+    println("make-list")
+    return target
+}
+
+class StrTable {
+    val map = mutableMapOf<String, Int>()
+
+    operator fun get(k: String): Int = map.getOrDefault(k, 0)
+
+    operator fun set(k: String, v: Int) {
+        map[k] = v
+    }
+}
+
+fun makeKey(): String {
+    println("make-key")
+    return "k"
+}
+
+fun main() {
+    // Reproducer A: receiver evaluated before index across compound assign, post/pre inc, plain assign, var local, implicit this.
+    val ib1 = IdxBox(mutableListOf(10, 20))
+    val old1 = ib1.xs
+    ib1.xs[replaceIdx(ib1)] += 5
+    println("A1 old=$old1 now=${ib1.xs}")
+
+    val ib2 = IdxBox(mutableListOf(10, 20))
+    val old2 = ib2.xs
+    val r2 = ib2.xs[replaceIdx(ib2)]++
+    println("A2 r=$r2 old=$old2 now=${ib2.xs}")
+
+    val ib3 = IdxBox(mutableListOf(10, 20))
+    val old3 = ib3.xs
+    val r3 = ++ib3.xs[replaceIdx(ib3)]
+    println("A3 r=$r3 old=$old3 now=${ib3.xs}")
+
+    val ib4 = IdxBox(mutableListOf(10, 20))
+    val old4 = ib4.xs
+    ib4.xs[replaceIdx(ib4)] = 77
+    println("A4 old=$old4 now=${ib4.xs}")
+
+    var localXs = mutableListOf(10, 20)
+    val oldLocal = localXs
+    localXs[replaceLocal(&mut localXs)] += 5
+    println("A5 old=$oldLocal now=$localXs")
+
+    val ib6 = IdxBox(mutableListOf(10, 20))
+    val old6 = ib6.bump()
+    println("A6 old=$old6 now=${ib6.xs}")
+
+    // Reproducer B: property getter receiver evaluated exactly once.
+    val gb = GetterBox(mutableListOf(10))
+    gb.xs[0] += 7
+    println("B1=${gb.backing}")
+    val p1 = gb.xs[0]++
+    println("B2=$p1 ${gb.backing}")
+    val p2 = ++gb.xs[0]
+    println("B3=$p2 ${gb.backing}")
+
+    // Computed receiver & nested indexing & shared String key.
+    val target = mutableListOf(100)
+    makeList(target)[0] += 3
+    println("C1=$target")
+
+    val grid = mutableListOf(mutableListOf(1, 2))
+    grid[0][1] += 4
+    println("C2=$grid")
+
+    val t = StrTable()
+    t[makeKey()] += 5
+    println("C3=${t["k"]}")
+}

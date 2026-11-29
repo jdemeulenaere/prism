@@ -57,7 +57,7 @@ The bundled library MUST be the files `core`, `system` and `composer` of `librar
 
 #### Scenario: The files of each directory
 - **WHEN** `library_tests.rs` lists the bundled files by directory
-- **THEN** `core` holds `primitives`, `equality` and `pair` among its files; `collections` holds the member files `iterator`, `iterable`, `collection`, `list`, `set` and `maps`, the classes' files `array_list`, `hash_map`, `hash_set` and `empty`, a file per constructor family (`list_of`, `set_of`, `map_of`) and a file per operator or family of operators; and the `compose` directories hold the files they held before, `measurable` and `placeable` declaring interfaces and classes
+- **THEN** `core` holds `primitives`, `equality` and `pair` among its files; `collections` holds the member files `iterator`, `iterable`, `collection`, `list`, `set` and `maps`, the implementation files `array_list`, `hash_map`, `linked_hash_map`, `hash_set`, `empty` and `vararg_list`, a file per constructor family (`list_of`, `mutable_list_of`, `set_of`, `map_of`) and a file per operator or family of operators; and the `compose` directories hold the files they held before, `measurable` and `placeable` declaring interfaces and classes
 
 #### Scenario: A former module is not a file
 - **WHEN** a file declares `import /prism/collections` and `fun main() { val xs = listOf(1) }`

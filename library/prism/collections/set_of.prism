@@ -4,10 +4,11 @@ package prism.collections
 
 import /prism/core
 import /prism/core/primitives
-import {hash_set, list, set}
+import {empty, hash_set, list, set}
 
-// A read-only set of the elements.
-public fun <T> setOf(vararg elements: T): Set<T> = setOfWords(elements) as LinkedHashSet<T>
+// A read-only set of the elements, or the shared empty set for none.
+public fun <T> setOf(vararg elements: T): Set<T> =
+    if (elements.isEmpty()) EmptySet else setOfWords(elements) as LinkedHashSet<T>
 
 // A new set of the elements.
 public fun <T> mutableSetOf(vararg elements: T): MutableSet<T> =
@@ -28,5 +29,5 @@ private fun setOfWords(elements: List<Any?>): LinkedHashSet<Any?> {
     return set
 }
 
-// An empty set. Kotlin gives one shared object; this gives a new empty set each time.
-public fun <T> emptySet(): Set<T> = LinkedHashSet()
+// The empty set, shared.
+public fun <T> emptySet(): Set<T> = EmptySet

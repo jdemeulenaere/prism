@@ -5,11 +5,11 @@ package prism.collections
 import /prism/core
 import /prism/core/pair
 import /prism/core/primitives
-import {hash_map, linked_hash_map, list, maps}
+import {empty, hash_map, linked_hash_map, list, maps}
 
-// A read-only map of the pairs.
+// A read-only map of the pairs, or the shared empty map for none.
 public fun <K, V> mapOf(vararg pairs: Pair<K, V>): Map<K, V> =
-    mapOfPairs(pairs) as LinkedHashMap<K, V>
+    if (pairs.isEmpty()) EmptyMap as Map<K, V> else mapOfPairs(pairs) as LinkedHashMap<K, V>
 
 // A new map of the pairs.
 public fun <K, V> mutableMapOf(vararg pairs: Pair<K, V>): MutableMap<K, V> =
@@ -34,5 +34,5 @@ private fun mapOfPairs(pairs: List<Pair<Any?, Any?>>): LinkedHashMap<Any?, Any?>
     return map
 }
 
-// An empty map. Kotlin gives one shared object; this gives a new empty map each time.
-public fun <K, V> emptyMap(): Map<K, V> = LinkedHashMap()
+// The empty map, shared.
+public fun <K, V> emptyMap(): Map<K, V> = EmptyMap as Map<K, V>

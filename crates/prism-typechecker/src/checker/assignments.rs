@@ -863,7 +863,10 @@ impl TypeChecker {
                 target: base,
                 indices,
             } => {
-                let base = self.stable_increment_target(base, statements)?;
+                // Bind the receiver first (before index expressions) so receiver and indices are
+                // evaluated once in left-to-right order (matching Kotlin, `collections`, and
+                // `operators`).
+                let base = self.stable_index_receiver(base, indices, statements)?;
                 let mut bound = Vec::new();
                 for index in indices {
                     if matches!(index.kind, ExprKind::Ident(_) | ExprKind::Literal(_)) {
@@ -894,6 +897,32 @@ impl TypeChecker {
             }
             _ => None,
         }
+    }
+
+    /// Evaluates the receiver of an indexed increment/decrement once into a `receiver#N` local
+    /// before its index expressions, unless it is already a stable immutable local. Returns `None`
+    /// for a computed non-shared receiver.
+    fn stable_index_receiver(
+        &mut self,
+        base: &Expr,
+        indices: &[Expr],
+        statements: &mut Vec<StatementId>,
+    ) -> Option<Expr> {
+        if self.is_stable_local_expr(base, indices) {
+            return Some(base.clone());
+        }
+        let (receiver, is_place, writable) = self.infer_index_target(base);
+        let receiver_ty = self.ty(receiver);
+        let peeled_ty = peel_indirection(&receiver_ty);
+        if peeled_ty.is_shared_value() || receiver_ty == Type::Error {
+            return Some(self.bind_shared_receiver(receiver, base.span, statements));
+        }
+        if is_place && operators::is_variable_path(base) {
+            return Some(self.bind_borrowed_receiver(receiver, writable, base.span, statements));
+        }
+        self.preinferred_places
+            .insert(base as *const Expr as usize, (receiver, is_place, writable));
+        None
     }
 
     /// Whether the type `ty` has an operator function `name`, as an operator use finds it.

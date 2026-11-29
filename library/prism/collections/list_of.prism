@@ -1,4 +1,4 @@
-// `listOf` and `emptyList`: read-only lists of the elements a call gives.
+// `listOf`, `listOfNotNull` and `emptyList`: read-only lists of the elements a call gives.
 package prism.collections
 
 import {list, vararg_list}
@@ -6,6 +6,9 @@ import {list, vararg_list}
 // A list of the given elements, in order: the list its call built, or the copy of the
 // collection spread into it (`listOf(*xs)`), or the empty list for none.
 public fun <T> listOf(vararg elements: T): List<T> = elements
+
+// A list of the non-null elements, in order, or the shared empty list when none are non-null.
+public fun <T : Any> listOfNotNull(vararg elements: T?): List<T> = nonNullList(elements) as List<T>
 
 // The empty list, shared.
 public fun <T> emptyList(): List<T> = EmptyList

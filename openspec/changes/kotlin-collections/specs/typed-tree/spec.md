@@ -22,4 +22,4 @@ A call's argument for a vararg parameter MUST be a call of the built-in `varargL
 
 ### Requirement: Vararg Arguments Are List Constructions
 **Reason**: Replaced by "Vararg Arguments Build a List".
-**Migration**: Dumps show a call of the builder instead of `builtin varargList`.
+**Migration**: Dumps show calls of `builtin varargList` over boxed words (and `builtin varargSpread` for spreads) of type `List<E>`.

@@ -12,14 +12,14 @@ use super::method_calls::{FoundExtension, MethodCall};
 use super::operator_declarations::{mutable_accessor_name, served, MUTABLE_ACCESSOR_SUFFIX};
 use super::{Origin, TypeChecker};
 use crate::error::TypeError;
-use crate::scope::SymbolKind;
+use crate::scope::{Mutability, SymbolKind};
 use crate::types::Type;
 use prism_ast::decl::ReceiverMode;
 use prism_ast::expr::{BinaryOp, CallArg, Expr, ExprKind, Literal, UnaryOp};
 use prism_ast::Span;
 use prism_typed_tree::{
-    Argument, BorrowOrigin, BuiltinFunction, Call, Callee, ExpressionId, ExpressionKind,
-    ParameterKind, SpelledOperator, UnaryOperator,
+    Argument, BorrowOrigin, BuiltinFunction, Call, Callee, ExpressionId, ExpressionKind, LocalKind,
+    ParameterKind, SpelledOperator, StatementId, UnaryOperator,
 };
 
 /// An operator use whose function is looked up on its receiver: the receiver already inferred,
@@ -1493,9 +1493,12 @@ impl TypeChecker {
             let kind = prism_typed_tree::StatementKind::Expression { value: call };
             return Some(self.builder.add_statement(kind, span));
         };
-        // The indexed value is read twice, by `get` and `set`: only a variable or a field path
-        // reads the same value twice.
-        if !is_variable_path(indexed) {
+        let peeled_ty = super::ownership::peel_indirection(&receiver_ty);
+        let is_shared = peeled_ty.is_shared_value();
+        // A single-owner receiver (a struct with `mut fun set`) is read twice, by `get` and
+        // `set`, and cannot be moved into a `val` local: only a variable or a field path reads
+        // the same value twice.
+        if !is_shared && !is_variable_path(indexed) {
             self.errors.push(TypeError::ImmutabilityViolation {
                 message: format!(
                     "cannot assign through '{}' with '{}=': the value indexed is computed, not a variable or a field",
@@ -1514,9 +1517,18 @@ impl TypeChecker {
             let kind = prism_typed_tree::StatementKind::Expression { value: error };
             return Some(self.builder.add_statement(kind, span));
         }
-        // Each index is evaluated once, into a local passed to `get` and `set`.
+        // The receiver (when shared and not already a stable immutable local) and each index are
+        // evaluated once left-to-right into locals passed to `get` and `set`.
         self.env.enter_scope();
         let mut statements = Vec::new();
+        let (target_expr, set_receiver) =
+            if is_shared && !self.is_stable_local_receiver(indexed, receiver, indices) {
+                let bound = self.bind_shared_receiver(receiver, indexed.span, &mut statements);
+                let set_receiver = self.infer_index_target(&bound);
+                (bound, set_receiver)
+            } else {
+                (indexed.clone(), (receiver, is_place, writable))
+            };
         let mut names = Vec::new();
         for index in indices {
             self.synthesized_names += 1;
@@ -1533,7 +1545,7 @@ impl TypeChecker {
             statements.push(self.check_statement(&local));
             names.push(Expr::new(ExprKind::Ident(name), index.span));
         }
-        // An index passed by value to both functions must be `Copy`.
+        // An index passed by value to both functions must be `Copy` or a shared value.
         for (index, name) in indices.iter().zip(&names) {
             let ExprKind::Ident(local) = &name.kind else {
                 continue;
@@ -1542,7 +1554,10 @@ impl TypeChecker {
                 Some(SymbolKind::Variable { ty, .. }) => ty.clone(),
                 _ => continue,
             };
-            if ty != Type::Error && !self.is_copy(&ty) && !self.set_index_is_borrowed(&receiver_ty)
+            if ty != Type::Error
+                && !self.is_copy(&ty)
+                && !ty.is_shared_value()
+                && !self.set_index_is_borrowed(&receiver_ty)
             {
                 self.errors.push(TypeError::CannotMoveOut {
                     source: format!(
@@ -1563,7 +1578,7 @@ impl TypeChecker {
         }
         let element = Expr::new(
             ExprKind::Index {
-                target: Box::new(indexed.clone()),
+                target: Box::new(target_expr.clone()),
                 indices: names.clone(),
             },
             span,
@@ -1578,7 +1593,7 @@ impl TypeChecker {
         );
         let mut args: Vec<CallArg> = names.into_iter().map(as_argument).collect();
         args.push(as_value(combined));
-        let call = self.call_set(indexed, (receiver, is_place, writable), &args, span);
+        let call = self.call_set(indexed, set_receiver, &args, span);
         self.env.exit_scope();
         let kind = ExpressionKind::Block {
             statements,
@@ -1674,10 +1689,155 @@ impl TypeChecker {
             }
         }
     }
+    /// Whether `expr` is a pure index expression that cannot mutate a `&mut` reference binding.
+    pub(super) fn is_pure_index_expr(expr: &Expr) -> bool {
+        match &expr.kind {
+            ExprKind::Ident(_) | ExprKind::Literal(_) => true,
+            ExprKind::Unary { op, expr } if !matches!(op, UnaryOp::BorrowMut | UnaryOp::Deref) => {
+                Self::is_pure_index_expr(expr)
+            }
+            ExprKind::Binary { left, right, .. } => {
+                Self::is_pure_index_expr(left) && Self::is_pure_index_expr(right)
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether `receiver` (already inferred for `indexed`) is an immutable local/parameter whose
+    /// value cannot change while `indices` are evaluated.
+    pub(super) fn is_stable_local_receiver(
+        &self,
+        indexed: &Expr,
+        receiver: ExpressionId,
+        indices: &[Expr],
+    ) -> bool {
+        if !matches!(self.builder.kind(receiver), ExpressionKind::Local(_)) {
+            return false;
+        }
+        let Some(name) = super::names::binding_name(indexed) else {
+            return false;
+        };
+        let Some(symbol) = self.env.lookup(name) else {
+            return false;
+        };
+        let SymbolKind::Variable {
+            mutability: Mutability::Val,
+            ty,
+            ..
+        } = &symbol.kind
+        else {
+            return false;
+        };
+        if matches!(ty, Type::Reference { mutable: true, .. }) {
+            return indices.iter().all(Self::is_pure_index_expr);
+        }
+        true
+    }
+
+    /// Whether `expr` names a local/parameter binding that needs no `receiver#N` binding before
+    /// `indices` are evaluated: either a non-shared local (a single-owner struct, which must not
+    /// be mutably borrowed across `indices`) or an immutable shared local/parameter (never a
+    /// `var`, top-level `val`, narrowed nullable, or implicit `this` member).
+    pub(super) fn is_stable_local_expr(&self, expr: &Expr, indices: &[Expr]) -> bool {
+        if !matches!(expr.kind, ExprKind::Ident(_)) || self.implicit_this_field(expr).is_some() {
+            return false;
+        }
+        let Some(name) = super::names::binding_name(expr) else {
+            return false;
+        };
+        let Some(symbol) = self.env.lookup(name) else {
+            return false;
+        };
+        let SymbolKind::Variable {
+            mutability,
+            ty,
+            local: Some(_),
+            ..
+        } = &symbol.kind
+        else {
+            return false;
+        };
+        if matches!(ty, Type::Nullable(_)) {
+            return false;
+        }
+        if !super::ownership::peel_indirection(ty).is_shared_value() {
+            return true;
+        }
+        if *mutability != Mutability::Val {
+            return false;
+        }
+        if matches!(ty, Type::Reference { mutable: true, .. }) {
+            return indices.iter().all(Self::is_pure_index_expr);
+        }
+        true
+    }
+
+    /// Binds an already-inferred shared `receiver` into a fresh `val receiver#N` local in the
+    /// current scope and pushes its `Let` statement onto `statements`.
+    pub(super) fn bind_shared_receiver(
+        &mut self,
+        receiver: ExpressionId,
+        span: Span,
+        statements: &mut Vec<StatementId>,
+    ) -> Expr {
+        let peeled = self.peel_indirection_nodes(receiver);
+        let bound_ty = self.ty(peeled);
+        let initializer = self.consume(peeled);
+        self.synthesized_names += 1;
+        let name = format!("receiver#{}", self.synthesized_names);
+        let sym = self.bind_local(&name, bound_ty, Mutability::Val, LocalKind::Let, span);
+        let local = Self::local_of(&sym).expect("a bound local");
+        self.define_local(sym);
+        statements.push(self.builder.add_statement(
+            prism_typed_tree::StatementKind::Let { local, initializer },
+            span,
+        ));
+        Expr::new(ExprKind::Ident(name), span)
+    }
+
+    /// Binds an already-inferred single-owner place `receiver` by reference into a fresh
+    /// `val receiver#N: &(mut) T` local so it is evaluated once before index expressions.
+    pub(super) fn bind_borrowed_receiver(
+        &mut self,
+        receiver: ExpressionId,
+        mutable: bool,
+        span: Span,
+        statements: &mut Vec<StatementId>,
+    ) -> Expr {
+        let peeled = self.peel_indirection_nodes(receiver);
+        let place = self.as_place(peeled);
+        let inner_ty = self.ty(place);
+        let ref_ty = Type::Reference {
+            mutable,
+            inner: Box::new(inner_ty),
+        };
+        let borrow = self.add(
+            ExpressionKind::Borrow {
+                mutable,
+                place,
+                origin: BorrowOrigin::Written,
+            },
+            ref_ty.clone(),
+            span,
+        );
+        self.synthesized_names += 1;
+        let name = format!("receiver#{}", self.synthesized_names);
+        let sym = self.bind_local(&name, ref_ty, Mutability::Val, LocalKind::Let, span);
+        let local = Self::local_of(&sym).expect("a bound local");
+        self.define_local(sym);
+        statements.push(self.builder.add_statement(
+            prism_typed_tree::StatementKind::Let {
+                local,
+                initializer: borrow,
+            },
+            span,
+        ));
+        Expr::new(ExprKind::Ident(name), span)
+    }
 }
 
 /// Whether `expr` is a variable or a field path over one, which reads the same value each time.
-fn is_variable_path(expr: &Expr) -> bool {
+pub(super) fn is_variable_path(expr: &Expr) -> bool {
     match &expr.kind {
         ExprKind::Ident(_) | ExprKind::This => true,
         ExprKind::MemberAccess {

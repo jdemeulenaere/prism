@@ -4,8 +4,7 @@
 //!
 //! - **Places** (D5 of `typed-tree`). [`ExpressionKind::Local`], [`ExpressionKind::TopLevelValue`],
 //!   [`ExpressionKind::Field`], [`ExpressionKind::Deref`], [`ExpressionKind::NonNullPayload`],
-//!   [`ExpressionKind::NonNullPayload`], [`ExpressionKind::SmartCast`] and
-//!   [`ExpressionKind::Temporary`] are places. A place
+//!   [`ExpressionKind::SmartCast`] and [`ExpressionKind::Temporary`] are places. A place
 //!   whose value is consumed is wrapped in [`ExpressionKind::Move`] or [`ExpressionKind::Copy`];
 //!   a place anywhere else is read in place. The operand of a move, copy, borrow, field or index,
 //!   and an assignment's target, is always a place.

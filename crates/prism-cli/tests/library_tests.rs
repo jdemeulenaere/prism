@@ -129,6 +129,7 @@ fn the_files_of_each_directory() {
             "flat_map",
             "find",
             "element_at",
+            "empty",
             "single",
             "last",
             "first",
