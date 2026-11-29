@@ -1,0 +1,17 @@
+// expect: ok
+// run: 101
+import /prism/core/exceptions
+
+fun <U> id(x: U): U = x
+
+fun <T> runIt(block: () -> T): T {
+    val held = "held " + "local"
+    if (held.length > 0) {
+        return id(block())
+    }
+    return block()
+}
+
+fun main() {
+    runIt { throw IllegalStateException("in runIt") }
+}

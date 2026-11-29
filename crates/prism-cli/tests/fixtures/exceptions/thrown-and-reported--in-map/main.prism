@@ -1,0 +1,17 @@
+// expect: ok
+// run: 101
+import /prism/collections/list_of
+import /prism/collections/map
+import /prism/core
+import /prism/core/exceptions
+
+fun main() {
+    val empty: List<Int> = listOf<Int>()
+    val mappedEmpty = empty.map { x -> throw IllegalStateException("never " + x.toString()) }
+    val indexedEmpty =
+        empty.mapIndexed { i, x -> throw IllegalStateException("never ${i}:${x}") }
+    println("empty:${mappedEmpty.size}:${indexedEmpty.size}")
+    val xs = listOf(1, 2, 3)
+    val ys = xs.map { x -> throw IllegalStateException("at " + x.toString()) }
+    println(ys.size)
+}

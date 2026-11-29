@@ -1496,8 +1496,20 @@ impl TypeChecker {
 
     // --- Overriding (D5).
 
+    /// Whether a member of `owner` is visible to a subclass declared in the current file:
+    /// `private` members are never inherited, cross-root `internal` members are hidden across the
+    /// library/workspace boundary, and `package` members are hidden from other packages.
+    fn member_visible_to_subclass(&self, owner: &ClassInfo, member: &Member) -> bool {
+        match member.visibility() {
+            Visibility::Public | Visibility::Protected => true,
+            Visibility::Private => false,
+            Visibility::Internal => owner.in_library == self.in_library,
+            Visibility::Package => owner.package == self.current_package.as_deref().unwrap_or(""),
+        }
+    }
+
     /// The member keyed `key` that the class or interface `id` would override: the nearest
-    /// declaration in its supertypes, with its owner, or one of `Any`'s.
+    /// declaration visible to `id` in its supertypes, with its owner, or one of `Any`'s.
     pub(super) fn overridden(&self, id: &NominalId, key: &str) -> Option<(NominalId, Member)> {
         // The superclass chain first, walked only as far as the nearest declaration: an
         // override of its superclass's member costs one step, not a walk of the chain.
@@ -1507,18 +1519,19 @@ impl TypeChecker {
             if !seen.insert(class) {
                 break;
             }
-            if let Some(member) = self
-                .classes
-                .get(class)
-                .and_then(|info| member_with_key(info, key))
-            {
+            if let Some(member) = self.classes.get(class).and_then(|info| {
+                member_with_key(info, key)
+                    .filter(|member| self.member_visible_to_subclass(info, member))
+            }) {
                 return Some((class.clone(), member.clone()));
             }
             current = self.types.superclass(class);
         }
         self.override_candidates(id).into_iter().find_map(|owner| {
             let owner_info = self.classes.get(&owner)?;
-            member_with_key(owner_info, key).map(|member| (owner.clone(), member.clone()))
+            member_with_key(owner_info, key)
+                .filter(|member| self.member_visible_to_subclass(owner_info, member))
+                .map(|member| (owner.clone(), member.clone()))
         })
     }
 

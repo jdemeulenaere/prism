@@ -1,0 +1,3 @@
+IllegalStateException: in-remember
+  at main.prism:14:34
+  uncaught in a composable

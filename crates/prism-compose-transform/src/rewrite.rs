@@ -415,7 +415,13 @@ impl<'a> Rewriter<'a> {
         for _ in 0..self.original.len() {
             self.new_block();
         }
-        if self.body.is_compose {
+        if self.body.is_compose
+            && (self.skippable
+                || self
+                    .original
+                    .iter()
+                    .any(|block| matches!(block.terminator.kind, TerminatorKind::Return)))
+        {
             self.end = Some(self.new_block());
         }
         for (index, open) in open.into_iter().enumerate() {
@@ -681,16 +687,23 @@ impl<'a> Rewriter<'a> {
                     span,
                 };
                 if builtin == BuiltinFunction::Remember && self.body.is_compose {
-                    let target = call.target.expect("a compose intrinsic returns");
-                    if self.start_call_site_group(span) {
-                        let after = self.new_block();
-                        self.intrinsic(IntrinsicCall {
-                            target: Some(after),
-                            ..call
-                        });
-                        self.current = after;
-                        self.end_call_site_group(target, span);
+                    if let Some(target) = call.target {
+                        if self.start_call_site_group(span) {
+                            let after = self.new_block();
+                            self.intrinsic(IntrinsicCall {
+                                target: Some(after),
+                                ..call
+                            });
+                            self.current = after;
+                            self.end_call_site_group(target, span);
+                        } else {
+                            self.intrinsic(call);
+                        }
                     } else {
+                        // A `remember` whose calculation diverges (`T = Nothing`) leaves any
+                        // call-site group open as a diverging composable call does; the pass
+                        // driver closes open groups on unwind.
+                        self.start_call_site_group(span);
                         self.intrinsic(call);
                     }
                 } else if self.body.is_compose {
@@ -893,10 +906,10 @@ impl<'a> Rewriter<'a> {
             target,
             span,
         } = call;
-        let target = target.expect("a compose intrinsic returns");
         match builtin {
             // The body's own composer (D3 of `compose-library-in-prism`).
             BuiltinFunction::CurrentComposer => {
+                let target = target.expect("currentComposer returns");
                 let composer = self.composer();
                 self.push(
                     StatementKind::assign(destination, Rvalue::Use(composer)),
@@ -912,7 +925,10 @@ impl<'a> Rewriter<'a> {
                 target,
                 span,
             ),
-            BuiltinFunction::Key => self.key(arguments, target, span),
+            BuiltinFunction::Key => {
+                let target = target.expect("key returns");
+                self.key(arguments, target, span);
+            }
             other => panic!("internal error: {} is no compose intrinsic", other.name()),
         }
     }
@@ -926,7 +942,7 @@ impl<'a> Rewriter<'a> {
         parameters: Vec<Type>,
         type_arguments: Vec<Type>,
         destination: Place,
-        target: BlockId,
+        target: Option<BlockId>,
         span: Span,
     ) {
         let value_type = type_arguments[0].clone();
@@ -939,6 +955,52 @@ impl<'a> Rewriter<'a> {
             .unwrap_or_else(|| value_type.clone());
         let calculation = arguments.pop().expect("a calculation");
         let calculation = self.held_in_local(calculation, parameters.last().unwrap(), span);
+        let Some(target) = target else {
+            // A diverging `remember` (`T = Nothing`, e.g. `remember { throw ... }`) has no slot
+            // value to read or store: still consume any key operands via `Changed`, open the
+            // creation window, and call `calculation` as a diverging terminator.
+            for (index, key) in arguments.into_iter().enumerate() {
+                let key_type = parameters[index].substitute(&type_arguments);
+                let result = self.temporary(Type::Bool);
+                let composer = self.composer();
+                self.operation(
+                    ComposerOperation::Changed(key_type.clone()),
+                    vec![composer, key],
+                    vec![Type::Long, key_type],
+                    Place::local(result),
+                    span,
+                );
+            }
+            let calculation_type = self.body.locals[calculation].ty.clone();
+            let calculation_parameters = match &calculation_type {
+                Type::Fn { params, .. } => params.clone(),
+                _ => Vec::new(),
+            };
+            let composer = self.composer();
+            let unit = self.unit();
+            self.operation(
+                ComposerOperation::BeginRemember,
+                vec![composer],
+                vec![Type::Long],
+                unit,
+                span,
+            );
+            self.terminate(
+                TerminatorKind::Call {
+                    callee: Callee::Value(Place::local(calculation), span),
+                    arguments: Vec::new(),
+                    parameters: calculation_parameters,
+                    parameter_kinds: Vec::new(),
+                    type_arguments: Vec::new(),
+                    destination,
+                    target: None,
+                    is_compose: false,
+                    owned_parameters: prism_mir::OwnedParameters::default(),
+                },
+                span,
+            );
+            return;
+        };
         let changed = self.temporary(Type::Bool);
         self.assign(
             changed,
@@ -1184,18 +1246,23 @@ impl<'a> Rewriter<'a> {
             label: label.to_string(),
         };
         self.current = BlockId(0);
-        let end = self.end.expect("a composable body has an end");
-        let ret = self.new_block();
+        let end = self.end;
+        let ret = end.map(|_| self.new_block());
         if self.body.explicit_groups {
             // No group of its own: the body runs in its caller's group, at the call's position
             // (D5 of `compose-library-in-prism`).
             self.compute_passed_bits();
             self.goto(self.entry, self.span);
-            self.current = end;
-            self.goto(ret, self.span);
+            if let (Some(end), Some(ret)) = (end, ret) {
+                self.current = end;
+                self.goto(ret, self.span);
+            }
         } else if self.skippable {
             self.skippable_prologue(key);
-            self.skippable_end(end, ret);
+            self.skippable_end(
+                end.expect("a skippable composable has an end"),
+                ret.expect("a skippable composable has a return"),
+            );
         } else {
             self.compute_passed_bits();
             let composer = self.composer();
@@ -1208,19 +1275,23 @@ impl<'a> Rewriter<'a> {
                 self.span,
             );
             self.goto(self.entry, self.span);
-            self.current = end;
-            let composer = self.composer();
-            self.operation(
-                ComposerOperation::EndGroup,
-                vec![composer],
-                vec![Type::Long],
-                unit,
-                self.span,
-            );
-            self.goto(ret, self.span);
+            if let (Some(end), Some(ret)) = (end, ret) {
+                self.current = end;
+                let composer = self.composer();
+                self.operation(
+                    ComposerOperation::EndGroup,
+                    vec![composer],
+                    vec![Type::Long],
+                    unit,
+                    self.span,
+                );
+                self.goto(ret, self.span);
+            }
         }
-        self.current = ret;
-        self.terminate(TerminatorKind::Return, self.span);
+        if let Some(ret) = ret {
+            self.current = ret;
+            self.terminate(TerminatorKind::Return, self.span);
+        }
     }
 
     /// Assigns, in the current block, each parameter's bits as the body was passed them, for

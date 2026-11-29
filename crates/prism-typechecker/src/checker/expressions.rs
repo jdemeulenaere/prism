@@ -1924,14 +1924,15 @@ impl TypeChecker {
     /// Whether `ty` is a non-null subtype of `/prism/core/exceptions::Throwable` (either a class
     /// whose superclass chain reaches `Throwable`, or a type parameter bounded by such a class).
     pub(super) fn is_throwable_type(&self, ty: &Type) -> bool {
-        match ty {
-            Type::Class { id, .. } => self.types.is_throwable_class(id),
-            Type::Parameter(param) => param
-                .upper_bound
-                .as_deref()
-                .is_some_and(|bound| self.is_throwable_type(bound)),
-            _ => false,
+        self.types.is_throwable_type(ty)
+    }
+
+    /// Peels any leading reference wrappers (`&T`, `&mut T`) from `ty`.
+    fn peel_references(mut ty: &Type) -> &Type {
+        while let Type::Reference { inner, .. } = ty {
+            ty = inner;
         }
+        ty
     }
 
     /// Type-checks `throw operand`: operand must be a non-null subtype of
@@ -1942,16 +1943,12 @@ impl TypeChecker {
         let mut found = self.ty(value_id);
         // If the operand is a reference to a `Throwable` (e.g. `e: &Throwable`), peel the
         // reference and share out the class value.
-        if let Type::Reference { inner, .. } = &found {
-            let mut peeled = inner.as_ref();
-            while let Type::Reference { inner: next, .. } = peeled {
-                peeled = next;
-            }
-            if self.is_throwable_type(peeled) {
-                let derefed = self.peel_reference_nodes(value_id);
-                value_id = self.consume(derefed);
-                found = self.ty(value_id);
-            }
+        if matches!(found, Type::Reference { .. })
+            && self.is_throwable_type(Self::peel_references(&found))
+        {
+            let derefed = self.peel_reference_nodes(value_id);
+            value_id = self.consume(derefed);
+            found = self.ty(value_id);
         }
         match &found {
             Type::Error | Type::Nothing => self.add(
@@ -1976,7 +1973,7 @@ impl TypeChecker {
                     span,
                 )
             }
-            Type::Nullable(inner) if self.is_throwable_type(inner) => {
+            Type::Nullable(inner) if self.is_throwable_type(Self::peel_references(inner)) => {
                 self.errors.push(TypeError::NotAThrowable {
                     found,
                     nullable_throwable: true,

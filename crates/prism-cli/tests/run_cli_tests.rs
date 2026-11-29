@@ -4073,3 +4073,23 @@ fn thrown_object_is_raised_without_a_wrapper() {
         fail
     );
 }
+
+/// type-system: "Nullable Throwable operand rejected": `(&Throwable)?` reports the nullable
+/// throwable headline rather than treating it as an unrelated type.
+#[test]
+fn nullable_ref_throwable_reports_nullable_headline() {
+    let directory = single_file(
+        "throw_nullable_ref",
+        "import /prism/core/exceptions\n\
+         fun f(e: (&Throwable)?) { throw e }\n",
+    );
+    let output = prism(&["check", "main.prism"], &directory);
+    assert_ne!(output.status.code(), Some(0));
+    let err = stderr(&output);
+    assert!(err.contains("E4050"), "{}", err);
+    assert!(
+        err.contains("cannot throw value of nullable type"),
+        "{}",
+        err
+    );
+}

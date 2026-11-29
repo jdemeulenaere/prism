@@ -14,7 +14,6 @@ import class prism/core/exceptions::NullPointerException
 import class prism/core/exceptions::NumberFormatException
 import class prism/core/exceptions::RuntimeException
 import class prism/core/exceptions::Throwable
-  property 0 var location: Long
 import class prism/core/exceptions::UninitializedPropertyAccessException
 import class prism/core/exceptions::UnsupportedOperationException
 fun main::fail(): Nothing @4:1

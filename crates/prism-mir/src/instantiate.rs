@@ -16,11 +16,11 @@
 //! body.
 
 use crate::mir::{
-    AggregateKind, BasicBlock, Body, Callee, Capture, Constant, Operand, Place, Projection, Rvalue,
-    Statement, StatementKind, TemplatePart, Terminator, TerminatorKind,
+    AggregateKind, BasicBlock, BlockId, Body, Callee, Capture, Constant, LocalId, Operand, Place,
+    Projection, Rvalue, Statement, StatementKind, TemplatePart, Terminator, TerminatorKind,
 };
 use crate::types::{needs_drop, projection_type};
-use prism_typed_tree::{Type, TypeTable};
+use prism_typed_tree::{Arena, ArenaId, BuiltinFunction, Type, TypeTable};
 
 /// The instance of the generic `body` for `type_arguments`, one per type parameter of the body,
 /// over `types`, a table holding the definitions of the body's types and of its arguments'.
@@ -73,6 +73,9 @@ pub fn instantiate(body: &Body, type_arguments: &[Type], types: &TypeTable) -> B
     }
     result.type_parameters = Vec::new();
     result.type_arguments = type_arguments.to_vec();
+    if type_arguments.iter().any(mentions_nothing) {
+        normalize_nothing(&mut result, types);
+    }
     result
 }
 
@@ -417,5 +420,262 @@ fn mentions_any(ty: &Type) -> bool {
         | Type::Interface { arguments, .. } => arguments.iter().any(mentions_any),
         Type::Fn { params, ret, .. } => params.iter().any(mentions_any) || mentions_any(ret),
         _ => false,
+    }
+}
+
+fn mentions_nothing(ty: &Type) -> bool {
+    match ty {
+        Type::Nothing => true,
+        Type::Reference { inner, .. }
+        | Type::Nullable(inner)
+        | Type::Heap(inner)
+        | Type::Rc(inner) => mentions_nothing(inner),
+        Type::Struct { arguments, .. }
+        | Type::Enum { arguments, .. }
+        | Type::Class { arguments, .. }
+        | Type::Interface { arguments, .. } => arguments.iter().any(mentions_nothing),
+        Type::Fn { params, ret, .. } => {
+            params.iter().any(mentions_nothing) || mentions_nothing(ret)
+        }
+        _ => false,
+    }
+}
+
+/// Normalizes an instantiated body when a type argument mentions `Nothing` (e.g. `xs.map { throw
+/// ... }`, `runIt { throw ... }`, `opt(c) { throw ... }`):
+///
+/// 1. Calls whose destination became `Nothing` now diverge (`target: None`), and any statement or
+///    terminator that reads or writes an uninhabited `Nothing` value truncates its block to
+///    `TerminatorKind::Unreachable`.
+/// 2. `Remembered` terminators for a `Nothing` slot jump straight to `missing`.
+/// 3. Blocks made unreachable by those divergences (such as boxing the `Nothing` result of a
+///    diverging callback into `Any?`, or wrapping it into `Nothing?`) are pruned and the remaining
+///    blocks are compacted so `MirFile::validate`, `counts`, and codegen see only valid MIR.
+fn normalize_nothing(body: &mut Body, types: &TypeTable) {
+    if body.blocks.is_empty() {
+        return;
+    }
+    // A body taking a parameter of uninhabited type `Nothing` can never be entered at runtime.
+    let uninhabited_parameter = (1..=body.argument_count).any(|index| {
+        body.locals
+            .get(LocalId(index as u32))
+            .is_some_and(|local| local.ty == Type::Nothing)
+    });
+    if uninhabited_parameter {
+        let span = body.blocks[BlockId(0)].terminator.span;
+        let mut compacted = Arena::new();
+        compacted.alloc(BasicBlock {
+            statements: Vec::new(),
+            terminator: Terminator {
+                kind: TerminatorKind::Unreachable,
+                span,
+            },
+        });
+        body.blocks = compacted;
+        body.requests_instances = false;
+        return;
+    }
+
+    enum BlockEdit {
+        Keep,
+        TruncateUnreachable(usize),
+        SetUnreachable,
+        SetGoto(BlockId),
+        ClearCallTarget,
+    }
+
+    let return_is_nothing = body
+        .locals
+        .get(LocalId::RETURN)
+        .is_some_and(|local| local.ty == Type::Nothing);
+
+    let edits: Vec<BlockEdit> = body
+        .blocks
+        .iter()
+        .map(|(_, block)| {
+            if let Some(cut) = block
+                .statements
+                .iter()
+                .position(|stmt| statement_uses_nothing(&stmt.kind, body, types))
+            {
+                return BlockEdit::TruncateUnreachable(cut);
+            }
+            match &block.terminator.kind {
+                TerminatorKind::Call {
+                    callee,
+                    arguments,
+                    destination,
+                    target,
+                    ..
+                } => {
+                    let callee_is_nothing = matches!(
+                        callee,
+                        Callee::Value(place, _) if place_is_nothing(place, body, types)
+                    );
+                    let arg_is_nothing = arguments
+                        .iter()
+                        .any(|op| operand_is_nothing(op, body, types));
+                    let dest_is_nothing = place_is_nothing(destination, body, types);
+                    if callee_is_nothing
+                        || arg_is_nothing
+                        || (dest_is_nothing
+                            && matches!(
+                                callee,
+                                Callee::Builtin(BuiltinFunction::Clone) | Callee::Composer(_)
+                            ))
+                    {
+                        BlockEdit::SetUnreachable
+                    } else if dest_is_nothing && target.is_some() {
+                        BlockEdit::ClearCallTarget
+                    } else {
+                        BlockEdit::Keep
+                    }
+                }
+                TerminatorKind::Remembered {
+                    slot_type,
+                    destination,
+                    missing,
+                    ..
+                } if *slot_type == Type::Nothing || place_is_nothing(destination, body, types) => {
+                    BlockEdit::SetGoto(*missing)
+                }
+                TerminatorKind::Return if return_is_nothing => BlockEdit::SetUnreachable,
+                TerminatorKind::SwitchInt { value, .. }
+                    if operand_is_nothing(value, body, types) =>
+                {
+                    BlockEdit::SetUnreachable
+                }
+                _ => BlockEdit::Keep,
+            }
+        })
+        .collect();
+
+    for ((_, block), edit) in body.blocks.iter_mut().zip(edits) {
+        match edit {
+            BlockEdit::Keep => {}
+            BlockEdit::TruncateUnreachable(cut) => {
+                block.statements.truncate(cut);
+                block.terminator.kind = TerminatorKind::Unreachable;
+            }
+            BlockEdit::SetUnreachable => {
+                block.terminator.kind = TerminatorKind::Unreachable;
+            }
+            BlockEdit::SetGoto(target) => {
+                block.terminator.kind = TerminatorKind::Goto(target);
+            }
+            BlockEdit::ClearCallTarget => {
+                if let TerminatorKind::Call { target, .. } = &mut block.terminator.kind {
+                    *target = None;
+                }
+            }
+        }
+    }
+
+    // Prune blocks made unreachable so invalid dead uses of `Nothing` (such as boxing `Nothing`
+    // after a diverging callback) are removed before validation and codegen.
+    let count = body.blocks.len();
+    let mut reachable = vec![false; count];
+    let mut worklist = vec![BlockId(0)];
+    reachable[0] = true;
+    while let Some(id) = worklist.pop() {
+        for next in body.blocks[id].terminator.kind.successors() {
+            if !reachable[next.index()] {
+                reachable[next.index()] = true;
+                worklist.push(next);
+            }
+        }
+    }
+    if !reachable.iter().all(|&seen| seen) {
+        let mut remap: Vec<Option<BlockId>> = vec![None; count];
+        let mut next_id = 0u32;
+        for (index, &seen) in reachable.iter().enumerate() {
+            if seen {
+                remap[index] = Some(BlockId(next_id));
+                next_id += 1;
+            }
+        }
+        let mut compacted = Arena::new();
+        for (id, block) in body.blocks.iter() {
+            if !reachable[id.index()] {
+                continue;
+            }
+            let mut block = block.clone();
+            for successor in block.terminator.kind.successors_mut() {
+                *successor =
+                    remap[successor.index()].expect("successor of reachable block is reachable");
+            }
+            compacted.alloc(block);
+        }
+        body.blocks = compacted;
+    }
+    body.requests_instances = body.scan_requests_instances();
+}
+
+fn place_is_nothing(place: &Place, body: &Body, types: &TypeTable) -> bool {
+    place.try_ty(body, types) == Some(Type::Nothing)
+}
+
+fn operand_is_nothing(operand: &Operand, body: &Body, types: &TypeTable) -> bool {
+    operand.try_ty(body, types) == Some(Type::Nothing)
+}
+
+fn rvalue_uses_nothing(rvalue: &Rvalue, body: &Body, types: &TypeTable) -> bool {
+    match rvalue {
+        Rvalue::Use(op)
+        | Rvalue::Unary(_, op)
+        | Rvalue::Convert(op)
+        | Rvalue::Keep(op)
+        | Rvalue::WrapNullable(op)
+        | Rvalue::Subtype(op)
+        | Rvalue::Box(op)
+        | Rvalue::Unbox(op)
+        | Rvalue::UnboxOrNull(op)
+        | Rvalue::IsType(op, _) => operand_is_nothing(op, body, types),
+        Rvalue::Binary(_, left, right) | Rvalue::Bits(_, left, right) => {
+            operand_is_nothing(left, body, types) || operand_is_nothing(right, body, types)
+        }
+        Rvalue::Borrow { place, .. } | Rvalue::Discriminant(place) | Rvalue::Share(place) => {
+            place_is_nothing(place, body, types)
+        }
+        Rvalue::Aggregate(_, operands) => operands
+            .iter()
+            .any(|op| operand_is_nothing(op, body, types)),
+        Rvalue::Closure { captures, .. } => captures.iter().any(|capture| match capture {
+            Capture::Borrowed(place) | Capture::Pointer(place) => {
+                place_is_nothing(place, body, types)
+            }
+            Capture::Owned(op) => operand_is_nothing(op, body, types),
+        }),
+        Rvalue::Template(parts) => parts.iter().any(
+            |part| matches!(part, TemplatePart::Value(op) if operand_is_nothing(op, body, types)),
+        ),
+    }
+}
+
+fn statement_uses_nothing(statement: &StatementKind, body: &Body, types: &TypeTable) -> bool {
+    match statement {
+        StatementKind::Assign(place, rvalue) => {
+            place_is_nothing(place, body, types) || rvalue_uses_nothing(rvalue, body, types)
+        }
+        StatementKind::Read(place)
+        | StatementKind::KeepShare(place)
+        | StatementKind::CheckInitialized { place, .. }
+        | StatementKind::BeginAccess { place, .. } => place_is_nothing(place, body, types),
+        StatementKind::Destructure { source, parts, .. } => {
+            body.locals
+                .get(*source)
+                .is_some_and(|local| local.ty == Type::Nothing)
+                || parts.iter().any(|(_, target)| {
+                    body.locals
+                        .get(*target)
+                        .is_some_and(|local| local.ty == Type::Nothing)
+                })
+        }
+        StatementKind::StorageLive(_)
+        | StatementKind::StorageDead(_)
+        | StatementKind::AccessDepth { .. }
+        | StatementKind::EndAccesses { .. }
+        | StatementKind::GroupStart(_)
+        | StatementKind::GroupEnd(_) => false,
     }
 }

@@ -1203,16 +1203,7 @@ impl Validator<'_> {
                 self.expression(*value);
                 if self.error_free {
                     let found = &self.body.expressions[*value].ty;
-                    let valid = *found == Type::Nothing
-                        || matches!(found, Type::Class { id, .. } if self.types.is_throwable_class(id))
-                        || matches!(
-                            found,
-                            Type::Parameter(param)
-                                if matches!(
-                                    param.upper_bound.as_deref(),
-                                    Some(Type::Class { id, .. }) if self.types.is_throwable_class(id)
-                                )
-                        );
+                    let valid = *found == Type::Nothing || self.types.is_throwable_type(found);
                     if !valid {
                         self.report(format!(
                             "throw {} operand {} has non-Throwable type {}",

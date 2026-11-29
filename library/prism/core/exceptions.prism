@@ -11,7 +11,7 @@ public open class Throwable(
     public open val message: String?,
     public open val cause: Throwable?,
 ) {
-    internal var location: Long = prism_rt_throwable_location(this)
+    private var location: Long = prism_rt_throwable_location(this)
 
     public constructor() : this(null, null)
 

@@ -1,0 +1,6 @@
+// expect: E4050
+class Throwable
+
+fun f() {
+    throw Throwable()
+}

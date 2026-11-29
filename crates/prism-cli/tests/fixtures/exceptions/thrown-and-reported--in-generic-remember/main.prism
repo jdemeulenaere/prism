@@ -1,0 +1,26 @@
+// expect: ok
+// run: 101
+// events: events.txt
+import /prism/compose/layout/column
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/ui/run_app
+import /prism/core/exceptions
+
+@Composable
+fun <T> Wrap(block: () -> T) {
+    val x = remember { block() }
+}
+
+@Composable
+fun Screen() {
+    Column {
+        Text("before")
+        Wrap { throw IllegalStateException("in generic remember") }
+        Text("after")
+    }
+}
+
+fun main() {
+    runApp(width = 400, height = 300) { Screen() }
+}

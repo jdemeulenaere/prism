@@ -1,0 +1,6 @@
+package lib
+
+public open class Base {
+    package val secret: Int = 1
+    public fun baseSecret(): Int = secret
+}

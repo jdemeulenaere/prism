@@ -555,6 +555,20 @@ impl TypeTable {
         false
     }
 
+    /// Whether `ty` is a non-null subtype of `/prism/core/exceptions::Throwable`: either a class
+    /// whose superclass chain reaches `Throwable`, or a type parameter whose upper bound chain
+    /// reaches such a class (`exceptions-surface`, D2).
+    pub fn is_throwable_type(&self, ty: &Type) -> bool {
+        match ty {
+            Type::Class { id, .. } => self.is_throwable_class(id),
+            Type::Parameter(param) => param
+                .upper_bound
+                .as_deref()
+                .is_some_and(|bound| self.is_throwable_type(bound)),
+            _ => false,
+        }
+    }
+
     /// Whether the class `id` is declared by another file than the one the table is of.
     pub fn is_imported_class(&self, id: &NominalId) -> bool {
         self.class(id).is_some_and(|class| class.imported)

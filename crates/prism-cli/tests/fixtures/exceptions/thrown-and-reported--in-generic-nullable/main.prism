@@ -1,0 +1,19 @@
+// expect: ok
+// run: 101
+import /prism/core
+import /prism/core/exceptions
+
+fun <T> opt(c: Boolean, block: () -> T): T? {
+    val held = "held " + "local"
+    if (held.length == 0) {
+        return null
+    }
+    return if (c) block() else null
+}
+
+fun main() {
+    val a: Int? = opt(false) { throw IllegalStateException("never") }
+    println(a)
+    val b: Int? = opt(true) { throw IllegalStateException("in opt") }
+    println(b)
+}

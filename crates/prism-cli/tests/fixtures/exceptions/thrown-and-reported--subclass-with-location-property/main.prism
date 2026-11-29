@@ -1,0 +1,12 @@
+// expect: ok
+// run: 101
+import /prism/core
+import /prism/core/exceptions
+
+class ParseError(val location: String, msg: String) : RuntimeException(msg)
+
+fun main() {
+    val e = ParseError("line 10", "bad token")
+    println(e.location)
+    throw e
+}

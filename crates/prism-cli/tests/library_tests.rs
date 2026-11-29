@@ -1651,6 +1651,7 @@ fn the_properties_rust_writes_are_vars() {
             "modifications",
             "array_list_refill",
         ),
+        ("core/exceptions.prism", "location", "ObjectAllocate"),
     ];
     for (file, property, writer) in WRITTEN {
         let source = std::fs::read_to_string(library_directory().join(file))

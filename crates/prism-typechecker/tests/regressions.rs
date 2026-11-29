@@ -1330,3 +1330,14 @@ fn a_field_named_tostring_gives_a_text_form() {
     let (message, _) = no_text_form(arguments);
     assert_eq!(message, "'toString' of 'Label' needs arguments");
 }
+
+#[test]
+fn throw_fake_throwable_headline_is_qualified() {
+    let errors = check("class Throwable\nfun f() { throw Throwable() }");
+    assert_eq!(errors.len(), 1, "{:?}", errors);
+    assert_eq!(errors[0].code(), "E4050");
+    assert_eq!(
+        errors[0].message(),
+        "cannot throw value of type 'app::Throwable': expected a subtype of '/prism/core/exceptions::Throwable'"
+    );
+}

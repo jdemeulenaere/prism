@@ -4,3 +4,7 @@ import /prism/core/exceptions
 fun f(e: Throwable?) {
     throw e
 }
+
+fun g(e: (&Throwable)?) {
+    throw e
+}

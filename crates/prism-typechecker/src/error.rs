@@ -1722,10 +1722,33 @@ impl TypeError {
                 "cannot throw value of nullable type '{}': expected a non-null subtype of 'Throwable'",
                 found
             ),
-            TypeError::NotAThrowable { found, .. } => format!(
-                "cannot throw value of type '{}': expected a subtype of 'Throwable'",
-                found
-            ),
+            TypeError::NotAThrowable { found, .. } => {
+                // If the user declared their own `Throwable` outside `/prism/core/exceptions`,
+                // qualify both sides so the message does not read like `Throwable` vs `Throwable`.
+                let fake_throwable = match found {
+                    Type::Class { id, .. }
+                    | Type::Interface { id, .. }
+                    | Type::Struct { id, .. }
+                    | Type::Enum { id, .. }
+                    | Type::EnumClass(id)
+                        if id.name == "Throwable" && id.module != "prism/core/exceptions" =>
+                    {
+                        Some(format!("{}::{}", id.module, id.name))
+                    }
+                    _ => None,
+                };
+                if let Some(qualified) = fake_throwable {
+                    format!(
+                        "cannot throw value of type '{}': expected a subtype of '/prism/core/exceptions::Throwable'",
+                        qualified
+                    )
+                } else {
+                    format!(
+                        "cannot throw value of type '{}': expected a subtype of 'Throwable'",
+                        found
+                    )
+                }
+            }
         }
     }
 }

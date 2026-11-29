@@ -1,0 +1,14 @@
+// expect: ok
+// run: 0
+// entry: app/main.prism
+package app
+
+import /lib/base
+import /prism/core
+
+class Sub(val secret: String) : Base()
+
+fun main() {
+    val s = Sub("ok")
+    println("${s.secret}:${s.baseSecret()}")
+}
