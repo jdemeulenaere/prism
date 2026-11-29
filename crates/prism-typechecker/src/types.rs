@@ -977,6 +977,7 @@ mod tests {
             Type::Char,
             Type::String,
             share.clone(),
+            Type::function(false, Vec::new(), Type::Unit),
             Type::Any,
         ] {
             assert!(ty.is_assignable_to(&Type::Any), "{}", ty);
@@ -1005,7 +1006,6 @@ mod tests {
             Type::Unit,
             Type::Heap(Box::new(Type::Int)),
             Type::plain_struct(NominalId::new("main", "P")),
-            Type::function(false, Vec::new(), Type::Unit),
             reference,
         ] {
             assert!(!ty.is_assignable_to(&Type::Any), "{}", ty);

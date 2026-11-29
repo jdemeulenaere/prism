@@ -259,7 +259,7 @@ impl TypeChecker {
             (Type::Fn { .. }, Type::Nullable(inner)) => inner.as_ref(),
             _ => expected,
         };
-        if !found.is_function_value() || found.converts_in_place(expected) {
+        if !found.is_function_value() || expected.is_word() || found.converts_in_place(expected) {
             return true;
         }
         if !matches!(

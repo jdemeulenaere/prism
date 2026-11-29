@@ -1,0 +1,41 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun make(n: Int): () -> Int = { n }
+
+fun boxEscaping(g: escaping () -> Int): Any = g
+
+fun main() {
+    val a: Any = { 42 }
+    println(a is () -> Int)
+    println(a is (String) -> Int)
+    println((a as? (String) -> Int) == null)
+    if (a is () -> Int) {
+        println(a())
+    }
+    println((a as () -> Int)())
+    println(a())
+
+    val s = "he" + "llo"
+    val f: () -> Int = { s.length + 1 }
+    val b: Any = boxEscaping(f)
+    println(b is () -> Int)
+    println(f == b)
+    val unboxed = b as () -> Int
+    println(unboxed())
+
+    val opt: (() -> Int)? = null
+    val c: Any? = opt
+    println(c is (() -> Int)?)
+    println(c is () -> Int)
+    val d: Any? = make(7)
+    println(d is () -> Int)
+    println((d as () -> Int)())
+
+    val m1: Any = make(5)
+    val m2: Any = make(5)
+    val m3: Any = make(6)
+    println(m1 == m2)
+    println(m1 == m3)
+}

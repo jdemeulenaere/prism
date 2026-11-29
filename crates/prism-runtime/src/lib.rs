@@ -131,8 +131,9 @@ pub use word::{
     prism_rt_class_is, prism_rt_double_hash, prism_rt_float_hash, prism_rt_long_hash,
     prism_rt_word_clone_at, prism_rt_word_default_text, prism_rt_word_descriptor,
     prism_rt_word_equals, prism_rt_word_equals_at, prism_rt_word_hash, prism_rt_word_identical,
-    prism_rt_word_identity_hash, prism_rt_word_is, prism_rt_word_release, prism_rt_word_release_at,
-    prism_rt_word_retain, prism_rt_word_to_string, reset_box_counts, scalar_cell_descriptor,
-    word_cell_descriptor, DOUBLE_DESCRIPTOR_SYMBOL, LONG_DESCRIPTOR_SYMBOL, OTHER_BOXES,
-    SCALAR_CELL_DESCRIPTOR_SYMBOL, WORD_CELL_DESCRIPTOR_SYMBOL,
+    prism_rt_word_identity_hash, prism_rt_word_is, prism_rt_word_is_function,
+    prism_rt_word_release, prism_rt_word_release_at, prism_rt_word_retain, prism_rt_word_to_string,
+    reset_box_counts, scalar_cell_descriptor, word_cell_descriptor, DOUBLE_DESCRIPTOR_SYMBOL,
+    LONG_DESCRIPTOR_SYMBOL, OTHER_BOXES, SCALAR_CELL_DESCRIPTOR_SYMBOL,
+    WORD_CELL_DESCRIPTOR_SYMBOL,
 };

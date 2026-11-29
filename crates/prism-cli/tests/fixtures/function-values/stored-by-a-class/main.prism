@@ -1,0 +1,18 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime/state
+import /prism/core
+
+class Row(val onClick: escaping () -> Unit)
+class Box<T>(val value: T)
+
+fun main() {
+    Row({ println("picked") }).onClick()
+    val word = "ab" + "cd"
+    val boxed = Box<() -> Int>({ word.length + 1 })
+    println(boxed.value())
+    val state = mutableStateOf<(() -> Int)?>(null)
+    println(state.value?.invoke())
+    state.value = { word.length * 2 }
+    println(state.value?.invoke())
+}

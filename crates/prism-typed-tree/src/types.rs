@@ -1215,14 +1215,16 @@ impl TypeTable {
         }
     }
 
-    /// Whether values of `ty` have a word form (D5 of `uniform-words`): they convert to an
-    /// `Any`, and an `Any` is tested for them and cast to them. It is the form
-    /// [`Type::has_word_form`] reads from the type alone, except that a share whose contents
-    /// may carry loans has none ([`Self::carries_loans`]: a share of a function value, which
-    /// may borrow what it captured, or of a keeper): the type `Any` would hide those borrows
-    /// from the borrow checker, and an `Any` holds no borrow (D4).
+    /// Whether values of `ty` have a word form (D5 of `uniform-words`, D1 of
+    /// `shared-function-values`): they convert to an `Any`, and an `Any` is tested for them and
+    /// cast to them. It is the form [`Type::has_word_form`] reads from the type alone, except
+    /// that a share whose contents may carry loans has none ([`Self::carries_loans`]: a share of
+    /// a function value or of a keeper): the type `Any` would hide those borrows from the borrow
+    /// checker, and an `Any` holds no borrow (D4). Function types themselves have a word form
+    /// (D1): coercing one to a word takes a promoting share, and borrowing closures cannot be
+    /// boxed (`escapes.rs`).
     pub fn has_word_form(&self, ty: &Type) -> bool {
-        ty.has_word_form() && !self.carries_loans(ty)
+        ty.has_word_form() && (ty.is_function_value() || !self.carries_loans(ty))
     }
 
     /// Whether a value of type `ty` may carry loans that outlive the statement creating it: a
@@ -2097,6 +2099,9 @@ impl Type {
             | Type::Any
             // A string is an object (D14 of `strings-as-objects`): its word is the reference.
             | Type::String
+            // A function value is a closure object (D1 of `shared-function-values`): its word
+            // is the reference.
+            | Type::Fn { .. }
             | Type::Error => true,
             Type::Nullable(inner) => inner.has_word_form(),
             // The runtime's arrays are the library's own representation, never a program's
@@ -2109,8 +2114,7 @@ impl Type {
             | Type::Heap(_)
             | Type::Struct { .. }
             | Type::Enum { .. }
-            | Type::Opaque(_)
-            | Type::Fn { .. } => false,
+            | Type::Opaque(_) => false,
             // A class's type parameter, and a function's that is a word (D4 of
             // `generic-classes`).
             Type::Parameter(parameter) => parameter.is_word,
@@ -2372,6 +2376,8 @@ mod tests {
             nullable(share(Type::Int)),
             Type::String,
             nullable(Type::String),
+            function(Vec::new(), Type::Unit),
+            nullable(function(Vec::new(), Type::Unit)),
         ] {
             assert!(types.has_word_form(&ty), "{}", ty);
         }
@@ -2380,7 +2386,6 @@ mod tests {
             Type::Nothing,
             Type::Heap(Box::new(Type::Int)),
             reference(false, Type::Double),
-            function(Vec::new(), Type::Unit),
             Type::Parameter(TypeParameter {
                 index: 0,
                 name: "T".to_string(),

@@ -1,0 +1,33 @@
+// expect: ok
+// run: 0
+import /prism/collections/{list_of, map_of, mutable_list_of}
+import /prism/core
+import /prism/core/pair
+
+fun makeAdder(base: Int, prefix: String): () -> Int = { base + prefix.length }
+
+fun main() {
+    val actions = listOf({ 1 }, { 2 })
+    println(actions[1]())
+
+    val label = "hi" + "!"
+    val list: MutableList<() -> Int> = mutableListOf()
+    list.add { 10 }
+    list.add { label.length * 10 }
+    list.add(makeAdder(5, "abcd"))
+    var sum = 0
+    for (action in list) {
+        sum += action()
+    }
+    println(sum)
+
+    val byName: Map<String, () -> Int> = mapOf(
+        Pair("one", { 1 }),
+        Pair("len", { label.length }),
+        Pair("add", makeAdder(7, "xy")),
+    )
+    println(byName["one"]?.invoke())
+    println(byName["len"]?.invoke())
+    println(byName["add"]?.invoke())
+    println(byName["missing"]?.invoke())
+}

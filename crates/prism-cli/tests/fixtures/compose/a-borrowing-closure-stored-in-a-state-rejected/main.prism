@@ -1,6 +1,6 @@
-// expect: E4048
-// A function type as a state's value is E4048 until function values are shared (`state-objects`
-// D8); the closure that borrowed `r` was accepted, owning a copy, while a state held any value.
+// expect: ok
+// run: 0
+// With shared function values and shared strings, the closure shares `*r` out of the borrow.
 import /prism/compose/runtime/state
 import /prism/core
 

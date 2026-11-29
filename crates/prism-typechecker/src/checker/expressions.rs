@@ -1128,9 +1128,12 @@ impl TypeChecker {
                 let as_word = |checker: &mut Self, id: ExpressionId, ty: &Type, other: &Type| {
                     let other_is_word = other.is_word()
                         || matches!(other, Type::Nullable(inner) if inner.is_word());
-                    // An object compared with an object of a supertype is upcast, which reads
-                    // a value: another reference to it, as for a word.
-                    if ty.is_class_value() && (other_is_word || ty != other) {
+                    // An object or function value compared with a word (or an object compared
+                    // with a supertype) is boxed or upcast, which reads a value: another
+                    // reference to it (D16 of `classes`, D1 of `shared-function-values`).
+                    if (ty.is_class_value() || ty.is_function_value())
+                        && (other_is_word || ty != other)
+                    {
                         checker.consume(id)
                     } else {
                         id

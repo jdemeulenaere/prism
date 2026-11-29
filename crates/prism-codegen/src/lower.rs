@@ -2180,7 +2180,13 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         let reference = match layout.kind {
             // The static object's reference: its address past its header.
             EnvironmentKind::None => {
-                let object = self.context.closure_object(body, span)?;
+                let object = if place.projections.is_empty() {
+                    let written = &self.body.locals[place.local].ty;
+                    self.context.closure_object(body, Some(written), span)?
+                } else {
+                    let written = place.ty(self.body, self.types());
+                    self.context.closure_object(body, Some(&written), span)?
+                };
                 let address = self.data(object);
                 self.builder
                     .ins()
@@ -2195,7 +2201,13 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                         slot
                     }
                 };
-                let environment = self.frame_closure(slot, body, None, span)?;
+                let environment = if place.projections.is_empty() {
+                    let written = &self.body.locals[place.local].ty;
+                    self.frame_closure(slot, body, Some(written), span)?
+                } else {
+                    let written = place.ty(self.body, self.types());
+                    self.frame_closure(slot, body, Some(&written), span)?
+                };
                 self.fill_environment(environment, &layout, captures, span)?;
                 environment
             }

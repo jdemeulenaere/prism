@@ -976,6 +976,26 @@ pub unsafe extern "C" fn prism_rt_word_is(word: u64, descriptor: *const TypeDesc
     u8::from(found.matches(&*descriptor))
 }
 
+/// Whether `word` holds a closure object whose canonical function-type fingerprint equals the
+/// 32 bytes at `fingerprint` (D1 of `shared-function-values`). 1 when it does, else 0.
+///
+/// # Safety
+///
+/// `word` must be a word whose reference, if it is one, is to a live object, and `fingerprint`
+/// must point at 32 readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_word_is_function(word: u64, fingerprint: *const u8) -> u8 {
+    if !is_reference(word) {
+        return 0;
+    }
+    let found = &*(*ObjectHeader::of(word as *mut u8)).descriptor;
+    if found.flags & prism_object::CLOSURE_FLAG == 0 {
+        return 0;
+    }
+    let expected = &*(fingerprint as *const [u8; 32]);
+    u8::from(found.fingerprint == *expected)
+}
+
 /// What a word holds, as the cast error names it: `null`, the name of the type of an
 /// immediate, or the name in an object's descriptor.
 pub(crate) unsafe fn held_name(word: u64) -> String {
@@ -1264,5 +1284,48 @@ mod tests {
         assert_eq!(crate::allocation_statistics().live_allocations, 0);
         assert_eq!(crate::finish(), 0);
         crate::start(Vec::new(), false);
+    }
+
+    #[test]
+    fn word_is_function_checks_closure_flag_and_fingerprint() {
+        static CLOSURE_A: TypeDescriptor = TypeDescriptor {
+            flags: prism_object::CLOSURE_FLAG | NO_CYCLE_FLAG,
+            ..TypeDescriptor::new("() -> Int", 0, 8, [0x11; 32])
+        };
+        static CLOSURE_B: TypeDescriptor = TypeDescriptor {
+            flags: prism_object::CLOSURE_FLAG | NO_CYCLE_FLAG,
+            ..TypeDescriptor::new("() -> Int", 0, 8, [0x11; 32])
+        };
+        static CLOSURE_OTHER: TypeDescriptor = TypeDescriptor {
+            flags: prism_object::CLOSURE_FLAG | NO_CYCLE_FLAG,
+            ..TypeDescriptor::new("(Int) -> Int", 0, 8, [0x22; 32])
+        };
+        static NOT_A_CLOSURE: TypeDescriptor = TypeDescriptor::new("Fake", 0, 8, [0x11; 32]);
+        let _lock = crate::allocation::test_lock();
+        let no_site = std::ptr::null();
+        // SAFETY: each object is allocated with a valid static descriptor and released below.
+        unsafe {
+            let a = object::allocate(&CLOSURE_A, no_site) as u64;
+            let b = object::allocate(&CLOSURE_B, no_site) as u64;
+            let other = object::allocate(&CLOSURE_OTHER, no_site) as u64;
+            let fake = object::allocate(&NOT_A_CLOSURE, no_site) as u64;
+            let fp_int = [0x11u8; 32];
+            let fp_other = [0x22u8; 32];
+            assert_eq!(prism_rt_word_is_function(0, fp_int.as_ptr()), 0);
+            assert_eq!(
+                prism_rt_word_is_function(prism_object::word::narrow(INT, 1), fp_int.as_ptr()),
+                0
+            );
+            assert_eq!(prism_rt_word_is_function(a, fp_int.as_ptr()), 1);
+            assert_eq!(prism_rt_word_is_function(b, fp_int.as_ptr()), 1);
+            assert_eq!(prism_rt_word_is_function(other, fp_int.as_ptr()), 0);
+            assert_eq!(prism_rt_word_is_function(other, fp_other.as_ptr()), 1);
+            assert_eq!(prism_rt_word_is_function(fake, fp_int.as_ptr()), 0);
+            // Distinct closure descriptors still never match via `TypeDescriptor::matches`.
+            assert!(!CLOSURE_A.matches(&CLOSURE_B));
+            for word in [a, b, other, fake] {
+                prism_rt_word_release(word);
+            }
+        }
     }
 }

@@ -1,6 +1,5 @@
-// expect: E4048
-// A function type as a state's value is E4048 until function values are shared (`state-objects`
-// D8); before, storing a closure that borrows `r` in the state was E5007.
+// expect: ok
+// With shared function values and Kotlin collection interfaces, the closure shares `*r`.
 import /prism/compose/runtime/state
 
 fun f(s: MutableState<() -> Int>, r: &List<Int>) {

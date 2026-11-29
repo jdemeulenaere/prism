@@ -1,5 +1,0 @@
-error[E4048]: type argument '() -> Unit' of type 'List' is not an object: a type argument of a class or an interface has a word form
-  --> main.prism:6:28
-    6 | fun runAll(vararg actions: () -> Unit) {
-      |                            ^
-   = help: a function value is not an object until function values are shared, so a '() -> Unit' cannot be a type argument of a class; declare a 'fun interface'

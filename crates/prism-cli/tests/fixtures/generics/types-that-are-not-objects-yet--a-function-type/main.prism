@@ -1,3 +1,4 @@
-// expect: E4048
+// expect: ok
+// Function types now have a word form (`shared-function-values` D1).
 class Box<T>(val value: T)
 fun h(b: Box<() -> Unit>) {}

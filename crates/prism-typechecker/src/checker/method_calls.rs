@@ -436,6 +436,42 @@ impl TypeChecker {
         if member == "clone" && self.is_clone(&clone_target(&receiver_ty, is_safe_nav).0) {
             return self.infer_clone_call(receiver, is_safe_nav, args, span);
         }
+        // The built-in `invoke(...)` of a function value (`f.invoke(...)`, `f?.invoke(...)`).
+        if member == "invoke"
+            && matches!(clone_target(&receiver_ty, is_safe_nav).0, Type::Fn { .. })
+        {
+            let (fn_ty, nullable) = clone_target(&receiver_ty, is_safe_nav);
+            let (joined, base) = if nullable {
+                self.open_chain(receiver)
+            } else {
+                (None, receiver)
+            };
+            let callee_node = self.peel_reference_nodes(base);
+            let call_expected = if nullable {
+                expected.and_then(|ty| match ty {
+                    Type::Nullable(inner) => Some(inner.as_ref()),
+                    _ => None,
+                })
+            } else {
+                expected
+            };
+            let call = self.call_with_type(
+                callee,
+                Some(callee_node),
+                fn_ty,
+                false,
+                type_arguments,
+                args,
+                call_expected,
+                span,
+                None,
+            );
+            return if nullable {
+                self.close_chain(joined, call, SafeNavigationOrigin::Written, span)
+            } else {
+                call
+            };
+        }
         // The built-in `unbox()` of a box behind references (D6 of `heap-boxes`).
         if member == UNBOX && matches!(clone_target(&receiver_ty, is_safe_nav).0, Type::Heap(_)) {
             let call = UnboxCall {

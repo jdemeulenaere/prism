@@ -459,6 +459,19 @@ pub(crate) struct UnitContext<'m, M: Module> {
     enum_descriptors: HashMap<NominalId, DataId>,
     /// The names of the data objects that are descriptors asking for a type id, in order.
     type_ids: Vec<String>,
+    /// Cached canonical function-type name, fingerprint, and lazily-defined fingerprint data per
+    /// lowered function type (D1, D8 of `shared-function-values`).
+    function_types: HashMap<Type, FunctionTypeInfo>,
+    /// Number of function-type fingerprint data symbols defined so far.
+    function_fingerprints: usize,
+}
+
+#[derive(Clone, Copy)]
+struct FunctionTypeInfo {
+    name_data: DataId,
+    name_len: usize,
+    fingerprint: [u8; 32],
+    fingerprint_data: Option<DataId>,
 }
 
 impl<'m, M: Module> UnitContext<'m, M> {
@@ -502,6 +515,8 @@ impl<'m, M: Module> UnitContext<'m, M> {
             type_claims: std::collections::BTreeMap::new(),
             enum_descriptors: HashMap::new(),
             type_ids: Vec::new(),
+            function_types: HashMap::new(),
+            function_fingerprints: 0,
         };
         let id = context.define_bytes(&format!("{}#file", unit_name), name.as_bytes())?;
         context.file_name = (id, name.len());
@@ -1497,9 +1512,18 @@ impl<'m, M: Module> UnitContext<'m, M> {
         bytes[DESCRIPTOR_ALIGNMENT_OFFSET..][..4]
             .copy_from_slice(&environment.align.max(8).to_le_bytes());
         bytes[DESCRIPTOR_FLAGS_OFFSET..][..4].copy_from_slice(&flags.to_le_bytes());
-        // The fingerprint stays zero: nothing matches a closure's descriptor against another
-        // (a function type has no word form), and hashing a symbol for each closure is work
-        // the stress shapes of `compile_timing` show.
+        // Populate the canonical function-type fingerprint and display name for every closure
+        // descriptor (static, frame, and heap) so `is`/`as`, cast diagnostics, `toString()`, and
+        // leak reports see one uniform descriptor (D1, D8 of `shared-function-values`).
+        let function_info = match written {
+            Some(ty) => Some(self.function_type_info(ty)?),
+            None => None,
+        };
+        if let Some(info) = function_info {
+            bytes[DESCRIPTOR_FINGERPRINT_OFFSET..][..32].copy_from_slice(&info.fingerprint);
+            bytes[DESCRIPTOR_NAME_LENGTH_OFFSET..][..8]
+                .copy_from_slice(&(info.name_len as u64).to_le_bytes());
+        }
         let mut table_flags = 0u32;
         if environment.kind == EnvironmentKind::Frame {
             table_flags |= closure::BORROWING;
@@ -1515,17 +1539,7 @@ impl<'m, M: Module> UnitContext<'m, M> {
             bytes[at..][..4].copy_from_slice(&record.kind.to_le_bytes());
             bytes[at + 4..][..4].copy_from_slice(&record.offset.to_le_bytes());
         }
-        // Only an object on the heap is ever named: by the leak report.
         let heap = environment.kind == EnvironmentKind::Allocated;
-        let name = match (heap, written) {
-            (true, Some(Type::Nullable(inner))) => inner.to_string(),
-            (true, Some(other)) => other.to_string(),
-            _ => String::new(),
-        };
-        if heap {
-            bytes[DESCRIPTOR_NAME_LENGTH_OFFSET..][..8]
-                .copy_from_slice(&(name.len() as u64).to_le_bytes());
-        }
         let id =
             self.module
                 .declare_data(&descriptor_symbol(&symbol), Linkage::Local, false, false)?;
@@ -1534,10 +1548,13 @@ impl<'m, M: Module> UnitContext<'m, M> {
         description.set_align(8);
         let slot_global = self.module.declare_data_in_data(slot, &mut description);
         description.write_data_addr(closure::SLOT_OFFSET as u32, slot_global, 0);
-        if heap {
-            let text = self.text(&name)?;
-            let text = self.module.declare_data_in_data(text, &mut description);
+        if let Some(info) = function_info {
+            let text = self
+                .module
+                .declare_data_in_data(info.name_data, &mut description);
             description.write_data_addr(DESCRIPTOR_NAME_OFFSET as u32, text, 0);
+        }
+        if heap {
             let site = self.caller_location(span.line, span.column)?;
             let site = self.module.declare_data_in_data(site, &mut description);
             description.write_data_addr(table as u32 + 8, site, 0);
@@ -1586,6 +1603,53 @@ impl<'m, M: Module> UnitContext<'m, M> {
         Ok(id)
     }
 
+    /// Cached canonical display name and 32-byte fingerprint for a function type (D1, D8 of
+    /// `shared-function-values`). Keyed by the unwrapped MIR type so repeated closures of the
+    /// same type pay one hash-table lookup.
+    fn function_type_info(&mut self, ty: &Type) -> Result<FunctionTypeInfo, BackendError> {
+        let unwrapped = match ty {
+            Type::Nullable(inner) => inner.as_ref(),
+            other => other,
+        };
+        if let Some(&info) = self.function_types.get(unwrapped) {
+            return Ok(info);
+        }
+        let canonical = canonical_function_type(unwrapped);
+        let fingerprint = self.fingerprints.fingerprint(&canonical).0;
+        let name = self.file.types.written_classes(&canonical).to_string();
+        let name_len = name.len();
+        let name_data = self.text(&name)?;
+        let info = FunctionTypeInfo {
+            name_data,
+            name_len,
+            fingerprint,
+            fingerprint_data: None,
+        };
+        self.function_types.insert(unwrapped.clone(), info);
+        Ok(info)
+    }
+
+    /// A read-only 32-byte data object holding the canonical fingerprint of function type `ty`,
+    /// defined once per distinct function type in this unit, for `prism_rt_word_is_function`.
+    pub fn function_fingerprint_data(&mut self, ty: &Type) -> Result<DataId, BackendError> {
+        let unwrapped = match ty {
+            Type::Nullable(inner) => inner.as_ref(),
+            other => other,
+        };
+        let info = self.function_type_info(unwrapped)?;
+        if let Some(id) = info.fingerprint_data {
+            return Ok(id);
+        }
+        let index = self.function_fingerprints;
+        self.function_fingerprints += 1;
+        let symbol = format!("{}#fn-fp-{}", self.name, index);
+        let id = self.define_bytes(&symbol, &info.fingerprint)?;
+        if let Some(entry) = self.function_types.get_mut(unwrapped) {
+            entry.fingerprint_data = Some(id);
+        }
+        Ok(id)
+    }
+
     /// The static object of the closure `body`, which captures nothing, `<closure
     /// symbol>#object`, defined on first use (D2 of `shared-function-values`): a header whose
     /// count word has the static bit and whose descriptor word is the address of the closure's
@@ -1595,12 +1659,13 @@ impl<'m, M: Module> UnitContext<'m, M> {
     pub fn closure_object(
         &mut self,
         body: BodyId,
+        written: Option<&Type>,
         span: prism_ast::Span,
     ) -> Result<DataId, BackendError> {
         if let Some(id) = self.closure_objects[body.index()] {
             return Ok(id);
         }
-        let descriptor = self.descriptor(body, None, span)?;
+        let descriptor = self.descriptor(body, written, span)?;
         let name = format!("{}#object", self.symbol(body));
         let id = self
             .module
@@ -1826,4 +1891,49 @@ pub(crate) fn data_global(function: &mut Function, id: DataId) -> ir::GlobalValu
         colocated: false,
         tls: false,
     })
+}
+
+/// Canonicalizes a function type for runtime type tests (`is`/`as`) and `toString()` (D1, D8 of
+/// `shared-function-values`): normalizes parameter kinds (`Plain` vs `Escaping`) to `Plain` and
+/// clears `receiver` (`A.(B) -> C` and `(A, B) -> C` share one runtime representation).
+fn canonical_function_type(ty: &Type) -> Type {
+    match ty {
+        Type::Nullable(inner) => Type::Nullable(Box::new(canonical_function_type(inner))),
+        Type::Reference { mutable, inner } => Type::Reference {
+            mutable: *mutable,
+            inner: Box::new(canonical_function_type(inner)),
+        },
+        Type::Heap(inner) => Type::Heap(Box::new(canonical_function_type(inner))),
+        Type::Rc(inner) => Type::Rc(Box::new(canonical_function_type(inner))),
+        Type::List(inner) => Type::List(Box::new(canonical_function_type(inner))),
+        Type::Struct { id, arguments } => Type::Struct {
+            id: id.clone(),
+            arguments: arguments.iter().map(canonical_function_type).collect(),
+        },
+        Type::Enum { id, arguments } => Type::Enum {
+            id: id.clone(),
+            arguments: arguments.iter().map(canonical_function_type).collect(),
+        },
+        Type::Class { id, arguments } => Type::Class {
+            id: id.clone(),
+            arguments: arguments.iter().map(canonical_function_type).collect(),
+        },
+        Type::Interface { id, arguments } => Type::Interface {
+            id: id.clone(),
+            arguments: arguments.iter().map(canonical_function_type).collect(),
+        },
+        Type::Fn {
+            is_compose,
+            params,
+            ret,
+            ..
+        } => Type::Fn {
+            is_compose: *is_compose,
+            receiver: false,
+            params: params.iter().map(canonical_function_type).collect(),
+            kinds: vec![prism_typed_tree::ParameterKind::Plain; params.len()],
+            ret: Box::new(canonical_function_type(ret)),
+        },
+        other => other.clone(),
+    }
 }

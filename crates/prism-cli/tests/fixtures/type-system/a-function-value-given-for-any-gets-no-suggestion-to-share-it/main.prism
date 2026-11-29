@@ -1,7 +1,8 @@
-// expect: E4004 E4039
+// expect: E5007
 // run: 1
-// A function value may hold borrows, and so may a share of one: neither has a word form, so
-// the help does not suggest `Rc(g)`, which would be refused in turn.
+// Function types now have a word form (`shared-function-values` D1): `x is () -> Unit` is
+// accepted, while boxing an unmarked function parameter `g` into `Any` is `E5007` until
+// group 4 replaces unmarked escape analysis with `inline`.
 fun take(x: Any) {}
 
 fun f(g: () -> Unit, x: Any) {

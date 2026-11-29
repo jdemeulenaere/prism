@@ -1,0 +1,10 @@
+// expect: ok
+// run: 101
+import /prism/core
+
+fun main() {
+    val s = "he" + "llo"
+    val a: Any = { s.length }
+    val bad = a as (String) -> Int
+    println(bad("x"))
+}

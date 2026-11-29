@@ -168,22 +168,43 @@ pub(crate) fn check_escapes(
             continue;
         }
         // The loan flow's state is sought only for a statement that may make a value escape:
-        // an aggregate of a function or keeper operand, or a write of one where it escapes.
-        let aggregate_escape = match rvalue.as_ref() {
+        // an aggregate or box of a function or keeper operand, or a write of one where it escapes.
+        let operand_escape = match rvalue.as_ref() {
             Rvalue::Aggregate(_, operands) => operands.iter().any(|operand| {
                 operand
                     .place()
                     .is_some_and(|place| escape_candidate_type(body, file, place).is_some())
             }),
+            Rvalue::Box(operand) => operand
+                .place()
+                .is_some_and(|place| escape_candidate_type(body, file, place).is_some()),
             _ => false,
         };
-        if !aggregate_escape
+        if !operand_escape
             && (checker.position(destination).is_none()
                 || escape_candidate_type(body, file, destination).is_none())
         {
             continue;
         }
         let state = cursor.seek(location);
+        if let Rvalue::Box(operand) = rvalue.as_ref() {
+            if let Some(place) = operand.place() {
+                let ty = place.ty(body, &file.types);
+                if places::contains_function(&ty) || places::contains_keeper(&ty, &file.types) {
+                    let items = flow.analysis.holds(state, place.local);
+                    escaped.extend(checker.loans(&items));
+                    let value = Value::Local(place.local);
+                    errors.extend(checker.escape(
+                        state,
+                        &items,
+                        &value,
+                        &ty,
+                        "boxed as 'Any' here",
+                        operand_span(operand, statement.span),
+                    ));
+                }
+            }
+        }
         if let Rvalue::Aggregate(kind, operands) = rvalue.as_ref() {
             let position = match kind {
                 AggregateKind::Struct { .. } => "stored in a field here",

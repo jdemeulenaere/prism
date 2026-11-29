@@ -73,7 +73,9 @@ impl<M: Module> BodyLowering<'_, '_, M> {
                         let site = self.word_site(span)?;
                         self.call_runtime(allocate, &[value.scalar()?, site])?[0]
                     }
-                    WordForm::Share | WordForm::Word | WordForm::String => value.scalar()?,
+                    WordForm::Share | WordForm::Word | WordForm::String | WordForm::Function => {
+                        value.scalar()?
+                    }
                     WordForm::Enum => {
                         let tag = self.enum_tag(ty)?;
                         let ordinal = self.builder.ins().uextend(types::I64, value.scalar()?);
@@ -193,6 +195,12 @@ impl<M: Module> BodyLowering<'_, '_, M> {
                 let matches = self.call_runtime(word::IS, &[word, own])?[0];
                 self.builder.ins().brif(matches, pass, &[], fail, &[]);
             }
+            WordForm::Function => {
+                let fingerprint = self.context.function_fingerprint_data(ty)?;
+                let expected = self.data(fingerprint);
+                let matches = self.call_runtime(word::IS_FUNCTION, &[word, expected])?[0];
+                self.builder.ins().brif(matches, pass, &[], fail, &[]);
+            }
         }
         Ok(())
     }
@@ -290,7 +298,7 @@ impl<M: Module> BodyLowering<'_, '_, M> {
         Ok(match self.word_form(ty)? {
             WordForm::Immediate { machine, .. } => word::untag(&mut self.builder, word, machine),
             WordForm::Box { machine, .. } => self.builder.ins().load(machine, aligned(), word, 0),
-            WordForm::Share | WordForm::Word | WordForm::String => word,
+            WordForm::Share | WordForm::Word | WordForm::String | WordForm::Function => word,
             WordForm::Enum => word::untag(&mut self.builder, word, types::I32),
         })
     }
@@ -528,8 +536,10 @@ impl<M: Module> BodyLowering<'_, '_, M> {
                 Type::Rc(contents) if types.is_class_contents(contents) => {
                     format!("{}?", contents.qualified())
                 }
+                Type::Fn { .. } => types.written_classes(ty).qualified(),
                 _ => ty.qualified(),
             },
+            Type::Fn { .. } => types.written_classes(ty).qualified(),
             _ => ty.qualified(),
         };
         self.raise_class_cast(word, descriptor, &name, span)

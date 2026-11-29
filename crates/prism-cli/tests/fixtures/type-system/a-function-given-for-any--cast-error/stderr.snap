@@ -1,0 +1,2 @@
+panic: class cast: () -> Int cannot be cast to (String) -> Int
+  at main.prism:8:15

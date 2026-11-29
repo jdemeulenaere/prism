@@ -58,8 +58,8 @@ use crate::word::{
     prism_rt_float_hash, prism_rt_long_hash, prism_rt_removed_word, prism_rt_word_clone_at,
     prism_rt_word_default_text, prism_rt_word_descriptor, prism_rt_word_equals,
     prism_rt_word_equals_at, prism_rt_word_hash, prism_rt_word_identical,
-    prism_rt_word_identity_hash, prism_rt_word_is, prism_rt_word_release, prism_rt_word_release_at,
-    prism_rt_word_retain, prism_rt_word_to_string,
+    prism_rt_word_identity_hash, prism_rt_word_is, prism_rt_word_is_function,
+    prism_rt_word_release, prism_rt_word_release_at, prism_rt_word_retain, prism_rt_word_to_string,
 };
 
 /// The type of a runtime function's parameter or result, as the code generator maps it to a
@@ -1124,6 +1124,14 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
     RuntimeFunction {
         name: "prism_rt_word_is",
         address: RuntimeAddress(prism_rt_word_is as *const u8),
+        parameters: &[I64, Pointer],
+        result: Some(I8),
+        never_returns: false,
+        raises: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_word_is_function",
+        address: RuntimeAddress(prism_rt_word_is_function as *const u8),
         parameters: &[I64, Pointer],
         result: Some(I8),
         never_returns: false,

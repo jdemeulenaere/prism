@@ -1,6 +1,5 @@
-// expect: E4048
-// A function type as a state's value is E4048 until function values are shared (`state-objects`
-// D8); before, the stored handler owned its captures.
+// expect: ok
+// run: 0
 import /prism/compose/runtime/state
 import /prism/core
 

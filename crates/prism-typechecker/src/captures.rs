@@ -438,11 +438,10 @@ impl<'a> Graph<'a> {
     }
 
     /// Whether a written `var` of type `ty` can live in a shared 24-byte cell (D6 of
-    /// `shared-function-values`): its type has a word form (including function types) and can be
-    /// copied or shared out of the cell without moving.
+    /// `shared-function-values`): its type has a word form and can be copied or shared out of
+    /// the cell without moving.
     fn can_be_cell(&self, ty: &Type) -> bool {
-        (self.types.has_word_form(ty) || ty.is_function_value())
-            && (self.types.is_copy(ty) || ty.is_shared_value())
+        self.types.has_word_form(ty) && (self.types.is_copy(ty) || ty.is_shared_value())
     }
 
     fn enter_scope(&mut self) {
@@ -797,6 +796,12 @@ impl<'a> Graph<'a> {
                 self.written(*place);
                 self.expression(*place);
             }
+            ExpressionKind::Coerce { value, kind } => {
+                if matches!(kind, prism_typed_tree::CoercionKind::Box) {
+                    self.own(*value, OwnershipReasonKind::StoredInBox);
+                }
+                self.expression(*value);
+            }
             // The other nodes, visited without allocating their list of children.
             ExpressionKind::Field { base: child, .. }
             | ExpressionKind::Deref { pointer: child }
@@ -806,7 +811,6 @@ impl<'a> Graph<'a> {
             // the cast to its capture (D10 of `smart-casts`).
             | ExpressionKind::SmartCast { place: child }
             | ExpressionKind::Temporary { value: child }
-            | ExpressionKind::Coerce { value: child, .. }
             | ExpressionKind::Move { place: child }
             | ExpressionKind::Copy { place: child }
             | ExpressionKind::Share { place: child }

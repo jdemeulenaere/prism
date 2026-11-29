@@ -65,6 +65,8 @@ pub(crate) const EQUALS_AT: &str = "prism_rt_word_equals_at";
 pub(crate) const IDENTICAL_AT: &str = "prism_rt_word_identical_at";
 /// The out-of-line test of a word for an object of a descriptor.
 pub(crate) const IS: &str = "prism_rt_word_is";
+/// The out-of-line test of a word for a closure of a canonical function-type fingerprint.
+pub(crate) const IS_FUNCTION: &str = "prism_rt_word_is_function";
 /// The raise of a failed cast.
 pub(crate) const RAISE_CLASS_CAST: &str = "prism_rt_raise_class_cast";
 
@@ -97,6 +99,9 @@ pub(crate) enum WordForm {
     /// A string: the word is the reference, tested by the runtime's one `String` descriptor
     /// (D14 of `strings-as-objects`).
     String,
+    /// A function value: the word is the reference to a closure object, tested by `CLOSURE_FLAG`
+    /// and its canonical function-type fingerprint (D1 of `shared-function-values`).
+    Function,
     /// An `Any`: the word itself.
     Word,
     /// An entry of an enum class (D9 of `data-enum-sealed`): a narrow immediate of the enum
@@ -128,6 +133,7 @@ pub(crate) fn word_form(ty: &Type, machine: Option<MachineType>) -> Option<WordF
         Type::Rc(_) => Some(WordForm::Share),
         Type::EnumClass(_) => Some(WordForm::Enum),
         Type::String => Some(WordForm::String),
+        Type::Fn { .. } => Some(WordForm::Function),
         // An interface value is a word (D2 of `interfaces-and-inheritance`); a test for an
         // interface is the directory's (D16).
         Type::Any | Type::Interface { .. } => Some(WordForm::Word),
@@ -307,6 +313,19 @@ mod tests {
             word_form(&Type::String, Some(types::I64)),
             Some(WordForm::String)
         );
+        assert_eq!(
+            word_form(
+                &Type::Fn {
+                    is_compose: false,
+                    receiver: false,
+                    params: Vec::new(),
+                    kinds: Vec::new(),
+                    ret: Box::new(Type::Unit),
+                },
+                Some(types::I64)
+            ),
+            Some(WordForm::Function)
+        );
         // What has no word form yet.
         for ty in [
             Type::Unit,
@@ -341,6 +360,7 @@ mod tests {
             EQUALS,
             EQUALS_AT,
             IS,
+            IS_FUNCTION,
             RAISE_CLASS_CAST,
         ] {
             assert!(crate::externals::entry_point(name).is_some(), "{}", name);
