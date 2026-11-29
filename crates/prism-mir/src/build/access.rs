@@ -338,7 +338,20 @@ impl Builder<'_> {
             );
             records.push(record);
         }
-        self.assign(destination, Rvalue::Share(place), span);
+        let destination_ty = self.place_type(&destination);
+        if destination_ty == Type::Nullable(Box::new(ty.clone())) {
+            // A class type parameter `T` and its nullable `T?` both lower to `Any?`; sharing
+            // the non-null payload of `T?` (`Any`) into `T` (`Any?`) wraps it back.
+            let shared = self.new_temporary(ty, span);
+            self.assign(Place::local(shared), Rvalue::Share(place), span);
+            self.assign(
+                destination,
+                Rvalue::WrapNullable(Operand::Move(Place::local(shared), span)),
+                span,
+            );
+        } else {
+            self.assign(destination, Rvalue::Share(place), span);
+        }
         for record in records.into_iter().rev() {
             self.end_write_access(Some(record), span);
         }

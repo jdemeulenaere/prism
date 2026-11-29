@@ -12,7 +12,9 @@ use crate::types::Type;
 use prism_ast::decl::ReceiverMode;
 use prism_ast::expr::{Expr, ExprKind, Literal, TemplatePart};
 use prism_ast::Span;
-use prism_typed_tree::{ExpressionId, ExpressionKind, TemplatePart as TreeTemplatePart};
+use prism_typed_tree::{
+    ExpressionId, ExpressionKind, SafeNavigationOrigin, TemplatePart as TreeTemplatePart,
+};
 
 impl TypeChecker {
     /// Types a string template (D6 to D9 of `string-templates`): a `String` holding its text runs
@@ -117,25 +119,63 @@ impl TypeChecker {
             return self.wrap_error(id);
         }
         // The conversion is exactly the explicit call `part.toString()`.
+        let text = self.call_to_string(part, id, is_place, false, part.span);
+        self.as_place(text)
+    }
+
+    /// Calls `part.toString()` (or `part?.toString()` when `is_safe_nav`) on `receiver`.
+    fn call_to_string(
+        &mut self,
+        part: &Expr,
+        receiver: ExpressionId,
+        is_place: bool,
+        is_safe_nav: bool,
+        span: Span,
+    ) -> ExpressionId {
         let callee = Expr::new(
             ExprKind::MemberAccess {
                 target: Box::new(part.clone()),
                 member: TO_STRING.to_string(),
-                is_safe_nav: false,
+                is_safe_nav,
             },
-            part.span,
+            span,
         );
         let call = MethodCall {
             callee: &callee,
             target: part,
             member: TO_STRING,
-            is_safe_nav: false,
+            is_safe_nav,
             type_arguments: &[],
             args: &[],
             expected: None,
         };
-        let text = self.method_call_on(call, id, is_place, false, part.span);
-        self.as_place(text)
+        self.method_call_on(call, receiver, is_place, false, span)
+    }
+
+    /// Why a nullable holding `inner` has no text form, or `None` when it does. Recurses through
+    /// nested nullables (such as `(&Any?)?` or `(&Int?)?`) so an error names the innermost type
+    /// that lacks a text form.
+    fn nullable_text_form_problem(
+        &mut self,
+        inner: &Type,
+        span: Span,
+    ) -> Option<(Type, NoTextFormReason)> {
+        match inner {
+            Type::Error | Type::Nothing => None,
+            Type::Nullable(nested) => {
+                let nested = peel_indirection(nested).clone();
+                self.nullable_text_form_problem(&nested, span)
+            }
+            Type::Parameter(parameter) if parameter.is_word => None,
+            Type::Unit | Type::Fn { .. } | Type::Parameter(_) | Type::Opaque(_) => {
+                Some((inner.clone(), NoTextFormReason::NoToString))
+            }
+            ty if ty.is_scalar() || *ty == Type::String => None,
+            Type::Class { .. } | Type::Interface { .. } | Type::Any | Type::EnumClass(_) => None,
+            _ => self
+                .template_to_string_problem(inner, span)
+                .map(|reason| (inner.clone(), reason)),
+        }
     }
 
     /// The text form of `part`, the node `id` of a nullable type holding `inner`: `"null"`
@@ -154,30 +194,68 @@ impl TypeChecker {
         if *inner == Type::Error {
             return id;
         }
-        // `null` itself.
-        if *inner == Type::Nothing {
-            let text = self.null_text(span);
-            let text = self.discard_then(id, text);
-            return self.as_place(text);
-        }
-        let reason = match inner {
-            Type::Unit | Type::Fn { .. } | Type::Parameter(_) | Type::Opaque(_) => {
-                Some(NoTextFormReason::NoToString)
-            }
-            ty if ty.is_scalar() || *ty == Type::String => None,
-            Type::Class { .. } | Type::Interface { .. } | Type::Any | Type::EnumClass(_) => None,
-            _ => self.template_to_string_problem(inner, span),
-        };
-        if let Some(reason) = reason {
-            let help = template_part_help(part, inner, &reason, context);
+        if let Some((bad_ty, reason)) = self.nullable_text_form_problem(inner, span) {
+            let help = template_part_help(part, &bad_ty, &reason, context);
             self.errors.push(TypeError::NoTextForm {
-                ty: inner.clone(),
+                ty: bad_ty,
                 reason,
                 help,
                 printed: matches!(context, TextFormUse::Printed),
                 span,
             });
             return self.wrap_error(id);
+        }
+        let text = self.nullable_text_value(part, id, is_place, inner, span);
+        if self.ty(text) == Type::Error {
+            return text;
+        }
+        self.as_place(text)
+    }
+
+    /// The `String` value (before wrapping in a place) of the nullable node `id` holding `inner`,
+    /// once [`Self::nullable_text_form_problem`] has confirmed `inner` has a text form.
+    fn nullable_text_value(
+        &mut self,
+        part: &Expr,
+        id: ExpressionId,
+        is_place: bool,
+        inner: &Type,
+        span: Span,
+    ) -> ExpressionId {
+        // `null` itself.
+        if *inner == Type::Nothing {
+            let text = self.null_text(span);
+            return self.discard_then(id, text);
+        }
+        // A nested nullable such as `(&Any?)?` or `(&Int?)?`: unwrap the outer layer in a chain
+        // and turn the inner nullable into a `String`, falling back to `"null"` when the outer
+        // layer is null.
+        if let Type::Nullable(nested) = inner {
+            let receiver = self.peel_indirection_nodes(id);
+            let (joined, unwrapped) = self.open_chain(receiver);
+            let receivers = self.chain_receivers(joined, unwrapped);
+            let nested = peel_indirection(nested).clone();
+            let (inner_text, _) = self.in_operand(&receivers, |c| {
+                let unwrapped_ty = c.ty(unwrapped);
+                if super::generic_members::is_word_parameter(peel_indirection(&unwrapped_ty)) {
+                    let word = c.any_value(unwrapped);
+                    c.call_to_string(part, word, false, false, span)
+                } else {
+                    c.nullable_text_value(part, unwrapped, is_place, &nested, span)
+                }
+            });
+            let chain = self.close_chain(joined, inner_text, SafeNavigationOrigin::Written, span);
+            self.builder.flow.set_chain(chain, receivers);
+            if self.ty(inner_text) == Type::Error {
+                return chain;
+            }
+            let text = self.coerce_to(chain, &Type::String.nullable());
+            let fallback = self.null_text(span);
+            let kind = ExpressionKind::Elvis {
+                nullable: text,
+                fallback,
+            };
+            return self.add(kind, Type::String, span);
         }
         // An object, or a word, is read as the word it is: `Any`'s `toString()` gives `null` for
         // the null word and calls the object's own otherwise, as a word type parameter's does.
@@ -202,26 +280,13 @@ impl TypeChecker {
                 kind: prism_typed_tree::CoercionKind::Upcast,
             };
             let word = self.add(kind, Type::Any, span);
-            return self.check_text_form(part, word, false, context);
+            return self.call_to_string(part, word, false, false, span);
         }
-        let callee = Expr::new(
-            ExprKind::MemberAccess {
-                target: Box::new(part.clone()),
-                member: TO_STRING.to_string(),
-                is_safe_nav: true,
-            },
-            span,
-        );
-        let call = MethodCall {
-            callee: &callee,
-            target: part,
-            member: TO_STRING,
-            is_safe_nav: true,
-            type_arguments: &[],
-            args: &[],
-            expected: None,
-        };
-        let text = self.method_call_on(call, id, is_place, false, span);
+        // Peel outer `Heap`/`Rc`/reference indirection (such as `Heap<Int?>` or `Rc<String?>`)
+        // before calling `?.toString()`; a no-op when the outer type is already nullable (such
+        // as `(&List<Int>)?` or `(&T)?`).
+        let receiver = self.peel_indirection_nodes(id);
+        let text = self.call_to_string(part, receiver, is_place, true, span);
         if self.ty(text) == Type::Error {
             return text;
         }
@@ -231,8 +296,7 @@ impl TypeChecker {
             nullable: text,
             fallback,
         };
-        let elvis = self.add(kind, Type::String, span);
-        self.as_place(elvis)
+        self.add(kind, Type::String, span)
     }
 
     /// The literal text `null`.

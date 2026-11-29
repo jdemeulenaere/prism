@@ -12,8 +12,103 @@ any=[7] safe=[7]
 null
 any=null safe=null
 Blue
-color=Blue safe=Blue
+color=Blue safe=Blue cmp=1 hok=true
 null
-color=null safe=null
+color=null safe=null cmp=null hok=false
 [4, 5] null
+Red null -1 null
+42/42/true
+null/null/null
+99/99/true
+hi/3329/true
+Named(k)/107/true
+[7]/38/true
+null/null/null
+true/true/true
+false/false/null
+true/true/true
+42/42/true
+null/null/null
+99/99/false
+hi/3329/false
+Named(k)/107/true
+[7]/38/true
+null/null/null
+42 null 5 null
+42 null 5 null
+nbref=42
+nbref=null
+nbref=5
+nbref=null
+42 42 true false
+null null null
+5 null null
+abc true null
+Named(k) true null
+Named(k) null null
+sub:ch null null
+hi:iface hi:impl null
+base:b sub:s null
+base:b sub:s null
+Sub(s) null
+hi:prism null
+hi:prism null
+sub:s null
+ticks=1 rNull=null rSome=2
+42
+wref=42
+null
+wref=null
+99
+wref=99
+hi
+wref=hi
+Named(k)
+wref=Named(k)
+Red
+wref=Red
+[7]
+wref=[7]
+11 null
+11
+null
+12
+box null
+21 null
+21
+null
+rc null
+Tag(5) null
+Tag(6)
+Tag(7) null
+Named(h) null
 Red null
+iref=42
+iref=null
+tref=Tag(9)
+tref=null
+null
+nany=null
+null
+nany=null
+88
+nany=88
+Named(na)
+nany=Named(na)
+null
+nint=null
+null
+nint=null
+5
+nint=5
+nstr=null
+nstr=null
+nstr=nested
+nword=null
+nword=null
+nword=5
+nword=null
+nword=Named(wn)
+ddref=null
+ddref=null
+ddref=42

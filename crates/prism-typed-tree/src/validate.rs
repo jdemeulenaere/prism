@@ -882,9 +882,12 @@ impl Validator<'_> {
                                         id.0, ty
                                     ));
                                 }
-                            } else if !consumed && !matches!(ty.clone(), Type::Parameter(_)) {
-                                // A word read into a type parameter is read in place in every
-                                // instance (D3 of `generic-classes`).
+                            } else if !consumed
+                                && !matches!(&ty, Type::Parameter(_))
+                                && !matches!(&ty, Type::Nullable(inner) if matches!(inner.as_ref(), Type::Parameter(_)))
+                            {
+                                // A word read into a type parameter (or its nullable) is read in
+                                // place in every instance (D3 of `generic-classes`).
                                 self.report(format!(
                                     "coercion {} does not consume the word it casts to {}",
                                     id.0, ty

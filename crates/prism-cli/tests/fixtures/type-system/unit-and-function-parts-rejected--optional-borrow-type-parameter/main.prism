@@ -1,0 +1,16 @@
+// expect: E4026
+import /prism/core
+
+fun <T> showRef(x: (&T)?) {
+    println(x)
+}
+
+fun <T> templateRef(x: (&T)?): String = "$x"
+
+fun <T> showNestedRef(x: (&T?)?) {
+    println(x)
+}
+
+fun showNestedUnit(x: (&Unit?)?) {
+    println(x)
+}

@@ -4,10 +4,49 @@ import /prism/collections/list_of
 import /prism/core
 
 class Plain(val n: Int)
+
 class Named(val label: String) {
     override fun toString(): String = "Named($label)"
+    override fun hashCode(): Int = label.hashCode()
 }
+
 enum class Color { Red, Blue }
+
+open class Base(val tag: String) {
+    open fun ping(): String = "base:$tag"
+    fun bump(n: Int): Int = n + 1
+}
+
+class Sub(tag: String) : Base(tag) {
+    override fun ping(): String = "sub:$tag"
+    override fun toString(): String = "Sub($tag)"
+}
+
+interface Greetable {
+    fun greet(): String
+}
+
+class Greeter(val who: String) : Greetable {
+    override fun greet(): String = "hi:$who"
+}
+
+struct Tag(val n: Int)
+
+fun Tag.toString(): String = "Tag(${this.n})"
+
+class Box<T> {
+    fun s(x: T?): String? = x?.toString()
+    fun h(x: T?): Int? = x?.hashCode()
+    fun eq(x: T?, y: Any?): Boolean? = x?.equals(y)
+}
+
+class Holder<T>(val value: T?)
+
+class BoundedBox<T : Base> {
+    fun p(x: T?): String? = x?.ping()
+}
+
+fun <T> opaqueNullable(v: T?): T? = v
 
 fun showList(xs: (&List<Int>)?) {
     println(xs)
@@ -26,7 +65,83 @@ fun showAny(a: (&Any)?) {
 
 fun showColor(c: (&Color)?) {
     println(c)
-    println("color=$c safe=${c?.toString()}")
+    println(
+        "color=$c safe=${c?.toString()} cmp=${c?.compareTo(Color.Red)} hok=${c?.hashCode() == Color.Blue.hashCode()}",
+    )
+}
+
+fun <T : Any> safeWord(x: T?, other: Any?): String =
+    "${x?.toString()}/${x?.hashCode()}/${x?.equals(other)}"
+
+fun <T : Any> safeWordRef(x: (&T)?, other: Any?): String =
+    "${x?.toString()}/${x?.hashCode()}/${x?.equals(other)}"
+
+fun <T : Any> safeWordHashMatches(x: T?, expected: Any): String =
+    "${x?.toString() != null}/${x?.hashCode() == expected.hashCode()}/${x?.equals(expected)}"
+
+fun <T : Any?> safeNullableBound(x: T?): String? = x?.toString()
+
+fun <T : Any?> safeNullableBoundRef(x: (&T)?): String? = x?.toString()
+
+fun <T : Any?> showNullableBoundRef(x: (&T)?) {
+    println("nbref=$x")
+}
+
+fun <T : Any> showWordRef(x: (&T)?) {
+    println(x)
+    println("wref=$x")
+}
+
+fun <T : Base> safeBase(x: T?): String? = x?.ping()
+
+fun <T : Base> safeBaseRef(x: (&T)?): String? = x?.ping()
+
+fun <T : Base> safeBaseToString(x: T?): String? = x?.toString()
+
+fun <T : Base> safeBump(x: T?, f: () -> Int): Int? = x?.bump(f())
+
+fun <T : Greetable> safeGreet(x: T?): String? = x?.greet()
+
+fun <T : Greetable> safeGreetRef(x: (&T)?): String? = x?.greet()
+
+fun <T : Any> chainedWordToString(h: Holder<T>?): String? = h?.value?.toString()
+
+fun <T : Base> chainedBasePing(h: Holder<T>?): String? = h?.value?.ping()
+
+fun <T : Greetable> chainedGreet(h: Holder<T>?): String? = h?.value?.greet()
+
+fun showNestedAny(x: (&Any?)?) {
+    println(x)
+    println("nany=$x")
+}
+
+fun showNestedInt(x: (&Int?)?) {
+    println(x)
+    println("nint=$x")
+}
+
+fun showNestedStr(x: (&String?)?) {
+    println("nstr=$x")
+}
+
+fun <T : Any> showNestedWord(x: (&T?)?) {
+    println("nword=$x")
+}
+
+fun showDoubleIntRef(x: (&(&Int)?)?) {
+    println("ddref=$x")
+}
+
+fun passDoubleIntRef(r: (&Int)?) {
+    showDoubleIntRef(&r)
+}
+
+fun showIntRef(x: (&Int)?) {
+    println("iref=$x")
+}
+
+fun showTagRef(x: (&Tag)?) {
+    println("tref=$x")
 }
 
 fun main() {
@@ -55,5 +170,185 @@ fun main() {
     println("${optList?.toString()} ${nilList?.toString()}")
     val optColor: Color? = Color.Red
     val nilColor: Color? = null
-    println("${optColor?.toString()} ${nilColor?.toString()}")
+    println(
+        "${optColor?.toString()} ${nilColor?.toString()} ${optColor?.compareTo(Color.Blue)} ${nilColor?.compareTo(Color.Blue)}",
+    )
+
+    // Safe calls of Any members on nullable word type parameters (T? and (&T)?).
+    val n = 42
+    val big = 99L
+    val text = "hi"
+    val nm = Named("k")
+    val c = Color.Red
+    val plainVal = Plain(9)
+    println(safeWord<Int>(n, 42))
+    println(safeWord<Int>(null, 42))
+    println(safeWord<Long>(big, 99L))
+    println(safeWord<String>(text, "hi"))
+    println(safeWord<Named>(nm, nm))
+    println(safeWord<Any>(word, word))
+    println(safeWord<Any>(null, word))
+    println(safeWordHashMatches<Plain>(plainVal, plainVal))
+    println(safeWordHashMatches<Plain>(null, plainVal))
+    println(safeWordHashMatches<Color>(c, Color.Red))
+    println(safeWordRef<Int>(&n, 42))
+    println(safeWordRef<Int>(null, 42))
+    println(safeWordRef<Long>(&big, 0L))
+    println(safeWordRef<String>(&text, "no"))
+    println(safeWordRef<Named>(&nm, nm))
+    println(safeWordRef<Any>(&word, word))
+    println(safeWordRef<Any>(null, word))
+
+    // Explicit nullable upper bound <T : Any?>.
+    val optInt: Int? = opaqueNullable(5)
+    val nilInt: Int? = opaqueNullable(null)
+    println(
+        "${safeNullableBound<Int>(42)} ${safeNullableBound<Int>(null)} ${safeNullableBound<Int?>(optInt)} ${safeNullableBound<Int?>(nilInt)}",
+    )
+    println(
+        "${safeNullableBoundRef<Int>(&n)} ${safeNullableBoundRef<Int>(null)} ${safeNullableBoundRef<Int?>(&optInt)} ${safeNullableBoundRef<Int?>(&nilInt)}",
+    )
+    showNullableBoundRef<Int>(&n)
+    showNullableBoundRef<Int>(null)
+    showNullableBoundRef<Int?>(&optInt)
+    showNullableBoundRef<Int?>(&nilInt)
+
+    // Generic class Box<T> with T?.
+    val bi = Box<Int>()
+    println("${bi.s(42)} ${bi.h(42)} ${bi.eq(42, 42)} ${bi.eq(42, 7)}")
+    println("${bi.s(null)} ${bi.h(null)} ${bi.eq(null, 42)}")
+
+    val bo = Box<Int?>()
+    println("${bo.s(optInt)} ${bo.s(nilInt)} ${bo.s(null)}")
+
+    val bs = Box<String>()
+    println("${bs.s("abc")} ${bs.eq("abc", "abc")} ${bs.s(null)}")
+    val bn = Box<Named>()
+    println("${bn.s(nm)} ${bn.eq(nm, nm)} ${bn.s(null)}")
+
+    // Joined safe-navigation chains into word type parameters.
+    val hSome = Holder<Named>(nm)
+    val hNil = Holder<Named>(null)
+    println(
+        "${chainedWordToString<Named>(hSome)} ${chainedWordToString<Named>(hNil)} ${chainedWordToString<Named>(null)}",
+    )
+    val hbSome = Holder<Sub>(Sub("ch"))
+    val hbNil = Holder<Sub>(null)
+    println(
+        "${chainedBasePing<Sub>(hbSome)} ${chainedBasePing<Sub>(hbNil)} ${chainedBasePing<Sub>(null)}",
+    )
+    val hgIface = Holder<Greetable>(Greeter("iface"))
+    val hgImpl = Holder<Greeter>(Greeter("impl"))
+    println(
+        "${chainedGreet<Greetable>(hgIface)} ${chainedGreet<Greeter>(hgImpl)} ${chainedGreet<Greetable>(null)}",
+    )
+
+    // Upper-bound safe calls on T? and (&T)? (class bound, interface bound, generic class).
+    val base = Base("b")
+    val sub = Sub("s")
+    val greeter = Greeter("prism")
+    println("${safeBase<Base>(base)} ${safeBase<Sub>(sub)} ${safeBase<Base>(null)}")
+    println("${safeBaseRef<Base>(&base)} ${safeBaseRef<Sub>(&sub)} ${safeBaseRef<Base>(null)}")
+    println("${safeBaseToString<Base>(sub)} ${safeBaseToString<Base>(null)}")
+    println("${safeGreet<Greeter>(greeter)} ${safeGreet<Greeter>(null)}")
+    println("${safeGreetRef<Greeter>(&greeter)} ${safeGreetRef<Greeter>(null)}")
+    val bb = BoundedBox<Sub>()
+    println("${bb.p(sub)} ${bb.p(null)}")
+
+    var ticks = 0
+    val rNull = safeBump<Base>(null, {
+        ticks += 1
+        ticks
+    })
+    val rSome = safeBump<Base>(base, {
+        ticks += 1
+        ticks
+    })
+    println("ticks=$ticks rNull=$rNull rSome=$rSome")
+
+    // Printing and templating (&T)? for word type parameter T : Any.
+    showWordRef<Int>(&n)
+    showWordRef<Int>(null)
+    showWordRef<Long>(&big)
+    showWordRef<String>(&text)
+    showWordRef<Named>(&nm)
+    showWordRef<Color>(&c)
+    showWordRef<Any>(&word)
+
+    // Printing and templating Heap<T?> and Rc<T?> for scalars, String, structs, enums and classes.
+    val hi: Heap<Int?> = Heap(11)
+    val hn: Heap<Int?> = Heap(null)
+    println("$hi $hn")
+    println(hi)
+    println(hn)
+    println(Heap<Int?>(12))
+
+    val hs: Heap<String?> = Heap("box")
+    val hsn: Heap<String?> = Heap(null)
+    println("$hs $hsn")
+
+    val ri: Rc<Int?> = Rc(21)
+    val rn: Rc<Int?> = Rc(null)
+    println("$ri $rn")
+    println(ri)
+    println(rn)
+
+    val rs: Rc<String?> = Rc("rc")
+    val rsn: Rc<String?> = Rc(null)
+    println("$rs $rsn")
+
+    val ht: Heap<Tag?> = Heap(Tag(5))
+    val htn: Heap<Tag?> = Heap(null)
+    println("$ht $htn")
+    println(Heap<Tag?>(Tag(6)))
+
+    val rt: Rc<Tag?> = Rc(Tag(7))
+    val rtn: Rc<Tag?> = Rc(null)
+    println("$rt $rtn")
+
+    val hNamed: Heap<Named?> = Heap(Named("h"))
+    val hNamedNull: Heap<Named?> = Heap(null)
+    println("$hNamed $hNamedNull")
+
+    val hColor: Heap<Color?> = Heap(Color.Red)
+    val rColorNull: Rc<Color?> = Rc(null)
+    println("$hColor $rColorNull")
+
+    // Optional borrows of scalars and structs with toString.
+    val tag = Tag(9)
+    showIntRef(&n)
+    showIntRef(null)
+    showTagRef(&tag)
+    showTagRef(null)
+
+    // Nested optional nullables: (&Any?)?, (&Int?)?, (&String?)?, (&T?)?, (&(&Int)?)?.
+    val anyNil: Any? = opaqueNullable(null)
+    val anyInt: Any? = opaqueNullable<Any>(88)
+    val anyNamed: Any? = opaqueNullable<Any>(Named("na"))
+    showNestedAny(null)
+    showNestedAny(&anyNil)
+    showNestedAny(&anyInt)
+    showNestedAny(&anyNamed)
+
+    showNestedInt(null)
+    showNestedInt(&nilInt)
+    showNestedInt(&optInt)
+
+    val optStr: String? = opaqueNullable("nested")
+    val nilStr: String? = opaqueNullable(null)
+    showNestedStr(null)
+    showNestedStr(&nilStr)
+    showNestedStr(&optStr)
+
+    val optNamed: Named? = opaqueNullable(Named("wn"))
+    val nilNamed: Named? = opaqueNullable(null)
+    showNestedWord<Int>(null)
+    showNestedWord<Int>(&nilInt)
+    showNestedWord<Int>(&optInt)
+    showNestedWord<Named>(&nilNamed)
+    showNestedWord<Named>(&optNamed)
+
+    showDoubleIntRef(null)
+    passDoubleIntRef(null)
+    passDoubleIntRef(&n)
 }

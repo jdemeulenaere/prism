@@ -296,10 +296,11 @@ impl TypeChecker {
         // A member of `Any` is found on a class value after the class's own members and
         // before any extension (D9 and D16 of `classes`): the object is the word it is called
         // on. A safe call (`?.`) unwraps the nullable (including an optional borrow such as
-        // `(&List<Int>)?`) and runs the same call inside the chain.
+        // `(&List<Int>)?` or `(&T)?`) and runs the same call inside the chain, covering `Any`
+        // members, enum class members, and word type parameters' `Any` and upper-bound members.
         if is_safe_nav {
             if let Type::Nullable(inner) = peel_references(&receiver_ty) {
-                let any_or_enum = match peel_indirection(inner) {
+                let through_chain = match peel_indirection(inner) {
                     Type::Class { id, .. } | Type::Interface { id, .. } => {
                         self.class_member(id, member).is_none()
                             && self.member(&Type::Any, member).is_some()
@@ -307,9 +308,16 @@ impl TypeChecker {
                     Type::EnumClass(_) => {
                         matches!(member, "toString" | "hashCode" | "compareTo")
                     }
+                    Type::Parameter(parameter) if parameter.is_word => {
+                        self.member(&Type::Any, member).is_some()
+                            || matches!(
+                                parameter.upper_bound.as_deref(),
+                                Some(Type::Class { .. } | Type::Interface { .. })
+                            )
+                    }
                     _ => false,
                 };
-                if any_or_enum {
+                if through_chain {
                     let (joined, unwrapped) = self.open_chain(receiver);
                     let call = MethodCall {
                         callee,
