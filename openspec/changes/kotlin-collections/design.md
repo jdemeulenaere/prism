@@ -799,6 +799,12 @@ Of the 31 rows, 15 are writable as Kotlin writes them with this packet alone; 8 
 
 The task groups of D18, each one commit (group 5 several, each green) with the suite green: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets`, `cargo test --workspace` read from its `test result:` lines, `prism check` on every file under `examples/`, the executable example and the four UI entries headless under the allocation check. Every group that touches a compiler crate runs `PRISM_ASSERT_TIMING=1 cargo test --release -p prism-cli --test compile_timing -- --ignored --nocapture` and lists every shape over a bound in instructions. Rollback by revert down to group 4; forward fixes after 5.4.
 
+## Archiver Note: Rewriting `collections` Purpose
+
+OpenSpec delta specs cannot edit a main spec's `## Purpose` section. When archiving `kotlin-collections`, replace the `## Purpose` paragraph of `openspec/specs/collections/spec.md` (which currently describes the retired built-in single-owner `List<T>`) with:
+
+> Defines Prism's Kotlin-compatible collection interfaces (`Iterator`, `Iterable`, `Collection`, `List`, `Set`, `Map` and their mutable forms in member files), their shared-object implementations (`ArrayList`, `HashMap`, `LinkedHashMap`, `HashSet`, `LinkedHashSet` over the runtime's word and integer arrays), constructors (`listOf`, `mutableListOf`, `setOf`, `mapOf`, ...), `Pair` and `to`, indexing, iteration and concurrent-modification semantics, Kotlin equality/hash/text, error messages, collection operators, and performance bounds. Their runtime lifecycle and error reporting are in `execution`, their representation and fast paths in `code-generation` and `mir`.
+
 ## Open Questions
 
 For the owner, each with a recommendation; none blocks groups 1 to 4:

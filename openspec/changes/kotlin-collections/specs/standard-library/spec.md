@@ -27,7 +27,7 @@ The members of the built-in types MUST be the extensions on them that `/prism/co
 
 #### Scenario: A member wins over the file's own extension
 - **WHEN** a file declares `fun <T> List<T>.isEmpty(): Boolean = true` and `fun main() { println(listOf(1).isEmpty()) }`
-- **THEN** the type checker emits `E4010` for the extension, saying that the member `isEmpty` of `Collection<E>` that `/prism/collections/collection` declares always takes precedence
+- **THEN** the program runs and prints `false`: the member `isEmpty` of `Collection<E>` declared by `/prism/collections/collection` always takes precedence over the file's own extension
 
 #### Scenario: The interfaces need no import
 - **WHEN** a file without imports declares `fun f(a: List<Int>, b: MutableMap<String, Set<Int>>, c: Iterable<String>): Int = a.size + b.size`
