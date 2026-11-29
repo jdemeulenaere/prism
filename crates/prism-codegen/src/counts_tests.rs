@@ -1373,3 +1373,60 @@ fn borrowing_closure_passed_to_plain_constructor_and_super_init_is_balanced() {
         statistics
     );
 }
+
+#[test]
+fn lent_indirect_callee_elides_stable_val_field_share_and_keeps_var_field_share() {
+    let source = r#"
+class Fixed(val f: escaping () -> Int)
+class Mutable(var f: escaping () -> Int)
+
+fun callFixed(h: Fixed): Int = h.f()
+fun callMutable(h: Mutable): Int = h.f()
+"#;
+    let mir = lower_source(source);
+    let counted = count_file(&mir, &Mode::all(), &Decisions::default());
+
+    let fixed_id = body_id(&counted, "callFixed");
+    let fixed_shares = counted.bodies[fixed_id]
+        .blocks
+        .iter()
+        .flat_map(|(_, data)| data.statements.iter())
+        .filter(|statement| {
+            matches!(
+                &statement.kind,
+                StatementKind::Assign(_, rvalue) if matches!(&**rvalue, Rvalue::Share(_))
+            )
+        })
+        .count();
+    assert_eq!(
+        fixed_shares,
+        0,
+        "val property call should lend callee without sharing:\n{}",
+        counted.dump()
+    );
+
+    let mutable_id = body_id(&counted, "callMutable");
+    let mutable_shares = counted.bodies[mutable_id]
+        .blocks
+        .iter()
+        .flat_map(|(_, data)| data.statements.iter())
+        .filter(|statement| {
+            matches!(
+                &statement.kind,
+                StatementKind::Assign(_, rvalue) if matches!(&**rvalue, Rvalue::Share(_))
+            )
+        })
+        .count();
+    assert_eq!(
+        mutable_shares,
+        1,
+        "var property call must retain a temporary share across the call:\n{}",
+        counted.dump()
+    );
+
+    for id in [fixed_id, mutable_id] {
+        let recorded = crate::record_candidates(&counted.bodies[id], &counted.types);
+        let violations = verify_counted(&counted, id, Some(&recorded), &crate::external_raises);
+        assert!(violations.is_empty(), "{:?}", violations);
+    }
+}

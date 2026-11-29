@@ -219,7 +219,7 @@ const ROWS: &[Row] = &[
         allocations: None,
     },
     Row {
-        name: "sharing and releasing a heap closure, over a value holding an Int",
+        name: "sharing and releasing a heap closure, over the loop without it",
         program: "share_heap",
         baseline: "share_heap_baseline",
         bound: Bound::Nanoseconds(0.6),

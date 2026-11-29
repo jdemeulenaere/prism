@@ -1407,6 +1407,7 @@ const FLAG_BOXED: u32 = 1 << 17;
 const FLAG_TEMP_HAND_OFF_SRC: u32 = 1 << 18;
 const FLAG_LEND_WRITE: u32 = 1 << 19;
 const FLAG_FRAME_CLOSURE: u32 = 1 << 20;
+const FLAG_LENT_CALLEE: u32 = 1 << 21;
 
 #[derive(Clone, Copy, Default)]
 struct LocalScan {
@@ -1504,6 +1505,11 @@ impl LocalScan {
     #[inline]
     fn is_lent_call_arg(self) -> bool {
         self.flags & FLAG_LENT_CALL_ARG != 0
+    }
+
+    #[inline]
+    fn is_lent_callee(self) -> bool {
+        self.flags & FLAG_LENT_CALLEE != 0
     }
 
     #[inline]
@@ -1884,7 +1890,12 @@ fn scan_into(
                 ..
             } => {
                 if let Callee::Value(place, _) = callee {
-                    locals[place.local.0 as usize].total += 1;
+                    let info = &mut locals[place.local.0 as usize];
+                    info.total += 1;
+                    if allow_lent && place.projections.is_empty() && info.is_temp() {
+                        info.flags |= FLAG_LENT_CALLEE;
+                        has_lends_temp_at_call = true;
+                    }
                 }
                 let may_lend_call = (allow_lent || allow_immediates) && may_lend_arguments(callee);
                 for (position, argument) in arguments.iter().enumerate() {
@@ -1925,6 +1936,8 @@ fn scan_into(
         && ((allow_lent && has_shares_for_lend) || (allow_immediates && has_boxes));
     if check_lend_temps {
         const LEND_TARGET: u32 = FLAG_LEND_WRITE | FLAG_LENT_CALL_ARG | FLAG_COUNTED | FLAG_TEMP;
+        const LEND_CALLEE: u32 =
+            FLAG_LEND_WRITE | FLAG_LENT_CALLEE | FLAG_DROPPED | FLAG_COUNTED | FLAG_TEMP;
         const BOX_CALL_ARG: u32 = FLAG_BOXED | FLAG_LENT_CALL_ARG;
         for info in &scratch.locals {
             if (info.flags & LEND_TARGET) == LEND_TARGET
@@ -1936,6 +1949,12 @@ fn scan_into(
                 if allow_immediates && (info.flags & BOX_CALL_ARG) == BOX_CALL_ARG {
                     has_lent_box = true;
                 }
+            } else if (info.flags & LEND_CALLEE) == LEND_CALLEE
+                && info.writes() == 1
+                && info.total == 3
+                && info.moves() == 0
+            {
+                lend_temp_targets += 1;
             }
         }
     }
@@ -2228,9 +2247,14 @@ fn lend(
                                         && info.total == 2
                                         && info.moves() == 1
                                         && info.may_reach_lent_call();
+                                    let passed_on_callee = info.is_temp()
+                                        && info.total == 3
+                                        && info.moves() == 0
+                                        && info.is_dropped()
+                                        && info.is_lent_callee();
                                     match &**rvalue {
                                         Rvalue::Share(source) if allow_lent => {
-                                            if passed_on {
+                                            if passed_on || passed_on_callee {
                                                 if open_shares == 0 {
                                                     now += 1;
                                                 }
@@ -2512,6 +2536,12 @@ fn lend(
                             // share temporary: no other argument can move its root.
                             let single_open_move = open_shares == 1
                                 && arguments.len() == 1
+                                && !matches!(
+                                    callee,
+                                    Callee::Value(place, _)
+                                        if place.projections.is_empty()
+                                            && temp_state[place.local.0 as usize] != 0
+                                )
                                 && matches!(
                                     &arguments[0],
                                     Operand::Move(place, _)
@@ -2527,6 +2557,68 @@ fn lend(
                                 for argument in arguments {
                                     if let Operand::Move(place, _) = argument {
                                         change(changed, place, now);
+                                    }
+                                }
+                            }
+                            if let Callee::Value(place, _) = callee {
+                                if let Some(temporary) = place.as_local() {
+                                    let state = temp_state[temporary.0 as usize];
+                                    if state != 0 && locals[temporary.0 as usize].is_lent_callee() {
+                                        let entry_index = (state - 1) as usize;
+                                        let entry = entries[entry_index];
+                                        remaining_targets = remaining_targets.saturating_sub(1);
+                                        temp_state[temporary.0 as usize] = 0;
+                                        if entry.at >= run_start {
+                                            open_shares -= 1;
+                                            if let StatementKind::Assign(_, rvalue) =
+                                                &body.blocks[entry.share_block].statements
+                                                    [entry.share_stmt as usize]
+                                                    .kind
+                                            {
+                                                if let Rvalue::Share(source) = &**rvalue {
+                                                    let root = source.local;
+                                                    let root_info = locals[root.0 as usize];
+                                                    let stable_root = root_info
+                                                        .lives_for_the_body()
+                                                        || (root_info.is_user_or_temp()
+                                                            && !root_info.is_exposed()
+                                                            && !root_info.is_fused()
+                                                            && changed[root.0 as usize]
+                                                                <= entry.at
+                                                            && destination.local != root);
+                                                    if stable_root
+                                                        && stable_projections(body, types, source)
+                                                        && decisions.decide(
+                                                            mode,
+                                                            Rule::Lent,
+                                                            || {
+                                                                describe(
+                                                                    file,
+                                                                    id,
+                                                                    body,
+                                                                    (
+                                                                        entry.share_block,
+                                                                        Some(
+                                                                            entry.share_stmt
+                                                                                as usize,
+                                                                        ),
+                                                                    ),
+                                                                )
+                                                            },
+                                                        )
+                                                    {
+                                                        lendings.push(Lending {
+                                                            local: entry.local,
+                                                            write: Some((
+                                                                entry.share_block,
+                                                                entry.share_stmt as usize,
+                                                            )),
+                                                            parent: entry.parent,
+                                                        });
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -5605,15 +5697,24 @@ fn simply_stable(
         return false;
     }
     let lends = match &data.terminator.kind {
-        call @ TerminatorKind::Call { arguments, .. } => {
-            arguments.iter().enumerate().any(|(position, argument)| {
-                matches!(argument, Operand::Copy(place, _) if place.as_local() == Some(local))
-                    && lends_argument(call, position)
-            }) && arguments
+        call @ TerminatorKind::Call {
+            callee, arguments, ..
+        } => {
+            let as_callee = matches!(
+                callee,
+                Callee::Value(place, _) if place.as_local() == Some(local)
+            ) && arguments
                 .iter()
-                .filter(|argument| argument.place().is_some_and(|place| place.local == local))
-                .count()
-                == 1
+                .all(|argument| argument.place().is_none_or(|place| place.local != local));
+            as_callee
+                || (arguments.iter().enumerate().any(|(position, argument)| {
+                    matches!(argument, Operand::Copy(place, _) if place.as_local() == Some(local))
+                        && lends_argument(call, position)
+                }) && arguments
+                    .iter()
+                    .filter(|argument| argument.place().is_some_and(|place| place.local == local))
+                    .count()
+                    == 1)
         }
         _ => false,
     };
