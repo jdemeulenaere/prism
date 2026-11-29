@@ -143,7 +143,6 @@ impl<'t> TypeFingerprints<'t> {
                 },
                 other => Type::Rc(Box::new(self.erased_function_type(other, false))),
             },
-            Type::List(inner) => Type::List(Box::new(self.erased_function_type(inner, false))),
             Type::Struct { id, arguments } => Type::Struct {
                 id: id.clone(),
                 arguments: arguments

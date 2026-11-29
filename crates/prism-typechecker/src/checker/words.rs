@@ -340,8 +340,7 @@ impl TypeChecker {
             Type::Nullable(inner)
             | Type::Reference { inner, .. }
             | Type::Heap(inner)
-            | Type::Rc(inner)
-            | Type::List(inner) => self.check_function_tested_parts(operator, whole, inner, span),
+            | Type::Rc(inner) => self.check_function_tested_parts(operator, whole, inner, span),
             Type::Struct { arguments, .. } | Type::Enum { arguments, .. } => arguments
                 .iter()
                 .all(|arg| self.check_function_tested_parts(operator, whole, arg, span)),
@@ -391,7 +390,6 @@ fn star_project_erased(ty: &Type) -> Type {
         },
         Type::Heap(inner) => Type::Heap(Box::new(star_project_erased(inner))),
         Type::Rc(inner) => Type::Rc(Box::new(star_project_erased(inner))),
-        Type::List(inner) => Type::List(Box::new(star_project_erased(inner))),
         Type::Struct { id, arguments } => Type::Struct {
             id: id.clone(),
             arguments: arguments.iter().map(star_project_erased).collect(),

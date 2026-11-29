@@ -410,8 +410,7 @@ fn mentions_any(ty: &Type) -> bool {
         Type::Reference { inner, .. }
         | Type::Nullable(inner)
         | Type::Heap(inner)
-        | Type::Rc(inner)
-        | Type::List(inner) => mentions_any(inner),
+        | Type::Rc(inner) => mentions_any(inner),
         Type::Struct { arguments, .. }
         | Type::Enum { arguments, .. }
         | Type::Class { arguments, .. }

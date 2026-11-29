@@ -1922,7 +1922,6 @@ fn canonical_function_type(ty: &Type) -> Type {
         },
         Type::Heap(inner) => Type::Heap(Box::new(canonical_function_type(inner))),
         Type::Rc(inner) => Type::Rc(Box::new(canonical_function_type(inner))),
-        Type::List(inner) => Type::List(Box::new(canonical_function_type(inner))),
         Type::Struct { id, arguments } => Type::Struct {
             id: id.clone(),
             arguments: arguments.iter().map(canonical_function_type).collect(),

@@ -247,12 +247,10 @@ impl Builder<'_> {
                 _ => break,
             }
         }
-        place.projections.iter().any(|projection| {
-            matches!(
-                projection,
-                Projection::Field(_) | Projection::Index(_) | Projection::Deref
-            )
-        })
+        place
+            .projections
+            .iter()
+            .any(|projection| matches!(projection, Projection::Field(_) | Projection::Deref))
     }
 
     /// [`Self::lower_call`] once the call's scope is decided.

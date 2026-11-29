@@ -21,8 +21,8 @@ use prism_ast::decl::ReceiverMode;
 use prism_ast::expr::{CallArg, Expr, ExprKind};
 use prism_ast::Span;
 use prism_typed_tree::{
-    Argument, BorrowOrigin, Call, Callee, ExpressionId, ExpressionKind, ParameterKind,
-    SafeNavigationOrigin,
+    Argument, BorrowOrigin, BuiltinFunction, Call, Callee, ExpressionId, ExpressionKind,
+    ParameterKind, SafeNavigationOrigin,
 };
 
 /// A call `target.member<type_arguments>(args)` whose target is a value, checked against
