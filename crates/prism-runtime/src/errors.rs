@@ -106,8 +106,12 @@ unsafe extern "C" fn drop_error(reference: *mut u8) {
     }
 }
 
+/// The symbol under which generated code imports [`ERROR_DESCRIPTOR`] (D4 of `exceptions-surface`).
+pub const ERROR_DESCRIPTOR_SYMBOL: &str = "prism_rt_error_descriptor";
+
 /// The descriptor of error objects: `prism::RuntimeError`, never traced; one may hold a string,
 /// which its drop entry releases.
+#[export_name = "prism_rt_error_descriptor"]
 pub static ERROR_DESCRIPTOR: TypeDescriptor = TypeDescriptor {
     flags: NO_CYCLE_FLAG,
     drop: Some(drop_error),
@@ -118,6 +122,11 @@ pub static ERROR_DESCRIPTOR: TypeDescriptor = TypeDescriptor {
         *b"prism::RuntimeError, version 1.\0",
     )
 };
+
+/// The runtime's descriptor for compact `prism::RuntimeError` objects.
+pub fn error_descriptor() -> &'static TypeDescriptor {
+    &ERROR_DESCRIPTOR
+}
 
 thread_local! {
     /// How many errors were reported on this thread at a boundary where the program went on,
@@ -857,6 +866,308 @@ pub unsafe extern "C" fn prism_rt_throw(object: *mut u8) -> ! {
     crate::unwind::raise(ErrorWord(object as u64))
 }
 
+/// How a [`PanicKind`] maps to Kotlin's exception hierarchy in `/prism/core/exceptions` (D4 of
+/// `exceptions-surface`): its factory tag for `materializeRuntimeError` and the deterministic
+/// class ids (D-019) of its class and all ancestors up to `Throwable`. Fatal kinds have `None`
+/// (empty ancestor list) and are never caught by `try`/`catch` nor intercepted by `finally` (D6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RuntimeErrorClass {
+    /// Tag passed to `/prism/core/exceptions::materializeRuntimeError`.
+    pub(crate) factory_tag: i32,
+    /// Class id of this kind's Kotlin exception class followed by its ancestor class ids.
+    pub(crate) class_ids: &'static [u64],
+}
+
+mod class_chains {
+    use prism_object::exception_ids::*;
+
+    pub const RUNTIME_EXCEPTION_CHAIN: &[u64] = &[RUNTIME_EXCEPTION, EXCEPTION, THROWABLE];
+    pub const ARITHMETIC_CHAIN: &[u64] = &[
+        ARITHMETIC_EXCEPTION,
+        RUNTIME_EXCEPTION,
+        EXCEPTION,
+        THROWABLE,
+    ];
+    pub const INDEX_OUT_OF_BOUNDS_CHAIN: &[u64] = &[
+        INDEX_OUT_OF_BOUNDS_EXCEPTION,
+        RUNTIME_EXCEPTION,
+        EXCEPTION,
+        THROWABLE,
+    ];
+    pub const CLASS_CAST_CHAIN: &[u64] = &[
+        CLASS_CAST_EXCEPTION,
+        RUNTIME_EXCEPTION,
+        EXCEPTION,
+        THROWABLE,
+    ];
+    pub const UNINITIALIZED_PROPERTY_CHAIN: &[u64] = &[
+        UNINITIALIZED_PROPERTY_ACCESS_EXCEPTION,
+        RUNTIME_EXCEPTION,
+        EXCEPTION,
+        THROWABLE,
+    ];
+    pub const ILLEGAL_ARGUMENT_CHAIN: &[u64] = &[
+        ILLEGAL_ARGUMENT_EXCEPTION,
+        RUNTIME_EXCEPTION,
+        EXCEPTION,
+        THROWABLE,
+    ];
+    pub const NUMBER_FORMAT_CHAIN: &[u64] = &[
+        NUMBER_FORMAT_EXCEPTION,
+        ILLEGAL_ARGUMENT_EXCEPTION,
+        RUNTIME_EXCEPTION,
+        EXCEPTION,
+        THROWABLE,
+    ];
+    pub const NO_SUCH_ELEMENT_CHAIN: &[u64] = &[
+        NO_SUCH_ELEMENT_EXCEPTION,
+        RUNTIME_EXCEPTION,
+        EXCEPTION,
+        THROWABLE,
+    ];
+    pub const CONCURRENT_MODIFICATION_CHAIN: &[u64] = &[
+        CONCURRENT_MODIFICATION_EXCEPTION,
+        RUNTIME_EXCEPTION,
+        EXCEPTION,
+        THROWABLE,
+    ];
+    pub const UNSUPPORTED_OPERATION_CHAIN: &[u64] = &[
+        UNSUPPORTED_OPERATION_EXCEPTION,
+        RUNTIME_EXCEPTION,
+        EXCEPTION,
+        THROWABLE,
+    ];
+    pub const ILLEGAL_STATE_CHAIN: &[u64] = &[
+        ILLEGAL_STATE_EXCEPTION,
+        RUNTIME_EXCEPTION,
+        EXCEPTION,
+        THROWABLE,
+    ];
+}
+
+/// The Kotlin exception class mapping for `kind`, or `None` when `kind` is fatal and MUST NOT be
+/// caught by any `catch` or intercepted by `finally` (D4 and D6 of `exceptions-surface`).
+pub(crate) const fn runtime_error_class(kind: PanicKind) -> Option<RuntimeErrorClass> {
+    use class_chains::*;
+    match kind {
+        PanicKind::DivisionByZero => Some(RuntimeErrorClass {
+            factory_tag: 1,
+            class_ids: ARITHMETIC_CHAIN,
+        }),
+        PanicKind::StringIndexOutOfRange
+        | PanicKind::StringRangeOutOfRange
+        | PanicKind::IndexOutOfBounds => Some(RuntimeErrorClass {
+            factory_tag: 2,
+            class_ids: INDEX_OUT_OF_BOUNDS_CHAIN,
+        }),
+        PanicKind::ClassCast => Some(RuntimeErrorClass {
+            factory_tag: 3,
+            class_ids: CLASS_CAST_CHAIN,
+        }),
+        PanicKind::UninitializedProperty => Some(RuntimeErrorClass {
+            factory_tag: 4,
+            class_ids: UNINITIALIZED_PROPERTY_CHAIN,
+        }),
+        PanicKind::IllegalArgument => Some(RuntimeErrorClass {
+            factory_tag: 5,
+            class_ids: ILLEGAL_ARGUMENT_CHAIN,
+        }),
+        PanicKind::NumberFormat => Some(RuntimeErrorClass {
+            factory_tag: 6,
+            class_ids: NUMBER_FORMAT_CHAIN,
+        }),
+        PanicKind::NoSuchElement => Some(RuntimeErrorClass {
+            factory_tag: 7,
+            class_ids: NO_SUCH_ELEMENT_CHAIN,
+        }),
+        PanicKind::ConcurrentModification => Some(RuntimeErrorClass {
+            factory_tag: 8,
+            class_ids: CONCURRENT_MODIFICATION_CHAIN,
+        }),
+        PanicKind::UnsupportedOperation => Some(RuntimeErrorClass {
+            factory_tag: 9,
+            class_ids: UNSUPPORTED_OPERATION_CHAIN,
+        }),
+        PanicKind::IllegalState
+        | PanicKind::ValueReadDuringInitialization
+        | PanicKind::StateWrittenDuringComposition
+        | PanicKind::StateCreatedDuringComposition
+        | PanicKind::FieldAccessedWhileBorrowed => Some(RuntimeErrorClass {
+            factory_tag: 10,
+            class_ids: ILLEGAL_STATE_CHAIN,
+        }),
+        PanicKind::NoWhenBranchMatched | PanicKind::RustPanic | PanicKind::Injected => {
+            Some(RuntimeErrorClass {
+                factory_tag: 0,
+                class_ids: RUNTIME_EXCEPTION_CHAIN,
+            })
+        }
+        // Fatal errors (D6 of `exceptions-surface`): never caught by `catch` or `finally`.
+        PanicKind::StackOverflow
+        | PanicKind::OutOfMemory
+        | PanicKind::CompositionMisuse
+        | PanicKind::UiMisuse
+        | PanicKind::EventScriptFailed
+        | PanicKind::DisplayFailed
+        | PanicKind::Unreachable
+        | PanicKind::UnlinkedFunction
+        | PanicKind::TopLevelValueDropped => None,
+    }
+}
+
+/// Whether the compact `prism::RuntimeError` `error` matches a `catch` clause targeting the class
+/// with deterministic type id `class_id` (D4 of `exceptions-surface`). Allocates nothing.
+///
+/// # Safety
+///
+/// `error` must refer to a live `prism::RuntimeError` object.
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_error_matches_class(error: *const u8, class_id: u64) -> u8 {
+    let record = &*(error as *const RuntimeError);
+    let Some(kind) = PanicKind::from_code(record.kind) else {
+        return 0;
+    };
+    let Some(entry) = runtime_error_class(kind) else {
+        return 0;
+    };
+    u8::from(entry.class_ids.contains(&class_id))
+}
+
+/// Whether the compact `prism::RuntimeError` `error` is fatal and must bypass `catch` and
+/// `finally` (D6 of `exceptions-surface`).
+///
+/// # Safety
+///
+/// `error` must refer to a live `prism::RuntimeError` object.
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_error_is_fatal(error: *const u8) -> u8 {
+    let record = &*(error as *const RuntimeError);
+    let Some(kind) = PanicKind::from_code(record.kind) else {
+        return 1;
+    };
+    u8::from(runtime_error_class(kind).is_none())
+}
+
+/// Returns the exception factory tag of the `prism::RuntimeError` referenced by `*error` for
+/// `/prism/core/exceptions::materializeRuntimeError` (D4 of `exceptions-surface`).
+///
+/// # Safety
+///
+/// `error` must point at a word holding a live `prism::RuntimeError` reference.
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_runtime_error_class(error: *const u64) -> i32 {
+    let record = &*(*error as *const RuntimeError);
+    PanicKind::from_code(record.kind)
+        .and_then(runtime_error_class)
+        .map_or(0, |entry| entry.factory_tag)
+}
+
+/// Formats Kotlin's detail message for the `prism::RuntimeError` referenced by `*error`,
+/// returning a newly owned `String` reference or null when the exception has no detail message
+/// (D4 of `exceptions-surface`).
+///
+/// # Safety
+///
+/// `error` must point at a word holding a live `prism::RuntimeError` reference.
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_runtime_error_message(error: *const u64) -> *mut u8 {
+    let record = &*(*error as *const RuntimeError);
+    let kind = PanicKind::from_code(record.kind).unwrap_or(PanicKind::Unreachable);
+    let static_text = text(record.text, record.text_length);
+    let retain_held_or_null = |empty_as_null: bool| -> *mut u8 {
+        let ptr = record.words[0] as *mut u8;
+        if empty_as_null && crate::string::StringView::of(ptr).length() == 0 {
+            return std::ptr::null_mut();
+        }
+        crate::object::prism_rt_object_retain(ptr);
+        ptr
+    };
+    let message: Option<String> = match kind {
+        PanicKind::DivisionByZero => Some("/ by zero".to_string()),
+        PanicKind::IndexOutOfBounds if record.flags & HOLDS_STRING != 0 => {
+            return retain_held_or_null(false);
+        }
+        PanicKind::IndexOutOfBounds | PanicKind::StringIndexOutOfRange => Some(format!(
+            "Index {} out of bounds for length {}",
+            record.words[0] as i64, record.words[1] as i64
+        )),
+        PanicKind::StringRangeOutOfRange => Some(format!(
+            "Range {}..{} out of bounds for length {}",
+            (record.words[0] >> 32) as u32 as i32,
+            record.words[0] as u32 as i32,
+            record.words[1] as u32 as i32
+        )),
+        PanicKind::ClassCast => {
+            let mut found = if record.flags & FOUND_REFERENCE != 0 {
+                (*(record.words[0] as *const TypeDescriptor))
+                    .name()
+                    .to_string()
+            } else {
+                crate::word::held_name(record.words[0])
+            };
+            if record.flags & FOUND_OTHER_DEFINITION != 0 {
+                found.push_str(" of another definition");
+            }
+            Some(format!("{} cannot be cast to {}", found, static_text))
+        }
+        PanicKind::UninitializedProperty => {
+            (!static_text.is_empty()).then(|| static_text.into_owned())
+        }
+        PanicKind::IllegalArgument if record.flags & NEGATIVE_COUNT != 0 => {
+            use crate::string::library::{negative_count_text, NegativeCount};
+            let what = match record.words[1] {
+                1 => NegativeCount::Requested,
+                2 => NegativeCount::Desired,
+                _ => NegativeCount::Repeat,
+            };
+            Some(negative_count_text(record.words[0] as i64, what))
+        }
+        PanicKind::IllegalArgument if record.flags & HOLDS_STRING != 0 => {
+            return retain_held_or_null(false);
+        }
+        PanicKind::IllegalArgument => (!static_text.is_empty()).then(|| static_text.into_owned()),
+        PanicKind::NumberFormat if record.flags & HOLDS_STRING != 0 => {
+            let text = crate::string::StringView::of(record.words[0] as *const u8).to_text();
+            Some(format!("For input string: \"{}\"", text))
+        }
+        PanicKind::NumberFormat => Some(format!("For input string: \"{}\"", static_text)),
+        PanicKind::NoSuchElement | PanicKind::UnsupportedOperation | PanicKind::IllegalState
+            if record.flags & HOLDS_STRING != 0 =>
+        {
+            return retain_held_or_null(true);
+        }
+        PanicKind::NoSuchElement | PanicKind::UnsupportedOperation | PanicKind::IllegalState => {
+            (!static_text.is_empty()).then(|| static_text.into_owned())
+        }
+        PanicKind::ConcurrentModification => None,
+        PanicKind::RustPanic if record.flags & HOLDS_STRING != 0 => {
+            return retain_held_or_null(false);
+        }
+        PanicKind::RustPanic => (!static_text.is_empty()).then(|| static_text.into_owned()),
+        PanicKind::NoWhenBranchMatched => Some("NoWhenBranchMatchedException".to_string()),
+        PanicKind::Injected => Some("injected error".to_string()),
+        _ => Some(panic_message(kind, &static_text)),
+    };
+    match message {
+        Some(text) => crate::string::create::from_utf8(text.as_bytes()),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// Copies the recorded location from the `prism::RuntimeError` referenced by `*error` onto the
+/// newly materialized `Throwable` object referenced by `*target` (D4 of `exceptions-surface`).
+///
+/// # Safety
+///
+/// `target` must point at a live `Throwable` reference, and `error` must point at a word holding
+/// a live `prism::RuntimeError` reference.
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_copy_error_location(target: *const *const u8, error: *const u64) {
+    let record = &*(*error as *const RuntimeError);
+    let throwable = &mut *(*target as *mut prism_object::ThrowableContents);
+    throwable.location = record.location;
+}
+
 /// [`fatal`] for generated code: glue that called a hook or an `equals` operator which returned
 /// the error `word` (D15).
 ///
@@ -1036,6 +1347,118 @@ mod tests {
             );
             crate::object::prism_rt_object_release(word.0 as *mut u8);
             drop(message);
+        }
+        assert_eq!(crate::allocation_statistics().live_allocations, 0);
+        crate::allocation::start_tracking(false);
+    }
+
+    /// D4 and D6 of `exceptions-surface`: `prism_rt_error_matches_class` matches by class and
+    /// ancestor type ids without allocating, rejects user subclass ids, and never matches fatal
+    /// kinds (`StackOverflow`, `OutOfMemory`, etc.).
+    #[test]
+    fn runtime_error_class_matching_and_materialization_details() {
+        use prism_object::exception_ids as ids;
+
+        let _lock = crate::test_lock();
+        crate::allocation::start_tracking(true);
+        static SITE: Location = Location::new("app.prism", 9, 4);
+        let user_subclass_id: u64 = 0xdead_beef_cafe_1234;
+
+        // SAFETY: allocates RuntimeError records, tests matching/message/location helpers, and
+        // releases every allocation.
+        unsafe {
+            // DivisionByZero -> ArithmeticException -> RuntimeException -> Exception -> Throwable
+            let div = error(PanicKind::DivisionByZero, "", &SITE);
+            let live_before = crate::allocation_statistics().live_allocations;
+            assert_eq!(prism_rt_error_is_fatal(div.0 as *const u8), 0);
+            assert_eq!(
+                prism_rt_error_matches_class(div.0 as *const u8, ids::ARITHMETIC_EXCEPTION),
+                1
+            );
+            assert_eq!(
+                prism_rt_error_matches_class(div.0 as *const u8, ids::RUNTIME_EXCEPTION),
+                1
+            );
+            assert_eq!(
+                prism_rt_error_matches_class(div.0 as *const u8, ids::EXCEPTION),
+                1
+            );
+            assert_eq!(
+                prism_rt_error_matches_class(div.0 as *const u8, ids::THROWABLE),
+                1
+            );
+            assert_eq!(
+                prism_rt_error_matches_class(div.0 as *const u8, ids::ILLEGAL_ARGUMENT_EXCEPTION),
+                0
+            );
+            assert_eq!(
+                prism_rt_error_matches_class(div.0 as *const u8, ids::ERROR),
+                0
+            );
+            assert_eq!(
+                prism_rt_error_matches_class(div.0 as *const u8, user_subclass_id),
+                0
+            );
+            // Matching MUST NOT allocate anything.
+            assert_eq!(crate::allocation_statistics().live_allocations, live_before);
+            assert_eq!(prism_rt_runtime_error_class(&div.0), 1);
+            let msg = prism_rt_runtime_error_message(&div.0);
+            assert!(!msg.is_null());
+            assert_eq!(crate::string::StringView::of(msg).to_text(), "/ by zero");
+            crate::object::prism_rt_object_release(msg);
+            crate::object::prism_rt_object_release(div.0 as *mut u8);
+
+            // NumberFormat -> NumberFormatException -> IllegalArgumentException -> RuntimeException
+            let bad = crate::string::SharedString::new("abc");
+            let nf = raise_number_format(bad.reference(), &SITE);
+            assert_eq!(
+                prism_rt_error_matches_class(nf.0 as *const u8, ids::NUMBER_FORMAT_EXCEPTION),
+                1
+            );
+            assert_eq!(
+                prism_rt_error_matches_class(nf.0 as *const u8, ids::ILLEGAL_ARGUMENT_EXCEPTION),
+                1
+            );
+            assert_eq!(
+                prism_rt_error_matches_class(nf.0 as *const u8, ids::RUNTIME_EXCEPTION),
+                1
+            );
+            assert_eq!(prism_rt_runtime_error_class(&nf.0), 6);
+            let msg = prism_rt_runtime_error_message(&nf.0);
+            assert_eq!(
+                crate::string::StringView::of(msg).to_text(),
+                "For input string: \"abc\""
+            );
+            crate::object::prism_rt_object_release(msg);
+            crate::object::prism_rt_object_release(nf.0 as *mut u8);
+            drop(bad);
+
+            // ConcurrentModification -> no detail message (null)
+            let cme = error_with_words(PanicKind::ConcurrentModification, [0; 2], &SITE);
+            assert_eq!(
+                prism_rt_error_matches_class(
+                    cme.0 as *const u8,
+                    ids::CONCURRENT_MODIFICATION_EXCEPTION
+                ),
+                1
+            );
+            assert!(prism_rt_runtime_error_message(&cme.0).is_null());
+            crate::object::prism_rt_object_release(cme.0 as *mut u8);
+
+            // StackOverflow & OutOfMemory -> fatal, never matched even by Throwable
+            for fatal_kind in [PanicKind::StackOverflow, PanicKind::OutOfMemory] {
+                let err = error(fatal_kind, "", &SITE);
+                assert_eq!(prism_rt_error_is_fatal(err.0 as *const u8), 1);
+                assert_eq!(
+                    prism_rt_error_matches_class(err.0 as *const u8, ids::THROWABLE),
+                    0
+                );
+                assert_eq!(
+                    prism_rt_error_matches_class(err.0 as *const u8, ids::ERROR),
+                    0
+                );
+                crate::object::prism_rt_object_release(err.0 as *mut u8);
+            }
         }
         assert_eq!(crate::allocation_statistics().live_allocations, 0);
         crate::allocation::start_tracking(false);

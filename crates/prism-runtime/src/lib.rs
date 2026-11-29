@@ -72,8 +72,10 @@ pub use array::array_list_refill;
 pub use comparable::{prism_rt_double_compare, prism_rt_float_compare};
 pub use double::format_double;
 pub use errors::{
+    error_descriptor, prism_rt_copy_error_location, prism_rt_error_is_fatal,
+    prism_rt_error_matches_class, prism_rt_runtime_error_class, prism_rt_runtime_error_message,
     prism_rt_simple_class_name, prism_rt_throw, prism_rt_throwable_location,
-    REPORTING_ERROR_MESSAGE,
+    ERROR_DESCRIPTOR_SYMBOL, REPORTING_ERROR_MESSAGE,
 };
 pub use function_value::{
     prism_rt_closure_allocate, prism_rt_closure_discard, prism_rt_closure_discard_at,

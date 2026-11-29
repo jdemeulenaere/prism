@@ -458,6 +458,30 @@ pub const THROWABLE_CAUSE_OFFSET: usize = core::mem::offset_of!(ThrowableContent
 /// The offset of [`ThrowableContents::location`] from a `Throwable`'s reference.
 pub const THROWABLE_LOCATION_OFFSET: usize = core::mem::offset_of!(ThrowableContents, location);
 
+/// Deterministic class ids (D-019) of the standard exception classes declared in
+/// `/prism/core/exceptions`, pinned by a test in `prism-codegen` (`tables::tests`). Used by
+/// `prism-runtime` to match compact `prism::RuntimeError` records against `catch` target classes
+/// by type id without allocating an exception object (`exceptions-surface`, D4).
+pub mod exception_ids {
+    pub const THROWABLE: u64 = 0x063a_1f20_f978_973b;
+    pub const EXCEPTION: u64 = 0xd1c0_8b2f_bb9f_8ecc;
+    pub const RUNTIME_EXCEPTION: u64 = 0x320e_73d1_42c3_c34e;
+    pub const ERROR: u64 = 0x247d_2175_7985_6916;
+    pub const ILLEGAL_ARGUMENT_EXCEPTION: u64 = 0x7efa_4269_d7db_aabd;
+    pub const ILLEGAL_STATE_EXCEPTION: u64 = 0xeda5_8866_7a68_5fe8;
+    pub const INDEX_OUT_OF_BOUNDS_EXCEPTION: u64 = 0x4064_789f_6bcb_d112;
+    pub const NULL_POINTER_EXCEPTION: u64 = 0xf8a1_ff04_7511_85ac;
+    pub const CLASS_CAST_EXCEPTION: u64 = 0xd8e1_a31f_ddac_dfe9;
+    pub const ARITHMETIC_EXCEPTION: u64 = 0x315b_e1f7_04e2_070d;
+    pub const NO_SUCH_ELEMENT_EXCEPTION: u64 = 0x6534_99ce_5feb_bc7f;
+    pub const CONCURRENT_MODIFICATION_EXCEPTION: u64 = 0x93fb_9c45_70fa_84e1;
+    pub const UNSUPPORTED_OPERATION_EXCEPTION: u64 = 0xd83f_7948_cc07_7d83;
+    pub const NUMBER_FORMAT_EXCEPTION: u64 = 0xef85_7235_d615_6529;
+    pub const UNINITIALIZED_PROPERTY_ACCESS_EXCEPTION: u64 = 0xd66a_dceb_e46d_0d9c;
+    pub const NOT_IMPLEMENTED_ERROR: u64 = 0x9cf1_6911_132b_7ddc;
+    pub const ASSERTION_ERROR: u64 = 0xda78_b349_77b6_ca3e;
+}
+
 /// The module of `Comparable`'s file, from which, with its name, its interface id is derived
 /// (D17 of `kotlin-collections`).
 pub const COMPARABLE_MODULE: &str = "prism/core/comparable";

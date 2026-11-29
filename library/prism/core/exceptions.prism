@@ -159,8 +159,37 @@ public open class AssertionError(
     )
 }
 
+// Materializes a `prism::RuntimeError` into its Kotlin exception object (D4).
+internal fun materializeRuntimeError(error: Any): Throwable {
+    val msg = prism_rt_runtime_error_message(error)
+    val e: Throwable = when (prism_rt_runtime_error_class(error)) {
+        1 -> ArithmeticException(msg)
+        2 -> IndexOutOfBoundsException(msg)
+        3 -> ClassCastException(msg)
+        4 -> UninitializedPropertyAccessException(msg)
+        5 -> IllegalArgumentException(msg)
+        6 -> NumberFormatException(msg)
+        7 -> NoSuchElementException(msg)
+        8 -> ConcurrentModificationException(msg)
+        9 -> UnsupportedOperationException(msg)
+        10 -> IllegalStateException(msg)
+        else -> RuntimeException(msg)
+    }
+    prism_rt_copy_error_location(e, error)
+    return e
+}
+
 // Reads the dynamic simple class name from the object's type descriptor.
 private external fun prism_rt_simple_class_name(value: &Throwable): String
 
 // Reads the construction location written at `THROWABLE_LOCATION_OFFSET` upon allocation.
 private external fun prism_rt_throwable_location(value: &Throwable): Long
+
+// Returns the exception class tag of a `prism::RuntimeError` for `materializeRuntimeError`.
+private external fun prism_rt_runtime_error_class(error: &Any): Int
+
+// Formats Kotlin's detail message of a `prism::RuntimeError`, or `null` when it has none.
+private external fun prism_rt_runtime_error_message(error: &Any): String?
+
+// Copies a `prism::RuntimeError`'s recorded location onto a newly constructed `Throwable`.
+private external fun prism_rt_copy_error_location(target: &Throwable, error: &Any)

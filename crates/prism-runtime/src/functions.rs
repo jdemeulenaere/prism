@@ -13,11 +13,13 @@ use crate::array::{
 };
 use crate::comparable::{prism_rt_double_compare, prism_rt_float_compare};
 use crate::errors::{
+    prism_rt_copy_error_location, prism_rt_error_is_fatal, prism_rt_error_matches_class,
     prism_rt_fatal, prism_rt_raise, prism_rt_raise_class_cast,
     prism_rt_raise_concurrent_modification, prism_rt_raise_illegal_argument,
     prism_rt_raise_illegal_state, prism_rt_raise_index_out_of_bounds,
     prism_rt_raise_index_out_of_bounds_message, prism_rt_raise_no_such_element,
-    prism_rt_raise_unsupported_operation, prism_rt_simple_class_name, prism_rt_throw,
+    prism_rt_raise_unsupported_operation, prism_rt_runtime_error_class,
+    prism_rt_runtime_error_message, prism_rt_simple_class_name, prism_rt_throw,
     prism_rt_throwable_location,
 };
 use crate::function_value::{
@@ -1213,6 +1215,48 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: true,
         raises: true,
+    },
+    // Runtime error matching and materialization for `try`/`catch`/`finally` (D4, D6 of
+    // `exceptions-surface`).
+    RuntimeFunction {
+        name: "prism_rt_error_matches_class",
+        address: RuntimeAddress(prism_rt_error_matches_class as *const u8),
+        parameters: &[Pointer, I64],
+        result: Some(I8),
+        never_returns: false,
+        raises: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_error_is_fatal",
+        address: RuntimeAddress(prism_rt_error_is_fatal as *const u8),
+        parameters: &[Pointer],
+        result: Some(I8),
+        never_returns: false,
+        raises: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_runtime_error_class",
+        address: RuntimeAddress(prism_rt_runtime_error_class as *const u8),
+        parameters: &[Pointer],
+        result: Some(I32),
+        never_returns: false,
+        raises: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_runtime_error_message",
+        address: RuntimeAddress(prism_rt_runtime_error_message as *const u8),
+        parameters: &[Pointer],
+        result: Some(Pointer),
+        never_returns: false,
+        raises: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_copy_error_location",
+        address: RuntimeAddress(prism_rt_copy_error_location as *const u8),
+        parameters: &[Pointer, Pointer],
+        result: None,
+        never_returns: false,
+        raises: false,
     },
 ];
 

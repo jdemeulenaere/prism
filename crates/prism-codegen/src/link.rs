@@ -494,6 +494,14 @@ impl Linker {
                         (prism_runtime::string_descriptor() as *const prism_object::TypeDescriptor)
                             .cast::<u8>(),
                     ),
+                    // The descriptor of compact `prism::RuntimeError` records, which generated
+                    // `catch` clauses compare against to distinguish runtime errors from thrown
+                    // `Throwable` objects (D4 of `exceptions-surface`).
+                    (
+                        prism_runtime::ERROR_DESCRIPTOR_SYMBOL,
+                        (prism_runtime::error_descriptor() as *const prism_object::TypeDescriptor)
+                            .cast::<u8>(),
+                    ),
                     // The descriptors of 24-byte cells for captured reassigned `var`s (D6 of
                     // `shared-function-values`).
                     (

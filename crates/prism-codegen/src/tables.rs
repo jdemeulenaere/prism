@@ -431,4 +431,70 @@ mod tests {
             id
         );
     }
+
+    #[test]
+    fn exception_class_ids_match_prism_object() {
+        use prism_object::exception_ids;
+        let expected = [
+            ("Throwable", exception_ids::THROWABLE),
+            ("Exception", exception_ids::EXCEPTION),
+            ("RuntimeException", exception_ids::RUNTIME_EXCEPTION),
+            ("Error", exception_ids::ERROR),
+            (
+                "IllegalArgumentException",
+                exception_ids::ILLEGAL_ARGUMENT_EXCEPTION,
+            ),
+            (
+                "IllegalStateException",
+                exception_ids::ILLEGAL_STATE_EXCEPTION,
+            ),
+            (
+                "IndexOutOfBoundsException",
+                exception_ids::INDEX_OUT_OF_BOUNDS_EXCEPTION,
+            ),
+            (
+                "NullPointerException",
+                exception_ids::NULL_POINTER_EXCEPTION,
+            ),
+            ("ClassCastException", exception_ids::CLASS_CAST_EXCEPTION),
+            ("ArithmeticException", exception_ids::ARITHMETIC_EXCEPTION),
+            (
+                "NoSuchElementException",
+                exception_ids::NO_SUCH_ELEMENT_EXCEPTION,
+            ),
+            (
+                "ConcurrentModificationException",
+                exception_ids::CONCURRENT_MODIFICATION_EXCEPTION,
+            ),
+            (
+                "UnsupportedOperationException",
+                exception_ids::UNSUPPORTED_OPERATION_EXCEPTION,
+            ),
+            (
+                "NumberFormatException",
+                exception_ids::NUMBER_FORMAT_EXCEPTION,
+            ),
+            (
+                "UninitializedPropertyAccessException",
+                exception_ids::UNINITIALIZED_PROPERTY_ACCESS_EXCEPTION,
+            ),
+            ("NotImplementedError", exception_ids::NOT_IMPLEMENTED_ERROR),
+            ("AssertionError", exception_ids::ASSERTION_ERROR),
+        ];
+        let mut mismatches = Vec::new();
+        for (name, pinned) in expected {
+            let computed = type_id(&NominalId::new(prism_object::THROWABLE_MODULE, name));
+            if computed != pinned {
+                mismatches.push(format!(
+                    "{}: 0x{:016x} (got 0x{:016x})",
+                    name, computed, pinned
+                ));
+            }
+        }
+        assert!(
+            mismatches.is_empty(),
+            "mismatched exception class ids:\n{}",
+            mismatches.join("\n")
+        );
+    }
 }
