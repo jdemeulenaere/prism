@@ -3,7 +3,7 @@
 Each group is one commit or a few, green on its own (`cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets`, `cargo test --workspace` read from its `test result:` lines), and ends with `compile_timing`, `cold_start_timing` and `app_frame_timing` run with `PRISM_ASSERT_TIMING=1`.
 
 ## 1. Reconciliation
-- [ ] 1.1 Reread `design.md` against `main` (`errors.rs`, `panic.rs`, the kinds and their texts, the boundaries' reports); write the MODIFIED deltas the proposal lists, each requirement under 500 characters; verify `openspec validate exceptions-surface --strict`
+- [x] 1.1 Reread `design.md` against `main` (`errors.rs`, `panic.rs`, the kinds and their texts, the boundaries' reports); write the MODIFIED deltas the proposal lists, each requirement under 500 characters; verify `openspec validate exceptions-surface --strict`
 
 ## 2. The classes and `throw`
 - [ ] 2.1 `/prism/core/exceptions.prism` (D1), the construction location, `toString()`; cases against Kotlin twins for each class's `toString()` and `message`
