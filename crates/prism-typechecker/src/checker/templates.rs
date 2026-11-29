@@ -182,11 +182,18 @@ impl TypeChecker {
         // An object, or a word, is read as the word it is: `Any`'s `toString()` gives `null` for
         // the null word and calls the object's own otherwise, as a word type parameter's does.
         // A nullable entry of an enum class is a word too, whose text is the entry's name (D9
-        // of `data-enum-sealed`).
-        if matches!(
-            inner,
-            Type::Class { .. } | Type::Interface { .. } | Type::Any | Type::EnumClass(_)
-        ) {
+        // of `data-enum-sealed`). Only when the nullable holds the word directly: an optional
+        // borrow or box such as `(&List<Int>)?` is a nullable pointer to a word, not a nullable
+        // word itself, and unwraps through the safe call `?.toString() ?: "null"` below.
+        let payload_is_direct = matches!(
+            peel_indirection(&self.ty(id)),
+            Type::Nullable(raw)
+                if matches!(
+                    raw.as_ref(),
+                    Type::Class { .. } | Type::Interface { .. } | Type::Any | Type::EnumClass(_)
+                )
+        );
+        if payload_is_direct {
             let object = self.peel_indirection_nodes(id);
             let object = self.consume(object);
             let word = self.coerce_to(object, &Type::Any.nullable());

@@ -1,0 +1,59 @@
+// expect: ok
+// run: 0
+import /prism/collections/list_of
+import /prism/core
+
+class Plain(val n: Int)
+class Named(val label: String) {
+    override fun toString(): String = "Named($label)"
+}
+enum class Color { Red, Blue }
+
+fun showList(xs: (&List<Int>)?) {
+    println(xs)
+    println("list=$xs safe=${xs?.toString()} hash=${xs?.hashCode()}")
+}
+
+fun showNamed(n: (&Named)?) {
+    println(n)
+    println("named=$n safe=${n?.toString()}")
+}
+
+fun showAny(a: (&Any)?) {
+    println(a)
+    println("any=$a safe=${a?.toString()}")
+}
+
+fun showColor(c: (&Color)?) {
+    println(c)
+    println("color=$c safe=${c?.toString()}")
+}
+
+fun main() {
+    val xs = listOf(1, 2)
+    showList(&xs)
+    showList(null)
+
+    val named = Named("ok")
+    showNamed(&named)
+    showNamed(null)
+
+    val plain: Plain? = Plain(3)
+    val noPlain: Plain? = null
+    println("${plain?.toString() != null} ${noPlain?.toString()}")
+
+    val word: Any = listOf(7)
+    showAny(&word)
+    showAny(null)
+
+    val color = Color.Blue
+    showColor(&color)
+    showColor(null)
+
+    val optList: List<Int>? = listOf(4, 5)
+    val nilList: List<Int>? = null
+    println("${optList?.toString()} ${nilList?.toString()}")
+    val optColor: Color? = Color.Red
+    val nilColor: Color? = null
+    println("${optColor?.toString()} ${nilColor?.toString()}")
+}

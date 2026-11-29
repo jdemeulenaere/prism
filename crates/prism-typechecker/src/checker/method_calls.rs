@@ -295,7 +295,42 @@ impl TypeChecker {
         }
         // A member of `Any` is found on a class value after the class's own members and
         // before any extension (D9 and D16 of `classes`): the object is the word it is called
-        // on.
+        // on. A safe call (`?.`) unwraps the nullable (including an optional borrow such as
+        // `(&List<Int>)?`) and runs the same call inside the chain.
+        if is_safe_nav {
+            if let Type::Nullable(inner) = peel_references(&receiver_ty) {
+                let any_or_enum = match peel_indirection(inner) {
+                    Type::Class { id, .. } | Type::Interface { id, .. } => {
+                        self.class_member(id, member).is_none()
+                            && self.member(&Type::Any, member).is_some()
+                    }
+                    Type::EnumClass(_) => {
+                        matches!(member, "toString" | "hashCode" | "compareTo")
+                    }
+                    _ => false,
+                };
+                if any_or_enum {
+                    let (joined, unwrapped) = self.open_chain(receiver);
+                    let call = MethodCall {
+                        callee,
+                        target,
+                        member,
+                        is_safe_nav: false,
+                        type_arguments,
+                        args,
+                        expected,
+                    };
+                    let receivers = self.chain_receivers(joined, unwrapped);
+                    let (result, _) = self.in_operand(&receivers, |c| {
+                        c.method_call_on(call, unwrapped, is_place, writable, span)
+                    });
+                    let chain =
+                        self.close_chain(joined, result, SafeNavigationOrigin::Written, span);
+                    self.builder.flow.set_chain(chain, receivers);
+                    return chain;
+                }
+            }
+        }
         if !is_safe_nav {
             if let Type::Class { id, .. } | Type::Interface { id, .. } =
                 peel_indirection(&receiver_ty)

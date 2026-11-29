@@ -1,0 +1,19 @@
+[1, 2]
+list=[1, 2] safe=[1, 2] hash=994
+null
+list=null safe=null hash=null
+Named(ok)
+named=Named(ok) safe=Named(ok)
+null
+named=null safe=null
+true null
+[7]
+any=[7] safe=[7]
+null
+any=null safe=null
+Blue
+color=Blue safe=Blue
+null
+color=null safe=null
+[4, 5] null
+Red null
