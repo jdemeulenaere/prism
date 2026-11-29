@@ -266,6 +266,8 @@ Why not buffers: the runtime is Rust, so the shim can build Prism objects itself
 
 What this needs from strings: UTF-8 storage with a flag saying the bytes are valid UTF-8, which is false only for a string holding a lone surrogate. [`surface.md`](surface.md) stores strings that way, so nearly every string is lent without a copy; a string with a lone surrogate is transcoded for the call. **Built** by `strings-as-objects`: the runtime table's `string_from_utf8`, `string_from_utf16`, `string_utf8` (the bytes lent, or null for a string holding a lone surrogate, the bit 31 of its byte length) and `string_to_utf8` (a copy with U+FFFD), table version 2.
 
+What this needs from `Vec<T>` and collections (D14 of `kotlin-collections`): `ArrayList<T>` stores its elements in a runtime `WordArray` with its `#[repr(C)]` field layout (`ArrayListContents`: `storage: WordArray`, `length: Int`, `modifications: Int`, pinned against `prism dump-layout`) exposed in `prism-object`, and `prism-runtime` provides `WordArray`/`IntArray` allocation and copy entries plus `array_list_refill` over `ArrayListContents`. So a Rust shim builds or reads a `List<T>` (`ArrayList<T>`) directly over uniform words without any generic instance: `Vec<T>` crosses element by element (`List<Int>` shifts with no allocation; `Vec<i64>`/`Vec<f64>` box until wide immediates or `primitive-arrays`' `IntArray`/`LongArray`/`DoubleArray` block copy). Exposing the collection-builder and map/set entries through `RuntimeTable` waits for `rust-data-and-errors`.
+
 ## 3. Threads
 
 Prism objects are confined to one thread and their counts are not atomic. Rust code runs anywhere.
@@ -360,8 +362,8 @@ Order: (a) with the surface packets, (c) when the Rust boundary has objects and 
 
 **Stage 3, strings and collections.**
 
-1. A string is one immutable block of UTF-8 with a flag for "valid UTF-8" (false only with a lone surrogate). Entries: from UTF-8, to UTF-8 with a caller's buffer, from UTF-16.
-2. Lists, maps and sets can be built and iterated through runtime entries that take a representation class, without a generic instance.
+1. A string is one immutable block of UTF-8 with a flag for "valid UTF-8" (false only with a lone surrogate). Entries: from UTF-8, to UTF-8 with a caller's buffer, from UTF-16. **Built** by `strings-as-objects` (`RuntimeTable` version 2).
+2. Lists, maps and sets can be built and iterated over uniform words without a generic instance. **Partially built** by `kotlin-collections` (D14): `prism-object` defines `ArrayContents` and `ArrayListContents` (pinned against `ArrayList`'s layout), and `prism-runtime` provides `WordArray`/`IntArray` allocation/copy and `array_list_refill` over words; exposing list/map/set builders on `RuntimeTable` waits for `rust-data-and-errors`.
 3. `ByteString` (kotlinx.io's immutable bytes, [ByteString]) exists and can own a foreign buffer with its free function.
 
 **The error convention.**
