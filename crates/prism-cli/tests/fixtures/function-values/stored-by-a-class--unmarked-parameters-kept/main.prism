@@ -1,0 +1,38 @@
+// expect: ok
+// run: 0
+import /prism/collections/mutable_list_of
+import /prism/core
+
+class Button(val onClick: () -> Unit)
+
+fun identity(f: () -> Int): () -> Int = f
+
+class Registry {
+    val callbacks: MutableList<() -> Unit> = mutableListOf()
+
+    fun register(cb: () -> Unit) {
+        callbacks.add(cb)
+    }
+
+    fun fireAll() {
+        for (cb in callbacks) cb()
+    }
+}
+
+fun main() {
+    var total = 0
+    val button = Button({ total += 1 })
+    button.onClick()
+    button.onClick()
+    println(total)
+
+    val msg = "prism" + "!"
+    val kept = identity { msg.length + total }
+    println(kept())
+
+    val reg = Registry()
+    reg.register { total += 10 }
+    reg.register { println("msg=$msg total=$total") }
+    reg.fireAll()
+    println(total)
+}

@@ -3,12 +3,14 @@
 import /prism/core
 
 struct P { var x: Int, var y: Int }
+inline fun runWith(first: () -> Unit, second: () -> Unit) {
+    second()
+    first()
+    first()
+}
 fun main() {
     var p = P(1, 2)
-    val bump = { p.x += 10 }
-    p.y += 1
-    bump()
-    bump()
+    runWith({ p.x += 10 }, { p.y += 1 })
     println(p.x)
     println(p.y)
 }

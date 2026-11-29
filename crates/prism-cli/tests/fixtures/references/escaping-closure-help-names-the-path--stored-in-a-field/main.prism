@@ -1,4 +1,4 @@
-// expect: E5007
+// expect: E4037
 // run: 1
 // A handler stored in a field moves the `&mut` reference it owns into its environment, and the
 // help still names the path the handler reads.

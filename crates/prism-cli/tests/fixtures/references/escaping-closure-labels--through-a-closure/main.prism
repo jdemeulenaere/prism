@@ -1,4 +1,4 @@
-// expect: E5007
+// expect: E4037
 // run: 1
 // The returned closure owns 'h', which holds the reference 'r' or the unmarked parameter 'p':
 // the diagnostic names 'h' where it is captured and the parameter where it is declared.

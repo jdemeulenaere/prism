@@ -4,6 +4,6 @@ error[E4028]: cannot capture the variable 'c' by value
       |                     ^
   --> main.prism:12:19
    12 |     return Button({ c.n = 3; 1 })
-      |                   ^^^^^^^^^^^^^^ the closure owns its captures because it is stored in a field here
+      |                   ^^^^^^^^^^^^^^ this lambda owns its captures (it is not the argument of an inline parameter)
    = note: a closure that owns its captures would keep the value 'c' had when it was built, and not see later writes to the 'var'
    = help: a captured 'var' of this type cannot live in a cell: declare its type as a 'class', or copy 'c' into a 'val' before the closure

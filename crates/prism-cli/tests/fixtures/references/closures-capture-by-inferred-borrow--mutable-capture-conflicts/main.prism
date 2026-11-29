@@ -1,10 +1,8 @@
 // expect: E5003
 struct User { var name: String }
 fun greet(s: &String): Int = 1
-fun run(f: () -> Int): Int = f()
+inline fun with(f: () -> Int, x: Int): Int = f() + x
 fun f() {
     var u = User("a")
-    val f = { u.name = "z"; 1 }
-    greet(u.name)
-    run(f)
+    with({ u.name = "z"; 1 }, greet(u.name))
 }

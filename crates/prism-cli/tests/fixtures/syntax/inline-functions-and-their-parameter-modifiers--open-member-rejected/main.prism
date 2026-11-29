@@ -1,0 +1,4 @@
+// expect: E2001
+open class Base {
+    open inline fun f(g: () -> Unit) { g() }
+}

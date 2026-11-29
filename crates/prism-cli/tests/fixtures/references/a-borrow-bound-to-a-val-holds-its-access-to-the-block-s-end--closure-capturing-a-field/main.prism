@@ -7,6 +7,6 @@ import /prism/core
 
 struct Bag { var items: List<String> }
 fun clear(b: &Bag) { b.items = listOf() }
-// The closure captures `bag.items`, a guarded field of an owned value: its access lasts as long
-// as `f`.
-fun main() { val bag = Bag(listOf("x")); val f = { bag.items.size }; clear(bag); println(f()) }
+inline fun runAfter(f: () -> Int, step: Unit): Int = f()
+// The borrowing closure captures `bag.items` while `clear(bag)` runs before it.
+fun main() { val bag = Bag(listOf("x")); println(runAfter({ bag.items.size }, clear(bag))) }

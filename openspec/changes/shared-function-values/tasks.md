@@ -28,11 +28,11 @@ Each group is one commit or a few, green on its own (`cargo fmt --all -- --check
 
 ## 4. `inline`
 
-- [ ] 4.1 `inline`, `noinline` and `crossinline` parsed, formatted, in the ABI entry and its hash; `reified` still `E2001`
-- [ ] 4.2 The inline-parameter check (D4) in place of the escape analysis of unmarked parameters; `E5007` reworded, its catalog row edited
-- [ ] 4.3 A lambda's kind from its position (D5); a borrowing closure refused by promotion
-- [ ] 4.4 The library marked where Kotlin's and Compose's are (the collection operators, the scope functions, `repeat`, `remember`); each composable whose content parameter stays keep-able listed in the `ui` delta with its reason
-- [ ] 4.5 Every unmarked function parameter may be kept; cases: a class storing its constructor's lambda, a function returning its parameter, a registry of callbacks
+- [x] 4.1 `inline`, `noinline` and `crossinline` parsed, formatted, in the ABI entry and its hash; `reified` still `E2001`
+- [x] 4.2 The inline-parameter check (D4) in place of the escape analysis of unmarked parameters; `E5007` reworded, its catalog row edited
+- [x] 4.3 A lambda's kind from its position (D5); a borrowing closure refused by promotion
+- [x] 4.4 The library marked where Kotlin's and Compose's are (the collection operators, the scope functions, `repeat`, `remember`); each composable whose content parameter stays keep-able listed in the `ui` delta with its reason
+- [x] 4.5 Every unmarked function parameter may be kept; cases: a class storing its constructor's lambda, a function returning its parameter, a registry of callbacks
 
 ## 5. Compose
 

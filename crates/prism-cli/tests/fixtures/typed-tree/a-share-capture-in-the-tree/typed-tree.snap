@@ -8,7 +8,7 @@ fun main::f(t: Rc<Todo>, c: &Rc<Todo>): Button @6:1
   local %0 t: Rc<Todo> (parameter)
   local %1 c: &Rc<Todo> (parameter)
   construct main::Button: Button @6:44
-    field onClick: closure () captures [share %0 t, share %1 *c] (owning: stored in a field here @6:51): () -> Unit @6:51
+    field onClick: closure () captures [share %0 t, share %1 *c] (owning): () -> Unit @6:51
       block: Unit @6:53
         assign @6:53
           target: field 1 done: Boolean @6:53

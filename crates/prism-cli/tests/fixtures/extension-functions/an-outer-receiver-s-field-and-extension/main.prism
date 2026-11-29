@@ -5,7 +5,7 @@ struct User {
 
 struct Scope : Copy {}
 
-fun column(f: Scope.() -> Unit) {
+inline fun column(f: Scope.() -> Unit) {
     f(Scope())
 }
 

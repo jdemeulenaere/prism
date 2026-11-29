@@ -13,12 +13,12 @@ fun main::size(p: &P): Int @4:1
         local %0 p: &P @4:24
 fun main::run(f: () -> Int): Int @5:1
   local %0 f: () -> Int (parameter)
-  call value: Int @5:30
-    callee: local %0 f: () -> Int @5:30
+  call value: Int @5:37
+    callee: local %0 f: () -> Int @5:37
 fun main::f(q: Q): Int @6:1
   local %0 q: Q (parameter)
   call main::run: Int @6:20
-    argument f: closure () captures [borrow %0 q.p, borrow %0 q.n]: () -> Int @6:24
+    argument f: closure () captures [borrow %0 q.p, borrow %0 q.n] (borrowing): () -> Int @6:24
       block: Int @6:26
         tail: binary +: Int @6:26
           binary +: Int @6:26
@@ -34,7 +34,7 @@ fun main::f(q: Q): Int @6:1
 fun main::g(q: Q): Int @7:1
   local %0 q: Q (parameter)
   call main::run: Int @7:20
-    argument f: closure () captures [borrow %0 q.p, borrow %0 q.n]: () -> Int @7:24
+    argument f: closure () captures [borrow %0 q.p, borrow %0 q.n] (borrowing): () -> Int @7:24
       block: Int @7:26
         tail: binary +: Int @7:26
           binary +: Int @7:26

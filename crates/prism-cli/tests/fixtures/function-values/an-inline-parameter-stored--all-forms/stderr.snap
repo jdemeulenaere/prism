@@ -1,0 +1,153 @@
+error[E5007]: illegal usage of inline parameter 'f'
+  --> main.prism:16:13
+   16 |     val g = f
+      |             ^ inline parameter 'f' cannot be used here
+  --> main.prism:15:22
+   15 | inline fun localBind(f: () -> Int): Int {
+      |                      ^^^^^^^^^^^^ inline parameter 'f' declared here
+   = note: an inline parameter of an 'inline fun' may only be called directly or passed as the argument of an inline parameter of another 'inline fun'
+   = help: add 'noinline' to 'f' so it can be kept or passed as a value: 'noinline f: ...'
+error[E5007]: illegal usage of inline parameter 'f'
+  --> main.prism:20:48
+   20 | inline fun returned(f: () -> Int): () -> Int = f
+      |                                                ^ inline parameter 'f' cannot be used here
+  --> main.prism:20:21
+   20 | inline fun returned(f: () -> Int): () -> Int = f
+      |                     ^^^^^^^^^^^^ inline parameter 'f' declared here
+   = note: an inline parameter of an 'inline fun' may only be called directly or passed as the argument of an inline parameter of another 'inline fun'
+   = help: add 'noinline' to 'f' so it can be kept or passed as a value: 'noinline f: ...'
+error[E5007]: illegal usage of inline parameter 'f'
+  --> main.prism:21:55
+   21 | inline fun toNonInline(f: () -> Int): Int = nonInline(f)
+      |                                                       ^ inline parameter 'f' cannot be used here
+  --> main.prism:21:24
+   21 | inline fun toNonInline(f: () -> Int): Int = nonInline(f)
+      |                        ^^^^^^^^^^^^ inline parameter 'f' declared here
+   = note: an inline parameter of an 'inline fun' may only be called directly or passed as the argument of an inline parameter of another 'inline fun'
+   = help: add 'noinline' to 'f' so it can be kept or passed as a value: 'noinline f: ...'
+error[E5007]: illegal usage of inline parameter 'f'
+  --> main.prism:22:57
+   22 | inline fun toNoinline(f: () -> Int): Int = withNoinline(f)
+      |                                                         ^ inline parameter 'f' cannot be used here
+  --> main.prism:22:23
+   22 | inline fun toNoinline(f: () -> Int): Int = withNoinline(f)
+      |                       ^^^^^^^^^^^^ inline parameter 'f' declared here
+   = note: an inline parameter of an 'inline fun' may only be called directly or passed as the argument of an inline parameter of another 'inline fun'
+   = help: add 'noinline' to 'f' so it can be kept or passed as a value: 'noinline f: ...'
+error[E5007]: illegal usage of inline parameter 'f'
+  --> main.prism:23:63
+   23 | inline fun toCrossinline(f: () -> Int): Int = withCrossinline(f)
+      |                                                               ^ inline parameter 'f' cannot be used here
+  --> main.prism:23:26
+   23 | inline fun toCrossinline(f: () -> Int): Int = withCrossinline(f)
+      |                          ^^^^^^^^^^^^ inline parameter 'f' declared here
+   = note: an inline parameter of an 'inline fun' may only be called directly or passed as the argument of an inline parameter of another 'inline fun'
+   = help: add 'noinline' to 'f' so it can be kept or passed as a value: 'noinline f: ...'
+error[E5007]: illegal usage of inline parameter 'f'
+  --> main.prism:24:53
+   24 | inline fun toGeneric(f: () -> Int): Int = genericId(f)()
+      |                                                     ^ inline parameter 'f' cannot be used here
+  --> main.prism:24:22
+   24 | inline fun toGeneric(f: () -> Int): Int = genericId(f)()
+      |                      ^^^^^^^^^^^^ inline parameter 'f' declared here
+   = note: an inline parameter of an 'inline fun' may only be called directly or passed as the argument of an inline parameter of another 'inline fun'
+   = help: add 'noinline' to 'f' so it can be kept or passed as a value: 'noinline f: ...'
+error[E5007]: illegal usage of inline parameter 'f'
+  --> main.prism:25:42
+   25 | inline fun toAny(f: () -> Int) { takeAny(f) }
+      |                                          ^ inline parameter 'f' cannot be used here
+  --> main.prism:25:18
+   25 | inline fun toAny(f: () -> Int) { takeAny(f) }
+      |                  ^^^^^^^^^^^^ inline parameter 'f' declared here
+   = note: an inline parameter of an 'inline fun' may only be called directly or passed as the argument of an inline parameter of another 'inline fun'
+   = help: add 'noinline' to 'f' so it can be kept or passed as a value: 'noinline f: ...'
+error[E5007]: illegal usage of inline parameter 'f'
+  --> main.prism:26:60
+   26 | inline fun inOwningLambda(f: () -> Int): Int = nonInline { f() }
+      |                                                            ^ inline parameter 'f' cannot be used here
+  --> main.prism:26:27
+   26 | inline fun inOwningLambda(f: () -> Int): Int = nonInline { f() }
+      |                           ^^^^^^^^^^^^ inline parameter 'f' declared here
+   = note: an inline parameter of an 'inline fun' may only be called directly or passed as the argument of an inline parameter of another 'inline fun'
+   = help: add 'noinline' to 'f' so it can be kept or passed as a value: 'noinline f: ...'
+error[E5007]: illegal usage of inline parameter 'f'
+  --> main.prism:27:62
+   27 | inline fun inBorrowingLambda(f: () -> Int): Int = withInline { f() }
+      |                                                              ^^^^^^^ inline parameter 'f' cannot be used here
+  --> main.prism:27:30
+   27 | inline fun inBorrowingLambda(f: () -> Int): Int = withInline { f() }
+      |                              ^^^^^^^^^^^^ inline parameter 'f' declared here
+   = note: an inline parameter of an 'inline fun' may only be called directly or passed as the argument of an inline parameter of another 'inline fun'
+   = help: add 'noinline' to 'f' so it can be kept or passed as a value: 'noinline f: ...'
+error[E5007]: illegal usage of inline parameter 'f'
+  --> main.prism:29:13
+   29 |     val a = object : Action {
+      |             ^ inline parameter 'f' cannot be used here
+  --> main.prism:28:21
+   28 | inline fun inObject(f: () -> Int): Int {
+      |                     ^^^^^^^^^^^^ inline parameter 'f' declared here
+   = note: an inline parameter of an 'inline fun' may only be called directly or passed as the argument of an inline parameter of another 'inline fun'
+   = help: add 'noinline' to 'f' so it can be kept or passed as a value: 'noinline f: ...'
+error[E5007]: illegal usage of inline parameter 'f'
+  --> main.prism:34:81
+   34 | inline fun inConditional(c: Boolean, f: () -> Int, g: () -> Int): Int = (if (c) f else g)()
+      |                                                                                 ^ inline parameter 'f' cannot be used here
+  --> main.prism:34:38
+   34 | inline fun inConditional(c: Boolean, f: () -> Int, g: () -> Int): Int = (if (c) f else g)()
+      |                                      ^^^^^^^^^^^^ inline parameter 'f' declared here
+   = note: an inline parameter of an 'inline fun' may only be called directly or passed as the argument of an inline parameter of another 'inline fun'
+   = help: add 'noinline' to 'f' so it can be kept or passed as a value: 'noinline f: ...'
+error[E5007]: illegal usage of inline parameter 'g'
+  --> main.prism:34:88
+   34 | inline fun inConditional(c: Boolean, f: () -> Int, g: () -> Int): Int = (if (c) f else g)()
+      |                                                                                        ^ inline parameter 'g' cannot be used here
+  --> main.prism:34:52
+   34 | inline fun inConditional(c: Boolean, f: () -> Int, g: () -> Int): Int = (if (c) f else g)()
+      |                                                    ^^^^^^^^^^^^ inline parameter 'g' declared here
+   = note: an inline parameter of an 'inline fun' may only be called directly or passed as the argument of an inline parameter of another 'inline fun'
+   = help: add 'noinline' to 'g' so it can be kept or passed as a value: 'noinline g: ...'
+error[E5007]: illegal usage of inline parameter 'f'
+  --> main.prism:35:44
+   35 | inline fun inElvis(f: (() -> Int)?): Int = (f ?: { 0 })()
+      |                                            ^^^^^^^^^^^^ inline parameter 'f' cannot be used here
+  --> main.prism:35:20
+   35 | inline fun inElvis(f: (() -> Int)?): Int = (f ?: { 0 })()
+      |                    ^^^^^^^^^^^^^^^ inline parameter 'f' declared here
+   = note: an inline parameter of an 'inline fun' may only be called directly or passed as the argument of an inline parameter of another 'inline fun'
+   = help: add 'noinline' to 'f' so it can be kept or passed as a value: 'noinline f: ...'
+error[E5007]: illegal usage of inline parameter 'f'
+  --> main.prism:36:53
+   36 | inline fun inVararg(f: () -> Int): Int = takeVararg(f)
+      |                                                     ^ inline parameter 'f' cannot be used here
+  --> main.prism:36:21
+   36 | inline fun inVararg(f: () -> Int): Int = takeVararg(f)
+      |                     ^^^^^^^^^^^^ inline parameter 'f' declared here
+   = note: an inline parameter of an 'inline fun' may only be called directly or passed as the argument of an inline parameter of another 'inline fun'
+   = help: add 'noinline' to 'f' so it can be kept or passed as a value: 'noinline f: ...'
+error[E5007]: illegal usage of inline parameter 'f'
+  --> main.prism:37:60
+   37 | inline fun inEquals(f: () -> Int, g: () -> Int): Boolean = f == g
+      |                                                            ^ inline parameter 'f' cannot be used here
+  --> main.prism:37:21
+   37 | inline fun inEquals(f: () -> Int, g: () -> Int): Boolean = f == g
+      |                     ^^^^^^^^^^^^ inline parameter 'f' declared here
+   = note: an inline parameter of an 'inline fun' may only be called directly or passed as the argument of an inline parameter of another 'inline fun'
+   = help: add 'noinline' to 'f' so it can be kept or passed as a value: 'noinline f: ...'
+error[E5007]: illegal usage of inline parameter 'g'
+  --> main.prism:37:65
+   37 | inline fun inEquals(f: () -> Int, g: () -> Int): Boolean = f == g
+      |                                                                 ^ inline parameter 'g' cannot be used here
+  --> main.prism:37:35
+   37 | inline fun inEquals(f: () -> Int, g: () -> Int): Boolean = f == g
+      |                                   ^^^^^^^^^^^^ inline parameter 'g' declared here
+   = note: an inline parameter of an 'inline fun' may only be called directly or passed as the argument of an inline parameter of another 'inline fun'
+   = help: add 'noinline' to 'g' so it can be kept or passed as a value: 'noinline g: ...'
+error[E5007]: illegal usage of inline parameter 'f'
+  --> main.prism:38:37
+   38 | inline fun deadRead(f: () -> Int) { f }
+      |                                     ^ inline parameter 'f' cannot be used here
+  --> main.prism:38:21
+   38 | inline fun deadRead(f: () -> Int) { f }
+      |                     ^^^^^^^^^^^^ inline parameter 'f' declared here
+   = note: an inline parameter of an 'inline fun' may only be called directly or passed as the argument of an inline parameter of another 'inline fun'
+   = help: add 'noinline' to 'f' so it can be kept or passed as a value: 'noinline f: ...'

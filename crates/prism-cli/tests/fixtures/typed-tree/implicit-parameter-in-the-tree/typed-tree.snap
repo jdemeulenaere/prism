@@ -8,7 +8,7 @@ fun main::g(k: Int): Int @3:1
   local %0 k: Int (parameter)
   local %1 it: Int (implicit closure parameter)
   call main::apply: Int @3:22
-    argument f: closure (%1 it) captures [borrow %0 k]: (Int) -> Int @3:28
+    argument f: closure (%1 it) captures [copy %0 k] (owning): (Int) -> Int @3:28
       block: Int @3:30
         tail: binary +: Int @3:30
           local %1 it: Int @3:30

@@ -4,8 +4,8 @@ struct main::P @2:1
   field 1 var y: Int
 fun main::run(f: () -> Int): Int @3:1
   local %0 f: () -> Int (parameter)
-  call value: Int @3:30
-    callee: local %0 f: () -> Int @3:30
+  call value: Int @3:37
+    callee: local %0 f: () -> Int @3:37
 fun main::f(): Int @4:1
   local %0 p: P (var)
   block: Int @4:14
@@ -16,7 +16,7 @@ fun main::f(): Int @4:1
     tail: coerce diverge: Int @4:33
       return: Nothing @4:33
         call main::run: Int @4:40
-          argument f: closure () captures [borrow %0 p.x, borrow %0 p.y]: () -> Int @4:44
+          argument f: closure () captures [borrow %0 p.x, borrow %0 p.y] (borrowing): () -> Int @4:44
             block: Int @4:46
               tail: binary +: Int @4:46
                 binary +: Int @4:46

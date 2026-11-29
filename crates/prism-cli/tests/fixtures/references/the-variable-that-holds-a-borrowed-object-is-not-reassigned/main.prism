@@ -3,9 +3,9 @@ class Counter {
     var count: Int = 0
 }
 
+inline fun with(f: () -> Int, x: Int): Int = f() + x
+
 fun f(): Int {
     var c = Counter()
-    val read = { c.count }
-    c = Counter()
-    return read()
+    return with({ c.count }, if (true) { c = Counter(); 0 } else 0)
 }

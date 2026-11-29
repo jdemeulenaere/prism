@@ -1,0 +1,5 @@
+error[E4037]: an owning lambda cannot capture the reference 'c'
+  --> main.prism:5:40
+    5 | fun f(c: &mut Counter): () -> Unit = { c.n += 1 }
+      |                                        ^
+   = help: declare the type of 'c' as a 'class' so the lambda can share it, or pass a value the lambda can copy

@@ -1,4 +1,4 @@
-// expect: E5007
+// expect: E4037
 // run: 1
 fun greet(s: &String): Int = 1
 fun f(r: &String): () -> Int = { greet(r) }

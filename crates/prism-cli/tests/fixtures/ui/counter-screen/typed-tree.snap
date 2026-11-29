@@ -81,7 +81,7 @@ compose fun main::Counter(): Unit @15:1
   block: Unit @15:23
     let %0 c @16:5
       call compose builtin remember<MutableState<Int>>: &MutableState<Int> @16:13
-        argument calculation: closure (): () -> MutableState<Int> @16:22
+        argument calculation: closure () (borrowing): () -> MutableState<Int> @16:22
           block: MutableState<Int> @16:24
             tail: call prism/compose/runtime/state::mutableStateOf(T)<Int>: MutableState<Int> @16:24
               argument value: literal 0: Int @16:39
@@ -108,7 +108,7 @@ compose fun main::Counter(): Unit @15:1
               temporary: Int @17:91
                 literal 8: Int @17:91
         argument horizontalAlignment: default
-        argument content: closure compose (%1 this) captures [borrow %0 *c]: @Composable ColumnScope.() -> Unit @17:98
+        argument content: closure compose (%1 this) captures [share %0 *c] (owning: kept by the composition here @17:98): @Composable ColumnScope.() -> Unit @17:98
           block: Unit @18:9
             expression @18:9
               call compose prism/compose/material3/text::Text: Unit @18:9
@@ -153,7 +153,7 @@ compose fun main::Counter(): Unit @15:1
                 argument enabled: default
                 argument shape: default
                 argument colors: default
-                argument content: closure compose (%3 this): @Composable RowScope.() -> Unit @19:44
+                argument content: closure compose (%3 this) (owning): @Composable RowScope.() -> Unit @19:44
                   block: Unit @19:46
                     expression @19:46
                       call compose prism/compose/material3/text::Text: Unit @19:46
@@ -171,7 +171,7 @@ fun main::main(): Unit @22:1
         argument title: default
         argument width: literal 400: Int @22:29
         argument height: literal 300: Int @22:43
-        argument content: closure compose (): @Composable () -> Unit @22:48
+        argument content: closure compose () (owning): @Composable () -> Unit @22:48
           block: Unit @22:50
             expression @22:50
               call compose main::Counter: Unit @22:50

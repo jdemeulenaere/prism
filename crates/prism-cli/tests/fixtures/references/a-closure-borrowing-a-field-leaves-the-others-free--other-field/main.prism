@@ -3,5 +3,5 @@ struct User { var name: String }
 struct Order { var user: User, var email: String }
 fun greet(s: &String): Int = 1
 fun show(u: &User): Int = 1
-fun run(f: () -> Int): Int = f()
-fun f() { var o = Order(User("a"), "b"); val f = { o.email = "z"; 1 }; greet(o.user.name); o.user.name = "c"; run(f) }
+inline fun pair(a: () -> Int, b: () -> Int): Int = a() + b()
+fun f() { var o = Order(User("a"), "b"); pair({ o.email = "z"; 1 }, { greet(o.user.name); o.user.name = "c"; 1 }) }

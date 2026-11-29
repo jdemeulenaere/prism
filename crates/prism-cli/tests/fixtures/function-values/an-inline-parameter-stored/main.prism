@@ -1,0 +1,7 @@
+// expect: E5007
+// run: 1
+class Holder(val callback: () -> Unit)
+
+inline fun bad(f: () -> Unit): Holder = Holder(f)
+
+fun main() {}

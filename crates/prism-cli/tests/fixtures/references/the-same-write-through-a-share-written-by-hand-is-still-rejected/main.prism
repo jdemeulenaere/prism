@@ -5,9 +5,9 @@ struct Counter {
     var n: Int
 }
 
+inline fun with(f: () -> Unit, x: Int) { f() }
+
 fun main() {
     val c = Rc(Counter(1))
-    val show = { println(c.n) }
-    c.n = 3
-    show()
+    with({ println(c.n) }, if (true) { c.n = 3; 0 } else 0)
 }

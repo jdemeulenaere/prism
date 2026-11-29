@@ -7,60 +7,71 @@ fun main::greet(_1: &Any): Int @3:1
     return @3:1
 fun main::f(): Int @4:1
   local _0: Int (return)
-  local _1 count: Int (user, var)
-  local _2 h: () -> Int (user, var)
-  local _3: Boolean (temporary)
-  local _4 s: Any (user)
-  local _5: Any (temporary)
-  local _6: Any? (temporary)
-  local _7: () -> Int (temporary)
-  local _8: Any (temporary)
-  local _9: Int (temporary)
+  local _1 count: Rc<Int> (user, cell)
+  local _2: Int (temporary)
+  local _3 h: () -> Int (user, var)
+  local _4: Boolean (temporary)
+  local _5 s: Any (user)
+  local _6: Any (temporary)
+  local _7: Any? (temporary)
+  local _8: () -> Int (temporary)
+  local _9: Rc<Int> (temporary)
+  local _10: Any (temporary)
+  local _11: Int (temporary)
   bb0:
     storage_live _1 @5:5
-    _1 = const 0 @5:17
-    storage_live _2 @6:5
-    _2 = closure main::f#closure0 [] @6:24
-    storage_live _3 @7:9
-    _3 = copy _1 == const 0 @7:9
-    switch move _3 [0 -> bb2, otherwise -> bb1] @7:9
+    storage_live _2 @5:17
+    _2 = const 0 @5:17
+    _1 = call builtin cell<Int>(copy _2) -> bb1 @5:5
   bb1:
-    storage_dead _3 @7:9
-    storage_live _4 @8:9
-    storage_live _5 @8:24
-    storage_live _6 @8:24
-    _6 = box const 1 @8:24
-    _5 = call builtin varargList<Int>(move _6) -> bb3 @8:24
+    storage_dead _2 @5:5
+    storage_live _3 @6:5
+    _3 = closure main::f#closure0 [] @6:24
+    storage_live _4 @7:9
+    _4 = copy (*_1) == const 0 @7:9
+    switch move _4 [0 -> bb3, otherwise -> bb2] @7:9
   bb2:
-    storage_dead _3 @7:9
-    goto -> bb7 @7:5
+    storage_dead _4 @7:9
+    storage_live _5 @8:9
+    storage_live _6 @8:24
+    storage_live _7 @8:24
+    _7 = box const 1 @8:24
+    _6 = call builtin varargList<Int>(move _7) -> bb4 @8:24
   bb3:
-    _4 = call prism/collections/list_of::listOf<Int>(move _5) -> bb4 @8:17
+    storage_dead _4 @7:9
+    goto -> bb8 @7:5
   bb4:
-    storage_dead _6 @8:9
-    storage_dead _5 @8:9
-    storage_live _7 @9:13
-    storage_live _8 @11:19
-    _8 = share _4 @11:19
-    _7 = closure main::f#closure1 [_1, move _8] @9:13
-    drop _2 -> bb5 @9:9
+    _5 = call prism/collections/list_of::listOf<Int>(move _6) -> bb5 @8:17
   bb5:
-    _2 = move _7 @9:9
-    storage_dead _8 @9:9
-    storage_dead _7 @9:9
-    drop _4 -> bb6 @13:5
+    storage_dead _7 @8:9
+    storage_dead _6 @8:9
+    storage_live _8 @9:13
+    storage_live _9 @10:13
+    _9 = share _1 @10:13
+    storage_live _10 @11:19
+    _10 = share _5 @11:19
+    _8 = closure main::f#closure1 [move _9, move _10] @9:13
+    drop _3 -> bb6 @9:9
   bb6:
-    storage_dead _4 @13:5
-    goto -> bb7 @7:5
+    _3 = move _8 @9:9
+    storage_dead _10 @9:9
+    storage_dead _9 @9:9
+    storage_dead _8 @9:9
+    drop _5 -> bb7 @13:5
   bb7:
-    storage_live _9 @14:5
-    _9 = call _2() -> bb8 @14:5
+    storage_dead _5 @13:5
+    goto -> bb8 @7:5
   bb8:
-    storage_dead _9 @14:5
-    _0 = copy _1 @15:12
-    drop _2 -> bb9 @15:5
+    storage_live _11 @14:5
+    _11 = call _3() -> bb9 @14:5
   bb9:
-    storage_dead _2 @15:5
+    storage_dead _11 @14:5
+    _0 = copy (*_1) @15:12
+    drop _3 -> bb10 @15:5
+  bb10:
+    storage_dead _3 @15:5
+    drop _1 -> bb11 @15:5
+  bb11:
     storage_dead _1 @15:5
     return @4:1
 closure main::f#closure0(): Int @6:24
@@ -70,11 +81,11 @@ closure main::f#closure0(): Int @6:24
     return @6:24
 closure main::f#closure1(): Int @9:13
   local _0: Int (return)
-  local _1 count: Int (capture, var)
+  local _1 count: Rc<Int> (capture, cell)
   local _2 s: Any (capture)
   local _3: &Any (temporary)
   bb0:
-    _1 = copy _1 + const 1 @10:13
+    (*_1) = copy (*_1) + const 1 @10:13
     storage_live _3 @11:19
     _3 = &_2 (argument) @11:19
     _0 = call main::greet(move _3) -> bb1 @11:13

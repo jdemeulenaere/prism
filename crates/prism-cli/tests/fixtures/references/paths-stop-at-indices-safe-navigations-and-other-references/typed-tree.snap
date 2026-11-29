@@ -7,14 +7,14 @@ struct main::Bag @3:1
   field 1 val tag: P?
 fun main::run(f: () -> Int): Int @4:1
   local %0 f: () -> Int (parameter)
-  call value: Int @4:30
-    callee: local %0 f: () -> Int @4:30
+  call value: Int @4:37
+    callee: local %0 f: () -> Int @4:37
 fun main::f(b: &Bag, i: Int, rr: &&P): Int @5:1
   local %0 b: &Bag (parameter)
   local %1 i: Int (parameter)
   local %2 rr: &&P (parameter)
   call main::run: Int @5:40
-    argument f: closure () captures [borrow %0 b.items, borrow %0 b.tag, borrow %1 i, borrow %2 *rr]: () -> Int @5:44
+    argument f: closure () captures [borrow %0 b.items, borrow %0 b.tag, borrow %1 i, borrow %2 *rr] (borrowing): () -> Int @5:44
       block: Int @5:46
         tail: binary +: Int @5:46
           binary +: Int @5:46

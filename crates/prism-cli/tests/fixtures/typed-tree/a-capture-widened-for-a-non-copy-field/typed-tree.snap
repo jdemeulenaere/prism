@@ -12,7 +12,7 @@ fun main::size(t: &Tag): Int @4:1
         local %0 t: &Tag @4:26
 fun main::f(u: User): () -> Int @5:1
   local %0 u: User (parameter)
-  closure () captures [move %0 u (widened from u.name: not Copy)] (owning: returned here @5:29): () -> Int @5:29
+  closure () captures [move %0 u (widened from u.name: not Copy)] (owning): () -> Int @5:29
     block: Int @5:31
       tail: binary +: Int @5:31
         call main::size: Int @5:31

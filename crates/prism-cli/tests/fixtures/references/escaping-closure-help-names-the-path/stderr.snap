@@ -1,20 +1,10 @@
-error[E5007]: a closure that captures the reference 'c' cannot escape
-  --> main.prism:6:33
-    6 | fun g(c: &Counter): () -> Int = { c.n }
-      |                                 ^^^^^^^ returned here
+error[E4037]: an owning lambda cannot capture the reference 'c'
   --> main.prism:6:35
     6 | fun g(c: &Counter): () -> Int = { c.n }
-      |                                   ^^^ 'c' is captured here
-   = note: a closure that escapes owns what it captures, and a reference cannot be owned
-   = note: a closure copies a field read through a reference only when the field is a 'val'
-   = help: copy 'c.n' into a 'val' before the closure and capture that instead: 'val n = c.n'
-error[E5007]: a closure that captures the reference 't' cannot escape
-  --> main.prism:7:34
-    7 | fun h(t: &mut Todo): () -> Int = { t.id }
-      |                                  ^^^^^^^^ returned here
+      |                                   ^
+   = help: declare the type of 'c' as a 'class' so the lambda can share it, or pass a value the lambda can copy
+error[E4037]: an owning lambda cannot capture the reference 't'
   --> main.prism:7:36
     7 | fun h(t: &mut Todo): () -> Int = { t.id }
-      |                                    ^^^^ 't' is captured here
-   = note: a closure that escapes owns what it captures, and a reference cannot be owned
-   = note: 't' is a mutable reference, whose referent may be replaced
-   = help: copy 't.id' into a 'val' before the closure and capture that instead: 'val id = t.id'
+      |                                    ^
+   = help: declare the type of 't' as a 'class' so the lambda can share it, or pass a value the lambda can copy

@@ -1,10 +1,9 @@
 // expect: ok
 fun greet(s: &String): Int = 1
+inline fun use(g: () -> &String): Int = greet(g())
 fun h(s: String): Int {
     var t = s
-    val g = { &t }
-    val r = g()
-    greet(r)
+    use { &t }
     t = "b"
     return 1
 }

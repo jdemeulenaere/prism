@@ -7,5 +7,5 @@ error[E5001]: use of moved value 'u'
       |                                         ^^^^^^^^^^^^^^^^^^^^^^ value moved into closure here
   --> main.prism:8:41
     8 | fun f(u: User): Button { val b = Button({ size(u.tag) + u.id }); take(u); return b }
-      |                                         ^^^^^^^^^^^^^^^^^^^^^^ the closure owns its captures because it is stored in a field here
+      |                                         ^^^^^^^^^^^^^^^^^^^^^^ this lambda owns its captures (it is not the argument of an inline parameter)
    = note: 'u' has type 'User', which is not 'Copy'

@@ -1,0 +1,26 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+inline fun leaf(f: () -> Int): Int = f()
+inline fun leafOpt(f: (() -> Int)?): Int = if (f != null) f() else -1
+inline fun leafSafe(f: (() -> Int)?): Int = f?.invoke() ?: -2
+
+inline fun forward(f: () -> Int): Int = leaf(f) + leafOpt(f) + leafSafe(f)
+inline fun forwardOpt(f: (() -> Int)?): Int = leafOpt(f) + leafSafe(f)
+
+fun main() {
+    var x = 10
+    // Borrowing closure forwarded through inline parameters and nullable inline parameters.
+    println(forward { x += 1; x })
+    println(x)
+    println(forwardOpt { x += 2; x })
+    println(x)
+    println(forwardOpt(null))
+
+    // Owning heap closure passed into the exact same inline forwarding chain.
+    val tag = "hello" + "!"
+    val owning: () -> Int = { tag.length }
+    println(forward(owning))
+    println(forwardOpt(owning))
+}

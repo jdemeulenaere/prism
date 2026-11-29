@@ -1,10 +1,8 @@
 // expect: ok
 struct User { var name: String }
 fun greet(s: &String): Int = 1
-fun run(f: () -> Int): Int = f()
+inline fun with(f: () -> Int, x: Int): Int = f() + x
 fun f() {
     var u = User("a")
-    val g = { greet(u.name) }
-    greet(u.name)
-    run(g)
+    with({ greet(u.name) }, greet(u.name))
 }

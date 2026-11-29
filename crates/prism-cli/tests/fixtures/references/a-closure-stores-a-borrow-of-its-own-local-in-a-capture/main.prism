@@ -1,6 +1,6 @@
 // expect: E5006
 fun print(n: &Int) {}
-fun run(f: () -> Int): Int = f()
+inline fun run(f: () -> Int): Int = f()
 fun f() {
     var a = 1
     var r: &Int = &a

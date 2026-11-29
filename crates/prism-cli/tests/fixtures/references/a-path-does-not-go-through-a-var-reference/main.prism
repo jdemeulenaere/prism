@@ -1,4 +1,4 @@
 // expect: E5004
 struct Todo { val id: Int, val title: String }
-fun run(f: () -> Int): Int = f()
-fun f(a: &Todo, b: &Todo): Int { var r = a; val g = { r.id }; r = b; return run(g) }
+inline fun with(f: () -> Int, x: Int): Int = f() + x
+fun f(a: &Todo, b: &Todo): Int { var r = a; return with({ r.id }, if (true) { r = b; 0 } else 0) }

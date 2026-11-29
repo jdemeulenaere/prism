@@ -1,5 +1,5 @@
 // expect: E5006
-fun run2(f: (Int) -> Int): Int = f(1)
+inline fun run2(f: (Int) -> Int): Int = f(1)
 fun print(n: &Int) {}
 fun g() {
     var a = 1

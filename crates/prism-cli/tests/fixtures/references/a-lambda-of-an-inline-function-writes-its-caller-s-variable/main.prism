@@ -1,0 +1,33 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+inline fun twice(f: () -> Unit) {
+    f()
+    f()
+}
+
+inline fun runNow(f: () -> Unit) { f() }
+
+fun main() {
+    var n = 0
+    twice { n += 1 }
+    println(n)
+
+    // Cell variable captured by both owning and borrowing closures in both nesting orders.
+    var x = 0
+    val inc = { runNow { x += 1 } }
+    inc()
+    runNow { x += 10 }
+    inc()
+    println(x)
+
+    var y = 0
+    var kept: () -> Unit = {}
+    runNow {
+        y += 3
+        kept = { y += 4 }
+    }
+    kept()
+    println(y)
+}

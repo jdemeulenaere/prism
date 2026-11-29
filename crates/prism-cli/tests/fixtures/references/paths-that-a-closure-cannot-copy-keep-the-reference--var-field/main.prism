@@ -1,4 +1,4 @@
-// expect: E5007
+// expect: E4037
 // `n` is a `var` field read through a reference: the closure owns the reference `c`.
 struct Counter { var n: Int }
 fun f(c: &Counter): () -> Int = { c.n }

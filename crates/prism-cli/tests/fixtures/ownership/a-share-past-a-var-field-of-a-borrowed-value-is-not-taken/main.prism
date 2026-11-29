@@ -1,4 +1,4 @@
-// expect: E5007
+// expect: E4037
 // run: 1
 struct Todo { val title: String }
 

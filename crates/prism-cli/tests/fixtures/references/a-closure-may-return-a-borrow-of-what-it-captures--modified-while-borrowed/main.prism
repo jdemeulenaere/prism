@@ -1,9 +1,7 @@
 // expect: E5004
 fun greet(s: &String): Int = 1
+inline fun with(g: () -> &String, x: Int): Int = greet(g())
 fun f(s: String): Int {
     var t = s
-    val g = { &t }
-    val r = g()
-    t = "b"
-    return greet(r)
+    return with({ &t }, if (true) { t = "b"; 0 } else 0)
 }

@@ -1,0 +1,9 @@
+error[E5007]: illegal usage of inline parameter 'f'
+  --> main.prism:5:48
+    5 | inline fun bad(f: () -> Unit): Holder = Holder(f)
+      |                                                ^ inline parameter 'f' cannot be used here
+  --> main.prism:5:16
+    5 | inline fun bad(f: () -> Unit): Holder = Holder(f)
+      |                ^^^^^^^^^^^^^ inline parameter 'f' declared here
+   = note: an inline parameter of an 'inline fun' may only be called directly or passed as the argument of an inline parameter of another 'inline fun'
+   = help: add 'noinline' to 'f' so it can be kept or passed as a value: 'noinline f: ...'

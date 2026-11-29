@@ -1,0 +1,40 @@
+// expect: E5007
+// run: 1
+interface Action {
+    fun run(): Int
+}
+
+fun nonInline(g: () -> Int): Int = g()
+inline fun withNoinline(noinline g: () -> Int): Int = g()
+inline fun withCrossinline(crossinline g: () -> Int): Int = g()
+inline fun withInline(g: () -> Int): Int = g()
+fun <T> genericId(x: T): T = x
+fun takeAny(x: Any) {}
+fun takeVararg(vararg fs: () -> Int): Int = fs[0]()
+
+inline fun localBind(f: () -> Int): Int {
+    val g = f
+    return g()
+}
+
+inline fun returned(f: () -> Int): () -> Int = f
+inline fun toNonInline(f: () -> Int): Int = nonInline(f)
+inline fun toNoinline(f: () -> Int): Int = withNoinline(f)
+inline fun toCrossinline(f: () -> Int): Int = withCrossinline(f)
+inline fun toGeneric(f: () -> Int): Int = genericId(f)()
+inline fun toAny(f: () -> Int) { takeAny(f) }
+inline fun inOwningLambda(f: () -> Int): Int = nonInline { f() }
+inline fun inBorrowingLambda(f: () -> Int): Int = withInline { f() }
+inline fun inObject(f: () -> Int): Int {
+    val a = object : Action {
+        override fun run(): Int = f()
+    }
+    return a.run()
+}
+inline fun inConditional(c: Boolean, f: () -> Int, g: () -> Int): Int = (if (c) f else g)()
+inline fun inElvis(f: (() -> Int)?): Int = (f ?: { 0 })()
+inline fun inVararg(f: () -> Int): Int = takeVararg(f)
+inline fun inEquals(f: () -> Int, g: () -> Int): Boolean = f == g
+inline fun deadRead(f: () -> Int) { f }
+
+fun main() {}

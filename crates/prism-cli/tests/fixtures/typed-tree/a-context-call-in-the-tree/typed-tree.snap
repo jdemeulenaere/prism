@@ -19,7 +19,7 @@ fun main::Modifier.weight#context(RowScope)(context scope: RowScope, this, w: Do
 fun main::g(): Modifier @7:1
   local %0 this: &RowScope (closure receiver)
   call main::row: Modifier @7:21
-    argument f: closure (%0 this): RowScope.() -> Modifier @7:25
+    argument f: closure (%0 this) (owning): RowScope.() -> Modifier @7:25
       block: Modifier @7:27
         tail: call main::Modifier.weight#context(RowScope): Modifier @7:27
           context: borrow (argument): &RowScope @7:27

@@ -1,5 +1,5 @@
-// expect: E5007
-// run: 1
+// expect: ok
+// run: 0
 // Function types now have a word form (`shared-function-values` D1): `x is () -> Unit` is
 // accepted, while boxing an unmarked function parameter `g` into `Any` is `E5007` until
 // group 4 replaces unmarked escape analysis with `inline`.

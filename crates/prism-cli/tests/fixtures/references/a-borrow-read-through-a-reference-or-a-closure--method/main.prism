@@ -1,3 +1,5 @@
 // expect: ok
 struct Team { val lead: String }
-fun Team.name(): &String { val h = { &lead }; return h() }
+fun peek(s: &String): Int = s.length
+inline fun runRef(h: () -> &String): Int = peek(h())
+fun Team.name(): Int = runRef { &lead }

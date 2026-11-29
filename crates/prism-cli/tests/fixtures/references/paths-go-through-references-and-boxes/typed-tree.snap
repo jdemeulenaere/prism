@@ -9,13 +9,13 @@ struct main::Cell @4:1
   field 0 val inner: Heap<P>
 fun main::run(f: () -> Int): Int @5:1
   local %0 f: () -> Int (parameter)
-  call value: Int @5:30
-    callee: local %0 f: () -> Int @5:30
+  call value: Int @5:37
+    callee: local %0 f: () -> Int @5:37
 fun main::f(t: &Todo, c: &Cell): Int @6:1
   local %0 t: &Todo (parameter)
   local %1 c: &Cell (parameter)
   call main::run: Int @6:34
-    argument f: closure () captures [borrow %0 t.id, borrow %1 c.inner.x]: () -> Int @6:38
+    argument f: closure () captures [borrow %0 t.id, borrow %1 c.inner.x] (borrowing): () -> Int @6:38
       block: Int @6:40
         tail: binary +: Int @6:40
           field 0 id: Int @6:40

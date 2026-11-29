@@ -1,9 +1,0 @@
-error[E5007]: the parameter 'g' cannot escape
-  --> main.prism:9:10
-    9 |     take(g)
-      |          ^ boxed as 'Any' here
-  --> main.prism:8:7
-    8 | fun f(g: () -> Unit, x: Any) {
-      |       ^^^^^^^^^^^^^ 'g' is a parameter here
-   = note: an unmarked function-typed parameter may borrow its caller's variables
-   = help: declare it as 'g: escaping () -> Unit' if the function may keep it

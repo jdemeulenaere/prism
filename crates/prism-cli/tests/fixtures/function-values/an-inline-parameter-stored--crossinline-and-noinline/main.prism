@@ -1,0 +1,38 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+interface Runner {
+    fun run(): Int
+}
+
+class Saved(val cb: () -> Int)
+
+inline fun runAll(
+    step: () -> Int,
+    noinline saved: () -> Int,
+    crossinline delayed: () -> Int,
+): Saved {
+    val a = step()
+    val runner = object : Runner {
+        override fun run(): Int = delayed() + a
+    }
+    val nested = { runner.run() + delayed() }
+    println(nested())
+    return Saved(saved)
+}
+
+fun main() {
+    var count = 0
+    val prefix = "ok" + "!"
+    val holder = runAll(
+        step = {
+            count += 5
+            count
+        },
+        saved = { prefix.length + count },
+        delayed = { prefix.length * 2 },
+    )
+    count += 10
+    println(holder.cb())
+}

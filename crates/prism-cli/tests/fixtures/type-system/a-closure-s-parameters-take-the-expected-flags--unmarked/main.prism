@@ -1,4 +1,4 @@
-// expect: E5007
+// expect: ok
 fun keepIt(f: escaping () -> Unit) {}
 fun now(r: (() -> Unit) -> Unit) {}
 fun h() { now { g -> keepIt(g) } }

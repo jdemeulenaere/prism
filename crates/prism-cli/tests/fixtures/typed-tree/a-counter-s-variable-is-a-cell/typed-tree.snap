@@ -6,7 +6,7 @@ fun main::counter(): () -> Int @2:1
       literal 0: Int @3:13
     tail: coerce diverge: () -> Int @4:5
       return: Nothing @4:5
-        closure () captures [cell %0 n] (owning: returned here @4:12): () -> Int @4:12
+        closure () captures [cell %0 n] (owning): () -> Int @4:12
           block: Int @5:9
             compound-assign + @5:9
               target: local %0 n: Int @5:9

@@ -1,0 +1,32 @@
+// expect: ok
+// run: 0
+import /prism/collections/{filter, fold, for_each, list_of, map, sorted, sum_of}
+import /prism/core
+
+inline fun inner(f: () -> Unit) { f() }
+inline fun outer(f: () -> Unit) { inner(f) }
+
+fun main() {
+    val xs = listOf(1, 2, 3, 4, 5)
+    var sum = 0
+    xs.forEach { sum += it }
+    println(sum)
+
+    var touches = 0
+    val doubled = xs.filter { it % 2 == 1 }.map {
+        touches += 1
+        it * 2
+    }
+    println(doubled)
+    println(touches)
+
+    var extra = 0
+    outer { extra += 7 }
+    outer { extra += 3 }
+    println(extra)
+
+    val total = xs.fold(0) { acc, x -> acc + x }
+    println(total)
+    println(xs.sumOf { it * it })
+    println(listOf("ccc", "a", "bb").sortedBy { it.length })
+}

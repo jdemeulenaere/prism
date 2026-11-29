@@ -1,0 +1,47 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Runner(val base: Int) {
+    inline fun apply(f: (Int) -> Int): Int = f(base)
+}
+
+interface Helper {
+    fun value(): Int
+    private inline fun applyPrivate(f: (Int) -> Int): Int = f(value())
+    fun doubled(): Int = applyPrivate { it * 2 }
+}
+
+inline fun Helper.transform(f: (Int) -> Int): Int = f(value())
+
+class Boxed(val v: Int) : Helper {
+    override fun value(): Int = v
+}
+
+inline fun Int.timesDo(action: (Int) -> Unit) {
+    var i = 0
+    while (i < this) {
+        action(i)
+        i += 1
+    }
+}
+
+inline fun mix(
+    first: () -> Int,
+    noinline kept: () -> Int,
+    crossinline nested: () -> Int,
+): Int {
+    val wrap = { nested() }
+    val saved = kept
+    return first() + saved() + wrap()
+}
+
+fun main() {
+    var sum = 0
+    4.timesDo { sum += it }
+    println(sum)
+    println(Runner(10).apply { it + sum })
+    println(Boxed(7).doubled())
+    println(Boxed(7).transform { it * 2 })
+    println(mix({ sum }, { 5 }, { 3 }))
+}

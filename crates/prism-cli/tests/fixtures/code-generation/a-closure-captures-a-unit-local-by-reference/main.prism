@@ -3,13 +3,11 @@
 import /prism/core
 
 fun f() {}
+inline fun run(action: () -> Unit) { action() }
 
 fun main() {
     var u: Unit = f()
-    val same = { -> println(u == f()) }
-    same()
-    val reset = { -> u = f() }
-    reset()
-    val again = { -> println(u == f()) }
-    again()
+    run { -> println(u == f()) }
+    run { -> u = f() }
+    run { -> println(u == f()) }
 }

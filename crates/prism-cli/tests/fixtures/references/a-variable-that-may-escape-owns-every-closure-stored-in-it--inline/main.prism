@@ -1,0 +1,6 @@
+// expect: ok
+inline fun run(f: () -> Int): Int = f()
+fun f(a: Int): Int {
+    val g = { a + 1 }
+    return run(g)
+}

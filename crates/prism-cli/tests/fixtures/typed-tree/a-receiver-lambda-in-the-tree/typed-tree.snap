@@ -15,7 +15,7 @@ fun main::g(k: Int): Int @4:1
   local %1 this: &Scope (closure receiver)
   local %2 it: Int (implicit closure parameter)
   call main::nest: Int @4:22
-    argument f: closure (%1 this, %2 it) captures [borrow %0 k]: Scope.(Int) -> Int @4:27
+    argument f: closure (%1 this, %2 it) captures [copy %0 k] (owning): Scope.(Int) -> Int @4:27
       block: Int @4:29
         tail: binary +: Int @4:29
           binary +: Int @4:29

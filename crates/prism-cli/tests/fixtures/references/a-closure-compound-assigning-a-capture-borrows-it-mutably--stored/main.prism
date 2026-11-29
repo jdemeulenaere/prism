@@ -1,9 +1,7 @@
 // expect: E5003
-fun run(f: () -> Int): Int = f()
+inline fun with(f: () -> Int, u: Unit): Int = f()
 fun print(n: &Int) {}
 fun f() {
     var count = 0
-    val g = { count += 1; count }
-    print(count)
-    run(g)
+    with({ count += 1; count }, print(count))
 }

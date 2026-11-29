@@ -6,7 +6,7 @@ import /prism/collections/list_of
 import /prism/core
 
 struct Bag { var items: List<String>, var count: Int }
-fun run(f: () -> Int): Int = f()
+inline fun run(f: () -> Int): Int = f()
 fun clear(b: &Bag) { b.items = listOf() }
 // The closure reads `a.items` through the reference: it takes the access when it runs.
 fun g(a: &Bag, b: &Bag): Int = run { var n = 0; for (s in a.items) { clear(b); n += 1 }; n }

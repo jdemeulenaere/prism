@@ -4,7 +4,7 @@ import /prism/core
 
 struct User { val name: String }
 
-fun size(f: () -> &String): Int = f().length
+inline fun size(f: () -> &String): Int = f().length
 
 fun main() {
     val u = User("Ada")

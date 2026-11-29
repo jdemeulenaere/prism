@@ -1,2 +1,2 @@
-// expect: E5007
+// expect: ok
 fun m(p: () -> Int): () -> Int = { p() }

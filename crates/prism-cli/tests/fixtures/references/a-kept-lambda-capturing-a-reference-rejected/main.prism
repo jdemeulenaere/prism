@@ -1,0 +1,7 @@
+// expect: E4037
+// run: 1
+struct Counter { var n: Int }
+
+fun f(c: &mut Counter): () -> Unit = { c.n += 1 }
+
+fun main() {}

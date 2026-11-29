@@ -22,6 +22,29 @@ A lambda that owns its captures MUST NOT capture a reference `&T` or `&mut T`, n
 
 ## MODIFIED Requirements
 
+### Requirement: Closures Capture by Inferred Borrow
+A borrowing closure (written directly as the argument of an inline parameter; see "A Lambda Borrows Only as the Argument of an Inline Parameter") MUST borrow each path it captures: mutably when its body assigns, writes through or mutably borrows it or a part of it, or holds a closure capturing it mutably, and shared otherwise. The borrows MUST last for the call, and conflicting uses of an overlapping place meanwhile MUST be rejected as for any borrow.
+
+#### Scenario: Closures capture by inferred borrow
+- **WHEN** `struct User { var name: String }`, `fun greet(s: &String): Int = 1`, `inline fun run(f: () -> Int): Int = f()`, and `inline fun with(f: () -> Int, x: Int): Int = f() + x` are declared and a body declares `var u = User("a")`
+- **THEN** `with({ u.name = "z"; 1 }, greet(u.name))` emits `E5003`, `with({ greet(u.name) }, greet(u.name))` passes, `with({ greet(u.name) }, if (true) { u.name = "b"; 0 } else 0)` emits `E5004`, and `run { u.name = "z"; 1 }; u.name = "b"` passes
+
+#### Scenario: Moving a captured variable while the closure is live
+- **WHEN** `struct Box { val n: Int }`, `fun take(b: Box) {}`, `fun peek(b: &Box): Int = b.n`, and `inline fun with(f: () -> Int, u: Unit): Int = f()` are declared and `fun f(b: Box) { with({ peek(b) }, take(b)) }` is checked
+- **THEN** the borrow checker emits `E5005` at `b` in `take(b)`
+
+#### Scenario: A nested closure makes the capture mutable
+- **WHEN** `inline fun run(f: () -> Int): Int = f()`, `inline fun with(f: () -> Int, u: Unit): Int = f()`, and `fun print(n: &Int) {}` are declared and a body runs `var x = 1; with({ run { x = 2; 1 } }, print(x))`
+- **THEN** the borrow checker emits `E5003` at `x` in `print(x)`, because the outer borrowing closure borrows `x` mutably for the inner one
+
+#### Scenario: A closure borrowing a field leaves the others free
+- **WHEN** `struct User { var name: String }`, `struct Order { var user: User, var email: String }`, `fun greet(s: &String): Int = 1`, `fun show(u: &User): Int = 1`, `inline fun pair(a: () -> Int, b: () -> Int): Int = a() + b()`, and `inline fun with(f: () -> Int, x: Int): Int = f() + x` are declared and a body declares `var o = Order(User("a"), "b")`
+- **THEN** `pair({ o.email = "z"; 1 }, { greet(o.user.name); o.user.name = "c"; 1 })` passes, `with({ o.email = "z"; 1 }, greet(o.email))` emits `E5003`, and `with({ o.user.name = "z"; 1 }, show(o.user))` emits `E5003`
+
+#### Scenario: A closure writing through a mutable reference leaves the other fields free
+- **WHEN** `struct P { var x: Int, var y: Int }` and `inline fun pair(a: () -> Int, b: () -> Int): Int = a() + b()` are declared and `fun f(r: &mut P): Int = pair({ r.x += 1; r.x }, { r.y = 5; r.y })` is checked
+- **THEN** the file passes `prism check`, because the first borrowing closure borrows `r.x` mutably while the second writes `r.y`
+
 ### Requirement: Capture Modes Are Decided From the Source
 The type checker MUST decide whether a lambda borrows or owns its captures from where the lambda is written: the argument of an inline parameter borrows, every other lambda owns. The decision MUST cost one lookup of the callee's declared modifiers per lambda, and MUST NOT follow the lambda's value through bindings. The typed tree MUST record each capture's mode.
 

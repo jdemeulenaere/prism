@@ -3,7 +3,7 @@ fun main::run(_1: () -> Int): Int @2:1
   local _0: Int (return)
   local _1 f: () -> Int (argument)
   bb0:
-    _0 = call _1() -> bb1 @2:30
+    _0 = call _1() -> bb1 @2:37
   bb1:
     drop _1 -> bb2 @2:1
   bb2:

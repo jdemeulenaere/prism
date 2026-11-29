@@ -18,5 +18,5 @@ fun main::k(): Unit @6:1
         argument a: literal 5: Int @7:18
         argument b: default
         argument c: literal 4: Int @7:11
-        argument body: closure (): () -> Unit @7:21
+        argument body: closure () (owning): () -> Unit @7:21
           block: Unit @7:22

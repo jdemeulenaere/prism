@@ -22,7 +22,7 @@ val SettingsUiState.emailError: String?
 val SettingsUiState.isValid: Boolean
     get() = displayNameError == null && emailError == null
 
-fun outlinedTextField(label: &String, isError: Boolean, supportingText: () -> Unit) {
+inline fun outlinedTextField(label: &String, isError: Boolean, supportingText: () -> Unit) {
     println("$label: error=$isError")
     supportingText()
 }
