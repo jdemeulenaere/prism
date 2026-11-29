@@ -406,7 +406,66 @@ fn property(
     }
 }
 
+/// Splits `class`'s supertypes into its superclass (the first supertype written with constructor
+/// arguments, or naming a class when `class` has secondary constructors and no primary
+/// constructor) and its interfaces.
+fn supertypes_of(
+    class: &ClassDecl,
+    names: &[&str],
+    scoped: &NameBinder,
+) -> (Option<AbiType>, Vec<AbiType>) {
+    let mut superclass = None;
+    let mut interfaces = Vec::new();
+    // A class without a primary constructor writes its superclass without arguments, and
+    // calls its constructor with `super(...)` (D6 of `class-constructors-and-overloads`):
+    // its superclass is the supertype that binds to a class, as the type checker resolves
+    // it. Its importers would otherwise take the class for an interface.
+    let without_primary =
+        class.constructor.is_none() && class.secondary_constructors().next().is_some();
+    for supertype in &class.supertypes {
+        let ty = AbiType::from_ast(&supertype.ty, names, scoped);
+        let names_class = without_primary
+            && matches!(
+                ty,
+                AbiType::Nominal {
+                    kind: NominalKind::Class,
+                    ..
+                }
+            );
+        if (supertype.arguments.is_some() || names_class) && superclass.is_none() {
+            superclass = Some(ty);
+        } else {
+            interfaces.push(ty);
+        }
+    }
+    (superclass, interfaces)
+}
+
 impl AbiClass {
+    /// The hierarchy alone of a private class or interface: its kind and superclass, which
+    /// generic instances need to compute the class's display depth and distinguish interfaces
+    /// without exposing any private member.
+    pub fn private_hierarchy(class: &ClassDecl, bind: &NameBinder) -> Self {
+        if class.supertypes.is_empty() || class.kind.is_interface() {
+            return Self {
+                kind: class.kind,
+                ..Self::default()
+            };
+        }
+        let scoped = class_scope_binder(&class.qualified_name, bind);
+        let names: Vec<&str> = class
+            .type_parameters
+            .iter()
+            .map(|parameter| parameter.name.as_str())
+            .collect();
+        let (superclass, _) = supertypes_of(class, &names, &scoped);
+        Self {
+            kind: class.kind,
+            superclass,
+            ..Self::default()
+        }
+    }
+
     /// The entry of `class`, a class of the file whose types `bind` binds, read from its
     /// syntax alone.
     pub fn of(class: &ClassDecl, bind: &NameBinder) -> Self {
@@ -445,30 +504,7 @@ impl AbiClass {
 
         let mut constructors = Vec::new();
         let mut properties = Vec::new();
-        let mut superclass = None;
-        let mut interfaces = Vec::new();
-        // A class without a primary constructor writes its superclass without arguments, and
-        // calls its constructor with `super(...)` (D6 of `class-constructors-and-overloads`):
-        // its superclass is the supertype that binds to a class, as the type checker resolves
-        // it. Its importers would otherwise take the class for an interface.
-        let without_primary =
-            class.constructor.is_none() && class.secondary_constructors().next().is_some();
-        for supertype in &class.supertypes {
-            let ty = lower(&supertype.ty);
-            let names_class = without_primary
-                && matches!(
-                    ty,
-                    AbiType::Nominal {
-                        kind: NominalKind::Class,
-                        ..
-                    }
-                );
-            if (supertype.arguments.is_some() || names_class) && superclass.is_none() {
-                superclass = Some(ty);
-            } else {
-                interfaces.push(ty);
-            }
-        }
+        let (superclass, interfaces) = supertypes_of(class, &names, &scoped);
         match &class.constructor {
             // An interface has no constructor.
             _ if class.kind.is_interface() => {}

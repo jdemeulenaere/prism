@@ -1029,7 +1029,8 @@ pub fn type_definitions(
     let hooks = hook_types(file);
     // The entry of every class that is not private (D17 of `classes`): what another file may
     // know of it, and nothing of its layout.
-    // A private class has an empty entry: other files hold its values and know nothing else.
+    // A private class records only its kind and superclass (no members): other files know
+    // nothing of it, while generic instances over it still know its display depth.
     let exported: std::collections::HashSet<&str> = crate::class::declared_classes(file, true)
         .into_iter()
         .map(|class| class.qualified_name.as_str())
@@ -1046,7 +1047,7 @@ pub fn type_definitions(
                 if exported.contains(class.qualified_name.as_str()) {
                     crate::class::AbiClass::of(class, &bind)
                 } else {
-                    crate::class::AbiClass::default()
+                    crate::class::AbiClass::private_hierarchy(class, &bind)
                 },
             )),
             equality: false,

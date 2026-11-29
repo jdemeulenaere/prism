@@ -1,0 +1,45 @@
+// expect: ok
+// run: 0
+import /prism/collections/list_of
+import /prism/core
+
+open class Root(val label: String) {
+    open fun tag(): String = "root:$label"
+}
+
+open class Mid(label: String) : Root(label) {
+    override fun tag(): String = "mid:$label"
+}
+
+class Leaf(label: String) : Mid(label) {
+    override fun tag(): String = "leaf:$label"
+}
+
+interface Tagged {
+    fun tag(): String
+}
+
+class Item(val name: String) : Tagged {
+    override fun tag(): String = "item:$name"
+}
+
+class Box<T>(val value: T)
+
+fun <T : Root> readTag(box: Box<T>): String = box.value.tag()
+
+fun <T : Tagged> readInterfaceTag(box: Box<T>): String = box.value.tag()
+
+fun <T : Any> firstItem(xs: List<T>): T = xs[0]
+
+fun main() {
+    val leaf = Leaf("a")
+    val mid = Mid("b")
+    println(readTag<Leaf>(Box<Leaf>(leaf)))
+    println(readTag<Mid>(Box<Mid>(mid)))
+    println(readInterfaceTag<Tagged>(Box<Tagged>(Item("c"))))
+    println(readInterfaceTag<Item>(Box<Item>(Item("d"))))
+    val leaves = listOf(Leaf("e"))
+    println(firstItem<Leaf>(leaves).tag())
+    val tagged: List<Tagged> = listOf<Tagged>(Item("f"))
+    println(firstItem<Tagged>(tagged).tag())
+}

@@ -24,13 +24,22 @@ pub fn program_types(definitions: &ProgramDefinitions) -> TypeTable {
             definition.clone_hook,
             definition.keeper,
         );
+        let interface = match &definition.members {
+            prism_abi::AbiTypeMembers::Class(class) if class.kind.is_interface() => {
+                Some(prism_typechecker::types::interface_from_abi(class))
+            }
+            _ => None,
+        };
         // A class's record says that its definition is the contents of a class, as another
         // file sees them (D18 of `classes`).
         let class = prism_typechecker::types::class_definition_from_abi(definition);
         let enum_class = definition.enum_class.clone();
         let (id, definition, marker) =
             prism_typechecker::types::type_definition_from_abi(definition);
-        if let Some(class) = class {
+        let is_interface = interface.is_some();
+        if let Some(interface) = interface {
+            types.insert_interface(id.clone(), interface);
+        } else if let Some(class) = class {
             types.insert_class(id.clone(), class);
         }
         // An enum class's record (D9 of `data-enum-sealed`).
@@ -57,7 +66,9 @@ pub fn program_types(definitions: &ProgramDefinitions) -> TypeTable {
             types.insert_keeper(id.clone());
         }
         types.insert_marker(id.clone(), marker.marker, marker.parameters);
-        types.insert_definition(id, definition);
+        if !is_interface {
+            types.insert_definition(id, definition);
+        }
     }
     // The keys of overloaded members follow from the hierarchy, as every importer gives them
     // (D2 of `class-constructors-and-overloads`).

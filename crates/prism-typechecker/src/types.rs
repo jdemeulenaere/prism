@@ -873,12 +873,14 @@ pub fn interface_from_abi(class: &prism_abi::AbiClass) -> prism_typed_tree::Inte
     }
 }
 
-/// The class record of a definition an ABI records, when it is a class's.
+/// The class record of a definition an ABI records, when it is a class's (not an interface's).
 pub fn class_definition_from_abi(
     definition: &AbiTypeDefinition,
 ) -> Option<prism_typed_tree::ClassDef> {
     match &definition.members {
-        AbiTypeMembers::Class(class) => Some(class_contents_from_abi(class).1),
+        AbiTypeMembers::Class(class) if !class.kind.is_interface() => {
+            Some(class_contents_from_abi(class).1)
+        }
         _ => None,
     }
 }
