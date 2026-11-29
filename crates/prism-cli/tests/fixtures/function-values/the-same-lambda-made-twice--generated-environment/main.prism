@@ -59,7 +59,7 @@ struct BigFloatBox(
     val a29: Int, val a30: Int, val a31: Int, val a32: Int,
     val a33: Int,
     val d: Double,
-)
+) : Copy
 
 fun makeBigBox(d: Double): BigFloatBox = BigFloatBox(
     1, 2, 3, 4, 5, 6, 7, 8,
@@ -69,7 +69,28 @@ fun makeBigBox(d: Double): BigFloatBox = BigFloatBox(
     33, d,
 )
 
-fun makeBigCapture(box: BigFloatBox): () -> Double = { box.d + box.a33.toDouble() }
+fun touchBig(b: &BigFloatBox): Double = b.d + b.a33.toDouble()
+
+fun makeBigCapture(box: BigFloatBox): () -> Double = { touchBig(&box) }
+
+fun makeBigCaptureWithOpt(n: Int?, box: BigFloatBox): () -> Double = {
+    touchBig(&box) + (n ?: 0).toDouble()
+}
+
+// `Copy` struct with a custom `operator fun equals`: must fall back to generated environment
+// equality instead of raw-bit capture records, whether captured alone or alongside `Int?`.
+struct Tag : Copy {
+    val id: Int,
+    val note: Int,
+}
+
+operator fun Tag.equals(other: &Tag): Boolean = id == other.id
+
+fun readTag(t: &Tag): Int = t.id + t.note
+
+fun makeTag(t: Tag): () -> Int = { readTag(&t) }
+
+fun makeTagWithOpt(n: Int?, t: Tag): () -> Int = { (n ?: 0) + readTag(&t) }
 
 fun main() {
     // 1. Nullable class with raising `equals`: compared by identity, never raises.
@@ -115,9 +136,19 @@ fun main() {
     println(makeNestedFn(1, null) == makeNestedFn(1, null))
     println(makeNestedFn(1, inner(5)) == makeNestedFn(1, null))
 
-    // 6. Large (>32-field) `Copy` struct holding a `Double`: `NaN == NaN` is true, `-0.0 == 0.0` is false.
+    // 6. Large (>32-field) `Copy` struct holding a `Double`, captured whole (both table and generated).
     println(makeBigCapture(makeBigBox(dNan)) == makeBigCapture(makeBigBox(dNan)))
     println(makeBigCapture(makeBigBox(dNegZero)) == makeBigCapture(makeBigBox(dPosZero)))
     println(makeBigCapture(makeBigBox(1.5)) == makeBigCapture(makeBigBox(1.5)))
     println(makeBigCapture(makeBigBox(1.5)) == makeBigCapture(makeBigBox(2.5)))
+    println(makeBigCaptureWithOpt(1, makeBigBox(dNan)) == makeBigCaptureWithOpt(1, makeBigBox(dNan)))
+    println(makeBigCaptureWithOpt(1, makeBigBox(dNegZero)) == makeBigCaptureWithOpt(1, makeBigBox(dPosZero)))
+    println(makeBigCaptureWithOpt(1, makeBigBox(1.5)) == makeBigCaptureWithOpt(1, makeBigBox(1.5)))
+    println(makeBigCaptureWithOpt(1, makeBigBox(1.5)) == makeBigCaptureWithOpt(1, makeBigBox(2.5)))
+
+    // 7. `Copy` struct with `operator fun equals`: captured alone and alongside `Int?`.
+    println(makeTag(Tag(1, 10)) == makeTag(Tag(1, 20)))
+    println(makeTag(Tag(1, 10)) == makeTag(Tag(2, 10)))
+    println(makeTagWithOpt(1, Tag(1, 10)) == makeTagWithOpt(1, Tag(1, 20)))
+    println(makeTagWithOpt(1, Tag(1, 10)) == makeTagWithOpt(1, Tag(2, 10)))
 }

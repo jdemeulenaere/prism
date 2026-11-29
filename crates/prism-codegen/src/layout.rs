@@ -407,7 +407,8 @@ impl<'t> LayoutTable<'t> {
             Type::Struct { id, .. }
                 if depth < MAXIMUM_DEPTH
                     && !self.types.is_class(id)
-                    && self.types.is_copy(&field.ty) =>
+                    && self.types.is_copy(&field.ty)
+                    && !self.types.has_equality_operator(&field.ty) =>
             {
                 let Ok(layout) = self.layout(&field.ty) else {
                     return false;

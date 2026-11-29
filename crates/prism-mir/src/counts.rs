@@ -97,7 +97,10 @@ fn describe_capture_type(ty: &Type, types: &TypeTable, depth: usize) -> Option<b
         }
         Type::Nullable(inner) if matches!(**inner, Type::Rc(_)) => Some(true),
         Type::Struct { id, arguments }
-            if depth < MAXIMUM_CAPTURE_DEPTH && !types.is_class(id) && types.is_copy(ty) =>
+            if depth < MAXIMUM_CAPTURE_DEPTH
+                && !types.is_class(id)
+                && types.is_copy(ty)
+                && !types.has_equality_operator(ty) =>
         {
             let fields = types.instantiated_fields(id, arguments)?;
             let mut counts = false;
