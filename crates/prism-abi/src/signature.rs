@@ -864,6 +864,15 @@ pub enum AbiTypeMembers {
     /// A class's entry (D17 of `classes`): its constructors, member functions and properties
     /// that are not private. Nothing of it lays a value out.
     Class(Box<crate::class::AbiClass>),
+    /// A private class's or interface's hierarchy alone: its kind and superclass, retained in
+    /// `ProgramDefinitions` so generic instances over it compute its display depth and interface
+    /// kind accurately. `reachable_definitions` strips `superclass` before recording a reached
+    /// private class in `FileAbi::type_definitions`, so neither `FileAbi::abi_hash` nor importers
+    /// see its superclass.
+    PrivateClass {
+        kind: prism_ast::ClassKind,
+        superclass: Option<AbiType>,
+    },
 }
 
 /// The definition of a struct or enum that a value reached through a file's exports can hold
@@ -907,6 +916,10 @@ impl AbiTypeDefinition {
             AbiTypeMembers::Variants(_) => NominalKind::Enum,
             AbiTypeMembers::Class(class) if class.kind.is_interface() => NominalKind::Interface,
             AbiTypeMembers::Class(_) => NominalKind::Class,
+            AbiTypeMembers::PrivateClass { kind, .. } if kind.is_interface() => {
+                NominalKind::Interface
+            }
+            AbiTypeMembers::PrivateClass { .. } => NominalKind::Class,
         }
     }
 
@@ -918,6 +931,7 @@ impl AbiTypeDefinition {
                 variants.iter().flat_map(|(_, payloads)| payloads).collect()
             }
             AbiTypeMembers::Class(class) => class.types(),
+            AbiTypeMembers::PrivateClass { superclass, .. } => superclass.iter().collect(),
         }
     }
 
@@ -969,6 +983,21 @@ impl AbiTypeDefinition {
             AbiTypeMembers::Class(class) => {
                 hasher.write_u8(2);
                 class.hash_into(hasher);
+            }
+            AbiTypeMembers::PrivateClass { kind, superclass } => {
+                hasher.write_u8(3);
+                hasher.write_u8(match kind {
+                    prism_ast::ClassKind::Class => 0,
+                    prism_ast::ClassKind::Interface => 1,
+                    prism_ast::ClassKind::FunInterface => 2,
+                });
+                match superclass {
+                    Some(superclass) => {
+                        hasher.write_u8(1);
+                        superclass.hash_into(hasher);
+                    }
+                    None => hasher.write_u8(0),
+                }
             }
         }
         // A type without an equality operator keeps the bytes it always had.
@@ -1043,13 +1072,14 @@ pub fn type_definitions(
             type_parameters: abi_type_parameters(&class.type_parameters, &bind),
             marker: None,
             marker_parameters: Vec::new(),
-            members: AbiTypeMembers::Class(Box::new(
-                if exported.contains(class.qualified_name.as_str()) {
-                    crate::class::AbiClass::of(class, &bind)
-                } else {
-                    crate::class::AbiClass::private_hierarchy(class, &bind)
-                },
-            )),
+            members: if exported.contains(class.qualified_name.as_str()) {
+                AbiTypeMembers::Class(Box::new(crate::class::AbiClass::of(class, &bind)))
+            } else {
+                AbiTypeMembers::PrivateClass {
+                    kind: class.kind,
+                    superclass: crate::class::private_superclass(class, &bind),
+                }
+            },
             equality: false,
             drop_hook: false,
             clone_hook: false,
@@ -1376,12 +1406,25 @@ fn reachable_definitions(
         let Some(reached) = definition(&type_module, &name) else {
             continue;
         };
+        // A private class or interface is opaque to importers: record an empty class entry with
+        // only its kind (never exposing or traversing its superclass) so neither `FileAbi::abi_hash`
+        // nor importers depend on private hierarchy details.
+        if let AbiTypeMembers::PrivateClass { kind, .. } = reached.members {
+            let mut opaque = reached;
+            opaque.members = AbiTypeMembers::Class(Box::new(crate::class::AbiClass {
+                kind,
+                ..crate::class::AbiClass::default()
+            }));
+            found.push(opaque);
+            continue;
+        }
         let mut members = Vec::new();
         // A reached struct's fields and enum's payloads serve layout alone; a class's or an
         // interface's entry is what its importers call.
         let follow = match reached.members {
             AbiTypeMembers::Class(_) => nominal_types_in,
             AbiTypeMembers::Fields(_) | AbiTypeMembers::Variants(_) => laid_out_types_in,
+            AbiTypeMembers::PrivateClass { .. } => unreachable!("handled above"),
         };
         for ty in reached.member_types() {
             follow(ty, &mut members);

@@ -1,0 +1,7 @@
+package lib
+
+import base
+
+class PrivSub : PubBase()
+
+public fun make(): PrivSub = PrivSub()

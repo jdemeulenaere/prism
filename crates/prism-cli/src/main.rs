@@ -855,7 +855,8 @@ fn run_abi(path: &str) {
                     }
                 })
                 .collect(),
-            prism_abi::AbiTypeMembers::Class(_) => Vec::new(),
+            prism_abi::AbiTypeMembers::Class(_)
+            | prism_abi::AbiTypeMembers::PrivateClass { .. } => Vec::new(),
         };
         let kind = match definition.kind() {
             prism_abi::NominalKind::Struct => "struct",

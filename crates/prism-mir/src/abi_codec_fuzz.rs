@@ -320,12 +320,20 @@ impl Draws {
             type_parameters: self.list(Self::type_parameter),
             marker: self.marker(),
             marker_parameters: self.markers(),
-            members: match self.below(3) {
+            members: match self.below(4) {
                 0 => AbiTypeMembers::Fields(self.fields()),
                 1 => AbiTypeMembers::Variants(
                     self.list(|draws| (draws.string(), draws.list(|draws| draws.ty(1)))),
                 ),
-                _ => AbiTypeMembers::Class(Box::new(self.class())),
+                2 => AbiTypeMembers::Class(Box::new(self.class())),
+                _ => AbiTypeMembers::PrivateClass {
+                    kind: [
+                        ClassKind::Class,
+                        ClassKind::Interface,
+                        ClassKind::FunInterface,
+                    ][self.below(3) as usize],
+                    superclass: self.option(|draws| draws.ty(1)),
+                },
             },
             equality: self.flag(),
             drop_hook: self.flag(),

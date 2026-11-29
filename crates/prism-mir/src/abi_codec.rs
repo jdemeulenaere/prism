@@ -506,6 +506,11 @@ impl Codec for AbiTypeMembers {
                 encoder.u8(2);
                 class.encode(encoder);
             }
+            AbiTypeMembers::PrivateClass { kind, superclass } => {
+                encoder.u8(3);
+                kind.encode(encoder);
+                superclass.encode(encoder);
+            }
         }
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -513,6 +518,10 @@ impl Codec for AbiTypeMembers {
             0 => AbiTypeMembers::Fields(decode_fields(decoder)?),
             1 => AbiTypeMembers::Variants(decoder.decode()?),
             2 => AbiTypeMembers::Class(decoder.decode()?),
+            3 => AbiTypeMembers::PrivateClass {
+                kind: decoder.decode()?,
+                superclass: decoder.decode()?,
+            },
             _ => return None,
         })
     }
@@ -1048,6 +1057,21 @@ mod tests {
                 )])),
                 definition(AbiTypeMembers::Variants(vec![("V".to_string(), types)])),
                 definition(AbiTypeMembers::Class(Box::new(class))),
+                definition(AbiTypeMembers::PrivateClass {
+                    kind: prism_ast::ClassKind::Class,
+                    superclass: Some(AbiType::Nominal {
+                        kind: NominalKind::Class,
+                        marker: None,
+                        marker_parameters: Vec::new(),
+                        module: "prism/d".to_string(),
+                        name: "Base".to_string(),
+                        args: Vec::new(),
+                    }),
+                }),
+                definition(AbiTypeMembers::PrivateClass {
+                    kind: prism_ast::ClassKind::Interface,
+                    superclass: None,
+                }),
             ],
             abi_hash: ContentHash::of(b"abi"),
         }

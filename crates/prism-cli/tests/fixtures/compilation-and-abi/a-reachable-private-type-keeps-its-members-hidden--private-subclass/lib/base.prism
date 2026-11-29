@@ -1,0 +1,5 @@
+package lib
+
+public open class PubBase {
+    public fun greet(): String = "hi"
+}

@@ -441,31 +441,23 @@ fn supertypes_of(
     (superclass, interfaces)
 }
 
-impl AbiClass {
-    /// The hierarchy alone of a private class or interface: its kind and superclass, which
-    /// generic instances need to compute the class's display depth and distinguish interfaces
-    /// without exposing any private member.
-    pub fn private_hierarchy(class: &ClassDecl, bind: &NameBinder) -> Self {
-        if class.supertypes.is_empty() || class.kind.is_interface() {
-            return Self {
-                kind: class.kind,
-                ..Self::default()
-            };
-        }
-        let scoped = class_scope_binder(&class.qualified_name, bind);
-        let names: Vec<&str> = class
-            .type_parameters
-            .iter()
-            .map(|parameter| parameter.name.as_str())
-            .collect();
-        let (superclass, _) = supertypes_of(class, &names, &scoped);
-        Self {
-            kind: class.kind,
-            superclass,
-            ..Self::default()
-        }
+/// The superclass of a private class, which generic instances over the class need to compute its
+/// display depth without exposing any private member or interface. `None` for interfaces and for
+/// classes without a superclass.
+pub(crate) fn private_superclass(class: &ClassDecl, bind: &NameBinder) -> Option<AbiType> {
+    if class.supertypes.is_empty() || class.kind.is_interface() {
+        return None;
     }
+    let scoped = class_scope_binder(&class.qualified_name, bind);
+    let names: Vec<&str> = class
+        .type_parameters
+        .iter()
+        .map(|parameter| parameter.name.as_str())
+        .collect();
+    supertypes_of(class, &names, &scoped).0
+}
 
+impl AbiClass {
     /// The entry of `class`, a class of the file whose types `bind` binds, read from its
     /// syntax alone.
     pub fn of(class: &ClassDecl, bind: &NameBinder) -> Self {

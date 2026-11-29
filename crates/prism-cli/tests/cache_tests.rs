@@ -3947,3 +3947,55 @@ fn every_kind_a_private_field_holds_is_named_not_recorded() {
         );
     }
 }
+
+/// A private subclass reached through an exported signature keeps its superclass out of the
+/// declaring file's ABI hash, so editing that superclass (or switching the private class's
+/// superclass) lets downstream importers reuse their cached check.
+#[test]
+fn private_subclass_superclass_edit_reuses_downstream_cache() {
+    let base_v1 =
+        "package lib\npublic open class PubBase {\n    public fun greet(): String = \"hi\"\n}\n";
+    let base_v2 = "package lib\npublic open class PubBase {\n    public fun greet(): String = \"hi\"\n    public fun extra(): Int = 1\n}\n";
+    let a_pub_base =
+        "package lib\nimport base\nclass PrivSub : PubBase()\npublic fun make(): PrivSub = PrivSub()\n";
+    let a_secret_base =
+        "package lib\nopen class SecretBase\nclass PrivSub : SecretBase()\npublic fun make(): PrivSub = PrivSub()\n";
+    let main_src =
+        "package app\nimport /lib/a\nimport /prism/core\nfun main() {\n    val x = make()\n    println(x === x)\n}\n";
+
+    let workspace = Workspace::new(
+        "private-subclass-abi",
+        &[
+            ("lib/base.prism", base_v1),
+            ("lib/a.prism", a_pub_base),
+            ("app/main.prism", main_src),
+        ],
+    );
+    assert_eq!(
+        workspace.explain("app/main.prism"),
+        lines(&[
+            "checked lib/base.prism",
+            "checked lib/a.prism",
+            "checked app/main.prism",
+        ])
+    );
+
+    // Adding a public method to PubBase rechecks base and a, but a's ABI hash is unchanged so
+    // downstream app/main.prism reuses its cache.
+    workspace.write("lib/base.prism", base_v2);
+    assert_eq!(
+        workspace.explain("app/main.prism"),
+        lines(&[
+            "checked lib/base.prism",
+            "checked lib/a.prism",
+            "reused app/main.prism",
+        ])
+    );
+
+    // Changing PrivSub's superclass inside lib/a.prism leaves a's ABI hash unchanged too.
+    workspace.write("lib/a.prism", a_secret_base);
+    assert_eq!(
+        workspace.explain("app/main.prism"),
+        lines(&["checked lib/a.prism", "reused app/main.prism"])
+    );
+}

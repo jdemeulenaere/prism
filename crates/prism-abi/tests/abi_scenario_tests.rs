@@ -1816,3 +1816,103 @@ fn a_private_class_is_not_exported() {
         .all(|symbol| !matches!(symbol, ExportedSymbol::Class { .. })));
     assert_hash_equal(with_class, without, "a private class");
 }
+
+/// A private subclass reached through an exported signature keeps its superclass out of
+/// `FileAbi::type_definitions` and `FileAbi::abi_hash`, both in its declaring file and
+/// transitively in files that re-export it, while `type_definitions` still records the private
+/// superclass for `ProgramDefinitions` (generic instances' display depth).
+#[test]
+fn a_reached_private_subclass_hides_its_superclass_from_abi_and_hash() {
+    let build = |base_src: &str, a_src: &str, c_src: &str| {
+        let base_ast = parse_source(base_src).unwrap();
+        let a_ast = parse_source(a_src).unwrap();
+        let c_ast = parse_source(c_src).unwrap();
+
+        let base_exports = declared_types(&base_ast, true);
+        let a_exports = declared_types(&a_ast, true);
+        let bind_a = |name: &str| {
+            base_exports
+                .get(name)
+                .map(|header| (header.clone(), "demo/base".to_string()))
+        };
+        let bind_c = |name: &str| {
+            a_exports
+                .get(name)
+                .map(|header| (header.clone(), "demo/a".to_string()))
+        };
+
+        let mut definitions = type_definitions(&base_ast, "demo/base", &no_imports);
+        definitions.extend(type_definitions(&a_ast, "demo/a", &bind_a));
+        definitions.extend(type_definitions(&c_ast, "demo/c", &bind_c));
+        let lookup = |module: &str, name: &str| {
+            definitions
+                .iter()
+                .find(|d| d.module == module && d.name == name)
+                .cloned()
+        };
+
+        let a_abi = FileAbi::extract_with_definitions(&a_ast, "demo/a", &bind_a, &lookup).unwrap();
+        let c_abi = FileAbi::extract_with_definitions(&c_ast, "demo/c", &bind_c, &lookup).unwrap();
+        (definitions, a_abi, c_abi)
+    };
+
+    let base_v1 =
+        "package demo\npublic open class PubBase {\n    public fun greet(): String = \"hi\"\n}\n";
+    let base_v2 = "package demo\npublic open class PubBase {\n    public fun greet(): String = \"hi\"\n    public fun extra(): Int = 1\n}\n";
+    let a_pub_base = "package demo\nimport base\nclass PrivSub : PubBase()\npublic fun make(): PrivSub = PrivSub()\n";
+    let a_secret_base = "package demo\nopen class SecretBase\nclass PrivSub : SecretBase()\npublic fun make(): PrivSub = PrivSub()\n";
+    let c_src = "package demo\nimport a\npublic fun pass(): PrivSub = make()\n";
+
+    let (defs_v1, a_v1, c_v1) = build(base_v1, a_pub_base, c_src);
+    let (_defs_v2, a_v2, c_v2) = build(base_v2, a_pub_base, c_src);
+    let (_defs_secret, a_secret, c_secret) = build(base_v1, a_secret_base, c_src);
+
+    // ProgramDefinitions keeps PrivateClass with its superclass so generic instances compute
+    // the display depth accurately.
+    let priv_def = defs_v1
+        .iter()
+        .find(|d| d.module == "demo/a" && d.name == "PrivSub")
+        .expect("PrivSub in ProgramDefinitions");
+    assert!(matches!(
+        &priv_def.members,
+        AbiTypeMembers::PrivateClass {
+            superclass: Some(AbiType::Nominal { module, name, .. }),
+            ..
+        } if module == "demo/base" && name == "PubBase"
+    ));
+
+    // FileAbi::type_definitions records ONLY opaque PrivSub (no superclass, no PubBase/SecretBase).
+    for abi in [&a_v1, &a_v2, &a_secret] {
+        assert_eq!(abi.type_definitions.len(), 1);
+        let reached = &abi.type_definitions[0];
+        assert_eq!(
+            (reached.module.as_str(), reached.name.as_str()),
+            ("demo/a", "PrivSub")
+        );
+        let AbiTypeMembers::Class(class) = &reached.members else {
+            panic!(
+                "expected opaque Class entry in FileAbi, got {:?}",
+                reached.members
+            );
+        };
+        assert!(class.superclass.is_none());
+        assert!(class.interfaces.is_empty());
+        assert!(class.functions.is_empty());
+    }
+    assert_eq!(
+        a_v1.abi_hash, a_v2.abi_hash,
+        "editing PubBase must not change a's ABI hash"
+    );
+    assert_eq!(
+        a_v1.abi_hash, a_secret.abi_hash,
+        "changing PrivSub's superclass must not change a's ABI hash"
+    );
+    assert_eq!(
+        c_v1.abi_hash, c_v2.abi_hash,
+        "editing PubBase must not change c's ABI hash"
+    );
+    assert_eq!(
+        c_v1.abi_hash, c_secret.abi_hash,
+        "changing PrivSub's superclass must not change c's ABI hash"
+    );
+}

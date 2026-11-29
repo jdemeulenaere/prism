@@ -155,8 +155,11 @@ impl TypeChecker {
             // shared table's, or an earlier import's entry, D26 of `kotlin-collections`) gives
             // nothing more: its record stays, and so do its marker and its flags when the
             // definition sets none. Its conversion is skipped.
-            if matches!(definition.members, prism_abi::AbiTypeMembers::Class(_))
-                && !definition.equality
+            if matches!(
+                definition.members,
+                prism_abi::AbiTypeMembers::Class(_)
+                    | prism_abi::AbiTypeMembers::PrivateClass { .. }
+            ) && !definition.equality
                 && !definition.drop_hook
                 && !definition.clone_hook
                 && !definition.keeper
@@ -203,16 +206,34 @@ impl TypeChecker {
             // file imports inherits, and a value of the class itself needs its file imported to
             // use them ([`Self::ingest_class`], `E4014`; owner's decision 6 of
             // `kotlin-collections`).
-            if let prism_abi::AbiTypeMembers::Class(class) = &definition.members {
-                let (package, in_library) = reached_origin(&id.module);
-                self.ingest_class(
-                    &id,
-                    prism_ast::Visibility::Private,
-                    &package,
-                    in_library,
-                    class,
-                );
-                continue;
+            match &definition.members {
+                prism_abi::AbiTypeMembers::Class(class) => {
+                    let (package, in_library) = reached_origin(&id.module);
+                    self.ingest_class(
+                        &id,
+                        prism_ast::Visibility::Private,
+                        &package,
+                        in_library,
+                        class,
+                    );
+                    continue;
+                }
+                prism_abi::AbiTypeMembers::PrivateClass { kind, .. } => {
+                    let (package, in_library) = reached_origin(&id.module);
+                    let opaque = prism_abi::AbiClass {
+                        kind: *kind,
+                        ..prism_abi::AbiClass::default()
+                    };
+                    self.ingest_class(
+                        &id,
+                        prism_ast::Visibility::Private,
+                        &package,
+                        in_library,
+                        &opaque,
+                    );
+                    continue;
+                }
+                _ => {}
             }
             self.note_field_names(&type_definition);
             self.types.insert_definition(id, type_definition);
@@ -227,7 +248,8 @@ impl TypeChecker {
             abi.type_definitions
                 .iter()
                 .filter_map(|definition| match &definition.members {
-                    prism_abi::AbiTypeMembers::Class(_) => None,
+                    prism_abi::AbiTypeMembers::Class(_)
+                    | prism_abi::AbiTypeMembers::PrivateClass { .. } => None,
                     _ => Some(definition.member_types()),
                 });
         for ty in abi

@@ -24,12 +24,7 @@ pub fn program_types(definitions: &ProgramDefinitions) -> TypeTable {
             definition.clone_hook,
             definition.keeper,
         );
-        let interface = match &definition.members {
-            prism_abi::AbiTypeMembers::Class(class) if class.kind.is_interface() => {
-                Some(prism_typechecker::types::interface_from_abi(class))
-            }
-            _ => None,
-        };
+        let interface = prism_typechecker::types::interface_definition_from_abi(definition);
         // A class's record says that its definition is the contents of a class, as another
         // file sees them (D18 of `classes`).
         let class = prism_typechecker::types::class_definition_from_abi(definition);

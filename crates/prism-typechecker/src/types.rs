@@ -881,6 +881,38 @@ pub fn class_definition_from_abi(
         AbiTypeMembers::Class(class) if !class.kind.is_interface() => {
             Some(class_contents_from_abi(class).1)
         }
+        AbiTypeMembers::PrivateClass { kind, superclass } if !kind.is_interface() => {
+            Some(prism_typed_tree::ClassDef {
+                checked: Vec::new(),
+                imported: true,
+                hierarchy: prism_typed_tree::ClassHierarchy {
+                    superclass: superclass.as_ref().and_then(supertype_id),
+                    ..prism_typed_tree::ClassHierarchy::default()
+                },
+                data: None,
+                opaque: false,
+                iteration_list: None,
+            })
+        }
+        _ => None,
+    }
+}
+
+/// The interface record of a definition an ABI records, when it is an interface's.
+pub fn interface_definition_from_abi(
+    definition: &AbiTypeDefinition,
+) -> Option<prism_typed_tree::InterfaceDef> {
+    match &definition.members {
+        AbiTypeMembers::Class(class) if class.kind.is_interface() => {
+            Some(interface_from_abi(class))
+        }
+        AbiTypeMembers::PrivateClass { kind, .. } if kind.is_interface() => {
+            Some(prism_typed_tree::InterfaceDef {
+                is_fun: *kind == prism_ast::ClassKind::FunInterface,
+                imported: true,
+                ..prism_typed_tree::InterfaceDef::default()
+            })
+        }
         _ => None,
     }
 }
@@ -915,6 +947,10 @@ pub fn type_definition_from_abi(
         AbiTypeMembers::Class(class) => TypeDef::Struct {
             parameters: Vec::new(),
             fields: class_contents_from_abi(class).0,
+        },
+        AbiTypeMembers::PrivateClass { .. } => TypeDef::Struct {
+            parameters: Vec::new(),
+            fields: Vec::new(),
         },
     };
     let marker = NominalMarker {
