@@ -909,7 +909,7 @@ mod tests {
         let (line, text) = source
             .lines()
             .enumerate()
-            .find(|(_, line)| line.starts_with("fun f("))
+            .find(|(_, line)| line.starts_with("fun f(") || line.starts_with("inline fun f("))
             .expect("a function f");
         let column = text.find(at).expect("the marker") as u32 + 1;
         let location = locations(f)
@@ -978,7 +978,7 @@ fun take(s: String) {}
 fun greet(s: &String): Int = 1
 fun first(a: &String, b: &String): &String = a
 fun pick(a: &mut Int): &Int = a
-fun run(f: () -> Int): Int = f()
+inline fun run(f: () -> Int): Int = f()
 ";
 
     fn held(body: &str, name: &str, at: &str) -> Vec<String> {
@@ -1041,15 +1041,6 @@ fun run(f: () -> Int): Int = f()
                 "fun f() { var a = 1; var b = 2; var r: &Int = &a; val rr = &r; val c: &Int = rr; r = &b; print(c) }\n",
                 "c",
                 "print(c)"
-            ),
-            vec!["a"]
-        );
-        // So is the result of a closure that captures `r`.
-        assert_eq!(
-            held(
-                "fun f() { var a = 1; var r: &Int = &a; val g = { r }; val q = g(); print(q) }\n",
-                "q",
-                "print(q)"
             ),
             vec!["a"]
         );
@@ -1157,11 +1148,6 @@ fun f(g: (&Int) -> &Int, h: () -> &Int) { val a = 1; val r = g(&a); val q = h();
 ";
         assert_eq!(held_before(source, "r", "print(r)"), vec!["a"]);
         assert_eq!(held_before(source, "q", "print(r)"), vec!["input h"]);
-        let source = "\
-fun print(n: &Int) {}
-fun f() { var t = 1; val g = { &t }; val r = g(); print(r) }
-";
-        assert_eq!(held_before(source, "r", "print(r)"), vec!["t"]);
     }
 
     #[test]
@@ -1229,8 +1215,13 @@ fun f(s: String): Int = greet(s)
     #[test]
     fn a_function_typed_argument_holds_its_input() {
         assert_eq!(
-            held("fun f(g: () -> Int): Int = run(g)\n", "g", "g)"),
+            held("inline fun f(g: () -> Int): Int = run(g)\n", "g", "g)"),
             vec!["input g"]
+        );
+        // A non-inline function parameter is an owning value and carries no input loan.
+        assert_eq!(
+            held("fun f(g: () -> Int): Int = run(g)\n", "g", "g)"),
+            Vec::<String>::new()
         );
     }
 }

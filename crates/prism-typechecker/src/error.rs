@@ -700,6 +700,14 @@ pub enum TypeError {
         span: Span,
     },
 
+    /// E4037: An owning lambda captures a reference (`&T` or `&mut T`) or a place a reference
+    /// lends (`shared-function-values` D5): such a lambda may be kept past the borrow.
+    OwningLambdaCapturesReference {
+        name: String,
+        help: String,
+        span: Span,
+    },
+
     /// E4034: A call of a function with a context parameter, or a reference to one, where the
     /// context has no candidate of a type it is declared for (D10 of `receiver-lambdas`).
     /// `needed` holds the context types the function, or the extensions of its name on the
@@ -1012,7 +1020,8 @@ impl TypeError {
             TypeError::MissingOperatorFunction { .. } => "E4002",
             TypeError::PolymorphicRecursion { .. } => "E4027",
             TypeError::CannotCaptureByValue { .. } => "E4028",
-            TypeError::ArgumentDoesNotOutliveComposable { .. } => "E4037",
+            TypeError::ArgumentDoesNotOutliveComposable { .. }
+            | TypeError::OwningLambdaCapturesReference { .. } => "E4037",
             TypeError::MissingContext { .. } => "E4034",
         }
     }
@@ -1095,7 +1104,8 @@ impl TypeError {
             TypeError::MissingOperatorFunction { span, .. } => *span,
             TypeError::PolymorphicRecursion { span, .. } => *span,
             TypeError::CannotCaptureByValue { span, .. } => *span,
-            TypeError::ArgumentDoesNotOutliveComposable { span, .. } => *span,
+            TypeError::ArgumentDoesNotOutliveComposable { span, .. }
+            | TypeError::OwningLambdaCapturesReference { span, .. } => *span,
             TypeError::MissingContext { span, .. } => *span,
         }
     }
@@ -1748,6 +1758,9 @@ impl TypeError {
                         found
                     )
                 }
+            }
+            TypeError::OwningLambdaCapturesReference { name, .. } => {
+                format!("an owning lambda cannot capture the reference '{}'", name)
             }
         }
     }

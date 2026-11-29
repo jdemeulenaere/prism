@@ -180,6 +180,7 @@ mod tests {
                 name: None,
                 binding: None,
                 parameter_kind: prism_typed_tree::ParameterKind::Plain,
+                is_inline_parameter: false,
                 span: Span::dummy(),
                 scope_rank: 0,
             });

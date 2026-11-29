@@ -73,7 +73,7 @@ pub fn is_skippable(body: &Body, types: &TypeTable) -> bool {
     }
     (1..=body.argument_count).all(|index| {
         let local = &body.locals[LocalId(index as u32)];
-        is_keepable(&local.ty, types)
+        !local.is_inline_parameter && is_keepable(&local.ty, types)
     })
 }
 

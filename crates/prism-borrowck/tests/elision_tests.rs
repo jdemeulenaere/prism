@@ -134,7 +134,7 @@ E5009 cannot return a borrow obtained from function-typed parameter 'h' @1:33 re
 #[test]
 fn a_closure_with_a_borrowed_parameter_cannot_return_a_capture() {
     let actual = rendered(
-        "fun app(g: (&Int) -> &Int): Int = 1\nfun f(): Int { val n = 1; return app { k -> &n } }\n",
+        "inline fun app(g: (&Int) -> &Int): Int = 1\nfun f(): Int { val n = 1; return app { k -> &n } }\n",
     );
     assert_eq!(actual, "\
 E5009 the closure cannot return a borrow derived from captured 'n' @2:45 returned here
@@ -181,14 +181,15 @@ E5008 cannot return a borrow of local 's' @3:58 returned here
 #[test]
 fn borrows_through_arguments_and_of_top_level_values_are_accepted() {
     passes(
-        "struct User { val name: String }\nval DEFAULT = User(\"guest\")\nval LIMIT = 10\nval REF: &Int = &LIMIT\nstruct Team { var lead: String }\nfun lead(t: &Team): &String = &t.lead\nfun Team.captain(o: &String): &String = &lead\nfun guest(): &User = &DEFAULT\nfun orGuest(u: &User, c: Bool): &User = if (c) u else &DEFAULT\nfun apply(g: (&Int) -> &Int, v: &Int): &Int = g(v)\nfun app(g: () -> &Int): Int = 1\nfun f(): Int { val n = 1; return app { &n } }\nfun hi(u: &User, n: &String = u.name): &String = n\n",
+        "struct User { val name: String }\nval DEFAULT = User(\"guest\")\nval LIMIT = 10\nval REF: &Int = &LIMIT\nstruct Team { var lead: String }\nfun lead(t: &Team): &String = &t.lead\nfun Team.captain(o: &String): &String = &lead\nfun guest(): &User = &DEFAULT\nfun orGuest(u: &User, c: Bool): &User = if (c) u else &DEFAULT\nfun apply(g: (&Int) -> &Int, v: &Int): &Int = g(v)\ninline fun app(g: () -> &Int): Int = 1\nfun f(): Int { val n = 1; return app { &n } }\nfun hi(u: &User, n: &String = u.name): &String = n\n",
     );
 }
 
 #[test]
 fn a_closure_with_a_borrowed_parameter_cannot_return_a_captured_reference() {
-    let errors =
-        errors("fun app(g: (&Int) -> &Int): Int = 1\nfun f(r: &Int): Int = app { k -> r }\n");
+    let errors = errors(
+        "inline fun app(g: (&Int) -> &Int): Int = 1\nfun f(r: &Int): Int = app { k -> r }\n",
+    );
     let codes: Vec<&str> = errors.iter().map(|error| error.code()).collect();
     assert_eq!(codes, vec!["E5009"], "{}", render(&errors[0]));
     assert_eq!(
@@ -222,17 +223,17 @@ E5008 cannot return a borrow of parameter 'a' @1:25 returned here
 
 #[test]
 fn borrows_read_through_a_reference_or_a_closure_are_tied_to_it() {
-    // A `&Int` copied out of a `&&Int`, and the result of a closure capturing a reference,
+    // A `&Int` copied out of a `&&Int`, and a borrowing closure capturing a reference,
     // borrow what the reference refers to, not the reference itself.
     passes("fun f(a: &Int): &Int { val rr = &a; val x: &Int = rr; return x }\n");
-    passes("struct Team { val lead: String }\nfun Team.x(): &String { val g = { &lead }; return g() }\n");
-    passes("fun run(f: () -> Int): Int = f()\nfun keep(slot: &mut &Int, v: &Int) { run { *slot = v; 1 } }\n");
+    passes("inline fun call(g: () -> &String) { val s = g() }\nstruct Team { val lead: String }\nfun Team.x() { call { &lead } }\n");
+    passes("inline fun run(f: () -> Int): Int = f()\nfun keep(slot: &mut &Int, v: &Int) { run { *slot = v; 1 } }\n");
 }
 
 #[test]
 fn a_closure_parameter_that_ends_while_borrowed_is_labelled_at_its_name() {
     let actual = rendered(
-        "fun run2(f: (Int) -> Int): Int = f(1)\nfun print(n: &Int) {}\nfun g() { var a = 1; var r: &Int = &a; run2 { x -> r = &x; 1 }; print(r) }\n",
+        "inline fun run2(f: (Int) -> Int): Int = f(1)\nfun print(n: &Int) {}\nfun g() { var a = 1; var r: &Int = &a; run2 { x -> r = &x; 1 }; print(r) }\n",
     );
     assert_eq!(
         actual,

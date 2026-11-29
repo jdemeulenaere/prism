@@ -1139,6 +1139,13 @@ impl TypeChecker {
             Type::Error
         };
 
+        let vararg = f.params.iter().position(|p| p.is_vararg);
+        let inline_parameters = crate::scope::inline_parameters_of(
+            f.is_inline,
+            &params,
+            f.params.iter().map(|p| p.inline_modifier),
+            vararg,
+        );
         let fn_ty = Type::Fn {
             is_compose: f.is_compose,
             receiver: false,
@@ -1158,7 +1165,8 @@ impl TypeChecker {
         )
         .with_module(self.module_path.clone())
         .with_context(context)
-        .with_vararg(f.params.iter().position(|p| p.is_vararg))
+        .with_vararg(vararg)
+        .with_inline_parameters(inline_parameters)
     }
 
     /// The type of parameter `p` in its function's type and body: its written type, or the

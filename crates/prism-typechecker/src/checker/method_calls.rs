@@ -1360,6 +1360,7 @@ impl TypeChecker {
             defaults,
             type_parameters,
             vararg,
+            inline_parameters,
             ..
         } = &extension.symbol.kind
         else {
@@ -1387,13 +1388,14 @@ impl TypeChecker {
         let parameter_kinds: Vec<ParameterKind> = std::iter::once(ParameterKind::Plain)
             .chain(parameter_kinds.iter().copied())
             .collect();
-        let (is_compose, params, param_names, defaults, ret, vararg) = (
+        let (is_compose, params, param_names, defaults, ret, vararg, inline_parameters) = (
             *is_compose,
             params.clone(),
             param_names.clone(),
             defaults.clone(),
             (**ret).clone(),
             *vararg,
+            inline_parameters.clone(),
         );
         // A member of a generic class or interface: the arguments are checked against its
         // declared types with the receiver's arguments substituted, and the call records the
@@ -1579,6 +1581,7 @@ impl TypeChecker {
                     arguments: all_arguments,
                     parameters,
                     parameter_kinds,
+                    inline_parameters: inline_parameters.shifted(1 + usize::from(has_context)),
                     type_arguments,
                     evaluation_order: order,
                     has_receiver: true,

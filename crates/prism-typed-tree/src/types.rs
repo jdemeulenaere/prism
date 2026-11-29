@@ -2138,6 +2138,19 @@ impl Type {
             _ => false,
         }
     }
+
+    /// Whether the type is a reference (`&T` or `&mut T`) or a nullable/box/share wrapper of one
+    /// (outside function types). An owning lambda cannot capture a value whose type contains a
+    /// reference (`shared-function-values` D5).
+    pub fn contains_reference(&self) -> bool {
+        match self {
+            Type::Reference { .. } => true,
+            Type::Nullable(inner) | Type::Heap(inner) | Type::Rc(inner) => {
+                inner.contains_reference()
+            }
+            _ => false,
+        }
+    }
 }
 
 impl Type {

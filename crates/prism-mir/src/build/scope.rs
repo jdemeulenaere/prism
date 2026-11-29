@@ -253,6 +253,7 @@ impl Builder<'_> {
             name: None,
             binding: None,
             parameter_kind: ParameterKind::Plain,
+            is_inline_parameter: false,
             span,
             scope_rank: 0,
         });
@@ -314,6 +315,7 @@ impl Builder<'_> {
             name: None,
             binding: None,
             parameter_kind: ParameterKind::Plain,
+            is_inline_parameter: false,
             span,
             scope_rank: 0,
         });
@@ -333,6 +335,7 @@ impl Builder<'_> {
             name: None,
             binding: None,
             parameter_kind: ParameterKind::Plain,
+            is_inline_parameter: false,
             span,
             scope_rank: 0,
         });

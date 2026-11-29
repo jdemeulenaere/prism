@@ -60,6 +60,10 @@ pub enum BorrowErrorKind {
     /// `E5007`: a function value that may hold a borrow escapes; `holder` says what holds it
     /// (D6 of `escaping-closures`).
     EscapingClosure { holder: EscapingHolder },
+    /// `E5007`: an inline parameter of an `inline fun` used otherwise than by calling it
+    /// directly or passing it directly to an inline parameter of another `inline fun`
+    /// (`shared-function-values` D4).
+    IllegalInlineParameterUse { name: String },
     /// `E5008`: a body returns a borrow of memory it owns, under the elision rule `rule` of its
     /// signature (D5 and D6 of `borrowck-elision`).
     DanglingBorrowReturn { borrowed: Borrowed, rule: Rule },
@@ -165,7 +169,8 @@ impl BorrowError {
             BorrowErrorKind::MoveOutWhileBorrowed { .. } => "E5005",
             BorrowErrorKind::DroppedWhileBorrowed { .. } => "E5006",
             BorrowErrorKind::FieldAccessEnded { .. } => "E5006",
-            BorrowErrorKind::EscapingClosure { .. } => "E5007",
+            BorrowErrorKind::EscapingClosure { .. }
+            | BorrowErrorKind::IllegalInlineParameterUse { .. } => "E5007",
             BorrowErrorKind::DanglingBorrowReturn { .. } => "E5008",
             BorrowErrorKind::UntiedBorrowReturn { .. } => "E5009",
         }
@@ -251,6 +256,9 @@ impl BorrowError {
                             .to_string()
                     }
                 }
+            }
+            BorrowErrorKind::IllegalInlineParameterUse { name } => {
+                return format!("illegal usage of inline parameter '{}'", name);
             }
             BorrowErrorKind::DanglingBorrowReturn { borrowed, .. } => {
                 return match borrowed {

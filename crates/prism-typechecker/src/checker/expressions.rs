@@ -859,6 +859,7 @@ impl TypeChecker {
                     parameters,
                     body: body_id,
                     is_compose,
+                    is_borrowing: false,
                     captures,
                     ownership_reason: None,
                 };

@@ -1193,6 +1193,7 @@ impl Codec for OwnershipReason {
             }
             OwnershipReasonKind::StoredInState => encoder.u8(11),
             OwnershipReasonKind::ObjectExpression => encoder.u8(15),
+            OwnershipReasonKind::NotInlineArgument => encoder.u8(16),
             OwnershipReasonKind::KeptByComposition => encoder.u8(12),
             OwnershipReasonKind::ContentOfComposition => encoder.u8(14),
             OwnershipReasonKind::StoredInShare => encoder.u8(13),
@@ -1216,6 +1217,7 @@ impl Codec for OwnershipReason {
             },
             11 => OwnershipReasonKind::StoredInState,
             15 => OwnershipReasonKind::ObjectExpression,
+            16 => OwnershipReasonKind::NotInlineArgument,
             12 => OwnershipReasonKind::KeptByComposition,
             14 => OwnershipReasonKind::ContentOfComposition,
             13 => OwnershipReasonKind::StoredInShare,
@@ -1346,6 +1348,37 @@ impl Codec for LocalKind {
     }
 }
 
+impl Codec for crate::InlineParameters {
+    fn encode(&self, encoder: &mut Encoder) {
+        if self.is_empty() {
+            encoder.u8(0);
+        } else {
+            let (bits, extra) = self.parts();
+            encoder.u8(1);
+            bits.encode(encoder);
+            extra.len().encode(encoder);
+            for &index in extra {
+                index.encode(encoder);
+            }
+        }
+    }
+    fn decode(decoder: &mut Decoder) -> Option<Self> {
+        match decoder.u8()? {
+            0 => Some(Self::NONE),
+            1 => {
+                let bits = decoder.decode()?;
+                let len: usize = decoder.decode()?;
+                let mut extra = Vec::with_capacity(len.min(64));
+                for _ in 0..len {
+                    extra.push(decoder.decode()?);
+                }
+                Some(Self::from_parts(bits, extra))
+            }
+            _ => None,
+        }
+    }
+}
+
 impl Codec for LocalDeclaration {
     fn encode(&self, encoder: &mut Encoder) {
         let LocalDeclaration {
@@ -1356,6 +1389,7 @@ impl Codec for LocalDeclaration {
             name,
             binding,
             parameter_kind,
+            is_inline_parameter,
             span,
             scope_rank,
         } = self;
@@ -1366,6 +1400,7 @@ impl Codec for LocalDeclaration {
         name.encode(encoder);
         binding.encode(encoder);
         parameter_kind.encode(encoder);
+        is_inline_parameter.encode(encoder);
         span.encode(encoder);
         scope_rank.encode(encoder);
     }
@@ -1378,6 +1413,7 @@ impl Codec for LocalDeclaration {
             name: decoder.decode()?,
             binding: decoder.decode()?,
             parameter_kind: decoder.decode()?,
+            is_inline_parameter: decoder.decode()?,
             span: decoder.decode()?,
             scope_rank: decoder.decode()?,
         })
@@ -2248,6 +2284,7 @@ impl Codec for TerminatorKind {
                 arguments,
                 parameters,
                 parameter_kinds,
+                inline_parameters,
                 type_arguments,
                 destination,
                 target,
@@ -2259,6 +2296,7 @@ impl Codec for TerminatorKind {
                 arguments.encode(encoder);
                 parameters.encode(encoder);
                 parameter_kinds.encode(encoder);
+                inline_parameters.encode(encoder);
                 type_arguments.encode(encoder);
                 destination.encode(encoder);
                 target.encode(encoder);
@@ -2301,6 +2339,7 @@ impl Codec for TerminatorKind {
                 arguments: decoder.decode()?,
                 parameters: decoder.decode()?,
                 parameter_kinds: decoder.decode()?,
+                inline_parameters: decoder.decode()?,
                 type_arguments: decoder.decode()?,
                 destination: decoder.decode()?,
                 target: decoder.decode()?,

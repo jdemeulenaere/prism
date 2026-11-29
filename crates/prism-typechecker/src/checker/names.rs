@@ -760,6 +760,7 @@ impl TypeChecker {
             is_cell: false,
             kind,
             parameter_kind: ParameterKind::Plain,
+            is_inline_parameter: false,
             span,
         });
         Symbol::variable(name, ty, mutability, span).with_local(local)

@@ -841,6 +841,7 @@ impl TypeChecker {
             callee: Callee::Builtin(builtin),
             evaluation_order: (0..written.len()).collect(),
             parameter_kinds: vec![ParameterKind::Plain; parameters.len()],
+            inline_parameters: prism_typed_tree::InlineParameters::NONE,
             arguments: written,
             parameters,
             type_arguments: Vec::new(),

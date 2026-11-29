@@ -38,6 +38,7 @@ impl Builder<'_> {
             parameters,
             body,
             is_compose,
+            is_borrowing: _,
             captures,
             ownership_reason,
         } = &expression.kind
@@ -86,6 +87,7 @@ impl Builder<'_> {
                     name: Some(binding.name.clone()),
                     binding: Some(capture.local),
                     parameter_kind: ParameterKind::Plain,
+                    is_inline_parameter: false,
                     span: capture.span,
                     scope_rank: 0,
                 });
@@ -121,6 +123,7 @@ impl Builder<'_> {
                 name: Some(capture.path_text(&binding.name, &binding.ty, self.types)),
                 binding: Some(capture.local),
                 parameter_kind: ParameterKind::Plain,
+                is_inline_parameter: false,
                 span: capture.span,
                 scope_rank: 0,
             });

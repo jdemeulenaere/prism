@@ -22,11 +22,11 @@
 //!   ([`Capture::Owned`], D2 of `escaping-closures`).
 
 use prism_ast::Span;
-pub use prism_typed_tree::ParameterKind;
 use prism_typed_tree::{
     define_id, Arena, BinaryOperator, BuiltinFunction, DeclarationPath, NominalId, OwnershipReason,
     Type, TypeParameter, TypeTable, UnaryOperator,
 };
+pub use prism_typed_tree::{InlineParameters, ParameterKind};
 
 define_id!(
     /// A local of a body: `_0` is the return place.
@@ -452,6 +452,9 @@ pub struct LocalDeclaration {
     /// How an argument's parameter is declared: `escaping`, when it holds no borrow of the
     /// caller's (D4 of `escaping-closures`), else plain. Always plain for other locals.
     pub parameter_kind: ParameterKind,
+    /// Whether this argument is an inline parameter of an `inline fun` (`shared-function-values`
+    /// D4): a function-typed parameter that is neither `noinline` nor `crossinline`.
+    pub is_inline_parameter: bool,
     pub span: Span,
     /// The order in which the builder put the local into its scope, from 1, or 0 for a local
     /// no scope owns (a drop flag, a local the compose transform adds): a `return` drops the
@@ -612,6 +615,9 @@ pub enum TerminatorKind {
         /// The kind of each parameter, in the same order: what is passed for an `escaping` one
         /// escapes (D4 of `escaping-closures`).
         parameter_kinds: Vec<ParameterKind>,
+        /// Parameter positions of an `inline fun` callee that are inline parameters
+        /// (`shared-function-values` D4): empty for every non-inline callee.
+        inline_parameters: InlineParameters,
         /// The type arguments of a generic callee, in the order of its type parameters; empty
         /// for any other callee. Inside a generic body they may mention the body's own type
         /// parameters (D9 of `generics`).

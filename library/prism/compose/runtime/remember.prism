@@ -5,4 +5,4 @@ package prism.compose.runtime
 // computed again when one of the keys written before `calculation` changed: a copy of a `Copy`
 // value, else a borrow of the value the composition keeps, which it drops when the position
 // leaves the composition.
-public intrinsic compose fun <T> remember(calculation: () -> T): T
+public intrinsic inline compose fun <T> remember(calculation: () -> T): T

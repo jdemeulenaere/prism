@@ -178,7 +178,7 @@ mod tests {
             .collect()
     }
 
-    const PRINT: &str = "fun print(n: &Int) {}\nfun run(f: () -> Int): Int = f()\n";
+    const PRINT: &str = "fun print(n: &Int) {}\ninline fun run(f: () -> Int): Int = f()\n";
 
     #[test]
     fn a_reference_is_dead_after_its_last_use() {

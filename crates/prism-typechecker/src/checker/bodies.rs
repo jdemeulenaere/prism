@@ -924,7 +924,12 @@ impl TypeChecker {
                 p.span,
             );
             let local = Self::local_of(&sym).expect("a bound local");
+            let is_inline_param = f.is_inline
+                && !p.is_vararg
+                && p.inline_modifier == prism_ast::InlineModifier::None
+                && p_ty.is_function_value();
             self.builder.body_mut().locals[local].parameter_kind = p.kind;
+            self.builder.body_mut().locals[local].is_inline_parameter = is_inline_param;
             self.builder.body_mut().parameters.push(local);
             self.define_local(sym);
             parameters.push((p.name.clone(), p_ty));

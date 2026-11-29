@@ -454,6 +454,10 @@ pub struct Local {
     /// holds no borrow and may be kept (D4 of `escaping-closures`), else plain. Always plain for
     /// other bindings.
     pub parameter_kind: ParameterKind,
+    /// Whether this binding is an inline parameter of an `inline fun`: a function-typed
+    /// parameter that is neither `noinline` nor `crossinline` (`shared-function-values` D4).
+    /// Always `false` for other bindings.
+    pub is_inline_parameter: bool,
     pub span: Span,
 }
 
@@ -651,6 +655,10 @@ pub enum ExpressionKind {
         parameters: Vec<LocalId>,
         body: ExpressionId,
         is_compose: bool,
+        /// Whether this lambda borrows its captures (`true` iff written directly as the argument
+        /// of an inline parameter, `shared-function-values` D5). Every other lambda owns its
+        /// captures (`false`).
+        is_borrowing: bool,
         /// The bindings of enclosing scopes its body uses, each once, in first-use order, with
         /// how the closure takes each (D2 of `escaping-closures`).
         captures: Vec<Capture>,
@@ -786,6 +794,89 @@ pub enum TemplatePart {
     Value(ExpressionId),
 }
 
+/// Parameter positions of a call that are inline parameters (`shared-function-values` D4):
+/// parameter indices `0..64` live inline in `bits` with zero allocation; higher indices spill
+/// into `extra`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct InlineParameters {
+    bits: u64,
+    // Keep the cold spillover behind an 8-byte pointer so `InlineParameters` stays 16 bytes
+    // instead of 32 bytes inside every `Call` and MIR terminator.
+    #[allow(clippy::box_collection)]
+    extra: Option<Box<Vec<u32>>>,
+}
+
+impl InlineParameters {
+    /// No parameter of the call is an inline parameter.
+    pub const NONE: Self = Self {
+        bits: 0,
+        extra: None,
+    };
+
+    /// Whether no parameter of the call is an inline parameter.
+    pub fn is_empty(&self) -> bool {
+        self.bits == 0 && self.extra.as_ref().is_none_or(|extra| extra.is_empty())
+    }
+
+    /// Whether argument `index` fills an inline parameter of the callee.
+    pub fn is_inline(&self, index: usize) -> bool {
+        if index < 64 {
+            (self.bits & (1u64 << index)) != 0
+        } else {
+            self.extra
+                .as_ref()
+                .is_some_and(|extra| extra.contains(&(index as u32)))
+        }
+    }
+
+    /// Marks argument `index` as filling an inline parameter.
+    pub fn set(&mut self, index: usize) {
+        if index < 64 {
+            self.bits |= 1u64 << index;
+        } else {
+            let extra = self.extra.get_or_insert_with(|| Box::new(Vec::new()));
+            let value = index as u32;
+            if !extra.contains(&value) {
+                extra.push(value);
+            }
+        }
+    }
+
+    /// Returns the raw low bitmask (`0..64`) and any spilled indices (`>= 64`), for serialization.
+    pub fn parts(&self) -> (u64, &[u32]) {
+        (self.bits, self.extra.as_deref().map_or(&[], Vec::as_slice))
+    }
+
+    /// Reconstructs from the serialized `bits` and spilled `extra` indices.
+    pub fn from_parts(bits: u64, extra: Vec<u32>) -> Self {
+        Self {
+            bits,
+            extra: (!extra.is_empty()).then(|| Box::new(extra)),
+        }
+    }
+
+    /// Shifts every inline parameter index forward by `offset` (for prepended context and/or
+    /// receiver arguments).
+    pub fn shifted(&self, offset: usize) -> Self {
+        if self.is_empty() || offset == 0 {
+            return self.clone();
+        }
+        let mut out = Self::NONE;
+        let mut remaining = self.bits;
+        while remaining != 0 {
+            let bit = remaining.trailing_zeros() as usize;
+            out.set(bit + offset);
+            remaining &= remaining - 1;
+        }
+        if let Some(extra) = &self.extra {
+            for &index in extra.iter() {
+                out.set(index as usize + offset);
+            }
+        }
+        out
+    }
+}
+
 /// A normalized call (D8).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Call {
@@ -802,6 +893,9 @@ pub struct Call {
     /// for it (`escaping`, D3 of `escaping-closures`). The receiver of an extension is always
     /// plain.
     pub parameter_kinds: Vec<ParameterKind>,
+    /// Which parameter positions are inline parameters (`shared-function-values` D4): empty for
+    /// every call whose callee is not an `inline fun`.
+    pub inline_parameters: InlineParameters,
     /// The type arguments of a generic callee, written or inferred, in the order of its type
     /// parameters; empty for any other callee. Inside a generic body they may mention the
     /// body's own type parameters (D9 of `generics`).
@@ -855,6 +949,11 @@ impl Call {
     /// How argument `index` outlives the call, when the call keeps it.
     pub fn keep(&self, index: usize) -> Option<ArgumentKeep> {
         self.keeps.get(index).copied().flatten()
+    }
+
+    /// Whether argument `index` fills an inline parameter of an `inline fun`.
+    pub fn is_inline_parameter(&self, index: usize) -> bool {
+        self.inline_parameters.is_inline(index)
     }
 }
 
@@ -1836,6 +1935,9 @@ pub enum OwnershipReasonKind {
     /// A capture of an object expression, which owns what it captures (D18 of
     /// `interfaces-and-inheritance`).
     ObjectExpression,
+    /// Any lambda not written directly as the argument of an inline parameter
+    /// (`shared-function-values` D5): every other lambda owns its captures.
+    NotInlineArgument,
 }
 
 impl OwnershipReason {
@@ -1851,6 +1953,9 @@ impl OwnershipReason {
             }
             OwnershipReasonKind::ObjectExpression => {
                 return "an object expression owns what it captures: it is made here".to_string()
+            }
+            OwnershipReasonKind::NotInlineArgument => {
+                return "this lambda owns its captures (it is not the argument of an inline parameter)".to_string()
             }
             OwnershipReasonKind::Returned => "returned here",
             OwnershipReasonKind::TopLevelValue => "stored in a top-level value here",

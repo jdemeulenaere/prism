@@ -319,6 +319,7 @@ impl Instance<'_> {
                 arguments,
                 parameters,
                 parameter_kinds,
+                inline_parameters,
                 type_arguments,
                 destination,
                 target,
@@ -327,6 +328,7 @@ impl Instance<'_> {
             } => TerminatorKind::Call {
                 owned_parameters: *owned_parameters,
                 parameter_kinds: parameter_kinds.clone(),
+                inline_parameters: inline_parameters.clone(),
                 callee: match callee {
                     Callee::Value(place, span) => Callee::Value(self.place(place), *span),
                     // A composed generic's slot types mention its type parameters (D21 of

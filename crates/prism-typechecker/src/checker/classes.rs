@@ -1478,6 +1478,13 @@ impl TypeChecker {
                     .iter()
                     .map(|parameter| type_from_abi(&parameter.ty, &class_parameters))
                     .collect();
+                let vararg = member.params.iter().position(|p| p.is_vararg);
+                let inline_parameters = crate::scope::inline_parameters_of(
+                    member.is_inline,
+                    &params,
+                    member.params.iter().map(|p| p.inline_modifier),
+                    vararg,
+                );
                 let fn_type = Type::Fn {
                     is_compose: member.is_compose,
                     receiver: false,
@@ -1504,7 +1511,8 @@ impl TypeChecker {
                     Span::dummy(),
                 )
                 .with_module(id.module.clone())
-                .with_vararg(member.params.iter().position(|p| p.is_vararg))
+                .with_vararg(vararg)
+                .with_inline_parameters(inline_parameters)
             };
             let extension = |symbol: Symbol, property: bool, is_operator: bool| Extension {
                 mode: ReceiverMode::Consuming,
@@ -2658,6 +2666,7 @@ impl TypeChecker {
                     arguments: Vec::new(),
                     parameters: Vec::new(),
                     parameter_kinds: Vec::new(),
+                    inline_parameters: prism_typed_tree::InlineParameters::NONE,
                     type_arguments: Vec::new(),
                     evaluation_order: Vec::new(),
                     has_receiver: false,
@@ -3097,6 +3106,7 @@ impl TypeChecker {
             arguments: all,
             parameters,
             parameter_kinds: vec![prism_ast::ParameterKind::Plain; count],
+            inline_parameters: prism_typed_tree::InlineParameters::NONE,
             type_arguments: Vec::new(),
             evaluation_order: (0..count).collect(),
             has_receiver: false,
@@ -3388,6 +3398,7 @@ impl TypeChecker {
             arguments,
             parameters,
             parameter_kinds,
+            inline_parameters: prism_typed_tree::InlineParameters::NONE,
             type_arguments: Vec::new(),
             evaluation_order,
             has_receiver: false,
@@ -4182,6 +4193,7 @@ impl TypeChecker {
                         arguments,
                         parameters,
                         kinds.clone(),
+                        prism_typed_tree::InlineParameters::NONE,
                         Vec::new(),
                         evaluation_order,
                         false,
@@ -4306,6 +4318,7 @@ impl TypeChecker {
             arguments,
             parameters,
             kinds.to_vec(),
+            prism_typed_tree::InlineParameters::NONE,
             Vec::new(),
             evaluation_order,
             false,

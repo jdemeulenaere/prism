@@ -1235,8 +1235,7 @@ pub fn body_counts_in(
     mark_lent_arguments(body, &mut lent);
     let closure_locals = classify_closure_locals(file, body);
     mark_lent_closures(body, &closure_locals, &mut lent);
-    let borrowing_locals =
-        borrowing_function_locals(file, body, &closure_locals, !has_external_fn_call(body));
+    let borrowing_locals = borrowing_function_locals(file, body, &closure_locals);
     let callee_hold_locals = callee_hold_function_locals(body);
     if mode.is_naive() {
         return BodyCounts {
@@ -3277,6 +3276,7 @@ fn share_of(body: &mut Body, types: &TypeTable, place: &Place, span: prism_ast::
         name: None,
         binding: None,
         parameter_kind: crate::ParameterKind::Plain,
+        is_inline_parameter: false,
         span,
         scope_rank,
     });
@@ -6017,25 +6017,11 @@ fn check_lent(file: &MirFile, body: &Body, recorded: Option<&[bool]>) -> Vec<Str
     violations
 }
 
-/// Whether `body` contains any `Callee::External` call taking a by-value function parameter.
-pub fn has_external_fn_call(body: &Body) -> bool {
-    body.blocks.iter().any(|(_, block)| {
-        matches!(
-            &block.terminator.kind,
-            TerminatorKind::Call {
-                callee: Callee::External(_),
-                parameters,
-                ..
-            } if parameters.iter().any(|ty| ty.is_function_value())
-        )
-    })
-}
-
 /// Computes the transitive set of locals in `body` that may hold a borrowing closure:
-/// every local written a `ClosurePlace::Borrowing` closure (and, when
-/// `include_plain_arguments` is true, every non-`escaping` function-typed argument), and
-/// every non-return local that receives one through a frame-local share or simple transfer
-/// (`Use`, `Subtype`, `WrapNullable`). Empty when the body has no seeds.
+/// every local written a `ClosurePlace::Borrowing` closure, every inline parameter argument
+/// (`decl.is_inline_parameter`), and every non-return local that receives one through a
+/// frame-local share or simple transfer (`Use`, `Subtype`, `WrapNullable`). Empty when the body
+/// has no seeds.
 ///
 /// Linear in the body's locals and statements: one scan collects seeds and edges, then a
 /// worklist propagates through edges in O(|locals| + |edges|).
@@ -6043,7 +6029,6 @@ pub fn borrowing_function_locals(
     file: &MirFile,
     body: &Body,
     closure_locals: &[FrameClosureKind],
-    include_plain_arguments: bool,
 ) -> Vec<bool> {
     // Fast path: check whether the body has any function-typed local at all.
     let has_fn = !closure_locals.is_empty()
@@ -6056,18 +6041,13 @@ pub fn borrowing_function_locals(
     }
     let mut borrowing: Vec<bool> = Vec::new();
     let mut seed_queue: Vec<LocalId> = Vec::new();
-    if include_plain_arguments {
-        for (local, decl) in body.locals.iter() {
-            if decl.kind == LocalKind::Argument
-                && decl.ty.is_function_value()
-                && !decl.parameter_kind.is_escaping()
-            {
-                if borrowing.is_empty() {
-                    borrowing.resize(body.locals.len(), false);
-                }
-                borrowing[local.0 as usize] = true;
-                seed_queue.push(local);
+    for (local, decl) in body.locals.iter() {
+        if decl.kind == LocalKind::Argument && decl.is_inline_parameter {
+            if borrowing.is_empty() {
+                borrowing.resize(body.locals.len(), false);
             }
+            borrowing[local.0 as usize] = true;
+            seed_queue.push(local);
         }
     }
     for (_, data) in body.blocks.iter() {
@@ -6282,10 +6262,10 @@ pub(crate) fn check_function_values(file: &MirFile, body: &Body) -> Vec<String> 
         body.locals[local].ty.is_function_value() && (body.is_lent(local) || is_framed(local))
     };
 
-    // Any local that may hold a borrowing closure (`ClosurePlace::Borrowing`, directly or via
-    // a frame-local copy/share in Group 3) must never reach an owned/escaping position or
-    // `KeepValue`.
-    let borrowing_locals = borrowing_function_locals(file, body, &closure_kinds, false);
+    // Any local that may hold a borrowing closure (`ClosurePlace::Borrowing` or an inline
+    // parameter, directly or via a frame-local copy/share) must never reach an owned/escaping
+    // position, a non-inline call parameter, or `KeepValue`.
+    let borrowing_locals = borrowing_function_locals(file, body, &closure_kinds);
     let is_borrowing = |local: LocalId| {
         borrowing_locals
             .get(local.0 as usize)
@@ -6400,7 +6380,7 @@ pub(crate) fn check_function_values(file: &MirFile, body: &Body) -> Vec<String> 
         if let call @ TerminatorKind::Call {
             callee,
             arguments,
-            parameter_kinds,
+            inline_parameters,
             ..
         } = &data.terminator.kind
         {
@@ -6417,23 +6397,22 @@ pub(crate) fn check_function_values(file: &MirFile, body: &Body) -> Vec<String> 
                     }
                     continue;
                 }
+                if let Some(local) = argument.place().and_then(direct_local) {
+                    if is_borrowing(local) && !inline_parameters.is_inline(position) {
+                        violations.push(format!(
+                            "bb{}: passes the borrowing closure or inline parameter _{} to a non-inline parameter",
+                            block.0, local.0
+                        ));
+                        continue;
+                    }
+                }
                 if lends_argument(call, position) {
                     continue;
                 }
                 match argument {
                     Operand::Move(moved, _) => {
                         if let Some(local) = direct_local(moved) {
-                            // Under Group 2's rules, a constructor or `#init` owns its
-                            // parameters (`OwnedParameters::All` / `AllButLast`) while a
-                            // non-`escaping` (`Plain`) function parameter still accepts a
-                            // borrowing closure moved directly (its `drop` ignores `FRAME_BIT`).
-                            let plain_convention_param = follows_conventions(callee)
-                                && parameter_kinds
-                                    .get(position)
-                                    .is_some_and(|kind| !kind.is_escaping());
-                            if is_lent_or_framed_fn(local)
-                                || (is_borrowing(local) && !plain_convention_param)
-                            {
+                            if is_lent_or_framed_fn(local) || is_borrowing(local) {
                                 violations.push(format!(
                                     "bb{}: passes the lent, frame, or borrowing function value _{} to an owned parameter without a promoting share",
                                     block.0, local.0
@@ -6894,6 +6873,7 @@ mod tests {
                 arguments: Vec::new(),
                 parameters: Vec::new(),
                 parameter_kinds: Vec::new(),
+                inline_parameters: crate::InlineParameters::NONE,
                 type_arguments: Vec::new(),
                 destination: Place::local(l1),
                 target: Some(BlockId(1)),
@@ -6931,6 +6911,7 @@ mod tests {
                 arguments: vec![Operand::Move(Place::local(t3), Span::default())],
                 parameters: vec![rc_boxed],
                 parameter_kinds: vec![prism_ast::ParameterKind::Plain],
+                inline_parameters: crate::InlineParameters::NONE,
                 type_arguments: Vec::new(),
                 destination: Place::local(dropped_res),
                 target: Some(BlockId(3)),
@@ -7222,6 +7203,7 @@ mod tests {
                     arguments: vec![Operand::Move(Place::local(closure), Span::default())],
                     parameters: vec![fn_ty],
                     parameter_kinds: vec![prism_ast::ParameterKind::Plain],
+                    inline_parameters: crate::InlineParameters::NONE,
                     type_arguments: Vec::new(),
                     destination: Place::local(ret),
                     target: Some(BlockId(1)),
@@ -7408,6 +7390,7 @@ mod tests {
                     arguments: vec![operand],
                     parameters: vec![fn_ty],
                     parameter_kinds: vec![prism_ast::ParameterKind::Plain],
+                    inline_parameters: crate::InlineParameters::NONE,
                     type_arguments: Vec::new(),
                     destination: Place::local(ret),
                     target: Some(BlockId(1)),
@@ -7481,22 +7464,51 @@ mod tests {
             assert!(!file.validate().is_empty());
         }
 
-        // 9. Moving a borrowing closure to a constructor's `Plain` (non-`escaping`) owned
-        //    parameter is allowed under Group 2's rules (`Runner { x += 1 }`); moving to an
-        //    `escaping` parameter, moving to an owned `Callee::External`, or copying to any
-        //    owned parameter must still be rejected.
-        for (case, callee, parameter_kind, use_copy, expect_ok) in [
+        // 9. Under Group 4 (`shared-function-values` D4/D5), a borrowing closure may ONLY be
+        //    passed to a lent inline parameter; passing it to any non-inline function, constructor,
+        //    `escaping` parameter, or external must be rejected.
+        for (
+            case,
+            callee,
+            parameter_kind,
+            is_inline_param,
+            owned_parameters,
+            use_copy,
+            expect_ok,
+        ) in [
+            (
+                "inline-fn-move",
+                Callee::Function(DeclarationPath::new("main", "runInline")),
+                prism_ast::ParameterKind::Plain,
+                true,
+                OwnedParameters::None,
+                false,
+                true,
+            ),
+            (
+                "non-inline-fn-move",
+                Callee::Function(DeclarationPath::new("main", "keepFn")),
+                prism_ast::ParameterKind::Plain,
+                false,
+                OwnedParameters::None,
+                false,
+                false,
+            ),
             (
                 "plain-ctor-move",
                 Callee::Function(DeclarationPath::new("main", "Runner")),
                 prism_ast::ParameterKind::Plain,
                 false,
-                true,
+                OwnedParameters::All,
+                false,
+                false,
             ),
             (
                 "escaping-ctor-move",
                 Callee::Function(DeclarationPath::new("main", "Holder")),
                 prism_ast::ParameterKind::Escaping,
+                false,
+                OwnedParameters::All,
                 false,
                 false,
             ),
@@ -7505,12 +7517,16 @@ mod tests {
                 Callee::External(DeclarationPath::new("main", "take_fn_owned")),
                 prism_ast::ParameterKind::Plain,
                 false,
+                OwnedParameters::All,
+                false,
                 false,
             ),
             (
                 "plain-ctor-copy",
                 Callee::Function(DeclarationPath::new("main", "Runner")),
                 prism_ast::ParameterKind::Plain,
+                false,
+                OwnedParameters::All,
                 true,
                 false,
             ),
@@ -7534,6 +7550,10 @@ mod tests {
             } else {
                 Operand::Move(Place::local(closure), Span::default())
             };
+            let mut inline_parameters = crate::InlineParameters::NONE;
+            if is_inline_param {
+                inline_parameters.set(0);
+            }
             body.blocks = prism_typed_tree::Arena::new();
             body.blocks.alloc(BasicBlock {
                 statements: vec![
@@ -7551,11 +7571,12 @@ mod tests {
                     arguments: vec![operand],
                     parameters: vec![fn_ty],
                     parameter_kinds: vec![parameter_kind],
+                    inline_parameters,
                     type_arguments: Vec::new(),
                     destination: Place::local(ret),
                     target: Some(BlockId(1)),
                     is_compose: false,
-                    owned_parameters: OwnedParameters::All,
+                    owned_parameters,
                 }),
             });
             body.blocks.alloc(BasicBlock {
@@ -7580,9 +7601,9 @@ mod tests {
             } else {
                 assert!(
                     violations.iter().any(|v| v.contains(
-                        "passes the lent, frame, or borrowing function value _2 to an owned parameter"
+                        "passes the borrowing closure or inline parameter _2 to a non-inline parameter"
                     )),
-                    "{}: expected owned-parameter rejection, got: {:?}",
+                    "{}: expected non-inline-parameter rejection, got: {:?}",
                     case,
                     violations
                 );

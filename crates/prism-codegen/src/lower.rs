@@ -280,7 +280,6 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     context.file,
                     body,
                     &counts.closure_locals,
-                    !prism_mir::counts::has_external_fn_call(body),
                 );
             }
             if counts.callee_hold_locals.is_empty() {
@@ -1936,7 +1935,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 if !self.is_memory(&ty) {
                     if let Operand::Move(source, _) = operand {
                         if self.is_lent_argument_place(source)
-                            && self.is_frame_local_plain_function_share(place, source)
+                            && self.is_frame_local_borrowing_function_share(place, source)
                         {
                             let value = self.share_with(source, false)?;
                             return self.write_place(place, value, false);
@@ -2330,7 +2329,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
     ) -> Result<(), BackendError> {
         if let Operand::Move(source, _) = operand {
             if self.is_lent_argument_place(source)
-                && self.is_frame_local_plain_function_share(place, source)
+                && self.is_frame_local_borrowing_function_share(place, source)
             {
                 let value = self.share_with(source, false)?;
                 return self.write_place(place, value, false);
@@ -2541,11 +2540,10 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
     }
 
     /// Whether sharing `source` into `destination` is a frame-local copy of a borrowing
-    /// closure or a non-`escaping` (`ParameterKind::Plain`) function argument in a body
-    /// without function-taking externals: `escapes.rs` guarantees the value never escapes
-    /// this frame, so copying it into a local/temporary needs no heap promotion (Group-3
-    /// bridge until Group 4 replaces `Plain` with `inline`).
-    fn is_frame_local_plain_function_share(&self, destination: &Place, source: &Place) -> bool {
+    /// closure or inline parameter (`shared-function-values` D4/D5): `check_inline_parameters`
+    /// guarantees an inline parameter never leaves this frame, so forwarding it through a
+    /// temporary retains heap closures without attempting to promote a borrowing frame closure.
+    fn is_frame_local_borrowing_function_share(&self, destination: &Place, source: &Place) -> bool {
         let Some(dest_local) = destination.as_local() else {
             return false;
         };
@@ -2614,7 +2612,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             // `shared-function-values`): a function value promotes a frame closure; any other
             // share grows its count by one in place, unless the word is `null`.
             Rvalue::Share(place) => {
-                let promote = !self.is_frame_local_plain_function_share(destination, place)
+                let promote = !self.is_frame_local_borrowing_function_share(destination, place)
                     && !destination
                         .as_local()
                         .is_some_and(|local| self.counts.is_callee_hold(local));

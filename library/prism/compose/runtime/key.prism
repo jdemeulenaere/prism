@@ -3,4 +3,4 @@ package prism.compose.runtime
 
 // Composes `content` in a group identified by `value`, which keeps its state when keyed groups
 // are reordered among their siblings.
-public intrinsic compose fun key(value: Int, content: compose () -> Unit): Unit
+public intrinsic inline compose fun key(value: Int, content: compose () -> Unit): Unit

@@ -696,6 +696,7 @@ pub(crate) mod tests {
             name: name.map(str::to_string),
             binding: None,
             parameter_kind: ParameterKind::Plain,
+            is_inline_parameter: false,
             span: span(1, 1),
             scope_rank: 0,
         }

@@ -19,7 +19,7 @@ use prism_typechecker::{TypeChecker, TypeError};
 /// The declarations every generated program starts with. `opt`, `maybe` and `flag` stand for
 /// values the checker knows nothing of: the interpreter draws them.
 const PRELUDE: &str = "\
-struct S { val x: Int?, var y: Int? }
+class S(val x: Int?, var y: Int?)
 fun use(n: Int) {}
 fun touch(s: &S) {}
 fun opt(): Int? = null
@@ -30,8 +30,8 @@ fun wipeB(o: &mut S?): Boolean { *o = null; return false }
 fun reset(s: &mut S): Boolean { *s = S(null, null); return false }
 fun bump(n: &mut Int?): Int { *n = null; return 1 }
 fun wipe(o: &mut S?): Int? { *o = null; return 1 }
-fun run(f: () -> Unit) { f() }
-fun twice(f: () -> Unit) { f(); f() }
+inline fun run(f: () -> Unit) { f() }
+inline fun twice(f: () -> Unit) { f(); f() }
 ";
 
 /// A small generator of well-distributed numbers, seeded.

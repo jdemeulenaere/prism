@@ -526,6 +526,7 @@ impl Printer<'_> {
             ExpressionKind::Closure {
                 parameters,
                 is_compose,
+                is_borrowing,
                 captures,
                 ownership_reason,
                 ..
@@ -575,7 +576,12 @@ impl Printer<'_> {
                         .collect();
                     write!(text, " captures [{}]", captures.join(", ")).unwrap();
                 }
-                if let Some(reason) = ownership_reason {
+                if *is_borrowing {
+                    text.push_str(" (borrowing)");
+                } else if let Some(reason) = ownership_reason
+                    .as_ref()
+                    .filter(|r| r.kind != crate::tree::OwnershipReasonKind::NotInlineArgument)
+                {
                     write!(
                         text,
                         " (owning: {} {})",
@@ -583,6 +589,8 @@ impl Printer<'_> {
                         position(reason.span)
                     )
                     .unwrap();
+                } else {
+                    text.push_str(" (owning)");
                 }
                 text
             }
@@ -1046,6 +1054,7 @@ pub(crate) mod tests {
             is_cell: false,
             kind: LocalKind::Parameter,
             parameter_kind: ParameterKind::Plain,
+            is_inline_parameter: false,
             span: span(1, 7),
         });
         body.parameters.push(a);

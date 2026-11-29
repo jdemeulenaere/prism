@@ -380,7 +380,7 @@ impl TypeChecker {
                     visibility,
                     kind,
                     is_compose,
-                    is_inline: _,
+                    is_inline,
                     is_operator,
                     drives_composition,
                     track_caller,
@@ -402,10 +402,17 @@ impl TypeChecker {
                                 .chain([return_type]),
                         ),
                     );
-                    let param_types = params
+                    let param_types: Vec<Type> = params
                         .iter()
                         .map(|parameter| type_from_abi(&parameter.ty, &type_parameters))
                         .collect();
+                    let vararg = params.iter().position(|p| p.is_vararg);
+                    let inline_parameters = crate::scope::inline_parameters_of(
+                        *is_inline,
+                        &param_types,
+                        params.iter().map(|p| p.inline_modifier),
+                        vararg,
+                    );
                     let param_names = params.iter().map(|p| p.name.clone()).collect();
                     let defaults = params
                         .iter()
@@ -429,7 +436,8 @@ impl TypeChecker {
                     )
                     .with_module(abi.module.clone())
                     .with_type_parameters(type_parameters.clone())
-                    .with_vararg(params.iter().position(|p| p.is_vararg))
+                    .with_vararg(vararg)
+                    .with_inline_parameters(inline_parameters)
                     // The exported functions of its name say whether its path carries its
                     // parameter types (D13 of `overloads`).
                     .with_signature(overloaded.contains(&position));

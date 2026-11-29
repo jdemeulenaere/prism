@@ -2,10 +2,8 @@
 
 use crate::error::TypeError;
 use crate::types::{NominalId, Type};
-use prism_ast::{Span, Visibility};
-use prism_typed_tree::LocalId;
-use prism_typed_tree::Signature;
-use prism_typed_tree::TypeParameter;
+use prism_ast::{InlineModifier, Span, Visibility};
+use prism_typed_tree::{InlineParameters, LocalId, Signature, TypeParameter};
 use std::collections::{HashMap, HashSet};
 
 /// Declared mutability of a binding (`val` vs `var`).
@@ -13,6 +11,28 @@ use std::collections::{HashMap, HashSet};
 pub enum Mutability {
     Val,
     Var,
+}
+
+/// The inline parameters of a function declared `is_inline` with parameter types `params`,
+/// per-parameter inline modifiers `modifiers`, and optional `vararg` index
+/// (`shared-function-values` D4): every non-`vararg` parameter of function type (`Type::Fn` or
+/// nullable of one) that is neither `noinline` nor `crossinline`.
+pub fn inline_parameters_of(
+    is_inline: bool,
+    params: &[Type],
+    modifiers: impl IntoIterator<Item = InlineModifier>,
+    vararg: Option<usize>,
+) -> InlineParameters {
+    if !is_inline {
+        return InlineParameters::NONE;
+    }
+    let mut out = InlineParameters::NONE;
+    for (index, (ty, modifier)) in params.iter().zip(modifiers).enumerate() {
+        if vararg != Some(index) && modifier == InlineModifier::None && ty.is_function_value() {
+            out.set(index);
+        }
+    }
+    out
 }
 
 /// The semantic classification of an identifier in the symbol table.
@@ -47,6 +67,9 @@ pub enum SymbolKind {
         /// packs its elements into (D7 of `vararg`); a property of the declaration, like
         /// `param_names` and `defaults`.
         vararg: Option<usize>,
+        /// Parameter indices of this function that are inline parameters (`shared-function-values`
+        /// D4), not counting context or receiver.
+        inline_parameters: InlineParameters,
         /// The function's parameter types, when its name is overloaded in its file, which its
         /// declaration path then carries (D13 of `overloads`); `None` for a name declared once.
         signature: Option<Box<Signature>>,
@@ -141,6 +164,7 @@ impl Symbol {
                 module: String::new(),
                 context: None,
                 vararg: None,
+                inline_parameters: InlineParameters::NONE,
                 signature: None,
             },
             span,
@@ -168,6 +192,7 @@ impl Symbol {
                 module: String::new(),
                 context: None,
                 vararg: None,
+                inline_parameters: InlineParameters::NONE,
                 signature: None,
             },
             span,
@@ -266,6 +291,28 @@ impl Symbol {
             *vararg = index;
         }
         self
+    }
+
+    /// The symbol of an `inline fun`, carrying which of its declared parameters are inline
+    /// parameters (`shared-function-values` D4).
+    pub fn with_inline_parameters(mut self, inline: InlineParameters) -> Self {
+        if let SymbolKind::Function {
+            inline_parameters, ..
+        } = &mut self.kind
+        {
+            *inline_parameters = inline;
+        }
+        self
+    }
+
+    /// The inline parameters of a function symbol, by declared parameter index.
+    pub fn inline_parameters(&self) -> InlineParameters {
+        match &self.kind {
+            SymbolKind::Function {
+                inline_parameters, ..
+            } => inline_parameters.clone(),
+            _ => InlineParameters::NONE,
+        }
     }
 
     /// The parameter types of a function symbol and the index of its `vararg` parameter: what

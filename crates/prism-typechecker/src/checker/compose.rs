@@ -197,11 +197,16 @@ impl TypeChecker {
                         inner: Box::new(value),
                     }
                 };
+                let mut inline_parameters = prism_typed_tree::InlineParameters::NONE;
+                if let Some(calculation) = signature.params.len().checked_sub(1) {
+                    inline_parameters.set(calculation);
+                }
                 let call = Call {
                     callee: Callee::Builtin(BuiltinFunction::Remember),
                     arguments,
                     parameters: parameter_list(&names, &signature.params),
                     parameter_kinds: vec![ParameterKind::Plain; signature.params.len()],
+                    inline_parameters,
                     type_arguments: solution,
                     evaluation_order,
                     has_receiver: false,

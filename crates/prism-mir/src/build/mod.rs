@@ -387,6 +387,8 @@ pub(crate) struct Builder<'a> {
     /// The scope the accesses of the next call's result belong to, when a binding's
     /// initializer extends them.
     call_access_scope: Option<usize>,
+    /// The inline parameters of the call `emit_call` is about to emit.
+    call_inline_parameters: crate::InlineParameters,
     /// The locals recording field accesses, each `-1` from the body's entry.
     access_records: Vec<LocalId>,
     /// The scope rank the next local put into a scope gets (D5 of `error-unwinding`).
@@ -458,6 +460,7 @@ impl<'a> Builder<'a> {
             extended_accesses: HashMap::new(),
             pending_access_scope: None,
             call_access_scope: None,
+            call_inline_parameters: crate::InlineParameters::NONE,
             access_records: Vec::new(),
             next_scope_rank: 1,
             shared_captures: HashSet::new(),
@@ -509,6 +512,7 @@ impl<'a> Builder<'a> {
             name: None,
             binding: None,
             parameter_kind: ParameterKind::Plain,
+            is_inline_parameter: false,
             span,
             scope_rank: 0,
         });
@@ -525,6 +529,7 @@ impl<'a> Builder<'a> {
         );
         self.locals[id].mutable = local.mutable;
         self.locals[id].parameter_kind = local.parameter_kind;
+        self.locals[id].is_inline_parameter = local.is_inline_parameter;
         self.bindings.insert(binding, Place::local(id));
     }
 
@@ -549,6 +554,7 @@ impl<'a> Builder<'a> {
             name,
             binding,
             parameter_kind: ParameterKind::Plain,
+            is_inline_parameter: false,
             span,
             scope_rank: 0,
         });

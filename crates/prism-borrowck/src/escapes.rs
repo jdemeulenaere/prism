@@ -31,10 +31,10 @@ use crate::location::locations;
 use crate::places;
 use prism_ast::Span;
 use prism_mir::{
-    AggregateKind, Body, BodyId, BodyOwner, Callee, Capture, LocalDeclaration, LocalId, LocalKind,
-    MirFile, Operand, Place, Projection, Rvalue, StatementKind, TerminatorKind,
+    AggregateKind, Body, BodyId, BodyOwner, Callee, Capture, LocalId, LocalKind, MirFile, Operand,
+    Place, Projection, Rvalue, StatementKind, TerminatorKind,
 };
-use prism_typed_tree::{BuiltinFunction, Type, Widening, WideningReason};
+use prism_typed_tree::{ArenaId, BuiltinFunction, Type, Widening, WideningReason};
 use std::collections::{HashMap, HashSet};
 
 /// The escapes of `body` of `file`, with the loans of the escaping values, whose end the
@@ -45,9 +45,19 @@ pub(crate) fn check_escapes(
     borrows: &BorrowSet,
     flow: &Results<LoanFlow>,
 ) -> (Vec<BorrowError>, HashSet<LoanId>) {
+    let mut errors = check_inline_parameters(body);
     let mut escaped = HashSet::new();
+    // Every non-inline function parameter is now a keepable shared owning closure
+    // (`shared-function-values` D4/D5). Until Group 5 removes `@Keeper`, only bodies holding a
+    // `@Keeper` type (`Composition`, `Modifier`) still need the legacy loan-flow escape scan.
+    let has_keeper = body
+        .locals
+        .iter()
+        .any(|(_, decl)| places::contains_keeper(&decl.ty, &file.types));
+    if !has_keeper {
+        return (errors, escaped);
+    }
     let mut cursor = flow.cursor(body);
-    let mut errors = Vec::new();
     let (closures, shared_from) = temporary_origins(body);
     let checker = Escapes {
         file,
@@ -57,10 +67,6 @@ pub(crate) fn check_escapes(
         closures,
         shared_from,
     };
-    let function_parameters = borrows
-        .inputs
-        .iter()
-        .any(|input| is_kept_parameter_input(&body.locals[*input]));
     for location in locations(body) {
         let Some(statement) = body.blocks[location.block]
             .statements
@@ -100,7 +106,7 @@ pub(crate) fn check_escapes(
                     },
                 )
             };
-            // The arguments that may escape: those of function or keeper type at an escaping
+            // The arguments that may escape: those of keeper type at an escaping
             // position. The loan flow's state is sought only when there is one, or a keeper
             // given by reference, so a body without such calls replays nothing.
             let candidates: Vec<(usize, &'static str, &Place, Type)> = arguments
@@ -149,26 +155,11 @@ pub(crate) fn check_escapes(
         let StatementKind::Assign(destination, rvalue) = &statement.kind else {
             continue;
         };
-        // A value the composition keeps outlives the body, so it must not hold an unmarked
-        // function-typed parameter, whose closure may live in its caller's frame. The loan
-        // flow's state is sought only in a body that has such a parameter.
-        if let Rvalue::Keep(operand) = rvalue.as_ref() {
-            if let Some(place) = operand.place().filter(|_| function_parameters) {
-                if escape_candidate_type(body, file, place).is_some() {
-                    let state = cursor.seek(location);
-                    let items = flow.analysis.holds(state, place.local);
-                    errors.extend(checker.kept_parameter(
-                        state,
-                        &items,
-                        place.local,
-                        operand_span(operand, statement.span),
-                    ));
-                }
-            }
+        if matches!(rvalue.as_ref(), Rvalue::Keep(_)) {
             continue;
         }
         // The loan flow's state is sought only for a statement that may make a value escape:
-        // an aggregate or box of a function or keeper operand, or a write of one where it escapes.
+        // an aggregate or box of a keeper operand, or a write of one where it escapes.
         let operand_escape = match rvalue.as_ref() {
             Rvalue::Aggregate(_, operands) => operands.iter().any(|operand| {
                 operand
@@ -190,7 +181,7 @@ pub(crate) fn check_escapes(
         if let Rvalue::Box(operand) = rvalue.as_ref() {
             if let Some(place) = operand.place() {
                 let ty = place.ty(body, &file.types);
-                if places::contains_function(&ty) || places::contains_keeper(&ty, &file.types) {
+                if places::contains_keeper(&ty, &file.types) {
                     let items = flow.analysis.holds(state, place.local);
                     escaped.extend(checker.loans(&items));
                     let value = Value::Local(place.local);
@@ -215,7 +206,7 @@ pub(crate) fn check_escapes(
                     continue;
                 };
                 let ty = place.ty(body, &file.types);
-                if !places::contains_function(&ty) && !places::contains_keeper(&ty, &file.types) {
+                if !places::contains_keeper(&ty, &file.types) {
                     continue;
                 }
                 let items = flow.analysis.holds(state, place.local);
@@ -233,7 +224,7 @@ pub(crate) fn check_escapes(
         }
         let ty = destination.ty(body, &file.types);
         let keeper = places::contains_keeper(&ty, &file.types);
-        if !places::contains_function(&ty) && !keeper {
+        if !keeper {
             continue;
         }
         let Some(position) = checker.position(destination) else {
@@ -534,55 +525,6 @@ impl Escapes<'_> {
                 "keep it in a local of the block that owns what it borrows, or let what it borrows be shared with 'Rc', whose shares a closure owns".to_string(),
             ];
         }
-        Some(error)
-    }
-
-    /// `E5007` for a value the composition keeps (`Rvalue::Keep`) that may hold an unmarked
-    /// by-value parameter of function type: the parameter itself given to a composable's
-    /// function reference, or a kept closure, or a local, that took it. The caller may have
-    /// built that function value in its own frame, as any closure given to an unmarked
-    /// parameter, so it ends with the call, while the composition calls what it keeps after
-    /// the call returns (a click handler, an effect). A function reference parameter
-    /// (`&() -> Unit`) is kept by the caller's composition instead, and an `escaping` one holds
-    /// no borrow: both have no such input.
-    fn kept_parameter(
-        &self,
-        state: &Holdings,
-        items: &[Item],
-        kept: LocalId,
-        span: Span,
-    ) -> Option<BorrowError> {
-        let parameters: Vec<Item> = items
-            .iter()
-            .copied()
-            .filter(|item| match item {
-                Item::Input(local) => is_kept_parameter_input(&self.body.locals[*local]),
-                Item::Loan(_) => false,
-            })
-            .collect();
-        let Some(Item::Input(parameter)) = parameters.first().copied() else {
-            return None;
-        };
-        let mut error = self.error(
-            state,
-            &parameters,
-            &Value::Local(kept),
-            "kept by the composition here",
-            span,
-        )?;
-        let declaration = &self.body.locals[parameter];
-        error.notes = vec![
-            "the composition keeps this value after the call returns, to call it later, and an unmarked function-typed parameter may borrow its caller's variables, which end with the call"
-                .to_string(),
-        ];
-        error.helps = match &declaration.name {
-            Some(name) => vec![format!(
-                "declare it as '{}: {}', a function reference: the caller's composition then keeps the function for as long as this call's group",
-                name,
-                function_reference_type(&self.file.types.written_classes(&declaration.ty))
-            )],
-            None => Vec::new(),
-        };
         Some(error)
     }
 
@@ -895,38 +837,14 @@ impl Escapes<'_> {
     }
 }
 
-/// The type a parameter of type `ty` is declared with when it is `escaping`: a function type,
-/// or a nullable one, in parentheses.
 fn escaping_type(ty: &Type) -> String {
     ty.to_string()
 }
 
-/// Whether the input `declaration` is an unmarked parameter of a function type held by value,
-/// or of a nullable one: what a caller may give as a closure built in its own frame. An
-/// `escaping` parameter has no input at all.
-fn is_kept_parameter_input(declaration: &LocalDeclaration) -> bool {
-    declaration.kind == LocalKind::Argument
-        && match &declaration.ty {
-            Type::Fn { .. } => true,
-            Type::Nullable(inner) => matches!(inner.as_ref(), Type::Fn { .. }),
-            _ => false,
-        }
-}
-
-/// The function reference type to declare in place of the function type `ty`, or of a
-/// nullable one: `&() -> Unit`, `(&() -> Unit)?`.
-fn function_reference_type(ty: &Type) -> String {
-    match ty {
-        Type::Nullable(inner) => format!("(&{})?", inner),
-        _ => format!("&{}", ty),
-    }
-}
-
-/// The type of `place` when a value of it may escape: it contains a function type or a
-/// keeper. A whole local's type is tested in place, without copying it.
+/// The type of `place` when a value of it may escape: it contains a `@Keeper` type. A whole
+/// local's type is tested in place, without copying it.
 fn escape_candidate_type(body: &Body, file: &MirFile, place: &Place) -> Option<Type> {
-    let escapes =
-        |ty: &Type| places::contains_function(ty) || places::contains_keeper(ty, &file.types);
+    let escapes = |ty: &Type| places::contains_keeper(ty, &file.types);
     if place.projections.is_empty() {
         let ty = &body.locals[place.local].ty;
         return escapes(ty).then(|| ty.clone());
@@ -941,5 +859,556 @@ fn referent(ty: &Type) -> Option<Type> {
         Type::Reference { inner, .. } => Some(inner.as_ref().clone()),
         Type::Nullable(inner) => referent(inner),
         _ => None,
+    }
+}
+
+/// Whether `place` reads an inline parameter directly (whole, dereferenced in a default
+/// generator, or narrowed through its nullable payload).
+fn is_direct_inline_place(place: &Place) -> bool {
+    matches!(
+        place.projections.as_slice(),
+        [] | [Projection::Payload] | [Projection::Deref] | [Projection::Deref, Projection::Payload]
+    )
+}
+
+/// Whether `place` is a direct discriminant check of a nullable inline parameter.
+fn is_direct_discriminant_place(place: &Place) -> bool {
+    matches!(place.projections.as_slice(), [] | [Projection::Deref])
+}
+
+/// Extracts the direct source local of a simple forwarding rvalue (`Share`, `Use`, `Subtype`,
+/// `WrapNullable`), returning `None` for any other rvalue or indirect place.
+fn simple_forward_source(rvalue: &Rvalue) -> Option<LocalId> {
+    let place = match rvalue {
+        Rvalue::Share(place) => place,
+        Rvalue::Use(operand) | Rvalue::Subtype(operand) | Rvalue::WrapNullable(operand) => {
+            operand.place()?
+        }
+        _ => return None,
+    };
+    is_direct_inline_place(place).then_some(place.local)
+}
+
+/// Visits every local read by `rvalue` along with the read's span, exhaustively across all
+/// `Rvalue` variants.
+fn visit_rvalue_reads(rvalue: &Rvalue, fallback: Span, mut visit: impl FnMut(&Place, Span)) {
+    let mut op = |operand: &Operand| {
+        if let Some(place) = operand.place() {
+            visit(place, operand_span(operand, fallback));
+        }
+    };
+    match rvalue {
+        Rvalue::Use(o)
+        | Rvalue::Unary(_, o)
+        | Rvalue::WrapNullable(o)
+        | Rvalue::Subtype(o)
+        | Rvalue::Box(o)
+        | Rvalue::Unbox(o)
+        | Rvalue::UnboxOrNull(o)
+        | Rvalue::IsType(o, _)
+        | Rvalue::Convert(o)
+        | Rvalue::Keep(o) => op(o),
+        Rvalue::Binary(_, left, right) | Rvalue::Bits(_, left, right) => {
+            op(left);
+            op(right);
+        }
+        Rvalue::Borrow { place, .. } | Rvalue::Discriminant(place) | Rvalue::Share(place) => {
+            visit(place, fallback)
+        }
+        Rvalue::Aggregate(_, operands) => {
+            for operand in operands {
+                op(operand);
+            }
+        }
+        Rvalue::Closure { captures, .. } => {
+            for capture in captures {
+                match capture {
+                    Capture::Borrowed(place) | Capture::Pointer(place) => visit(place, fallback),
+                    Capture::Owned(operand) => {
+                        if let Some(place) = operand.place() {
+                            visit(place, operand_span(operand, fallback));
+                        }
+                    }
+                }
+            }
+        }
+        Rvalue::Template(parts) => {
+            for part in parts {
+                if let prism_mir::TemplatePart::Value(operand) = part {
+                    op(operand);
+                }
+            }
+        }
+    }
+}
+
+/// Checks D4 of `shared-function-values`: in an `inline fun` (and its default generators),
+/// every inline parameter may ONLY be called directly, null-checked (`!= null` / `== null`),
+/// or passed directly as the argument of an inline parameter of another `inline fun`. Any
+/// other use — storing in a local/field/property/element/cell, returning, boxing, capturing
+/// in a lambda or object, passing to a non-inline / `noinline` / `crossinline` / generic
+/// parameter, or flowing through a conditional/elvis — is `E5007` with help naming `noinline`.
+fn check_inline_parameters(body: &Body) -> Vec<BorrowError> {
+    let n = body.locals.len();
+    let mut origin: Vec<Option<LocalId>> = vec![None; n];
+    let mut any_inline = false;
+    for (local, decl) in body.locals.iter() {
+        if decl.kind == LocalKind::Argument && decl.is_inline_parameter {
+            origin[local.index()] = Some(local);
+            any_inline = true;
+        }
+    }
+    if !any_inline {
+        return Vec::new();
+    }
+
+    // Pass 1: count writes, non-discriminant reads, discriminant reads, and simple forwarding
+    // sources for every `LocalKind::Temporary`. Only a single-write, single-use temporary
+    // (ignoring `Drop`/`StorageLive`/`StorageDead`, and allowing `Discriminant` reads for
+    // safe navigation `f?.invoke()`) may forward an inline parameter to a valid sink.
+    let mut writes = vec![0u32; n];
+    let mut uses = vec![0u32; n];
+    let mut disc_uses = vec![0u32; n];
+    let mut forward_source: Vec<Option<LocalId>> = vec![None; n];
+
+    for (_, block) in body.blocks.iter() {
+        for statement in &block.statements {
+            match &statement.kind {
+                StatementKind::Assign(dest, rvalue) => {
+                    if dest.projections.is_empty() {
+                        let d = dest.local.index();
+                        writes[d] = writes[d].saturating_add(1);
+                        if body.locals[dest.local].kind == LocalKind::Temporary {
+                            forward_source[d] = simple_forward_source(rvalue);
+                        }
+                    } else {
+                        let d = dest.local.index();
+                        uses[d] = uses[d].saturating_add(1);
+                    }
+                    if let Rvalue::Discriminant(place) = rvalue.as_ref() {
+                        let p = place.local.index();
+                        disc_uses[p] = disc_uses[p].saturating_add(1);
+                    } else {
+                        visit_rvalue_reads(rvalue, statement.span, |place, _| {
+                            let p = place.local.index();
+                            uses[p] = uses[p].saturating_add(1);
+                        });
+                    }
+                }
+                StatementKind::Destructure { source, parts, .. } => {
+                    let s = source.index();
+                    uses[s] = uses[s].saturating_add(1);
+                    for (_, target) in parts {
+                        let t = target.index();
+                        writes[t] = writes[t].saturating_add(1);
+                    }
+                }
+                StatementKind::Read(place)
+                | StatementKind::KeepShare(place)
+                | StatementKind::CheckInitialized { place, .. } => {
+                    let p = place.local.index();
+                    uses[p] = uses[p].saturating_add(1);
+                }
+                StatementKind::StorageLive(_)
+                | StatementKind::StorageDead(_)
+                | StatementKind::GroupStart(_)
+                | StatementKind::GroupEnd(_)
+                | StatementKind::BeginAccess { .. }
+                | StatementKind::AccessDepth { .. }
+                | StatementKind::EndAccesses { .. } => {}
+            }
+        }
+        match &block.terminator.kind {
+            TerminatorKind::Call {
+                callee,
+                arguments,
+                destination,
+                ..
+            } => {
+                if let Callee::Value(place, _) = callee {
+                    let p = place.local.index();
+                    uses[p] = uses[p].saturating_add(1);
+                }
+                for operand in arguments {
+                    if let Some(place) = operand.place() {
+                        let p = place.local.index();
+                        uses[p] = uses[p].saturating_add(1);
+                    }
+                }
+                if destination.projections.is_empty() {
+                    let d = destination.local.index();
+                    writes[d] = writes[d].saturating_add(1);
+                } else {
+                    let d = destination.local.index();
+                    uses[d] = uses[d].saturating_add(1);
+                }
+            }
+            TerminatorKind::SwitchInt { value, .. } => {
+                if let Some(place) = value.place() {
+                    let p = place.local.index();
+                    uses[p] = uses[p].saturating_add(1);
+                }
+            }
+            TerminatorKind::Remembered {
+                composer,
+                destination,
+                ..
+            } => {
+                if let Some(place) = composer.place() {
+                    let p = place.local.index();
+                    uses[p] = uses[p].saturating_add(1);
+                }
+                if destination.projections.is_empty() {
+                    let d = destination.local.index();
+                    writes[d] = writes[d].saturating_add(1);
+                } else {
+                    let d = destination.local.index();
+                    uses[d] = uses[d].saturating_add(1);
+                }
+            }
+            TerminatorKind::Goto(_)
+            | TerminatorKind::Drop { .. }
+            | TerminatorKind::Return
+            | TerminatorKind::Unreachable => {}
+        }
+    }
+
+    // Propagate inline-parameter origin along linear chains of single-write, single-use
+    // temporaries (worklist over adjacency list: O(|locals|)).
+    let mut children: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut queue: Vec<usize> = Vec::new();
+    for (local, decl) in body.locals.iter() {
+        let i = local.index();
+        if origin[i].is_some() {
+            queue.push(i);
+            continue;
+        }
+        let linear_temp = decl.kind == LocalKind::Temporary
+            && writes[i] == 1
+            && (uses[i] == 1 || (uses[i] == 0 && disc_uses[i] > 0));
+        if linear_temp {
+            if let Some(src) = forward_source[i] {
+                if src.index() != i {
+                    children[src.index()].push(i);
+                }
+            }
+        }
+    }
+    while let Some(node) = queue.pop() {
+        let root = origin[node];
+        for &child in &children[node] {
+            if origin[child].is_none() {
+                origin[child] = root;
+                queue.push(child);
+            }
+        }
+    }
+
+    // Pass 2: every semantic use of a local whose `origin` is `Some(param)` must be one of the
+    // four allowed forms (direct call, discriminant check, inline parameter argument, or
+    // forwarding into a linear temporary).
+    let mut errors = Vec::new();
+    let report = |errors: &mut Vec<BorrowError>, param: LocalId, span: Span| {
+        let name = body.locals[param]
+            .name
+            .clone()
+            .unwrap_or_else(|| "f".to_string());
+        let param_span = body.locals[param].span;
+        let mut related = Vec::new();
+        if param_span != Span::dummy() && param_span != span {
+            related.push(Label {
+                span: param_span,
+                message: format!("inline parameter '{}' declared here", name),
+            });
+        }
+        errors.push(BorrowError {
+            kind: BorrowErrorKind::IllegalInlineParameterUse { name: name.clone() },
+            primary: Label {
+                span,
+                message: format!("inline parameter '{}' cannot be used here", name),
+            },
+            related,
+            notes: vec![
+                "an inline parameter of an 'inline fun' may only be called directly or passed as the argument of an inline parameter of another 'inline fun'"
+                    .to_string(),
+            ],
+            helps: vec![format!(
+                "add 'noinline' to '{}' so it can be kept or passed as a value: 'noinline {}: ...'",
+                name, name
+            )],
+        });
+    };
+
+    for (_, block) in body.blocks.iter() {
+        for statement in &block.statements {
+            match &statement.kind {
+                StatementKind::Assign(dest, rvalue) => {
+                    if !dest.projections.is_empty() {
+                        if let Some(param) = origin[dest.local.index()] {
+                            report(&mut errors, param, statement.span);
+                        }
+                    }
+                    // Allowed form 2: null check `Discriminant(place)`.
+                    if let Rvalue::Discriminant(place) = rvalue.as_ref() {
+                        if let Some(param) = origin[place.local.index()] {
+                            if !is_direct_discriminant_place(place) {
+                                report(&mut errors, param, statement.span);
+                            }
+                        }
+                        continue;
+                    }
+                    // Allowed form 4: linear forwarding to a temporary whose `origin` is `Some`.
+                    if dest.projections.is_empty()
+                        && origin[dest.local.index()].is_some()
+                        && simple_forward_source(rvalue).is_some()
+                    {
+                        continue;
+                    }
+                    visit_rvalue_reads(rvalue, statement.span, |place, span| {
+                        if let Some(param) = origin[place.local.index()] {
+                            report(&mut errors, param, span);
+                        }
+                    });
+                }
+                StatementKind::Destructure { source, .. } => {
+                    if let Some(param) = origin[source.index()] {
+                        report(&mut errors, param, statement.span);
+                    }
+                }
+                StatementKind::Read(place)
+                | StatementKind::KeepShare(place)
+                | StatementKind::CheckInitialized { place, .. } => {
+                    if let Some(param) = origin[place.local.index()] {
+                        report(&mut errors, param, statement.span);
+                    }
+                }
+                StatementKind::StorageLive(_)
+                | StatementKind::StorageDead(_)
+                | StatementKind::GroupStart(_)
+                | StatementKind::GroupEnd(_)
+                | StatementKind::BeginAccess { .. }
+                | StatementKind::AccessDepth { .. }
+                | StatementKind::EndAccesses { .. } => {}
+            }
+        }
+        let terminator = &block.terminator;
+        match &terminator.kind {
+            TerminatorKind::Call {
+                callee,
+                arguments,
+                inline_parameters,
+                destination,
+                ..
+            } => {
+                // Allowed form 1: direct call `Callee::Value(place)`.
+                if let Callee::Value(place, span) = callee {
+                    if let Some(param) = origin[place.local.index()] {
+                        if !is_direct_inline_place(place) {
+                            report(&mut errors, param, *span);
+                        }
+                    }
+                }
+                // Allowed form 3: argument of an inline parameter of another `inline fun`.
+                for (index, operand) in arguments.iter().enumerate() {
+                    let Some(place) = operand.place() else {
+                        continue;
+                    };
+                    if let Some(param) = origin[place.local.index()] {
+                        if !(inline_parameters.is_inline(index) && is_direct_inline_place(place)) {
+                            report(&mut errors, param, operand_span(operand, terminator.span));
+                        }
+                    }
+                }
+                if !destination.projections.is_empty() {
+                    if let Some(param) = origin[destination.local.index()] {
+                        report(&mut errors, param, terminator.span);
+                    }
+                }
+            }
+            TerminatorKind::SwitchInt { value, .. } => {
+                if let Some(place) = value.place() {
+                    if let Some(param) = origin[place.local.index()] {
+                        report(&mut errors, param, operand_span(value, terminator.span));
+                    }
+                }
+            }
+            TerminatorKind::Remembered {
+                composer,
+                destination,
+                ..
+            } => {
+                if let Some(place) = composer.place() {
+                    if let Some(param) = origin[place.local.index()] {
+                        report(&mut errors, param, operand_span(composer, terminator.span));
+                    }
+                }
+                if !destination.projections.is_empty() {
+                    if let Some(param) = origin[destination.local.index()] {
+                        report(&mut errors, param, terminator.span);
+                    }
+                }
+            }
+            TerminatorKind::Goto(_)
+            | TerminatorKind::Drop { .. }
+            | TerminatorKind::Return
+            | TerminatorKind::Unreachable => {}
+        }
+    }
+    errors
+}
+
+#[cfg(test)]
+mod inline_parameter_tests {
+    use crate::check_file;
+    use crate::test_bodies::lower;
+
+    fn check(source: &str) -> Vec<(String, String, Vec<String>)> {
+        let file = lower(source);
+        let errors = check_file(&file).err().unwrap_or_default();
+        errors
+            .into_iter()
+            .map(|e| (e.code().to_string(), e.message(), e.helps))
+            .collect()
+    }
+
+    fn assert_illegal(name: &str, source: &str) {
+        let errors = check(source);
+        assert!(
+            !errors.is_empty(),
+            "expected E5007 for inline parameter '{}' in:\n{}",
+            name,
+            source
+        );
+        assert!(
+            errors.iter().any(|(code, title, helps)| {
+                code == "E5007"
+                    && title.contains(&format!("illegal usage of inline parameter '{}'", name))
+                    && helps.iter().any(|h| h.contains("noinline"))
+            }),
+            "expected E5007 naming '{}' and 'noinline', got {:?} for:\n{}",
+            name,
+            errors,
+            source
+        );
+    }
+
+    fn assert_ok(source: &str) {
+        let errors = check(source);
+        assert!(
+            errors.is_empty(),
+            "expected no borrow errors, got {:?} for:\n{}",
+            errors,
+            source
+        );
+    }
+
+    #[test]
+    fn valid_inline_parameter_uses() {
+        assert_ok(
+            "inline fun inner(g: () -> Int): Int = g()\n\
+             inline fun innerOpt(g: (() -> Int)?): Int = if (g != null) g() else 0\n\
+             inline fun direct(f: () -> Int): Int = f()\n\
+             inline fun forward(f: () -> Int): Int = inner(f)\n\
+             inline fun forwardToOpt(f: () -> Int): Int = innerOpt(f)\n\
+             inline fun nullableCheck(f: (() -> Int)?): Int = if (f != null) f() else 0\n\
+             inline fun nullableSafeInvoke(f: (() -> Int)?): Int = f?.invoke() ?: 0\n\
+             inline fun nullableForward(f: (() -> Int)?): Int = innerOpt(f)\n",
+        );
+    }
+
+    #[test]
+    fn illegal_inline_parameter_uses_are_e5007() {
+        // Bind to local.
+        assert_illegal(
+            "f",
+            "inline fun a(f: () -> Int): Int { val g = f; return g() }\n",
+        );
+        // Return directly.
+        assert_illegal("f", "inline fun a(f: () -> Int): () -> Int = f\n");
+        // Store in class property.
+        assert_illegal(
+            "f",
+            "class Box(val cb: () -> Int)\ninline fun a(f: () -> Int): Box = Box(f)\n",
+        );
+        // Store in struct field.
+        assert_illegal(
+            "f",
+            "struct Box { val cb: () -> Int }\ninline fun a(f: () -> Int): Box = Box(f)\n",
+        );
+        // Pass to non-inline function.
+        assert_illegal(
+            "f",
+            "fun take(g: () -> Int): Int = g()\ninline fun a(f: () -> Int): Int = take(f)\n",
+        );
+        // Pass to `noinline` parameter of another inline fun.
+        assert_illegal(
+            "f",
+            "inline fun take(noinline g: () -> Int): Int = g()\ninline fun a(f: () -> Int): Int = take(f)\n",
+        );
+        // Pass to `crossinline` parameter of another inline fun.
+        assert_illegal(
+            "f",
+            "inline fun take(crossinline g: () -> Int): Int = g()\ninline fun a(f: () -> Int): Int = take(f)\n",
+        );
+        // Pass to generic parameter.
+        assert_illegal(
+            "f",
+            "fun <T> id(x: T): T = x\ninline fun a(f: () -> Int): Int = id(f)()\n",
+        );
+        // Box as Any.
+        assert_illegal(
+            "f",
+            "fun takeAny(x: Any) {}\ninline fun a(f: () -> Int) { takeAny(f) }\n",
+        );
+        // Capture in owning lambda.
+        assert_illegal(
+            "f",
+            "fun runNonInline(g: () -> Int): Int = g()\ninline fun a(f: () -> Int): Int = runNonInline { f() }\n",
+        );
+        // Capture in borrowing lambda (still a nested closure!).
+        assert_illegal(
+            "f",
+            "inline fun runInline(g: () -> Int): Int = g()\ninline fun a(f: () -> Int): Int = runInline { f() }\n",
+        );
+        // Capture in object expression.
+        assert_illegal(
+            "f",
+            "interface Runner { fun run(): Int }\ninline fun a(f: () -> Int): Int { val r = object : Runner { override fun run(): Int = f() }; return r.run() }\n",
+        );
+        // Conditional expression choosing between inline parameters.
+        assert_illegal(
+            "f",
+            "inline fun a(c: Bool, f: () -> Int, g: () -> Int): Int = (if (c) f else g)()\n",
+        );
+        // Elvis choosing a fallback for nullable inline parameter.
+        assert_illegal("f", "inline fun a(f: (() -> Int)?): Int = (f ?: { 0 })()\n");
+        // Vararg element.
+        assert_illegal(
+            "f",
+            "fun many(vararg fs: () -> Int): Int = fs[0]()\ninline fun a(f: () -> Int): Int = many(f)\n",
+        );
+        // Equality comparison on inline parameter.
+        assert_illegal(
+            "f",
+            "inline fun a(f: () -> Int, g: () -> Int): Bool = f == g\n",
+        );
+        // Dead bare read.
+        assert_illegal("f", "inline fun a(f: () -> Int) { f }\n");
+    }
+
+    #[test]
+    fn noinline_crossinline_and_non_inline_parameters_may_be_kept() {
+        assert_ok(
+            "interface Runner { fun run(): Int }\n\
+             class Box(val cb: () -> Int)\n\
+             fun take(g: () -> Int): () -> Int = g\n\
+             fun unmarked(f: () -> Int): Box { val g = f; return Box(take(g)) }\n\
+             inline fun withNoinline(noinline f: () -> Int): Box { val g = f; return Box(take(g)) }\n\
+             inline fun withCrossinline(crossinline f: () -> Int): Int {\n\
+                 val r = object : Runner { override fun run(): Int = f() }\n\
+                 val cb = { f() + r.run() }\n\
+                 return cb()\n\
+             }\n",
+        );
     }
 }

@@ -1031,8 +1031,8 @@ fn instances_of_one_generic_run_from_one_program() {
 fn closures_read_and_write_every_kind_of_captured_place() {
     let program = compile(
         "struct Pair { var a: Int, var b: Int }\n\
-         fun run(f: () -> Int): Int = f()\n\
-         fun go(f: () -> Unit) { f() }\n\
+         inline fun run(f: () -> Int): Int = f()\n\
+         inline fun go(f: () -> Unit) { f() }\n\
          fun local(n: Int): Int { var x = n; go { x += 1 }; return run { x * 10 } }\n\
          fun aggregate(p: Pair): Int = run { p.a + p.b }\n\
          fun mutable(n: Int): Int { var p = Pair(n, 0); go { p.b = p.a * 2 }; return p.b }\n\
@@ -1068,9 +1068,9 @@ fn a_closure_built_in_an_earlier_iteration_still_runs() {
 #[test]
 fn building_and_calling_closures_allocates_nothing() {
     let program = compile(
-        "fun repeat(n: Int, f: () -> Unit) { var i = 0; while (i < n) { f(); i += 1 } }\n\
+        "inline fun repeat(n: Int, f: () -> Unit) { var i = 0; while (i < n) { f(); i += 1 } }\n\
          fun double(n: Int): Int = n * 2\n\
-         fun twice(f: (Int) -> Int, x: Int): Int = f(f(x))\n\
+         inline fun twice(f: (Int) -> Int, x: Int): Int = f(f(x))\n\
          fun f(n: Int): Int { var count = 0; repeat(n) { count += twice(double, 1) }; return count }\n",
     );
     let f: IntToInt = function(&program, "main::f");
@@ -1103,7 +1103,7 @@ fn a_repointed_closure_slot_is_followed() {
 fn every_kind_of_environment_runs() {
     let program = compile(
         "struct Holder { val f: () -> Int }\n\
-         fun run(f: () -> Int): Int = f()\n\
+         inline fun run(f: () -> Int): Int = f()\n\
          fun store(f: escaping () -> Int): Int = f()\n\
          fun keep(f: escaping () -> Int): Int { val h = Holder(f); return h.f() }\n\
          fun none(): Int = store { 1 }\n\

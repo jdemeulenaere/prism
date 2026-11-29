@@ -79,7 +79,7 @@ fun take(s: String) {}
 fun greet(s: &String): Int = 1
 fun make(): String = \"x\"
 fun touch(a: &mut User, b: &mut String) {}
-fun run(f: () -> Int): Int = f()
+inline fun run(f: () -> Int): Int = f()
 ";
 
 /// The rendered errors of `body` after the declarations, which start on line 14.
@@ -104,13 +104,23 @@ E5003 cannot borrow 'x' as mutable more than once at a time @14:46 second mutabl
 
 #[test]
 fn a_mutable_capture_conflicts_with_a_read() {
-    assert_eq!(
-        check("fun f() { var u = User(\"a\"); val g = { u.name = \"z\"; 1 }; greet(u.name); run(g) }\n"),
-        "\
-E5003 cannot use 'u.name' because it is borrowed as mutable @14:65 use of borrowed 'u.name'
-  related @14:38 closure borrows 'u.name' mutably here
-  related @14:40 borrow occurs due to this use of 'u.name' in the closure
-  related @14:78 mutable borrow later used here"
+    let found = check(
+        "inline fun with(f: () -> Int, x: Int): Int = f() + x\nfun f() { var u = User(\"a\"); with({ u.name = \"z\"; 1 }, greet(u.name)) }\n",
+    );
+    assert!(
+        found.starts_with("E5003 cannot use 'u.name' because it is borrowed as mutable"),
+        "{}",
+        found
+    );
+    assert!(
+        found.contains("closure borrows 'u.name' mutably here"),
+        "{}",
+        found
+    );
+    assert!(
+        found.contains("borrow occurs due to this use of 'u.name' in the closure"),
+        "{}",
+        found
     );
 }
 
@@ -184,14 +194,12 @@ fn borrows_that_do_not_conflict() {
     );
     // Re-pointing a reference ends its old borrow.
     accept("fun f() { var a = 1; var b = 2; var r: &Int = &a; r = &b; a = 3; print(r) }\n");
-    // A closure's borrows end with its last use.
-    accept(
-        "fun f() { var u = User(\"a\"); val k = { u.name = \"z\"; 1 }; run(k); u.name = \"b\" }\n",
-    );
+    // A borrowing closure's borrows end when the inline call returns.
+    accept("fun f() { var u = User(\"a\"); run { u.name = \"z\"; 1 }; u.name = \"b\" }\n");
 }
 
-/// references: "Escaping closures own their captures", "Escaping Function Values Hold No
-/// Borrows" and "Escaping Parameters Keep Function Values" (`escaping-closures`).
+/// references: "A Lambda Borrows Only as the Argument of an Inline Parameter",
+/// "Inline Parameters Are Called, Not Kept", and non-inline parameters are keepable.
 #[test]
 fn escaping_closures_own_their_captures_and_hold_no_borrows() {
     accept("fun f(s: String): () -> Int = { greet(s) }\n");
@@ -202,68 +210,67 @@ fn escaping_closures_own_their_captures_and_hold_no_borrows() {
     // (`path-captures`, D4).
     accept("fun n(r: &Int): () -> Int = { r }\n");
     accept("fun o(r: &Int): Button = Button({ r + 1 })\n");
-    assert_eq!(
-        check("fun f(r: &String): () -> Int = { greet(r) }\n"),
-        "\
-E5007 a closure that captures the reference 'r' cannot escape @14:32 returned here
-  related @14:40 'r' is captured here
-  note: a closure that escapes owns what it captures, and a reference cannot be owned
-  help: pass the value 'r' refers to instead of a reference"
-    );
-    let stored = check("fun g(r: &String): Button = Button({ greet(r) + 1 })\n");
+    // Unmarked function parameters may be kept directly (`shared-function-values` D4).
+    accept("fun k(p: () -> Int): () -> Int = p\n");
+    // An inline parameter cannot be returned (`E5007` with help naming `noinline`).
+    let inline_param = check("inline fun k(p: () -> Int): () -> Int = p\n");
     assert!(
-        stored.starts_with(
-            "E5007 a closure that captures the reference 'r' cannot escape @14:36 stored in a field here"
-        ),
+        inline_param.starts_with("E5007 illegal usage of inline parameter 'p'")
+            && inline_param.contains("noinline"),
         "{}",
-        stored
-    );
-    let parameter = check("fun k(p: () -> Int): () -> Int = p\n");
-    assert_eq!(
-        parameter,
-        "\
-E5007 the parameter 'p' cannot escape @14:34 returned here
-  related @14:7 'p' is a parameter here
-  note: an unmarked function-typed parameter may borrow its caller's variables
-  help: declare it as 'p: escaping () -> Int' if the function may keep it"
+        inline_param
     );
 }
 
 /// references: "A closure borrowing a field leaves the others free" and "A closure writing
-/// through a mutable reference leaves the other fields free" (`path-captures`): a closure
-/// borrows the paths it captures, which conflict only with overlapping places.
+/// through a mutable reference leaves the other fields free" (`path-captures`): a borrowing
+/// closure borrows the paths it captures, which conflict only with overlapping places.
 #[test]
 fn closures_borrow_disjoint_paths() {
-    accept("fun f() { var o = Order(User(\"a\"), \"b\"); val g = { o.email = \"z\"; 1 }; greet(o.user.name); o.user.name = \"c\"; run(g) }\n");
-    accept("fun f() { var o = Order(User(\"a\"), \"b\"); val g = { greet(o.email) }; o.user.name = \"c\"; greet(o.email); run(g) }\n");
-    assert_eq!(
-        check("fun f() { var o = Order(User(\"a\"), \"b\"); val g = { o.user.name = \"z\"; 1 }; touch(&mut o.user, &mut o.email); run(g) }\n"),
-        "\
-E5003 cannot borrow 'o.user' as mutable because 'o.user.name' is borrowed as mutable @14:82 second mutable borrow occurs here
-  related @14:50 closure borrows 'o.user.name' mutably here
-  related @14:52 borrow occurs due to this use of 'o.user.name' in the closure
-  related @14:114 first borrow later used here"
+    accept(
+        "inline fun pair(a: () -> Int, b: () -> Int): Int = a() + b()\n\
+         fun f() { var o = Order(User(\"a\"), \"b\"); pair({ o.email = \"z\"; 1 }, { greet(o.user.name); o.user.name = \"c\"; 1 }) }\n",
+    );
+    accept(
+        "inline fun pair(a: () -> Int, b: () -> Int): Int = a() + b()\n\
+         fun f() { var o = Order(User(\"a\"), \"b\"); pair({ greet(o.email) }, { o.user.name = \"c\"; greet(o.email) }) }\n",
+    );
+    let conflict = check(
+        "inline fun withUnit(f: () -> Int, u: Unit): Int = f()\n\
+         fun f() { var o = Order(User(\"a\"), \"b\"); withUnit({ o.user.name = \"z\"; 1 }, touch(&mut o.user, &mut o.email)) }\n",
+    );
+    assert!(
+        conflict.starts_with(
+            "E5003 cannot borrow 'o.user' as mutable because 'o.user.name' is borrowed as mutable"
+        ) && conflict.contains("closure borrows 'o.user.name' mutably here"),
+        "{}",
+        conflict
     );
     assert!(check(
-        "fun f() { var o = Order(User(\"a\"), \"b\"); val g = { greet(o.email) }; o.email = \"c\"; run(g) }\n"
+        "inline fun pair(a: () -> Int, b: () -> Int): Int = a() + b()\n\
+         fun f() { var o = Order(User(\"a\"), \"b\"); pair({ greet(o.email) }, { o.email = \"c\"; 1 }) }\n"
     )
-    .starts_with("E5004 cannot assign to 'o.email' because it is borrowed"));
+    .starts_with("E5003 cannot borrow 'o.email' as mutable because it is also borrowed as shared"));
 }
 
-/// A closure writing a field through a `val` mutable reference borrows that path only, and a
-/// `var` reference is captured whole, so re-pointing it conflicts (D1 of `path-captures`).
+/// A borrowing closure writing a field through a `val` mutable reference borrows that path only,
+/// and a `var` reference is captured whole, so re-pointing it conflicts (D1 of `path-captures`).
 #[test]
 fn paths_through_references() {
-    let declarations = "struct P { var x: Int, var y: Int }\nfun run(f: () -> Int): Int = f()\n";
+    let declarations = "struct P { var x: Int, var y: Int }\ninline fun pair(a: () -> Int, b: () -> Int): Int = a() + b()\n";
     passes(&format!(
-        "{}fun f(r: &mut P): Int {{ val g = {{ r.x += 1; r.x }}; r.y = 5; return run(g) }}\n",
+        "{}fun f(r: &mut P): Int = pair({{ r.x += 1; r.x }}, {{ r.y = 5; r.y }})\n",
         declarations
     ));
     let found = rendered(&format!(
-        "{}fun f(a: &P, b: &P): Int {{ var r = a; val g = {{ r.x }}; r = b; return run(g) }}\n",
+        "{}fun f(a: &P, b: &P): Int {{ var r = a; return pair({{ r.x }}, {{ r = b; r.x }}) }}\n",
         declarations
     ));
-    assert!(found.starts_with("E5004 cannot assign to 'r'"), "{}", found);
+    assert!(
+        found.starts_with("E5003 cannot borrow 'r' as mutable"),
+        "{}",
+        found
+    );
 }
 
 #[test]

@@ -223,6 +223,7 @@ impl TypeChecker {
                     arguments,
                     call.recorded.to_vec(),
                     kinds.clone(),
+                    prism_typed_tree::InlineParameters::NONE,
                     Vec::new(),
                     order,
                     false,

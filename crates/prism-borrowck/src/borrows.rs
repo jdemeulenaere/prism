@@ -112,11 +112,15 @@ impl BorrowSet {
                 carrier_index[local.index()] = Some(carriers.len());
                 carriers.push(local);
             }
-            // An `escaping` argument holds no borrow of the caller's (D4 of
-            // `escaping-closures`), so it has no input.
+            // An argument or capture holds a borrow input only when it is a reference, a keeper
+            // (`@Keeper`), an inline parameter of an `inline fun` (`shared-function-values` D4),
+            // or a function parameter whose return type contains a reference (for `returns.rs`
+            // `E5009`). Every other function parameter is an owning closure with no caller borrow.
             if matches!(declaration.kind, LocalKind::Argument | LocalKind::Capture)
-                && !declaration.parameter_kind.is_escaping()
-                && places::carries_loans(&declaration.ty, &file.types)
+                && (places::is_input_borrow(&declaration.ty)
+                    || places::contains_keeper(&declaration.ty, &file.types)
+                    || declaration.is_inline_parameter
+                    || function_returns_reference(&declaration.ty))
             {
                 input_index[local.index()] = Some(inputs.len());
                 inputs.push(local);
@@ -324,6 +328,18 @@ impl BorrowSet {
     }
 }
 
+/// Whether `ty` is a function type (or nullable/box/share of one) whose return type contains a
+/// reference: calling such a parameter yields an untied borrow (`E5009` in `returns.rs`).
+fn function_returns_reference(ty: &prism_typed_tree::Type) -> bool {
+    match ty {
+        prism_typed_tree::Type::Fn { ret, .. } => ret.contains_reference(),
+        prism_typed_tree::Type::Nullable(inner)
+        | prism_typed_tree::Type::Heap(inner)
+        | prism_typed_tree::Type::Rc(inner) => function_returns_reference(inner),
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -339,7 +355,7 @@ mut fun Stack.push(n: Int) {}
 fun Stack.size(): Int = count
 fun bump(r: &mut Int) {}
 fun show(n: (&String)?) {}
-fun run(f: () -> Int): Int = f()
+inline fun run(f: () -> Int): Int = f()
 ";
 
     /// The loans of `f` in `source`, as `(kind, mutable)`, and the borrow set.
@@ -406,7 +422,7 @@ fun run(f: () -> Int): Int = f()
     #[test]
     fn closure_captures_and_function_inputs() {
         let (found, set) = loans(
-            "fun f(g: () -> Int) { var u = Holder(Inner(1)); run { u.inner = Inner(2); 1 } }\n",
+            "inline fun f(g: () -> Int) { var u = Holder(Inner(1)); run { u.inner = Inner(2); 1 } }\n",
         );
         let closure = match found[0].0 {
             LoanKind::Capture {
@@ -434,7 +450,9 @@ fun run(f: () -> Int): Int = f()
 
     #[test]
     fn every_loan_carrying_argument_holds_an_input() {
-        let (_, set) = loans("fun f(a: &Int, s: &mut &Int, g: () -> Int, n: Int) {}\n");
+        let (_, set) = loans(
+            "inline fun f(a: &Int, s: &mut &Int, g: () -> Int, noinline h: () -> Int, n: Int) {}\n",
+        );
         assert_eq!(set.inputs, vec![LocalId(1), LocalId(2), LocalId(3)]);
     }
 }

@@ -735,12 +735,12 @@ fn verify_counted_catches_r3_move_while_borrow_aliased() {
             return r.value + d.tag
         }
 
+        inline fun combine(f: () -> Int, d: Dropper): Int = f() + d.tag
+
         fun caseC(): Int {
             val l = Outer(Inner(53))
             val r: &Inner = &l.inner
-            val f = { r.value }
-            val d = Dropper(l)
-            return f() + d.tag
+            return combine({ r.value }, Dropper(l))
         }
 
         fun caseD(): Int {
@@ -1440,17 +1440,20 @@ fn counted_mir_callee_hold_does_not_promote_borrowing_closure() {
     let source = r#"
 class Holder(var f: escaping () -> Int)
 
+inline fun apply(f: () -> Int): Int = f()
+
 fun callRef(r: &(() -> Int)): Int = r()
 
 fun callMutRef(r: &mut (() -> Int)): Int = r()
 
 fun runAll(): Int {
     var acc = 10
-    val borrow = {
+    val a = apply {
         acc = acc + 5
         acc
     }
-    val a = callRef(&borrow)
+    val owned = { acc }
+    val _d = callRef(&owned)
 
     val h = Holder({ 0 })
     val s = "heap" + "!"
@@ -1469,12 +1472,8 @@ fun runAll(): Int {
         let counted = count_file(&mir, &mode, &Decisions::default());
         let run_all_body = &counted.bodies[body_id(&counted, "runAll")];
         let closure_locals = prism_mir::counts::classify_closure_locals(&counted, run_all_body);
-        let borrowing = prism_mir::counts::borrowing_function_locals(
-            &counted,
-            run_all_body,
-            &closure_locals,
-            !prism_mir::counts::has_external_fn_call(run_all_body),
-        );
+        let borrowing =
+            prism_mir::counts::borrowing_function_locals(&counted, run_all_body, &closure_locals);
         assert!(
             borrowing.iter().any(|&flag| flag),
             "expected a genuine borrowing closure local in runAll:\n{}",

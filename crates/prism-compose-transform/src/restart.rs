@@ -24,6 +24,7 @@ fn local(ty: Type, kind: LocalKind, name: Option<String>, span: Span) -> LocalDe
         name,
         binding: None,
         parameter_kind: ParameterKind::Plain,
+        is_inline_parameter: false,
         span,
         scope_rank: 0,
     }
@@ -94,6 +95,7 @@ pub(crate) fn restart_body(
                 arguments: vec![copy(composer)],
                 parameters: vec![Type::Long],
                 parameter_kinds: vec![ParameterKind::Plain],
+                inline_parameters: prism_mir::InlineParameters::NONE,
                 type_arguments: Vec::new(),
                 destination: Place::local(*local),
                 target: Some(prism_mir::BlockId((index + 1) as u32)),
@@ -157,6 +159,7 @@ pub(crate) fn restart_body(
             arguments,
             parameters,
             parameter_kinds,
+            inline_parameters: prism_mir::InlineParameters::NONE,
             type_arguments,
             destination: Place::return_place(),
             target: Some(prism_mir::BlockId((call_block + 1) as u32)),

@@ -411,6 +411,7 @@ impl Builder<'_> {
         let parameters = call.parameters.iter().map(|(_, ty)| ty.clone()).collect();
         let destination = self.destination_or_temporary(destination, ty, span);
         self.call_access_scope = access_scope;
+        self.call_inline_parameters = call.inline_parameters.clone();
         self.emit_call(
             callee,
             arguments,
@@ -440,6 +441,7 @@ impl Builder<'_> {
         span: Span,
     ) {
         let access_scope = self.call_access_scope.take();
+        let inline_parameters = std::mem::take(&mut self.call_inline_parameters);
         if self.current.is_none() {
             return;
         }
@@ -489,6 +491,7 @@ impl Builder<'_> {
             arguments,
             parameters,
             parameter_kinds,
+            inline_parameters,
             type_arguments,
             destination: destination.clone(),
             target,
@@ -1063,6 +1066,7 @@ impl<'a> Builder<'a> {
                 Some(parameter),
                 local.span,
             );
+            builder.locals[argument].is_inline_parameter = local.is_inline_parameter;
             builder
                 .bindings
                 .insert(parameter, Self::deref(Place::local(argument)));

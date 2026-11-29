@@ -461,6 +461,9 @@ pub fn format_type_error(path: &Path, source: Option<&str>, err: &TypeError) -> 
             }
             out.push_str(&format!("   = help: {}\n", help));
         }
+        TypeError::OwningLambdaCapturesReference { help, .. } => {
+            out.push_str(&format!("   = help: {}\n", help));
+        }
         TypeError::ImmutabilityViolation {
             help: Some(help), ..
         }

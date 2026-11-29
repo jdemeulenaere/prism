@@ -196,7 +196,7 @@ mod tests {
 struct User { var name: String }
 fun greet(s: &String): Int = 1
 fun bump(r: &mut Int) {}
-fun run(f: () -> Int): Int = f()
+inline fun run(f: () -> Int): Int = f()
 ";
 
     fn modes_in(body: &str) -> Vec<CaptureMode> {

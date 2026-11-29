@@ -32,12 +32,12 @@
 
 use crate::durability::{Durability, Step, StepKind};
 use crate::error::{CaptureRefusal, TypeError};
-use prism_ast::{ParameterKind, Span};
+use prism_ast::Span;
 use prism_typed_tree::{
-    Argument, ArgumentKeep, BindingMode, Body, BuiltinFunction, Callee, Capture, CaptureMode,
-    CaptureProjection, ConstructKind, ExpressionId, ExpressionKind, ForIteration, LocalId,
-    LocalKind, OwnershipReason, OwnershipReasonKind, Pattern, StatementId, StatementKind, Type,
-    TypeTable, Widening, WideningReason,
+    Argument, ArgumentKeep, BindingMode, Body, Callee, Capture, CaptureMode, CaptureProjection,
+    CoercionKind, ExpressionId, ExpressionKind, ForIteration, LocalId, LocalKind, OwnershipReason,
+    OwnershipReasonKind, Pattern, StatementId, StatementKind, Type, TypeTable, Widening,
+    WideningReason,
 };
 use std::collections::HashSet;
 
@@ -63,53 +63,22 @@ struct ClosureInfo<'a> {
     captures: &'a [Capture],
 }
 
-/// One block-like scope: its interval in a walk that numbers entries and exits, so that a scope
-/// encloses another exactly when its interval contains the other's.
-#[derive(Clone, Copy)]
-struct Scope {
-    enter: u32,
-    exit: u32,
-}
-
-/// The outermost place a node may be stored in: the smallest interval containing the scopes of
-/// every binding it reaches along source edges, with the store into the outermost of them.
-#[derive(Clone, Copy)]
-struct Extent {
-    enter: u32,
-    exit: u32,
-    witness: Span,
-}
-
-impl Extent {
-    fn join(self, other: Extent) -> Extent {
-        Extent {
-            enter: self.enter.min(other.enter),
-            exit: self.exit.max(other.exit),
-            witness: if other.enter < self.enter {
-                other.witness
-            } else {
-                self.witness
-            },
-        }
-    }
-}
-
 struct Graph<'a> {
     body: &'a Body,
     types: &'a TypeTable,
     local_count: usize,
-    /// The scope that declares each local; the function's own scope by default.
-    local_scope: Vec<u32>,
-    scopes: Vec<Scope>,
-    scope_stack: Vec<u32>,
-    clock: u32,
     /// The closure index of each closure expression, `NONE` for other expressions.
     closure_of: Vec<u32>,
     closures: Vec<ClosureInfo<'a>>,
     closure_stack: Vec<usize>,
     in_default: bool,
-    /// Source edges: (source, binding, the store's span).
+    /// Closure expressions written directly as the argument of an inline parameter
+    /// (`shared-function-values` D5): the only closures that borrow their captures.
+    borrowing_closures: HashSet<ExpressionId>,
+    /// Source edges: (source, binding, the store's span), recorded only when `durability` is
+    /// present (for legacy kept closures until Group 5 removes `CaptureMode::Pointer`).
     edges: Vec<(Node, LocalId, Span)>,
+    /// Legacy kept-by-composition roots, recorded only when `durability` is present.
     roots: Vec<(Node, OwnershipReason)>,
     /// A buffer for [`Graph::tops`].
     scratch: Vec<(Node, Span)>,
@@ -189,11 +158,13 @@ pub(crate) fn decide_captures(
     for decision in decisions {
         errors.extend(decision.errors);
         if let ExpressionKind::Closure {
+            is_borrowing,
             captures,
             ownership_reason,
             ..
         } = &mut body.expressions[decision.expression].kind
         {
+            *is_borrowing = decision.is_borrowing;
             *captures = decision.captures;
             *ownership_reason = decision.reason;
         }
@@ -203,6 +174,7 @@ pub(crate) fn decide_captures(
 
 struct Decision {
     expression: ExpressionId,
+    is_borrowing: bool,
     captures: Vec<Capture>,
     reason: Option<OwnershipReason>,
     errors: Vec<TypeError>,
@@ -219,14 +191,11 @@ impl<'a> Graph<'a> {
             body,
             types,
             local_count,
-            local_scope: vec![0; local_count],
-            scopes: Vec::new(),
-            scope_stack: Vec::new(),
-            clock: 0,
             closure_of: vec![NONE; body.expressions.len()],
             closures: Vec::new(),
             closure_stack: Vec::new(),
             in_default: false,
+            borrowing_closures: HashSet::new(),
             edges: Vec::new(),
             roots: Vec::new(),
             scratch: Vec::new(),
@@ -441,23 +410,24 @@ impl<'a> Graph<'a> {
     /// `shared-function-values`): its type has a word form and can be copied or shared out of
     /// the cell without moving.
     fn can_be_cell(&self, ty: &Type) -> bool {
-        self.types.has_word_form(ty) && (self.types.is_copy(ty) || ty.is_shared_value())
+        !ty.contains_reference()
+            && self.types.has_word_form(ty)
+            && (self.types.is_copy(ty) || ty.is_shared_value())
     }
 
-    fn enter_scope(&mut self) {
-        let index = self.scopes.len() as u32;
-        self.scopes.push(Scope {
-            enter: self.clock,
-            exit: 0,
-        });
-        self.clock += 1;
-        self.scope_stack.push(index);
-    }
-
-    fn exit_scope(&mut self) {
-        let index = self.scope_stack.pop().expect("an open scope");
-        self.scopes[index as usize].exit = self.clock;
-        self.clock += 1;
+    /// Unwraps only a temporary or harmless nullable/subtype coercion wrapping a lambda written
+    /// directly as an argument of an inline parameter (`shared-function-values` D5).
+    fn direct_inline_closure(&self, mut id: ExpressionId) -> ExpressionId {
+        loop {
+            match &self.body.expressions[id].kind {
+                ExpressionKind::Temporary { value } => id = *value,
+                ExpressionKind::Coerce {
+                    value,
+                    kind: CoercionKind::WrapNullable | CoercionKind::Subtype,
+                } => id = *value,
+                _ => return id,
+            }
+        }
     }
 
     fn declare(&mut self, local: LocalId) {
@@ -467,9 +437,6 @@ impl<'a> Graph<'a> {
             .map_or(NONE, |&closure| closure as u32);
         if let Some(slot) = self.declared_in.get_mut(local.0 as usize) {
             *slot = closure;
-        }
-        if let Some(slot) = self.local_scope.get_mut(local.0 as usize) {
-            *slot = *self.scope_stack.last().expect("an open scope");
         }
     }
 
@@ -603,8 +570,12 @@ impl<'a> Graph<'a> {
         }
     }
 
-    /// Records the value `id` as written at an owning position of `kind`.
-    fn own(&mut self, id: ExpressionId, kind: OwnershipReasonKind) {
+    /// Records a legacy composition-kept root when `durability` is present (Group 4 bridge until
+    /// Group 5 removes `CaptureMode::Pointer`).
+    fn own_kept(&mut self, id: ExpressionId, kind: OwnershipReasonKind) {
+        if self.durability.is_none() {
+            return;
+        }
         let mut tops = std::mem::take(&mut self.scratch);
         self.tops(id, &mut tops);
         for &(node, span) in &tops {
@@ -614,9 +585,10 @@ impl<'a> Graph<'a> {
         self.scratch = tops;
     }
 
-    /// Records the value `id` as stored into binding `local` by the store at `span`.
+    /// Records the value `id` as stored into binding `local` by the store at `span`, only when
+    /// `durability` is present (for legacy kept-by-composition propagation).
     fn store(&mut self, id: ExpressionId, local: LocalId, span: Span) {
-        if !self.holds_function(local) {
+        if self.durability.is_none() || !self.holds_function(local) {
             return;
         }
         let mut tops = std::mem::take(&mut self.scratch);
@@ -628,25 +600,16 @@ impl<'a> Graph<'a> {
         self.scratch = tops;
     }
 
-    fn walk_body(&mut self, kind: BodyKind) {
-        self.enter_scope();
-        // Parameters and the receiver are declared in the function's own scope, scope 0.
+    fn walk_body(&mut self, _kind: BodyKind) {
         let defaults: Vec<ExpressionId> = self.body.defaults.iter().flatten().copied().collect();
         for default in defaults {
             self.in_default = true;
-            self.own(default, OwnershipReasonKind::Returned);
             self.expression(default);
             self.in_default = false;
         }
         if let Some(value) = self.body.value {
-            let reason = match kind {
-                BodyKind::Function => OwnershipReasonKind::Returned,
-                BodyKind::TopLevelValue => OwnershipReasonKind::TopLevelValue,
-            };
-            self.own(value, reason);
             self.expression(value);
         }
-        self.exit_scope();
     }
 
     fn expression(&mut self, id: ExpressionId) {
@@ -661,14 +624,12 @@ impl<'a> Graph<'a> {
             ExpressionKind::Block {
                 statements, tail, ..
             } => {
-                self.enter_scope();
                 for statement in statements {
                     self.statement(*statement);
                 }
                 if let Some(tail) = tail {
                     self.expression(*tail);
                 }
-                self.exit_scope();
             }
             ExpressionKind::Closure {
                 parameters,
@@ -676,16 +637,13 @@ impl<'a> Graph<'a> {
                 ..
             } => {
                 let node = self.closure_node(id);
-                self.enter_scope();
                 // The closure declares its parameters: they are none of its captures.
                 self.closure_stack.push(node - self.local_count);
                 for parameter in parameters {
                     self.declare(*parameter);
                 }
-                self.own(*closure_body, OwnershipReasonKind::Returned);
                 self.expression(*closure_body);
                 self.closure_stack.pop();
-                self.exit_scope();
             }
             ExpressionKind::When {
                 subject, branches, ..
@@ -694,17 +652,17 @@ impl<'a> Graph<'a> {
                     self.expression(*subject);
                 }
                 for branch in branches {
-                    self.enter_scope();
                     let mut children = Vec::new();
                     for pattern in &branch.patterns {
                         for (local, _) in pattern.bindings() {
                             self.declare(local);
                         }
-                        // A binding of the whole subject, or of a nullable subject's payload,
-                        // by value holds what the subject holds.
-                        if let (Some(subject), Some(local)) = (subject, whole_binding(pattern)) {
-                            let span = self.body.expressions[*subject].span;
-                            self.store(*subject, local, span);
+                        if self.durability.is_some() {
+                            if let (Some(subject), Some(local)) = (subject, whole_binding(pattern))
+                            {
+                                let span = self.body.expressions[*subject].span;
+                                self.store(*subject, local, span);
+                            }
                         }
                         pattern.expressions(&mut children);
                     }
@@ -715,7 +673,6 @@ impl<'a> Graph<'a> {
                         self.expression(guard);
                     }
                     self.expression(branch.body);
-                    self.exit_scope();
                 }
             }
             ExpressionKind::Call(call) => {
@@ -726,70 +683,42 @@ impl<'a> Graph<'a> {
                     let Argument::Written(value) = argument else {
                         continue;
                     };
-                    // A function value the composition keeps (D4 and D12 of
-                    // `composable-arguments-outlive`), lent from its temporary.
-                    if call.keep(index) == Some(ArgumentKeep::Moved) {
-                        let kept = self.kept_value(*value);
-                        self.own(kept, OwnershipReasonKind::KeptByComposition);
+                    // D5 of `shared-function-values`: a lambda written directly as the argument
+                    // of an inline parameter borrows its captures; every other lambda owns them.
+                    if call.is_inline_parameter(index) {
+                        let direct = self.direct_inline_closure(*value);
+                        if matches!(
+                            self.body.expressions[direct].kind,
+                            ExpressionKind::Closure { .. }
+                        ) {
+                            self.borrowing_closures.insert(direct);
+                        }
                         self.expression(*value);
                         continue;
                     }
-                    // A composition's content, which it owns (D13 of
-                    // `composable-arguments-outlive`).
-                    let content = self.unwrapped(*value);
-                    if self
-                        .durability
-                        .is_some_and(|durability| durability.is_content(content))
-                    {
-                        self.own(content, OwnershipReasonKind::ContentOfComposition);
-                        self.expression(*value);
-                        continue;
-                    }
-                    let kind = if call.callee == Callee::Builtin(BuiltinFunction::HeapAllocate) {
-                        Some(OwnershipReasonKind::StoredInBox)
-                    } else if call.callee == Callee::Builtin(BuiltinFunction::RcAllocate) {
-                        Some(OwnershipReasonKind::StoredInShare)
-                    } else if call
-                        .parameter_kinds
-                        .get(index)
-                        .is_some_and(|kind| *kind == ParameterKind::Escaping)
-                    {
-                        Some(OwnershipReasonKind::PassedToEscapingParameter)
-                    } else if call
-                        .parameters
-                        .get(index)
-                        .is_some_and(|(_, ty)| ty.mentions_parameter_outside_functions())
-                    {
-                        Some(OwnershipReasonKind::PassedToGenericParameter)
-                    } else {
-                        None
-                    };
-                    if let Some(kind) = kind {
-                        self.own(*value, kind);
+                    if self.durability.is_some() {
+                        // A function value the composition keeps (D4 and D12 of
+                        // `composable-arguments-outlive`), lent from its temporary.
+                        if call.keep(index) == Some(ArgumentKeep::Moved) {
+                            let kept = self.kept_value(*value);
+                            self.own_kept(kept, OwnershipReasonKind::KeptByComposition);
+                            self.expression(*value);
+                            continue;
+                        }
+                        // A composition's content, which it owns (D13 of
+                        // `composable-arguments-outlive`).
+                        let content = self.unwrapped(*value);
+                        if self
+                            .durability
+                            .is_some_and(|durability| durability.is_content(content))
+                        {
+                            self.own_kept(content, OwnershipReasonKind::ContentOfComposition);
+                            self.expression(*value);
+                            continue;
+                        }
                     }
                     self.expression(*value);
                 }
-            }
-            ExpressionKind::Construct { kind, fields, .. } => {
-                let reason = match kind {
-                    ConstructKind::Struct(_) => OwnershipReasonKind::StoredInField,
-                    ConstructKind::Variant { .. } => OwnershipReasonKind::StoredInPayload,
-                };
-                for field in fields {
-                    // A field left out takes its default, made by its generator.
-                    let Argument::Written(value) = field.value else {
-                        continue;
-                    };
-                    self.own(value, reason.clone());
-                    self.expression(value);
-                }
-            }
-            ExpressionKind::Return { value: Some(value) } => {
-                self.own(*value, OwnershipReasonKind::Returned);
-                self.expression(*value);
-            }
-            ExpressionKind::Throw { value } => {
-                self.expression(*value);
             }
             ExpressionKind::Borrow {
                 mutable: true,
@@ -798,12 +727,6 @@ impl<'a> Graph<'a> {
             } => {
                 self.written(*place);
                 self.expression(*place);
-            }
-            ExpressionKind::Coerce { value, kind } => {
-                if matches!(kind, prism_typed_tree::CoercionKind::Box) {
-                    self.own(*value, OwnershipReasonKind::StoredInBox);
-                }
-                self.expression(*value);
             }
             // The other nodes, visited without allocating their list of children.
             ExpressionKind::Field { base: child, .. }
@@ -814,12 +737,15 @@ impl<'a> Graph<'a> {
             // the cast to its capture (D10 of `smart-casts`).
             | ExpressionKind::SmartCast { place: child }
             | ExpressionKind::Temporary { value: child }
+            | ExpressionKind::Coerce { value: child, .. }
             | ExpressionKind::Move { place: child }
             | ExpressionKind::Copy { place: child }
             | ExpressionKind::Share { place: child }
             | ExpressionKind::Borrow { place: child, .. }
             | ExpressionKind::SafeNavigation { chain: child, .. }
-            | ExpressionKind::Unary { operand: child, .. } => self.expression(*child),
+            | ExpressionKind::Unary { operand: child, .. }
+            | ExpressionKind::Throw { value: child } => self.expression(*child),
+            ExpressionKind::Return { value: Some(child) } => self.expression(*child),
             ExpressionKind::Range {
                 start: left,
                 end: right,
@@ -868,14 +794,9 @@ impl<'a> Graph<'a> {
             }
             StatementKind::Assign { target, value, .. } => {
                 self.written(*target);
-                match self.assigned_binding(*target) {
-                    AssignTarget::Binding(local) => self.store(*value, local, statement.span),
-                    AssignTarget::CapturedBinding => {
-                        self.own(*value, OwnershipReasonKind::AssignedToCapturedVariable)
-                    }
-                    AssignTarget::Field => self.own(*value, OwnershipReasonKind::StoredInField),
-                    AssignTarget::ThroughReference => {
-                        self.own(*value, OwnershipReasonKind::WrittenThroughReference)
+                if self.durability.is_some() {
+                    if let Some(local) = self.assigned_binding(*target) {
+                        self.store(*value, local, statement.span);
                     }
                 }
                 self.expression(*target);
@@ -888,7 +809,6 @@ impl<'a> Graph<'a> {
                 body: loop_body,
             } => {
                 self.expression(*iterable);
-                self.enter_scope();
                 // The hidden locals of Kotlin's protocol (D6 of `kotlin-collections`).
                 if let ForIteration::Protocol(protocol) = iteration {
                     for local in protocol.locals() {
@@ -900,7 +820,6 @@ impl<'a> Graph<'a> {
                 }
                 self.declare(*variable);
                 self.expression(*loop_body);
-                self.exit_scope();
             }
             StatementKind::Destructure { pattern, value } => {
                 for (local, _) in pattern.bindings() {
@@ -922,9 +841,8 @@ impl<'a> Graph<'a> {
         }
     }
 
-    /// What an assignment's target is: a whole binding (captured by the closure being walked or
-    /// not), a field path or a place reached through a reference or box.
-    fn assigned_binding(&self, target: ExpressionId) -> AssignTarget {
+    /// The whole non-captured local binding an assignment targets, if any.
+    fn assigned_binding(&self, target: ExpressionId) -> Option<LocalId> {
         match &self.body.expressions[target].kind {
             ExpressionKind::Local(local) => {
                 let captured = self.closure_stack.last().is_some_and(|&closure| {
@@ -933,149 +851,67 @@ impl<'a> Graph<'a> {
                         .iter()
                         .any(|c| c.local == *local)
                 });
-                if captured {
-                    AssignTarget::CapturedBinding
-                } else {
-                    AssignTarget::Binding(*local)
-                }
+                (!captured).then_some(*local)
             }
-            ExpressionKind::Deref { .. } => AssignTarget::ThroughReference,
             ExpressionKind::SmartCast { place } => self.assigned_binding(*place),
-            ExpressionKind::Field { base, .. } => {
-                // A field reached through a reference is written through it.
-                let mut base = *base;
-                loop {
-                    match &self.body.expressions[base].kind {
-                        ExpressionKind::Field { base: inner, .. } => base = *inner,
-                        ExpressionKind::Deref { .. } => return AssignTarget::ThroughReference,
-                        _ => return AssignTarget::Field,
-                    }
-                }
-            }
-            _ => AssignTarget::Field,
+            _ => None,
         }
     }
 
     // --- Deciding
 
     fn decide(mut self) -> (Vec<Decision>, HashSet<LocalId>) {
-        let node_count = self.local_count + self.closures.len();
-        // Sources of each binding (backwards) and bindings of each source (forwards), as
-        // compressed adjacency lists.
-        let mut sources_start = vec![0usize; node_count + 1];
-        let mut targets_start = vec![0usize; node_count + 1];
-        for &(source, binding, _) in &self.edges {
-            sources_start[binding.0 as usize + 1] += 1;
-            targets_start[source + 1] += 1;
-        }
-        for index in 0..node_count {
-            sources_start[index + 1] += sources_start[index];
-            targets_start[index + 1] += targets_start[index];
-        }
-        let mut sources = vec![0usize; self.edges.len()];
-        let mut targets = vec![(0usize, Span::dummy()); self.edges.len()];
-        let mut source_fill = sources_start.clone();
-        let mut target_fill = targets_start.clone();
-        for &(source, binding, span) in &self.edges {
-            let binding = binding.0 as usize;
-            sources[source_fill[binding]] = source;
-            source_fill[binding] += 1;
-            targets[target_fill[source]] = (binding, span);
-            target_fill[source] += 1;
-        }
-
-        // Escaping nodes, each with the reason of the first root in source order reaching it, as
-        // an index into `reasons`.
-        let mut escaping: Vec<u32> = vec![NONE; node_count];
-        let roots = std::mem::take(&mut self.roots);
-        let (mut kept_roots, mut roots): (Vec<_>, Vec<_>) =
-            roots.into_iter().partition(|(_, reason)| {
-                matches!(
-                    reason.kind,
-                    OwnershipReasonKind::KeptByComposition
-                        | OwnershipReasonKind::ContentOfComposition
-                )
-            });
-        let mut reasons: Vec<OwnershipReason> = Vec::new();
-        self.search(
-            &mut roots,
-            &mut escaping,
-            &mut reasons,
-            &sources_start,
-            &sources,
-        );
-        // The roots the composition keeps last: a closure they alone mark is kept, and so is a
-        // closure such a closure captures, which it keeps with it (D7 of
-        // `composable-arguments-outlive`).
-        let before_kept = escaping.clone();
-        self.search(
-            &mut kept_roots,
-            &mut escaping,
-            &mut reasons,
-            &sources_start,
-            &sources,
-        );
-        // A closure kept through another one owns its captures as the composition keeps them.
-        let kept_reasons: Vec<Option<OwnershipReason>> = (0..self.closures.len())
-            .map(|index| {
-                let node = self.local_count + index;
-                (before_kept[node] == NONE && escaping[node] != NONE).then(|| {
-                    let found = &reasons[escaping[node] as usize];
-                    let kind = match found.kind {
-                        OwnershipReasonKind::ContentOfComposition => {
-                            OwnershipReasonKind::ContentOfComposition
-                        }
-                        _ => OwnershipReasonKind::KeptByComposition,
-                    };
-                    OwnershipReason {
-                        span: found.span,
-                        kind,
-                    }
-                })
-            })
-            .collect();
-
-        // Closures that outlive a captured binding own it.
-        let extents = self.extents(node_count, &targets_start, &targets);
-        // Whether each capture is owned because its closure outlives it, per closure.
-        let mut outlived: Vec<Vec<bool>> = Vec::with_capacity(self.closures.len());
-        let mut outlived_reasons: Vec<Option<OwnershipReason>> = vec![None; self.closures.len()];
-        let mut second_roots = Vec::new();
-        for (index, closure) in self.closures.iter().enumerate() {
-            let node = self.local_count + index;
-            let mut owned = vec![false; closure.captures.len()];
-            if escaping[node] == NONE {
-                if let Some(extent) = extents[node] {
-                    for (position, capture) in closure.captures.iter().enumerate() {
-                        let scope =
-                            self.scopes[self.local_scope[capture.local.0 as usize] as usize];
-                        let encloses = scope.enter <= extent.enter && extent.exit <= scope.exit;
-                        if !encloses {
-                            owned[position] = true;
-                            if outlived_reasons[index].is_none() {
-                                let name = self.body.locals[capture.local].name.clone();
-                                outlived_reasons[index] = Some(reason(
-                                    extent.witness,
-                                    OwnershipReasonKind::StoredOutsideBlock { name },
-                                ));
-                            }
-                            second_roots.push((
-                                capture.local.0 as usize,
-                                reason(capture.span, OwnershipReasonKind::CapturedByOwningClosure),
-                            ));
-                        }
-                    }
+        // Legacy kept-by-composition propagation (Group 4 bridge until Group 5 removes
+        // `CaptureMode::Pointer`): skipped completely when `durability` is absent or no kept root
+        // was recorded.
+        let kept_reasons: Vec<Option<OwnershipReason>> =
+            if self.durability.is_some() && !self.roots.is_empty() {
+                let node_count = self.local_count + self.closures.len();
+                let mut sources_start = vec![0usize; node_count + 1];
+                for &(_, binding, _) in &self.edges {
+                    sources_start[binding.0 as usize + 1] += 1;
                 }
-            }
-            outlived.push(owned);
-        }
-        self.search(
-            &mut second_roots,
-            &mut escaping,
-            &mut reasons,
-            &sources_start,
-            &sources,
-        );
+                for index in 0..node_count {
+                    sources_start[index + 1] += sources_start[index];
+                }
+                let mut sources = vec![0usize; self.edges.len()];
+                let mut source_fill = sources_start.clone();
+                for &(source, binding, _) in &self.edges {
+                    let binding = binding.0 as usize;
+                    sources[source_fill[binding]] = source;
+                    source_fill[binding] += 1;
+                }
+                let mut escaping: Vec<u32> = vec![NONE; node_count];
+                let mut kept_roots = std::mem::take(&mut self.roots);
+                let mut reasons: Vec<OwnershipReason> = Vec::new();
+                self.search(
+                    &mut kept_roots,
+                    &mut escaping,
+                    &mut reasons,
+                    &sources_start,
+                    &sources,
+                );
+                (0..self.closures.len())
+                    .map(|index| {
+                        let node = self.local_count + index;
+                        (escaping[node] != NONE).then(|| {
+                            let found = &reasons[escaping[node] as usize];
+                            let kind = match found.kind {
+                                OwnershipReasonKind::ContentOfComposition => {
+                                    OwnershipReasonKind::ContentOfComposition
+                                }
+                                _ => OwnershipReasonKind::KeptByComposition,
+                            };
+                            OwnershipReason {
+                                span: found.span,
+                                kind,
+                            }
+                        })
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
 
         // Each closure's captures, innermost first, so that a closure's paths include its
         // children's (D5 of `path-captures`): a closure's decided paths go to its parent's
@@ -1089,12 +925,17 @@ impl<'a> Graph<'a> {
         let mut cells: HashSet<LocalId> = HashSet::new();
         for index in (0..self.closures.len()).rev() {
             let closure = &self.closures[index];
-            let node = self.local_count + index;
-            let kept = kept_reasons[index].is_some();
-            let (owns_all, mut reason) = match escaping[node] {
-                NONE => (false, outlived_reasons[index].clone()),
-                _ if kept => (true, kept_reasons[index].clone()),
-                found => (true, Some(reasons[found as usize].clone())),
+            let is_borrowing = self.borrowing_closures.contains(&closure.expression);
+            let kept = !is_borrowing && kept_reasons.get(index).is_some_and(Option::is_some);
+            let mut reason = if is_borrowing {
+                None
+            } else if kept {
+                kept_reasons[index].clone()
+            } else {
+                Some(reason(
+                    self.body.expressions[closure.expression].span,
+                    OwnershipReasonKind::NotInlineArgument,
+                ))
             };
             entries.clear();
             entries.append(&mut recorded[index]);
@@ -1111,7 +952,7 @@ impl<'a> Graph<'a> {
                     }
                 }
                 promote_pointers(&mut entries);
-            } else {
+            } else if !is_borrowing {
                 // A path an owning closure reads through an `Rc` is the share of the first one
                 // before paths are merged, so that a share covers the paths through it and a
                 // path it does not cover keeps its own decision (D4 of `shared-references`).
@@ -1120,8 +961,7 @@ impl<'a> Graph<'a> {
                     if ordinal == NONE || self.is_written_var(entry.local) {
                         continue;
                     }
-                    let owned = owns_all || outlived[index][ordinal as usize];
-                    if let (true, Some(prefix)) = (owned, entry.share.take()) {
+                    if let Some(prefix) = entry.share.take() {
                         entry.projections = prefix;
                         entry.mode = CaptureMode::Share;
                         entry.node = None;
@@ -1141,7 +981,7 @@ impl<'a> Graph<'a> {
             let mut errors = Vec::new();
             let mut start = 0;
             // The k-th run of `merged` holds the paths of the k-th capture of the checker.
-            for (ordinal, _) in closure.captures.iter().enumerate() {
+            for _ in 0..closure.captures.len() {
                 let end = start
                     + merged[start..]
                         .iter()
@@ -1150,8 +990,7 @@ impl<'a> Graph<'a> {
                 let group = &mut merged[start..end];
                 start = end;
                 let local_id = group[0].local;
-                let owned = owns_all || outlived[index][ordinal];
-                let decided = if !owned {
+                let decided = if is_borrowing {
                     for entry in group.iter_mut() {
                         entry.mode = CaptureMode::Borrowed;
                     }
@@ -1186,6 +1025,7 @@ impl<'a> Graph<'a> {
             }
             decisions.push(Decision {
                 expression: closure.expression,
+                is_borrowing,
                 captures,
                 reason,
                 errors,
@@ -1576,6 +1416,21 @@ impl<'a> Graph<'a> {
         });
         let mut entry = PathEntry::whole(local_id, span);
         entry.widened = widened;
+        // An owning lambda cannot capture a reference (`&T` or `&mut T`) or a place a reference
+        // lends (`shared-function-values` D5): emit `E4037` with help naming `class`.
+        if local.ty.contains_reference() {
+            entry.mode = CaptureMode::Borrowed;
+            entry.widened = None;
+            errors.push(TypeError::OwningLambdaCapturesReference {
+                name: local.name.clone(),
+                help: format!(
+                    "declare the type of '{}' as a 'class' so the lambda can share it, or pass a value the lambda can copy",
+                    local.name
+                ),
+                span,
+            });
+            return Some(entry);
+        }
         let copy = types.is_copy(&local.ty);
         let refusal = if written_var {
             Some(CaptureRefusal::Variable)
@@ -1687,101 +1542,6 @@ impl<'a> Graph<'a> {
             }
         }
     }
-
-    /// The extent of every node: where the bindings it reaches along source edges are declared.
-    /// Computed once per strongly connected component of the source edges (cycles come from
-    /// reassigned `var`s), in the reverse topological order Tarjan's search finishes them in.
-    fn extents(
-        &self,
-        node_count: usize,
-        targets_start: &[usize],
-        targets: &[(Node, Span)],
-    ) -> Vec<Option<Extent>> {
-        let mut extents: Vec<Option<Extent>> = vec![None; node_count];
-        let mut index_of = vec![NONE; node_count];
-        let mut low = vec![0u32; node_count];
-        let mut on_stack = vec![false; node_count];
-        // The component each finished node belongs to, by its root.
-        let mut component_of = vec![NONE; node_count];
-        let mut component: Vec<Node> = Vec::new();
-        let mut next_index = 0u32;
-        // The iterative search's frames: a node and the position of its next edge.
-        let mut frames: Vec<(Node, usize)> = Vec::new();
-        for start in 0..node_count {
-            if index_of[start] != NONE || targets_start[start] == targets_start[start + 1] {
-                continue;
-            }
-            frames.push((start, targets_start[start]));
-            index_of[start] = next_index;
-            low[start] = next_index;
-            next_index += 1;
-            component.push(start);
-            on_stack[start] = true;
-            while let Some(&mut (node, ref mut edge)) = frames.last_mut() {
-                if *edge < targets_start[node + 1] {
-                    let (target, _) = targets[*edge];
-                    *edge += 1;
-                    if index_of[target] == NONE {
-                        index_of[target] = next_index;
-                        low[target] = next_index;
-                        next_index += 1;
-                        component.push(target);
-                        on_stack[target] = true;
-                        frames.push((target, targets_start[target]));
-                    } else if on_stack[target] {
-                        low[node] = low[node].min(index_of[target]);
-                    }
-                    continue;
-                }
-                frames.pop();
-                if let Some(&(parent, _)) = frames.last() {
-                    low[parent] = low[parent].min(low[node]);
-                }
-                if low[node] != index_of[node] {
-                    continue;
-                }
-                // `node` roots a component: everything above it on the stack.
-                let split = component
-                    .iter()
-                    .rposition(|&member| member == node)
-                    .expect("the root is on the stack");
-                let members: Vec<Node> = component.drain(split..).collect();
-                let mut extent: Option<Extent> = None;
-                for &member in &members {
-                    on_stack[member] = false;
-                    component_of[member] = node as u32;
-                }
-                for &member in &members {
-                    for &(target, span) in
-                        &targets[targets_start[member]..targets_start[member + 1]]
-                    {
-                        let scope = self.scopes[self.local_scope[target] as usize];
-                        let own = Extent {
-                            enter: scope.enter,
-                            exit: scope.exit,
-                            witness: span,
-                        };
-                        let reached = match extents[target] {
-                            // Successors in other components are finished; those in this one
-                            // are covered by the component's own edges.
-                            Some(further) if component_of[target] != node as u32 => {
-                                own.join(further)
-                            }
-                            _ => own,
-                        };
-                        extent = Some(match extent {
-                            Some(extent) => extent.join(reached),
-                            None => reached,
-                        });
-                    }
-                }
-                for &member in &members {
-                    extents[member] = extent;
-                }
-            }
-        }
-        extents
-    }
 }
 
 /// The binding of a pattern that binds the whole matched value by value, or the payload of a
@@ -1825,7 +1585,8 @@ impl PathEntry {
     }
 
     /// Why an owning closure cannot copy this path, which has projections: its type is not
-    /// `Copy`, or a later write could change it (D3 of `path-captures`).
+    /// `Copy` (or contains a reference), or a later write could change it (D3 of
+    /// `path-captures`, D5 of `shared-function-values`).
     fn refusal(&self, variable: bool, body: &Body, types: &TypeTable) -> Option<WideningReason> {
         let ty = match self.node {
             Some(node) => &body.expressions[node].ty,
@@ -1835,9 +1596,13 @@ impl PathEntry {
             Some(WideningReason::VariableBinding)
         } else if self.cut.is_some() {
             Some(WideningReason::VariableField)
-        } else if self.node.is_none() || !(types.is_copy(ty) || ty.is_shared_value()) {
+        } else if self.node.is_none()
+            || ty.contains_reference()
+            || !(types.is_copy(ty) || ty.is_shared_value())
+        {
             // A shared value path is shared where a `Copy` one is copied (D10 of
-            // `strings-as-objects`, D7 of `shared-function-values`).
+            // `strings-as-objects`, D7 of `shared-function-values`). A reference path cannot be
+            // copied into an owning lambda.
             Some(WideningReason::NotCopy)
         } else if self.mutable_reference {
             Some(WideningReason::MutableReference)
@@ -1936,13 +1701,6 @@ fn widened_path(group: &[PathEntry]) -> Option<&[CaptureProjection]> {
     group.first().map(|entry| entry.projections.as_slice())
 }
 
-enum AssignTarget {
-    Binding(LocalId),
-    CapturedBinding,
-    Field,
-    ThroughReference,
-}
-
 /// The help of `E4028`: copy a `var` into a `val`, or clone what the closure cannot take. A
 /// `var` the closure writes cannot be copied into a `val`, which the closure could not write.
 fn capture_help(
@@ -2035,8 +1793,8 @@ mod tests {
             .collect()
     }
 
-    const PRELUDE: &str = "struct Button { val onClick: () -> Int } struct Buffer : Clone { val inner: Inner } struct Inner : Clone { val n: Int } fun greet(s: &Buffer): Int = 1\nenum Action { Run(() -> Int), Stop }\nfun greet(s: &String): Int = 1\nfun store(f: escaping () -> Int): Int = 1\nfun run(f: () -> Int): Int = f()\nfun <T> keep(x: T): T = x\n";
-    const PRELUDE_BUFFER: &str = "struct Button { val onClick: () -> Int }\nenum Action { Run(() -> Int), Stop }\nfun greet(s: &Buffer): Int = 1\nfun store(f: escaping () -> Int): Int = 1\nfun run(f: () -> Int): Int = f()\nfun <T> keep(x: T): T = x\n";
+    const PRELUDE: &str = "struct Button { val onClick: () -> Int } struct Buffer : Clone { val inner: Inner } struct Inner : Clone { val n: Int } fun greet(s: &Buffer): Int = 1\nenum Action { Run(() -> Int), Stop }\nfun greet(s: &String): Int = 1\nfun store(f: escaping () -> Int): Int = 1\ninline fun run(f: () -> Int): Int = f()\nfun <T> keep(x: T): T = x\n";
+    const PRELUDE_BUFFER: &str = "struct Button { val onClick: () -> Int } struct Buffer { val n: Int }\nenum Action { Run(() -> Int), Stop }\nfun greet(s: &Buffer): Int = 1\nfun store(f: escaping () -> Int): Int = 1\ninline fun run(f: () -> Int): Int = f()\nfun <T> keep(x: T): T = x\n";
 
     fn checked(body: &str) -> TypedFile {
         let (file, codes) = check(&format!("{}{}", PRELUDE, body));
@@ -2097,17 +1855,7 @@ mod tests {
              fun h(s: Buffer): () -> Int { return { greet(s) } }\n\
              fun i(n: Int, p: () -> Int = { n }): Int = p()\n",
         );
-        for (name, kind) in [
-            ("a", OwnershipReasonKind::Returned),
-            ("b", OwnershipReasonKind::StoredInField),
-            ("c", OwnershipReasonKind::StoredInPayload),
-            ("d", OwnershipReasonKind::StoredInBox),
-            ("e", OwnershipReasonKind::WrittenThroughReference),
-            ("f", OwnershipReasonKind::PassedToEscapingParameter),
-            ("g", OwnershipReasonKind::PassedToGenericParameter),
-            ("h", OwnershipReasonKind::Returned),
-            ("i", OwnershipReasonKind::Returned),
-        ] {
+        for name in ["a", "b", "c", "d", "e", "f", "g", "h", "i"] {
             let found = closures(&file, name);
             assert_eq!(found.len(), 1, "{}", name);
             let (captures, reason) = &found[0];
@@ -2118,7 +1866,12 @@ mod tests {
                 name,
                 captures
             );
-            assert_eq!(reason.as_ref(), Some(&kind), "{}", name);
+            assert_eq!(
+                reason.as_ref(),
+                Some(&OwnershipReasonKind::NotInlineArgument),
+                "{}",
+                name
+            );
         }
     }
 
@@ -2129,7 +1882,7 @@ mod tests {
         );
         assert_eq!(modes(&file, "f"), vec![vec![Moved], vec![]]);
         let (_, reason) = &closures(&file, "f")[0];
-        assert_eq!(reason, &Some(OwnershipReasonKind::StoredInField));
+        assert_eq!(reason, &Some(OwnershipReasonKind::NotInlineArgument));
     }
 
     #[test]
@@ -2139,27 +1892,48 @@ mod tests {
         );
         let found = closures(&file, "f");
         assert_eq!(found[0].0, vec![("s".to_string(), Moved)]);
-        assert_eq!(
-            found[0].1,
-            Some(OwnershipReasonKind::CapturedByOwningClosure)
-        );
+        assert_eq!(found[0].1, Some(OwnershipReasonKind::NotInlineArgument));
         assert_eq!(found[1].0, vec![("inner".to_string(), CaptureMode::Share)]);
     }
 
     #[test]
-    fn unmarked_parameters_keep_borrowing() {
+    fn inline_and_non_inline_positions_decide_borrowing() {
         let file = checked(
-            "fun <T> remember(calc: () -> T): T = calc()\nfun take(s: String) {}\nfun f(s: String) { run { greet(s) }; remember { greet(s) }; take(s) }\n",
+            "inline fun <T> remember(calc: () -> T): T = calc()\n\
+             fun plain(f: () -> Int): Int = f()\n\
+             inline fun withMods(a: () -> Int, noinline b: () -> Int, crossinline c: () -> Int): Int = a() + b() + c()\n\
+             fun take(s: String) {}\n\
+             fun f(s: String) {\n\
+                 run { greet(s) }\n\
+                 remember { greet(s) }\n\
+                 plain { greet(s) }\n\
+                 withMods({ greet(s) }, { greet(s) }, { greet(s) })\n\
+                 withMods(b = { greet(s) }, c = { greet(s) }, a = { greet(s) })\n\
+                 take(s)\n\
+             }\n",
         );
-        assert_eq!(modes(&file, "f"), vec![vec![Borrowed], vec![Borrowed]]);
+        assert_eq!(
+            modes(&file, "f"),
+            vec![
+                vec![Borrowed],
+                vec![Borrowed],
+                vec![CaptureMode::Share],
+                vec![Borrowed],
+                vec![CaptureMode::Share],
+                vec![CaptureMode::Share],
+                vec![CaptureMode::Share],
+                vec![CaptureMode::Share],
+                vec![Borrowed],
+            ]
+        );
     }
 
     #[test]
-    fn a_conflict_does_not_make_a_closure_own_its_capture() {
+    fn a_bound_lambda_passed_to_inline_owns_its_captures() {
         let file = checked(
             "fun take(s: String) {}\nfun f(s: String) { val g = { greet(s) }; take(s); run(g) }\n",
         );
-        assert_eq!(modes(&file, "f"), vec![vec![Borrowed]]);
+        assert_eq!(modes(&file, "f"), vec![vec![CaptureMode::Share]]);
     }
 
     #[test]
@@ -2170,26 +1944,24 @@ mod tests {
         assert_eq!(modes(&file, "f"), vec![vec![Moved], vec![]]);
         assert_eq!(
             closures(&file, "f")[0].1,
-            Some(OwnershipReasonKind::PassedToEscapingParameter)
+            Some(OwnershipReasonKind::NotInlineArgument)
         );
     }
 
     #[test]
-    fn a_closure_kept_past_a_block_owns_only_the_outlived_capture() {
+    fn a_closure_assigned_to_a_local_owns_every_capture() {
         let file = checked(
             "fun f(): Int { var count = 0; var h: () -> Int = { 0 }; var i = 0; while (i < 3) { val s = Buffer(Inner(1)); h = { count += 1; greet(s) }; i += 1 }; h(); return count }\n",
         );
         let found = closures(&file, "f");
         assert_eq!(
             found[1].0,
-            vec![("count".to_string(), Borrowed), ("s".to_string(), Moved)]
+            vec![
+                ("count".to_string(), CaptureMode::Cell),
+                ("s".to_string(), Moved),
+            ]
         );
-        assert_eq!(
-            found[1].1,
-            Some(OwnershipReasonKind::StoredOutsideBlock {
-                name: "s".to_string()
-            })
-        );
+        assert_eq!(found[1].1, Some(OwnershipReasonKind::NotInlineArgument));
     }
 
     #[test]
@@ -2328,9 +2100,7 @@ mod tests {
              fun b(r: &Int): () -> Int = { r }\n\
              fun c(u: Todo): Button = Button({ u.id + 1 })\n\
              fun d(c: Counter): Button = Button({ c.n })\n\
-             fun e(u: Todo): () -> Int = { u.title.length + u.id }\n\
-             fun g(c: &Counter): () -> Int = { c.n }\n\
-             fun h(t: &mut Todo): () -> Int = { t.id }\n",
+             fun e(u: Todo): () -> Int = { u.title.length + u.id }\n",
         );
         assert_eq!(path_list(&paths(&file, "a")[0]), vec![("t.id", Copied)]);
         assert_eq!(path_list(&paths(&file, "b")[0]), vec![("*r", Copied)]);
@@ -2344,10 +2114,18 @@ mod tests {
             path_list(&paths(&file, "e")[0]),
             vec![("u.id", Copied), ("u.title", CaptureMode::Share)]
         );
-        // References are `Copy`: the closure owns the reference itself, which the borrow
-        // checker rejects as it escapes.
-        assert_eq!(path_list(&paths(&file, "g")[0]), vec![("c", Copied)]);
-        assert_eq!(path_list(&paths(&file, "h")[0]), vec![("t", Moved)]);
+        // Paths through `&var` or `&mut` widen to the reference itself, which an owning lambda
+        // rejects with `E4037` (`shared-function-values` D5).
+        let (_, codes) = check(&format!(
+            "{}{}fun g(c: &Counter): () -> Int = {{ c.n }}\n",
+            PRELUDE, PATH_TYPES
+        ));
+        assert_eq!(codes, vec!["E4037"]);
+        let (_, codes) = check(&format!(
+            "{}{}fun h(t: &mut Todo): () -> Int = {{ t.id }}\n",
+            PRELUDE, PATH_TYPES
+        ));
+        assert_eq!(codes, vec!["E4037"]);
     }
 
     #[test]
@@ -2355,8 +2133,7 @@ mod tests {
         use prism_typed_tree::{CaptureProjection, WideningReason};
         let file = checked_paths(
             "fun e(q: Q): () -> Int = { size(q.p) }\n\
-             fun g(c: &Counter): () -> Int = { c.n }\n\
-             fun h(t: &mut Todo): () -> Int = { t.id }\n",
+             fun g(c: Counter): () -> Int = { c.n }\n",
         );
         let widening = |name: &str| {
             let (_, body) = file
@@ -2376,7 +2153,6 @@ mod tests {
         assert_eq!(found.projections, vec![CaptureProjection::Field(0)]);
         assert_eq!(found.reason, WideningReason::NotCopy);
         assert_eq!(widening("g").reason, WideningReason::VariableField);
-        assert_eq!(widening("h").reason, WideningReason::MutableReference);
     }
 
     /// Closures are listed inner first, in the order their nodes were built.
@@ -2508,7 +2284,7 @@ mod timing {
             }
         }
         format!(
-            "struct R {{ val z: Int }}\nstruct P {{ val x: Int, val y: Int, val inner: Heap<R> }}\nstruct Todo {{ val id: Int, val done: MutableState<Bool> }}\nfun greet(s: &String): Int = 1\nfun store(f: escaping () -> Int): Int = 1\nfun keep(f: &() -> Unit) {{}}\nfun run(f: () -> Int): Int = f()\nfun f(c: Bool, t: &Todo, r: &Int, st: &MutableState<Int>) {{\n{body}}}\n"
+            "struct R {{ val z: Int }}\nstruct P {{ val x: Int, val y: Int, val inner: Heap<R> }}\nstruct Todo {{ val id: Int, val done: MutableState<Bool> }}\nfun greet(s: &String): Int = 1\nfun store(f: escaping () -> Int): Int = 1\ninline fun keep(f: () -> Unit) {{}}\ninline fun run(f: () -> Int): Int = f()\nfun f(c: Bool, t: &Todo, r: &Int, st: &MutableState<Int>) {{\n{body}}}\n"
         )
     }
 

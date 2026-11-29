@@ -2118,6 +2118,7 @@ mod tests {
             is_cell: false,
             kind: LocalKind::Let,
             parameter_kind: ParameterKind::Plain,
+            is_inline_parameter: false,
             span: Span::dummy(),
         });
         let read = add(body, ExpressionKind::Local(local), Type::Int.nullable());
@@ -2445,6 +2446,7 @@ mod tests {
                 parameters: vec![],
                 body: sum,
                 is_compose: false,
+                is_borrowing: false,
                 captures: vec![],
                 ownership_reason: None,
             },
@@ -2457,6 +2459,7 @@ mod tests {
                 arguments: vec![],
                 parameters: vec![],
                 parameter_kinds: vec![],
+                inline_parameters: InlineParameters::NONE,
                 type_arguments: vec![],
                 evaluation_order: vec![],
                 has_receiver: false,
@@ -2562,6 +2565,7 @@ mod tests {
                 arguments: vec![],
                 parameters: vec![(Some("a".to_string()), Type::Int)],
                 parameter_kinds: vec![ParameterKind::Plain],
+                inline_parameters: InlineParameters::NONE,
                 type_arguments: vec![],
                 evaluation_order: vec![],
                 has_receiver: false,
@@ -2613,6 +2617,7 @@ mod tests {
                     BuiltinFunction::heap_contents_parameter().as_type(),
                 )],
                 parameter_kinds: vec![ParameterKind::Plain],
+                inline_parameters: InlineParameters::NONE,
                 type_arguments: vec![Type::Int],
                 evaluation_order: vec![0],
                 has_receiver: false,
@@ -2630,6 +2635,7 @@ mod tests {
                 arguments: vec![Argument::Written(heap)],
                 parameters: vec![(Some("this".to_string()), boxed)],
                 parameter_kinds: vec![ParameterKind::Plain],
+                inline_parameters: InlineParameters::NONE,
                 type_arguments: vec![],
                 evaluation_order: vec![0],
                 has_receiver: true,
@@ -2692,6 +2698,7 @@ mod tests {
                 arguments: vec![Argument::Written(one)],
                 parameters: vec![(Some("x".to_string()), parameter_t())],
                 parameter_kinds: vec![ParameterKind::Plain],
+                inline_parameters: InlineParameters::NONE,
                 type_arguments: vec![Type::String],
                 evaluation_order: vec![0],
                 has_receiver: false,
@@ -2769,6 +2776,7 @@ mod tests {
             is_cell: false,
             kind: LocalKind::PatternBinding,
             parameter_kind: ParameterKind::Plain,
+            is_inline_parameter: false,
             span: Span::dummy(),
         });
         let subject = ExpressionId(0);

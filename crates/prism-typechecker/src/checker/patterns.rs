@@ -226,6 +226,7 @@ impl TypeChecker {
                 is_cell: false,
                 kind: LocalKind::PatternBinding,
                 parameter_kind: prism_typed_tree::ParameterKind::Plain,
+                is_inline_parameter: false,
                 span,
             })
         });

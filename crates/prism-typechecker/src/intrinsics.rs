@@ -555,7 +555,7 @@ pub const CATALOG: &[Intrinsic] = &[
         None,
         "remember",
         BuiltinFunction::Remember,
-        "public intrinsic compose fun <T> remember(calculation: () -> T): T",
+        "public intrinsic inline compose fun <T> remember(calculation: () -> T): T",
         true,
     ),
     entry(
@@ -563,7 +563,7 @@ pub const CATALOG: &[Intrinsic] = &[
         None,
         "key",
         BuiltinFunction::Key,
-        "public intrinsic compose fun key(value: Int, content: @Composable () -> Unit): Unit",
+        "public intrinsic inline compose fun key(value: Int, content: @Composable () -> Unit): Unit",
         false,
     ),
     // A replaced value kept for the compositions that read it (D13 of `library-state`): the
@@ -744,6 +744,9 @@ pub fn declaration_text(f: &FunctionDecl) -> String {
         text.push_str(library.kind.as_str());
         text.push(' ');
     }
+    if f.is_inline {
+        text.push_str("inline ");
+    }
     if f.is_operator {
         text.push_str("operator ");
     }
@@ -767,7 +770,18 @@ pub fn declaration_text(f: &FunctionDecl) -> String {
         .map(|p| {
             // A vararg is compared with the catalog like the rest of the signature (D9 of
             // `vararg`).
-            let modifier = if p.is_vararg { "vararg " } else { "" };
+            let modifier = if p.is_vararg {
+                "vararg "
+            } else {
+                match p.inline_modifier.as_str() {
+                    Some(word) => match word {
+                        "noinline" => "noinline ",
+                        "crossinline" => "crossinline ",
+                        _ => "",
+                    },
+                    None => "",
+                }
+            };
             format!("{}{}: {}{}", modifier, p.name, p.kind, p.ty)
         })
         .collect();

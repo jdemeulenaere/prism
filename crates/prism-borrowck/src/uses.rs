@@ -231,7 +231,7 @@ mod tests {
 
     const DECLARATIONS: &str = "\
 fun greet(s: &String): Int = 1
-fun run(f: () -> Int): Int = f()
+inline fun run(f: () -> Int): Int = f()
 struct User { var name: String }
 ";
 

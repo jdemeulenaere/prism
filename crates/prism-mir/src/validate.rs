@@ -1837,6 +1837,7 @@ mod tests {
             arguments: vec![Operand::Constant(Constant::Int(1))],
             parameters: vec![Type::String],
             parameter_kinds: vec![ParameterKind::Plain],
+            inline_parameters: crate::InlineParameters::NONE,
             type_arguments: Vec::new(),
             destination: Place::local(LocalId(2)),
             target: None,
@@ -1865,6 +1866,7 @@ mod tests {
             arguments: vec![Operand::Constant(Constant::Int(1))],
             parameters: vec![parameter_t()],
             parameter_kinds: vec![ParameterKind::Plain],
+            inline_parameters: crate::InlineParameters::NONE,
             type_arguments: vec![Type::String],
             destination: Place::local(LocalId(2)),
             target: Some(BlockId(1)),
@@ -1893,6 +1895,7 @@ mod tests {
                 arguments: vec![argument],
                 parameters: vec![parameter],
                 parameter_kinds: vec![ParameterKind::Plain],
+                inline_parameters: crate::InlineParameters::NONE,
                 type_arguments,
                 destination: Place::local(LocalId(2)),
                 target: Some(BlockId(1)),
@@ -2043,7 +2046,7 @@ mod tests {
 
     /// `g` building a closure that captures `n`, lowered from source.
     fn closure_file() -> MirFile {
-        let source = "fun run(f: () -> Int): Int = f()\nfun g(n: Int): Int = run { n }\n";
+        let source = "inline fun run(f: () -> Int): Int = f()\nfun g(n: Int): Int = run { n }\n";
         let file = prism_parser::parse_source(source).expect("the source parses");
         let mut checker = prism_typechecker::TypeChecker::new(None, "main").with_library_imports();
         let tree = checker.check_module(&file);
@@ -2191,6 +2194,7 @@ mod tests {
                 callee: Callee::Composer(operation),
                 parameters: vec![Type::Long; arguments.len()],
                 parameter_kinds: vec![ParameterKind::Plain; arguments.len()],
+                inline_parameters: crate::InlineParameters::NONE,
                 arguments,
                 type_arguments: Vec::new(),
                 destination: Place::return_place(),

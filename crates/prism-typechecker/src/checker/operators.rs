@@ -574,6 +574,7 @@ impl TypeChecker {
                     (Some("element".to_string()), Type::Int),
                 ],
                 parameter_kinds: vec![ParameterKind::Plain, ParameterKind::Plain],
+                inline_parameters: prism_typed_tree::InlineParameters::NONE,
                 type_arguments: Vec::new(),
                 // The element is written first.
                 evaluation_order: vec![1, 0],

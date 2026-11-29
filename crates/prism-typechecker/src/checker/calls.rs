@@ -16,7 +16,7 @@ use prism_ast::expr::{CallArg, Expr, ExprKind};
 use prism_ast::Span;
 use prism_typed_tree::{
     Argument, BorrowOrigin, BuiltinFunction, Call, Callee, ConstructField, ConstructKind,
-    ExpressionId, ExpressionKind, ParameterKind,
+    ExpressionId, ExpressionKind, InlineParameters, ParameterKind,
 };
 
 /// The name a call records for a context parameter (D9 of `receiver-lambdas`).
@@ -423,6 +423,7 @@ impl TypeChecker {
             callee: Callee::Builtin(builtin),
             evaluation_order: (0..arguments.len()).collect(),
             parameter_kinds: vec![ParameterKind::Plain; parameters.len()],
+            inline_parameters: InlineParameters::NONE,
             arguments,
             parameters,
             type_arguments: Vec::new(),
@@ -487,6 +488,7 @@ impl TypeChecker {
         Vec<Option<prism_ast::DefaultInputs>>,
         Vec<TypeParameter>,
         Option<usize>,
+        InlineParameters,
     ) {
         if let ExprKind::Ident(name) = &callee.kind {
             let declared = match chosen {
@@ -498,6 +500,7 @@ impl TypeChecker {
                 defaults,
                 type_parameters,
                 vararg,
+                inline_parameters,
                 ..
             }) = declared
             {
@@ -506,6 +509,7 @@ impl TypeChecker {
                     defaults.clone(),
                     type_parameters.clone(),
                     *vararg,
+                    inline_parameters.clone(),
                 );
             }
         }
@@ -517,9 +521,16 @@ impl TypeChecker {
                 Vec::new(),
                 self.types.parameters(enum_id).to_vec(),
                 None,
+                InlineParameters::NONE,
             );
         }
-        (Vec::new(), Vec::new(), Vec::new(), None)
+        (
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            None,
+            InlineParameters::NONE,
+        )
     }
 
     /// The context parameter type of the declared function `callee` names, or of `chosen`
@@ -599,7 +610,7 @@ impl TypeChecker {
                     self.report_compose_context(callee_name, span);
                 }
 
-                let (param_names, defaults, type_parameters, vararg) =
+                let (param_names, defaults, type_parameters, vararg, inline_parameters) =
                     self.callee_declaration(callee, callee_node, chosen);
                 let callee_node = callee_node.expect("a function type comes from a node");
                 // A value with a receiver called without it takes the innermost `this` (D5 of
@@ -666,11 +677,14 @@ impl TypeChecker {
                                     &mut evaluation_order,
                                 );
                             }
+                            let inline_parameters =
+                                inline_parameters.shifted(usize::from(has_context));
                             self.build_call_with_context(
                                 callee_node,
                                 arguments,
                                 parameters,
                                 parameter_kinds,
+                                inline_parameters,
                                 Vec::new(),
                                 evaluation_order,
                                 is_compose,
@@ -732,11 +746,13 @@ impl TypeChecker {
                                 &mut evaluation_order,
                             );
                         }
+                        let inline_parameters = inline_parameters.shifted(usize::from(has_context));
                         self.build_call_with_context(
                             callee_node,
                             arguments,
                             parameters,
                             parameter_kinds,
+                            inline_parameters,
                             solution,
                             evaluation_order,
                             is_compose,
@@ -803,6 +819,7 @@ impl TypeChecker {
             arguments,
             parameters,
             parameter_kinds,
+            InlineParameters::NONE,
             type_arguments,
             evaluation_order,
             is_compose,
@@ -820,6 +837,7 @@ impl TypeChecker {
         arguments: Vec<Argument>,
         parameters: Vec<(Option<String>, Type)>,
         parameter_kinds: Vec<ParameterKind>,
+        inline_parameters: InlineParameters,
         type_arguments: Vec<Type>,
         evaluation_order: Vec<usize>,
         is_compose: bool,
@@ -852,6 +870,7 @@ impl TypeChecker {
                     arguments,
                     parameters,
                     parameter_kinds,
+                    inline_parameters,
                     type_arguments,
                     evaluation_order,
                     has_receiver: false,
@@ -904,6 +923,7 @@ impl TypeChecker {
                     arguments,
                     parameters,
                     parameter_kinds,
+                    inline_parameters: InlineParameters::NONE,
                     type_arguments,
                     evaluation_order,
                     has_receiver: false,

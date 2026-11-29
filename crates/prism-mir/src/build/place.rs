@@ -1216,6 +1216,7 @@ impl Builder<'_> {
             name: Some(local.name.clone()),
             binding: Some(binding),
             parameter_kind: ParameterKind::Plain,
+            is_inline_parameter: false,
             span: local.span,
             scope_rank: 0,
         });

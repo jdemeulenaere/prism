@@ -61,6 +61,7 @@ pub(crate) fn elaborate_body(
             name: None,
             binding: None,
             parameter_kind: prism_typed_tree::ParameterKind::Plain,
+            is_inline_parameter: false,
             span: body.locals[*local].span,
             scope_rank: 0,
         });
