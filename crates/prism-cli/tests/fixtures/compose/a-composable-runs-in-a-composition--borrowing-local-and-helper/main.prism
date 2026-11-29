@@ -1,0 +1,37 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime/{composition, state}
+import /prism/core
+
+compose fun Show(n: Int) { println("n=$n") }
+compose fun ShowText(s: String) { println("s=$s") }
+
+fun startWith(f: compose () -> Unit) {
+    val c = composition(f)
+}
+
+fun makeComposition(tag: &MutableState<String>): Composition = composition {
+    ShowText(tag.value)
+}
+
+fun main() {
+    val x = 10
+    val f: compose () -> Unit = { Show(x) }
+    val c1 = composition(f)
+
+    var count = 0
+    val g: compose () -> Unit = {
+        count += 1
+        Show(count)
+    }
+    val c2 = composition(g)
+
+    val h: compose () -> Unit = { Show(x + count) }
+    startWith(h)
+
+    val tag = mutableStateOf("from-helper")
+    val promoted = makeComposition(&tag)
+    tag.value = "after-return"
+    promoted.recompose()
+    println("count=$count")
+}

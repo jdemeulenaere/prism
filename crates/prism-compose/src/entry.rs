@@ -54,31 +54,30 @@ pub unsafe extern "C" fn prism_compose_set_content(composition: u64, content: *m
     raise_on_error(set_content(composition, content.into()))
 }
 
-/// Starts a composition of the composable `content`, a function value moved in, which the
-/// composition owns (D13 of `composable-arguments-outlive`), with the node tree applier, and
-/// runs its first pass, which calls the content with the composer and the force bit (D4 of
-/// `compose-library-in-prism`).
+/// Starts a composition of the composable `content`, a function value lent to this entry
+/// (retained/promoted via [`FunctionValue::share_for_keeper`], leaving Group-2 borrowing
+/// closures in place while `@Keeper` statically guarantees their frame outlives the
+/// composition), with the node tree applier, and runs its first pass, which calls the content
+/// with the composer and the force bit (D4 of `compose-library-in-prism`).
 ///
 /// # Safety
 ///
-/// `content` must be a `compose () -> Unit` function value the caller gives up.
+/// `content` must be a live `compose () -> Unit` function value lent to this call.
 #[no_mangle]
 pub unsafe extern "C" fn prism_compose_start_composable(content: *mut u8) -> u64 {
-    let content = FunctionValue::from_reference(content);
-    content.assert_not_in_frame();
+    let content = FunctionValue::share_for_keeper(content);
     raise_on_error(start(RootContent::Composable(content)))
 }
 
-/// Replaces a composition's content by the composable `content`, a function value the
-/// composition takes, and recomposes its root.
+/// Replaces a composition's content by the composable `content`, a function value lent to this
+/// entry (taken via [`FunctionValue::share_for_keeper`]), and recomposes its root.
 ///
 /// # Safety
 ///
-/// `content` must be a `compose () -> Unit` function value the caller gives up.
+/// `content` must be a live `compose () -> Unit` function value lent to this call.
 #[no_mangle]
 pub unsafe extern "C" fn prism_compose_set_composable(composition: u64, content: *mut u8) {
-    let content = FunctionValue::from_reference(content);
-    content.assert_not_in_frame();
+    let content = FunctionValue::share_for_keeper(content);
     raise_on_error(set_content(composition, RootContent::Composable(content)))
 }
 
@@ -405,6 +404,7 @@ pub unsafe extern "C" fn prism_compose_keep_for_readers(
     slot_type: *const SlotType,
     value: *mut u8,
 ) {
+    crate::composer::assert_slot_value_not_in_frame(slot_type, value);
     or_misuse(Observations::keep_for_readers(record, slot_type, value))
 }
 

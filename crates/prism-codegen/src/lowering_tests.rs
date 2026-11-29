@@ -2632,3 +2632,43 @@ fn the_word_of_an_entry() {
     assert!(id >= prism_object::word::FIRST_ASSIGNED_ID, "{}", id);
     assert_eq!(word, 1 << 32 | u64::from(id) << 2 | 1);
 }
+
+/// Regression for depth-limit parity between `prism_mir::counts::describe_capture_type` and
+/// `prism_codegen::layout::LayoutTable::capture_records`: a 65-level nested `Copy` struct
+/// captured in an escaping closure compiles in debug mode without tripping the layout/counts
+/// parity assertion and runs cleanly with zero leaks.
+#[test]
+fn deeply_nested_copy_struct_capture_matches_layout_and_runs() {
+    let mut source = String::from("struct S0 : Copy { val x: Int }\n");
+    for level in 1..=65 {
+        source.push_str(&format!(
+            "struct S{level} : Copy {{ val inner: S{prev} }}\n",
+            level = level,
+            prev = level - 1
+        ));
+    }
+    source.push_str("class Holder(val f: escaping () -> Int)\n");
+    source.push_str("fun make(v: S65): Holder = Holder({\n");
+    source.push_str("    val u64 = v.inner\n");
+    for level in (0..64).rev() {
+        source.push_str(&format!(
+            "    val u{level} = u{next}.inner\n",
+            level = level,
+            next = level + 1
+        ));
+    }
+    source.push_str("    u0.x + 1\n})\n");
+    source.push_str("fun run(x: Int): Int {\n    val v0 = S0(x)\n");
+    for level in 1..=65 {
+        source.push_str(&format!(
+            "    val v{level} = S{level}(v{prev})\n",
+            level = level,
+            prev = level - 1
+        ));
+    }
+    source.push_str("    val h = make(v65)\n    return h.f()\n}\n");
+
+    let program = compile(&source);
+    let run: IntToInt = function(&program, "main::run");
+    assert_eq!(checked(|| assert_eq!(run(41), 42)), 2); // Holder + promoted closure
+}

@@ -68,7 +68,9 @@ pub enum ClosurePlace {
     Heap,
 }
 
-const MAXIMUM_CAPTURE_DEPTH: usize = 64;
+/// Maximum struct-nesting depth walked when describing captures, matching
+/// `prism_codegen::layout::MAXIMUM_DEPTH`.
+pub const MAXIMUM_CAPTURE_DEPTH: usize = 256;
 
 /// Type-level twin of `LayoutTable::capture_records`: `Some(counts)` when an owned capture of
 /// type `ty` is described by capture records (`counts == true` if the capture owns a counted
@@ -95,10 +97,7 @@ fn describe_capture_type(ty: &Type, types: &TypeTable, depth: usize) -> Option<b
         }
         Type::Nullable(inner) if matches!(**inner, Type::Rc(_)) => Some(true),
         Type::Struct { id, arguments }
-            if depth < MAXIMUM_CAPTURE_DEPTH
-                && !types.is_class(id)
-                && types.is_copy(ty)
-                && !types.reaches_drop_hook(ty) =>
+            if depth < MAXIMUM_CAPTURE_DEPTH && !types.is_class(id) && types.is_copy(ty) =>
         {
             let fields = types.instantiated_fields(id, arguments)?;
             let mut counts = false;
@@ -373,13 +372,39 @@ pub fn follows_conventions(callee: &Callee) -> bool {
     )
 }
 
-/// Whether a call of `callee` may lend any of its arguments: Prism bodies (D3) and the array
-/// built-ins whose element parameter is lent (`WordArray.set` and `WordArray.fill`, D6).
+/// Whether external `name`'s argument at `index` is a Group-2 `@Keeper` / `@DrivesComposition`
+/// composable-content parameter lent to the runtime entry (`prism_compose_start_composable`,
+/// `prism_compose_set_composable`, `prism_ui_run_app`): the entry itself takes ownership via
+/// `FunctionValue::share_for_keeper`, promoting non-borrowing frame closures, retaining heap
+/// closures, and leaving Group-2 borrowing closures in place.
+#[inline]
+pub fn external_lent_argument(name: &str, index: usize) -> bool {
+    matches!(
+        (name, index),
+        ("prism_compose_start_composable", 0)
+            | ("prism_compose_set_composable", 1)
+            | ("prism_ui_run_app", 3)
+    )
+}
+
+/// Whether a call of `callee` may lend any of its arguments: Prism bodies (D3), the array
+/// built-ins whose element parameter is lent (`WordArray.set` and `WordArray.fill`, D6), and
+/// the Group-2 composable-content keeper externals ([`external_lent_argument`]).
 pub fn may_lend_arguments(callee: &Callee) -> bool {
     follows_conventions(callee)
         || matches!(
             callee,
             Callee::Builtin(BuiltinFunction::ArraySet | BuiltinFunction::ArrayFill)
+        )
+        || matches!(
+            callee,
+            Callee::External(path)
+                if matches!(
+                    path.name.as_str(),
+                    "prism_compose_start_composable"
+                        | "prism_compose_set_composable"
+                        | "prism_ui_run_app"
+                )
         )
 }
 
@@ -422,6 +447,7 @@ pub fn lends_argument(call: &TerminatorKind, index: usize) -> bool {
         callee if follows_conventions(callee) => !owned_parameters.owns(index, arguments.len()),
         Callee::Builtin(BuiltinFunction::ArraySet) => index == 2,
         Callee::Builtin(BuiltinFunction::ArrayFill) => index == 1,
+        Callee::External(path) => external_lent_argument(&path.name, index),
         _ => false,
     };
     lent_position
@@ -5906,6 +5932,10 @@ pub(crate) fn check_function_values(file: &MirFile, body: &Body) -> Vec<String> 
             .copied()
             .unwrap_or(false)
     };
+    let direct_local = |place: &Place| -> Option<LocalId> {
+        (!place.projections.contains(&Projection::Deref)).then_some(place.local)
+    };
+    let is_unpromoted_fn = |local: LocalId| is_lent_or_framed_fn(local) || is_borrowing(local);
 
     let mut violations = Vec::new();
     for (block, data) in body.blocks.iter() {
@@ -5913,9 +5943,14 @@ pub(crate) fn check_function_values(file: &MirFile, body: &Body) -> Vec<String> 
             let StatementKind::Assign(place, rvalue) = &statement.kind else {
                 continue;
             };
+            let is_simple_local_transfer = matches!(
+                &**rvalue,
+                Rvalue::Use(_) | Rvalue::Subtype(_) | Rvalue::WrapNullable(_)
+            ) && place.projections.is_empty()
+                && place.local != LocalId::RETURN;
             match &**rvalue {
                 Rvalue::Share(of) => {
-                    if of.as_local().is_some_and(is_borrowing) {
+                    if direct_local(of).is_some_and(is_borrowing) {
                         violations.push(format!(
                             "bb{}[{}]: shares the borrowing closure _{}, which must never be promoted",
                             block.0, index, of.local.0
@@ -5923,11 +5958,11 @@ pub(crate) fn check_function_values(file: &MirFile, body: &Body) -> Vec<String> 
                     }
                 }
                 Rvalue::Box(operand) => {
-                    if let Some(of) = operand.place() {
-                        if is_lent_or_framed_fn(of.local) {
+                    if let Some(local) = operand.place().and_then(direct_local) {
+                        if is_unpromoted_fn(local) {
                             violations.push(format!(
-                                "bb{}[{}]: boxes the lent or frame function value _{} without a promoting share",
-                                block.0, index, of.local.0
+                                "bb{}[{}]: boxes the lent, frame, or borrowing function value _{} without a promoting share",
+                                block.0, index, local.0
                             ));
                         }
                     }
@@ -5935,9 +5970,9 @@ pub(crate) fn check_function_values(file: &MirFile, body: &Body) -> Vec<String> 
                 Rvalue::Aggregate(_, parts) => {
                     for part in parts {
                         if let Operand::Copy(of, _) = part {
-                            if of.as_local().is_some_and(is_lent_or_framed_fn) {
+                            if direct_local(of).is_some_and(is_unpromoted_fn) {
                                 violations.push(format!(
-                                    "bb{}[{}]: stores the lent or frame function value _{} into an aggregate without a promoting share",
+                                    "bb{}[{}]: stores the lent, frame, or borrowing function value _{} into an aggregate without a promoting share",
                                     block.0, index, of.local.0
                                 ));
                             }
@@ -5947,9 +5982,9 @@ pub(crate) fn check_function_values(file: &MirFile, body: &Body) -> Vec<String> 
                 Rvalue::Closure { captures, .. } => {
                     for capture in captures {
                         if let Capture::Owned(Operand::Copy(of, _)) = capture {
-                            if of.as_local().is_some_and(is_lent_or_framed_fn) {
+                            if direct_local(of).is_some_and(is_unpromoted_fn) {
                                 violations.push(format!(
-                                    "bb{}[{}]: captures the lent or frame function value _{} by copy without a promoting share",
+                                    "bb{}[{}]: captures the lent, frame, or borrowing function value _{} by copy without a promoting share",
                                     block.0, index, of.local.0
                                 ));
                             }
@@ -5957,20 +5992,28 @@ pub(crate) fn check_function_values(file: &MirFile, body: &Body) -> Vec<String> 
                     }
                 }
                 Rvalue::Keep(Operand::Copy(of, _))
-                    if of.as_local().is_some_and(is_lent_or_framed_fn) =>
+                    if direct_local(of).is_some_and(is_unpromoted_fn) =>
                 {
                     violations.push(format!(
-                        "bb{}[{}]: keeps the lent or frame function value _{} without a promoting share",
+                        "bb{}[{}]: keeps the lent, frame, or borrowing function value _{} without a promoting share",
                         block.0, index, of.local.0
                     ));
                 }
                 _ => {}
             }
             for moved in rvalue_moves(rvalue) {
-                if moved.as_local().is_some_and(is_framed) {
+                let Some(local) = direct_local(moved) else {
+                    continue;
+                };
+                if is_lent_or_framed_fn(local) {
                     violations.push(format!(
-                        "bb{}[{}]: moves the frame closure _{} into an owned position without a promoting share",
-                        block.0, index, moved.local.0
+                        "bb{}[{}]: moves the lent or frame function value _{} into an owned position without a promoting share",
+                        block.0, index, local.0
+                    ));
+                } else if is_borrowing(local) && !is_simple_local_transfer {
+                    violations.push(format!(
+                        "bb{}[{}]: moves the borrowing closure _{} into an owned position without a promoting share",
+                        block.0, index, local.0
                     ));
                 }
             }
@@ -5979,9 +6022,9 @@ pub(crate) fn check_function_values(file: &MirFile, body: &Body) -> Vec<String> 
                 | Rvalue::Subtype(Operand::Copy(of, _))
                 | Rvalue::WrapNullable(Operand::Copy(of, _)) = &**rvalue
                 {
-                    if of.as_local().is_some_and(is_lent_or_framed_fn) {
+                    if direct_local(of).is_some_and(is_unpromoted_fn) {
                         violations.push(format!(
-                            "bb{}[{}]: stores the lent or frame function value _{} without a promoting share",
+                            "bb{}[{}]: stores the lent, frame, or borrowing function value _{} without a promoting share",
                             block.0, index, of.local.0
                         ));
                     }
@@ -5995,7 +6038,7 @@ pub(crate) fn check_function_values(file: &MirFile, body: &Body) -> Vec<String> 
             let is_keep_value = matches!(callee, Callee::Composer(ComposerOperation::KeepValue(_)));
             for (position, argument) in arguments.iter().enumerate() {
                 if is_keep_value && position == 1 {
-                    if let Some(local) = argument.place().and_then(Place::as_local) {
+                    if let Some(local) = argument.place().and_then(direct_local) {
                         if is_borrowing(local) {
                             violations.push(format!(
                                 "bb{}: passes the borrowing closure _{} to KeepValue",
@@ -6010,19 +6053,23 @@ pub(crate) fn check_function_values(file: &MirFile, body: &Body) -> Vec<String> 
                 }
                 match argument {
                     Operand::Move(moved, _) => {
-                        if moved.as_local().is_some_and(is_framed) {
-                            violations.push(format!(
-                                "bb{}: passes the frame closure _{} to an owned parameter without a promoting share",
-                                block.0, moved.local.0
-                            ));
+                        if let Some(local) = direct_local(moved) {
+                            if is_unpromoted_fn(local) {
+                                violations.push(format!(
+                                    "bb{}: passes the lent, frame, or borrowing function value _{} to an owned parameter without a promoting share",
+                                    block.0, local.0
+                                ));
+                            }
                         }
                     }
                     Operand::Copy(copied, _) => {
-                        if copied.as_local().is_some_and(is_lent_or_framed_fn) {
-                            violations.push(format!(
-                                "bb{}: passes the lent or frame function value _{} to an owned parameter without a promoting share",
-                                block.0, copied.local.0
-                            ));
+                        if let Some(local) = direct_local(copied) {
+                            if is_unpromoted_fn(local) {
+                                violations.push(format!(
+                                    "bb{}: passes the lent, frame, or borrowing function value _{} to an owned parameter without a promoting share",
+                                    block.0, local.0
+                                ));
+                            }
                         }
                     }
                     Operand::Constant(_) => {}
@@ -6688,7 +6735,7 @@ mod tests {
             assert!(
                 violations
                     .iter()
-                    .any(|v| v.contains("moves the frame closure _2")),
+                    .any(|v| v.contains("moves the lent or frame function value _2")),
                 "expected frame closure move rejection, got: {:?}",
                 violations
             );
@@ -6761,7 +6808,7 @@ mod tests {
             assert!(
                 violations
                     .iter()
-                    .any(|v| v.contains("stores the lent or frame function value _3")),
+                    .any(|v| v.contains("stores the lent, frame, or borrowing function value _3")),
                 "expected field store rejection, got: {:?}",
                 violations
             );
@@ -6817,9 +6864,9 @@ mod tests {
             });
             let violations = verify_counted(&file, BodyId(0), None, &none);
             assert!(
-                violations
-                    .iter()
-                    .any(|v| v.contains("passes the frame closure _2 to an owned parameter")),
+                violations.iter().any(|v| v.contains(
+                    "passes the lent, frame, or borrowing function value _2 to an owned parameter"
+                )),
                 "expected owned parameter rejection, got: {:?}",
                 violations
             );
@@ -6869,7 +6916,7 @@ mod tests {
             assert!(
                 violations
                     .iter()
-                    .any(|v| v.contains("boxes the lent or frame function value _2")),
+                    .any(|v| v.contains("boxes the lent, frame, or borrowing function value _2")),
                 "expected box rejection, got: {:?}",
                 violations
             );
@@ -6917,6 +6964,147 @@ mod tests {
                     .iter()
                     .any(|v| v.contains("shares the borrowing closure _2")),
                 "expected borrowing share rejection, got: {:?}",
+                violations
+            );
+            assert!(!file.validate().is_empty());
+        }
+
+        // 6. Moving a lent function argument directly into RETURN without a promoting share.
+        {
+            let mut file = small_file();
+            file.phase = MirPhase::Counted;
+            let fn_ty = Type::function(false, Vec::new(), Type::Int);
+            let body = &mut file.bodies[BodyId(0)];
+            body.argument_count = 1;
+            body.locals = prism_typed_tree::Arena::new();
+            let ret = body
+                .locals
+                .alloc(local(fn_ty.clone(), LocalKind::Return, None));
+            let arg = body
+                .locals
+                .alloc(local(fn_ty, LocalKind::Argument, Some("f")));
+            body.lent_locals = vec![false, true];
+            body.blocks = prism_typed_tree::Arena::new();
+            body.blocks.alloc(BasicBlock {
+                statements: vec![statement(StatementKind::Assign(
+                    Place::local(ret),
+                    Box::new(Rvalue::Use(Operand::Move(
+                        Place::local(arg),
+                        Span::default(),
+                    ))),
+                ))],
+                terminator: terminator(TerminatorKind::Return),
+            });
+            let violations = verify_counted(&file, BodyId(0), None, &none);
+            assert!(
+                violations
+                    .iter()
+                    .any(|v| v.contains("moves the lent or frame function value _1")),
+                "expected lent function argument move rejection, got: {:?}",
+                violations
+            );
+            assert!(!file.validate().is_empty());
+        }
+
+        // 7. Moving or copying a `Projection::Payload`-projected lent nullable function parameter
+        //    into RETURN or an owned call parameter without a promoting share.
+        for use_copy in [false, true] {
+            let mut file = small_file();
+            file.phase = MirPhase::Counted;
+            let fn_ty = Type::function(false, Vec::new(), Type::Int);
+            let nullable_fn = Type::Nullable(Box::new(fn_ty.clone()));
+            let body = &mut file.bodies[BodyId(0)];
+            body.argument_count = 1;
+            body.locals = prism_typed_tree::Arena::new();
+            let ret = body
+                .locals
+                .alloc(local(fn_ty.clone(), LocalKind::Return, None));
+            let arg = body
+                .locals
+                .alloc(local(nullable_fn, LocalKind::Argument, Some("f")));
+            body.lent_locals = vec![false, true];
+            let payload = Place::local(arg).project(Projection::Payload);
+            let operand = if use_copy {
+                Operand::Copy(payload, Span::default())
+            } else {
+                Operand::Move(payload, Span::default())
+            };
+            body.blocks = prism_typed_tree::Arena::new();
+            body.blocks.alloc(BasicBlock {
+                statements: Vec::new(),
+                terminator: terminator(TerminatorKind::Call {
+                    callee: Callee::Function(DeclarationPath::new("main", "Holder")),
+                    arguments: vec![operand],
+                    parameters: vec![fn_ty],
+                    parameter_kinds: vec![prism_ast::ParameterKind::Plain],
+                    type_arguments: Vec::new(),
+                    destination: Place::local(ret),
+                    target: Some(BlockId(1)),
+                    is_compose: false,
+                    owned_parameters: OwnedParameters::All,
+                }),
+            });
+            body.blocks.alloc(BasicBlock {
+                statements: Vec::new(),
+                terminator: terminator(TerminatorKind::Return),
+            });
+            let violations = verify_counted(&file, BodyId(0), None, &none);
+            assert!(
+                violations.iter().any(|v| v.contains(
+                    "passes the lent, frame, or borrowing function value _1 to an owned parameter"
+                )),
+                "expected payload-projected lent function rejection (copy={}): {:?}",
+                use_copy,
+                violations
+            );
+            assert!(!file.validate().is_empty());
+        }
+
+        // 8. Returning a borrowing closure (`_0 = move _2`, non-lent) or passing it to an owned
+        //    parameter must be rejected.
+        {
+            let (mut file, fn_ty, closure_id) = counted_closure_file(true);
+            let body = &mut file.bodies[BodyId(0)];
+            body.argument_count = 1;
+            body.locals = prism_typed_tree::Arena::new();
+            let ret = body
+                .locals
+                .alloc(local(fn_ty.clone(), LocalKind::Return, None));
+            let arg = body
+                .locals
+                .alloc(local(Type::Int, LocalKind::Argument, Some("a")));
+            let closure = body
+                .locals
+                .alloc(local(fn_ty, LocalKind::Temporary, Some("f")));
+            body.lent_locals = vec![false, false, false];
+            body.blocks = prism_typed_tree::Arena::new();
+            body.blocks.alloc(BasicBlock {
+                statements: vec![
+                    statement(StatementKind::StorageLive(closure)),
+                    statement(StatementKind::Assign(
+                        Place::local(closure),
+                        Box::new(Rvalue::Closure {
+                            body: closure_id,
+                            captures: vec![Capture::Borrowed(Place::local(arg))],
+                        }),
+                    )),
+                    statement(StatementKind::Assign(
+                        Place::local(ret),
+                        Box::new(Rvalue::Use(Operand::Move(
+                            Place::local(closure),
+                            Span::default(),
+                        ))),
+                    )),
+                    statement(StatementKind::StorageDead(closure)),
+                ],
+                terminator: terminator(TerminatorKind::Return),
+            });
+            let violations = verify_counted(&file, BodyId(0), None, &none);
+            assert!(
+                violations
+                    .iter()
+                    .any(|v| v.contains("moves the borrowing closure _2")),
+                "expected borrowing closure return rejection, got: {:?}",
                 violations
             );
             assert!(!file.validate().is_empty());

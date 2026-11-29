@@ -1,0 +1,17 @@
+// expect: ok
+// run: 0
+// headless: 200x100
+import /prism/compose/material3/text
+import /prism/compose/ui/run_app
+import /prism/core
+
+fun main() {
+    val label = "from-local"
+    var composed = 0
+    val screen: compose () -> Unit = {
+        composed += 1
+        Text(label)
+    }
+    runApp(width = 200, height = 100, content = screen)
+    println("composed=$composed")
+}

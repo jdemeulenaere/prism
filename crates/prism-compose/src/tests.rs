@@ -2127,8 +2127,9 @@ fn composable_root_content_is_called_with_the_force_bit() {
 }
 
 /// The entry points of composable content (`prism_compose_start_composable`,
-/// `prism_compose_set_composable`) take the content by value, which the composition owns (D13
-/// of `composable-arguments-outlive`); disposing releases it.
+/// `prism_compose_set_composable`) take the content lent and retain/promote their own share
+/// (D13 of `composable-arguments-outlive`, task 2.4 of `shared-function-values`); disposing
+/// releases the composition's share.
 #[test]
 fn composable_content_through_the_entry_points() {
     let log = log();
@@ -2139,6 +2140,7 @@ fn composable_content_through_the_entry_points() {
         unreachable!()
     };
     let c = unsafe { crate::entry::prism_compose_start_composable(content.reference) };
+    unsafe { content.release() };
     let seen = log.clone();
     let crate::RootContent::Composable(next) =
         composable_content(move |_, changed| push(&seen, format!("set {}", changed)))
@@ -2146,6 +2148,7 @@ fn composable_content_through_the_entry_points() {
         unreachable!()
     };
     unsafe { crate::entry::prism_compose_set_composable(c, next.reference) };
+    unsafe { next.release() };
     assert_eq!(*log.borrow(), ["start 1", "set 1"]);
     crate::entry::prism_compose_dispose(c);
     assert_eq!(crate::handlers::live_count(), 0);
@@ -2377,4 +2380,89 @@ fn the_scopes_after_the_one_that_raised_wait_for_the_next_pass() {
     assert_eq!(*calls.borrow(), ["second"]);
     Composition::dispose(c).unwrap();
     assert!(nothing_live(), "{:?}", crate::thread::live_objects_report());
+}
+
+#[test]
+fn storing_a_frame_closure_in_slot_or_keep_for_readers_fails_the_allocation_check() {
+    use crate::slot::SlotType;
+    use prism_runtime::{Descriptor, FrameClosure, FRAME_CLOSURE_KEPT_MESSAGE};
+    use std::sync::atomic::AtomicUsize;
+
+    static SLOT: AtomicUsize = AtomicUsize::new(0);
+    static DESC: Descriptor = Descriptor::new(&SLOT, 8);
+    let fn_slot_type: &'static SlotType = Box::leak(Box::new(SlotType {
+        equals: Some(unsafe {
+            std::mem::transmute::<
+                unsafe extern "C" fn(*const FunctionValue, *const FunctionValue) -> u8,
+                unsafe extern "C" fn(*const u8, *const u8) -> u8,
+            >(prism_runtime::prism_rt_function_value_equals_at)
+        }),
+        ..SlotType::new("() -> Unit", 8, 8, [0; 32])
+    }));
+
+    let run_child = |variable: &str, body: fn(&'static SlotType) -> !| {
+        if std::env::var_os(variable).is_some() {
+            body(fn_slot_type);
+        }
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "tests::storing_a_frame_closure_in_slot_or_keep_for_readers_fails_the_allocation_check",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(variable, "1")
+            .output()
+            .unwrap()
+    };
+
+    // 1. `Composer::set_slot` (`composer::store`) rejects a frame closure.
+    let out_store = run_child("PRISM_COMPOSE_STORE_FRAME_CHILD", |slot_type| {
+        prism_runtime::start(Vec::new(), true);
+        let _ = Composition::start(
+            Box::new(NodeTree::new()),
+            content(move |k| {
+                let frame = FrameClosure::new(&DESC, 7u64);
+                let mut value = frame.value();
+                unsafe {
+                    let _ = k.set_slot(slot_type, (&mut value as *mut FunctionValue).cast());
+                }
+            }),
+        );
+        unreachable!()
+    });
+    assert_eq!(
+        out_store.status.code(),
+        Some(prism_runtime::ALLOCATION_CHECK_EXIT_STATUS)
+    );
+    let stderr_store = String::from_utf8_lossy(&out_store.stderr);
+    assert!(
+        stderr_store.contains(FRAME_CLOSURE_KEPT_MESSAGE),
+        "expected frame-closure message from store, got: {stderr_store}"
+    );
+
+    // 2. `prism_compose_keep_for_readers` rejects a frame closure.
+    let out_keep = run_child("PRISM_COMPOSE_KEEP_READERS_FRAME_CHILD", |slot_type| {
+        prism_runtime::start(Vec::new(), true);
+        let record = crate::entry::prism_compose_observable_create();
+        let frame = FrameClosure::new(&DESC, 9u64);
+        let mut value = frame.value();
+        unsafe {
+            crate::entry::prism_compose_keep_for_readers(
+                record,
+                slot_type,
+                (&mut value as *mut FunctionValue).cast(),
+            );
+        }
+        unreachable!()
+    });
+    assert_eq!(
+        out_keep.status.code(),
+        Some(prism_runtime::ALLOCATION_CHECK_EXIT_STATUS)
+    );
+    let stderr_keep = String::from_utf8_lossy(&out_keep.stderr);
+    assert!(
+        stderr_keep.contains(FRAME_CLOSURE_KEPT_MESSAGE),
+        "expected frame-closure message from keep_for_readers, got: {stderr_keep}"
+    );
 }

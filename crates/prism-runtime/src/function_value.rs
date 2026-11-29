@@ -460,6 +460,34 @@ impl FunctionValue {
         }
     }
 
+    /// Takes ownership of a function value lent to a Group-2 `@Keeper` / `@DrivesComposition`
+    /// entry (`prism_compose_start_composable`, `prism_compose_set_composable`,
+    /// `prism_ui_run_app`):
+    /// - a heap or static closure (`FRAME_BIT == 0`) is retained via [`prism_rt_closure_share`];
+    /// - a described non-borrowing frame closure (`FRAME_BIT != 0`, `BORROWING == 0`) is
+    ///   promoted to the heap via [`prism_rt_closure_promote`] and asserted not in a frame;
+    /// - a borrowing frame closure (`FRAME_BIT != 0`, `BORROWING != 0`), whose frame lifetime
+    ///   Group 2's `@Keeper` / `runApp` borrow rules statically enforce, stays in place so
+    ///   releasing it on disposal is a no-op.
+    ///
+    /// # Safety
+    ///
+    /// `reference` must refer to a live closure object on the program thread.
+    pub unsafe fn share_for_keeper(reference: *mut u8) -> FunctionValue {
+        let header = ObjectHeader::of(reference);
+        if (*header).count & FRAME_BIT != 0 {
+            let table = &*ClosureTable::of((*header).descriptor);
+            if table.flags & closure::BORROWING != 0 {
+                return FunctionValue { reference };
+            }
+        }
+        let owned = FunctionValue {
+            reference: prism_rt_closure_share(reference),
+        };
+        owned.assert_not_in_frame();
+        owned
+    }
+
     /// Whether `self` and `other` are equal (D8): one object, or two objects of one
     /// descriptor that has an equality entry, which finds their captures equal. Any other
     /// pair is unequal.
@@ -1309,5 +1337,41 @@ mod tests {
             stderr.contains("borrows its frame"),
             "expected borrowing-closure promotion error, got: {stderr}"
         );
+    }
+
+    #[test]
+    fn share_for_keeper_promotes_described_retains_heap_and_keeps_borrowing() {
+        let _lock = crate::test_lock();
+        crate::start(Vec::new(), true);
+        let described_desc = described(8, DESCRIBED, [capture(CAPTURE_BITS_64, 0)]);
+        let borrowing_desc = described(
+            8,
+            DESCRIBED | closure::BORROWING,
+            [capture(CAPTURE_ADDRESS, 0)],
+        );
+
+        // 1. Described non-borrowing frame closure -> promoted onto the heap.
+        let frame_described = FrameClosure::new(described_desc, 42u64);
+        let promoted =
+            unsafe { FunctionValue::share_for_keeper(frame_described.value().reference) };
+        assert!(unsafe { !promoted.is_in_frame() });
+        assert_eq!(unsafe { *(promoted.reference as *const u64) }, 42);
+        // 2. Heap closure -> retained, and both shares release cleanly.
+        let retained = unsafe { FunctionValue::share_for_keeper(promoted.reference) };
+        assert_eq!(retained.reference, promoted.reference);
+        unsafe {
+            retained.release();
+            promoted.release();
+        }
+
+        // 3. Borrowing frame closure -> stays in frame without aborting; release is a no-op.
+        let frame_borrowing = FrameClosure::new(borrowing_desc, 0x1000u64);
+        let kept_borrowing =
+            unsafe { FunctionValue::share_for_keeper(frame_borrowing.value().reference) };
+        assert_eq!(kept_borrowing.reference, frame_borrowing.value().reference);
+        assert!(unsafe { kept_borrowing.is_in_frame() });
+        unsafe { kept_borrowing.release() };
+
+        assert_eq!(crate::finish(), 0, "nothing is live");
     }
 }

@@ -1972,6 +1972,13 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                             return self.write_place(place, value, false);
                         }
                     }
+                    if let Some(local) = self.owning_frame_move_local(operand) {
+                        let reference = self.read_place(&Place::local(local))?.scalar()?;
+                        let location = self.location(place)?;
+                        let moved = self.call_runtime(crate::glue::MOVE_CLOSURE, &[reference])?[0];
+                        self.clear_record(local)?;
+                        return self.write_location(location, &ty, Lowered::Scalar(moved), false);
+                    }
                     let value = self.operand_apart_from(operand, place, span)?;
                     // A nullable pointer is its payload.
                     return self.write_place(place, value, false);
@@ -2346,6 +2353,17 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 let value = self.share_with(source, false)?;
                 return self.write_place(place, value, false);
             }
+        }
+        if let Some(local) = self.owning_frame_move_local(operand) {
+            // Evaluate a potentially raising destination address (e.g. `Projection::Index`)
+            // before moving the owning frame closure to the heap so a raise never leaks it or
+            // clears its shadow record prematurely.
+            let reference = self.read_place(&Place::local(local))?.scalar()?;
+            let location = self.location(place)?;
+            let moved = self.call_runtime(crate::glue::MOVE_CLOSURE, &[reference])?[0];
+            self.clear_record(local)?;
+            let ty = place.ty(self.body, self.types());
+            return self.write_location(location, &ty, Lowered::Scalar(moved), false);
         }
         let value = self.operand(operand, span)?;
         let overlap = operand
@@ -3273,12 +3291,19 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     values.push(environment);
                 }
                 // A Prism body is lent what it does not own of its counted parameters (D3 of
-                // `count-optimizer`); an external keeps its entry's convention.
-                let lends = prism_mir::counts::follows_conventions(callee);
+                // `count-optimizer`); the Group-2 `@Keeper` composable-content externals also
+                // take their content lent (`external_lent_argument`).
+                let follows = prism_mir::counts::follows_conventions(callee);
                 let owned_parameters = self.owned_parameters;
                 let lent = |index: usize| {
-                    lends
-                        && !owned_parameters.owns(index, arguments.len())
+                    let lent_position = if follows {
+                        !owned_parameters.owns(index, arguments.len())
+                    } else if let Callee::External(path) = callee {
+                        prism_mir::counts::external_lent_argument(&path.name, index)
+                    } else {
+                        false
+                    };
+                    lent_position
                         && parameters
                             .get(index)
                             .is_some_and(prism_mir::counts::is_counted)
@@ -4279,10 +4304,17 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
     ) -> Result<(), BackendError> {
         let pointer = self.pointer();
         let mut vararg_words = Vec::new();
+        let mut frame_moves = Vec::new();
         let (name, value, parameter) = if builtin == BuiltinFunction::VarargList {
             let mut words = Vec::with_capacity(arguments.len());
-            for argument in arguments {
-                words.push(self.operand(argument, span)?.scalar()?);
+            for (index, argument) in arguments.iter().enumerate() {
+                if let Some(local) = self.owning_frame_move_local(argument) {
+                    let reference = self.read_place(&Place::local(local))?.scalar()?;
+                    frame_moves.push((index, local));
+                    words.push(reference);
+                } else {
+                    words.push(self.operand(argument, span)?.scalar()?);
+                }
             }
             let size = self.builder.ins().iconst(INT, words.len() as i64);
             vararg_words = words;
@@ -4315,6 +4347,13 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             .ins()
             .call_indirect(signature, target, &[value]);
         let list = self.builder.inst_results(call)[0];
+        // Move any deferred owning frame closures onto the heap only after `varargList` has
+        // returned without raising, so an error during allocation never leaks them.
+        for (index, local) in frame_moves {
+            let moved = self.call_runtime(crate::glue::MOVE_CLOSURE, &[vararg_words[index]])?[0];
+            self.clear_record(local)?;
+            vararg_words[index] = moved;
+        }
         // What the call moved is given up only now that the library's function returned: an
         // error it raises finds every operand still recorded (D4 of `error-unwinding`).
         self.clear_moved_operands(arguments)?;
@@ -4367,39 +4406,6 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             .clone();
         let layout = self.element_layout(&element)?;
         let pointer = self.pointer();
-        if builtin == BuiltinFunction::VarargList {
-            // Every argument is evaluated, then the buffer allocated once and each moved in.
-            let mut values = Vec::with_capacity(arguments.len());
-            let mut frame_moves = Vec::new();
-            for (index, argument) in arguments.iter().enumerate() {
-                if let Some(local) = self.owning_frame_move_local(argument) {
-                    let reference = self.read_place(&Place::local(local))?.scalar()?;
-                    frame_moves.push((index, local));
-                    values.push(Lowered::Scalar(reference));
-                } else {
-                    values.push(self.operand(argument, span)?);
-                }
-            }
-            for (index, local) in frame_moves {
-                let reference = values[index].scalar()?;
-                let moved = self.call_runtime(crate::glue::MOVE_CLOSURE, &[reference])?[0];
-                self.clear_record(local)?;
-                values[index] = Lowered::Scalar(moved);
-            }
-            let list = self.address(destination)?;
-            let count = self.builder.ins().iconst(pointer, values.len() as i64);
-            let (stride, align) = self.element_words(&layout);
-            self.call_runtime("prism_rt_list_with_capacity", &[list, count, stride, align])?;
-            if !values.is_empty() {
-                let base = self.list_word(list, ListField::Pointer);
-                for (index, value) in values.into_iter().enumerate() {
-                    let address = self.add(base, index as u32 * layout.size);
-                    self.write_location(Location::Memory(address), &element, value, false)?;
-                }
-                self.set_list_word(list, ListField::Size, count);
-            }
-            return Ok(());
-        }
         let list = self.receiver(arguments, span)?;
         match builtin {
             BuiltinFunction::ListSize => {

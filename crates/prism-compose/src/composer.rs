@@ -634,6 +634,20 @@ fn advance(state: &mut State) {
     state.frames.last_mut().unwrap().slot_cursor += 1;
 }
 
+/// Verifies that a function-value slot does not receive an unpromoted frame closure (task 2.1b of
+/// `shared-function-values`).
+#[inline(always)]
+pub(crate) unsafe fn assert_slot_value_not_in_frame(slot_type: *const SlotType, value: *mut u8) {
+    if (*slot_type).equals.is_some_and(|equals| {
+        equals as usize == prism_runtime::prism_rt_function_value_equals_at as *const () as usize
+    }) {
+        let function = &*value.cast::<FunctionValue>();
+        if !function.reference.is_null() {
+            function.assert_not_in_frame();
+        }
+    }
+}
+
 /// Puts a value of `slot_type` at the cursor of the innermost open group and moves past it.
 /// A slot of the same type whose values need no drop is overwritten in place; any other slot
 /// there is forgotten, to be released at the end of the pass, so every address given out
@@ -643,6 +657,7 @@ fn advance(state: &mut State) {
 ///
 /// As for [`Composer::set_slot`].
 unsafe fn store(state: &mut State, slot_type: *const SlotType, value: *mut u8) -> *mut u8 {
+    assert_slot_value_not_in_frame(slot_type, value);
     let frame = *state.frames.last().unwrap();
     let cursor = frame.slot_cursor as usize;
     let slots = &mut state.groups.get_mut(frame.group).unwrap().slots;
@@ -682,11 +697,7 @@ unsafe fn store(state: &mut State, slot_type: *const SlotType, value: *mut u8) -
 ///
 /// As for [`Composer::set_slot`].
 unsafe fn store_new(state: &mut State, slot_type: *const SlotType, value: *mut u8) -> *mut u8 {
-    if (*slot_type).equals.is_some_and(|equals| {
-        equals as usize == prism_runtime::prism_rt_function_value_equals_at as *const () as usize
-    }) {
-        (*value.cast::<FunctionValue>()).assert_not_in_frame();
-    }
+    assert_slot_value_not_in_frame(slot_type, value);
     let frame = *state.frames.last().unwrap();
     let cursor = frame.slot_cursor as usize;
     let slots = &mut state.groups.get_mut(frame.group).unwrap().slots;

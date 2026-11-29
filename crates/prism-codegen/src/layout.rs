@@ -29,8 +29,9 @@ use std::fmt::Write;
 use std::rc::Rc;
 
 /// How deep a layout may nest structs and enums by value. Infinitely sized types are rejected
-/// by the type checker (`E4023`), so only a broken type table reaches the limit.
-const MAXIMUM_DEPTH: usize = 256;
+/// by the type checker (`E4023`), so only a broken type table reaches the limit. Shared with
+/// [`prism_mir::counts::MAXIMUM_CAPTURE_DEPTH`] so capture classification and layout stay exact.
+const MAXIMUM_DEPTH: usize = prism_mir::counts::MAXIMUM_CAPTURE_DEPTH;
 
 /// The size, alignment and shape of the values of a type.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -1,0 +1,21 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime/composition
+import /prism/core
+
+compose fun Show(n: Int) { println("n=$n") }
+
+fun main() {
+    val base = 7
+    var hits = 0
+    val first: compose () -> Unit = { Show(base) }
+    val second: compose () -> Unit = {
+        hits += 1
+        Show(base + hits)
+    }
+    var c = composition {}
+    c.setContent(first)
+    c.setContent(second)
+    c.setContent { Show(base + 100) }
+    println("hits=$hits")
+}
