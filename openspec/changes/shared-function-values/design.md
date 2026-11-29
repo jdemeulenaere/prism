@@ -327,3 +327,74 @@ What a construct costs to compile (200 functions a file, instructions to `main` 
 4. **A closure that holds a single-owner value is not traced** (its descriptor has no trace entry and no `NO_CYCLE_FLAG`): the leak report lists it and does not follow it, as for every closure before. It goes with single-owner values in stage 7.
 5. **`prism_rt_closure_hash` and `_text` exist and are named by no descriptor**, to keep two relocations off every closure until task 3.4 gives function values `hashCode()` and `toString()`.
 6. **Rust code that builds function values** (the runtimes' tests) uses `prism_runtime::Descriptor`, `FrameClosure` and `StaticClosure`. `inline_function` and `inline_handler` of the test supports return one leaked static object per descriptor and word, so that building one in a measured pass still allocates nothing.
+
+### Group 2, second step: promoting share and lent function values (tasks 2.1b, 2.4, 2.6)
+
+**What was built (Step A of open question 1).**
+
+- **`prism-mir` (`counts.rs`, `validate.rs`)**:
+  - `is_counted` now includes `Type::Fn` (and `Type::Nullable(Type::Fn)`), making function-typed parameters and receivers lent and results / constructor & initializer parameters owned (`OwnedParameters`), matching classes and strings.
+  - Added `ClosurePlace` (`Static`, `Borrowing`, `Described { counts }`, `Heap`) — the type-level twin of `LayoutTable::environment_layout` / `capture_records`, verified by a `debug_assert!` in `lower.rs::closure()` on every compiled closure — and `FrameClosureKind` (`Static`, `BorrowingLent`, `BorrowingMoved`, `DescribedUnowning`, `DescribedOwning`), computed once per body in `classify_closure_locals` (single bit-packed `Vec<u8>` fast-pathed out in O(|locals|) for bodies without function locals).
+  - `Static`, `BorrowingLent`, and `DescribedUnowning` closure locals are marked lent in both `all` and `naive` modes (never dropped, never recorded). `DescribedOwning` closures are built in the frame, own their captures (discarded via `prism_rt_closure_discard` / `DISCARD_CLOSURE_AT` on exit and unwind, moved directly into `KeepValue` with `framed = true`), and are promoted via `Rvalue::Share` + `Drop` at any other owned position. Closures with single-owner captures that the table cannot describe remain heap-allocated at construction.
+  - Extended R1 (`scan_into`, `lend`, `simply_stable`) to lend call-argument temporaries (`Use`/`Subtype`/`WrapNullable` of `Move`) sourced from lent arguments or lent closure locals (e.g., `val g = { a + 1 }; runEscaping(g)`), avoiding unnecessary heap promotion when a named closure variable is passed to a lending callee. Guarded R3 (`FLAG_FRAME_CLOSURE`) and `Rvalue::Box` chaining so frame closures never bypass promotion. Fixed `apply_conventions` to emit `StorageDead` on call return edges for newly inserted call-argument share temporaries.
+  - Added `check_function_values` (run by both `verify_counted` and `MirFile::validate`), enforcing that framed or lent function values never reach owned positions (stores, return place, aggregates, owned captures, boxes, `Keep`, or non-lending call arguments other than `KeepValue` arg 1) without a promoting `Rvalue::Share`, and that borrowing closures never reach `Rvalue::Share` or `KeepValue`.
+- **`prism-codegen` (`glue.rs`, `lower.rs`, `unit.rs`)**:
+  - Replaced `lower.rs`'s per-body `framed_closures()` and `unowning` scans with `self.counts.closure_locals`.
+  - Lowered `Rvalue::Share` on function values: `Static` via inline `retain_share`, known framed closures directly via `prism_rt_closure_promote`, general `Fn` / `Nullable(Fn)` via `prism_rt_closure_share` (null-checked for nullable). Added a Group-2 bridge (`is_frame_local_plain_function_share`) lowering frame-local copies of `ParameterKind::Plain` function arguments in bodies without external function-taking calls via inline `retain_share`, so `Plain` parameters holding `BORROWING` closures (e.g. `sortBy` -> `sortByWords`, `val g = f ?: { }`) work in both `all` and `naive` modes until Group 4 replaces `Plain` with `inline`.
+  - Lowered direct moves of `DescribedOwning` closures (when lowering uncounted MIR directly) via deferred `prism_rt_closure_move` + `clear_record` after all raising operands.
+- **Runtime assertions and fast path (`prism-runtime`, `prism-compose`, `prism-ui`, task 2.1b)**:
+  - `prism_rt_object_retain` catches any frame closure (`FRAME_BIT`) loudly (`report_check_failure` under `--check-allocations`, `report_fatal` otherwise), automatically covering `prism_rt_word_retain`, `array.rs`, `keep_share`, and foreign retains.
+  - Every runtime entry that keeps a function value (`prism_compose_start`, `_set_content`, `_start_composable`, `_set_composable`, `_end_restart_group`, `keep_value`, `store_new`, `prism_ui_run_app`) asserts `!is_in_frame()` via `FunctionValue::assert_not_in_frame()`. Exit-trace stack-pointer probing remains deferred per open question 3 (dereferencing dead stack addresses at exit is unsound).
+  - Split `prism_rt_closure_promote` and `prism_rt_closure_move` into zero-frame leaf fast paths (tail-calling `#[cold] unsafe extern "C" fn` slow paths, with inline small-capture copies for `<= 24` bytes instead of dynamic `memcpy`), cutting ~39–41 instructions (~2.1 ns) per kept-lambda promotion and bringing both D14 kept rows under their nanosecond bounds.
+
+**Step B evaluation (R1 capture lending into frame closures).**
+
+Extending R1 to lend counted captures read from stable places directly into frame closures (so a frame closure capturing a `String` or `class` needs no discard at scope exit) is **deferred to Group 3/4**:
+- Under Group 2's language rules, non-escaping closures already use `CaptureMode::Shared` (zero count), durable composition handlers already use `CaptureMode::Pointer` (zero count), and `Described { counts: false }` already satisfies every D14 creation, call, and higher-order row.
+- Lending individual captures inside a frame closure while keeping other captures owned would require per-capture ownership metadata in `ClosureTable` and turn `prism_rt_closure_move` into partial-retain promotion for no Group-2 benefit.
+- Once Group 3 replaces `CaptureMode::Pointer` with shared captures for classes/states and removes `escaping`, capture lending can be added cleanly as a single differential-tested rule over uniform shared captures.
+
+**Measured — D14 (`function_value_timing`, release, 9 interleaved runs each, load 4.9 -> 4.8, 20% other cores).**
+
+| Row of D14 | Bound | `main` (`4418b922`) | Step 1 | **Step 2 (Task 2.4)** | Status |
+|---|---|---|---|---|---|
+| 1. Calling a lent function value, over direct call | 6 insns | 1.0 | 3.0 | **1.0 insns (0.02 ns, 0 allocs)** | **met** |
+| 2. 1-capture created & left, over loop | 5 insns | 33.0 | 11.0 | **11.0 insns (0.27 ns, 0 allocs)** | MISSED (open Q2: aarch64 materialization) |
+| 3. 3-capture created & left, over loop | 7 insns | 39.0 | 15.0 | **15.0 insns (0.62 ns, 0 allocs)** | MISSED (open Q2: aarch64 materialization) |
+| 4. Higher-order call w/ capturing lambda | 14 insns | 57.0 | 40.0 | **11.0 insns (0.09 ns, 0 allocs)** | **met** (-72.5% vs Step 1) |
+| 5. Higher-order call w/ capture-free lambda | 11 insns | 57.0 | 36.0 | **7.0 insns (0.23 ns, 0 allocs)** | **met** (-80.6% vs Step 1) |
+| 6. 1-capture kept, called & released | 4.1 ns | 58.0, 2.52 ns, 0 alloc | 119.1, 3.64 ns, 1 alloc | **137.0 insns, 4.03 ns, 1 alloc** | **met** |
+| 7. 3-capture kept, called & released | 5.1 ns | 165.1, 5.01 ns, 1 alloc | 129.0, 3.59 ns, 1 alloc | **149.1 insns, 4.30 ns, 1 alloc** | **met** |
+
+Rows 1, 4, 5, 6, and 7 all meet their bounds (5 of 7 met). Rows 2 and 3 remain unchanged from Step 1 at 11.0 and 15.0 instructions (zero drop, zero allocation, 0.27 ns / 0.62 ns) for the aarch64 constant/address materialization cause documented in open question 2 (bounds untouched). `function_values_cost_to_compile` (200 functions, M instructions/function over empty): 3-stmt function 0.37 M; passing 1-capture lambda 0.93 M; passing capture-free lambda 0.82 M (0.83 in Step 1); keeping 1-capture lambda 1.25 M (1.23); keeping string-capture lambda 1.38 M (1.37); calling a lent function value **0.56 M** (down -31.7% from 0.82 M in Step 1 and -27.3% from 0.77 M on `main`).
+
+**Measured — `app_frame_timing` (full 10-run release suite, quiet machine 19% other cores): 29 of 30 targets met.**
+
+- Counter click: **65,177** insns (-0.43% vs 65,459 record), 2 allocs, 0.003 ms median / 0.007 ms p99.
+- Todo toggle: **3,711,264** back-to-back (-0.04% vs 3,712,766) / **3,717,952** paced (+0.14%), 2 allocs, 0.013 ms recomposition median.
+- Todo typing: **6,175,321** back-to-back (+0.08% vs 6,170,672) / **6,187,730** paced (+0.28%), 3 allocs, 0.177 ms recomposition median.
+- Counter / todo empty clicks: **9,840** (+0.00%) / **1,491,839** (+0.02%), 0 allocs.
+- Todo resize: **19,423,548** insns (pre-existing open miss vs 17,814,261 record; **-53,531 insns lighter** than Step 1's 19,477,079 and **-186,580 insns lighter** than `main`'s 19,610,128), 0 allocs.
+- First frame: **17.465 ms** cold (bound 25 ms), **5.403 ms** warm (bound 20 ms).
+
+**Measured — `cold_start_timing` (release):** every program improved over Step 1: `todo` **207.4 M** (16.65 ms; down -2.5 M from Step 1's 209.9 M; pre-existing open miss vs 207.0 M bound), `todo-warm` **84.6 M** (4.70 ms), `list` **211.1 M** (16.87 ms, -2.9 M), `map-set` **232.8 M** (19.29 ms, bound 250 M, -2.8 M), `println` **42.6 M** (1.30 ms, bound 45 M).
+
+**Measured — `compile_timing` (release, `PRISM_ASSERT_TIMING=1`):**
+
+- `constructs_compile_at_their_recorded_cost`: **passed** (all 10 constructs within 2%; 9 of 10 lighter than record: `statements` -0.00%, `while-loop` -1.66%, `range-loop` -1.06%, `array-list-loop` -0.81%, `list-loop` -0.84%, `class-list-loop` -0.71%, `string-list-loop` -0.86%, `class-objects` -0.88%, `many-composables` -0.15%, `many-closures` 510,337 vs 509,670 / +0.13%).
+- `member_files_cost_per_file`, `programs_of_many_files_compile_in_linear_time`, `the_precompiled_library_loads_in_linear_time`: all **passed**.
+- `instances_are_collected_in_linear_time`: linear in instructions (`generic-hook-instances` x4.07, `many-instances` x4.09); 2 pre-existing time-only misses in untouched `inst` stage.
+- Six closure shapes at 4,096 (M instructions; zero instruction-growth misses; all `count` stages strictly x3.96–x4.01 per x4 in instructions):
+
+| Shape (4,096) | `main` (`4418b922`) lower / clif | Step 1 lower / clif | **Step 2 lower / clif / count** | Lower vs Step 1 | Lower vs `main` |
+|---|---|---|---|---|---|
+| `kept-callbacks` | 7,293.2 / 20,059.5 | 5,577.4 / 14,450.8 | **4,225.05 / 13,502.56 / 74.34** | **-24.2%** | **-42.1%** |
+| `closures-kept-past-blocks` | 1,797.2 / 5,502.4 | 1,370.7 / 2,823.5 | **926.18 / 2,664.16 / 21.48** | **-32.4%** | **-48.5%** |
+| `many-closures` | 486.2 / 1,326.0 | 390.2 / 1,325.2 | **304.72 / 1,214.36 / 5.51** | **-21.9%** | **-37.3%** |
+| `composable-lambdas` | 644.9 / 1,985.5 | 571.1 / 1,994.3 | **445.60 / 1,843.21 / 5.70** | **-22.0%** | **-30.9%** |
+| `handlers-kept-to-end` | 916.6 / 2,463.6 | 807.9 / 2,438.2 | **616.48 / 2,212.88 / 8.70** | **-23.7%** | **-32.7%** |
+| `live-handlers` | 644.1 / 1,498.5 | 467.1 / 1,413.3 | **371.37 / 1,300.59 / 7.20** | **-20.5%** | **-42.4%** |
+
+(Wall-time-only misses in `every_stage_compiles_in_linear_time` were strictly cache-footprint transitions while instruction growth stayed x3.96–x4.17: `borrow` on 4 closure shapes and `library-state-uses`, `mir` on `class-objects`, and `count` on `closures-kept-past-blocks-4096` where instructions were 5.36 M -> 21.48 M = x4.01.)
+
+**Verification.** `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (all crates and all 4,366 fixtures passed, 0 failed), all 16 `examples/**/*.prism` checked, formatted, and run headless under `--check-allocations`, `PRISM_COUNTS_SAMPLE=all` (4,366/4,366 passed), and `PRISM_INJECT=all` (4,366/4,366 passed, 0 leaks, 0 double-frees).
