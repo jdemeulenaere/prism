@@ -1,0 +1,16 @@
+// expect: E4039
+import /prism/compose/runtime/state
+
+class Box<T>(val value: T)
+
+fun testState(a: Any): Boolean = a is (MutableState<String>) -> Unit
+
+fun testList(a: Any): Boolean = a is (List<Int>) -> Int
+
+fun testBox(a: Any): Boolean = a is (Box<String>) -> Int
+
+fun castState(a: Any): (MutableState<String>) -> Unit = a as (MutableState<String>) -> Unit
+
+fun safeCastList(a: Any): ((List<Int>) -> Int)? = a as? (List<Int>) -> Int
+
+fun castBox(a: Any): (Box<String>) -> Int = a as (Box<String>) -> Int

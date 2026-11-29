@@ -231,9 +231,10 @@ pub(crate) fn location_events(
             }
         }
     }
-    // An access through an object reads the place that holds the reference to it, whatever it
-    // does inside the object (D4 of `classes`).
-    if file.types.has_classes() {
+    // An access through an object or a captured reassigned `var`'s cell reads the place that
+    // holds the reference to it, whatever it does inside (D4 of `classes`, D6 of
+    // `shared-function-values`).
+    if file.types.has_classes() || body.locals.iter().any(|(_, local)| local.is_cell) {
         for event in &mut events {
             if let Event::Access { place, kind, .. } = event {
                 if let Some(holder) = places::object_holder(body, &file.types, place) {

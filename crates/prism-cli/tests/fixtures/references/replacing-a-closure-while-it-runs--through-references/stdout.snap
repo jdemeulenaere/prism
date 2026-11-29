@@ -1,0 +1,9 @@
+still-alive-1:from-mut-field
+replaced-1
+still-alive-2:from-mut-cell
+replaced-2
+still-alive-3:from-opt-mut
+cleared-3:true
+still-alive-4:from-returned-ref
+replaced-4
+borrowing-ref:42

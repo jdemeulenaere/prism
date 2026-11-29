@@ -983,6 +983,11 @@ pub struct BodyCounts {
     /// frame-local share or transfer (Group-3 bridge until Group 4 replaces `Plain` with
     /// `inline`).
     pub borrowing_locals: Vec<bool>,
+    /// Temporary function-typed locals written once by `Rvalue::Share` and used exclusively as
+    /// `Callee::Value(local)` (plus whole `Drop`): holding a count across a synchronous call
+    /// without escaping, so codegen retains heap closures inline without promoting frame or
+    /// borrowing closures.
+    pub callee_hold_locals: Vec<bool>,
 }
 
 impl BodyCounts {
@@ -990,6 +995,16 @@ impl BodyCounts {
     #[inline]
     pub fn is_borrowing_local(&self, local: LocalId) -> bool {
         self.borrowing_locals
+            .get(local.0 as usize)
+            .copied()
+            .unwrap_or(false)
+    }
+
+    /// Whether `local` is a non-escaping temporary holding a callee function value across one
+    /// synchronous call.
+    #[inline]
+    pub fn is_callee_hold(&self, local: LocalId) -> bool {
+        self.callee_hold_locals
             .get(local.0 as usize)
             .copied()
             .unwrap_or(false)
@@ -1219,6 +1234,7 @@ pub fn body_counts_in(
     mark_lent_closures(body, &closure_locals, &mut lent);
     let borrowing_locals =
         borrowing_function_locals(file, body, &closure_locals, !has_external_fn_call(body));
+    let callee_hold_locals = callee_hold_function_locals(body);
     if mode.is_naive() {
         return BodyCounts {
             lent,
@@ -1226,6 +1242,7 @@ pub fn body_counts_in(
             skipped_drops: Vec::new(),
             closure_locals,
             borrowing_locals,
+            callee_hold_locals,
         };
     }
     with_scratch(|scratch| {
@@ -1271,6 +1288,7 @@ pub fn body_counts_in(
             skipped_drops,
             closure_locals,
             borrowing_locals,
+            callee_hold_locals,
         }
     })
 }
@@ -6111,6 +6129,136 @@ pub fn borrowing_function_locals(
         }
     }
     borrowing
+}
+
+/// Identifies temporary function-typed locals written once by `Rvalue::Share` and read solely as
+/// `Callee::Value(local)` (plus whole `Drop` / storage markers): a synchronous callee hold that
+/// never escapes this frame, so codegen retains heap closures inline without promoting frame or
+/// borrowing closures.
+fn callee_hold_function_locals(body: &Body) -> Vec<bool> {
+    let has_fn_temp = body.locals.iter().any(|(_, declaration)| {
+        declaration.kind == LocalKind::Temporary && declaration.ty.is_function_value()
+    });
+    if !has_fn_temp {
+        return Vec::new();
+    }
+    const BIT_SHARE_WRITE: u8 = 1 << 0;
+    const BIT_CALLEE_USE: u8 = 1 << 1;
+    const BIT_INELIGIBLE: u8 = 1 << 2;
+    let mut states = vec![0u8; body.locals.len()];
+    for (local, declaration) in body.locals.iter() {
+        if !(declaration.kind == LocalKind::Temporary && declaration.ty.is_function_value()) {
+            states[local.0 as usize] = BIT_INELIGIBLE;
+        }
+    }
+    let mut any_callee = false;
+    for (_, data) in body.blocks.iter() {
+        for statement in &data.statements {
+            match &statement.kind {
+                StatementKind::Assign(place, rvalue) => {
+                    visit_rvalue(rvalue, |local, _| {
+                        states[local.0 as usize] |= BIT_INELIGIBLE
+                    });
+                    if let Some(local) = place.as_local() {
+                        let slot = &mut states[local.0 as usize];
+                        if matches!(&**rvalue, Rvalue::Share(_)) && (*slot & BIT_SHARE_WRITE) == 0 {
+                            *slot |= BIT_SHARE_WRITE;
+                        } else {
+                            *slot |= BIT_INELIGIBLE;
+                        }
+                    } else {
+                        states[place.local.0 as usize] |= BIT_INELIGIBLE;
+                    }
+                }
+                StatementKind::Destructure { source, parts, .. } => {
+                    states[source.0 as usize] |= BIT_INELIGIBLE;
+                    for (_, target) in parts {
+                        states[target.0 as usize] |= BIT_INELIGIBLE;
+                    }
+                }
+                StatementKind::Read(place)
+                | StatementKind::KeepShare(place)
+                | StatementKind::CheckInitialized { place, .. } => {
+                    states[place.local.0 as usize] |= BIT_INELIGIBLE;
+                }
+                StatementKind::BeginAccess { place, holder, .. } => {
+                    states[place.local.0 as usize] |= BIT_INELIGIBLE;
+                    if let Some(holder) = holder {
+                        states[holder.0 as usize] |= BIT_INELIGIBLE;
+                    }
+                }
+                StatementKind::AccessDepth { holder, .. } => {
+                    if let Some(holder) = holder {
+                        states[holder.0 as usize] |= BIT_INELIGIBLE;
+                    }
+                }
+                StatementKind::StorageLive(_)
+                | StatementKind::StorageDead(_)
+                | StatementKind::GroupStart(_)
+                | StatementKind::GroupEnd(_)
+                | StatementKind::EndAccesses { .. } => {}
+            }
+        }
+        match &data.terminator.kind {
+            TerminatorKind::Call {
+                callee,
+                arguments,
+                destination,
+                ..
+            } => {
+                for argument in arguments {
+                    visit_operand(argument, &mut |local, _| {
+                        states[local.0 as usize] |= BIT_INELIGIBLE;
+                    });
+                }
+                states[destination.local.0 as usize] |= BIT_INELIGIBLE;
+                if let Callee::Value(place, _) = callee {
+                    if place.projections.is_empty() {
+                        let slot = &mut states[place.local.0 as usize];
+                        if (*slot & BIT_CALLEE_USE) == 0 {
+                            *slot |= BIT_CALLEE_USE;
+                            any_callee = true;
+                        } else {
+                            *slot |= BIT_INELIGIBLE;
+                        }
+                    } else {
+                        states[place.local.0 as usize] |= BIT_INELIGIBLE;
+                    }
+                }
+            }
+            TerminatorKind::Drop { place, .. } => {
+                if !place.projections.is_empty() {
+                    states[place.local.0 as usize] |= BIT_INELIGIBLE;
+                }
+            }
+            TerminatorKind::SwitchInt { value, .. } => {
+                visit_operand(value, &mut |local, _| {
+                    states[local.0 as usize] |= BIT_INELIGIBLE;
+                });
+            }
+            TerminatorKind::Remembered {
+                composer,
+                destination,
+                ..
+            } => {
+                visit_operand(composer, &mut |local, _| {
+                    states[local.0 as usize] |= BIT_INELIGIBLE;
+                });
+                states[destination.local.0 as usize] |= BIT_INELIGIBLE;
+            }
+            TerminatorKind::Goto(_) | TerminatorKind::Return | TerminatorKind::Unreachable => {}
+        }
+    }
+    if !any_callee {
+        return Vec::new();
+    }
+    const ELIGIBLE: u8 = BIT_SHARE_WRITE | BIT_CALLEE_USE;
+    let holds: Vec<bool> = states.into_iter().map(|s| s == ELIGIBLE).collect();
+    if holds.iter().any(|&v| v) {
+        holds
+    } else {
+        Vec::new()
+    }
 }
 
 pub(crate) fn check_function_values(file: &MirFile, body: &Body) -> Vec<String> {

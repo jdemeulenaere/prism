@@ -1519,8 +1519,16 @@ impl<'m, M: Module> UnitContext<'m, M> {
         bytes[DESCRIPTOR_FLAGS_OFFSET..][..4].copy_from_slice(&flags.to_le_bytes());
         // Populate the canonical function-type fingerprint and display name for every closure
         // descriptor (static, frame, and heap) so `is`/`as`, cast diagnostics, `toString()`, and
-        // leak reports see one uniform descriptor (D1, D8 of `shared-function-values`).
-        let function_info = match written {
+        // leak reports see one uniform descriptor (D1, D8 of `shared-function-values`). Prefer the
+        // body's un-erased written signature (`written_signature[0]`) when present so interface
+        // and generic class parameter/return identities are preserved.
+        let descriptor_type = self.file.bodies[body]
+            .written_signature
+            .as_deref()
+            .and_then(|signature| signature.first())
+            .filter(|ty| matches!(ty, Type::Fn { .. }))
+            .cloned();
+        let function_info = match descriptor_type.as_ref().or(written) {
             Some(ty) => Some(self.function_type_info(ty)?),
             None => None,
         };
@@ -1624,7 +1632,7 @@ impl<'m, M: Module> UnitContext<'m, M> {
             return Ok(info);
         }
         let canonical = canonical_function_type(unwrapped);
-        let fingerprint = self.fingerprints.fingerprint(&canonical).0;
+        let fingerprint = self.fingerprints.function_type_fingerprint(&canonical).0;
         let name = self.file.types.written_classes(&canonical).to_string();
         let name_len = name.len();
         let name_data = self.text(&name)?;

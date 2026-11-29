@@ -1,0 +1,92 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+// Closures that take the generated `#equals-environment` glue (e.g. capturing a nullable scalar
+// such as `Int?`, `Double?`, or `Float?`) must compare `Nullable(Rc)` captures by pointer
+// identity (never invoking user `equals` overrides) and compare `Float`/`Double`/`Float?`/`Double?`
+// captures with D8 boxed float equality (`NaN == NaN` is `true`, `-0.0 == 0.0` is `false`).
+
+class Boom {
+    override fun equals(other: Any?): Boolean {
+        val z = 0
+        return (1 / z) == 0
+    }
+}
+
+data class PairData(val a: Int)
+
+fun makeBoom(n: Int?, b: Boom?): () -> Int = {
+    (n ?: 0) + if (b != null) 1 else 0
+}
+
+fun makeData(n: Int?, p: PairData?): () -> Int = {
+    (n ?: 0) + (p?.a ?: 0)
+}
+
+fun makeOptDouble(d: Double?): () -> Int = {
+    if (d == null) 0 else 1
+}
+
+fun makeOptFloat(f: Float?): () -> Int = {
+    if (f == null) 0 else 1
+}
+
+fun makeDoubleAndOptInt(n: Int?, d: Double): () -> Double = {
+    d + (n ?: 0).toDouble()
+}
+
+fun makeFloatAndOptInt(n: Int?, f: Float): () -> Float = {
+    f + (n ?: 0).toFloat()
+}
+
+fun makeNestedFn(n: Int?, f: escaping (() -> Int)?): () -> Int = {
+    (n ?: 0) + (f?.invoke() ?: 0)
+}
+
+fun inner(x: Int): () -> Int = { x + 1 }
+
+fun main() {
+    // 1. Nullable class with raising `equals`: compared by identity, never raises.
+    val b1 = Boom()
+    val b2 = Boom()
+    println(makeBoom(1, b1) == makeBoom(1, b2))
+    println(makeBoom(1, b1) == makeBoom(1, b1))
+    println(makeBoom(1, null) == makeBoom(1, null))
+    println(makeBoom(1, b1) == makeBoom(1, null))
+
+    // 2. Nullable data class alongside `Int?`: compared by identity, not structural equality.
+    val p1 = PairData(7)
+    val p2 = PairData(7)
+    println(makeData(1, p1) == makeData(1, p2))
+    println(makeData(1, p1) == makeData(1, p1))
+    println(makeData(1, null) == makeData(1, null))
+
+    // 3. `Double?` and `Float?`: `NaN == NaN` is true, `-0.0 == 0.0` is false.
+    val dNan = 0.0 / 0.0
+    val dNegZero = -0.0
+    val dPosZero = 0.0
+    println(makeOptDouble(dNan) == makeOptDouble(dNan))
+    println(makeOptDouble(dNegZero) == makeOptDouble(dPosZero))
+    println(makeOptDouble(null) == makeOptDouble(null))
+    println(makeOptDouble(dNan) == makeOptDouble(null))
+
+    val fNan = 0.0f / 0.0f
+    val fNegZero = -0.0f
+    val fPosZero = 0.0f
+    println(makeOptFloat(fNan) == makeOptFloat(fNan))
+    println(makeOptFloat(fNegZero) == makeOptFloat(fPosZero))
+    println(makeOptFloat(null) == makeOptFloat(null))
+
+    // 4. Unboxed `Double`/`Float` alongside `Int?` (hitting generated environment glue).
+    println(makeDoubleAndOptInt(1, dNan) == makeDoubleAndOptInt(1, dNan))
+    println(makeDoubleAndOptInt(1, dNegZero) == makeDoubleAndOptInt(1, dPosZero))
+    println(makeFloatAndOptInt(1, fNan) == makeFloatAndOptInt(1, fNan))
+    println(makeFloatAndOptInt(1, fNegZero) == makeFloatAndOptInt(1, fPosZero))
+
+    // 5. Nested nullable function capture alongside `Int?`.
+    println(makeNestedFn(1, inner(5)) == makeNestedFn(1, inner(5)))
+    println(makeNestedFn(1, inner(5)) == makeNestedFn(1, inner(6)))
+    println(makeNestedFn(1, null) == makeNestedFn(1, null))
+    println(makeNestedFn(1, inner(5)) == makeNestedFn(1, null))
+}

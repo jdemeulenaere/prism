@@ -447,7 +447,9 @@ impl Validator<'_> {
     fn expect(&mut self, found: Option<Type>, expected: &Type, what: &str) {
         if let Some(found) = found {
             // An interface value is a word: it moves into an `Any` as it is (D2 of
-            // `interfaces-and-inheritance`).
+            // `interfaces-and-inheritance`). A cast to a function type mentioning a class or
+            // interface unboxes into a temporary of its written type before moving into its
+            // lowered destination (D1 of `shared-function-values`).
             let interface_word = match (&found, expected) {
                 (Type::Interface { .. }, Type::Any) => true,
                 (Type::Nullable(inner), Type::Nullable(word)) => {
@@ -455,7 +457,10 @@ impl Validator<'_> {
                 }
                 _ => false,
             };
-            if &found != expected && !interface_word {
+            let written_function = found.is_function_value()
+                && found.mentions_class()
+                && &found.lowered_classes() == expected;
+            if &found != expected && !interface_word && !written_function {
                 self.report(format!(
                     "{} has type {}, expected {}",
                     what, found, expected

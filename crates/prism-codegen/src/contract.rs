@@ -96,6 +96,86 @@ impl<'t> TypeFingerprints<'t> {
         hasher.finish()
     }
 
+    /// The runtime type-test fingerprint of a canonical function type `ty` (D1 of
+    /// `shared-function-values`): preserves written interface and class nominal identities (so
+    /// `(Foo) -> Int`, `(Bar) -> Int`, and `(Any) -> Int` are distinct) while erasing generic
+    /// class/interface type arguments (so `(List<Int>) -> Int` matches `is (List<*>) -> Int` and
+    /// `(Box<String>) -> Int` matches `is (Box<*>) -> Int`). Lowered classes `Rc<Struct(C)>` are
+    /// normalized back to `Class(C)` with empty arguments so written and lowered class mentions
+    /// always hash identically.
+    pub fn function_type_fingerprint(&mut self, ty: &Type) -> ContentHash {
+        let erased = self.erased_function_type(ty);
+        if !erased.mentions_class() {
+            return self.fingerprint(&erased);
+        }
+        let representation = self.fingerprint(&erased.lowered_classes());
+        let mut hasher = DeterministicHasher::new();
+        hasher.write_str("fn-written");
+        hasher.write_hash(&representation);
+        hasher.write_str(&erased.qualified());
+        hasher.finish()
+    }
+
+    /// Normalizes a function type for runtime type-test fingerprinting: strips generic arguments
+    /// from class and interface mentions while preserving their nominal identities, converts any
+    /// lowered `Rc<Struct(C)>` class back to `Class(C)`, and normalizes `Fn` receiver/kinds.
+    fn erased_function_type(&self, ty: &Type) -> Type {
+        match ty {
+            Type::Nullable(inner) => Type::Nullable(Box::new(self.erased_function_type(inner))),
+            Type::Reference { mutable, inner } => Type::Reference {
+                mutable: *mutable,
+                inner: Box::new(self.erased_function_type(inner)),
+            },
+            Type::Heap(inner) => Type::Heap(Box::new(self.erased_function_type(inner))),
+            Type::Rc(inner) => match inner.as_ref() {
+                Type::Struct { id, .. } if self.types.is_class(id) => Type::Class {
+                    id: id.clone(),
+                    arguments: Vec::new(),
+                },
+                other => Type::Rc(Box::new(self.erased_function_type(other))),
+            },
+            Type::List(inner) => Type::List(Box::new(self.erased_function_type(inner))),
+            Type::Struct { id, arguments } => Type::Struct {
+                id: id.clone(),
+                arguments: arguments
+                    .iter()
+                    .map(|arg| self.erased_function_type(arg))
+                    .collect(),
+            },
+            Type::Enum { id, arguments } => Type::Enum {
+                id: id.clone(),
+                arguments: arguments
+                    .iter()
+                    .map(|arg| self.erased_function_type(arg))
+                    .collect(),
+            },
+            Type::Class { id, .. } => Type::Class {
+                id: id.clone(),
+                arguments: Vec::new(),
+            },
+            Type::Interface { id, .. } => Type::Interface {
+                id: id.clone(),
+                arguments: Vec::new(),
+            },
+            Type::Fn {
+                is_compose,
+                params,
+                ret,
+                ..
+            } => Type::Fn {
+                is_compose: *is_compose,
+                receiver: false,
+                params: params
+                    .iter()
+                    .map(|param| self.erased_function_type(param))
+                    .collect(),
+                kinds: vec![prism_typed_tree::ParameterKind::Plain; params.len()],
+                ret: Box::new(self.erased_function_type(ret)),
+            },
+            other => other.clone(),
+        }
+    }
+
     /// Writes `ty` into `hasher`, and returns the lowest position of `stack` it refers back to,
     /// or `usize::MAX` when it refers to no definition being hashed. Adds to `cycles` the
     /// definitions on the cycles it reaches.

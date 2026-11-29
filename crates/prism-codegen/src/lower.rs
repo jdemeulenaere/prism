@@ -2611,7 +2611,10 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             // `shared-function-values`): a function value promotes a frame closure; any other
             // share grows its count by one in place, unless the word is `null`.
             Rvalue::Share(place) => {
-                let promote = !self.is_frame_local_plain_function_share(destination, place);
+                let promote = !self.is_frame_local_plain_function_share(destination, place)
+                    && !destination
+                        .as_local()
+                        .is_some_and(|local| self.counts.is_callee_hold(local));
                 self.share_with(place, promote)
             }
             Rvalue::Binary(operator, left, right) => {

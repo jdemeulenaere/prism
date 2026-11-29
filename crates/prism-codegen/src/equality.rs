@@ -135,6 +135,9 @@ pub(crate) struct Comparison<'r, 'b, 'm, M: Module> {
     /// Whether the conjunction stays in registers, crossing branches as a block parameter: for
     /// a small comparison without calls, which never flushes.
     in_registers: bool,
+    /// Whether `Float` and `Double` parts compare with Kotlin's boxed float equality (`NaN == NaN`,
+    /// `-0.0 != 0.0`, D8 of `shared-function-values`): enabled for closure environment equality.
+    boxed_floats: bool,
 }
 
 impl<'r, 'b, 'm, M: Module> Comparison<'r, 'b, 'm, M> {
@@ -152,7 +155,13 @@ impl<'r, 'b, 'm, M: Module> Comparison<'r, 'b, 'm, M> {
             pending: None,
             flushed: None,
             in_registers: false,
+            boxed_floats: false,
         }
+    }
+
+    pub(crate) fn with_boxed_floats(mut self) -> Self {
+        self.boxed_floats = true;
+        self
     }
 
     fn layout(&self, ty: &Type) -> Result<Rc<Layout>, BackendError> {
@@ -759,10 +768,23 @@ impl<'r, 'b, 'm, M: Module> Comparison<'r, 'b, 'm, M> {
                 self.join(equal);
             }
             Type::Float | Type::Double => {
-                let equal =
-                    self.builder
-                        .ins()
-                        .fcmp(FloatCC::Equal, left.scalar()?, right.scalar()?);
+                let (l, r) = (left.scalar()?, right.scalar()?);
+                let equal = if self.boxed_floats {
+                    let int_ty = if *ty == Type::Float {
+                        types::I32
+                    } else {
+                        types::I64
+                    };
+                    let l_bits = self.builder.ins().bitcast(int_ty, MemFlagsData::new(), l);
+                    let r_bits = self.builder.ins().bitcast(int_ty, MemFlagsData::new(), r);
+                    let same_bits = self.builder.ins().icmp(IntCC::Equal, l_bits, r_bits);
+                    let l_nan = self.builder.ins().fcmp(FloatCC::NotEqual, l, l);
+                    let r_nan = self.builder.ins().fcmp(FloatCC::NotEqual, r, r);
+                    let both_nan = self.builder.ins().band(l_nan, r_nan);
+                    self.builder.ins().bor(same_bits, both_nan)
+                } else {
+                    self.builder.ins().fcmp(FloatCC::Equal, l, r)
+                };
                 self.join(equal);
             }
             // Strings compare their units, in the runtime, which answers at once for one object

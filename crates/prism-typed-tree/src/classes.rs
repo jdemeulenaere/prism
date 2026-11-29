@@ -21,16 +21,19 @@ fn lower(ty: &mut Type) {
     }
 }
 
-/// Lowers the type a test or a cast checks for: an interface, or the nullable of one, stays
-/// itself, since the test reads the interface's id (D16 of `interfaces-and-inheritance`);
-/// everything else is lowered.
+/// Lowers the type a test or a cast checks for: an interface, a function type (so its written
+/// interface/class parameter and return identities reach runtime fingerprints and cast text), or
+/// the nullable of one, stays itself (D16 of `interfaces-and-inheritance`, D1 of
+/// `shared-function-values`); everything else is lowered.
 fn lower_tested(ty: &mut Type) {
-    let interface = match ty {
-        Type::Interface { .. } => true,
-        Type::Nullable(inner) => matches!(inner.as_ref(), Type::Interface { .. }),
+    let keep = match ty {
+        Type::Interface { .. } | Type::Fn { .. } => true,
+        Type::Nullable(inner) => {
+            matches!(inner.as_ref(), Type::Interface { .. } | Type::Fn { .. })
+        }
         _ => false,
     };
-    if !interface {
+    if !keep {
         lower(ty);
     }
 }
@@ -129,21 +132,32 @@ fn lower_pattern(pattern: &mut Pattern) {
 }
 
 fn lower_body(body: &mut Body) {
-    // The written types of the closures and of the locals they capture, which their
-    // contracts cover.
+    // The written types of the closures (and function-reference adapters) and of the locals
+    // they capture, which their contracts and runtime descriptors cover.
     let mut written = Vec::new();
     for (id, expression) in body.expressions.iter() {
-        if let ExpressionKind::Closure { captures, .. } = &expression.kind {
-            if expression.ty.mentions_class() {
-                written.push((WrittenOf::Closure(id), expression.ty.clone()));
-            }
-            for capture in captures {
-                let ty = &body.locals[capture.local].ty;
-                let of = WrittenOf::Local(capture.local);
-                if ty.mentions_class() && !written.iter().any(|(key, _)| *key == of) {
-                    written.push((of, ty.clone()));
+        match &expression.kind {
+            ExpressionKind::Closure { captures, .. } => {
+                if expression.ty.mentions_class() {
+                    written.push((WrittenOf::Closure(id), expression.ty.clone()));
+                }
+                for capture in captures {
+                    let ty = &body.locals[capture.local].ty;
+                    let of = WrittenOf::Local(capture.local);
+                    if ty.mentions_class() && !written.iter().any(|(key, _)| *key == of) {
+                        written.push((of, ty.clone()));
+                    }
                 }
             }
+            ExpressionKind::FunctionReference(_)
+            | ExpressionKind::VariantConstructor { .. }
+            | ExpressionKind::Coerce {
+                kind: crate::tree::CoercionKind::Subtype,
+                ..
+            } if matches!(expression.ty, Type::Fn { .. }) && expression.ty.mentions_class() => {
+                written.push((WrittenOf::Closure(id), expression.ty.clone()));
+            }
+            _ => {}
         }
     }
     body.written_closures = written;

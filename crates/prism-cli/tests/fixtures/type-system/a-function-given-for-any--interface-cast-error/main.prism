@@ -1,0 +1,17 @@
+// expect: ok
+// run: 101
+import /prism/core
+
+interface Foo {
+    fun foo(): Int
+}
+
+interface Bar {
+    fun bar(): Int
+}
+
+fun main() {
+    val a: Any = { x: Foo -> x.foo() }
+    val bad = a as (Bar) -> Int
+    println(bad)
+}

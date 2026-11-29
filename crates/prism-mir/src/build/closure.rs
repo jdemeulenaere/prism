@@ -347,6 +347,7 @@ impl Builder<'_> {
         &mut self,
         destination: Option<&Place>,
         reference: ExpressionId,
+        written_id: ExpressionId,
         value_type: &Type,
         span: Span,
     ) {
@@ -493,7 +494,10 @@ impl Builder<'_> {
         if closure.current.is_some() {
             closure.emit_return();
         }
-        let lowered = closure.finish();
+        let mut lowered = closure.finish();
+        if let Some(written) = self.tree.written(WrittenOf::Closure(written_id)) {
+            lowered.written_signature = Some(vec![written.clone()]);
+        }
         self.bodies.fill(closure_id, lowered);
         let rvalue = Rvalue::Closure {
             body: closure_id,

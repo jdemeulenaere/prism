@@ -1,0 +1,49 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+// Borrowing a cell-backed `var` in a file with no `class` declarations must behave identically
+// to a file that declares classes: `conflicts.rs` applies `places::object_holder` whenever a
+// body has cells, not only when `file.types.has_classes()` (`shared-function-values` Group 3
+// review fix 4).
+
+fun keepInt(f: escaping () -> Int): () -> Int = f
+
+fun keepString(f: escaping () -> String): () -> String = f
+
+fun aliasMut(a: &mut Int, b: &mut Int): Int {
+    *a = 10
+    *b = b + 5
+    return a
+}
+
+fun aliasMutString(a: &mut String, b: &mut String): String {
+    *a = "updated"
+    return b
+}
+
+fun main() {
+    var x = 1
+    val bump = keepInt {
+        x += 1
+        x
+    }
+    val r = &x
+    x = 2
+    println(r)
+    println(bump())
+    println(aliasMut(&mut x, &mut x))
+    println(x)
+
+    var s = "initial"
+    val swap = keepString {
+        s = "from-closure"
+        s
+    }
+    val sr = &s
+    s = "reassigned"
+    println(sr)
+    println(s)
+    println(swap())
+    println(aliasMutString(&mut s, &mut s))
+}

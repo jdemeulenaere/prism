@@ -229,11 +229,13 @@ impl Builder<'_> {
     }
 
     /// Whether calling the function value at `place` (from `value`) must retain a temporary share
-    /// for the duration of the call so a write to the field, cell, element, or global while the
-    /// closure runs cannot free it mid-call.
+    /// for the duration of the call so a write to the field, cell, reference target, element, or
+    /// global while the closure runs cannot free it mid-call.
     ///
-    /// A plain non-cell local or a bare `&F` / `&mut F` dereference cannot be overwritten during
-    /// the call (and may hold a borrowing closure), so it is called in place.
+    /// Only a bare non-cell local (or its unwrapped payload) cannot be overwritten during the
+    /// synchronous call; any dereference (`&F`, `&mut F`, `&mut F?`, cell, class) or field/index
+    /// projection retains a temporary count across the call (which codegen lowers without
+    /// promoting frame/borrowing closures).
     fn callee_needs_share(&self, mut value: ExpressionId, place: &Place) -> bool {
         loop {
             match self.expression(value).kind {
@@ -245,19 +247,12 @@ impl Builder<'_> {
                 _ => break,
             }
         }
-        let mut ty = self.locals[place.local].ty.clone();
-        for projection in &place.projections {
-            match projection {
-                Projection::Field(_) | Projection::Index(_) => return true,
-                Projection::Deref if matches!(ty, Type::Rc(_)) => return true,
-                _ => {}
-            }
-            ty = match crate::types::projection_type(&ty, *projection, self.types) {
-                Some(next) => next,
-                None => return false,
-            };
-        }
-        false
+        place.projections.iter().any(|projection| {
+            matches!(
+                projection,
+                Projection::Field(_) | Projection::Index(_) | Projection::Deref
+            )
+        })
     }
 
     /// [`Self::lower_call`] once the call's scope is decided.

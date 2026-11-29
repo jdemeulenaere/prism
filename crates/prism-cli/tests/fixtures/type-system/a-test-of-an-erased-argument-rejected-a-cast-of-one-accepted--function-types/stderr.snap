@@ -1,0 +1,30 @@
+error[E4039]: 'is' cannot check the type argument 'String': a class's arguments are not known when the program runs
+  --> main.prism:6:39
+    6 | fun testState(a: Any): Boolean = a is (MutableState<String>) -> Unit
+      |                                       ^
+   = help: test for '(MutableState<*>) -> Unit', and read what it holds at the type it has
+error[E4039]: 'is' cannot check the type argument 'Int': a class's arguments are not known when the program runs
+  --> main.prism:8:38
+    8 | fun testList(a: Any): Boolean = a is (List<Int>) -> Int
+      |                                      ^
+   = help: test for '(List<*>) -> Int', and read what it holds at the type it has
+error[E4039]: 'is' cannot check the type argument 'String': a class's arguments are not known when the program runs
+  --> main.prism:10:37
+   10 | fun testBox(a: Any): Boolean = a is (Box<String>) -> Int
+      |                                     ^
+   = help: test for '(Box<*>) -> Int', and read what it holds at the type it has
+error[E4039]: 'as' cannot check the type argument 'String': a class's arguments are not known when the program runs
+  --> main.prism:12:62
+   12 | fun castState(a: Any): (MutableState<String>) -> Unit = a as (MutableState<String>) -> Unit
+      |                                                              ^
+   = help: test for '(MutableState<*>) -> Unit', and read what it holds at the type it has
+error[E4039]: 'as?' cannot check the type argument 'Int': a class's arguments are not known when the program runs
+  --> main.prism:14:57
+   14 | fun safeCastList(a: Any): ((List<Int>) -> Int)? = a as? (List<Int>) -> Int
+      |                                                         ^
+   = help: test for '(List<*>) -> Int', and read what it holds at the type it has
+error[E4039]: 'as' cannot check the type argument 'String': a class's arguments are not known when the program runs
+  --> main.prism:16:50
+   16 | fun castBox(a: Any): (Box<String>) -> Int = a as (Box<String>) -> Int
+      |                                                  ^
+   = help: test for '(Box<*>) -> Int', and read what it holds at the type it has

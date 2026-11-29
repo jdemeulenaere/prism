@@ -114,6 +114,17 @@ impl TypeChecker {
         if !self.is_checkable(operator, &word, &target, operand.span, ty.span) {
             return self.error_node(vec![value], span);
         }
+        // A cast to a function type cannot check erased generic class/interface arguments inside
+        // its signature (`(MutableState<String>) -> Unit`, `(List<Int>) -> Int`, `(Box<String>) -> Int`):
+        // reject non-star erased arguments consistently with `is` (D1 of `shared-function-values`).
+        let target = if target.is_function_value() {
+            match self.tested_arguments(operator, &word, &target, ty.span) {
+                Some(target) => target,
+                None => return self.error_node(vec![value], span),
+            }
+        } else {
+            target
+        };
         // The code after `p as T` knows that `p` is a `T` (D17 of
         // `interfaces-and-inheritance`).
         if !safe {
@@ -164,6 +175,12 @@ impl TypeChecker {
         let (id, arguments, interface) = match inner {
             Type::Class { id, arguments } if !arguments.is_empty() => (id, arguments, false),
             Type::Interface { id, arguments } if !arguments.is_empty() => (id, arguments, true),
+            Type::Fn { .. } => {
+                if !self.check_function_tested_parts(operator, target, inner, span) {
+                    return None;
+                }
+                return Some(target.clone());
+            }
             _ => return Some(target.clone()),
         };
         // The arguments the operand implies, by the tested class's parameter.
@@ -307,5 +324,103 @@ impl TypeChecker {
             span: target_span,
         });
         false
+    }
+
+    /// Recursively checks the parameter, receiver, and return types inside a tested/cast function
+    /// type: any generic class or interface argument that is not a star (`*`) is erased at run
+    /// time and rejected with `E4039`, and any un-reified type parameter is rejected likewise.
+    fn check_function_tested_parts(
+        &mut self,
+        operator: &'static str,
+        whole: &Type,
+        part: &Type,
+        span: Span,
+    ) -> bool {
+        match part {
+            Type::Nullable(inner)
+            | Type::Reference { inner, .. }
+            | Type::Heap(inner)
+            | Type::Rc(inner)
+            | Type::List(inner) => self.check_function_tested_parts(operator, whole, inner, span),
+            Type::Struct { arguments, .. } | Type::Enum { arguments, .. } => arguments
+                .iter()
+                .all(|arg| self.check_function_tested_parts(operator, whole, arg, span)),
+            Type::Class { arguments, .. } | Type::Interface { arguments, .. } => {
+                for argument in arguments {
+                    if !argument.is_star() && *argument != Type::Error {
+                        self.errors.push(TypeError::InvalidTypeTest {
+                            operator,
+                            reason: InvalidTypeTestReason::ErasedArgument {
+                                argument: argument.clone(),
+                                star: star_project_erased(whole),
+                            },
+                            span,
+                        });
+                        return false;
+                    }
+                }
+                true
+            }
+            Type::Fn { params, ret, .. } => {
+                params
+                    .iter()
+                    .all(|param| self.check_function_tested_parts(operator, whole, param, span))
+                    && self.check_function_tested_parts(operator, whole, ret, span)
+            }
+            Type::Parameter(parameter) if !parameter.is_star() => {
+                self.errors.push(TypeError::InvalidTypeTest {
+                    operator,
+                    reason: InvalidTypeTestReason::TypeParameter(parameter.name.clone()),
+                    span,
+                });
+                false
+            }
+            _ => true,
+        }
+    }
+}
+
+/// Replaces every generic class/interface type argument inside `ty` with `*`, for `E4039`'s
+/// suggested test type.
+fn star_project_erased(ty: &Type) -> Type {
+    match ty {
+        Type::Nullable(inner) => Type::Nullable(Box::new(star_project_erased(inner))),
+        Type::Reference { mutable, inner } => Type::Reference {
+            mutable: *mutable,
+            inner: Box::new(star_project_erased(inner)),
+        },
+        Type::Heap(inner) => Type::Heap(Box::new(star_project_erased(inner))),
+        Type::Rc(inner) => Type::Rc(Box::new(star_project_erased(inner))),
+        Type::List(inner) => Type::List(Box::new(star_project_erased(inner))),
+        Type::Struct { id, arguments } => Type::Struct {
+            id: id.clone(),
+            arguments: arguments.iter().map(star_project_erased).collect(),
+        },
+        Type::Enum { id, arguments } => Type::Enum {
+            id: id.clone(),
+            arguments: arguments.iter().map(star_project_erased).collect(),
+        },
+        Type::Class { id, arguments } => Type::Class {
+            id: id.clone(),
+            arguments: vec![Type::star(); arguments.len()],
+        },
+        Type::Interface { id, arguments } => Type::Interface {
+            id: id.clone(),
+            arguments: vec![Type::star(); arguments.len()],
+        },
+        Type::Fn {
+            is_compose,
+            receiver,
+            params,
+            kinds,
+            ret,
+        } => Type::Fn {
+            is_compose: *is_compose,
+            receiver: *receiver,
+            params: params.iter().map(star_project_erased).collect(),
+            kinds: kinds.clone(),
+            ret: Box::new(star_project_erased(ret)),
+        },
+        other => other.clone(),
     }
 }

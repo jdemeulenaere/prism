@@ -957,12 +957,34 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
                 for field in &layout.captures {
                     let left = lowering.add(addresses[0], field.offset);
                     let right = lowering.add(addresses[1], field.offset);
-                    // A pointer capture is compared by the address it holds, and a share by
-                    // its allocation, never through what they reach.
-                    if !field.owned || matches!(field.ty, Type::Rc(_)) {
+                    // A pointer capture, object/cell share (nullable or not), or array is compared
+                    // by its address/identity, never invoking user `equals` (D8 of
+                    // `shared-function-values`).
+                    if !field.owned
+                        || matches!(field.ty, Type::Rc(_))
+                        || matches!(
+                            &field.ty,
+                            Type::Nullable(inner) if matches!(**inner, Type::Rc(_))
+                        )
+                        || field.ty.is_array()
+                    {
                         let left = lowering.builder.ins().load(pointer, flags, left, 0);
                         let right = lowering.builder.ins().load(pointer, flags, right, 0);
                         let equal = lowering.builder.ins().icmp(IntCC::Equal, left, right);
+                        all = lowering.builder.ins().band(all, equal);
+                        continue;
+                    }
+                    // A captured function value (nullable or not) compares recursively by
+                    // `FunctionValue::equals`, which is null-safe and never raises (D8).
+                    if field.ty.is_function_value() {
+                        let left = lowering.builder.ins().load(pointer, flags, left, 0);
+                        let right = lowering.builder.ins().load(pointer, flags, right, 0);
+                        let glue = Glue::Runtime("prism_rt_function_value_equals");
+                        let reference = lowering
+                            .context
+                            .glue_reference(glue, lowering.builder.func)?;
+                        let call = lowering.builder.ins().call(reference, &[left, right]);
+                        let equal = lowering.builder.inst_results(call)[0];
                         all = lowering.builder.ins().band(all, equal);
                         continue;
                     }
@@ -992,7 +1014,8 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
                         &mut lowering.builder,
                         &mut *lowering.context,
                         &mut functions,
-                    );
+                    )
+                    .with_boxed_floats();
                     let equal = comparison.equality(&field.ty, left, right)?;
                     all = lowering.builder.ins().band(all, equal);
                 }

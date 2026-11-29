@@ -50,7 +50,7 @@ impl Builder<'_> {
                 }
             }
             ExpressionKind::FunctionReference(_) | ExpressionKind::VariantConstructor { .. } => {
-                self.lower_adapter(destination, id, &ty, span)
+                self.lower_adapter(destination, id, id, &ty, span)
             }
             kind if kind.is_place() => {
                 if let Some(destination) = destination {
@@ -107,7 +107,7 @@ impl Builder<'_> {
                 self.pending_access_scope = None;
             }
             ExpressionKind::Coerce { value, kind } => {
-                self.lower_coercion(destination, *value, *kind, &ty, span)
+                self.lower_coercion(destination, id, *value, *kind, &ty, span)
             }
             // A type test reads the word through a shared borrow; a negated one is the test
             // followed by a negation (D8 of `uniform-words`).
@@ -348,7 +348,12 @@ impl Builder<'_> {
                 panic!("internal error: an error node in a tree without type errors")
             }
             _ => {
-                let local = self.new_temporary(ty, span);
+                let local_ty = if ty.is_function_value() && ty.mentions_class() {
+                    ty.lowered_classes()
+                } else {
+                    ty
+                };
+                let local = self.new_temporary(local_ty, span);
                 self.expression_into(Some(&Place::local(local)), id);
                 Place::local(local)
             }
@@ -492,7 +497,12 @@ impl Builder<'_> {
                 Operand::Copy(self.place(id), span)
             }
             _ => {
-                let local = self.new_temporary(ty, span);
+                let local_ty = if ty.is_function_value() && ty.mentions_class() {
+                    ty.lowered_classes()
+                } else {
+                    ty
+                };
+                let local = self.new_temporary(local_ty, span);
                 self.expression_into(Some(&Place::local(local)), id);
                 Operand::Move(Place::local(local), span)
             }
@@ -864,6 +874,7 @@ impl Builder<'_> {
     fn lower_coercion(
         &mut self,
         destination: Option<&Place>,
+        coercion_id: ExpressionId,
         value: ExpressionId,
         kind: CoercionKind,
         ty: &Type,
@@ -895,7 +906,7 @@ impl Builder<'_> {
                 ) {
                     // The adapter converts the function's parameters and result (D7 of
                     // `closures`).
-                    self.lower_adapter(destination, value, ty, span);
+                    self.lower_adapter(destination, value, coercion_id, ty, span);
                 } else if self.is_null_literal(value) {
                     if let Some(destination) = destination {
                         let constant = Constant::Null(ty.clone());
@@ -962,15 +973,20 @@ impl Builder<'_> {
                     CoercionKind::Unbox => Rvalue::Unbox(operand),
                     _ => Rvalue::UnboxOrNull(operand),
                 };
-                // A cast to an interface tests for the interface, which its destination's
-                // type, a word, no longer names: it unboxes into a temporary of the
-                // interface type first (D16 of `interfaces-and-inheritance`).
-                let interface = match ty {
+                // A cast to an interface or a function type mentioning a class/interface tests
+                // for the written type, which its destination's lowered type no longer names: it
+                // unboxes into a temporary of the written type first (D16 of
+                // `interfaces-and-inheritance`, D1 of `shared-function-values`).
+                let unlowered = match ty {
                     Type::Interface { .. } => true,
-                    Type::Nullable(inner) => matches!(inner.as_ref(), Type::Interface { .. }),
+                    Type::Fn { .. } if ty.mentions_class() => true,
+                    Type::Nullable(inner) => {
+                        matches!(inner.as_ref(), Type::Interface { .. })
+                            || (matches!(inner.as_ref(), Type::Fn { .. }) && inner.mentions_class())
+                    }
                     _ => false,
                 };
-                if let (true, Some(destination)) = (interface, destination) {
+                if let (true, Some(destination)) = (unlowered, destination) {
                     let temporary = self.new_temporary(ty.clone(), span);
                     self.assign(Place::local(temporary), rvalue, span);
                     let destination = destination.clone();
@@ -1237,9 +1253,7 @@ impl Builder<'_> {
                 let operand = if self.is_copy(&value_ty) {
                     Operand::Copy(Place::local(initial), init_span)
                 } else {
-                    let operand = Operand::Move(Place::local(initial), init_span);
-                    self.record_operand_moved(&operand);
-                    operand
+                    Operand::Move(Place::local(initial), init_span)
                 };
                 self.emit_call(
                     Callee::Builtin(BuiltinFunction::CellAllocate),

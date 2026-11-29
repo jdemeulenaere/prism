@@ -1,0 +1,62 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/collections/list_of
+
+// Unrelated interfaces in function types stay distinct in `is`/`as`/`as?` and `toString()`,
+// while star-projected generic class/interface function types match erased runtime fingerprints
+// (`shared-function-values` Group 3 review fix 2).
+
+interface Foo {
+    fun foo(): Int
+}
+
+interface Bar {
+    fun bar(): Int
+}
+
+class FooImpl(val n: Int) : Foo {
+    override fun foo(): Int = n
+}
+
+class Box<T>(val value: T)
+
+fun namedFoo(x: Foo): Int = x.foo() + 1
+
+fun main() {
+    val f: (Foo) -> Int = { x -> x.foo() }
+    val nf: (Foo) -> Int = namedFoo
+    println(f.toString())
+    println(nf.toString())
+
+    val a: Any = f
+    println(a is (Foo) -> Int)
+    println(a is (Bar) -> Int)
+    println(a is (Any) -> Int)
+    println((a as? (Bar) -> Int) == null)
+    println((a as (Foo) -> Int)(FooImpl(41)))
+
+    val na: Any = nf
+    println(na is (Foo) -> Int)
+    println(na is (Bar) -> Int)
+    println((na as (Foo) -> Int)(FooImpl(41)))
+
+    val g: () -> Foo = { FooImpl(7) }
+    println(g.toString())
+    val ga: Any = g
+    println(ga is () -> Foo)
+    println(ga is () -> Bar)
+    println((ga as? () -> Bar) == null)
+    println((ga as () -> Foo)().foo())
+
+    val lf: (List<Int>) -> Int = { xs -> xs.size }
+    val la: Any = lf
+    println(la is (List<*>) -> Int)
+    println(la is (Box<*>) -> Int)
+    println((la as (List<*>) -> Int)(listOf(10, 20, 30)))
+
+    val bf: (Box<String>) -> Int = { b -> b.value.length }
+    val ba: Any = bf
+    println(ba is (Box<*>) -> Int)
+    println(ba is (List<*>) -> Int)
+}

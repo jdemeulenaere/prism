@@ -1,0 +1,86 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+// Calling a heap closure through `&mut F`, `&mut F?`, or a returned `&F` must keep the running
+// closure alive when the closure itself overwrites the underlying mutable storage mid-call,
+// while calling a `&F` pointing to a borrowing/frame closure stays allocation-free and safe
+// (`shared-function-values` Group 3 review fix 1).
+
+class Holder(var f: escaping () -> Unit)
+
+class OptionalHolder(var f: escaping (() -> Unit)?)
+
+val H1: Holder = Holder({})
+val H3: OptionalHolder = OptionalHolder(null)
+val H4: Holder = Holder({})
+
+fun getRef(c: &Holder): &(() -> Unit) = &c.f
+
+fun keepUnit(f: escaping () -> Unit): () -> Unit = f
+
+fun callRef(r: &() -> Unit) {
+    r()
+}
+
+fun callMutRef(r: &mut () -> Unit) {
+    r()
+}
+
+fun callMutRefWith(r: &mut (() -> Unit) -> Unit, replace: () -> Unit) {
+    r(replace)
+}
+
+fun callOptionalMutRef(r: &mut (() -> Unit)?) {
+    r?.invoke()
+}
+
+fun main() {
+    // 1. `&mut c.f` where the closure replaces `c.f` mid-call and still reads its captures after.
+    val tag1 = "from-mut-" + "field"
+    H1.f = {
+        H1.f = { println("replaced-1") }
+        println("still-alive-1:$tag1")
+    }
+    callMutRef(&mut H1.f)
+    H1.f()
+
+    // 2. `&mut f` on a cell-backed `var` local replaced mid-call.
+    val tag2 = "from-mut-" + "cell"
+    var cellFn: (() -> Unit) -> Unit = { _ -> }
+    val replaceCell = keepUnit {
+        cellFn = { _ -> println("replaced-2") }
+    }
+    cellFn = { replace ->
+        replace()
+        println("still-alive-2:$tag2")
+    }
+    callMutRefWith(&mut cellFn, replaceCell)
+    cellFn({})
+
+    // 3. `&mut h.f` via `r?.invoke()` where the closure clears `h.f = null` mid-call.
+    val tag3 = "from-opt-" + "mut"
+    H3.f = {
+        H3.f = null
+        println("still-alive-3:$tag3")
+    }
+    callOptionalMutRef(&mut H3.f)
+    println("cleared-3:${H3.f == null}")
+
+    // 4. Returned `&F` from `getRef(&c)` called while `c.f` is replaced mid-call.
+    val tag4 = "from-returned-" + "ref"
+    H4.f = {
+        H4.f = { println("replaced-4") }
+        println("still-alive-4:$tag4")
+    }
+    val ref4 = getRef(&H4)
+    ref4()
+    ref4()
+
+    // 5. `&F` pointing to a borrowing closure (and a frame closure) must not promote or fail.
+    var counter = 0
+    callRef { counter += 1 }
+    val delta = 41
+    callRef { counter += delta }
+    println("borrowing-ref:$counter")
+}
