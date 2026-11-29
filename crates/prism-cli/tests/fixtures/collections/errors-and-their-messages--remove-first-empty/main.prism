@@ -1,0 +1,12 @@
+// expect: ok
+// run: 101
+import /prism/collections/mutable_list_of
+import /prism/collections/reverse
+import /prism/core
+
+// Regression: `MutableList.removeFirst()` must carry `@TrackCaller` so an empty list reports the
+// caller's line rather than `reverse.prism`.
+fun main() {
+    val xs = mutableListOf<Int>()
+    println(xs.removeFirst())
+}

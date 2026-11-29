@@ -18,12 +18,14 @@ public fun <T> MutableList<T>.reverse() {
 }
 
 // Removes the first element and gives it; an empty list raises `NoSuchElementException`.
+@TrackCaller
 public fun <T> MutableList<T>.removeFirst(): T {
     if (isEmpty()) prism_rt_raise_no_such_element("List is empty.")
     return removeAt(0)
 }
 
 // Removes the last element and gives it; an empty list raises `NoSuchElementException`.
+@TrackCaller
 public fun <T> MutableList<T>.removeLast(): T {
     if (isEmpty()) prism_rt_raise_no_such_element("List is empty.")
     return removeAt(size - 1)

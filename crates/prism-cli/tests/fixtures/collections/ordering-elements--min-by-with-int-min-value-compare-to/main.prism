@@ -1,0 +1,28 @@
+// expect: ok
+// run: 0
+import /prism/collections/list_of
+import /prism/collections/min_max
+import /prism/collections/sorted
+import /prism/core
+import /prism/core/comparable
+
+// Regression for `selectedBy` in `min_max.prism` multiplying `compareWords(...) * -1`, which
+// wrapped when `compareTo` returned `Int.MIN_VALUE` and broke `minBy`/`minByOrNull`.
+class Extreme(val value: Int) : Comparable<Extreme> {
+    override fun compareTo(other: Extreme): Int =
+        if (value < other.value) (-2147483647 - 1) else if (value > other.value) 2147483647 else 0
+
+    override fun toString(): String = "E($value)"
+}
+
+fun main() {
+    val xs = listOf(Extreme(3), Extreme(1), Extreme(2), Extreme(0))
+    println(xs.min())
+    println(xs.max())
+    println(xs.minBy { it })
+    println(xs.maxBy { it })
+    println(xs.minByOrNull { it })
+    println(xs.maxByOrNull { it })
+    println(xs.sorted())
+    println(xs.sortedDescending())
+}

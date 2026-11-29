@@ -1,9 +1,13 @@
 // `LinkedHashMap`, as Kotlin's `kotlin.collections.LinkedHashMap`.
 package prism.collections
 
-import hash_map
+import {hash_map, maps}
 
 // Kotlin's `LinkedHashMap`: a `HashMap`, whose order is already the insertion order.
 public open class LinkedHashMap<K, V>(initialCapacity: Int) : HashMap<K, V>(initialCapacity) {
     public constructor() : this(0)
+
+    public constructor(original: Map<K, V>) : this(0) {
+        putAll(original)
+    }
 }

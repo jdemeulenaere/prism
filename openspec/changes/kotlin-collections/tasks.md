@@ -65,13 +65,13 @@ Each numbered task is its own commit that builds and passes alone; 5.4 is the fl
 
 - [ ] 6.1 (the twelfth implementer: every family written and checked against Kotlin 2.1.10 but `isNullOrEmpty`, `orEmpty`, `onEach`, `asReversed`, `Range`'s text form and `sum`/`average` of other numbers than `Int`, each needing a decision `design.md` names; `sorted`, `min`, `max` and the selector sorts now bounded by `Comparable` with 3.5: `design.md`, the thirteenth implementer) The operators of D8 not yet written, each file under 200 lines and named after its operator or family (`first.prism` with `first`, `firstOrNull`, `last`, `lastOrNull`; `sorted.prism`; `group_by.prism`; ...), with the stable merge sort of D8 in `sort.prism` over `WordArray`; a case per operator printing what Kotlin 2.1 prints, the `collections` scenario "A chain of operators" among them; verify `library_tests.rs`
 - [x] 6.2 `/prism/text/split.prism`, `lines.prism`, `to_list.prism`; the `strings` scenario "Kotlin's parts" and cases for `limit`, `ignoreCase`, several delimiters, empty input, and `\r` alone; verify against Kotlin 2.1's answers
-- [ ] 6.3 The study programs' collection lines of `design.md`'s table that this packet makes writable, as one program per study file printing what its Kotlin original computes; verify each against the Kotlin original run offline
-- [ ] 6.4 `compile_timing` shape `collection-operators`; `collection_timing.rs` complete (every figure of D20, with Rust's `HashMap` measured in the same binary as the yardstick); verify D20's bounds and record a miss with its cause
+- [x] 6.3 The study programs' collection lines of `design.md`'s table that this packet makes writable, as one program per study file printing what its Kotlin original computes; verify each against the Kotlin original run offline
+- [x] 6.4 `compile_timing` shape `collection-operators`; `collection_timing.rs` complete (every figure of D20, with Rust's `HashMap` measured in the same binary as the yardstick); verify D20's bounds and record a miss with its cause
 
 ## 7. Kotlin fidelity
 
-- [ ] 7.1 `crates/prism-cli/tests/collection_programs.rs` (D21): the generator, its Kotlin rendering under `PRISM_COLLECTIONS_KOTLIN=<dir>`, the fixed seeds in the suite; verify the fixed seeds pass and a run of `PRISM_FUZZ_SECONDS=200` reports its count in `design.md`
-- [ ] 7.2 Run 2,000 generated programs under Kotlin 2.1.10 offline (the local Maven cache, JDK 21; nothing downloaded) and compare line by line; fix each difference that is not one of the guide's listed ones, each with a fixture; verify by a second run of 2,000 with no difference and record both runs in `design.md`
+- [x] 7.1 `crates/prism-cli/tests/collection_programs.rs` (D21): the generator, its Kotlin rendering under `PRISM_COLLECTIONS_KOTLIN=<dir>`, the fixed seeds in the suite; verify the fixed seeds pass and a run of `PRISM_FUZZ_SECONDS=200` reports its count in `design.md`
+- [x] 7.2 Run 2,000 generated programs under Kotlin 2.1.10 offline (the local Maven cache, JDK 21; nothing downloaded) and compare line by line; fix each difference that is not one of the guide's listed ones, each with a fixture; verify by a second run of 2,000 with no difference and record both runs in `design.md`
 
 ## 8. Deletion (stopping point 3)
 

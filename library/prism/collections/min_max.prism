@@ -51,7 +51,7 @@ public fun <T : Comparable<T>> Iterable<T>.maxOrNull(): T? {
 public fun <T, R : Comparable<R>> Iterable<T>.minBy(selector: (T) -> R): T {
     val cursor = iterator()
     if (!cursor.hasNext()) prism_rt_raise_no_such_element("")
-    return selectedBy<T, R>(cursor, selector, -1)
+    return selectedBy<T, R>(cursor, selector, false)
 }
 
 // The first element whose selected value is greatest; an empty collection raises
@@ -60,21 +60,21 @@ public fun <T, R : Comparable<R>> Iterable<T>.minBy(selector: (T) -> R): T {
 public fun <T, R : Comparable<R>> Iterable<T>.maxBy(selector: (T) -> R): T {
     val cursor = iterator()
     if (!cursor.hasNext()) prism_rt_raise_no_such_element("")
-    return selectedBy<T, R>(cursor, selector, 1)
+    return selectedBy<T, R>(cursor, selector, true)
 }
 
 // The first element whose selected value is least, or `null` for an empty collection.
 public fun <T, R : Comparable<R>> Iterable<T>.minByOrNull(selector: (T) -> R): T? {
     val cursor = iterator()
     if (!cursor.hasNext()) return null
-    return selectedBy<T, R>(cursor, selector, -1)
+    return selectedBy<T, R>(cursor, selector, false)
 }
 
 // The first element whose selected value is greatest, or `null` for an empty collection.
 public fun <T, R : Comparable<R>> Iterable<T>.maxByOrNull(selector: (T) -> R): T? {
     val cursor = iterator()
     if (!cursor.hasNext()) return null
-    return selectedBy<T, R>(cursor, selector, 1)
+    return selectedBy<T, R>(cursor, selector, true)
 }
 
 // The least of the values `selector` gives; an empty collection raises
@@ -99,19 +99,21 @@ public fun <T, R : Comparable<R>> Iterable<T>.maxOf(selector: (T) -> R): R {
     return greatest
 }
 
-// The first of the elements left in `cursor` whose selected value compares with the others'
-// as `sign` (-1 the least, 1 the greatest), the first of equal ones.
+// The first of the elements left in `cursor` whose selected value is least (or greatest when
+// `greater`), the first of equal ones. Tests the sign directly rather than negating `compareWords`
+// so a `compareTo` returning `Int.MIN_VALUE` does not wrap.
 private fun <T, R : Comparable<R>> selectedBy(
     cursor: Iterator<T>,
     selector: (T) -> R,
-    sign: Int,
+    greater: Boolean,
 ): T {
     var chosen = cursor.next()
     var chosenValue = selector(chosen)
     while (cursor.hasNext()) {
         val element = cursor.next()
         val value = selector(element)
-        if (compareWords(value, chosenValue) * sign > 0) {
+        val order = compareWords(value, chosenValue)
+        if ((greater && order > 0) || (!greater && order < 0)) {
             chosen = element
             chosenValue = value
         }

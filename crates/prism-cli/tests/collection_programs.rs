@@ -708,6 +708,10 @@ fn emit_nullables(rng: &mut Rng, out: &mut String, id: usize) {
          val nm{id} = mutableMapOf<String?, Int?>(null to 10, \"a\" to null, \"b\" to 20)\n    \
          println(\"nm=$nm{id}|h=${{nm{id}.hashCode()}}|gNull=${{nm{id}[null]}}|gA=${{nm{id}[\"a\"]}}|gMiss=${{nm{id}[\"z\"]}}|ckNull=${{nm{id}.containsKey(null)}}|cvNull=${{nm{id}.containsValue(null)}}|gvA=${{nm{id}.getValue(\"a\")}}|gvNull=${{nm{id}.getValue(null)}}|goe=${{nm{id}.getOrElse(\"a\") {{ 99 }}}}|gop=${{nm{id}.getOrPut(\"a\") {{ 77 }}}}\")\n    \
          println(\"nmAfter=$nm{id}\")\n    \
+         val nullMapA{id} = mapOf<String, Int?>(\"a\" to null)\n    \
+         val nullMapB{id} = mapOf<String, Int?>(\"b\" to null)\n    \
+         val nullMapC{id} = mapOf<String, Int?>(\"b\" to 1)\n    \
+         println(\"nullMapEq=${{nullMapA{id} == nullMapB{id}}},${{nullMapA{id} == nullMapC{id}}},${{nullMapA{id} == mapOf<String, Int?>(\"a\" to null)}}\")\n    \
          val nset{id} = mutableSetOf<Int?>(null, 1, null, 2)\n    \
          println(\"nset=$nset{id}|h=${{nset{id}.hashCode()}}|c=${{nset{id}.contains(null)}}|r=${{nset{id}.remove(null)}}|after=$nset{id}\")",
         ni.join(", "),
@@ -785,11 +789,16 @@ fn emit_classes_and_collisions(rng: &mut Rng, out: &mut String, id: usize) {
     .unwrap();
 
     // ExtremeComp: `compareTo` returns `Int.MIN_VALUE` / `Int.MAX_VALUE` (exercises sign negation
-    // overflow bugs in `minBy`/`maxBy`/`sortedDescending`).
+    // overflow bugs in `minBy`/`minByOrNull`/`maxBy`/`maxByOrNull`/`sortedDescending`), plus
+    // collection copy constructors (`ArrayList(set)`, `LinkedHashSet(list)`, `LinkedHashMap(map)`).
     writeln!(
         out,
         "    val ecs{id} = listOf(ExtremeComp(3), ExtremeComp(1), ExtremeComp(2), ExtremeComp(0))\n    \
-         println(\"ec=s:${{ecs{id}.sorted()}}|sd:${{ecs{id}.sortedDescending()}}|min:${{ecs{id}.min()}}|max:${{ecs{id}.max()}}|minBy:${{ecs{id}.minBy {{ it }}}}|maxBy:${{ecs{id}.maxBy {{ it }}}}\")"
+         println(\"ec=s:${{ecs{id}.sorted()}}|sd:${{ecs{id}.sortedDescending()}}|min:${{ecs{id}.min()}}|max:${{ecs{id}.max()}}|minBy:${{ecs{id}.minBy {{ it }}}}|maxBy:${{ecs{id}.maxBy {{ it }}}}|minByN:${{ecs{id}.minByOrNull {{ it }}}}|maxByN:${{ecs{id}.maxByOrNull {{ it }}}}\")\n    \
+         val copyList{id} = ArrayList<BucketKey>(bset{id})\n    \
+         val copySet{id} = LinkedHashSet<BucketKey>(copyList{id})\n    \
+         val copyMap{id} = LinkedHashMap<BucketKey, Int>(bmap{id})\n    \
+         println(\"copies=sEq:${{copySet{id} == bset{id}}}|mEq:${{copyMap{id} == bmap{id}}}|lSz:${{copyList{id}.size}}\")"
     )
     .unwrap();
 
@@ -923,7 +932,9 @@ fn emit_nested_and_strings(rng: &mut Rng, out: &mut String, id: usize) {
     )
     .unwrap();
 
-    // String collection functions: split (single/multiple, Char, limit, ignoreCase), lines, toList.
+    // String collection functions: split (single/multiple, empty delimiter, Char, limit,
+    // ignoreCase), lines, and toList. Compare UTF-16 code units via `.map { it.code }` so astral
+    // surrogate halves compare identically without JVM's `?` vs Prism's U+FFFD stdout encoding.
     let samples = [
         "\"\"",
         "\"a,b,,c,\"",
@@ -938,8 +949,8 @@ fn emit_nested_and_strings(rng: &mut Rng, out: &mut String, id: usize) {
     let lim = rng.below(4);
     writeln!(
         out,
-        "    println(\"strOps1=${{{s1}.split(\",\")}}|${{{s1}.split(\",\", limit = {lim})}}|${{{s1}.split(\",\", \":\", \"x\", ignoreCase = true)}}|${{{s1}.split(',')}}|${{{s1}.lines()}}|${{{s1}.toList()}}\")\n    \
-         println(\"strOps2=${{{s2}.split(\"x\", ignoreCase = true, limit = {lim})}}|${{{s2}.split(':', ',')}}|${{{s2}.lines()}}|${{{s2}.toList()}}\")"
+        "    println(\"strOps1=${{{s1}.split(\",\")}}|${{{s1}.split(\",\", limit = {lim})}}|${{{s1}.split(\",\", \":\", \"x\", ignoreCase = true)}}|${{{s1}.split(',')}}|${{{s1}.lines()}}|${{{s1}.toList().map {{ it.code }}}}\")\n    \
+         println(\"strOps2=${{{s2}.split(\"x\", ignoreCase = true, limit = {lim})}}|${{{s2}.split(':', ',')}}|${{{s2}.lines()}}|${{{s2}.toList().map {{ it.code }}}}|${{\"ab\".split(\"\")}}|${{\"ab\".split(\"\", limit = 3)}}|${{\"aé\".toList()}}\")"
     )
     .unwrap();
 }
@@ -1268,7 +1279,9 @@ fn emit_raising_case(rng: &mut Rng) -> GeneratedProgram {
                  println(xs.removeFirst())"
             )
             .unwrap();
-            ("NoSuchElementException", Some("List is empty."))
+            // JDK 21's `SequencedCollection.removeFirst` throws `NoSuchElementException()` with
+            // no message on `ArrayList`, whereas Prism gives Kotlin's `"List is empty."` message.
+            ("NoSuchElementException", None)
         }
         32 => {
             writeln!(
@@ -1278,7 +1291,7 @@ fn emit_raising_case(rng: &mut Rng) -> GeneratedProgram {
                  println(xs.removeLast())"
             )
             .unwrap();
-            ("NoSuchElementException", Some("List is empty."))
+            ("NoSuchElementException", None)
         }
         33 => {
             writeln!(

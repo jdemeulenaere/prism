@@ -1,0 +1,28 @@
+// expect: ok
+// run: 0
+import /prism/collections/array_list
+import /prism/collections/hash_map
+import /prism/collections/hash_set
+import /prism/collections/linked_hash_map
+import /prism/collections/list_of
+import /prism/collections/map_of
+import /prism/collections/set_of
+import /prism/core
+import /prism/core/pair
+
+// Regression: `LinkedHashMap(original: Map<K, V>)` copy constructor beside `ArrayList`, `HashSet`,
+// `LinkedHashSet`, and `HashMap` copy constructors.
+fun main() {
+    val origMap = linkedMapOf("z" to 1, "a" to 2, "m" to 3)
+    val copiedLinkedMap = LinkedHashMap<String, Int>(origMap)
+    val copiedHashMap = HashMap<String, Int>(origMap)
+    copiedLinkedMap["k"] = 4
+    println("$origMap $copiedLinkedMap ${copiedHashMap == origMap}")
+
+    val origSet = linkedSetOf(3, 1, 2)
+    val copiedList = ArrayList<Int>(origSet)
+    val copiedSet = LinkedHashSet<Int>(copiedList)
+    val copiedHashSet = HashSet<Int>(copiedList)
+    copiedList.add(9)
+    println("$origSet $copiedList $copiedSet ${copiedHashSet == origSet}")
+}
