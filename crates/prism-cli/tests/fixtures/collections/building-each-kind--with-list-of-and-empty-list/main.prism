@@ -1,0 +1,17 @@
+// expect: ok
+// run: 0
+import /prism/collections/{list_of, map_of, mutable_list_of, set_of}
+import /prism/core
+import /prism/core/pair
+
+// Exercises `listOf` and `emptyList` beside the mutable/set/map constructors (`listOfNotNull`
+// follows in group 6).
+fun main() {
+    val a = listOf(1, 2)
+    val b = mutableListOf<String>()
+    b.add("x")
+    val c = setOf(2, 1, 2)
+    val d = mapOf("k" to 1)
+    println("$a $b $c $d ${emptyList<Int>()} ${emptyMap<String, Int>()} ${emptySet<Int>()}")
+    println("${emptyList<Int>() === emptyList<String>()} ${listOf<Int>() === emptyList<Int>()}")
+}

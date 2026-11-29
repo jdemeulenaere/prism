@@ -1,0 +1,22 @@
+// expect: ok
+// run: 0
+import /prism/collections/{list_of, mutable_list_of}
+import /prism/core
+
+fun f(xs: List<Int>, ys: MutableList<Int>): Int {
+    var total = 0
+    for (x in xs) {
+        total += x
+    }
+    for (y in ys) {
+        total += y
+    }
+    for (i in xs.indices) {
+        total += i
+    }
+    return total
+}
+
+fun main() {
+    println(f(listOf(10, 20), mutableListOf(3, 4)))
+}

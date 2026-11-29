@@ -1,0 +1,43 @@
+module prism/test
+fun prism/test::swapFirst(_1: Int, _2: Any?): Any? @5:1
+  local _0: Any? (return)
+  local _1 i: Int (argument)
+  local _2 value: Any? (argument)
+  local _3 words: WordArray (user)
+  local _4: Int (temporary)
+  local _5: Any? (temporary)
+  local _6: &WordArray (temporary)
+  local _7: Unit (temporary)
+  local _8: Int (temporary)
+  local _9: &WordArray (temporary)
+  bb0:
+    storage_live _3 @6:5
+    _3 = call builtin array(const 4) -> bb1 @6:17
+  bb1:
+    storage_live _4 @7:15
+    _4 = copy _1 @7:15
+    storage_live _5 @7:18
+    _5 = share _2 @7:18
+    storage_live _6 @7:5
+    _6 = &_3 (receiver) @7:5
+    storage_live _7 @7:5
+    _7 = call builtin set(move _6, move _4, move _5) -> bb2 @7:5
+  bb2:
+    storage_dead _7 @7:5
+    storage_dead _6 @7:5
+    storage_dead _5 @7:5
+    storage_dead _4 @7:5
+    storage_live _8 @8:22
+    _8 = copy _1 @8:22
+    storage_live _9 @8:12
+    _9 = &_3 (receiver) @8:12
+    _0 = call builtin get(move _9, move _8) -> bb3 @8:12
+  bb3:
+    storage_dead _9 @8:5
+    storage_dead _8 @8:5
+    drop _3 -> bb4 @8:5
+  bb4:
+    storage_dead _3 @8:5
+    drop _2 -> bb5 @5:1
+  bb5:
+    return @5:1

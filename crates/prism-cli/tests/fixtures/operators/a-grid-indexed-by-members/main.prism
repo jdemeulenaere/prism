@@ -1,0 +1,21 @@
+// expect: ok
+// run: 0
+import /prism/collections/mutable_list_of
+import /prism/core
+
+class Grid(val width: Int) {
+    private val cells = mutableListOf(0, 0, 0, 0)
+
+    operator fun get(x: Int, y: Int): Int = cells[y * width + x]
+
+    operator fun set(x: Int, y: Int, v: Int) {
+        cells[y * width + x] = v
+    }
+}
+
+fun main() {
+    val g = Grid(2)
+    g[1, 0] = 5
+    g[1, 0] += 2
+    println(g[1, 0])
+}

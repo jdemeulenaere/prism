@@ -1,0 +1,12 @@
+// expect: ok
+// run: 0
+import /prism/collections/list_of
+import /prism/core
+
+class Box<T>(val value: T)
+
+fun g(b: Box<List<Int>>): Int = b.value.size
+
+fun main() {
+    println(g(Box(listOf(1, 2, 3))))
+}

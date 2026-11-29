@@ -1,0 +1,46 @@
+// expect: ok
+// run: 0
+import /prism/collections/{distinct, map_of, set_of, to_map}
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/state
+import /prism/core
+import /prism/core/pair
+
+@Composable fun ShowSet(xs: Set<Int>) {
+    println("set ${xs.size}")
+}
+
+@Composable fun ShowMap(m: Map<String, Int>) {
+    println("map ${m.size}")
+}
+
+fun main() {
+    val tick = mutableStateOf(0)
+    val s = mutableSetOf(1, 2)
+    val m = mutableMapOf("a" to 1)
+    val c = composition {
+        val t = tick.value
+        println("pass $t")
+        val curSet: Set<Int> = if (t == 3) s.toSet() else s
+        val curMap: Map<String, Int> = if (t == 3) m.toMutableMap() else m
+        ShowSet(curSet)
+        ShowMap(curMap)
+    }
+    // Pass 1: same objects -> both skip.
+    tick.value = 1
+    println(c.recompose())
+    // Pass 2: mutated in place, still same objects -> both skip.
+    s.add(3)
+    m["b"] = 2
+    tick.value = 2
+    println(c.recompose())
+    // Pass 3: different objects with equal contents -> both run.
+    tick.value = 3
+    println(c.recompose())
+    // Pass 4: back to original objects -> both run.
+    tick.value = 4
+    println(c.recompose())
+    // Pass 5: same objects as pass 4 -> both skip.
+    tick.value = 5
+    println(c.recompose())
+}

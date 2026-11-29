@@ -1,0 +1,14 @@
+// expect: ok
+// run: 0
+import /prism/collections/list_of
+import /prism/core
+
+class Page<T>(val items: List<T>) {
+    fun first(): T = items[0]
+}
+
+fun main() {
+    val p = Page(listOf("a", "b"))
+    val any: Any = p.items
+    println("${p.first()} ${any is List<*>} ${Page(listOf(listOf(1))).first()}")
+}

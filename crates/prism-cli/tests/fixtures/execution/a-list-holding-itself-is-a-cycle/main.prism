@@ -1,0 +1,10 @@
+// expect: ok
+// run: 102
+import /prism/collections/mutable_list_of
+import /prism/core
+
+fun main() {
+    val xs = mutableListOf<Any>(1)
+    xs.add(xs)
+    println(xs)
+}

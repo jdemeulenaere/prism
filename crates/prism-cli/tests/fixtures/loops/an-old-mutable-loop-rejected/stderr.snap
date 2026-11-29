@@ -1,0 +1,5 @@
+error[E4002]: type mismatch: expected 'Range', found 'MutableList<Int>'
+  --> main.prism:7:15
+    7 |     for (x in &mut xs) {
+      |               ^
+   = help: a collection's elements are values, not places: write 'for (i in xs.indices) xs[i] = ...' on a 'MutableList' to change them

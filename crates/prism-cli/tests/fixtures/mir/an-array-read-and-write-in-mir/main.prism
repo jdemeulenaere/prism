@@ -1,0 +1,5 @@
+// expect: ok
+// library: lib
+import /prism/test
+
+fun useSwap(): Any? = swapFirst(0, 1)

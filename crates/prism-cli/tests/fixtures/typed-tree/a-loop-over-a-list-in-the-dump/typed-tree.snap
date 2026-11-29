@@ -1,0 +1,31 @@
+module main
+fun main::f(xs: List<Int>): Unit @4:1
+  local %0 xs: List<Int> (parameter)
+  local %1 collection#1: List<Int> (val)
+  local %2 iterator#2: Iterator<Int> (val)
+  local %3 element#3: Any? (val)
+  local %4 x: Int (for)
+  block: Unit @4:22
+    for #0 %4 x @5:5
+      protocol: collection %1 collection#1, iterator %2 iterator#2, element Int
+      iterable: share: List<Int> @5:15
+        local %0 xs: List<Int> @5:15
+      iterator: call operator for interface prism/collections/iterable::Iterable.iterator: Iterator<Int> @5:15
+        receiver: coerce upcast: Iterable<Int> @5:15
+          share: List<Int> @5:15
+            local %1 collection#1: List<Int> @5:15
+      hasNext: call operator for interface prism/collections/iterator::Iterator.hasNext: Boolean @5:15
+        receiver: share: Iterator<Int> @5:15
+          local %2 iterator#2: Iterator<Int> @5:15
+      next: coerce unbox: Int @5:15
+        call interface prism/collections/iterator::Iterator.next: Any? @5:15
+          receiver: share: Iterator<Int> @5:15
+            local %2 iterator#2: Iterator<Int> @5:15
+      array list: word %3 element#3
+      element: coerce unbox: Int @5:15
+        local %3 element#3: Any? @5:15
+      body: block: Unit @5:19
+        expression @5:19
+          call builtin println: Unit @5:19
+            argument 0: copy: Int @5:27
+              local %4 x: Int @5:27

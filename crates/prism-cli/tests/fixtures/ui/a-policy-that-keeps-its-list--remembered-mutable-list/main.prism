@@ -1,0 +1,50 @@
+// expect: ok
+// run: 0
+// headless: 400x300
+// events: events.txt
+import /prism/collections/{map, mutable_list_of}
+import /prism/compose/layout/column
+import /prism/compose/material3/button
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/snapshot_state_list
+import /prism/compose/ui/constraints
+import /prism/compose/ui/layout
+import /prism/compose/ui/measurable
+import /prism/compose/ui/measure_scope
+import /prism/compose/ui/placeable
+import /prism/compose/ui/run_app
+import /prism/core
+
+// A policy storing every lent `measurables` list into a remembered `MutableList` holder:
+// each kept list must retain the measurables from its pass, distinct from the next pass's list.
+compose fun Screen() {
+    val items = remember { mutableStateListOf("a") }
+    val history = remember { mutableListOf<List<Measurable>>() }
+    Column {
+        Layout(
+            content = {
+                for (item in items) {
+                    Text(item)
+                }
+            },
+        ) { measurables, constraints ->
+            history.add(measurables)
+            val first = history[0]
+            val sameListAsFirst = measurables === first
+            val sameFirstChild = measurables[0] === first[0]
+            println("pass ${history.size}: lent=${measurables.size} first=${first.size} sameList=$sameListAsFirst sameChild=$sameFirstChild")
+            val placeables = measurables.map { it.measure(constraints) }
+            var y = 0
+            layout(constraints.maxWidth, 100) {
+                for (placeable in placeables) {
+                    placeable.place(0, y)
+                    y += placeable.height
+                }
+            }
+        }
+        Button(onClick = { items.add("b") }) { Text("add") }
+    }
+}
+
+fun main() { runApp(width = 400, height = 300) { Screen() } }

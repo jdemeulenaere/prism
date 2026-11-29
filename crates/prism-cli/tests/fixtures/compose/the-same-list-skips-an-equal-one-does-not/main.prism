@@ -1,0 +1,55 @@
+// expect: ok
+// run: 0
+import /prism/collections/array_list
+import /prism/collections/mutable_list_of
+import /prism/collections/to_list
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/state
+import /prism/core
+
+@Composable fun Names(names: List<String>) {
+    println("names ${names.size}")
+}
+
+@Composable fun Direct(names: ArrayList<String>) {
+    println("direct ${names.size}")
+}
+
+fun main() {
+    val tick = mutableStateOf(0)
+    val a = mutableListOf("x", "y")
+    val b = ArrayList<String>()
+    b.add("p")
+    val c = composition {
+        val t = tick.value
+        println("pass $t")
+        val list: List<String> = if (t == 3) a.toList() else a
+        val direct: ArrayList<String> = if (t == 3) {
+            val copy = ArrayList<String>()
+            copy.add("p")
+            copy.add("q")
+            copy
+        } else {
+            b
+        }
+        Names(list)
+        Direct(direct)
+    }
+    // Pass 1: same objects -> both skip.
+    tick.value = 1
+    println(c.recompose())
+    // Pass 2: mutated in place, still same objects -> both skip.
+    a.add("z")
+    b.add("q")
+    tick.value = 2
+    println(c.recompose())
+    // Pass 3: equal copies, different objects -> both run.
+    tick.value = 3
+    println(c.recompose())
+    // Pass 4: back to original objects (different from kept copies) -> both run.
+    tick.value = 4
+    println(c.recompose())
+    // Pass 5: same objects as pass 4 -> both skip.
+    tick.value = 5
+    println(c.recompose())
+}

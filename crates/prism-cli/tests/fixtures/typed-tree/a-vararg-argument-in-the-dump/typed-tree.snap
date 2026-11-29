@@ -1,0 +1,13 @@
+module main
+fun main::f(xs: List<Int>): Unit @2:1
+  local %0 xs: List<Int> (parameter)
+  block: Unit @2:23
+fun main::g(): Unit @4:1
+  block: Unit @4:9
+    expression @5:5
+      call main::f: Unit @5:5
+        argument xs: call builtin varargList<Int>: List<Int> @5:7
+          argument e1: coerce box: Any? @5:7
+            literal 1: Int @5:7
+          argument e2: coerce box: Any? @5:10
+            literal 2: Int @5:10

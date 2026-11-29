@@ -1,0 +1,17 @@
+pass 0
+names 2
+direct 1
+pass 1
+true
+pass 2
+true
+pass 3
+names 3
+direct 2
+true
+pass 4
+names 3
+direct 2
+true
+pass 5
+true

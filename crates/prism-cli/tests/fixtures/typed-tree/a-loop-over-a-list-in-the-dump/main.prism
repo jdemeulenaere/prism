@@ -1,0 +1,6 @@
+// expect: ok
+import /prism/core
+
+fun f(xs: List<Int>) {
+    for (x in xs) println(x)
+}

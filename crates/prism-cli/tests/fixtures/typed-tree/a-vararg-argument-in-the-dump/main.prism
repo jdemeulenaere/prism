@@ -1,0 +1,6 @@
+// expect: ok
+fun f(vararg xs: Int) {}
+
+fun g() {
+    f(1, 2)
+}

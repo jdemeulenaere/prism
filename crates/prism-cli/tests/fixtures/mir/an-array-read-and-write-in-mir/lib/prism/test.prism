@@ -1,0 +1,9 @@
+package prism
+
+import /prism/collections/array
+
+public fun swapFirst(i: Int, value: Any?): Any? {
+    val words = WordArray(4)
+    words.set(i, value)
+    return words.get(i)
+}

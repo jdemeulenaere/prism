@@ -1,0 +1,25 @@
+// expect: ok
+// run: 101
+// events: events.txt
+import /prism/collections/list_of
+import /prism/compose/layout/column
+import /prism/compose/material3/button
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/compose/ui/run_app
+import /prism/core
+
+class Bad {
+    override fun equals(other: Any?): Boolean = listOf<Int>()[0] == 0
+}
+
+compose fun Screen() {
+    val clicks = remember { mutableStateOf(0) }
+    Column {
+        Text("Clicks: ${clicks.value}")
+        Button(onClick = { clicks.value += 1; println(listOf(Bad()).contains(Bad())) }) { Text("compare") }
+    }
+}
+
+fun main() { runApp(width = 400, height = 300) { Screen() } }
