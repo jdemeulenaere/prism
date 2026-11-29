@@ -572,7 +572,7 @@ When a pattern takes a value apart through a box, the box MUST be freed and the 
 - **THEN** it prints `true` twice, writes nothing to stderr and exits with status 0
 
 ### Requirement: Templates Give the Text of Their Parts
-A string template MUST evaluate to a new string holding, in order, its text runs and the text of each part: a `String` part's text, the text that `print` writes for a scalar part, and the result of `toString()` for a part of another type. A template MUST leave its parts unchanged.
+A string template MUST evaluate to a new string holding, in order, its text runs and the text of each part: a `String` part's text, the text that `print` writes for a scalar part, and the result of `toString()` for a part of another type, and `null` for a nullable part that is null. `print` and `println` of a nullable write the same text. A template MUST leave its parts unchanged.
 
 #### Scenario: Names and expressions in templates
 - **WHEN** `fun main() { val count = 3; val name = "Ada"; println("Count: $count"); println("${count * 2} items for $name's team"); println("$name$count"); println("${if (count > 1) "many ($count)" else "one"}") }` runs
@@ -593,6 +593,10 @@ A string template MUST evaluate to a new string holding, in order, its text runs
 #### Scenario: Templates with toString extensions
 - **WHEN** `struct Point : Copy { val x: Int, val y: Int }`, `struct User { val name: String, val home: Point }`, `fun Point.toString(): String = "($x, $y)"` and `fun User.toString(): String = "$name at $home"` are declared and `fun main() { val u = User("Ada" + "!", Point(1, 2)); println("user: $u"); println(u.name) }` runs
 - **THEN** it prints `user: Ada! at (1, 2)` and then `Ada!`
+
+#### Scenario: Nullable parts print null
+- **WHEN** programs print, in templates and with `println` and `print`, a map's `ages["a"]` and `ages["b"]` (present and absent), a `String?`, an `Int?`, a `Double?` holding `-0.0`, a `Char?`, a `Long?`, a `Boolean?`, a nullable of a class with a `toString` override and of one without, and `null`, each null and not, and run with `--check-allocations`
+- **THEN** each prints what Kotlin 2.1 prints: `a=1 b=null`, `a1null` for `"a" + ages["a"] + ages["b"]`, `[text!] [null]`, `42 null`, `-0.0 null x 5000000000 true null`, `Named(7) null`, and a class without `toString` its default text when not null
 
 ### Requirement: Template Parts Are Evaluated Once, Left to Right
 The parts of a template MUST be evaluated left to right, each once, and every temporary a template makes MUST be freed by the end of the enclosing statement.
@@ -927,95 +931,6 @@ An owned environment MUST be freed exactly once, when the function value that ow
 - **WHEN** `struct Item { val name: String, val onSelect: () -> Int }` and `fun item(name: String): Item { val n = name.clone(); return Item(name, { n.length }) }` are declared and `fun main() { val a = item("x" + "yz"); println(a.onSelect()); val b = item("w"); println(b.name) }` run with `--check-allocations`
 - **THEN** it prints `3` and then `w`, reports no live allocation and exits with status 0
 
-### Requirement: Lists Hold Their Elements in Order
-`listOf(e1, ..., en)` MUST evaluate its arguments left to right and give a list holding them in that order. `xs.size` MUST be the number of elements, `xs.indices` the range `0..<xs.size`, `isEmpty()` whether the size is 0 and `isNotEmpty()` its negation. `xs[i]` MUST read or write the element at index `i`, counting from 0, and an assignment to it MUST drop the old element.
-
-#### Scenario: Reading a list
-- **WHEN** `fun main() { val xs = listOf(5, 6, 7); println(xs.size); println(xs[2]); println(xs.isNotEmpty()); for (i in xs.indices) print(i); println() }` runs
-- **THEN** it prints `3`, `7`, `true` and `012`
-
-### Requirement: Mutating Members Keep the Other Elements in Order
-`add(e)` MUST append `e`; `insert(i, e)` MUST place `e` at index `i`, moving the elements from `i` on one index up; `removeAt(i)` MUST give the element at `i`, moving the later elements one index down; `removeLast()` MUST give the last element; `reverse()` MUST reverse the order of the elements; and `clear()` MUST drop every element, leaving the list empty. Each MUST keep the relative order of the elements it does not move.
-
-#### Scenario: Building and changing a list
-- **WHEN** `fun show(xs: &List<Int>) { for (x in xs) print(x); println() }` is declared and `fun main() { var xs = listOf(1, 2, 3); xs.add(4); xs.insert(0, 0); show(xs); println(xs.removeAt(2)); println(xs.removeLast()); xs[0] = 9; xs[1] += 10; show(xs); xs.reverse(); show(xs); println(xs.size); xs.clear(); println(xs.isEmpty()) }` runs with `--check-allocations`
-- **THEN** it prints `01234`, `2`, `4`, `9113`, `3119`, `3` and `true`, writes nothing to stderr and exits with status 0
-
-#### Scenario: Lists of strings
-- **WHEN** `fun main() { var names = listOf("a" + "da", "bob".clone()); names.add(3.toString()); names[1] = "eve".clone(); val first = names.removeAt(0); println(first); for (n in names) println(n); println(names[0].length) }` runs with `--check-allocations`
-- **THEN** it prints `ada`, `eve`, `3` and `3`, writes nothing to stderr and exits with status 0
-
-#### Scenario: Lists in structs and nested lists
-- **WHEN** `struct Todo { val title: String, var done: Bool }` and `struct Model { var todos: List<Todo> }` are declared and `fun main() { var m = Model(listOf()); m.todos.add(Todo("write".clone(), false)); m.todos.add(Todo("test".clone(), false)); m.todos[1].done = true; for (t in m.todos) if (t.done) println(t.title); var grid = listOf(listOf(1), listOf<Int>()); grid[1].add(2); grid[0][0] = 3; println(grid[0][0] + grid[1][0]) }` runs with `--check-allocations`
-- **THEN** it prints `test` and `5`, writes nothing to stderr and exits with status 0
-
-### Requirement: List Indices Are Checked
-An element access, `removeAt(i)` or `insert(i, e)` whose index is outside `0..<size` (for `insert`, outside `0..size`) MUST raise the runtime error "list index <i> out of range for size <n>", located at the access or the call, after the operands of the access or the call are evaluated and before the list changes. `removeLast()` on an empty list MUST raise the runtime error "removeLast() on an empty list".
-
-#### Scenario: A list index out of range
-- **WHEN** `fun main() { val xs = listOf(1, 2, 3); println(xs[0]); println(xs[3]) }` runs
-- **THEN** stdout holds `1` and a newline, stderr holds `panic: list index 3 out of range for size 3` and the location of `xs[3]`, and the exit status is 101
-
-#### Scenario: Negative indices and bad removals
-- **WHEN** `fun main() { var xs = listOf(1); xs.removeAt(-1) }`, `fun main() { var xs = listOf(1); xs.insert(2, 5) }` or `fun main() { var xs = listOf<Int>(); xs.removeLast() }` runs
-- **THEN** stderr holds `panic: list index -1 out of range for size 1`, `panic: list index 2 out of range for size 1` or `panic: removeLast() on an empty list` respectively, with the call's location, and the exit status is 101
-
-### Requirement: Iterating a List Visits Each Element in Order
-A `for` loop over a list MUST run its body once per element, in index order, with the variable referring to that element; `break` MUST leave the loop and `continue` go to the next element. Writes through a variable of a loop over `&mut xs` MUST change the elements of `xs`. A temporary list a loop iterates MUST be dropped after the loop ends.
-
-#### Scenario: Summing, skipping and stopping
-- **WHEN** `fun main() { val xs = listOf(1, 2, 3, 4, 5); var sum = 0; for (x in xs) { if (x == 2) continue; if (x == 5) break; sum += x }; println(sum) }` runs
-- **THEN** it prints `8`
-
-#### Scenario: Updating elements in a loop
-- **WHEN** `fun main() { var xs = listOf(1, 2, 3); for (x in &mut xs) { *x *= 10 }; for (x in xs) print(x); println() }` runs with `--check-allocations`
-- **THEN** it prints `102030`, writes nothing to stderr and exits with status 0
-
-#### Scenario: Iterating a temporary list of strings
-- **WHEN** `fun make(): List<String> = listOf(1.toString(), 2.toString())` is declared and `fun main() { for (s in make()) println(s) }` runs with `--check-allocations`
-- **THEN** it prints `1` and `2`, writes nothing to stderr and exits with status 0
-
-### Requirement: Lists Compare and Search by Element Equality
-Two lists MUST be equal when they have the same size and their elements at each index are equal by `==` of the element type, and `!=` MUST be its negation. `indexOf(e)` MUST give the smallest index whose element equals `e`, or -1 when none does, and `contains(e)` whether there is one.
-
-#### Scenario: Comparing and searching
-- **WHEN** `struct P : Copy { val x: Int }` is declared and `fun main() { val a = listOf("a".clone(), "b".clone()); val b = listOf("a", "b"); println(a == b); println(a != listOf("a")); println(listOf(P(1), P(2)).indexOf(P(2))); println(a.contains("c")); println(listOf(listOf(1)) == listOf(listOf(1))) }` runs with `--check-allocations`
-- **THEN** it prints `true`, `true`, `1`, `false` and `true`, writes nothing to stderr and exits with status 0
-
-### Requirement: Lists Free Their Elements Exactly Once
-Dropping a list MUST drop each of its elements once and free its buffer. Cloning a list MUST give a list of clones of its elements that shares no memory with the original, so that changing or dropping either leaves the other unchanged. Elements removed by `removeAt` or `removeLast` MUST be owned by the caller, and elements overwritten or cleared MUST be dropped when they are.
-
-#### Scenario: Cloning a list is deep
-- **WHEN** `fun main() { var a = listOf(listOf(1.toString())); val b = a.clone(); a[0][0] = 2.toString(); a[0].add(3.toString()); println(b[0][0]); println(b[0].size); println(a[0].size) }` runs with `--check-allocations`
-- **THEN** it prints `1`, `1` and `2`, writes nothing to stderr and exits with status 0
-
-#### Scenario: A tree of nodes with child lists
-- **WHEN** `struct Node { val name: String, var children: List<Node> }` and `fun Node.count(): Int { var n = 1; for (c in children) n += c.count(); return n }` are declared and `fun main() { var root = Node("root".clone(), listOf()); root.children.add(Node("a".clone(), listOf(Node("b".clone(), listOf())))); root.children.add(Node("c".clone(), listOf())); println(root.count()) }` runs with `--check-allocations`
-- **THEN** it prints `4`, writes nothing to stderr and exits with status 0
-
-#### Scenario: Lists in generic code and top-level values
-- **WHEN** `val primes = listOf(2, 3, 5)`, `fun <T> lastOf(xs: &List<T>): &T = &xs[xs.size - 1]` and `fun <T> pushAll(into: &mut List<T>, from: List<T>) { var source = from; source.reverse(); while (source.isNotEmpty()) into.add(source.removeLast()) }` are declared and `fun main() { var names = listOf("a".clone()); pushAll(&mut names, listOf("b".clone(), "c".clone())); println(lastOf(names)); println(lastOf(primes)); println(names.size) }` runs with `--check-allocations`
-- **THEN** it prints `c`, `5` and `3`, writes nothing to stderr and exits with status 0
-
-#### Scenario: A list of handlers
-- **WHEN** `fun main() { var handlers = listOf<() -> Unit>(); handlers.add { println("one") }; handlers.add { println("two") }; for (h in handlers) h(); handlers.removeAt(0); handlers[0]() }` runs with `--check-allocations`
-- **THEN** it prints `one`, `two` and `two`, writes nothing to stderr and exits with status 0
-
-#### Scenario: Lists of enums and boxes
-- **WHEN** `enum Shape { Circle(Int), Label(String) }` is declared and `fun main() { var shapes = listOf(Shape.Circle(1), Shape.Label("a".clone())); shapes.add(Shape.Label(2.toString())); var boxes = listOf(Heap(1), Heap(2)); boxes[0] = Heap(3); var total = 0; for (b in boxes) total += b; for (s in shapes) when (s) { Shape.Circle(val r) -> total += r; Shape.Label(val t) -> total += t.length }; println(total); println(shapes == listOf(Shape.Circle(1), Shape.Label("a"), Shape.Label("2"))) }` runs with `--check-allocations`
-- **THEN** it prints `8` and `true`, writes nothing to stderr and exits with status 0
-
-#### Scenario: Handlers that own their captures
-- **WHEN** `fun makeHandler(label: String): () -> Unit = { println(label) }` is declared and `fun main() { var handlers = listOf<() -> Unit>(); for (i in 0..<3) handlers.add(makeHandler(i.toString())); val greeting = "hi".clone(); handlers.add { println(greeting) }; for (h in handlers) h(); handlers.clear(); println(handlers.size) }` runs with `--check-allocations`
-- **THEN** it prints `0`, `1`, `2`, `hi` and `0`, writes nothing to stderr and exits with status 0, every closure's environment freed by `clear()`
-
-### Requirement: Adding to a List Takes Amortized Constant Time
-On a release build, `prism run` of a program that adds a million `Int`s to an empty list and then sums them MUST take under 20 ms of wall time, startup included, on a developer machine. A timing benchmark MUST report this time against the target; it MUST NOT fail a test run on the time alone.
-
-#### Scenario: A million adds
-- **WHEN** the ignored benchmark runs `prism run` on its program of a million `add`s on a release build
-- **THEN** it reports the median and 90th percentile wall time over repeated runs against the 20 ms target, and fails on the time only when `PRISM_ASSERT_TIMING=1` is set
-
 ### Requirement: Closures With an Implicit Parameter Run Like Declared Ones
 A closure using its implicit `it` MUST run exactly as the closure `{ it -> ... }`: each call binds `it` to the argument, a reference `it` reads and lends what the caller passed, an owned `it` is dropped when the call ends unless moved, and nested closures each read their own `it`.
 
@@ -1188,29 +1103,6 @@ A program comparing values of a type with an `equals` operator MUST get that fun
 #### Scenario: Equality through an equals operator runs
 - **WHEN** a program declares `struct User { val id: Int, val name: String }` with `operator fun User.equals(other: &User): Bool = id == other.id` and `struct Team { val lead: User, val size: Int }`, and prints `User(1, "a") == User(1, "b")`, `User(1, "a") != User(2, "a")`, `Team(User(1, "a"), 3) == Team(User(1, "z"), 3)`, `Heap(User(2, "a")) == Heap(User(2, "b"))`, a `User?` holding `User(1, "a")` compared with `User(1, "c")`, `listOf(User(1, "a")) == listOf(User(1, "b"))`, `User(3, "q") in listOf(User(3, "r"))` and `listOf(User(1, "a"), User(2, "b")).indexOf(User(2, "x"))`
 - **THEN** `prism run --check-allocations` prints `true`, `true`, `true`, `true`, `true`, `true`, `true` and `1`, and exits with status 0
-
-### Requirement: Vararg Calls Run
-A call MUST pass a vararg the list of its elements, evaluated left to right in their place among the call's arguments and moved or copied in, or the spread's list itself; the callee MUST own that list, and every element MUST be freed exactly once, by the callee or by whoever it gives the list or an element to.
-
-#### Scenario: Summing elements and a spread list
-- **WHEN** `fun sum(vararg xs: Int): Int { var total = 0; for (x in xs) total += x; return total }` is declared and `fun main() { val more = listOf(4, 5); println(sum()); println(sum(1, 2, 3)); println(sum(*more)) }` runs with `--check-allocations`
-- **THEN** it prints `0`, `6` and `9`, each on its own line, reports no live allocation and exits with status 0
-
-#### Scenario: Strings moved into a vararg are freed once
-- **WHEN** `fun shout(vararg words: String, end: String = "!") { for (w in words) print(w); println(end) }` is declared and `fun main() { val a = "x".clone(); shout(a, "y" + "z", end = "?"); shout() }` runs with `--check-allocations`
-- **THEN** it prints `xyz?` and `!`, each on its own line, frees every string exactly once and exits with status 0
-
-#### Scenario: Taking an element out of a vararg
-- **WHEN** `fun <T> lastOf(vararg xs: T): T { var list = xs; return list.removeLast() }` is declared and `fun main() { println(lastOf("a".clone(), "b".clone())); println(lastOf(1, 2, 3)) }` runs with `--check-allocations`
-- **THEN** it prints `b` and `3`, frees `a` with its list and `b` after printing it, and exits with status 0
-
-#### Scenario: Closures as vararg elements
-- **WHEN** `fun runAll(vararg actions: () -> Unit) { for (a in actions) a() }` is declared and `fun main() { val n = 7; val s = "s".clone(); runAll({ println(n) }, { println(s) }) }` runs with `--check-allocations`
-- **THEN** it prints `7` and `s`, each on its own line, frees the closure owning `s` exactly once and exits with status 0
-
-#### Scenario: Vararg arguments run in source order
-- **WHEN** `fun tag(n: Int): Int { println(n); return n }` and `fun f(a: Int, vararg xs: Int, last: Int = 0): Int = a * 100 + xs.size * 10 + last` are declared and `fun main() { println(f(tag(1), tag(2), tag(3), last = tag(4))); println(f(last = tag(5), tag(6), tag(7))) }` runs
-- **THEN** it prints `1`, `2`, `3`, `4`, `124`, `5`, `6`, `7` and `615`, each on its own line
 
 ### Requirement: Field Defaults Run at Each Construction
 A construction omitting fields with defaults MUST run each omitted field's default exactly once, after its given arguments and in field order, and the struct MUST own the values the defaults make, dropped once with it.
@@ -1960,3 +1852,39 @@ On a release build, `count_timing` MUST report the instructions per operation, o
 #### Scenario: Every executable fixture balances under injection in both modes
 - **WHEN** the nightly workflow runs every executable fixture and example session with `PRISM_INJECT=all`, in the default mode and with `PRISM_COUNTS=naive PRISM_COUNTS_LIBRARY=1`
 - **THEN** no run reports a leak, an invalid free, a write to freed memory or an internal error, or ends on a signal
+
+### Requirement: Collections Are Freed With Their Last Reference
+A collection MUST be destroyed with its last reference, releasing each element it holds once; an element removed, replaced or cleared MUST be released when the collection lets it go, after the collection has finished its change. A program whose collections form no cycle MUST pass `--check-allocations`.
+
+#### Scenario: Lists of strings, objects and lists
+- **WHEN** `class Node(val name: String) { val children = mutableListOf<Node>() }` is declared and `fun main() { val root = Node("r" + ""); root.children.add(Node("a" + "")); root.children[0].children.add(Node("b" + "")); val names = mutableListOf("x" + "y", "z" + ""); names[0] = "w" + ""; names.removeAt(1); names.clear(); println(root.children[0].children.size) }` runs with `--check-allocations`
+- **THEN** stdout is `1`, every allocation is freed exactly once and the exit status is 0
+
+#### Scenario: A list holding itself is a cycle
+- **WHEN** `fun main() { val xs = mutableListOf<Any>(1); xs.add(xs); println(xs) }` runs with `--check-allocations`
+- **THEN** stdout is `[1, (this Collection)]` and the leak report names `ArrayList` in a cycle
+
+### Requirement: The Errors of Collections Are Raised
+`IndexOutOfBoundsException`, `NoSuchElementException` and `ConcurrentModificationException` MUST be run-time errors of their own kinds, raised and reported as every run-time error is, with their messages (collections, "Index and Element Errors Are Kotlin's"); one raised in an event handler MUST NOT end the app.
+
+#### Scenario: An index error located and reported
+- **WHEN** `fun main() { val xs = listOf(1, 2, 3); println(xs[0]); println(xs[3]) }` runs
+- **THEN** stdout holds `1`, stderr holds the kind `IndexOutOfBoundsException`, the message `Index 3 out of bounds for length 3` and the location of `xs[3]`, and the exit status is that of an uncaught error
+
+### Requirement: Vararg Calls Run Over Lists
+A call MUST pass a vararg a new list of its elements, evaluated left to right in their place among the call's arguments, or a copy of a spread collection, or the shared empty list; every element MUST be released exactly once.
+
+#### Scenario: Summing elements and a spread list
+- **WHEN** `fun sum(vararg xs: Int): Int { var total = 0; for (x in xs) total += x; return total }` is declared and `fun main() { val more = listOf(4, 5); println(sum()); println(sum(1, 2, 3)); println(sum(*more)) }` runs with `--check-allocations`
+- **THEN** it prints `0`, `6` and `9`, each on its own line, and exits with status 0
+
+#### Scenario: Vararg arguments run in source order
+- **WHEN** `fun tag(n: Int): Int { println(n); return n }` and `fun f(a: Int, vararg xs: Int, last: Int = 0): Int = a * 100 + xs.size * 10 + last` are declared and `fun main() { println(f(tag(1), tag(2), tag(3), last = tag(4))); println(f(last = tag(5), tag(6), tag(7))) }` runs
+- **THEN** it prints `1`, `2`, `3`, `4`, `124`, `5`, `6`, `7` and `615`, each on its own line
+
+### Requirement: A Million Adds Stay Under Their Target
+On a release build, `prism run` of a program that adds a million `Int`s to a `mutableListOf<Int>()` and sums them in a `for` loop MUST take under 20 ms of wall time, startup included, on a developer machine, and at most 12 ms on the reference machine. The benchmark MUST report it and fail on the time only under `PRISM_ASSERT_TIMING=1`.
+
+#### Scenario: A million adds
+- **WHEN** `list_timing.rs` runs `prism run` on its program on a release build
+- **THEN** it reports the median and 90th percentile against the target, and fails on the time only when `PRISM_ASSERT_TIMING=1` is set

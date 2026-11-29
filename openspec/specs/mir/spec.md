@@ -548,31 +548,6 @@ A closure value MUST be built from a move of each non-`Copy` capture it owns and
 - **WHEN** `struct Todo { val id: Int, val title: String }` is declared and `prism dump-mir` runs on `fun f(t: &Todo): () -> Int = { t.id }` and `fun g(u: Todo): () -> Int = { u.id }`
 - **THEN** it prints the closure value of `f` as built from `[copy (*_1).id]` and that of `g` from `[copy _1.id]`, and the body of `g` still drops `u`
 
-### Requirement: Elements Are Index Projections of Their List
-An element `xs[i]` MUST be the place of the list with an index projection by an `Int` local, into which the index is evaluated before the place is used. The projection MUST be valid only on a `List<T>` place, giving a place of type `T`, and, as for a dereference, the validator MUST reject a move out of a place that has one. Assigning to an element MUST drop the old element first, as every assignment drops the old value of its place.
-
-#### Scenario: Reading and writing elements
-- **WHEN** `fun f(i: Int): Int { var xs = listOf(1, 2); xs[i + 1] = 3; return xs[0] }` is lowered
-- **THEN** the MIR evaluates `i + 1` into a temporary, assigns `3` to the place of `xs` indexed by that temporary, evaluates `0` into another temporary, and returns a copy of `xs` indexed by it
-
-#### Scenario: Borrowing an element of a list behind a reference
-- **WHEN** `fun f(xs: &List<String>): &String = &xs[0]` is lowered
-- **THEN** the MIR borrows the place `(*_1)` indexed by a temporary holding `0`
-
-### Requirement: For Loops Over Lists Walk Them by Index
-A `for` loop over a list MUST evaluate its iterable once into a hidden local holding the loop's borrow, read the size once through it, and skip the loop when it is 0. Each iteration MUST bind the variable, in a fresh scope, to a borrow (of the loop borrow's kind) of the element at a hidden `Int` counter; the latch (`continue`'s target) MUST increment the counter and exit once it equals the size. A temporary list MUST be dropped after the loop ends.
-
-#### Scenario: For loop over a list
-- **WHEN** `fun g(x: &Int) {}` is declared and `fun f(xs: List<Int>) { for (x in xs) g(x) }` is lowered
-- **THEN** the MIR borrows `_1` once into a local, calls `builtin size` once, branches past the loop when the size is 0, and in each iteration binds `x` to a shared borrow of the borrowed list's dereference indexed by the counter, calls `g`, then compares the incremented counter with the size
-
-### Requirement: List Operations Are Built-In Calls
-A vararg's list, `size` and each intrinsic list member MUST be `Call` terminators of a built-in callee, printed `builtin varargList`, `builtin size`, `builtin add` and so on, with the list's receiver borrow first (when it has one), then the arguments, as for every call. `isEmpty`, `isNotEmpty` and `indices` MUST be calls of their declarations in `/prism/core`. `removeAt` and `removeLast` MUST write the removed element to their destination as a value the caller owns.
-
-#### Scenario: Built-in list calls
-- **WHEN** `fun f(): Int { var xs = listOf(1, 2); xs.add(3); if (xs.isNotEmpty()) return xs.removeAt(0); return 0 }` is lowered
-- **THEN** the MIR calls `builtin varargList` with `1` and `2` into a temporary and `prism/collections::listOf` with a move of that temporary into `xs`, then `builtin add` with a mutable borrow of `xs` and `3`, `prism/core::List<T>.isNotEmpty<Int>` with a shared borrow of `xs`, and `builtin removeAt` with a mutable borrow of `xs` and `0` into the return place
-
 ### Requirement: Context Arguments Lead the Operands of Calls
 A call of a function with a context parameter MUST pass the context argument as its first operand, before the receiver and the other arguments. A lambda with a receiver MUST lower like any closure, its receiver being its first parameter.
 
@@ -680,13 +655,6 @@ A compound assignment through an operator function MUST evaluate its target plac
 #### Scenario: Consuming compound assignment MIR
 - **WHEN** `prism dump-mir main.prism` runs on a file declaring `struct Text { val s: String }`, `operator consuming fun Text.plus(other: &Text): Text = Text(s + other.s)` and `fun g(t: &Text): Text { var a = Text("x"); a += t; return a }`
 - **THEN** the MIR of `g` moves `a` into the call of `plus` and assigns the call's result to `a`, with no drop of the moved value
-
-### Requirement: Vararg Lists Are Built Before the Call
-A vararg's elements MUST be evaluated into operands in order, then passed to a `Call` terminator of `builtin varargList<E>` writing a temporary, which the call MUST take as a moved operand in the vararg's place; a spread's list MUST be moved as that operand. No other MIR construct MUST know about varargs.
-
-#### Scenario: A vararg call in MIR
-- **WHEN** `fun sum(vararg xs: Int): Int = xs.size` is declared and `fun f(a: Int, ys: List<Int>): Int = sum(a, 2) + sum(*ys)` is lowered
-- **THEN** the MIR calls `builtin varargList<Int>` with a copy of `_1` (through a temporary) and the constant `2` into a temporary, calls `main::sum` with a move of that temporary, and calls `main::sum` again with a move of `_2`
 
 ### Requirement: Extension Property Reads Lower to Calls
 A read of an extension property written in Prism MUST lower to a `Call` terminator of its getter's declaration path, whose first operand is the receiver's shared borrow, as for an extension call with a shared receiver, writing the property's value to the call's destination. A getter's body MUST lower as the body of an extension function with no parameter.
@@ -990,3 +958,35 @@ A share of a whole owned local into a consuming position (a store, a return, an 
 #### Scenario: The phase and the marks
 - **WHEN** `class Node(val id: Int)` and `fun use(n: Node): Int = n.id` are declared and `prism dump-mir --counted main.prism` runs
 - **THEN** the dump starts with `phase counted`, and the local `_1 n: Rc<Node>` of `use` is printed with `(argument, lent)`
+
+### Requirement: Array Operations Are Built-In Calls
+A `WordArray` or `IntArray` read, write, `size`, construction, copy and fill MUST be MIR calls of array built-ins (`get`, `set`, `size`, `array`, `copyOf`, `copyInto`, `fill`); a read of a word array MUST give an owned share, and a write MUST take its value and release the replaced word.
+
+#### Scenario: An array read and write in MIR
+- **WHEN** `prism dump-mir` runs on a library test module whose function reads `a.get(i)` and writes `a.set(i, v)` of a `WordArray`
+- **THEN** the body holds `call builtin set` and `call builtin get`, and no call of a list built-in
+
+### Requirement: For Loops Over Interfaces Branch on ArrayList
+A `for` loop whose iterable's static type is `ArrayList` or an interface it implements MUST evaluate the iterable once, test its class once (`iterationForm`: `0` for `ArrayList`, `1` for a state list per `state-objects` D11) and build one loop whose head branches on it once an iteration: `arrayListLength` and `arrayListNext` on `ArrayList`, else `hasNext()` and `next()`, each test switching to the exit first, both writing one word unboxed once into a fresh iteration variable.
+
+#### Scenario: The two loops in MIR
+- **WHEN** `prism dump-mir` runs on `fun f(xs: Iterable<String>): Int { var n = 0; for (s in xs) n += s.length; return n }`
+- **THEN** after the iterable's local, a call of the built-in `iterationForm` decides between the built-in `arrayListModifications` with `const null` for the iterator (form `0`), the state list's `iterationList` (form `1`) and the interface call of `iterator`; the loop's head switches on the form once, to `arrayListLength` compared with the cursor, to the state list's test, or to `hasNext` negated, each switching to the exit first; the steps, `arrayListNext` with the cursor and the count or the interface call of `next`, write one local, which one `unbox` reads before the body
+
+### Requirement: A Cast Read Through at Once Is a Borrow
+A cast `x as C` to a class, `x` a binding or what a binding's shared borrow refers to, used only to read a `Copy` property as a value, MUST be lowered as a shared borrow of `x`, an unbox of it into a `&C` (the class test, no count) and the property copied at once into a temporary: no share, no drop. Every other use of a cast's result MUST take its share as before.
+
+#### Scenario: A cast read through in MIR
+- **WHEN** `prism dump-mir` runs on a loop over `&List<Shape>` whose body adds `(s as Square).side`
+- **THEN** the body borrows the element, unboxes the borrow into a `&Square`, copies `side` out of it into a temporary, and holds no `share`, no `drop` of a `Square` and no unbox of a moved word
+
+#### Scenario: A cast read through, against its source changing
+- **WHEN** a program reads `(s as Square).side` with `s` a `var` replaced right after the read and in the same statement, the source's last other reference released before the read, the cast's result stored in a `val`, returned and passed to a function, and, as its own program, a cast that fails while the body holds other objects, under the allocation check
+- **THEN** it prints what Kotlin prints, the failed cast ends the program with the class-cast error and releases what the frames hold once, and nothing leaks or is freed twice
+
+### Requirement: Vararg Lists Are Built by the Library Before the Call
+A vararg's elements MUST be evaluated in order into the words of its elements, passed to one call of the built-in `varargList` writing a `List<E>` temporary that the call takes in the vararg's place; the backend lowers it to the array of the words and a call of `/prism/collections/vararg_list::varargList` (an `ArrayList` over the array, or the shared empty list for none). A spread MUST pass the built-in `varargSpread` of its collection, lowered to a call of the library's copy.
+
+#### Scenario: A vararg call in MIR
+- **WHEN** `prism dump-mir` runs on `fun sum(vararg xs: Int): Int = xs.size` and `fun f(): Int = sum(1, 2)`
+- **THEN** `f` boxes the two operands, calls the built-in `varargList` with them, then `sum` with its result

@@ -5,21 +5,6 @@ Defines Kotlin-style variadic parameters: the `vararg` modifier on a function's 
 
 ## Requirements
 
-### Requirement: A Vararg Parameter Is an Owned List
-A parameter declared `vararg name: E` MUST have type `List<E>` in the function's body, as an ordinary by-value parameter the callee owns: it MAY be read, iterated, moved, changed through a `var` it is moved into, and returned. An element type holding a reference outside a function type MUST be rejected with `E4022` at the declaration, with help naming the type to take instead.
-
-#### Scenario: The body sees a list
-- **WHEN** `fun sum(vararg xs: Int): Int { var total = 0; for (x in xs) total += x; return total + xs.size }` and `fun <T> listOf(vararg elements: T): List<T> = elements` are checked in a file without imports
-- **THEN** the file typechecks, `xs` having type `List<Int>` and `elements` type `List<T>`
-
-#### Scenario: Taking elements out of the list
-- **WHEN** `fun <T> lastOf(vararg xs: T): T { var list = xs; return list.removeLast() }` is checked
-- **THEN** the file passes `prism check`
-
-#### Scenario: A borrowed element type rejected
-- **WHEN** `fun show(vararg names: &String) {}` is checked
-- **THEN** the type checker emits `E4022`, with help suggesting `vararg names: String`
-
 ### Requirement: Positional Arguments Fill the Vararg
 A call MUST bind positional arguments to the parameters before the vararg in order, then every further positional argument, in order, as an element of the vararg. Parameters after the vararg MUST be given by name, by the trailing lambda, or by their default. A call with no element MUST pass an empty list, so a vararg parameter is never missing.
 
@@ -53,21 +38,6 @@ A call with `n` elements MUST be checked as a call of the declaration with the v
 - **WHEN** `fun sum(vararg xs: Int): Int = xs.size` is declared and `fun f(r: &Int): Int = sum(1, r, "a")` is checked
 - **THEN** the type checker emits `E4004` at `"a"` only: `r` is copied out of its borrow as an `Int` argument
 
-### Requirement: Spread Arguments Pass a Whole List
-A spread argument `*e` MUST pass `e`, of exactly the vararg's type `List<E>`, as the whole vararg, moved in without copying. It MUST be the vararg's only argument, and a named vararg argument MUST be a spread. A spread mixed with elements or with another spread, a spread for a parameter that is not a vararg, and a named vararg argument that is not a spread MUST each be rejected with `E4004`.
-
-#### Scenario: Forwarding a list
-- **WHEN** `fun sum(vararg xs: Int): Int = xs.size` and `fun <T> bag(vararg xs: T): List<T> = xs` are declared and `fun f(numbers: List<Int>): Int = sum(*numbers)` and `fun <T> again(vararg xs: T): List<T> = bag(xs = *xs)` are checked
-- **THEN** the file passes `prism check`, each spread moving its list into the call
-
-#### Scenario: Spread forms rejected
-- **WHEN** `fun sum(vararg xs: Int): Int = xs.size` and `fun g(n: Int) {}` are declared and `fun f(a: List<Int>, b: List<Int>, r: &Int) { sum(1, *a); sum(*a, *b); sum(xs = 1); g(*r) }` is checked
-- **THEN** the type checker emits `E4004` for each of the four calls, the last saying that a spread passes a list to a vararg parameter and that reads through references are implicit
-
-#### Scenario: Spreading a borrowed list rejected
-- **WHEN** `fun sum(vararg xs: Int): Int = xs.size` is declared and `fun f(numbers: &List<Int>): Int = sum(*numbers)` is checked
-- **THEN** the type checker emits `E4017`, with help suggesting `numbers.clone()`
-
 ### Requirement: Trailing Lambdas Never Bind to a Vararg
 A trailing lambda whose callee's last parameter is a vararg MUST be rejected with `E4004`, with help saying to pass it inside the parentheses. A function-typed parameter after the vararg MUST take the trailing lambda as any last parameter does.
 
@@ -89,13 +59,6 @@ Whether a parameter is a vararg MUST be a property of the function's declaration
 #### Scenario: Reloading a vararg function
 - **WHEN** a program runs under `prism run --watch` with `--check-allocations`, its `main` calls `sum(1, 2, 3)` twice, and between the calls the body of `lib/math.prism`'s `public fun sum(vararg xs: Int): Int` changes from summing its elements to `xs.size * 10`
 - **THEN** the reload applies `lib/math.prism` alone, since the machine signature takes the same list, and the program prints `6` then `30` and frees every list once
-
-### Requirement: Elements Are Stored List Values
-A vararg's elements MUST be stored in its list as values given to `listOf` are (collections, "Elements Are Stored Values"): a closure element MUST own its captures, and one that may hold a borrow MUST be rejected with `E5007`.
-
-#### Scenario: Closures as elements
-- **WHEN** `fun runAll(vararg actions: () -> Unit) { for (a in actions) a() }` is declared and `fun f(r: &String) { val n = 7; runAll({ println(n) }, { println(1) }) }` and `fun g(r: &String) { runAll({ println(r) }) }` are checked
-- **THEN** the borrow checker accepts `f`, whose first closure owns a copy of `n`, and emits `E5007` for `g`
 
 ### Requirement: Operator Functions Take a Vararg Only for Indices and Calls
 As in Kotlin, only `get`, `set` and `invoke` operator functions MAY declare a vararg parameter, and `set` only among its indices, before its value parameter. Any other convention with a vararg, and a `set` whose value parameter is the vararg, MUST be rejected with `E4035`. An indexed assignment through a `set` whose indices end with a vararg MUST pass the written indices as the vararg's elements and the assigned value to the last parameter.
@@ -121,3 +84,25 @@ Among overloads, a candidate's `vararg` parameter MUST accept the positional arg
 #### Scenario: A fixed parameter before a vararg
 - **WHEN** `fun join(a: Int): Int = 1`, `fun join(vararg xs: Int): Int = 2` and a `main` that prints `join(7)`, `join(7, 8)`, `join()` and `join(*listOf(7))` run in a file importing `/prism/core` and `/prism/collections`
 - **THEN** it prints `1`, `2`, `2` and `2`
+
+### Requirement: A Vararg Parameter Is a Read-Only List
+A parameter declared `vararg name: E` MUST have type `List<E>` in the function's body. The caller MUST build a new `ArrayList` holding exactly its arguments in order, or pass the shared empty list for none. Its element type MUST have a word form (collections, "Elements Have a Word Form"), else `E4048` at the declaration.
+
+#### Scenario: The body sees a list
+- **WHEN** `fun sum(vararg xs: Int): Int { var total = 0; for (x in xs) total += x; return total + xs.size }` and `fun main() { println(sum(1, 2, 3)); println(sum()) }` run with `--check-allocations`
+- **THEN** stdout is `9` and `0`, and the exit status is 0
+
+#### Scenario: A vararg of structs rejected
+- **WHEN** `struct P(val x: Int)` and `fun show(vararg ps: P) {}` are checked
+- **THEN** the type checker emits `E4048` at `P`, with help to declare `P` as a class
+
+### Requirement: A Spread Copies Its Collection
+A spread argument `*e` MUST accept any `Collection<E>` for a vararg of `E` and pass a new list holding its elements, so the callee never shares the caller's collection. It MUST be the vararg's only argument, and a named vararg argument MUST be a spread; a spread mixed with elements or another spread, or for a parameter that is not a vararg, MUST be `E4004`.
+
+#### Scenario: A spread list is copied
+- **WHEN** `fun <T> keep(vararg xs: T): List<T> = xs` is declared and `fun main() { val source = mutableListOf(1, 2); val kept = keep(*source); source.add(3); println("$kept $source ${listOf(*setOf(4, 5))}") }` runs with `--check-allocations`
+- **THEN** stdout is `[1, 2] [1, 2, 3] [4, 5]`, and the exit status is 0
+
+#### Scenario: Spread forms rejected
+- **WHEN** `fun sum(vararg xs: Int): Int = xs.size` and `fun g(n: Int) {}` are declared and `fun f(a: List<Int>, b: List<Int>) { sum(1, *a); sum(*a, *b); sum(xs = 1); g(*a) }` is checked
+- **THEN** the type checker emits `E4004` for each of the four calls

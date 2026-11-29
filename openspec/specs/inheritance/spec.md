@@ -61,7 +61,7 @@ A member with the name and parameter types of a member its class inherits MUST b
 
 #### Scenario: An override of a member of a file not imported
 - **WHEN** `lib/i.prism` declares `public interface I { fun f(x: Int): Int }`, `lib/mid.prism`, importing it, declares `public abstract class Mid : I { public open fun g(): Int = 7 }`, and `app/main.prism`, importing `lib/mid` alone, declares `public class Leaf : Mid() { override fun f(x: Int): Int = 2; override fun g(): Int = 8 }`
-- **THEN** the type checker emits `E4014` at `f`, naming `I` and `lib/i` with the help `add 'import /lib/i'`, rather than saying that `f` overrides nothing: the declaration it overrides is read only from an import
+- **THEN** the type checker accepts `Leaf`: `f` is a member `Mid` inherits, which comes with the import of `lib/mid` (`type-system`, "Inherited Members Come With the Subtype's Import"), and a `main` printing `Leaf().f(1)`, `Leaf().g()` and both through a `Mid` prints `2 8 2 8`
 
 ### Requirement: An Override Matches What It Overrides
 An override's parameter types MUST be the overridden member's, with the supertype's type arguments substituted, and its result type a subtype of the overridden one. A `val` MAY be overridden by a `var` and not the reverse; a property MUST NOT override a function, nor a function a property; and an override MUST NOT be less visible than what it overrides. Each mismatch MUST be `E4046`. An override without a written result or property type MUST have the overridden member's.

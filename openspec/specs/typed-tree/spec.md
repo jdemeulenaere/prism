@@ -365,13 +365,6 @@ A computed `String` part, including the result of the `toString()` call that giv
 - **WHEN** `struct Point : Copy { val x: Int }`, `fun Point.toString(): String = "p"` and `fun f(p: Point, a: String, b: String): String = "$p ${a + b}"` are checked
 - **THEN** the template's first value part is a temporary holding a call of `Point.toString` with a shared receiver borrow of the binding `p`, and its second a temporary holding the concatenation of `a` and `b`
 
-### Requirement: List Operations Are Identified
-`listOf(...)` MUST call `prism/collections::listOf` with a built-in list construction. A list's `size` and intrinsic member calls MUST be calls of the member's built-in, the list a receiver borrowed as the member's mode says, then the arguments. `isEmpty()`, `isNotEmpty()` and `indices` MUST be calls of their declarations in `/prism/core`, with the element type argument and a shared receiver borrow. An element `xs[i]` MUST be an index node over the list place and the index, used like any place.
-
-#### Scenario: Built-in list calls and element places
-- **WHEN** `fun f(xs: &List<Int>, i: Int): Int { var ys = listOf(1, 2); ys.add(xs[i]); if (ys.isEmpty()) return 0; return ys.size + xs[0] }` is checked
-- **THEN** `listOf(1, 2)` is a call of `prism/collections::listOf` with type argument `Int`; `ys.add(...)` is a call of the built-in `add` with a mutable receiver borrow of the binding `ys` and a copy of the index node of the dereferenced binding `xs` by the binding `i`; `ys.isEmpty()` is a call of `prism/core::List<T>.isEmpty` with type argument `Int` and a shared receiver borrow of `ys`; `ys.size` is a call of the built-in `size` with a shared receiver borrow of `ys`; and `xs[0]`, an operand read in place, is an index node of the dereferenced binding `xs` by the literal `0`
-
 ### Requirement: Implicit Closure Parameters Are Locals
 A closure's implicit `it` MUST be recorded as the closure's one parameter: a binding named `it`, of the expected parameter's type, marked as an implicit closure parameter, declared at the closure's `{`. Its uses MUST be ordinary uses of that binding, and nothing else in the tree MUST differ from the closure `{ it -> ... }`.
 
@@ -445,13 +438,6 @@ A `for` loop over a cursor MUST record the iteration as a cursor loop naming its
 #### Scenario: A cursor loop in the tree
 - **WHEN** the `Bag` cursor protocol of `operators` is declared and `fun f(b: &Bag) { for (item in b) {} }` is checked
 - **THEN** the loop iterates by cursor through a shared borrow of the dereferenced binding `b` whose origin is the loop, naming `iterator`, `hasNext` and `next` of `Bag`, the cursor type `Int`, and binds `item` of type `&Item`
-
-### Requirement: Vararg Arguments Are List Constructions
-A call's argument for a vararg parameter MUST be a call of the built-in `varargList` holding the elements in source order, with the element type as its type argument and type `List<E>`, or the spread's operand, consumed. Its evaluation order MUST place the vararg at its first element's position, or, with no element, after the written arguments before it. `prism dump-typed-tree` MUST print the construction as `call builtin varargList<E>`.
-
-#### Scenario: Vararg arguments in the typed tree
-- **WHEN** `fun sum(vararg xs: Int): Int = xs.size` is declared and `prism dump-typed-tree` runs on `fun f(ys: List<Int>): Int = sum(1, 2) + sum() + sum(*ys)`
-- **THEN** the first call of `main::sum` has one argument, `call builtin varargList<Int>: List<Int>` with the literals `1` and `2`; the second has a `varargList` call with no argument; and the third has the move of `ys`
 
 ### Requirement: Extension Property Reads Are Calls
 A read of an extension property written in Prism MUST be a call of its getter's declaration path, which names the receiver type and the property (`main::Box.area`), with the getter's type arguments solved from the receiver and one argument, the receiver borrowed shared as a method receiver is. `prism dump-typed-tree` MUST print it as any extension call.
@@ -676,3 +662,17 @@ An override of a member whose introducing declaration gives a parameter or the r
 #### Scenario: An override of a generic member
 - **WHEN** `class Descending : Comparator<Int> { override fun compare(a: Int, b: Int): Int = b - a }` and `fun f(d: Descending): Int = d.compare(1, 2)` are checked and `prism dump-typed-tree` runs
 - **THEN** the function `main::Descending.compare` takes two parameters of type `Any?` and binds `a` and `b` as `Int` locals initialized by `coerce unbox`, and the call in `f` gives `coerce box` of `1` and of `2`
+
+### Requirement: For Loops Record Their Protocol
+A `for` loop over a type with Kotlin's iteration protocol MUST record the `iterator`, `hasNext` and `next` calls it makes and the variable's type, and whether its iterable's static type admits the `ArrayList` form; `prism dump-typed-tree` MUST print them on the loop.
+
+#### Scenario: A loop over a list in the dump
+- **WHEN** `prism dump-typed-tree` runs on `fun f(xs: List<Int>) { for (x in xs) println(x) }`
+- **THEN** the loop prints its protocol calls of `Iterable.iterator`, `Iterator.hasNext` and `Iterator.next`, the variable of type `Int` and the `ArrayList` form
+
+### Requirement: Vararg Arguments Build a List
+A call's argument for a vararg parameter MUST be a call of the built-in `varargList` whose arguments are the elements' words (box coercions to `Any?`) in source order, of type `List<E>`, or the built-in `varargSpread` of a spread's collection (as a `Collection<E>`); its evaluation order MUST place the vararg at its first element's position, or, with no element, after the written arguments before it.
+
+#### Scenario: A vararg argument in the dump
+- **WHEN** `prism dump-typed-tree` runs on `fun f(vararg xs: Int) {}` and `fun g() { f(1, 2) }`
+- **THEN** `f`'s argument is a call of the built-in `varargList` with the literals `1` and `2` boxed to `Any?`, of type `List<Int>`

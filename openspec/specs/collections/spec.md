@@ -2,326 +2,172 @@
 
 ## Purpose
 
-Defines Prism's built-in collection, the growable single-owner `List<T>`: its type and markers, how a list is built, its built-in members and their precedence over extensions, its elements as places, how `for` iterates it, how its elements are compared, and how the borrow rules apply to elements and to the lists that loops iterate. Its runtime meaning is in `execution`, its representation in `code-generation`.
+Defines Prism's Kotlin-compatible collection interfaces (`Iterator`, `Iterable`, `Collection`, `List`, `Set`, `Map` and their mutable forms in member files), their shared-object implementations (`ArrayList`, `HashMap`, `LinkedHashMap`, `HashSet`, `LinkedHashSet` over the runtime's word and integer arrays), constructors (`listOf`, `mutableListOf`, `setOf`, `mapOf`, ...), `Pair` and `to`, indexing, iteration and concurrent-modification semantics, Kotlin equality/hash/text, error messages, collection operators, and performance bounds. Their runtime lifecycle and error reporting are in `execution`, their representation and fast paths in `code-generation` and `mir`.
 
 ## Requirements
 
-### Requirement: The List Type
-`List<T>` MUST be a built-in generic type with exactly one type argument (`E4020` otherwise), which MUST be borrow-free (`E4022`). Two list types MUST be assignable only when their element types are the same type: `List<T>` is invariant. A struct or enum that reaches itself through a `List` MUST NOT be `E4023`: a list is an indirection, like `Heap<T>`. A `List<T>` in an exported signature MUST be recorded in the ABI as the built-in list type with its element type.
+### Requirement: The Collection Interfaces Are Kotlin's
+The library MUST declare `Iterator<out T>`, `MutableIterator<out T>`, `Iterable<out T>`, `MutableIterable<out T>`, `Collection<out E>`, `MutableCollection<E>`, `List<out E>`, `MutableList<E>`, `Set<out E>`, `MutableSet<E>`, `Map<K, out V>` with `Map.Entry<out K, out V>`, and `MutableMap<K, V>` with `MutableMap.MutableEntry<K, V>`, with Kotlin's supertypes, variance and members, in member files, so their names need no import.
 
-#### Scenario: Lists in signatures and fields
-- **WHEN** `struct Todo { val title: String, var done: Bool }`, `struct Model { var todos: List<Todo> }` and `public fun count(m: &Model): Int = m.todos.size` are checked
-- **THEN** the file typechecks successfully, and the ABI records the parameter type `&Model` and the field type `List<Todo>`
+#### Scenario: A read-only list is a list of a wider type
+- **WHEN** `fun count(xs: List<Any>): Int = xs.size` and `fun main() { val names: List<String> = listOf("a", "b"); println(count(names)); val all: Collection<Any?> = names; println(all.contains("b")) }` run with `import /prism/collections/list_of` and `import /prism/core`
+- **THEN** stdout is `2` and `true`, and the exit status is 0: no import names `List` or `Collection`
 
-#### Scenario: Lists are invariant
-- **WHEN** `fun take(xs: List<Int?>) {}` is declared and `fun f(xs: List<Int>) { take(xs) }` is checked
-- **THEN** the type checker emits `E4004`, with help saying that list types are invariant and that `listOf<Int?>(...)` builds a list of the wider type
+#### Scenario: A mutable list is not a list of a wider type
+- **WHEN** `fun f(xs: MutableList<String>) { val ys: MutableList<Any> = xs }` is checked
+- **THEN** the type checker emits `E4004`: `MutableList<E>` is invariant
 
-#### Scenario: A recursive type through a list
-- **WHEN** `struct Node { val name: String, val children: List<Node> }` is checked
-- **THEN** the file typechecks successfully, without `E4023`
+### Requirement: The Collection Classes
+`/prism/collections/array_list` MUST declare `ArrayList<E> : MutableList<E>`, `/prism/collections/hash_map` `HashMap<K, V> : MutableMap<K, V>`, `/prism/collections/linked_hash_map` `LinkedHashMap<K, V> : HashMap<K, V>`, and `/prism/collections/hash_set` `HashSet<E> : MutableSet<E>` and `LinkedHashSet<E>`, each a generic class compiled once over words. A map or set MUST iterate its entries in the order their keys were first added; a key removed and added again goes last.
 
-#### Scenario: Borrows and wrong arity in the element type rejected
-- **WHEN** `fun f(a: List<&Int>) {}` and `fun g(b: List<Int, Int>) {}` are checked
-- **THEN** the type checker emits `E4022` for `f` and `E4020` for `g`
+#### Scenario: Insertion order is kept
+- **WHEN** `fun main() { val m = mutableMapOf("z" to 1, "a" to 2); m.remove("z"); m["z"] = 3; m["a"] = 4; println(m); val s = mutableSetOf(3, 1, 2); s.remove(3); s.add(3); println(s) }` runs with `--check-allocations`
+- **THEN** stdout is `{a=4, z=3}` and `[1, 2, 3]`, as Kotlin 2.1 prints, and the exit status is 0
 
-### Requirement: The Name List Is Built In
-The name `List` MUST be built in, like `Heap`: a top-level `struct`, `enum`, `fun` or `val`, or a type parameter, named `List` MUST be rejected with `E4010`, and `List` used as a value or called MUST be rejected with `E4001`, with help naming `listOf`.
+#### Scenario: One body whatever the elements
+- **WHEN** a program uses `ArrayList<Int>`, `ArrayList<String>`, `ArrayList<Todo>` of a class and `ArrayList<List<Int>>`, and `prism dump-clif` lists its functions
+- **THEN** there is one body of `ArrayList.add` and one of `ArrayList.get`, in the library's unit
 
-#### Scenario: The name List is built in
-- **WHEN** a file declares `struct List { val n: Int }`, or declares `fun f() { val l = List }`
-- **THEN** the type checker emits `E4010` for the struct, and `E4001` for `List` in `f`, with help suggesting `listOf()`
+### Requirement: Collections Are Built by Kotlin's Functions
+`listOf`, `listOfNotNull`, `emptyList`, `mutableListOf`, `arrayListOf`, `setOf`, `emptySet`, `mutableSetOf`, `hashSetOf`, `linkedSetOf`, `mapOf`, `emptyMap`, `mutableMapOf`, `hashMapOf` and `linkedMapOf` MUST be library functions, each in its file, giving what Kotlin's give: a new collection of the elements in argument order, the empty ones a shared object; `listOf(e)` MUST give a `List` and `mutableListOf` a `MutableList`.
 
-### Requirement: Lists Are Built With listOf
-`listOf` MUST be the ordinary library function `public fun <T> listOf(vararg elements: T): List<T> = elements` of `/prism/collections` (standard-library), typed and run as any vararg call (vararg-parameters): explicit type arguments (`listOf<Int?>(1)`), the expected type and the joined elements give `T`, each element is consumed as a `T`, a conflicting element is `E4004`, an unsolved `T` (`val xs = listOf()`) is `E4013`, and a spread gives its list back.
+#### Scenario: Building each kind
+- **WHEN** `fun main() { val a = listOf(1, 2); val b = mutableListOf<String>(); b.add("x"); val c = setOf(2, 1, 2); val d = mapOf("k" to 1); println("$a $b $c $d ${emptyList<Int>()} ${emptyMap<String, Int>()} ${listOfNotNull(1, null, 3)}") }` runs with `--check-allocations`
+- **THEN** stdout is `[1, 2] [x] [2, 1] {k=1} [] {} [1, 3]`, and the exit status is 0
 
-#### Scenario: Element types from arguments, joins and expected types
-- **WHEN** `fun f(): List<Int?> { val a = listOf(1, 2, 3); val b = listOf(1, null); val c: List<String> = listOf(); val d = listOf<Double>(); return b }` is checked
-- **THEN** the file typechecks successfully: `a` is a `List<Int>`, `b` a `List<Int?>`, `c` a `List<String>` and `d` a `List<Double>`
+#### Scenario: A read-only list has no add
+- **WHEN** `fun f() { val xs = listOf(1); xs.add(2) }` is checked
+- **THEN** the type checker emits `E4006` for `add`, with help naming `mutableListOf`
 
-#### Scenario: Arguments are moved into the list
-- **WHEN** `fun f(s: String): List<String> { val xs = listOf(s, "b"); println(s); return xs }` is checked
-- **THEN** the borrow checker emits `E5001` at `println(s)`, because `listOf` consumed `s`
+### Requirement: A Collection Is a Shared Object
+A collection MUST be an object: every consuming use of a place holding one MUST share it, a read of an element MUST share or copy it out, and none of `E4017`, `E5001`, `E5003` to `E5006`, `E4018` or `E4037` MUST name a collection or an element. A `MutableList` in a `val` MUST be changeable, and a change MUST be seen through every reference to it.
 
-#### Scenario: Conflicting or missing element types rejected
-- **WHEN** `fun f() { val a = listOf(1, "a") }` and `fun g() { val b = listOf() }` are checked
-- **THEN** the type checker emits `E4004` at `"a"` and `E4013` for `b`, naming the type parameter `T` and suggesting `listOf<...>()` or a type annotation
+#### Scenario: A list used twice and an element read twice
+- **WHEN** `class Todo(val title: String) { var done: Boolean = false }` and `fun take(xs: List<Todo>): Int = xs.size` are declared and `fun main() { val todos = mutableListOf(Todo("a")); val view: List<Todo> = todos; println(take(todos) + take(todos)); val first = todos[0]; first.done = true; todos.add(Todo("b")); println("${view.size} ${view[0].done} ${todos[0] === first}") }` runs with `--check-allocations`
+- **THEN** stdout is `2` and `2 true true`, and the exit status is 0
 
-#### Scenario: Spreading a list into listOf
-- **WHEN** `fun f(xs: List<Int>): List<Int> = listOf(elements = *xs)` and `fun g(xs: List<Int>): List<Int> = listOf(*xs)` are checked, and `fun h(): List<Int> = listOf(elements = 1)` is checked
-- **THEN** `f` and `g` typecheck, each returning the list it was given, and `h` is rejected with `E4004`, a named vararg argument being a spread
+### Requirement: Elements Have a Word Form
+The element types of a collection MUST be those `generic-classes` allows as type arguments: numbers, `Char`, `Boolean`, `String`, classes, interfaces, `Any`, collections and nullables of them. A struct, an enum, a function type or `Unit` as an element, written or inferred, MUST be `E4048`, with help naming what to write instead and what lifts the rule.
 
-### Requirement: List Markers
-`List<T>` MUST never be `Copy`, and MUST be `Clone` exactly when `T` is `Clone`, as a generic struct declared `: Clone` with one field of type `T` is. The built-in `clone()` of a `List<T>` MUST give a list of clones of its elements, and calling it when `T` is not `Clone` MUST be rejected with `E4018`. A `: Copy` struct or enum with a list member MUST be rejected with `E4016`, and a `: Clone` one whose list's element type is not `Clone` likewise.
+#### Scenario: Elements without a word form rejected
+- **WHEN** `struct Point(val x: Int)`, `enum Filter { All, Done }` and `fun f() { val a = listOf(Point(1)); val b: List<Filter> = listOf(); val c = listOf({ println("x") }) }` are checked
+- **THEN** the type checker emits `E4048` for each: for `Point` with help to declare it as a class, for `Filter` naming `data-enum-sealed`, and for the function type naming `shared-function-values`
 
-#### Scenario: Cloning lists
-- **WHEN** `struct Todo : Clone { val title: String }` and `struct Handle { val id: Int }` are declared and `fun f(a: List<Todo>, b: List<Handle>) { val c = a.clone(); val d = b.clone() }` is checked
-- **THEN** the type checker accepts `c` and emits `E4018` for `b.clone()`, naming `Handle`
+#### Scenario: Collections of collections
+- **WHEN** `fun main() { val grid = listOf(mutableListOf(1), mutableListOf<Int>()); grid[1].add(2); grid[0][0] = 3; println(grid); println(grid[0][0] + grid[1][0]) }` runs with `--check-allocations`
+- **THEN** stdout is `[[3], [2]]` and `5`, and the exit status is 0
 
-#### Scenario: Markers of types holding lists
-- **WHEN** `struct A : Copy { val xs: List<Int> }` and `struct B : Clone { val xs: List<String> }` are checked
-- **THEN** the type checker emits `E4016` for `A` and accepts `B`
+### Requirement: Indexing and Membership Call Members
+`xs[i]` on a collection MUST call its `get` member, `xs[i] = v` its `set` member, `xs[i] op= v` both with `xs` and `i` evaluated once, `m[k]` on a map `get`, `m[k] = v` on a mutable map `put`, and `x in c` `contains` (`containsKey` for a map's keys through `c.keys`). The result of `xs[i]` MUST be a value: writing a property of it writes the element object.
 
-### Requirement: List Members Are Typed as Extensions
-The members of a `List<T>`, read through any `&`, `&mut` and `Heap<T>` layers, MUST be the public extensions on `List<T>` that `/prism/core` declares (`public fun <T> List<T>.isEmpty(): Bool`), each typed and checked by its receiver mode and signature as an extension is (`E4004`, `xs?.add(1)`). The reading members are `isEmpty(): Bool` and `isNotEmpty(): Bool`, written in Prism over `size`, and the intrinsics `contains(element: &T): Bool` and `indexOf(element: &T): Int`.
+#### Scenario: Reading and writing by index
+- **WHEN** `fun main() { val xs = mutableListOf(1, 2, 3); xs[0] = 9; xs[1] += 10; val m = mutableMapOf<String, Int>(); m["a"] = 1; m["a"] = m.getValue("a") + 1; println("$xs ${m["a"]} ${m["b"]} ${2 in xs} ${"a" in m.keys}") }` runs with `--check-allocations`
+- **THEN** stdout is `[9, 12, 3] 2 null false true`, and the exit status is 0
 
-#### Scenario: Wrong element types rejected
-- **WHEN** `fun f() { var xs = listOf(1); xs.add("a"); xs.insert("b", 1) }` is checked
-- **THEN** the type checker emits `E4004` for `"a"` and for the index `"b"`, while the element `1` fits
+### Requirement: For Loops Over Collections
+`for (x in c)` over a collection MUST visit its elements in its iteration order, binding each to a fresh `val` that holds the element (a share of an object), through `iterator()`, `hasNext()` and `next()`. A loop over an `ArrayList`, reached through any type, MUST give the results of that protocol, the errors of a concurrent change included, and MUST allocate nothing.
 
-#### Scenario: Searching borrows the element
-- **WHEN** `fun f(xs: &List<String>, name: String): Bool = xs.contains(name) && xs.indexOf(name) >= 0 && !xs.isEmpty()` is checked
-- **THEN** the file typechecks successfully, and `name` is borrowed, not moved
+#### Scenario: Iterating each kind
+- **WHEN** `fun main() { for (x in listOf(1, 2)) print(x); for (s in setOf("a", "b")) print(s); val m = mapOf("k" to 1); for (k in m.keys) print(k); for (v in m.values) print(v); for (e in m.entries) print("${e.key}=${e.value}"); println() }` runs with `--check-allocations`
+- **THEN** stdout is `12abk1k=1`, and the exit status is 0
 
-### Requirement: Mutating Members
-The mutating members MUST be `mut fun add(element: T)`, `mut fun insert(index: Int, element: T)`, `mut fun removeAt(index: Int): T`, `mut fun removeLast(): T`, `mut fun reverse()` and `mut fun clear()`, each returning `Unit` unless a type is given. `removeAt` and `removeLast` MUST give the removed element by move.
+#### Scenario: A loop over a list allocates nothing
+- **WHEN** `crates/prism-cli/tests/collection_timing.rs` counts the allocations of a loop over a 1,000-element `ArrayList` reached as `List<Int>`, `Collection<Int>`, `Iterable<Int>` and `ArrayList<Int>`
+- **THEN** each loop allocates nothing, and a loop over a `LinkedHashSet` allocates its iterator once
 
-#### Scenario: Reading and changing a list
-- **WHEN** `fun f(): Int { var xs = listOf(1, 2); xs.add(3); xs.insert(0, 0); val last = xs.removeLast(); val first = xs.removeAt(0); xs.reverse(); if (xs.isEmpty() || !xs.contains(2)) return -1; xs.clear(); return last + first + xs.indexOf(5) }` is checked
-- **THEN** the file typechecks successfully, `last` and `first` have type `Int`, and each mutating call takes a mutable borrow of `xs`
+### Requirement: Changing a Collection While Iterating It Raises
+A structural change (an element added or removed, a new key, `clear`) of a collection during a loop or an iterator over it MUST raise `ConcurrentModificationException` at the iterator's next `next()`, as Kotlin's `ArrayList` and `LinkedHashMap` do; `set` of an element, replacing a map value and adding an element a set holds MUST NOT. `hasNext()` MUST answer as Kotlin's does.
 
-#### Scenario: Mutating a list that is not a mutable place rejected
-- **WHEN** `fun f(xs: &List<Int>) { xs.add(1) }` and `fun g() { val ys = listOf(1); ys.clear() }` are checked
-- **THEN** the type checker emits `E4003` for each call, with help saying that a list is changed through a `var` or a `&mut`
+#### Scenario: The cases Kotlin answers
+- **WHEN** each runs as a program: an `add` in a `for` over `mutableListOf(1, 2, 3)` at 1; a `remove` of 2; a `remove` of 3; `xs[0] = x` for each `x`; `clear()`; a new key put in a `for` over a map's `keys`; an existing key replaced; a set given an element it holds; `forEach { xs.add(it) }`
+- **THEN** they raise `ConcurrentModificationException`, end with `[1, 3]`, raise, end with `[3, 2, 3]`, raise, raise, end with the new value, end unchanged and raise, as Kotlin 2.1
 
-#### Scenario: Removing gives the element by move
-- **WHEN** `fun f(): String { var names = listOf("a", "b"); val first = names.removeAt(0); return first }` is checked
-- **THEN** the file typechecks successfully, and `first` owns the removed `String`
+#### Scenario: A raise in an event handler is recovered
+- **WHEN** a headless app's button handler adds to the list it iterates, the script clicks it twice and dumps
+- **THEN** each click reports `ConcurrentModificationException` with its location and `uncaught in an event handler`, the app keeps running, and the dump shows the screen
 
-### Requirement: Size and Indices Are Read Without Parentheses
-A `List<T>`, read through any `&`, `&mut` and `Heap<T>` layers, MUST have the member properties `size` of type `Int`, an intrinsic, and `indices` of type `Range` (from 0, end excluded), written in Prism as `0..<size`. Both are read without parentheses with a shared borrow of the list, as `length` of a `String` is, and `xs?.size` on a nullable list MUST have type `Int?`. Calling either (`xs.size()`) MUST be rejected with `E4004`, as calling an `Int` or a `Range` is.
+### Requirement: Collections Compare, Hash and Print as Kotlin's
+`==` MUST compare lists element by element and in order, sets and maps by contents, a list never equal to a set; `hashCode()` and `toString()` MUST give Kotlin's: `31 * h + hash` from 1 for a list, the sum for a set, the sum of `key xor value` for a map, `[a, b]`, `{k=v}`, `(this Collection)` and `(this Map)` for a collection holding itself.
 
-#### Scenario: Reading the size
-- **WHEN** `fun f(a: List<Int>, b: &List<String>, c: List<Int>?): Int { var n = a.size + b.size + (c?.size ?: 0); for (i in a.indices) n += a[i]; return n }` is checked
-- **THEN** the file typechecks successfully
+#### Scenario: Kotlin's answers
+- **WHEN** a program prints `listOf(1, 2, 3) == mutableListOf(1, 2, 3)`, `val list: Any = listOf(1, 2, 3); list == setOf(1, 2, 3)`, `setOf(1, 2, 3) == setOf(3, 2, 1)`, `mapOf("a" to 1, "b" to 2) == mapOf("b" to 2, "a" to 1)`, the hashes of `listOf(1, 2, 3)`, `setOf(1, 2, 3)` and `mapOf("a" to 1)`, `listOf(listOf(1), listOf<Int>())`, `listOf("a", null)` and a list holding itself after `1`
+- **THEN** it prints `true`, `false`, `true`, `true`, `30817`, `6`, `96`, `[[1], []]`, `[a, null]` and `[1, (this Collection)]`, as Kotlin 2.1
 
-#### Scenario: Calling the size rejected
-- **WHEN** `fun f(xs: List<Int>): Int = xs.size()` is checked
-- **THEN** the type checker emits `E4004`, saying that `Int` cannot be called
+#### Scenario: Elements compare by their equals
+- **WHEN** `class Id(val n: Int) { override fun equals(other: Any?): Boolean = other is Id && other.n == n; override fun hashCode(): Int = n }` is declared and a program prints `listOf(Id(1)) == listOf(Id(1))`, `setOf(Id(1), Id(1)).size`, `listOf(Double.NaN) == listOf(Double.NaN)` and `listOf(0.0) == listOf(-0.0)`
+- **THEN** it prints `true`, `1`, `true` and `false`
 
-### Requirement: List Members Take Precedence Over Extensions
-A call `xs.name(...)` or read `xs.name` on a `List<T>` MUST use its member of that name (`standard-library`, "Intrinsic Extensions Are Members"), after the built-in `clone()` and before any extension. A workspace extension on `List` named like a member could never be called and MUST be rejected with `E4010`. The members are `size`, `indices`, `isEmpty`, `isNotEmpty`, `contains`, `indexOf`, `add`, `insert`, `removeAt`, `removeLast`, `reverse` and `clear`, plus `clone` for a `Clone` element type.
+### Requirement: Index and Element Errors Are Kotlin's
+An index outside the list MUST raise `IndexOutOfBoundsException` with the message `Index <i> out of bounds for length <n>`, before the list changes; `first`, `last`, `min` and `max` of an empty collection `NoSuchElementException` with `List is empty.` or `Collection is empty.`, `first { }` with no match `Collection contains no element matching the predicate.`, and `getValue` of a missing key `Key <k> is missing in the map.`
 
-#### Scenario: Extensions named like built-in members rejected
-- **WHEN** a file declares `fun <T> List<T>.add(element: T) {}`, `fun List<Int>.size(): Int = 0` and `fun <T> List<T>.isEmpty(): Bool = false`
-- **THEN** the type checker emits `E4010` for each, saying that the member of `/prism/core` always takes precedence
+#### Scenario: Errors and their messages
+- **WHEN** programs run `listOf(1)[3]`, `mutableListOf(1).removeAt(-1)`, `emptyList<Int>().first()`, `listOf(1).first { it > 5 }` and `mapOf("a" to 1).getValue("b")`
+- **THEN** each reports its error kind and message, located at the call, and exits with the status of an uncaught error
 
-### Requirement: Extensions on Lists
-Extensions with other names MUST be declarable on `List<T>`, generic or for one element type, keyed by the `List` type constructor like the extensions of a generic struct, and called through any `&`, `&mut` and `Heap<T>` layers. In their bodies, a bare name that is no local or parameter MUST resolve to the built-in member of that name on `this`, read (`size`) or called (`add(x)`), as a receiver's fields and extensions do.
+### Requirement: The Collection Operators
+The library MUST declare Kotlin's operators of D8 of `kotlin-collections` as generic extension functions on `Iterable`, `Collection`, `List`, `MutableList`, `Map` and `MutableMap`, one file each or one per family, taking lambdas of plain function types, visiting elements in iteration order, giving new collections and leaving their receiver unchanged unless they are mutators.
 
-#### Scenario: An extension on lists
-- **WHEN** `fun List<Int>.sum(): Int { var total = 0; for (n in this) total += n; return total }` and `fun <T> List<T>.second(): &T = &this[1]` are declared and `fun f(xs: &List<Int>): Int = xs.sum() + xs.second()` is checked
-- **THEN** the file typechecks successfully
+#### Scenario: A chain of operators
+- **WHEN** `class P(val name: String, val n: Int)` is declared and `fun main() { val ps = listOf(P("b", 1), P("a", 1), P("c", 0), P("d", 1)); println(ps.sortedBy { it.n }.map { it.name }); println(ps.filter { it.n == 1 }.joinToString("-") { it.name }); println(ps.groupBy { it.n }.mapValues { it.value.size }); println(ps.sumOf { it.n }) }` runs with `--check-allocations`
+- **THEN** stdout is `[c, b, a, d]`, `b-a-d`, `{1=3, 0=1}` and `3`, as Kotlin 2.1 (`sortedBy` is stable), and the exit status is 0
 
-#### Scenario: Members through implicit this
-- **WHEN** `mut fun List<Int>.push(x: Int) { if (!contains(x)) add(x) }` and `fun List<Int>.lastIndex(): Int = size - 1` are declared and `fun main() { var xs = listOf(1); xs.push(2); xs.push(1); println(xs.lastIndex()) }` runs with `--check-allocations`
-- **THEN** it prints `1`, writes nothing to stderr and exits with status 0, `add`, `contains` and `size` being the members of `this`
+#### Scenario: Finding elements
+- **WHEN** a program imports `/prism/collections/first`, `last`, `single`, `element_at`, `find` and `index_of_first` and prints `first`, `firstOrNull`, `last`, `lastOrNull`, `single` and `singleOrNull` (each with and without a predicate), `getOrNull`, `getOrElse`, `elementAt`, `elementAtOrNull`, `elementAtOrElse`, `find`, `findLast`, `indexOfLast`, `indexOf` and `lastIndexOf` of a list, a set and an empty list, and the elements a list's `last { }` tried
+- **THEN** each line is what Kotlin 2.1 prints, a list's `last { }` trying its elements from the end; an empty collection's `first()` raises `NoSuchElementException: List is empty.` for a list and `Collection is empty.` for a set, no match `Collection contains no element matching the predicate.` (`List contains ...` for a list's `last`), two elements' `single()` `IllegalArgumentException: List has more than one element.`, and a set's `elementAt` past its end `IndexOutOfBoundsException: Collection doesn't contain element at index 5.`, each at the caller's line
 
-### Requirement: Elements Are Places
-`xs[i]` on a `List<T>`, read through any `&`, `&mut` and `Heap<T>` layers, MUST take an `Int` index (`E4002` otherwise) and name element `i` of the list, a place of type `T`. A `Copy` element MUST be copied out where a value is read, and a borrow of `xs[i]`, written or implicit at an argument or receiver, MUST borrow the element where it lives. Indexing any other type MUST call its `get` operator function (`operators`), and one without it MUST be rejected with `E4002`.
+#### Scenario: Transforming elements
+- **WHEN** a program prints `map`, `mapIndexed`, `mapNotNull`, `mapIndexedNotNull`, `filterNot`, `filterIndexed`, `filterNotNull`, `flatMap` (a lambda giving a list), `flatten` of a list of lists, `zip` (with and without a transform), `unzip`, `zipWithNext` (with and without a transform, and of an empty list), a `for ((index, value) in words.withIndex())` loop, `reversed()` of a list, a set and an empty list, and the receiver after them
+- **THEN** each line is what Kotlin 2.1 prints and the receiver is unchanged
 
-#### Scenario: Reading, borrowing and writing elements
-- **WHEN** `struct Todo { val title: String, var done: Bool }` and `fun show(t: &Todo) {}` are declared and `fun f(n: Int) { var xs = listOf(1, 2); xs[0] = xs[1] + n; xs[1] *= 2; var todos = listOf(Todo("a", false)); todos[0].done = true; show(todos[0]); val t: &Todo = &todos[0]; val title = todos[0].title.clone() }` is checked
-- **THEN** the file typechecks successfully
+#### Scenario: Slicing elements
+- **WHEN** a program prints `take`, `takeWhile`, `takeLast`, `takeLastWhile`, `drop`, `dropWhile`, `dropLast` and `dropLastWhile` with counts of zero, within and past the size, of an empty list too, then `chunked` (with and without a transform), `windowed` with a step, with `partialWindows` and with a transform, of a list and a set
+- **THEN** each line is what Kotlin 2.1 prints; a negative count raises `IllegalArgumentException: Requested element count -1 is less than zero.`, `chunked(0)` `size 0 must be greater than zero.` and `windowed(0, 2)` `Both size 0 and step 2 must be greater than zero.`, at the caller's line
 
-#### Scenario: Nested lists
-- **WHEN** `fun f(): Int { var grid = listOf(listOf(1, 2), listOf(3)); grid[1].add(4); grid[0][1] = 5; return grid[1][1] + grid.size }` is checked
-- **THEN** the file typechecks successfully
+#### Scenario: Grouping elements
+- **WHEN** a program prints `groupBy` (with and without a value transform), `partition`, `associate`, `associateBy` (with and without a value transform), `associateWith`, `distinct`, `distinctBy`, `toSet`, `toMutableSet` and one added to, `toMap` of pairs with a repeated key, a map's `toList` and `toMutableMap`, and a set compared with a list's `toSet()`
+- **THEN** each line is what Kotlin 2.1 prints, keys in the order they first appear and a later value of a key replacing an earlier one
 
-#### Scenario: A non-integer index rejected
-- **WHEN** `fun f(xs: List<Int>): Int = xs["a"]` is checked
-- **THEN** the type checker emits `E4002`, expecting `Int`
+#### Scenario: Folding elements
+- **WHEN** a program prints `reduce`, `reduceIndexed`, `reduceOrNull` (of an empty list too), `reduceRight`, `fold`, `foldIndexed`, `foldRight`, and `joinToString` with each of Kotlin's parameters (`separator`, `prefix`, `postfix`, `limit`, `truncated`, `transform`) by position and by name, of `null` elements, `Double`s and an empty list
+- **THEN** each line is what Kotlin 2.1 prints; `reduce` of an empty collection raises `UnsupportedOperationException: Empty collection can't be reduced.` (`Empty list can't be reduced.` for `reduceRight`)
 
-### Requirement: Elements Are Not Moved Out
-Taking a non-`Copy` element in a consuming position MUST be rejected with `E4017`, naming the element of the list, with help suggesting `.clone()` for a `Clone` type and `removeAt(i)` to take it out.
+#### Scenario: Operators on maps
+- **WHEN** a program loops `for ((name, age) in ages)` and `for (entry in ages)` over a `mutableMapOf`, destructures an entry, and prints `getOrPut` of a present and a missing key, `getOrElse`, `getValue`, `getOrDefault`, `containsValue`, `mapValues`, `mapKeys`, `filter`, `filterNot`, `filterKeys`, `filterValues`, `map`, `forEach` with an entry, with a key and a value and with a destructured entry, a map of lists grown by `getOrPut`, and `getOrPut` of a key whose value is `null`
+- **THEN** each line is what Kotlin 2.1 prints, in insertion order; `getValue` of a missing key raises `NoSuchElementException: Key b is missing in the map.`
 
-#### Scenario: Moving an element out rejected
-- **WHEN** `fun f(names: List<String>): String { val first = names[0]; return first }` is checked
-- **THEN** the type checker emits `E4017` naming an element of `names`, with help suggesting `names[0].clone()` or `removeAt(0)`
+#### Scenario: Adding and removing elements
+- **WHEN** a program prints `+` and `-` of an element and of a collection on a list and on a set, `total += 2` on a `var` of a `List`, and `removeAll`, `retainAll` and `removeIf` with a predicate on a mutable list and a mutable set
+- **THEN** each line is what Kotlin 2.1 prints: a set's `+` and `-` give a set, `-` of an element removes its first occurrence, and each mutator answers whether it removed anything
 
-### Requirement: Writing Elements Needs a Mutable List
-Assigning `xs[i] = v`, compound-assigning `xs[i] += v`, borrowing `&mut xs[i]` and calling a mutating member `xs[i].add(v)` MUST need a mutable place: the list must be a `var` binding, a `var` field (reached through any path), or reached through `&mut` or a writable `Heap<T>` (`E4003` otherwise). Writing a `var` field of an element (`xs[i].done = true`) MUST NOT need a mutable list, since a `var` field is writable through any path. An assignment MUST drop the old element and move the value in.
+#### Scenario: Ordering elements
+- **WHEN** a program prints `sorted` and `sortedDescending` of `Int`s, `String`s, `Double`s (with `-0.0`), `Char`s, `Long`s and a class implementing `Comparable`, `sortedBy`, `sortedByDescending` and `sortedWith` of a list of objects with equal keys, a mutable list sorted in place by `sort`, `sortDescending`, `sortBy`, `sortByDescending` and `sortWith`, and `min`, `max`, `minOrNull`, `maxOrNull` (with a `NaN`), `minBy`, `maxBy`, `minByOrNull`, `maxByOrNull`, `minOf` and `maxOf`
+- **THEN** each line is what Kotlin 2.1 prints: the sorts are stable, `NaN` is the least and the greatest of `Double`s; `min()` of an empty list raises `NoSuchElementException`; and a class that does not implement `Comparable` is rejected with `E4021`
 
-#### Scenario: Writing an element of a list that is not mutable rejected
-- **WHEN** `fun f(xs: &List<Int>) { xs[0] = 1 }` and `fun g() { val ys = listOf(1); ys[0] += 1 }` are checked
-- **THEN** the type checker emits `E4003` for each
+#### Scenario: Counting and summing
+- **WHEN** a program prints `count()`, `any()` and `none()` without a predicate of a list, a set and an empty list, `sum()` and `average()` of `Int`s (an empty list's, and a sum past `Int`'s range), and `toList()` of `0..4`, `0..<3`, `3..1` and a list's `indices`
+- **THEN** each line is what Kotlin 2.1 prints; the sum wraps, and an empty list's average is `NaN`
 
-#### Scenario: Writing a field of an element of a shared list
-- **WHEN** `struct Todo { var done: Bool }` is declared and `fun f(xs: &List<Todo>) { xs[0].done = true }` and `struct Bag { var items: List<Int> }` with `fun g(b: &Bag) { b.items[0] = 1 }` are checked
-- **THEN** both typecheck: `done` is a `var` field, and `b.items` is a `var` field, so its list is a mutable place
+#### Scenario: A filtered list leaves its source
+- **WHEN** `fun main() { val names = listOf("a", "bb", "c"); val short = names.filter { it.length == 1 }; println("$names $short") }` runs
+- **THEN** stdout is `[a, bb, c] [a, c]`
 
-### Requirement: For Loops Over Lists
-`for (x in iterable)` MUST accept an iterable of type `List<T>`, `&List<T>` or `&mut List<T>`, behind any further `&`, `&mut` and `Heap<T>` layers, as well as a `Range`. The list MUST be evaluated once and borrowed for the whole loop, mutably when the iterable has a `&mut` type (`&mut xs`) and shared otherwise. A place MUST be borrowed where it lives, and any other iterable evaluated into a temporary that lives until the loop ends. Other types follow `loops`.
+### Requirement: Pairs
+`/prism/core/pair` MUST declare `Pair<out A, out B>` with `first` and `second`, equal by both parts, hashed as `31 * first + second`, printed `(a, b)`, and `to`: `a to b` MUST give `Pair(a, b)` and need that import, its error naming it.
 
-#### Scenario: Iterating a list of scalars
-- **WHEN** `fun f(xs: List<Int>): Int { var total = 0; for (n in xs) { total += n }; return total }` is checked
-- **THEN** the file typechecks successfully, `n` has type `&Int`, and `xs` is borrowed, not moved, by the loop
+#### Scenario: Pairs in a map
+- **WHEN** `fun main() { val p = "a" to 1; println("$p ${p.hashCode()} ${p == Pair("a", 1)}"); println(mapOf(p, "b" to 2).toList()) }` runs with `--check-allocations`, importing `/prism/core/pair`
+- **THEN** stdout is `(a, 1) 3008 true` and `[(a, 1), (b, 2)]`, and the exit status is 0
 
-#### Scenario: Iterating a temporary list
-- **WHEN** `fun make(): List<String> = listOf("a")` is declared and `fun f() { for (s in make()) println(s) }` is checked
-- **THEN** the file typechecks successfully, and the temporary list lives until the loop ends
+### Requirement: Collections Cost What Their Bounds Say
+`crates/prism-cli/tests/collection_timing.rs`, ignored by default, MUST measure on a release build: `add`, `xs[i]` through `List<Int>`, `for` over an `ArrayList` and over a set, `map` and `filter`, map `get` and `put` of `String` and `Int` keys against Rust's `HashMap`, and MUST fail under `PRISM_ASSERT_TIMING=1` past the bounds of D20 of `kotlin-collections`.
 
-### Requirement: Loop Variables Borrow Elements
-In a `for` loop over a list, the loop variable MUST be a fresh immutable binding of type `&T` in each iteration, or `&mut T` when the list is borrowed mutably, whatever `T` is, in a scope enclosing the body.
+#### Scenario: The benchmark reports its figures
+- **WHEN** `PRISM_ASSERT_TIMING=1 cargo test --release -p prism-cli --test collection_timing -- --ignored --nocapture` runs on the reference machine
+- **THEN** it prints each figure with its bound and passes
 
-#### Scenario: Iterating elements that own storage
-- **WHEN** `struct Todo { val title: String, var done: Bool }` is declared and `fun f(todos: &List<Todo>) { for (t in todos) { if (!t.done) println(t.title) } }` is checked
-- **THEN** the file typechecks successfully, and `t` has type `&Todo`
+### Requirement: Scenarios Written Before Lists Were Shared
+A scenario of these specifications written for the built-in single-owner `List<T>` MUST be read with the list a shared object: a rejection for moving, borrowing or cloning a list or an element reads as accepted, `var xs = listOf()` changed later as `val xs = mutableListOf()`, `&T` loop variables as values, `insert` as `add(i, e)`, and member calls of `/prism/collections/list` as the interfaces'. Its fixture keeps its name and pins Kotlin's output.
 
-#### Scenario: Iterating mutably
-- **WHEN** `fun f() { var xs = listOf(1, 2); for (x in &mut xs) { *x += 1 }; var todos = listOf(Todo("a", false)); for (t in &mut todos) t.done = true }` is checked with that `Todo`
-- **THEN** the file typechecks successfully: `x` has type `&mut Int` and `t` has type `&mut Todo`
-
-#### Scenario: Writing through a shared loop variable rejected
-- **WHEN** `fun f() { var xs = listOf(1); for (x in xs) { *x = 2 } }` is checked
-- **THEN** the type checker emits `E4003`, because `x` is a shared borrow, with help suggesting `for (x in &mut xs)`
-
-### Requirement: Lists Are Borrowed for Their Loop
-The borrow of a `for` loop's list MUST be live from the loop's start until it ends, so that using the list in the body in a way that conflicts with that borrow MUST be rejected: a mutating call, an assignment to the list or an element, a move of the list, or a mutable borrow of it while it is borrowed shared, and any use of it while it is borrowed mutably (`E5003` to `E5005`). The diagnostic MUST label the loop's borrow and the next iteration as its later use.
-
-#### Scenario: Adding to a list while iterating it rejected
-- **WHEN** `fun f() { var xs = listOf(1, 2); for (x in xs) { if (x == 1) xs.add(3) } }` is checked
-- **THEN** the borrow checker emits `E5003` at `xs.add(3)`, labelling the borrow of `xs` by the loop
-
-#### Scenario: Reading a list iterated mutably rejected
-- **WHEN** `fun f() { var xs = listOf(1); for (x in &mut xs) { println(xs.size) } }` is checked
-- **THEN** the borrow checker emits `E5003` at `xs.size`
-
-#### Scenario: Changing a list by index during an indexed loop
-- **WHEN** `fun f() { var xs = listOf(1, 2); for (i in xs.indices) { xs[i] *= 2; xs.add(i) } }` is checked
-- **THEN** the file is accepted: the loop iterates a `Range`, so it holds no borrow of `xs`
-
-### Requirement: Element Borrows Borrow the List
-A borrow of an element MUST be a borrow of a part of its list, which owns its elements, as a box owns its contents: while it is live, a use of the list that conflicts with it (a mutating member call, which borrows the whole list mutably, an assignment, a move, a drop) MUST be rejected (`E5003` to `E5006`). A borrow of an element returned from a function MUST follow the elision rules, as a borrow of a field does.
-
-#### Scenario: Holding an element across an add rejected
-- **WHEN** `fun f() { var xs = listOf(1, 2); val first = &xs[0]; xs.add(3); println(first) }` is checked
-- **THEN** the borrow checker emits `E5003` at `xs.add(3)`, labelling the borrow `&xs[0]` and its later use in `println(first)`
-
-#### Scenario: Replacing, moving or dropping a list while an element is borrowed rejected
-- **WHEN** `fun f() { var xs = listOf("a"); val first = &xs[0]; xs = listOf(); println(first) }`, `fun g() { val xs = listOf("a"); val first = &xs[0]; val ys = xs; println(first) }` or `fun h(other: &String) { var first = other; if (other.length > 0) { val xs = listOf("a"); first = &xs[0] }; println(first) }` is checked
-- **THEN** the borrow checker emits `E5004`, `E5005` or `E5006` respectively, because the list owns the borrowed element
-
-#### Scenario: Returning an element borrow
-- **WHEN** `fun first(xs: &List<String>): &String = &xs[0]` and `fun bad(): &Int { val xs = listOf(1); return &xs[0] }` are checked
-- **THEN** the borrow checker accepts `first` and emits `E5008` for `bad`
-
-### Requirement: Elements of One List Overlap
-Two element places of one list MUST be treated as overlapping whatever their indices, as the borrow checker does not compare indices. A mutating member call's receiver MUST be borrowed after its arguments are evaluated, as every mutable receiver is, so its arguments may read the list.
-
-#### Scenario: Two elements borrowed mutably rejected
-- **WHEN** `fun f() { var xs = listOf(1, 2); val a = &mut xs[0]; val b = &mut xs[1]; *a = b }` is checked
-- **THEN** the borrow checker emits `E5003` at `&mut xs[1]`
-
-#### Scenario: Arguments read the list before a mutating call
-- **WHEN** `fun f() { var xs = listOf(1); xs.add(xs.size); xs.add(xs[0]); xs[xs.size - 1] = 0 }` is checked
-- **THEN** the file is accepted
-
-### Requirement: Lists Compare Their Elements
-`==` and `!=` MUST be accepted on two lists of the same type exactly when they are accepted on two values of its element type, and `contains` and `indexOf` MUST be accepted on a list exactly when `==` is on its element type. In a generic body, comparing lists, or calling `contains` or `indexOf`, whose element type mentions a type parameter MUST be rejected with `E4002`, as comparing two values of a type parameter is.
-
-#### Scenario: Comparing lists and searching them
-- **WHEN** `fun f(a: List<String>, b: &List<String>, name: String): Bool = a == b && a.contains(name) && a.indexOf("x") < 0` is checked
-- **THEN** the file typechecks successfully, and `name` is borrowed, not moved, by `contains`
-
-#### Scenario: Comparing lists of a type parameter rejected
-- **WHEN** `fun <T> same(a: &List<T>, b: &List<T>): Bool = a == b` and `fun <T> has(a: &List<T>, x: &T): Bool = a.contains(x)` are checked
-- **THEN** the type checker emits `E4002` for each
-
-### Requirement: Lists Are Matched as Values
-A `when` over a list, read through any `&`, `&mut` and `Heap<T>` layers, MUST accept value patterns, compared with `==` as "Lists Compare Their Elements" says, bindings, wildcards and `else`, as for a `String`: a list has no constructor patterns, so only a binding, a wildcard or `else` covers every list. A destructuring declaration of a list MUST be rejected with `E4024`, as for any type other than a struct.
-
-#### Scenario: Matching a list
-- **WHEN** `fun f(xs: List<Int>): Int = when (xs) { listOf(1) -> 1; val other -> other.size }` and `fun g(xs: &List<Int>): Int = when (xs) { listOf() -> 0; else -> 1 }` are checked
-- **THEN** the file typechecks successfully
-
-#### Scenario: Destructuring a list rejected
-- **WHEN** `fun f(xs: List<Int>) { val (a) = xs }` is checked
-- **THEN** the type checker emits `E4024`
-
-### Requirement: Elements Are Stored Values
-A value given to `listOf`, `add` or `insert`, or assigned to an element, MUST be stored in the list as a value given to a parameter of a type parameter is, with the same rules for function values: a closure that may hold borrows MUST be rejected with `E5007`, and one that owns its captures (`escaping-closures`) MUST be stored. An element that is a function value MUST be callable in place (`handlers[0]()`).
-
-#### Scenario: A list of handlers
-- **WHEN** `fun f() { var handlers = listOf<() -> Unit>(); handlers.add { println("hi") }; handlers[0]() }` is checked
-- **THEN** the file typechecks and borrow-checks successfully
-
-#### Scenario: Storing a borrowing closure rejected
-- **WHEN** `fun f(xs: &mut List<() -> Unit>, r: &String) { xs.add { println(r) } }` is checked
-- **THEN** the borrow checker emits `E5007`, because the closure holds the borrow `r`
-
-#### Scenario: Storing a closure that copies through a borrow
-- **WHEN** `fun main() { var handlers = listOf<() -> Unit>(); val n = 7; val r = &n; handlers.add { println(r) }; handlers[0]() }` runs with `--check-allocations`
-- **THEN** stdout is `7`, and the exit status is 0: the stored closure owns a copy of the `Int` that `r` refers to
-
-### Requirement: Higher-Order Helpers
-`/prism/collections` MUST declare public extensions on `List<T>` written in Prism over the members, which a file calls after importing that module, like any imported extension (`standard-library`, "Library Names Are Imported"). Their function arguments MUST NOT be composable contexts and MUST NOT escape. Each MUST borrow its list, except `filter`, which consumes it.
-
-#### Scenario: Helpers over a list of structs
-- **WHEN** `struct Todo { val title: String, var done: Bool }` is declared and `fun f(todos: &List<Todo>): String = todos.joinToString { t -> t.title.clone() }` and `fun g(todos: &List<Todo>): Int = todos.count { t -> t.done }` are checked
-- **THEN** the file typechecks, and each helper borrows the list
-
-### Requirement: Visiting Helpers
-`forEach` and `forEachIndexed` MUST call their action on each element in order, with its index for `forEachIndexed`:
-
-| Helper | Signature |
-|---|---|
-| `forEach` | `fun <T> List<T>.forEach(action: (&T) -> Unit)` |
-| `forEachIndexed` | `fun <T> List<T>.forEachIndexed(action: (Int, &T) -> Unit)` |
-
-#### Scenario: Visiting with indices
-- **WHEN** `fun main() { val xs = listOf(3, 1, 4, 1, 5); xs.forEachIndexed { i, x -> print(i * x) }; println() }` runs
-- **THEN** it prints `018320` and a newline
-
-### Requirement: Testing Helpers
-`any`, `all` and `none` (`fun <T> List<T>.any(predicate: (&T) -> Bool): Bool`) MUST say whether some, every or no element satisfies `predicate`, calling it in order and stopping at the first element that decides. `count` MUST give the number of satisfying elements, and `indexOfFirst` the index of the first one, or `-1`; both take a `predicate: (&T) -> Bool` and return `Int`.
-
-#### Scenario: any stops early
-- **WHEN** `fun main() { val xs = listOf(1, 5, 9); println(xs.any { x -> print(x); x > 4 }) }` runs
-- **THEN** it prints `15true`
-
-#### Scenario: Counting and finding
-- **WHEN** `fun main() { val xs = listOf(3, 1, 4, 1, 5); println(xs.count { x -> x == 1 }); println(xs.indexOfFirst { x -> x == 1 }); println(xs.all { x -> x > 0 }); println(xs.none { x -> x > 5 }) }` runs
-- **THEN** it prints `2`, `1`, `true` and `true`, each on its own line
-
-### Requirement: Mapping and Folding Helpers
-These helpers MUST visit the elements in order:
-
-| Helper | Signature |
-|---|---|
-| `map` | `fun <T, R> List<T>.map(transform: (&T) -> R): List<R>` |
-| `fold` | `fun <T, R> List<T>.fold(initial: R, operation: (R, &T) -> R): R` |
-| `sumOf` | `fun <T> List<T>.sumOf(selector: (&T) -> Int): Int` |
-| `joinToString` | `fun <T> List<T>.joinToString(separator: &String = ", ", transform: (&T) -> String): String` |
-
-`sumOf` MUST add as `+` does, wrapping at 32 bits.
-
-#### Scenario: Running the mapping helpers
-- **WHEN** `fun main() { val xs = listOf(3, 1, 4, 1, 5); println(xs.map { x -> x * 10 }.joinToString(separator = "-") { x -> x.toString() }); println(xs.fold(0) { a, x -> a * 10 + x }); println(xs.sumOf { x -> x }) }` runs with `--check-allocations`
-- **THEN** it prints `30-10-40-10-50`, `31415` and `14`, each on its own line, and frees every allocation
-
-#### Scenario: A sum past the largest Int wraps
-- **WHEN** `fun main() { println(listOf(2147483647, 1).sumOf { x -> x }) }` runs with `--check-allocations`
-- **THEN** it prints `-2147483648`, and the exit status is 0
-
-### Requirement: Filtering Consumes the List
-`consuming fun <T> List<T>.filter(predicate: (&T) -> Bool): List<T>` MUST give the elements that satisfy `predicate`, in order, moved out of the consumed list without being cloned, and MUST drop the others.
-
-#### Scenario: filter consumes its list
-- **WHEN** `fun f(): List<String> { val names = listOf("a", "bb", "c"); val short = names.filter { n -> n.length == 1 }; println(names.size); return short }` is checked
-- **THEN** the borrow checker emits `E5001` at `names.size`, since `filter` consumed `names`
-
-#### Scenario: Filtering strings frees the rest
-- **WHEN** `fun main() { val names = listOf("a" + "", "bb" + "", "c" + ""); val short = names.filter { n -> n.length == 1 }; println(short.joinToString { n -> n.clone() }) }` runs with `--check-allocations`
-- **THEN** it prints `a, c`, and every string, kept or dropped, is freed exactly once
-
-### Requirement: Lists Answer Membership Tests
-`x in xs` and `x !in xs` on a `List<T>`, read through any `&`, `&mut` and `Heap<T>` layers, MUST call its `contains` member, declared `intrinsic operator` by `/prism/core`, borrowing `x`; they MUST be accepted exactly when `contains` is (`==` on `T`).
-
-#### Scenario: Membership in a list
-- **WHEN** `fun f(names: &List<String>, n: String): Bool = n in names && "x" !in names` is checked
-- **THEN** the file typechecks, each test calling the `contains` member with `n` and `"x"` borrowed, and `n` is not moved
-
-#### Scenario: Membership in a list of a type parameter rejected
-- **WHEN** `fun <T> has(xs: &List<T>, x: &T): Bool = x in xs` is checked
-- **THEN** the type checker emits `E4002`, as for `xs.contains(x)`
+#### Scenario: A scenario about a moved list
+- **WHEN** the scenario "Arguments are moved into the list" said `println(s)` after `listOf(s, "b")` is `E5001`, and "Iterating mutably" wrote `for (x in &mut xs) { *x += 1 }`
+- **THEN** the first's fixture runs and prints `s`, and the second's iterates the indices, `xs[i] += 1`, and prints the list

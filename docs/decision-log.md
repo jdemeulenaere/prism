@@ -4,6 +4,20 @@ Major decisions by the owner (see [`north-star.md`](north-star.md)): those that 
 
 Newest first.
 
+## D-029 (2026-11-29): Kotlin's collection interfaces and classes replace built-in `Type::List`
+
+Decided, built, verified against Kotlin 2.1.10 offline, reviewed, and archived by `kotlin-collections` (stage 3 of `docs/design/memory-model.md`, `556d2c1d`); recorded because it changes what users import and write for every collection, vararg, and composable list parameter.
+
+- **Twelve collection interfaces in declaration member files** (D2, D-021): `Iterator`, `Iterable`, `Collection`, `List`, `Set`, `Map`/`Map.Entry`, and their `Mutable*` counterparts live in six member files ingested once per process into frozen layered tables (~80k insns per file naming one), so their type names need no import while constructors (`listOf`, `mutableListOf`, `setOf`, `mapOf`, `listOfNotNull`), classes (`ArrayList`, `HashMap`, `LinkedHashMap`, `HashSet`, `LinkedHashSet`), `Pair`/`to`, and operator families stay explicitly imported by file path.
+- **Word elements and one compiled body per collection class** (D3, D5): every collection class compiles once over library-only `WordArray`/`IntArray` objects; elements, keys, and values must have a word form (legacy single-owner structs and payload enums are `E4048`); all 9 built-in scalars and `String` implement `Comparable<Self>` via static `SingleInterfaceDescriptor`s; `emptyList()`, `emptySet()`, and `emptyMap()` return shared singletons.
+- **`vararg` builds a `List` and spread copies any collection** (D12): `vararg` parameters receive a `List<T>` (sharing `EmptyList` when empty) and `*xs` copies any `Collection` so mutating the source later cannot affect the callee.
+- **Collection parameters skip by identity in Compose** (D15): matching strong skipping, the same collection instance skips while a freshly allocated equal collection recomposes, avoiding O(n) `equals` during composition; UI layout policies receive reusable per-depth `ArrayList<Measurable>` instances (zero allocations on resize) replaced if kept across passes (D14).
+- **Legacy built-in `Type::List` deleted** (−2,238 lines across 76 files; all retired codec/panic tags preserved). Verified byte-for-byte against Kotlin 2.1.10 offline across 4 study programs and 2,200 generated programs (2,000 + 200 out-of-sample, 56,785 lines, 0 discrepancies).
+
+Rejected: keeping built-in single-owner `Type::List`; monomorphizing collections per element type; deep structural `==` for skipping composable collection parameters; borrowing `vararg` views without copying on spread.
+
+Would reverse the word-element choice: primitive-heavy inner loops needing unboxed storage (addressed additively via Kotlin's `IntArray`/`LongArray`/`DoubleArray` primitive arrays in `ROADMAP.md`, without reversing `List<T>`).
+
 ## D-028 (2026-11-28): Fixed lent calling conventions and linear single-run count removal
 
 Decided, built, reviewed, and archived by `count-optimizer` (stage 5 of `docs/design/memory-model.md`; `24839891`); recorded because it fixes the calling convention across all Prism code and sets the compiler's count-removal architecture.

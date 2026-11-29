@@ -1491,8 +1491,161 @@ fn spec_texts(spec: &str) -> Vec<String> {
         .collect()
 }
 
+/// Scenarios removed when `kotlin-collections` replaced the built-in single-owner `List<T>`
+/// with Kotlin's shared collection interfaces. Per `collections` ("Scenarios Written Before
+/// Lists Were Shared"), their fixtures keep their original names and pin Kotlin's output.
+const RETIRED_LIST_SCENARIOS: &[(&str, &str)] = &[
+    ("code-generation", "a-struct-holding-a-list"),
+    (
+        "code-generation",
+        "empty-lists-and-lists-of-zero-sized-elements-allocate-nothing",
+    ),
+    ("code-generation", "growing-during-a-million-adds"),
+    ("collections", "a-list-of-handlers"),
+    ("collections", "a-non-integer-index-rejected"),
+    ("collections", "a-recursive-type-through-a-list"),
+    ("collections", "a-sum-past-the-largest-int-wraps"),
+    (
+        "collections",
+        "adding-to-a-list-while-iterating-it-rejected",
+    ),
+    ("collections", "an-extension-on-lists"),
+    ("collections", "any-stops-early"),
+    ("collections", "arguments-are-moved-into-the-list"),
+    (
+        "collections",
+        "arguments-read-the-list-before-a-mutating-call",
+    ),
+    (
+        "collections",
+        "borrows-and-wrong-arity-in-the-element-type-rejected",
+    ),
+    ("collections", "calling-the-size-rejected"),
+    (
+        "collections",
+        "changing-a-list-by-index-during-an-indexed-loop",
+    ),
+    ("collections", "cloning-lists"),
+    ("collections", "comparing-lists-and-searching-them"),
+    (
+        "collections",
+        "comparing-lists-of-a-type-parameter-rejected",
+    ),
+    (
+        "collections",
+        "conflicting-or-missing-element-types-rejected",
+    ),
+    ("collections", "counting-and-finding"),
+    ("collections", "destructuring-a-list-rejected"),
+    (
+        "collections",
+        "element-types-from-arguments-joins-and-expected-types",
+    ),
+    (
+        "collections",
+        "extensions-named-like-built-in-members-rejected",
+    ),
+    ("collections", "filter-consumes-its-list"),
+    ("collections", "filtering-strings-frees-the-rest"),
+    ("collections", "helpers-over-a-list-of-structs"),
+    ("collections", "holding-an-element-across-an-add-rejected"),
+    ("collections", "iterating-a-list-of-scalars"),
+    ("collections", "iterating-a-temporary-list"),
+    ("collections", "iterating-elements-that-own-storage"),
+    ("collections", "iterating-mutably"),
+    ("collections", "lists-are-invariant"),
+    ("collections", "lists-in-signatures-and-fields"),
+    ("collections", "markers-of-types-holding-lists"),
+    ("collections", "matching-a-list"),
+    ("collections", "members-through-implicit-this"),
+    ("collections", "membership-in-a-list"),
+    (
+        "collections",
+        "membership-in-a-list-of-a-type-parameter-rejected",
+    ),
+    ("collections", "moving-an-element-out-rejected"),
+    (
+        "collections",
+        "mutating-a-list-that-is-not-a-mutable-place-rejected",
+    ),
+    ("collections", "nested-lists"),
+    ("collections", "reading-a-list-iterated-mutably-rejected"),
+    ("collections", "reading-and-changing-a-list"),
+    ("collections", "reading-borrowing-and-writing-elements"),
+    ("collections", "reading-the-size"),
+    ("collections", "removing-gives-the-element-by-move"),
+    (
+        "collections",
+        "replacing-moving-or-dropping-a-list-while-an-element-is-borrowed-rejected",
+    ),
+    ("collections", "returning-an-element-borrow"),
+    ("collections", "running-the-mapping-helpers"),
+    ("collections", "searching-borrows-the-element"),
+    ("collections", "spreading-a-list-into-listof"),
+    ("collections", "storing-a-borrowing-closure-rejected"),
+    (
+        "collections",
+        "storing-a-closure-that-copies-through-a-borrow",
+    ),
+    ("collections", "the-name-list-is-built-in"),
+    ("collections", "two-elements-borrowed-mutably-rejected"),
+    ("collections", "visiting-with-indices"),
+    (
+        "collections",
+        "writing-a-field-of-an-element-of-a-shared-list",
+    ),
+    (
+        "collections",
+        "writing-an-element-of-a-list-that-is-not-mutable-rejected",
+    ),
+    (
+        "collections",
+        "writing-through-a-shared-loop-variable-rejected",
+    ),
+    ("collections", "wrong-element-types-rejected"),
+    ("execution", "a-list-index-out-of-range"),
+    ("execution", "a-list-of-handlers"),
+    ("execution", "a-tree-of-nodes-with-child-lists"),
+    ("execution", "building-and-changing-a-list"),
+    ("execution", "cloning-a-list-is-deep"),
+    ("execution", "closures-as-vararg-elements"),
+    ("execution", "comparing-and-searching"),
+    ("execution", "handlers-that-own-their-captures"),
+    ("execution", "iterating-a-temporary-list-of-strings"),
+    ("execution", "lists-in-generic-code-and-top-level-values"),
+    ("execution", "lists-in-structs-and-nested-lists"),
+    ("execution", "lists-of-enums-and-boxes"),
+    ("execution", "lists-of-strings"),
+    ("execution", "negative-indices-and-bad-removals"),
+    ("execution", "reading-a-list"),
+    ("execution", "strings-moved-into-a-vararg-are-freed-once"),
+    ("execution", "summing-skipping-and-stopping"),
+    ("execution", "taking-an-element-out-of-a-vararg"),
+    ("execution", "updating-elements-in-a-loop"),
+    ("mir", "borrowing-an-element-of-a-list-behind-a-reference"),
+    ("mir", "built-in-list-calls"),
+    ("mir", "for-loop-over-a-list"),
+    ("mir", "reading-and-writing-elements"),
+    (
+        "standard-library",
+        "an-intrinsic-s-operator-flag-must-match-the-catalog",
+    ),
+    ("standard-library", "helpers-are-imported"),
+    ("standard-library", "listof-is-written-in-prism"),
+    ("standard-library", "the-list-membership-operator"),
+    ("typed-tree", "built-in-list-calls-and-element-places"),
+    ("typed-tree", "vararg-arguments-in-the-typed-tree"),
+    ("vararg-parameters", "a-borrowed-element-type-rejected"),
+    ("vararg-parameters", "closures-as-elements"),
+    ("vararg-parameters", "forwarding-a-list"),
+    ("vararg-parameters", "spreading-a-borrowed-list-rejected"),
+    ("vararg-parameters", "taking-elements-out-of-the-list"),
+];
+
 fn fixture_names_match_spec_scenarios(cases: &[Case]) {
     let mut unknown = Vec::new();
+    let retired: BTreeSet<(&str, &str)> = RETIRED_LIST_SCENARIOS.iter().copied().collect();
+    let mut used_retired: BTreeSet<(&str, &str)> = BTreeSet::new();
     // The scenario slugs of each spec, read once per spec rather than once per case.
     let mut slugs_of: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
     for case in cases {
@@ -1508,7 +1661,16 @@ fn fixture_names_match_spec_scenarios(cases: &[Case]) {
             scenario_slugs(&texts)
         });
         let scenario = dir.split("--").next().unwrap();
-        if !slugs.contains(scenario) {
+        if slugs.contains(scenario) {
+            assert!(
+                !retired.contains(&(spec, scenario)),
+                "RETIRED_LIST_SCENARIOS contains active scenario '{}/{}'",
+                spec,
+                scenario
+            );
+        } else if retired.contains(&(spec, scenario)) {
+            used_retired.insert((spec, scenario));
+        } else {
             unknown.push(case.name.clone());
         }
     }
@@ -1516,6 +1678,12 @@ fn fixture_names_match_spec_scenarios(cases: &[Case]) {
         unknown.is_empty(),
         "fixtures whose name does not start with a scenario slug of their spec: {:#?}",
         unknown
+    );
+    let unused_retired: Vec<_> = retired.difference(&used_retired).copied().collect();
+    assert!(
+        unused_retired.is_empty(),
+        "RETIRED_LIST_SCENARIOS entries with no fixture on disk: {:#?}",
+        unused_retired
     );
 }
 

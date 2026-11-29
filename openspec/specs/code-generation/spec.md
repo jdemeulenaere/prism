@@ -594,48 +594,6 @@ When an owned environment's layout fits in one pointer-sized word, the function 
 - **WHEN** `struct Todo { val n: Int }`, `struct Button { val onClick: () -> Int }` and `fun button(t: &Rc<Todo>): Button = Button({ t.n * 2 })` are declared and `prism dump-clif main.prism` runs on a file holding them and `fun main() { val t = Rc(Todo(21)); val b = button(t); println(b.onClick()) }`
 - **THEN** `main::button` does not call the runtime's allocation function, `main::button#closure0#drop-environment` releases the share by a call of `prism_rt_object_release` or `prism_rt_object_release_at`, calls no glue and frees nothing, and `prism run --check-allocations main.prism` prints `42` and exits with status 0
 
-### Requirement: Lists Are a Pointer, a Size and a Capacity
-A `List<T>` value MUST be 24 bytes with the alignment of a pointer: a pointer to its elements at offset 0, its size (the number of elements) at 8 and its capacity (the number of elements its buffer holds) at 16. Element `i` MUST be at `i` times the element's stride (its size rounded up to its alignment) from the pointer. Aggregates MUST lay out a list like any field of that size and alignment, and `prism dump-layout` MUST show list types with their fields `pointer`, `size` and `capacity`.
-
-#### Scenario: A struct holding a list
-- **WHEN** `struct Model { val todos: List<Int>, val count: Int }` is declared and used in `fun main() { val m = Model(listOf(1), 1); println(m.count) }`
-- **THEN** `prism dump-layout main.prism` shows `List<Int>` with size 24 and alignment 8, and `Model` with size 32, `todos` at offset 0 and `count` at 24, and `prism run main.prism` prints `1`
-
-### Requirement: A List Owns a Buffer Exactly When It Has Capacity for Sized Elements
-A list whose capacity is 0, or whose element type is zero-sized, MUST own no memory, and its pointer MUST then be the element type's alignment, never null. Any other list MUST alone own a buffer of capacity times stride bytes, with the element type's alignment, allocated through the runtime.
-
-#### Scenario: Empty lists and lists of zero-sized elements allocate nothing
-- **WHEN** `struct Marker : Copy {}` is declared and `fun main() { var a = listOf<Int>(); var b = listOf<Marker>(); for (i in 0..<3) b.add(Marker()); println(a.size + b.size) }` runs
-- **THEN** it prints `3` and makes no allocation
-
-### Requirement: Lists Grow by Doubling
-A vararg's list of `n` elements (`listOf`'s among them) MUST have capacity exactly `n`, and no buffer for `n = 0`. A full list's `add` or `insert` MUST first grow it to twice its capacity, or to 4 from 0, moving elements bitwise through the runtime, so `add` takes amortized constant time; otherwise `add` MUST write in place without calling the runtime. `removeAt`, `removeLast` and `clear` MUST keep the capacity. A buffer size beyond a machine word MUST be the runtime error "out of memory".
-
-#### Scenario: Growing during a million adds
-- **WHEN** `fun main() { var xs = listOf<Int>(); for (i in 0..<1000000) xs.add(i); var sum = 0L; for (x in xs) sum += x; println(sum) }` runs with `--check-allocations`
-- **THEN** it prints `499999500000`, reports no live allocation and exits with status 0
-
-### Requirement: Element Accesses Are Bounds Checked
-Computing the address of an element place MUST compare its index, sign-extended to a word and read as unsigned, with the list's size, and call the runtime's list-index error when it is not smaller, located at the source of the access. `insert` MUST accept an index from 0 to the size inclusive, and `removeLast` MUST call the runtime's empty-list error on an empty list.
-
-#### Scenario: The bounds check in the IR dump
-- **WHEN** `fun get(xs: &List<Int>, i: Int): Int = xs[i]` is declared and `prism dump-clif main.prism` runs
-- **THEN** the body of `get` loads the size of the list, compares `i` with it, and calls the runtime's list-index error on the failing branch
-
-### Requirement: List Drop and Clone Glue Handle Every Element
-Every list type MUST have drop and clone glue, whatever its element type. Dropping a list MUST drop its elements in index order, with the element type's drop glue when it has one, and then free its buffer. Cloning a list MUST allocate a buffer of capacity equal to its size (none when empty), copy the elements bitwise, then replace each element that owns storage or reaches a clone hook, in order, by a clone. List glue MUST check the stack, as a type may reach itself through a list.
-
-#### Scenario: List glue in the IR dump
-- **WHEN** `prism dump-clif main.prism` runs on a file declaring `fun f(xs: List<String>) {}`
-- **THEN** after the file's functions it prints the drop glue of `List<String>`, headed `function main#drop(List<String>)`, which drops each element with the runtime's string drop before freeing the buffer, and `f` calls it on its argument directly
-
-### Requirement: List Equality and Search Are Glue
-`==` on lists MUST call equality glue, `<module>#equals(List<T>)`, which compares sizes and then elements in order, stopping at the first difference. `contains` and `indexOf` MUST call index-of glue, `<module>#indexOf(List<T>)`, which compares the given element with each element in order and gives the first equal index or -1. Element comparisons MUST use `==` of the element type, through its equality glue when it has one.
-
-#### Scenario: List equality glue in the IR dump
-- **WHEN** `prism dump-clif main.prism` runs on a file declaring `fun same(a: &List<Int>, b: &List<Int>): Bool = a == b`
-- **THEN** it prints the equality glue of `List<Int>`, headed `function main#equals(List<Int>)`, and `same` calls it directly
-
 ### Requirement: Compiled Units Are Relocatable Artifacts
 The backend MUST compile each file's and each instance's code unit into an artifact of machine code, data objects and relocations that name their targets by symbol, and MUST define every unit of a load from its artifact, whether it was just compiled or read from the build cache, so that cached code is linked exactly as fresh code is.
 
@@ -764,7 +722,7 @@ Beginning an access MUST cost one call, a scan of the held accesses and one push
 - **THEN** the loop begins one access, before its first iteration, and ends it once
 
 ### Requirement: A Share Is a Pointer to the Contents of a Counted Allocation
-An `Rc<T>` value MUST be a non-null pointer to the contents of one object, made by the runtime where the share is constructed. Reads through a share MUST be those of a box. `Rc<T>?` MUST stay one pointer, `null` being 0. A clone MUST add one reference to the count word in place, with no glue. Dropping a share MUST call `prism_rt_object_release` with it, or `prism_rt_object_release_at`, the one drop glue of every `Rc` type, with its place's address.
+An `Rc<T>` value MUST be a non-null pointer to the contents of one object, made by the runtime where the share is constructed. Reads through a share MUST be those of a box. `Rc<T>?` MUST stay one pointer, `null` being 0. A clone MUST add one reference to the count word in place, with no glue. Dropping a share, a string, an array or the nullable of one MUST subtract one reference from the count word in place while the count stays at least one, and call `prism_rt_object_release` with it otherwise, which destroys the object; `null` owns nothing. A word that is a reference is released the same way after its test.
 
 #### Scenario: Share glue in the IR dump
 - **WHEN** `prism dump-clif main.prism` runs on a file declaring `struct Todo { val title: String }` and `fun f(t: Rc<Todo>): Int { val u = t.clone(); return 1 }`
@@ -1628,3 +1586,28 @@ Before any code of a program runs, `prism run` MUST load the library, hand it th
 #### Scenario: A library rebuilt behind the session
 - **WHEN** a Rust test loads a library whose exported record of `greet` differs from the record the program was checked against
 - **THEN** loading fails with `E6006`, saying that the library does not match the records the program was checked against
+
+### Requirement: The Runtime's Arrays
+The runtime MUST provide one array object, the standard header, a 32-bit length and its elements inline, of words or of 32-bit integers, with the runtime's descriptors (a word array releases and traces its words). The library's internal `WordArray` and `IntArray` MUST be these; `size`, `get` and `set` MUST be lowered inline, `set` storing the new word before releasing the old.
+
+#### Scenario: A word array in the IR dump
+- **WHEN** `prism dump-clif` runs on a library test module reading and writing a `WordArray`
+- **THEN** a read is a load at the element's offset and a share, a write a store followed by a release of the old word, and neither calls the runtime
+
+#### Scenario: Static empty arrays
+- **WHEN** a Rust test of the runtime releases the static empty word array 100,000 times more than it retains it
+- **THEN** it is never freed, and an `ArrayList` made with no capacity allocates nothing until its first `add`
+
+### Requirement: ArrayList Reads and Loops Are Inline After a Class Test
+A `for` loop, `xs[i]` or `xs.size` on a receiver whose static type is an interface `ArrayList` implements MUST compare the object's class id with `ArrayList`'s and, when equal, run inline (the loop's step: the count's check and the load after the array's own bounds check, the head having tested the length; `xs[i]`: the bounds check against the length and the load), and otherwise the interface call; both MUST give the same results and errors.
+
+#### Scenario: Two forms of one loop
+- **WHEN** `prism dump-mir` and `prism dump-clif` run on `fun f(xs: MutableList<Int>): Int { var s = 0; for (x in xs) s += x; return s + xs[0] + xs.size }`
+- **THEN** the MIR's loop branches on the built-in `iterationForm` (`mir`, "For Loops Over Interfaces Branch on ArrayList") and its read and size are interface calls, which the IR branches on a class test of `xs` into an inline load after the bounds check against the length and the length's load, and the interface call otherwise; the loop's step loads the count, compares it with the one read before the loop, and loads the element after the array's bounds check, with no other compare
+
+### Requirement: Word Equality, Hash and Text Reach Overrides From Generated Code
+`==`, `hashCode()` and `toString()` on words in generated code MUST allow an error raised by a user's `equals`, `hashCode` or `toString` override to unwind like any other: adapters invoked through the runtime's word operations (`prism_rt_word_equals`, `_equals_at`, `_hash`, `_to_string`, `_default_text`) MUST leave a raised error pending (`prism_rt_pend_error`), and the word operations MUST raise it last holding nothing. Only the runtime's own Rust callers keep the fatal boundary.
+
+#### Scenario: An equals that raises inside contains
+- **WHEN** `class Bad { override fun equals(other: Any?): Boolean = listOf<Int>()[0] == 0 }` is declared and a headless app's handler calls `listOf(Bad()).contains(Bad())`, and the script clicks twice
+- **THEN** each click reports `IndexOutOfBoundsException` uncaught in an event handler, and the app keeps running
