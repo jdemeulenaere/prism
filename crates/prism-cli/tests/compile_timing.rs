@@ -208,7 +208,7 @@ const BACKEND_GROWTH: f64 = 4.6;
 /// conversions to `Any`, type tests, casts and comparisons of words cost a constant in every
 /// stage. Their `type`, `mir`, `borrow`, `lower` and `clif` times may each grow at most
 /// `BACKEND_GROWTH` per x4 on average from the smallest size to the largest.
-const LINEAR_STAGES: [&str; 26] = [
+const LINEAR_STAGES: [&str; 27] = [
     "enum-entries",
     "enum-classes",
     "objects",
@@ -216,6 +216,7 @@ const LINEAR_STAGES: [&str; 26] = [
     "sealed-subtypes",
     "collection-literals",
     "collection-classes",
+    "collection-operators",
     "data-classes",
     "data-class-twins",
     "data-class-properties",
@@ -1015,6 +1016,52 @@ fn collection_classes(n: usize) -> String {
         .unwrap();
     }
     source.push_str("fun main() {\n    println(t0())\n}\n");
+    source
+}
+
+/// `n` chains of Kotlin collection operators (`filter`, `map`, `sortedBy`, `sorted`, `groupBy`,
+/// `associate`, `flatMap`, `joinToString`) at `n` distinct element classes (D19 of
+/// `kotlin-collections`): generic extension calls and closure lambdas over distinct element types.
+fn collection_operators(n: usize) -> String {
+    let mut source = String::from(
+        "\
+         import /prism/collections/associate\n\
+         import /prism/collections/filter\n\
+         import /prism/collections/flat_map\n\
+         import /prism/collections/group_by\n\
+         import /prism/collections/join_to_string\n\
+         import /prism/collections/list_of\n\
+         import /prism/collections/map\n\
+         import /prism/collections/sorted\n\
+         import /prism/core\n\
+         import /prism/core/pair\n",
+    );
+    for i in 0..n {
+        if i % 2 == 0 {
+            writeln!(
+                source,
+                "class E{i}(val key: Int, val label: String)\n\
+                 fun op{i}(): Int {{\n    \
+                 val xs = listOf(E{i}({i}, \"a\"), E{i}(1, \"b\"))\n    \
+                 val ys = xs.filter {{ it.key > 0 }}.sortedBy {{ it.key }}.map {{ it.key }}.sorted()\n    \
+                 return ys.size\n}}"
+            )
+            .unwrap();
+        } else {
+            writeln!(
+                source,
+                "class E{i}(val key: Int, val label: String)\n\
+                 fun op{i}(): Int {{\n    \
+                 val xs = listOf(E{i}({i}, \"a\"), E{i}(1, \"b\"))\n    \
+                 val g = xs.groupBy {{ it.key }}\n    \
+                 val m = xs.associate {{ it.label to it.key }}\n    \
+                 val text = xs.flatMap {{ listOf(it.label) }}.joinToString(\",\")\n    \
+                 return g.size + m.size + text.length\n}}"
+            )
+            .unwrap();
+        }
+    }
+    source.push_str("fun main() {\n    println(op0() + op1())\n}\n");
     source
 }
 
@@ -3042,6 +3089,7 @@ fn shapes() -> Vec<Shape> {
         shape("iterable-loops", true, SIZES, iterable_loops),
         shape("collection-literals", true, SIZES, collection_literals),
         shape("collection-classes", true, SIZES, collection_classes),
+        shape("collection-operators", true, SIZES, collection_operators),
         shape("object-expressions", true, SIZES, object_expressions),
         shape("hierarchy-depth", true, HIERARCHY_DEPTHS, hierarchy_depth),
         shape("nested-receivers", true, CALL_DEPTHS, nested_receivers),
@@ -3113,7 +3161,11 @@ fn collection_abis() -> &'static [prism_abi::FileAbi] {
         let files: Vec<&'static str> = prism_library::MODULES
             .iter()
             .map(|(path, _)| *path)
-            .filter(|path| path.starts_with("prism/collections/") || *path == "prism/core/pair")
+            .filter(|path| {
+                path.starts_with("prism/collections/")
+                    || *path == "prism/core/pair"
+                    || *path == "prism/core/comparable"
+            })
             .collect();
         prism_cli::library_abis(&files).unwrap_or_else(|error| panic!("{}", error.render()))
     })

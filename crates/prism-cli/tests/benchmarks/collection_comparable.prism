@@ -1,0 +1,13 @@
+// 10 million calls of `Comparable<Int>.compareTo` through the interface (collection_timing.rs).
+import /prism/core
+import /prism/core/comparable
+
+fun main() {
+    val c: Comparable<Int> = 5
+    var sum = 0
+    for (i in 0..<10000000) {
+        sum += c.compareTo(i)
+    }
+    if (sum == 123456789) println(sum)
+    println(10000000)
+}

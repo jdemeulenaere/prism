@@ -1,0 +1,25 @@
+// 10 million `xs[i]` on an `ArrayList` reached as a `List<Int>` (collection_timing.rs).
+import /prism/collections/array_list
+import /prism/collections/map_of
+import /prism/collections/mutable_list_of
+import /prism/core
+
+fun thousand(): ArrayList<Int> {
+    val xs = ArrayList<Int>()
+    for (i in 0..<1000) xs.add(i)
+    return xs
+}
+
+fun pass(xs: List<Int>): Int {
+    var sum = 0
+    for (i in 0..<1000) sum += xs[i]
+    return sum
+}
+
+fun main() {
+    val xs: List<Int> = thousand()
+    var sum = 0
+    for (round in 0..<10000) sum += pass(xs)
+    if (sum < 0) println(sum)
+    println(10000000)
+}

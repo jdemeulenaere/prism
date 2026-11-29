@@ -1,0 +1,19 @@
+// Baseline of collection_map.prism (collection_timing.rs).
+import /prism/collections/array_list
+import /prism/collections/map
+import /prism/core
+
+fun thousand(): List<Int> {
+    val xs = ArrayList<Int>()
+    for (i in 0..<1000) xs.add(i)
+    return xs
+}
+
+fun main() {
+    val xs = thousand()
+    var total = 0
+    for (round in 0..<5000) {
+        total += xs.size
+    }
+    println(total)
+}

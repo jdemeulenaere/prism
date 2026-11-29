@@ -1,0 +1,21 @@
+// `filter` over a 1,000-element `List<Int>`, 5,000 times (5 million elements; collection_timing.rs).
+import /prism/collections/array_list
+import /prism/collections/filter
+import /prism/core
+
+fun thousand(): List<Int> {
+    val xs = ArrayList<Int>()
+    for (i in 0..<1000) xs.add(i)
+    return xs
+}
+
+fun main() {
+    val xs = thousand()
+    var total = 0
+    for (round in 0..<5000) {
+        val ys = xs.filter { it % 2 == 0 }
+        total += ys.size
+    }
+    if (total != 2500000) println(total)
+    println(5000000)
+}

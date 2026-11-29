@@ -1,0 +1,20 @@
+// `map` over a 1,000-element `List<Int>`, 5,000 times (5 million elements; collection_timing.rs).
+import /prism/collections/array_list
+import /prism/collections/map
+import /prism/core
+
+fun thousand(): List<Int> {
+    val xs = ArrayList<Int>()
+    for (i in 0..<1000) xs.add(i)
+    return xs
+}
+
+fun main() {
+    val xs = thousand()
+    var total = 0
+    for (round in 0..<5000) {
+        val ys = xs.map { it + 1 }
+        total += ys.size
+    }
+    println(total)
+}

@@ -3,17 +3,21 @@
 //! same loops without the operation.
 //!
 //! - `add` of an `Int`, amortized (target 3 ns); `xs[i]` on an `ArrayList` reached as a
-//!   `MutableList<Int>` (1.2 ns, the inline `get` of D7); a `for` over an `ArrayList` reached
-//!   as `MutableList`, `Collection`, `Iterable` and `ArrayList` (1.0 ns an element, the index
-//!   form of D6), and over a list of the program's (10 ns, the protocol);
+//!   `List<Int>` and `MutableList<Int>` (1.2 ns, the inline `get` of D7); a `for` over an
+//!   `ArrayList` reached as `List`, `MutableList`, `Collection`, `Iterable` and `ArrayList`
+//!   (1.0 ns an element, the index form of D6), over a list of the program's (10 ns, the
+//!   protocol) and over a `LinkedHashSet` (10 ns);
+//! - `map` and `filter` over 1,000 `Int`s (6 ns an element each);
 //! - map `get` of 8-byte `String` keys equal but not identical to the stored ones (25 ns) and
-//!   of `Int` keys (5 ns); `put` of a new key, 1,000 into each new map, growth included, at most
-//!   twice Rust's `HashMap` insert measured in this process (the yardstick);
+//!   of `Int` keys (5 ns), with Rust's `HashMap::get` measured in this process; `put` of a new
+//!   key, 1,000 into each new map, growth included, at most twice Rust's `HashMap` insert
+//!   measured in this process (the yardstick);
+//! - a `Comparable<Int>` `compareTo` call through the interface (1.5 ns);
 //! - a million `add`s to a `mutableListOf` and their sum, `list_timing`'s program on Kotlin's
 //!   list (12 ms, startup included);
 //! - the loops' allocations, under the allocation check: none for a loop over an `ArrayList`
-//!   through any type, one iterator per loop over the program's list (the `collections`
-//!   scenario "A loop over a list allocates nothing").
+//!   through any type, one iterator per loop over the program's list and over a `LinkedHashSet`
+//!   (the `collections` scenario "A loop over a list allocates nothing").
 //!
 //! Each cost is read two ways: by **instructions**, the instructions of `main`'s thread
 //! (`--timings` with `PRISM_INSTRUCTION_STATS`), the least of the runs, which a loaded machine
@@ -177,6 +181,31 @@ fn yardstick<K: std::hash::Hash + Eq + Clone>(keys: &[K]) -> f64 {
         .fold(f64::INFINITY, f64::min)
 }
 
+/// Rust's `HashMap` lookup of 1,000 present keys using distinct query values: the yardstick
+/// beside `get`, in nanoseconds, the best of five.
+fn yardstick_get<K: std::hash::Hash + Eq + Clone>(stored: &[K], queries: &[K]) -> f64 {
+    let mut map: HashMap<K, usize> = HashMap::new();
+    for (index, key) in stored.iter().enumerate() {
+        map.insert(key.clone(), index);
+    }
+    let rounds = 1000;
+    (0..5)
+        .map(|_| {
+            let start = Instant::now();
+            let mut total = 0usize;
+            for _ in 0..rounds {
+                for key in queries {
+                    if let Some(&value) = map.get(key) {
+                        total += value;
+                    }
+                }
+            }
+            std::hint::black_box(total);
+            start.elapsed().as_secs_f64() * 1e9 / (rounds * queries.len()) as f64
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
 #[test]
 #[ignore = "a benchmark: run it on a release build with --ignored --nocapture"]
 fn collection_operations_meet_their_targets() {
@@ -203,12 +232,21 @@ fn collection_operations_meet_their_targets() {
 
     let gets = measure(
         root,
-        &["collection_get", "collection_get_baseline"],
+        &[
+            "collection_get_list",
+            "collection_get",
+            "collection_get_baseline",
+        ],
         10_000_000,
     );
     rows.push((
+        "xs[i] on an ArrayList through List<Int>".into(),
+        cost(gets[0], gets[2], 10_000_000),
+        1.2,
+    ));
+    rows.push((
         "xs[i] on an ArrayList through MutableList<Int>".into(),
-        cost(gets[0], gets[1], 10_000_000),
+        cost(gets[1], gets[2], 10_000_000),
         1.2,
     ));
 
@@ -216,6 +254,7 @@ fn collection_operations_meet_their_targets() {
         root,
         &[
             "collection_for_baseline",
+            "collection_for_read_only_list",
             "collection_for_list",
             "collection_for_collection",
             "collection_for_iterable",
@@ -224,7 +263,7 @@ fn collection_operations_meet_their_targets() {
         ],
         10_000_000,
     );
-    for (index, through) in ["MutableList", "Collection", "Iterable", "ArrayList"]
+    for (index, through) in ["List", "MutableList", "Collection", "Iterable", "ArrayList"]
         .iter()
         .enumerate()
     {
@@ -236,10 +275,48 @@ fn collection_operations_meet_their_targets() {
     }
     rows.push((
         "for over a list of the program's (the protocol), an element".into(),
-        cost(loops[5], loops[0], 10_000_000),
+        cost(loops[6], loops[0], 10_000_000),
         10.0,
     ));
 
+    let set_loops = measure(
+        root,
+        &["collection_for_set", "collection_for_set_baseline"],
+        10_000_000,
+    );
+    rows.push((
+        "for over a LinkedHashSet, an element".into(),
+        cost(set_loops[0], set_loops[1], 10_000_000),
+        10.0,
+    ));
+
+    let map_ops = measure(
+        root,
+        &["collection_map", "collection_map_baseline"],
+        5_000_000,
+    );
+    rows.push((
+        "map over 1,000 Ints, an element".into(),
+        cost(map_ops[0], map_ops[1], 5_000_000),
+        6.0,
+    ));
+
+    let filter_ops = measure(
+        root,
+        &["collection_filter", "collection_filter_baseline"],
+        5_000_000,
+    );
+    rows.push((
+        "filter over 1,000 Ints, an element".into(),
+        cost(filter_ops[0], filter_ops[1], 5_000_000),
+        6.0,
+    ));
+
+    let string_keys: Vec<String> = (0..1000).map(|i| format!("k{}", 1_000_000 + i)).collect();
+    let string_queries: Vec<String> = (0..1000).map(|i| format!("k{}", 1_000_000 + i)).collect();
+    let int_keys: Vec<i32> = (0..1000).map(|i| i * 7).collect();
+    let string_get_yardstick = yardstick_get(&string_keys, &string_queries);
+    let int_get_yardstick = yardstick_get(&int_keys, &int_keys);
     let string_gets = measure(
         root,
         &[
@@ -249,7 +326,10 @@ fn collection_operations_meet_their_targets() {
         1_000_000,
     );
     rows.push((
-        "map get, 8-byte String keys".into(),
+        format!(
+            "map get, 8-byte String keys (Rust's HashMap {:.1} ns)",
+            string_get_yardstick
+        ),
         cost(string_gets[0], string_gets[1], 1_000_000),
         25.0,
     ));
@@ -262,13 +342,14 @@ fn collection_operations_meet_their_targets() {
         10_000_000,
     );
     rows.push((
-        "map get, Int keys".into(),
+        format!(
+            "map get, Int keys (Rust's HashMap {:.1} ns)",
+            int_get_yardstick
+        ),
         cost(int_gets[0], int_gets[1], 10_000_000),
         5.0,
     ));
 
-    let string_keys: Vec<String> = (0..1000).map(|i| format!("k{}", 1_000_000 + i)).collect();
-    let int_keys: Vec<i32> = (0..1000).map(|i| i * 7).collect();
     let string_yardstick = yardstick(&string_keys);
     let int_yardstick = yardstick(&int_keys);
     let string_puts = measure(
@@ -302,6 +383,17 @@ fn collection_operations_meet_their_targets() {
         ),
         cost(int_puts[0], int_puts[1], 1_000_000),
         2.0 * int_yardstick,
+    ));
+
+    let comparable = measure(
+        root,
+        &["collection_comparable", "collection_comparable_baseline"],
+        10_000_000,
+    );
+    rows.push((
+        "Comparable<Int> compareTo call".into(),
+        cost(comparable[0], comparable[1], 10_000_000),
+        1.5,
     ));
 
     let million = measure(root, &["collection_million"], 1_000_000)[0];
@@ -354,9 +446,11 @@ fn collection_operations_meet_their_targets() {
     );
 
     // The scenario "A loop over a list allocates nothing": a loop over an `ArrayList` through
-    // any type allocates what the range loop does, the protocol one iterator per loop.
+    // any type allocates what the range loop does, the protocol and a `LinkedHashSet` one
+    // iterator per loop.
     let baseline = allocations(root, "tests/benchmarks/collection_for_baseline.prism");
     for program in [
+        "collection_for_read_only_list",
         "collection_for_list",
         "collection_for_collection",
         "collection_for_iterable",
@@ -366,13 +460,21 @@ fn collection_operations_meet_their_targets() {
         assert_eq!(made, baseline, "{} allocates in its loops", program);
     }
     let other = allocations(root, "tests/benchmarks/collection_for_other.prism");
+    let set_baseline = allocations(root, "tests/benchmarks/collection_for_set_baseline.prism");
+    let set_made = allocations(root, "tests/benchmarks/collection_for_set.prism");
     println!(
-        "  allocations: {} for each loop over an ArrayList and for the range loop, {} more for the program's list and its 10,000 loops",
+        "  allocations: {} for each loop over an ArrayList and for the range loop, {} more for the program's list and its 10,000 loops, {} more for LinkedHashSet's 10,000 loops",
         baseline,
-        other - baseline
+        other - baseline,
+        set_made - set_baseline,
     );
     // The program's list itself, and one iterator per loop.
     assert_eq!(other - baseline, 10_001, "one iterator per protocol loop");
+    assert_eq!(
+        set_made - set_baseline,
+        10_000,
+        "one iterator per LinkedHashSet loop"
+    );
 
     if std::env::var("PRISM_ASSERT_TIMING").is_ok_and(|value| value == "1") {
         assert!(misses.is_empty(), "missed: {}", misses.join("; "));

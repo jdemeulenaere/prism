@@ -1,0 +1,13 @@
+// Baseline of collection_comparable.prism without the `Comparable<Int>` call (collection_timing.rs).
+import /prism/core
+import /prism/core/comparable
+
+fun main() {
+    val c: Comparable<Int> = 5
+    var sum = 0
+    for (i in 0..<10000000) {
+        sum += 1
+    }
+    if (sum == 123456789) println(c)
+    println(10000000)
+}

@@ -1,0 +1,23 @@
+// Baseline of collection_for_set.prism over a range (collection_timing.rs).
+import /prism/collections/hash_set
+import /prism/core
+
+fun thousandSet(): LinkedHashSet<Int> {
+    val xs = LinkedHashSet<Int>()
+    for (i in 0..<1000) xs.add(i)
+    return xs
+}
+
+fun pass(xs: Set<Int>): Int {
+    var sum = 0
+    for (x in 0..<1000) sum += x
+    return sum
+}
+
+fun main() {
+    val xs: Set<Int> = thousandSet()
+    var sum = 0
+    for (round in 0..<10000) sum += pass(xs)
+    if (sum < 0) println(sum)
+    println(10000000)
+}
