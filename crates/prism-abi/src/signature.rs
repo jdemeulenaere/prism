@@ -1233,7 +1233,6 @@ fn nominal_types_in<'t>(ty: &'t AbiType, out: &mut Vec<(&'t str, &'t str)>) {
         AbiType::Nullable(inner)
         | AbiType::Heap(inner)
         | AbiType::Rc(inner)
-        | AbiType::List(inner)
         | AbiType::Ref { inner, .. } => nominal_types_in(inner, out),
         AbiType::Fn { params, ret, .. } => {
             params.iter().for_each(|param| nominal_types_in(param, out));
@@ -1269,7 +1268,6 @@ fn laid_out_types_in<'t>(ty: &'t AbiType, out: &mut Vec<(&'t str, &'t str)>) {
         AbiType::Nullable(inner)
         | AbiType::Heap(inner)
         | AbiType::Rc(inner)
-        | AbiType::List(inner)
         | AbiType::Ref { inner, .. } => laid_out_types_in(inner, out),
         AbiType::Fn { params, ret, .. } => {
             params

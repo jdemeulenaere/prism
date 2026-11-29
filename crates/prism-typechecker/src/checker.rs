@@ -97,9 +97,6 @@ use structs::FieldVisibilities;
 /// The member functions of a name on a type, each with the type that declares it and its key.
 pub(crate) type MemberSet = std::rc::Rc<Vec<(NominalId, String)>>;
 
-/// The name of the built-in list type (D2 of `collections`), reserved like [`ownership::HEAP`].
-const LIST: &str = "List";
-
 /// The name the receiver of an extension function is bound to in its body. It is a keyword, so no
 /// user declaration can use it.
 const THIS: &str = "this";

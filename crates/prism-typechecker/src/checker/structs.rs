@@ -852,37 +852,6 @@ impl TypeChecker {
         self.add(ExpressionKind::Call(call), result, span)
     }
 
-    /// A call of the list member `builtin` (`size` or `indices`) on the list `base` of elements
-    /// of type `element`, with a shared receiver borrow of it (D6 of `collections`). A list that
-    /// is not a place is borrowed in a temporary.
-    fn list_member_read(
-        &mut self,
-        builtin: BuiltinFunction,
-        element: Type,
-        base: ExpressionId,
-        span: Span,
-    ) -> ExpressionId {
-        let result = builtin
-            .list_member_signature()
-            .expect("a list member")
-            .result;
-        let borrow = self.borrow(false, BorrowOrigin::Receiver, base);
-        let call = Call {
-            callee: Callee::Builtin(builtin),
-            arguments: vec![Argument::Written(borrow)],
-            parameters: builtin.list_member_parameters().expect("a list member"),
-            parameter_kinds: vec![ParameterKind::Plain],
-            type_arguments: vec![element],
-            evaluation_order: vec![0],
-            has_receiver: true,
-            has_context: false,
-            is_compose: false,
-            operator: None,
-            keeps: Vec::new(),
-        };
-        self.add(ExpressionKind::Call(call), result, span)
-    }
-
     pub(super) fn infer_member_access(
         &mut self,
         target: &Expr,
@@ -1061,10 +1030,6 @@ impl TypeChecker {
             Type::String | Type::Char | Type::WordArray | Type::IntArray => {
                 let builtin = self.member_property_builtin(&reached, member);
                 self.builtin_member_call(builtin, base, Vec::new(), span)
-            }
-            Type::List(element) => {
-                let builtin = self.member_property_builtin(&reached, member);
-                self.list_member_read(builtin, (**element).clone(), base, span)
             }
             // `name` and `ordinal` of an enum class's value (D9 of `data-enum-sealed`).
             Type::EnumClass(_) => {

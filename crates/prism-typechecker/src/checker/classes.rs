@@ -3641,7 +3641,6 @@ impl TypeChecker {
             // An object's instance is never written while `main` runs: its members are read in
             // place, without a share (D10 of `data-enum-sealed`).
             ExpressionKind::TopLevelValue(path) => prism_ast::object::is_instance_name(&path.name),
-            ExpressionKind::Index { .. } => false,
 
             ExpressionKind::Deref { pointer } => {
                 matches!(self.builder.type_of(*pointer), Type::Reference { .. })

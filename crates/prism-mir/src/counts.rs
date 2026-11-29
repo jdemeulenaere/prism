@@ -768,18 +768,6 @@ pub fn builtin_effect(builtin: BuiltinFunction) -> BuiltinEffect {
         | BuiltinFunction::Unbox
         | BuiltinFunction::ObjectAllocate { .. }
         | BuiltinFunction::ArrayNew => RunsNoCode,
-        // The built-in list's members that move elements in or out, or only read.
-        BuiltinFunction::ListSize
-        | BuiltinFunction::ListAdd
-        | BuiltinFunction::ListInsert
-        | BuiltinFunction::ListRemoveAt
-        | BuiltinFunction::ListRemoveLast
-        | BuiltinFunction::ListReverse => RunsNoCode,
-        // Equality of elements may call an `equals`; `clear` drops every element while it
-        // walks the list.
-        BuiltinFunction::ListContains
-        | BuiltinFunction::ListIndexOf
-        | BuiltinFunction::ListClear => RunsCode,
         // The library builds a vararg's list, and a spread's copy walks a collection of the
         // program's (D12 of `kotlin-collections`).
         BuiltinFunction::VarargList | BuiltinFunction::VarargSpread => RunsCode,

@@ -119,18 +119,9 @@ pub fn places_overlap(a: &Place, b: &Place) -> bool {
     true
 }
 
-/// Whether `place` starts with every projection of `prefix` (equal projections, any index).
+/// Whether `place` starts with every projection of `prefix`.
 pub fn is_prefix(prefix: &Place, place: &Place) -> bool {
-    prefix.local == place.local
-        && prefix.projections.len() <= place.projections.len()
-        && prefix
-            .projections
-            .iter()
-            .zip(&place.projections)
-            .all(|(left, right)| match (left, right) {
-                (Projection::Index(_), Projection::Index(_)) => true,
-                _ => left == right,
-            })
+    prefix.local == place.local && place.projections.starts_with(&prefix.projections)
 }
 
 /// The place that holds the reference to the first object of a class that `place` goes
@@ -296,7 +287,7 @@ fun f(o: &mut Order, h: Heap<Point>, s: String) {
     }
 
     #[test]
-    fn a_heap_is_owned_and_indices_overlap() {
+    fn a_heap_is_owned() {
         let (file, places) = borrowed_places();
         let f = body(&file, "f");
         let x = &places[2];
@@ -304,10 +295,6 @@ fun f(o: &mut Order, h: Heap<Point>, s: String) {
         assert!(is_prefix(&h, x));
         assert!(!extends_through_reference(f, &file.types, x, &h));
         assert_eq!(place_name(f, &file.types, x).as_deref(), Some("h.x"));
-        let s = Place::local(LocalId(3));
-        let first = s.project(Projection::Index(LocalId(10)));
-        let second = s.project(Projection::Index(LocalId(11)));
-        assert!(places_overlap(&first, &second));
     }
 
     #[test]

@@ -248,11 +248,6 @@ impl TypeChecker {
     /// variable of a `for` loop over a list: it refers to an element, and nothing writes the
     /// list while the loop holds it.
     fn refers_to_copy(&self, pointer: ExpressionId) -> bool {
-        if let ExpressionKind::Local(local) = self.builder.kind(pointer) {
-            if self.builder.element_variables.contains(local) {
-                return false;
-            }
-        }
         match self.builder.type_of(pointer) {
             Type::Reference { inner, .. } => self.is_copy(inner),
             _ => false,
@@ -295,7 +290,6 @@ impl TypeChecker {
                     narrowed
                 }
                 ExpressionKind::Field { base: next, .. }
-                | ExpressionKind::Index { base: next, .. }
                 | ExpressionKind::Deref { pointer: next }
                 | ExpressionKind::NonNullPayload { nullable: next }
                 | ExpressionKind::Move { place: next }

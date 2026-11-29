@@ -815,16 +815,12 @@ impl TypeChecker {
                     && super::expressions::ordering_type(receiver_ty, &operand(&parameters[0]))
                         .is_some()
             }
-            ("get" | "set" | "iterator" | "hasNext" | "next" | "contains", Type::List(_)) => true,
             ("get" | "set" | "iterator" | "hasNext" | "next" | "contains", _) if range => true,
             ("get" | "set", Type::String) => true,
             _ => false,
         };
         if clash {
-            let constructor = match ReceiverKey::of(receiver_ty) {
-                ReceiverKey::List => "List".to_string(),
-                _ => receiver_ty.to_string(),
-            };
+            let constructor = receiver_ty.to_string();
             self.errors.push(TypeError::UncallableExtension {
                 message: format!(
                     "operator '{}.{}' can never be called: the built-in operator always takes precedence for {}",

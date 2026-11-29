@@ -452,44 +452,6 @@ impl Validator<'_> {
                             self.report(format!("string loop {} binds a non-Char variable", id.0));
                         }
                     }
-                    // D10 of `collections`: a borrow of the list by the loop, and a variable
-                    // borrowing each element likewise.
-                    ForIteration::List { mutable } => {
-                        let borrows = matches!(
-                            self.kind(*iterable),
-                            Some(ExpressionKind::Borrow {
-                                mutable: borrow_mutable,
-                                origin: BorrowOrigin::Iteration,
-                                ..
-                            }) if borrow_mutable == mutable
-                        );
-                        let element = match self.type_of(*iterable) {
-                            Some(Type::Reference { inner, .. }) => match inner.as_ref() {
-                                Type::List(element) => Some(element.as_ref().clone()),
-                                _ => None,
-                            },
-                            _ => None,
-                        };
-                        match element {
-                            Some(element) if borrows => {
-                                let expected = Type::Reference {
-                                    mutable: *mutable,
-                                    inner: Box::new(element),
-                                };
-                                if self.error_free && variable_ty != Some(expected.clone()) {
-                                    self.report(format!(
-                                        "list loop {} binds a variable that is not a {}",
-                                        id.0, expected
-                                    ));
-                                }
-                            }
-                            _ if self.error_free => self.report(format!(
-                                "list loop {} does not iterate a borrow of a list by the loop",
-                                id.0
-                            )),
-                            _ => {}
-                        }
-                    }
                     // D11 of `operator-conventions`: a borrow by the loop, in its mode, and a
                     // variable of `next`'s result type.
                     ForIteration::Cursor(protocol) => {
@@ -636,23 +598,6 @@ impl Validator<'_> {
                     if let Some(referent) = referent {
                         self.expect_type_of_node(id, &referent, "dereference");
                     }
-                }
-            }
-            ExpressionKind::Index { base, index } => {
-                self.expression(*base);
-                self.expression(*index);
-                self.expect_place(*base, "index base");
-                self.expect_type(*index, &Type::Int, "index");
-                // Only a list's elements are stored (D7 of `collections`).
-                match self.type_of(*base).cloned() {
-                    Some(Type::List(element)) => {
-                        self.expect_type_of_node(id, &element, "element");
-                    }
-                    Some(Type::Error) | None => {}
-                    Some(other) => self.report(format!(
-                        "index {} of a {}, which is not a list",
-                        id.0, other
-                    )),
                 }
             }
             ExpressionKind::NonNullPayload { nullable } => {
@@ -1880,29 +1825,7 @@ impl Validator<'_> {
                 let list = Type::list_of(call.type_arguments[0].clone());
                 self.expect_type_of_node(id, &list, "call");
             }
-            // D6 of `collections`: the member's declared signature, with the element type as the
-            // type argument.
-            _ => {
-                let (Some(parameters), Some(signature)) = (
-                    builtin.list_member_parameters(),
-                    builtin.list_member_signature(),
-                ) else {
-                    return;
-                };
-                if call.type_arguments.len() != 1
-                    || !call.has_receiver
-                    || call.parameters != parameters
-                {
-                    self.report(format!(
-                        "call {} of builtin {} does not repeat its signature",
-                        id.0,
-                        builtin.name()
-                    ));
-                    return;
-                }
-                let result = signature.result.substitute(&call.type_arguments);
-                self.expect_type_of_node(id, &result, "call");
-            }
+            _ => {}
         }
     }
 }
@@ -1947,7 +1870,6 @@ fn erased(ty: &Type) -> Type {
         },
         Type::Heap(inner) => Type::Heap(Box::new(erased(inner))),
         Type::Rc(inner) => Type::Rc(Box::new(erased(inner))),
-        Type::List(inner) => Type::List(Box::new(erased(inner))),
         Type::Fn {
             is_compose,
             receiver,
@@ -1985,8 +1907,7 @@ fn collect_foreign_parameters(ty: &Type, declared: &[TypeParameter], out: &mut V
         Type::Reference { inner, .. }
         | Type::Nullable(inner)
         | Type::Heap(inner)
-        | Type::Rc(inner)
-        | Type::List(inner) => collect_foreign_parameters(inner, declared, out),
+        | Type::Rc(inner) => collect_foreign_parameters(inner, declared, out),
         Type::Struct { arguments, .. } | Type::Enum { arguments, .. } => {
             for argument in arguments {
                 collect_foreign_parameters(argument, declared, out);
@@ -2047,8 +1968,7 @@ fn has_misshapen_escaping_flags(ty: &Type) -> bool {
         Type::Reference { inner, .. }
         | Type::Nullable(inner)
         | Type::Heap(inner)
-        | Type::Rc(inner)
-        | Type::List(inner) => has_misshapen_escaping_flags(inner),
+        | Type::Rc(inner) => has_misshapen_escaping_flags(inner),
         Type::Struct { arguments, .. } | Type::Enum { arguments, .. } => {
             arguments.iter().any(has_misshapen_escaping_flags)
         }
@@ -2069,8 +1989,7 @@ fn contains_error(ty: &Type) -> bool {
         Type::Reference { inner, .. }
         | Type::Nullable(inner)
         | Type::Heap(inner)
-        | Type::Rc(inner)
-        | Type::List(inner) => contains_error(inner),
+        | Type::Rc(inner) => contains_error(inner),
         Type::Fn { params, ret, .. } => params.iter().any(contains_error) || contains_error(ret),
         _ => false,
     }

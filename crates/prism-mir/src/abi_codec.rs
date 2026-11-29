@@ -204,10 +204,7 @@ impl Codec for AbiType {
                 encoder.u8(9);
                 inner.encode(encoder);
             }
-            AbiType::List(inner) => {
-                encoder.u8(10);
-                inner.encode(encoder);
-            }
+            // Tag 10 was the built-in list ABI type, retired by `kotlin-collections`.
             AbiType::Fn {
                 compose,
                 receiver,
@@ -253,7 +250,7 @@ impl Codec for AbiType {
             },
             8 => AbiType::Heap(decoder.decode()?),
             9 => AbiType::Rc(decoder.decode()?),
-            10 => AbiType::List(decoder.decode()?),
+            // Tag 10 was the built-in list ABI type, retired by `kotlin-collections`.
             11 => AbiType::Fn {
                 compose: decoder.decode()?,
                 receiver: decoder.decode()?,
@@ -875,7 +872,7 @@ mod tests {
                 args: vec![AbiType::Unit],
             },
             AbiType::Nullable(Box::new(AbiType::Heap(Box::new(AbiType::Rc(Box::new(
-                AbiType::List(Box::new(AbiType::Prim(PrimKind::Char))),
+                AbiType::list_of(AbiType::Prim(PrimKind::Char)),
             )))))),
             AbiType::Ref {
                 mutable: true,
@@ -891,7 +888,7 @@ mod tests {
         ];
         let parameters = vec![AbiParameter {
             name: "x".to_string(),
-            ty: AbiType::List(Box::new(AbiType::Prim(PrimKind::Double))),
+            ty: AbiType::list_of(AbiType::Prim(PrimKind::Double)),
             kind: ParameterKind::Escaping,
             default: Some("1 + 2".to_string()),
             default_inputs: DefaultInputs(5),

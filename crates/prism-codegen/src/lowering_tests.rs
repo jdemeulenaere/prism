@@ -1783,7 +1783,7 @@ fn types_that_hold_references_and_types_that_are_traced() {
         (leaf.clone(), false, false),
         (share.clone(), true, true),
         (share.clone().nullable(), true, true),
-        (Type::List(Box::new(share.clone())), true, true),
+        (Type::list_of(share.clone()), true, true),
         (Type::Heap(Box::new(share.clone())), true, true),
         (Type::plain_struct(main("Holder")), true, true),
         (Type::plain_struct(main("Deep")), true, true),

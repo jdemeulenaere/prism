@@ -54,10 +54,6 @@ pub(crate) struct BodyBuilder {
     /// The receivers `super` stands for: `this` as a supertype, whose members' calls and
     /// reads never dispatch (D9 of `interfaces-and-inheritance`).
     pub(crate) super_receivers: HashSet<ExpressionId>,
-    /// The variables of the `for` loops over lists: references to elements, which nothing
-    /// writes while the loop holds its list, so a path through one is stable whatever the
-    /// element's type (D26 of `smart-casts`).
-    pub(crate) element_variables: HashSet<LocalId>,
     /// What the body's tests prove about its stable paths at the current point (`smart-casts`).
     /// It lives here so that it is reset and swapped with the body it describes.
     pub(crate) flow: FlowFacts,
@@ -108,7 +104,6 @@ impl BodyBuilder {
             accessor_index_spans: HashSet::new(),
             property_read_spans: HashSet::new(),
             super_receivers: HashSet::new(),
-            element_variables: HashSet::new(),
             flow: FlowFacts::new(),
         }
     }

@@ -61,12 +61,12 @@
 use crate::equality::Compared;
 use crate::equality::Comparison;
 use crate::error::BackendError;
-use crate::layout::{Layout, ListField, Member, Shape};
+use crate::layout::{Layout, Member, Shape};
 use crate::representation::{representation, Representation};
 use crate::symbols::environment_drop_symbol;
 use crate::unit::{data_global, LoweredFunction, UnitContext};
 use cranelift_codegen::ir::{
-    self, condcodes::IntCC, types, AbiParam, Block, Function, InstBuilder, MemFlagsData, TrapCode,
+    self, condcodes::IntCC, types, AbiParam, Function, InstBuilder, MemFlagsData, TrapCode,
     UserFuncName, Value,
 };
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Switch};
@@ -135,10 +135,9 @@ fn owns_storage_at(ty: &Type, types: &TypeTable, depth: usize) -> bool {
         return false;
     }
     match ty {
-        // A list owns its buffer, or may come to: an empty list grows (D13 of `collections`).
         // A share owns one count of its allocation (D5 of `shared-references`), and so does a
         // word when it holds an object (D10 of `uniform-words`).
-        Type::String | Type::Heap(_) | Type::Rc(_) | Type::List(_) | Type::Any => true,
+        Type::String | Type::Heap(_) | Type::Rc(_) | Type::Any => true,
         // An array owns one count of its object (D3 of `kotlin-collections`).
         Type::WordArray | Type::IntArray => true,
         // A class value owns one count of its object (D3 of `classes`).
@@ -219,7 +218,7 @@ fn reaches_reference(
         // A function value is a reference to a closure object (D1 of
         // `shared-function-values`).
         Type::Fn { .. } => true,
-        Type::Nullable(inner) | Type::Heap(inner) | Type::List(inner) => {
+        Type::Nullable(inner) | Type::Heap(inner) => {
             reaches_reference(inner, types, functions, visited)
         }
         Type::Struct { id, arguments } => {
@@ -281,18 +280,16 @@ pub fn needs_glue(kind: GlueKind, ty: &Type, types: &TypeTable) -> bool {
         || match kind {
             GlueKind::Drop => types.reaches_drop_hook(ty),
             GlueKind::Clone => types.reaches_clone_hook(ty),
-            GlueKind::Equals | GlueKind::IndexOf | GlueKind::Trace => false,
+            GlueKind::Equals | GlueKind::Trace => false,
         }
 }
 
-/// What glue does: drop a value, clone one, or compare two.
+/// What glue does: drop a value, clone one, compare two, or trace its references.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GlueKind {
     Drop,
     Clone,
     Equals,
-    /// The search of a list for an element (D15 of `collections`).
-    IndexOf,
     /// The enumeration of the shares a value holds (D8 of `object-headers`): the trace entry of
     /// a type descriptor, which the leak report walks and the cycle collector will.
     Trace,
@@ -304,19 +301,18 @@ impl GlueKind {
             GlueKind::Drop => "drop",
             GlueKind::Clone => "clone",
             GlueKind::Equals => "equals",
-            GlueKind::IndexOf => "indexOf",
             GlueKind::Trace => "trace",
         }
     }
 
     /// The runtime function that is the glue of a `String`: a string object is released as
     /// any object and compared by the runtime; its clone is a count taken in place, as a
-    /// share's is, and it has no index-of glue (D1 of `strings-as-objects`).
+    /// share's is (D1 of `strings-as-objects`).
     fn string_function(self) -> Option<&'static str> {
         match self {
             GlueKind::Drop => Some(RELEASE_AT),
             GlueKind::Equals => Some("prism_rt_string_equals_at"),
-            GlueKind::Clone | GlueKind::IndexOf | GlueKind::Trace => None,
+            GlueKind::Clone | GlueKind::Trace => None,
         }
     }
 }
@@ -391,10 +387,13 @@ pub fn glue_symbol(module: &str, kind: GlueKind, ty: &Type) -> String {
     format!("{}#{}({})", module, kind.name(), qualified_name(ty))
 }
 
-/// `ty` as written, with every struct and enum qualified by its module.
+/// `ty` as written, with every nominal type qualified by its module.
 pub(crate) fn qualified_name(ty: &Type) -> String {
     match ty {
-        Type::Struct { id, arguments } | Type::Enum { id, arguments } => {
+        Type::Struct { id, arguments }
+        | Type::Enum { id, arguments }
+        | Type::Class { id, arguments }
+        | Type::Interface { id, arguments } => {
             let mut name = format!("{}::{}", id.module, id.name);
             if !arguments.is_empty() {
                 let arguments: Vec<String> = arguments.iter().map(qualified_name).collect();
@@ -402,6 +401,7 @@ pub(crate) fn qualified_name(ty: &Type) -> String {
             }
             name
         }
+        Type::EnumClass(id) => format!("{}::{}", id.module, id.name),
         Type::Nullable(inner) => match inner.as_ref() {
             Type::Reference { .. } | Type::Fn { .. } => format!("({})?", qualified_name(inner)),
             inner => format!("{}?", qualified_name(inner)),
@@ -413,7 +413,6 @@ pub(crate) fn qualified_name(ty: &Type) -> String {
         ),
         Type::Heap(inner) => format!("Heap<{}>", qualified_name(inner)),
         Type::Rc(inner) => format!("Rc<{}>", qualified_name(inner)),
-        Type::List(inner) => format!("List<{}>", qualified_name(inner)),
         // A receiver is written as in source (`main::Scope.() -> Unit`), so the glue of a type
         // with a receiver and of its plain form, distinct types, never share a name.
         Type::Fn {
@@ -493,12 +492,6 @@ impl<M: Module> UnitContext<'_, M> {
             return Ok(Some(Glue::Runtime(crate::word::RELEASE_AT)));
         }
         Ok(Some(Glue::Generated(self.generated_glue(kind, ty)?)))
-    }
-
-    /// The index-of glue of the list type `ty`, declared and queued the first time it is asked
-    /// for (D15 of `collections`).
-    pub fn index_of_glue(&mut self, ty: &Type) -> Result<FuncId, BackendError> {
-        self.generated_glue(GlueKind::IndexOf, ty)
     }
 
     /// The equality glue of `ty`, taking the two values' addresses: the runtime's for a
@@ -603,14 +596,13 @@ impl<M: Module> UnitContext<'_, M> {
 
     /// The signature of glue of `kind`: the value's address for a drop, the destination's and
     /// the source's for a clone, returning nothing; the two values' addresses for equality,
-    /// returning a `Bool`; the list's and the element's addresses for index-of, returning an
-    /// `Int`; the value's address, the visitor and its context word for a trace, returning
-    /// nothing.
+    /// returning a `Bool`; the value's address, the visitor and its context word for a trace,
+    /// returning nothing.
     fn glue_signature(&self, kind: GlueKind) -> ir::Signature {
         let mut signature = ir::Signature::new(self.call_conv);
         let parameters = match kind {
             GlueKind::Drop => 1,
-            GlueKind::Clone | GlueKind::Equals | GlueKind::IndexOf => 2,
+            GlueKind::Clone | GlueKind::Equals => 2,
             GlueKind::Trace => 3,
         };
         for _ in 0..parameters {
@@ -618,7 +610,6 @@ impl<M: Module> UnitContext<'_, M> {
         }
         match kind {
             GlueKind::Equals => signature.returns.push(AbiParam::new(types::I8)),
-            GlueKind::IndexOf => signature.returns.push(AbiParam::new(types::I64)),
             GlueKind::Drop | GlueKind::Clone | GlueKind::Trace => {}
         }
         signature
@@ -754,9 +745,6 @@ impl<M: Module> UnitContext<'_, M> {
 struct GlueLowering<'a, 'c, 'm, M: Module> {
     context: &'c mut UnitContext<'m, M>,
     builder: FunctionBuilder<'a>,
-    /// How many loops over a list's elements this function's trace has written in place
-    /// ([`TRACE_INLINE_LOOPS`]).
-    trace_loops: usize,
 }
 
 impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
@@ -768,11 +756,7 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
         builder_context: &'a mut FunctionBuilderContext,
     ) -> Result<(), BackendError> {
         let builder = FunctionBuilder::new(function, builder_context);
-        let mut lowering = GlueLowering {
-            context,
-            builder,
-            trace_loops: 0,
-        };
+        let mut lowering = GlueLowering { context, builder };
         let entry = lowering.builder.create_block();
         lowering
             .builder
@@ -789,24 +773,6 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
                     context: parameters[2],
                 };
                 lowering.trace(ty, &layout, parameters[0], visitor)?
-            }
-            (GlueKind::Drop, Type::List(element)) => lowering.drop_list(element, parameters[0])?,
-            (GlueKind::Clone, Type::List(element)) => {
-                lowering.clone_list(element, parameters[0], parameters[1])?
-            }
-            (GlueKind::Equals, Type::List(element)) => {
-                let equal = lowering.list_equality(element, parameters[0], parameters[1])?;
-                lowering.builder.ins().return_(&[equal]);
-            }
-            (GlueKind::IndexOf, Type::List(element)) => {
-                let index = lowering.list_index_of(element, parameters[0], parameters[1])?;
-                lowering.builder.ins().return_(&[index]);
-            }
-            (GlueKind::IndexOf, _) => {
-                return Err(BackendError::new(format!(
-                    "index-of glue for {}, which is not a list",
-                    ty
-                )))
             }
             (GlueKind::Drop, Type::Heap(contents)) => lowering.drop_box(contents, parameters[0])?,
             // No share type has glue of its own (D6 of `object-headers`): a clone is written in
@@ -926,11 +892,7 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
         builder_context: &'a mut FunctionBuilderContext,
     ) -> Result<(), BackendError> {
         let builder = FunctionBuilder::new(function, builder_context);
-        let mut lowering = GlueLowering {
-            context,
-            builder,
-            trace_loops: 0,
-        };
+        let mut lowering = GlueLowering { context, builder };
         let entry = lowering.builder.create_block();
         lowering
             .builder
@@ -969,11 +931,7 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
         builder_context: &'a mut FunctionBuilderContext,
     ) -> Result<(), BackendError> {
         let builder = FunctionBuilder::new(ir_function, builder_context);
-        let mut lowering = GlueLowering {
-            context,
-            builder,
-            trace_loops: 0,
-        };
+        let mut lowering = GlueLowering { context, builder };
         let entry = lowering.builder.create_block();
         lowering
             .builder
@@ -1145,159 +1103,6 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
             self.copy(copy, original, &layout);
         }
         self.builder.ins().store(flags, copy, destination, 0);
-        Ok(())
-    }
-
-    /// The drop glue of a `List<element>` at `list`: each element in index order, then the
-    /// buffer (D15 of `collections`).
-    fn drop_list(&mut self, element: &Type, list: Value) -> Result<(), BackendError> {
-        drop_list_elements(self.context, &mut self.builder, list, element)?;
-        let layout = self.layout(element)?;
-        let pointer = self.context.pointer;
-        let stride = self.builder.ins().iconst(pointer, i64::from(layout.size));
-        let align = self.builder.ins().iconst(pointer, i64::from(layout.align));
-        self.call_runtime("prism_rt_list_free", &[list, stride, align])?;
-        Ok(())
-    }
-
-    /// The clone glue of a `List<element>`: a buffer of exactly the source's size, holding a
-    /// bitwise copy of the elements when they own nothing, or a clone of each in order.
-    fn clone_list(
-        &mut self,
-        element: &Type,
-        destination: Value,
-        source: Value,
-    ) -> Result<(), BackendError> {
-        let pointer = self.context.pointer;
-        let flags = MemFlagsData::trusted();
-        let layout = self.layout(element)?;
-        let size_offset = ListField::Size.offset(pointer) as i32;
-        let size = self.builder.ins().load(pointer, flags, source, size_offset);
-        let stride = self.builder.ins().iconst(pointer, i64::from(layout.size));
-        let align = self.builder.ins().iconst(pointer, i64::from(layout.align));
-        self.call_runtime(
-            "prism_rt_list_with_capacity",
-            &[destination, size, stride, align],
-        )?;
-        let pointer_offset = ListField::Pointer.offset(pointer) as i32;
-        let target = self
-            .builder
-            .ins()
-            .load(pointer, flags, destination, pointer_offset);
-        if needs_glue(GlueKind::Clone, element, &self.context.file.types) {
-            let each = begin_element_loop(&mut self.builder, pointer, source, layout.size);
-            let offset = self
-                .builder
-                .ins()
-                .imul_imm_s(each.index, i64::from(layout.size));
-            let to = self.builder.ins().iadd(target, offset);
-            self.call_glue(GlueKind::Clone, element, &[to, each.address])?;
-            end_element_loop(&mut self.builder, each);
-        } else if layout.size > 0 {
-            let origin = self
-                .builder
-                .ins()
-                .load(pointer, flags, source, pointer_offset);
-            let bytes = self.builder.ins().imul(size, stride);
-            let config = self.context.module.target_config();
-            self.builder.call_memcpy(config, target, origin, bytes);
-        }
-        self.builder
-            .ins()
-            .store(flags, size, destination, size_offset);
-        Ok(())
-    }
-
-    /// The equality glue of a `List<element>`: equal sizes, then equal elements in order,
-    /// stopping at the first difference.
-    fn list_equality(
-        &mut self,
-        element: &Type,
-        left: Value,
-        right: Value,
-    ) -> Result<Value, BackendError> {
-        let pointer = self.context.pointer;
-        let flags = MemFlagsData::trusted();
-        let layout = self.layout(element)?;
-        let size_offset = ListField::Size.offset(pointer) as i32;
-        let left_size = self.builder.ins().load(pointer, flags, left, size_offset);
-        let right_size = self.builder.ins().load(pointer, flags, right, size_offset);
-        let same = self.builder.ins().icmp(IntCC::Equal, left_size, right_size);
-        let unequal = self.builder.create_block();
-        let compare = self.builder.create_block();
-        self.builder.ins().brif(same, compare, &[], unequal, &[]);
-        self.builder.switch_to_block(compare);
-        let pointer_offset = ListField::Pointer.offset(pointer) as i32;
-        let right_base = self
-            .builder
-            .ins()
-            .load(pointer, flags, right, pointer_offset);
-        let each = begin_element_loop(&mut self.builder, pointer, left, layout.size);
-        let offset = self
-            .builder
-            .ins()
-            .imul_imm_s(each.index, i64::from(layout.size));
-        let right_element = self.builder.ins().iadd(right_base, offset);
-        let equal = self.compare_elements(element, each.address, right_element)?;
-        let next = self.builder.create_block();
-        self.builder.ins().brif(equal, next, &[], unequal, &[]);
-        self.builder.switch_to_block(next);
-        end_element_loop(&mut self.builder, each);
-        let one = self.builder.ins().iconst(types::I8, 1);
-        self.builder.ins().return_(&[one]);
-        self.builder.switch_to_block(unequal);
-        Ok(self.builder.ins().iconst(types::I8, 0))
-    }
-
-    /// The index-of glue of a `List<element>`: the first index whose element equals the one at
-    /// `searched`, or -1.
-    fn list_index_of(
-        &mut self,
-        element: &Type,
-        list: Value,
-        searched: Value,
-    ) -> Result<Value, BackendError> {
-        let pointer = self.context.pointer;
-        let layout = self.layout(element)?;
-        let each = begin_element_loop(&mut self.builder, pointer, list, layout.size);
-        let equal = self.compare_elements(element, each.address, searched)?;
-        let found = self.builder.create_block();
-        let next = self.builder.create_block();
-        self.builder.ins().brif(equal, found, &[], next, &[]);
-        self.builder.switch_to_block(found);
-        self.builder.ins().return_(&[each.index]);
-        self.builder.switch_to_block(next);
-        end_element_loop(&mut self.builder, each);
-        Ok(self.builder.ins().iconst(types::I64, -1))
-    }
-
-    /// `==` of the two values of type `element` at `left` and `right`, as `==` of the element
-    /// type compares them.
-    fn compare_elements(
-        &mut self,
-        element: &Type,
-        left: Value,
-        right: Value,
-    ) -> Result<Value, BackendError> {
-        let left = element_value(&mut self.builder, self.context.pointer, element, left);
-        let right = element_value(&mut self.builder, self.context.pointer, element, right);
-        let mut functions = HashMap::new();
-        let mut comparison = Comparison::new(&mut self.builder, &mut *self.context, &mut functions);
-        comparison.equality(element, left, right)
-    }
-
-    /// Calls the runtime function `name` on `arguments`.
-    fn call_runtime(
-        &mut self,
-        name: &'static str,
-        arguments: &[Value],
-    ) -> Result<(), BackendError> {
-        let id = self.context.runtime_function(name)?;
-        let function = self
-            .context
-            .module
-            .declare_func_in_func(id, self.builder.func);
-        self.builder.ins().call(function, arguments);
         Ok(())
     }
 
@@ -1605,27 +1410,6 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
                 self.builder.switch_to_block(done);
                 Ok(())
             }
-            Type::List(element) => {
-                if !needs_trace(element, &self.context.file.types) {
-                    return Ok(());
-                }
-                // A loop in place, up to a few per function: Cranelift's time is quadratic in
-                // the loops one function holds in sequence, so a value with many lists traces
-                // the others through their own trace glue.
-                if self.trace_loops >= TRACE_INLINE_LOOPS {
-                    return self.call_glue(
-                        GlueKind::Trace,
-                        ty,
-                        &[address, visitor.visit, visitor.context],
-                    );
-                }
-                self.trace_loops += 1;
-                let layout = self.layout(element)?;
-                let each = begin_element_loop(&mut self.builder, pointer, address, layout.size);
-                self.trace_value(element, each.address, visitor)?;
-                end_element_loop(&mut self.builder, each);
-                Ok(())
-            }
             Type::Heap(contents) => {
                 let boxed = self.builder.ins().load(pointer, flags, address, 0);
                 self.call_glue(
@@ -1801,11 +1585,6 @@ pub fn hook_symbol(id: &prism_typed_tree::NominalId, arguments: &[Type], name: &
     crate::symbols::instance_symbol(&path, arguments)
 }
 
-/// How many loops over a list's elements one trace glue function writes in place; the lists
-/// beyond are traced by a call of their own trace glue. A struct of 4,096 lists of shares
-/// traced by 4,096 loops in one function took Cranelift 313 ms, 13 times the time of 1,024.
-const TRACE_INLINE_LOOPS: usize = 8;
-
 /// The symbol of the drop or trace glue of the contents of the open or abstract class `id`,
 /// with a slot, which the glue of a subclass in another unit calls (D13 of
 /// `interfaces-and-inheritance`): `<module>::<Class>#drop` and `#trace`.
@@ -1843,21 +1622,6 @@ enum Parts {
     IfNotNull(Member),
 }
 
-/// A loop over the elements of a list, between [`begin_element_loop`] and
-/// [`end_element_loop`]: the code between them runs once per element, in index order, with the
-/// element's index and address.
-pub(crate) struct ElementLoop {
-    header: Block,
-    done: Block,
-    /// The element's index, an `Int`.
-    pub index: Value,
-    /// The element's address.
-    pub address: Value,
-}
-
-/// Starts a loop over the elements of `stride` bytes of the list at `list`, whose size is read
-/// once, here (D15 of `collections`). Generated code is for 64-bit targets, where an `Int` is a
-/// pointer-sized word.
 /// Begins a shared access to the guarded field of type `ty` at `address` for glue that walks
 /// it while it may run Prism code (an `equals` operator, a clone hook), so that the code cannot
 /// replace the field under the walk; raises `field accessed while borrowed`, without a
@@ -1946,95 +1710,6 @@ pub(crate) fn end_glue_access<M: Module>(
     let end = context.module.declare_func_in_func(end, builder.func);
     builder.ins().call(end, &[position, next]);
     Ok(())
-}
-
-pub(crate) fn begin_element_loop(
-    builder: &mut FunctionBuilder<'_>,
-    pointer: ir::Type,
-    list: Value,
-    stride: u32,
-) -> ElementLoop {
-    let flags = MemFlagsData::trusted();
-    let size = builder
-        .ins()
-        .load(pointer, flags, list, ListField::Size.offset(pointer) as i32);
-    let header = builder.create_block();
-    builder.append_block_param(header, pointer);
-    let body = builder.create_block();
-    let done = builder.create_block();
-    let zero = builder.ins().iconst(pointer, 0);
-    builder.ins().jump(header, &[zero.into()]);
-    builder.switch_to_block(header);
-    let index = builder.block_params(header)[0];
-    let more = builder.ins().icmp(IntCC::SignedLessThan, index, size);
-    builder.ins().brif(more, body, &[], done, &[]);
-    builder.switch_to_block(body);
-    let base = builder.ins().load(
-        pointer,
-        flags,
-        list,
-        ListField::Pointer.offset(pointer) as i32,
-    );
-    let offset = builder.ins().imul_imm_s(index, i64::from(stride));
-    let address = builder.ins().iadd(base, offset);
-    ElementLoop {
-        header,
-        done,
-        index,
-        address,
-    }
-}
-
-/// Ends the loop `each`, continuing after it.
-pub(crate) fn end_element_loop(builder: &mut FunctionBuilder<'_>, each: ElementLoop) {
-    let next = builder.ins().iadd_imm_s(each.index, 1);
-    builder.ins().jump(each.header, &[next.into()]);
-    builder.switch_to_block(each.done);
-}
-
-/// Drops each element of the `List<element>` at `list` in index order, with the element's drop
-/// glue, when it owns storage: what dropping and clearing a list do (D15 of `collections`).
-pub(crate) fn drop_list_elements<M: Module>(
-    context: &mut UnitContext<'_, M>,
-    builder: &mut FunctionBuilder<'_>,
-    list: Value,
-    element: &Type,
-) -> Result<(), BackendError> {
-    let Some(glue) = context.glue(GlueKind::Drop, element)? else {
-        return Ok(());
-    };
-    let layout = context.layouts.layout(element).map_err(|construct| {
-        BackendError::new(format!(
-            "no layout for {}: {}",
-            element,
-            construct.description()
-        ))
-    })?;
-    let each = begin_element_loop(builder, context.pointer, list, layout.size);
-    let reference = context.glue_reference(glue, builder.func)?;
-    builder.ins().call(reference, &[each.address]);
-    end_element_loop(builder, each);
-    Ok(())
-}
-
-/// The value of type `ty` at `address`, as a comparison reads it: a scalar is loaded, a value in
-/// memory is its address.
-pub(crate) fn element_value(
-    builder: &mut FunctionBuilder<'_>,
-    pointer: ir::Type,
-    ty: &Type,
-    address: Value,
-) -> Compared {
-    match representation(ty, pointer) {
-        Some(Representation::Scalar(machine)) => Compared::Scalar(builder.ins().load(
-            machine,
-            MemFlagsData::trusted(),
-            address,
-            0,
-        )),
-        Some(Representation::Memory) => Compared::Memory(address),
-        Some(Representation::Empty) | None => Compared::Empty,
-    }
 }
 
 /// The trap that ends a block after a call that never returns; it is never reached.
@@ -2155,20 +1830,11 @@ mod tests {
             glue_symbol("main", GlueKind::Equals, &expr),
             "main#equals(main::Expr)"
         );
-        // Lists (D15 of `collections`).
-        let users = Type::List(Box::new(user));
+        let users = Type::list_of(user);
         assert_eq!(
             glue_symbol("main", GlueKind::Drop, &users),
-            "main#drop(List<lib/user::User>)"
+            "main#drop(prism/collections/list::List<lib/user::User>)"
         );
-        assert_eq!(
-            glue_symbol("main", GlueKind::IndexOf, &users),
-            "main#indexOf(List<lib/user::User>)"
-        );
-        // A list owns its buffer whatever its elements are.
-        assert!(owns_storage(
-            &Type::List(Box::new(Type::Int)),
-            &TypeTable::new()
-        ));
+        assert!(owns_storage(&Type::list_of(Type::Int), &TypeTable::new()));
     }
 }

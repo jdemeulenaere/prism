@@ -195,8 +195,6 @@ pub enum AbiType {
     Heap(Box<AbiType>),
     /// A share `Rc<T>` (D1 of `shared-references`).
     Rc(Box<AbiType>),
-    /// The built-in growable list `List<T>` (D2 of `collections`).
-    List(Box<AbiType>),
     /// A function type, possibly composable, with each parameter's kind (plain or `escaping`).
     /// With `receiver`, the first parameter is the receiver's borrow, `&T` for `T.() -> R` and
     /// `&mut T` for `mut T.() -> R` (D9 of `receiver-lambdas`).
@@ -226,7 +224,6 @@ impl AbiType {
     /// `/prism/collections/list`, the type of a vararg parameter (D12 of `kotlin-collections`).
     pub fn list_element(&self) -> Option<&AbiType> {
         match self {
-            AbiType::List(element) => Some(element),
             AbiType::Nominal {
                 kind: NominalKind::Interface,
                 module,
@@ -439,10 +436,7 @@ impl AbiType {
                 ret.hash_into(hasher);
             }
             AbiType::Range => hasher.write_u8(9),
-            AbiType::List(inner) => {
-                hasher.write_u8(11);
-                inner.hash_into(hasher);
-            }
+            // 11 was the built-in list ABI type, retired by `kotlin-collections`.
             AbiType::Rc(inner) => {
                 hasher.write_u8(13);
                 inner.hash_into(hasher);
@@ -511,7 +505,6 @@ impl fmt::Display for AbiType {
                 }
             }
             AbiType::Heap(inner) => write!(f, "Heap<{}>", inner),
-            AbiType::List(inner) => write!(f, "List<{}>", inner),
             AbiType::Rc(inner) => write!(f, "Rc<{}>", inner),
             AbiType::Fn {
                 compose,

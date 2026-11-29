@@ -609,7 +609,6 @@ impl TypeTable {
             },
             Type::Nullable(inner) => Type::Nullable(Box::new(self.written_classes(inner))),
             Type::Heap(inner) => Type::Heap(Box::new(self.written_classes(inner))),
-            Type::List(inner) => Type::List(Box::new(self.written_classes(inner))),
             Type::Struct { id, arguments } => Type::Struct {
                 id: id.clone(),
                 arguments: written(arguments),
@@ -1032,9 +1031,7 @@ impl TypeTable {
         while let Some(ty) = pending.pop() {
             match ty {
                 Type::Fn { .. } if functions => return true,
-                Type::Nullable(inner) | Type::Heap(inner) | Type::Rc(inner) | Type::List(inner) => {
-                    pending.push(*inner)
-                }
+                Type::Nullable(inner) | Type::Heap(inner) | Type::Rc(inner) => pending.push(*inner),
                 Type::Struct {
                     ref id,
                     ref arguments,
@@ -1184,7 +1181,6 @@ impl TypeTable {
             | Type::IntArray
             | Type::Heap(_)
             | Type::Rc(_)
-            | Type::List(_)
             | Type::Class { .. }
             | Type::Interface { .. }
             | Type::Any
@@ -1206,7 +1202,7 @@ impl TypeTable {
             | Type::Class { .. }
             | Type::Interface { .. }
             | Type::Any => true,
-            Type::Nullable(inner) | Type::Heap(inner) | Type::List(inner) => self.is_clone(inner),
+            Type::Nullable(inner) | Type::Heap(inner) => self.is_clone(inner),
             Type::Struct { id, arguments } | Type::Enum { id, arguments } => {
                 self.marker(id).is_some()
                     && self.marker_arguments_satisfy(id, arguments, |ty| self.is_clone(ty))
@@ -1288,9 +1284,6 @@ pub enum Type {
     /// The built-in shared owner `Rc<T>` (D1 of `shared-references`): one of the counted shares
     /// of a value, whose contents read like a shared reference's referent.
     Rc(Box<Type>),
-    /// The built-in growable list `List<T>` (D2 of `collections`): a single owner of a buffer of
-    /// elements, and an indirection, like `Heap<T>`.
-    List(Box<Type>),
     /// Nominal struct type, with one argument per type parameter of a generic struct. Its fields
     /// live in the checker's type table.
     Struct { id: NominalId, arguments: Vec<Type> },
@@ -1599,8 +1592,7 @@ impl Type {
             Type::Reference { inner, .. }
             | Type::Nullable(inner)
             | Type::Heap(inner)
-            | Type::Rc(inner)
-            | Type::List(inner) => inner.mentions_class(),
+            | Type::Rc(inner) => inner.mentions_class(),
             Type::Struct { arguments, .. } | Type::Enum { arguments, .. } => {
                 arguments.iter().any(Type::mentions_class)
             }
@@ -1639,7 +1631,6 @@ impl Type {
             Type::Nullable(inner) => inner.lowered_classes().nullable(),
             Type::Heap(inner) => Type::Heap(Box::new(inner.lowered_classes())),
             Type::Rc(inner) => Type::Rc(Box::new(inner.lowered_classes())),
-            Type::List(inner) => Type::List(Box::new(inner.lowered_classes())),
             Type::Struct { id, arguments } => Type::Struct {
                 id: id.clone(),
                 arguments: lower(arguments),
@@ -1743,7 +1734,6 @@ impl Type {
             Type::Nullable(inner) => inner.substitute(arguments).nullable(),
             Type::Heap(inner) => Type::Heap(Box::new(inner.substitute(arguments))),
             Type::Rc(inner) => Type::Rc(Box::new(inner.substitute(arguments))),
-            Type::List(inner) => Type::List(Box::new(inner.substitute(arguments))),
             Type::Struct { id, arguments: own } => Type::Struct {
                 id: id.clone(),
                 arguments: own.iter().map(|ty| ty.substitute(arguments)).collect(),
@@ -1793,8 +1783,7 @@ impl Type {
             Type::Reference { inner, .. }
             | Type::Nullable(inner)
             | Type::Heap(inner)
-            | Type::Rc(inner)
-            | Type::List(inner) => inner.collect_nominal_ids(out),
+            | Type::Rc(inner) => inner.collect_nominal_ids(out),
             Type::Fn { params, ret, .. } => {
                 for param in params {
                     param.collect_nominal_ids(out);
@@ -1812,8 +1801,7 @@ impl Type {
             Type::Reference { inner, .. }
             | Type::Nullable(inner)
             | Type::Heap(inner)
-            | Type::Rc(inner)
-            | Type::List(inner) => inner.mentions_parameter(),
+            | Type::Rc(inner) => inner.mentions_parameter(),
             Type::Struct { arguments, .. }
             | Type::Enum { arguments, .. }
             | Type::Class { arguments, .. }
@@ -1838,7 +1826,6 @@ impl Type {
             Type::Nullable(inner) => map(inner).nullable(),
             Type::Heap(inner) => Type::Heap(Box::new(map(inner))),
             Type::Rc(inner) => Type::Rc(Box::new(map(inner))),
-            Type::List(inner) => Type::List(Box::new(map(inner))),
             Type::Struct { id, arguments } => Type::Struct {
                 id: id.clone(),
                 arguments: arguments.iter().map(map).collect(),
@@ -1881,8 +1868,7 @@ impl Type {
             Type::Reference { inner, .. }
             | Type::Nullable(inner)
             | Type::Heap(inner)
-            | Type::Rc(inner)
-            | Type::List(inner) => inner.mentions_function_parameter(),
+            | Type::Rc(inner) => inner.mentions_function_parameter(),
             Type::Struct { arguments, .. }
             | Type::Enum { arguments, .. }
             | Type::Class { arguments, .. }
@@ -1905,8 +1891,7 @@ impl Type {
             Type::Reference { inner, .. }
             | Type::Nullable(inner)
             | Type::Heap(inner)
-            | Type::Rc(inner)
-            | Type::List(inner) => inner.mentions_parameter_outside_functions(),
+            | Type::Rc(inner) => inner.mentions_parameter_outside_functions(),
             Type::Struct { arguments, .. }
             | Type::Enum { arguments, .. }
             | Type::Class { arguments, .. }
@@ -1922,7 +1907,7 @@ impl Type {
     pub fn reference_outside_functions(&self) -> Option<&Type> {
         match self {
             Type::Reference { .. } => Some(self),
-            Type::Nullable(inner) | Type::Heap(inner) | Type::Rc(inner) | Type::List(inner) => {
+            Type::Nullable(inner) | Type::Heap(inner) | Type::Rc(inner) => {
                 inner.reference_outside_functions()
             }
             Type::Struct { arguments, .. }
@@ -1980,9 +1965,7 @@ impl Type {
                 },
             ) => inner.converts_in_place(target) && target.converts_in_place(inner),
             (Type::Nullable(inner), Type::Nullable(target)) => inner.converts_in_place(target),
-            (Type::Heap(inner), Type::Heap(target))
-            | (Type::Rc(inner), Type::Rc(target))
-            | (Type::List(inner), Type::List(target)) => {
+            (Type::Heap(inner), Type::Heap(target)) | (Type::Rc(inner), Type::Rc(target)) => {
                 inner.converts_in_place(target) && target.converts_in_place(inner)
             }
             (
@@ -2114,7 +2097,6 @@ impl Type {
             | Type::Nothing
             | Type::Reference { .. }
             | Type::Heap(_)
-            | Type::List(_)
             | Type::Struct { .. }
             | Type::Enum { .. }
             | Type::Opaque(_)
@@ -2174,7 +2156,6 @@ impl Type {
             | Type::EnumClass(id) => format!("{}.{}", id.module, id.name),
             Type::Opaque(name) => name.clone(),
             Type::Unit => "Unit".to_string(),
-            Type::List(_) => "List".to_string(),
             other => other.to_string(),
         }
     }
@@ -2205,7 +2186,6 @@ impl Type {
             Type::Nullable(inner) => format!("{}?", inner.qualified()),
             Type::Heap(inner) => format!("Heap<{}>", inner.qualified()),
             Type::Rc(inner) => format!("Rc<{}>", inner.qualified()),
-            Type::List(inner) => format!("List<{}>", inner.qualified()),
             Type::Fn {
                 is_compose,
                 receiver,
@@ -2245,7 +2225,6 @@ impl fmt::Display for Type {
             Type::Nullable(inner) => write!(f, "{}?", inner),
             Type::Heap(inner) => write!(f, "Heap<{}>", inner),
             Type::Rc(inner) => write!(f, "Rc<{}>", inner),
-            Type::List(inner) => write!(f, "List<{}>", inner),
             Type::Struct { id, arguments }
             | Type::Enum { id, arguments }
             | Type::Class { id, arguments }
@@ -2390,7 +2369,6 @@ mod tests {
             Type::Unit,
             Type::Nothing,
             Type::Heap(Box::new(Type::Int)),
-            Type::List(Box::new(Type::Int)),
             reference(false, Type::Double),
             function(Vec::new(), Type::Unit),
             Type::Parameter(TypeParameter {
@@ -2412,11 +2390,8 @@ mod tests {
             Vec::new(),
             Type::Unit
         ))))));
-        // A share of a struct or of a list never does: nothing stored there holds a borrow.
-        assert!(!types.carries_loans(&share(Type::List(Box::new(function(
-            Vec::new(),
-            Type::Unit
-        ))))));
+        // A share of a plain struct or a list interface never does: nothing stored there holds a borrow.
+        assert!(!types.carries_loans(&share(Type::list_of(function(Vec::new(), Type::Unit)))));
         assert!(!types.carries_loans(&Type::Any));
     }
 
@@ -2653,13 +2628,19 @@ mod tests {
     }
 
     #[test]
-    fn lists_render_substitute_and_follow_their_elements_markers() {
+    fn list_interface_renders_substitutes_and_is_clone() {
         let table = TypeTable::with_builtins();
         let t = parameter(0, "T", None);
-        let list = |element: Type| Type::List(Box::new(element));
+        let list = Type::list_of;
         assert_eq!(list(Type::Int.nullable()).to_string(), "List<Int?>");
-        assert_eq!(list(list(Type::String)).qualified(), "List<List<String>>");
-        assert_eq!(list(t.clone()).receiver_constructor(), "List");
+        assert_eq!(
+            list(list(Type::String)).qualified(),
+            "prism/collections/list::List<prism/collections/list::List<String>>"
+        );
+        assert_eq!(
+            list(t.clone()).receiver_constructor(),
+            "prism/collections/list.List"
+        );
         assert_eq!(
             list(t.clone()).substitute(&[Type::String]),
             list(Type::String)
@@ -2668,13 +2649,10 @@ mod tests {
         assert!(list(reference(false, Type::Int))
             .reference_outside_functions()
             .is_some());
-        // Never `Copy`; `Clone` exactly when the element is.
+        // Never `Copy`; always `Clone` as a shared interface value.
         assert!(!table.is_copy(&list(Type::Int)));
         assert!(table.is_clone(&list(Type::Int)) && table.is_clone(&list(Type::String)));
-        assert!(!table.is_clone(&list(Type::function(false, Vec::new(), Type::Unit))));
-        assert!(!table.is_clone(&list(t)));
-        // Invariant: a list never converts to a list of another element type.
-        assert!(!list(Type::Int).converts_in_place(&list(Type::Int.nullable())));
+        assert!(table.is_clone(&list(t)));
     }
 
     #[test]

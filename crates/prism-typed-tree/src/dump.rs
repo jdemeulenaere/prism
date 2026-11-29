@@ -379,7 +379,6 @@ impl Printer<'_> {
             ExpressionKind::TopLevelValue(path) => format!("value {}", path),
             ExpressionKind::Field { index, name, .. } => format!("field {} {}", index, name),
             ExpressionKind::Deref { .. } => "deref".to_string(),
-            ExpressionKind::Index { .. } => "index".to_string(),
             ExpressionKind::NonNullPayload { .. } => "payload".to_string(),
             ExpressionKind::SmartCast { .. } => "smart cast".to_string(),
             ExpressionKind::PropertyPayload { checked: true, .. } => "checked property".to_string(),
@@ -598,10 +597,6 @@ impl Printer<'_> {
             | ExpressionKind::Continue { .. } => {}
             ExpressionKind::Field { base, .. } => self.expression(*base, depth, ""),
             ExpressionKind::Deref { pointer } => self.expression(*pointer, depth, ""),
-            ExpressionKind::Index { base, index } => {
-                self.expression(*base, depth, "base");
-                self.expression(*index, depth, "index");
-            }
             ExpressionKind::NonNullPayload { nullable } => self.expression(*nullable, depth, ""),
             ExpressionKind::SmartCast { place } => self.expression(*place, depth, ""),
             ExpressionKind::PropertyPayload { storage, .. } => self.expression(*storage, depth, ""),
@@ -879,12 +874,6 @@ impl Printer<'_> {
                 match iteration {
                     ForIteration::Range => self.expression(*iterable, depth + 1, "range"),
                     ForIteration::String => self.expression(*iterable, depth + 1, "string"),
-                    ForIteration::List { mutable: false } => {
-                        self.expression(*iterable, depth + 1, "list")
-                    }
-                    ForIteration::List { mutable: true } => {
-                        self.expression(*iterable, depth + 1, "mutable list")
-                    }
                     ForIteration::Cursor(protocol) => {
                         let label = if protocol.mutable {
                             "mutable cursor"

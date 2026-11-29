@@ -592,7 +592,7 @@ impl<'a> Pass<'a> {
             ExpressionKind::Binary { operator, .. } => {
                 matches!(operator, BinaryOperator::Divide | BinaryOperator::Remainder)
             }
-            ExpressionKind::Index { .. } | ExpressionKind::TopLevelValue(_) => true,
+            ExpressionKind::TopLevelValue(_) => true,
             ExpressionKind::Coerce { kind, .. } => {
                 matches!(kind, CoercionKind::Unbox | CoercionKind::UnboxOrNull)
             }

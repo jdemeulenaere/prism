@@ -16,8 +16,7 @@ use crate::errors::{
     prism_rt_fatal, prism_rt_raise, prism_rt_raise_class_cast,
     prism_rt_raise_concurrent_modification, prism_rt_raise_illegal_argument,
     prism_rt_raise_illegal_state, prism_rt_raise_index_out_of_bounds,
-    prism_rt_raise_index_out_of_bounds_message, prism_rt_raise_list_empty,
-    prism_rt_raise_list_index, prism_rt_raise_no_such_element,
+    prism_rt_raise_index_out_of_bounds_message, prism_rt_raise_no_such_element,
     prism_rt_raise_unsupported_operation,
 };
 use crate::function_value::{
@@ -25,10 +24,6 @@ use crate::function_value::{
     prism_rt_closure_drop, prism_rt_closure_equals, prism_rt_closure_hash, prism_rt_closure_move,
     prism_rt_closure_promote, prism_rt_closure_share, prism_rt_closure_text,
     prism_rt_closure_trace, prism_rt_function_value_equals, prism_rt_function_value_equals_at,
-};
-use crate::list::{
-    prism_rt_list_close_gap, prism_rt_list_free, prism_rt_list_grow, prism_rt_list_open_gap,
-    prism_rt_list_reverse, prism_rt_list_with_capacity,
 };
 use crate::object::{
     prism_rt_object_allocate, prism_rt_object_allocate_zeroed, prism_rt_object_release,
@@ -170,14 +165,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         never_returns: true,
         raises: false,
     },
-    RuntimeFunction {
-        name: "prism_rt_raise_list_index",
-        address: RuntimeAddress(prism_rt_raise_list_index as *const u8),
-        parameters: &[I64, I64, Pointer],
-        result: None,
-        never_returns: true,
-        raises: false,
-    },
     // The errors of collections (D10 of `kotlin-collections`), raised by the library's classes
     // through private `@TrackCaller` externals.
     RuntimeFunction {
@@ -289,14 +276,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         raises: true,
     },
     RuntimeFunction {
-        name: "prism_rt_raise_list_empty",
-        address: RuntimeAddress(prism_rt_raise_list_empty as *const u8),
-        parameters: &[Pointer],
-        result: None,
-        never_returns: true,
-        raises: false,
-    },
-    RuntimeFunction {
         name: "prism_rt_raise_class_cast",
         address: RuntimeAddress(prism_rt_raise_class_cast as *const u8),
         parameters: &[I64, Pointer, Pointer, Pointer, Pointer],
@@ -349,54 +328,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         address: RuntimeAddress(prism_rt_reallocate as *const u8),
         parameters: &[Pointer, Pointer, Pointer, Pointer],
         result: Some(Pointer),
-        never_returns: false,
-        raises: false,
-    },
-    RuntimeFunction {
-        name: "prism_rt_list_with_capacity",
-        address: RuntimeAddress(prism_rt_list_with_capacity as *const u8),
-        parameters: &[Pointer, Pointer, Pointer, Pointer],
-        result: None,
-        never_returns: false,
-        raises: false,
-    },
-    RuntimeFunction {
-        name: "prism_rt_list_grow",
-        address: RuntimeAddress(prism_rt_list_grow as *const u8),
-        parameters: &[Pointer, Pointer, Pointer],
-        result: None,
-        never_returns: false,
-        raises: false,
-    },
-    RuntimeFunction {
-        name: "prism_rt_list_open_gap",
-        address: RuntimeAddress(prism_rt_list_open_gap as *const u8),
-        parameters: &[Pointer, I64, Pointer, Pointer],
-        result: Some(Pointer),
-        never_returns: false,
-        raises: false,
-    },
-    RuntimeFunction {
-        name: "prism_rt_list_close_gap",
-        address: RuntimeAddress(prism_rt_list_close_gap as *const u8),
-        parameters: &[Pointer, Pointer, Pointer],
-        result: None,
-        never_returns: false,
-        raises: false,
-    },
-    RuntimeFunction {
-        name: "prism_rt_list_reverse",
-        address: RuntimeAddress(prism_rt_list_reverse as *const u8),
-        parameters: &[Pointer, Pointer],
-        result: None,
-        never_returns: false,
-        raises: false,
-    },
-    RuntimeFunction {
-        name: "prism_rt_list_free",
-        address: RuntimeAddress(prism_rt_list_free as *const u8),
-        parameters: &[Pointer, Pointer, Pointer],
-        result: None,
         never_returns: false,
         raises: false,
     },
@@ -1264,7 +1195,6 @@ mod tests {
             include_str!("string/convert.rs"),
             include_str!("string/template.rs"),
             include_str!("string/library.rs"),
-            include_str!("list.rs"),
             include_str!("array.rs"),
             include_str!("stack.rs"),
             include_str!("process.rs"),

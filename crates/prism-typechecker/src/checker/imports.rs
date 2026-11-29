@@ -10,7 +10,7 @@ use super::extensions::{Extension, ReceiverKey};
 use super::names::is_built_in_type;
 use super::ownership::{HEAP, RC};
 use super::structs::FieldVisibilities;
-use super::{operator_declarations, properties, TypeChecker, LIST};
+use super::{operator_declarations, properties, TypeChecker};
 use crate::scope::{Mutability, Symbol};
 use crate::types::{type_from_abi, type_parameters_from_abi, NominalId, Type, TypeDef};
 use prism_abi::{AbiType, ExportedSymbol, FileAbi, FunctionKind};
@@ -23,7 +23,6 @@ use prism_typed_tree::DeclarationPath;
 fn abi_constructor_name(ty: &AbiType) -> String {
     match ty {
         AbiType::Nominal { name, .. } | AbiType::Unbound { name, .. } => name.clone(),
-        AbiType::List(_) => LIST.to_string(),
         AbiType::Heap(_) => HEAP.to_string(),
         AbiType::Rc(_) => RC.to_string(),
         AbiType::Prim(prism_abi::PrimKind::Double) => "Double".to_string(),
@@ -111,7 +110,6 @@ impl TypeChecker {
             AbiType::Nullable(inner)
             | AbiType::Heap(inner)
             | AbiType::Rc(inner)
-            | AbiType::List(inner)
             | AbiType::Ref { inner, .. } => self.note_named_only_types(inner),
             AbiType::Fn { params, ret, .. } => {
                 params

@@ -319,8 +319,7 @@ fn qualify_nested_names(ty: &mut AbiType, qualified: &str, bind: &NameBinder) {
         AbiType::Nullable(inner)
         | AbiType::Ref { inner, .. }
         | AbiType::Heap(inner)
-        | AbiType::Rc(inner)
-        | AbiType::List(inner) => qualify_nested_names(inner, qualified, bind),
+        | AbiType::Rc(inner) => qualify_nested_names(inner, qualified, bind),
         AbiType::Fn { params, ret, .. } => {
             params
                 .iter_mut()

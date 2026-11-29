@@ -609,10 +609,6 @@ impl<'a> Rewriter<'a> {
                 // A part reached through a `var` field may be written through any reference
                 // (D10 of `mutable-fields-through-references`).
                 if self.sources.get(&borrowed.local) == Some(&Source::TopLevelReference)
-                    && !borrowed
-                        .projections
-                        .iter()
-                        .any(|projection| matches!(projection, Projection::Index(_)))
                     && !crosses_var_field(&self.body, self.types, borrowed)
                 {
                     Some(Source::Static)
@@ -1463,11 +1459,6 @@ pub(crate) fn renumber_locals(body: &mut Body, first: usize, by: usize) {
     };
     fn place(place: &mut Place, shift: &impl Fn(&mut LocalId)) {
         shift(&mut place.local);
-        for projection in &mut place.projections {
-            if let Projection::Index(local) = projection {
-                shift(local);
-            }
-        }
     }
     fn operand(operand: &mut Operand, shift: &impl Fn(&mut LocalId)) {
         match operand {

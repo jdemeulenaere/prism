@@ -744,10 +744,6 @@ pub enum Projection {
     /// Payload `field` of variant `variant` of an enum, typed with the enum's type arguments
     /// substituted (D15 of `payload-patterns`). Payloads of different variants share storage.
     VariantField { variant: usize, field: usize },
-    /// The element of a `List<T>` at the index held in the `Int` local, which is never moved
-    /// out of (D16 of `collections`). A string is never indexed: its character is computed by
-    /// the built-in `get` (D5 of `runtime-strings-and-drops`).
-    Index(LocalId),
 }
 
 /// A value read by an rvalue or a terminator. An operand that reads a place records the span of

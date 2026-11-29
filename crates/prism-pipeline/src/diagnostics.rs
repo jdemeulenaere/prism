@@ -994,11 +994,7 @@ pub fn format_type_error(path: &Path, source: Option<&str>, err: &TypeError) -> 
                 Type::Parameter(parameter) => {
                     format!("add the bound '<{} : Clone>'", parameter.name)
                 }
-                Type::List(element) => format!(
-                    "a list is 'Clone' exactly when its elements are, and '{}' is not 'Clone'",
-                    element
-                ),
-                _ => "only 'Copy' and 'Clone' types, 'String', 'Rc' shares, and nullables, 'Heap' and 'List' of them can be cloned".to_string(),
+                _ => "only 'Copy' and 'Clone' types, 'String', 'Rc' shares, and nullables and 'Heap' of them can be cloned".to_string(),
             };
             out.push_str(&format!("   = help: {}\n", help));
         }

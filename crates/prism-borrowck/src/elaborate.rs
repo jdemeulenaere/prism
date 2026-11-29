@@ -410,11 +410,7 @@ pub(crate) fn verify_body(body: &Body, types: &TypeTable) -> Vec<String> {
 /// through an address (D10 of `codegen-aggregates`).
 fn is_in_memory(ty: &Type) -> bool {
     match ty {
-        Type::Struct { .. }
-        | Type::Enum { .. }
-        | Type::Fn { .. }
-        | Type::String
-        | Type::List(_) => true,
+        Type::Struct { .. } | Type::Enum { .. } | Type::Fn { .. } | Type::String => true,
         Type::Nullable(inner) => !matches!(
             inner.as_ref(),
             Type::Reference { .. } | Type::Heap(_) | Type::Rc(_) | Type::Any

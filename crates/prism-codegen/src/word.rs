@@ -76,7 +76,7 @@ pub(crate) fn glue_function(kind: GlueKind) -> Option<&'static str> {
         GlueKind::Drop => Some(RELEASE_AT),
         GlueKind::Clone => Some(CLONE_AT),
         GlueKind::Equals => Some(EQUALS_AT),
-        GlueKind::IndexOf | GlueKind::Trace => None,
+        GlueKind::Trace => None,
     }
 }
 
@@ -311,7 +311,6 @@ mod tests {
         for ty in [
             Type::Unit,
             Type::Heap(Box::new(Type::Int)),
-            Type::List(Box::new(Type::Any)),
             Type::Nullable(Box::new(Type::Int)),
         ] {
             assert_eq!(word_form(&ty, Some(types::I64)), None, "{}", ty);

@@ -195,23 +195,6 @@ impl TypeChecker {
             }
             (ExprKind::Index { .. }, _) => {
                 let (node, writable) = self.with_origin(Origin::Value, |c| c.infer_place(target));
-                if matches!(self.builder.kind(node), ExpressionKind::Index { .. }) {
-                    // An element of a list (D7 of `collections`).
-                    let element_ty = self.ty(node);
-                    if !writable {
-                        self.errors.push(TypeError::ImmutabilityViolation {
-                            message: format!(
-                                "cannot assign to '{}': the list is not a mutable place (a 'val' binding or field, or reached through a shared '&' borrow)",
-                                target
-                            ),
-                            span,
-                            help: Some(
-                                "a list is changed through a 'var' or a '&mut'".to_string(),
-                            ),
-                        });
-                    }
-                    return (node, element_ty, writable);
-                }
                 // An element through a `get` returning a borrow (D9 of `operator-conventions`).
                 if matches!(self.builder.kind(node), ExpressionKind::Deref { .. }) {
                     let element_ty = self.ty(node);

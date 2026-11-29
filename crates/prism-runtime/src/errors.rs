@@ -381,28 +381,6 @@ pub unsafe extern "C" fn prism_rt_raise_concurrent_modification(location: *const
     crate::unwind::raise(word)
 }
 
-/// Raises "list index <i> out of range for size <n>" at `location`.
-///
-/// # Safety
-///
-/// As for [`prism_rt_raise`].
-#[no_mangle]
-pub unsafe extern "C" fn prism_rt_raise_list_index(
-    index: i64,
-    size: i64,
-    location: *const Location,
-) -> ! {
-    let word = make(
-        PanicKind::ListIndexOutOfRange,
-        0,
-        std::ptr::null(),
-        0,
-        [index as u64, size as u64],
-        location,
-    );
-    crate::unwind::raise(word)
-}
-
 /// Raises "string index <i> out of range for length <n>" at `location`.
 ///
 /// # Safety
@@ -487,24 +465,6 @@ pub(crate) unsafe fn raise_number_format(text: *mut u8, location: *const Locatio
     )
 }
 
-/// Raises "removeLast() on an empty list" at `location`.
-///
-/// # Safety
-///
-/// As for [`prism_rt_raise`].
-#[no_mangle]
-pub unsafe extern "C" fn prism_rt_raise_list_empty(location: *const Location) -> ! {
-    let word = make(
-        PanicKind::EmptyList,
-        0,
-        std::ptr::null(),
-        0,
-        [0; 2],
-        location,
-    );
-    crate::unwind::raise(word)
-}
-
 /// Raises the error of a failed cast of `word` to the type named `name`, tested against
 /// `descriptor` or null, at `location` (D5). What the word held is recorded now, as a
 /// descriptor or an immediate, so that the error holds no reference to the object.
@@ -585,10 +545,6 @@ pub unsafe fn report_text(word: ErrorWord) -> String {
     let kind = PanicKind::from_code(error.kind).unwrap_or(PanicKind::Unreachable);
     let static_text = text(error.text, error.text_length);
     let detail = match kind {
-        PanicKind::ListIndexOutOfRange => format!(
-            "{} out of range for size {}",
-            error.words[0] as i64, error.words[1] as i64
-        ),
         PanicKind::StringIndexOutOfRange => format!(
             "{} out of range for length {}",
             error.words[0] as i64, error.words[1] as i64
@@ -752,7 +708,7 @@ mod tests {
             );
             crate::object::prism_rt_object_release(word.0 as *mut u8);
             let word = make(
-                PanicKind::ListIndexOutOfRange,
+                PanicKind::IndexOutOfBounds,
                 0,
                 std::ptr::null(),
                 0,
@@ -761,7 +717,7 @@ mod tests {
             );
             assert_eq!(
                 report_text(word),
-                "panic: list index -1 out of range for size 4\n  at main.prism:3:9\n"
+                "panic: IndexOutOfBoundsException: Index -1 out of bounds for length 4\n  at main.prism:3:9\n"
             );
             crate::object::prism_rt_object_release(word.0 as *mut u8);
         }

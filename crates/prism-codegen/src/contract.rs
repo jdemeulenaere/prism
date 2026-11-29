@@ -138,10 +138,7 @@ impl<'t> TypeFingerprints<'t> {
                 hasher.write_u8(10);
                 self.hash_type(inner, stack, cycles, hasher)
             }
-            Type::List(inner) => {
-                hasher.write_u8(11);
-                self.hash_type(inner, stack, cycles, hasher)
-            }
+            // Tag 11 was the built-in list type, retired by `kotlin-collections`.
             // A share differs from a box in its glue (D5 of `shared-references`).
             Type::Rc(inner) => {
                 hasher.write_u8(18);

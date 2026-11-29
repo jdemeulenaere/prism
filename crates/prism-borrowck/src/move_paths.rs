@@ -229,9 +229,7 @@ impl MoveData {
                 }
                 // Nothing moves out of a payload except by a destructuring of its whole value
                 // (D16 of `payload-patterns`), so a variant's payload folds into its enum.
-                Projection::Payload | Projection::VariantField { .. } | Projection::Index(_) => {
-                    return (path, false)
-                }
+                Projection::Payload | Projection::VariantField { .. } => return (path, false),
                 Projection::Deref => return (path, true),
             }
         }

@@ -1320,7 +1320,7 @@ mod tests {
     /// position.
     #[test]
     fn parameter_types_compare_as_declared() {
-        let list = Type::List(Box::new(Type::Int));
+        let list = Type::list_of(Type::Int);
         let vararg = overload("sum", vec![list.clone()]).with_vararg(Some(0));
         let plain = overload("sum", vec![list]);
         assert!(!vararg.same_parameter_types(&plain));

@@ -505,10 +505,7 @@ impl Codec for Type {
                 encoder.u8(9);
                 inner.encode(encoder);
             }
-            Type::List(inner) => {
-                encoder.u8(10);
-                inner.encode(encoder);
-            }
+            // Tag 10 was the built-in list type, retired by `kotlin-collections`.
             Type::Rc(inner) => {
                 encoder.u8(20);
                 inner.encode(encoder);
@@ -585,7 +582,7 @@ impl Codec for Type {
             },
             8 => Type::Nullable(decoder.decode()?),
             9 => Type::Heap(decoder.decode()?),
-            10 => Type::List(decoder.decode()?),
+            // Tag 10 was the built-in list type, retired by `kotlin-collections`.
             20 => Type::Rc(decoder.decode()?),
             11 => Type::Struct {
                 id: decoder.decode()?,
@@ -1013,8 +1010,9 @@ impl Codec for UnaryOperator {
 /// `core-library-in-prism`), and 21 to 24 (`composition`, `setContent`, `recompose`, `dump`),
 /// 27 (`currentRecomposeScope`), 28 (`invalidate`), 34 (`SideEffect`), 35 (`Node`), 36
 /// (`LeafNode`) and 37 (`runApp`), now written in Prism (D13 of `compose-library-in-prism`),
-/// and 29 (`mutableStateOf`), 30 (`value`) and 32 (`update`), now written in Prism (D8 of
-/// `library-state`).
+/// 29 (`mutableStateOf`), 30 (`value`) and 32 (`update`), now written in Prism (D8 of
+/// `library-state`), and 9 and 13..=20 (`ListSize`..`ListClear`), retired with the built-in list
+/// type by `kotlin-collections`.
 impl Codec for BuiltinFunction {
     fn encode(&self, encoder: &mut Encoder) {
         encoder.u8(match self {
@@ -1026,15 +1024,7 @@ impl Codec for BuiltinFunction {
             BuiltinFunction::HeapAllocate => 6,
             BuiltinFunction::Unbox => 7,
             BuiltinFunction::VarargList => 8,
-            BuiltinFunction::ListSize => 9,
-            BuiltinFunction::ListContains => 13,
-            BuiltinFunction::ListIndexOf => 14,
-            BuiltinFunction::ListAdd => 15,
-            BuiltinFunction::ListInsert => 16,
-            BuiltinFunction::ListRemoveAt => 17,
-            BuiltinFunction::ListRemoveLast => 18,
-            BuiltinFunction::ListReverse => 19,
-            BuiltinFunction::ListClear => 20,
+            // Tags 9 and 13..=20 were the built-in list operations, retired by `kotlin-collections`.
             BuiltinFunction::Remember => 25,
             BuiltinFunction::Key => 26,
             BuiltinFunction::RangeContains => 40,
@@ -1082,15 +1072,7 @@ impl Codec for BuiltinFunction {
             6 => BuiltinFunction::HeapAllocate,
             7 => BuiltinFunction::Unbox,
             8 => BuiltinFunction::VarargList,
-            9 => BuiltinFunction::ListSize,
-            13 => BuiltinFunction::ListContains,
-            14 => BuiltinFunction::ListIndexOf,
-            15 => BuiltinFunction::ListAdd,
-            16 => BuiltinFunction::ListInsert,
-            17 => BuiltinFunction::ListRemoveAt,
-            18 => BuiltinFunction::ListRemoveLast,
-            19 => BuiltinFunction::ListReverse,
-            20 => BuiltinFunction::ListClear,
+            // Tags 9 and 13..=20 were the built-in list operations, retired by `kotlin-collections`.
             25 => BuiltinFunction::Remember,
             26 => BuiltinFunction::Key,
             40 => BuiltinFunction::RangeContains,
@@ -1402,11 +1384,7 @@ impl Codec for Projection {
                 encoder.u8(3);
                 variant.encode(encoder);
                 field.encode(encoder);
-            }
-            Projection::Index(local) => {
-                encoder.u8(4);
-                local.encode(encoder);
-            }
+            } // Tag 4 was the built-in list index projection, retired by `kotlin-collections`.
         }
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -1418,7 +1396,7 @@ impl Codec for Projection {
                 variant: decoder.decode()?,
                 field: decoder.decode()?,
             },
-            4 => Projection::Index(decoder.decode()?),
+            // Tag 4 was the built-in list index projection, retired by `kotlin-collections`.
             _ => return None,
         })
     }
@@ -2549,7 +2527,7 @@ mod tests {
             params: vec![
                 Type::Reference {
                     mutable: true,
-                    inner: Box::new(Type::List(Box::new(Type::Parameter(parameter)))),
+                    inner: Box::new(Type::list_of(Type::Parameter(parameter))),
                 },
                 Type::Nullable(Box::new(Type::Struct {
                     id: NominalId::new("lib/box", "Box"),

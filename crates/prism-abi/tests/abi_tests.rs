@@ -329,7 +329,10 @@ mod tests {
         // Since the flag day of `kotlin-collections`, `List` is the interface of a member file,
         // bound like any name (here, with no import, unbound).
         let ints = extract("public fun f(xs: List<Int>): Int = 1\n");
-        assert!(!matches!(first_param(&ints), AbiType::List(_)));
+        assert!(matches!(
+            first_param(&ints),
+            AbiType::Unbound { name, .. } if name == "List"
+        ));
         assert_eq!(first_param(&ints).to_string(), "List<Int>");
         let nullable = extract("public fun f(xs: List<Int?>): Int = 1\n");
         assert_eq!(first_param(&nullable).to_string(), "List<Int?>");

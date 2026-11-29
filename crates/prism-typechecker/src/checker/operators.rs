@@ -1304,7 +1304,6 @@ impl TypeChecker {
                     optional |= self.is_var_field(base, index);
                     id = base
                 }
-                ExpressionKind::Index { base, .. } => id = base,
                 ExpressionKind::NonNullPayload { nullable } => id = nullable,
                 ExpressionKind::SmartCast { place } => id = place,
                 ExpressionKind::Deref { .. } => {
@@ -1373,7 +1372,6 @@ impl TypeChecker {
                     }
                     id = *base
                 }
-                ExpressionKind::Index { base, .. } => id = *base,
                 ExpressionKind::NonNullPayload { nullable } => id = *nullable,
                 ExpressionKind::SmartCast { place } => id = *place,
                 ExpressionKind::Deref { .. } => {
@@ -1457,7 +1455,7 @@ impl TypeChecker {
         let receiver_ty = self.ty(receiver);
         let has_set = !matches!(
             super::ownership::peel_indirection(&receiver_ty),
-            Type::List(_) | Type::String | Type::Error
+            Type::String | Type::Error
         ) && {
             let mut layers = Vec::new();
             !matches!(

@@ -40,7 +40,6 @@ mod enum_class;
 pub mod errors;
 mod function_value;
 mod functions;
-mod list;
 mod object;
 mod output;
 mod panic;
@@ -81,11 +80,6 @@ pub use function_value::{
 };
 pub use functions::{
     runtime_function, RuntimeAddress, RuntimeFunction, RuntimeType, RUNTIME_FUNCTIONS,
-};
-pub use list::{
-    prism_rt_list_close_gap, prism_rt_list_free, prism_rt_list_grow, prism_rt_list_open_gap,
-    prism_rt_list_reverse, prism_rt_list_with_capacity, PrismList, FIRST_CAPACITY,
-    ZERO_SIZED_CAPACITY,
 };
 pub use object::{
     object_report, prism_rt_object_allocate, prism_rt_object_allocate_zeroed,

@@ -153,7 +153,7 @@ mod tests {
             function(false),
             function(false).nullable(),
             function(true),
-            Type::List(Box::new(Type::Int)),
+            Type::Heap(Box::new(Type::Int)),
         ];
         for ty in &unkeepable {
             assert!(!is_keepable(ty, &types), "{} cannot be kept", ty);

@@ -193,7 +193,7 @@ fn classify_at(
         // `classes`): its contents are the business of the constructor that stores them, in
         // the class's own unit, so a use of the class does not cost its properties.
         Type::Rc(inner) if types.is_class_contents(inner) => None,
-        Type::Heap(inner) | Type::Rc(inner) | Type::List(inner) => {
+        Type::Heap(inner) | Type::Rc(inner) => {
             // Only a struct or an enum can reach itself again; remembering any other contents
             // would copy a nested type at each of its levels.
             if !holds_nominal(inner) || boxed.insert(inner.as_ref().clone()) {

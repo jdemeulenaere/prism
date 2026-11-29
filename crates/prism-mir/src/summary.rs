@@ -444,7 +444,7 @@ impl<'t> HookWalk<'t> {
                 continue;
             }
             match &ty {
-                Type::Nullable(inner) | Type::Heap(inner) | Type::Rc(inner) | Type::List(inner) => {
+                Type::Nullable(inner) | Type::Heap(inner) | Type::Rc(inner) => {
                     pending.push(inner.as_ref().clone())
                 }
                 Type::Struct { id, arguments } | Type::Enum { id, arguments } => {

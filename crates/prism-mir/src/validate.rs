@@ -294,23 +294,6 @@ impl Validator<'_> {
         };
         let mut ty = declaration.ty.clone();
         for projection in &place.projections {
-            if let Projection::Index(index) = projection {
-                match self.body.locals.get(*index) {
-                    Some(local) if local.ty == Type::Int => {}
-                    Some(local) => {
-                        let message =
-                            format!("{} indexes by _{} of type {}", at, index.0, local.ty);
-                        self.report(message);
-                    }
-                    None => {
-                        self.report(format!(
-                            "{} indexes by _{}, which is not declared",
-                            at, index.0
-                        ));
-                        return None;
-                    }
-                }
-            }
             match projection_type(&ty, *projection, self.types) {
                 Some(next) => ty = next,
                 None => {
@@ -339,15 +322,6 @@ impl Validator<'_> {
                         "{} moves the lent _{} into an owned position",
                         at, place.local.0
                     ));
-                }
-                // An element stays in its list; only `removeAt` and `removeLast` take one out
-                // (D7 of `collections`).
-                if place
-                    .projections
-                    .iter()
-                    .any(|p| matches!(p, Projection::Index(_)))
-                {
-                    self.report(format!("{} moves out of an element of a list", at));
                 }
                 // A payload moves only by a destructuring of its whole enum (D15 of
                 // `payload-patterns`).
@@ -942,9 +916,8 @@ impl Validator<'_> {
         }
     }
 
-    /// Checks a call of a list built-in (D16 of `collections`): `varargList` declares one parameter
-    /// `T` per element and gives a `List<T>`; a member declares its signature, receiver first,
-    /// and gives its result, both with the element type as the one type argument.
+    /// Checks a call of a vararg list built-in (`varargList` or `varargSpread`, D12 of
+    /// `kotlin-collections`): one element type argument, the result `List<T>`.
     fn list_builtin(
         &mut self,
         at: &str,
@@ -960,16 +933,7 @@ impl Validator<'_> {
                 Type::list_of(element),
             ),
             BuiltinFunction::VarargSpread => (parameters.to_vec(), Type::list_of(element)),
-            _ => match (
-                builtin.list_member_parameters(),
-                builtin.list_member_signature(),
-            ) {
-                (Some(declared), Some(signature)) => (
-                    declared.into_iter().map(|(_, ty)| ty).collect(),
-                    signature.result,
-                ),
-                _ => return,
-            },
+            _ => return,
         };
         if type_arguments.len() != 1 || parameters != declared.as_slice() {
             self.report(format!(
@@ -1015,7 +979,6 @@ impl Validator<'_> {
                                 at, place.local.0
                             ));
                         }
-                        used_by_projections(place, &mut used);
                     } else {
                         used_by_place(place, &mut used);
                     }
@@ -1040,9 +1003,7 @@ impl Validator<'_> {
         let mut used = Vec::new();
         match &data.terminator.kind {
             TerminatorKind::SwitchInt { value, .. } => match value {
-                Operand::Copy(place, _) if self.is_drop_flag(place.local) => {
-                    used_by_projections(place, &mut used)
-                }
+                Operand::Copy(place, _) if self.is_drop_flag(place.local) => {}
                 _ => used_by_operand(value, &mut used),
             },
             TerminatorKind::Call {
@@ -1660,16 +1621,6 @@ fn used_by_access(statement: &StatementKind, used: &mut Vec<crate::LocalId>) {
 
 fn used_by_place(place: &Place, used: &mut Vec<LocalId>) {
     used.push(place.local);
-    used_by_projections(place, used);
-}
-
-/// The index locals of `place`'s projections.
-fn used_by_projections(place: &Place, used: &mut Vec<LocalId>) {
-    for projection in &place.projections {
-        if let Projection::Index(local) = projection {
-            used.push(*local);
-        }
-    }
 }
 
 fn used_by_operand(operand: &Operand, used: &mut Vec<LocalId>) {
@@ -1774,43 +1725,6 @@ mod tests {
             Place::local(LocalId(1)).project(Projection::Payload),
         ));
         assert_reports(&file, "projects Payload out of a &User");
-        let mut file = small_file();
-        body(&mut file).blocks[BlockId(0)].statements[2] = statement(StatementKind::Read(
-            Place::local(LocalId(2)).project(Projection::Index(LocalId(2))),
-        ));
-        assert_reports(&file, "indexes by _2 of type String");
-        // Only a list has an index projection: a string's character is computed.
-        let mut file = small_file();
-        let index = body(&mut file)
-            .locals
-            .alloc(local(Type::Int, LocalKind::Temporary, None));
-        body(&mut file).blocks[BlockId(0)].statements[2] = statement(StatementKind::Read(
-            Place::local(LocalId(2)).project(Projection::Index(index)),
-        ));
-        assert_reports(&file, "projects Index(LocalId(3)) out of a String");
-    }
-
-    #[test]
-    fn elements_of_lists_are_places_never_moved_out() {
-        let mut file = small_file();
-        let list = body(&mut file).locals.alloc(local(
-            Type::List(Box::new(Type::String)),
-            LocalKind::User,
-            Some("xs"),
-        ));
-        let index = body(&mut file)
-            .locals
-            .alloc(local(Type::Int, LocalKind::Temporary, None));
-        let element = Place::local(list).project(Projection::Index(index));
-        body(&mut file).blocks[BlockId(0)].statements[2] =
-            statement(StatementKind::Read(element.clone()));
-        let read = violations(&file);
-        assert!(!read.contains("projects"), "{}", read);
-        body(&mut file).blocks[BlockId(0)].statements[3] = statement(StatementKind::assign(
-            Place::return_place(),
-            Rvalue::Use(Operand::Move(element, prism_ast::Span::default())),
-        ));
-        assert_reports(&file, "moves out of an element of a list");
     }
 
     #[test]

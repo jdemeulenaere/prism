@@ -88,11 +88,8 @@ pub enum PanicKind {
     OutOfMemory = 6,
     /// `s[i]` outside `0..<s.length`; the detail is `<i> out of range for length <n>`.
     StringIndexOutOfRange = 7,
-    /// An element access, `insert` or `removeAt` of a list with an index out of range; the
-    /// detail is `<i> out of range for size <n>` (D8 of `collections`).
-    ListIndexOutOfRange = 8,
-    /// `removeLast()` of an empty list.
-    EmptyList = 9,
+    // 8 was `ListIndexOutOfRange` and 9 `EmptyList`, errors of the built-in list type
+    // removed by `kotlin-collections` (replaced by `IndexOutOfBounds` and `NoSuchElement`).
     /// A misuse of the composition protocol: a stale handle, a composer outside its pass, an
     /// unbalanced group, or a composition operation during a pass; the detail says which (D12
     /// of `compose-runtime`). Reported without a location, since an entry point has none.
@@ -178,7 +175,7 @@ pub enum PanicKind {
 
 impl PanicKind {
     /// Every kind, in code order.
-    pub const ALL: [PanicKind; 30] = [
+    pub const ALL: [PanicKind; 28] = [
         PanicKind::DivisionByZero,
         PanicKind::ValueReadDuringInitialization,
         PanicKind::Unreachable,
@@ -186,8 +183,6 @@ impl PanicKind {
         PanicKind::StackOverflow,
         PanicKind::OutOfMemory,
         PanicKind::StringIndexOutOfRange,
-        PanicKind::ListIndexOutOfRange,
-        PanicKind::EmptyList,
         PanicKind::CompositionMisuse,
         PanicKind::StateWrittenDuringComposition,
         PanicKind::StateCreatedDuringComposition,
@@ -241,8 +236,6 @@ pub fn panic_message(kind: PanicKind, detail: &str) -> String {
         PanicKind::StackOverflow => "stack overflow".to_string(),
         PanicKind::OutOfMemory => "out of memory".to_string(),
         PanicKind::StringIndexOutOfRange => format!("string index {}", detail),
-        PanicKind::ListIndexOutOfRange => format!("list index {}", detail),
-        PanicKind::EmptyList => "removeLast() on an empty list".to_string(),
         PanicKind::CompositionMisuse => format!("composition misuse: {}", detail),
         PanicKind::StateWrittenDuringComposition => "state written during composition".to_string(),
         PanicKind::StateCreatedDuringComposition => {
@@ -435,12 +428,6 @@ mod tests {
                 "3 out of range for length 3",
                 "string index 3 out of range for length 3",
             ),
-            (
-                PanicKind::ListIndexOutOfRange,
-                "-1 out of range for size 1",
-                "list index -1 out of range for size 1",
-            ),
-            (PanicKind::EmptyList, "", "removeLast() on an empty list"),
             (
                 PanicKind::CompositionMisuse,
                 "group left open",

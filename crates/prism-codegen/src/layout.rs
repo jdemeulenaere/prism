@@ -81,37 +81,6 @@ pub enum Shape {
     /// A `T?` other than a nullable pointer: a tag byte at offset 0 (0 for `null`, 1 otherwise),
     /// then the payload.
     Nullable { payload: Member },
-    /// A `List<T>`: the runtime's `PrismList`, three pointer-sized words ([`ListField`]).
-    List,
-}
-
-/// A word of a `List<T>` value (D13 of `collections`), in layout order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ListField {
-    /// The address of the first element, never null: the element type's alignment when the
-    /// list owns no buffer.
-    Pointer = 0,
-    /// The number of elements.
-    Size = 1,
-    /// The number of elements the buffer holds: 0 when the list owns none, and the largest
-    /// `Int` for zero-sized elements, which never need one.
-    Capacity = 2,
-}
-
-impl ListField {
-    /// The field's offset in a `List<T>` on a target whose pointers are `pointer`.
-    pub fn offset(self, pointer: MachineType) -> u32 {
-        self as u32 * pointer.bytes()
-    }
-
-    /// The field's name in `prism dump-layout`.
-    pub fn name(self) -> &'static str {
-        match self {
-            ListField::Pointer => "pointer",
-            ListField::Size => "size",
-            ListField::Capacity => "capacity",
-        }
-    }
 }
 
 impl Layout {
@@ -249,11 +218,6 @@ impl<'t> LayoutTable<'t> {
                 size: pointer.bytes(),
                 align: pointer.bytes(),
                 shape: Shape::Scalar(pointer),
-            },
-            Type::List(_) => Layout {
-                size: 3 * pointer.bytes(),
-                align: pointer.bytes(),
-                shape: Shape::List,
             },
             Type::Parameter(parameter) => {
                 return Err(Construct::TypeParameter(parameter.name.clone()))
@@ -788,12 +752,11 @@ fn collect_held(ty: &Type, types: &TypeTable, held: &mut BTreeMap<String, Type>,
             .into_iter()
             .flat_map(|(_, payloads)| payloads)
             .collect(),
-        Type::List(_) => Vec::new(),
         _ => return,
     };
     if matches!(
         ty,
-        Type::Nullable(_) | Type::Struct { .. } | Type::Enum { .. } | Type::List(_)
+        Type::Nullable(_) | Type::Struct { .. } | Type::Enum { .. }
     ) && held.insert(rendered_name(ty, types), ty.clone()).is_some()
     {
         return;
@@ -831,7 +794,6 @@ fn write_entry(text: &mut String, layouts: &LayoutTable, ty: &Type) {
         Type::Struct { id, .. } if layouts.types().is_class(id) => "contents of",
         Type::Struct { .. } => "struct",
         Type::Enum { .. } => "enum",
-        Type::List(_) => "list",
         _ => "nullable",
     };
     let marker = ty
@@ -897,22 +859,6 @@ fn write_entry(text: &mut String, layouts: &LayoutTable, ty: &Type) {
         }
         Shape::NullPointer => writeln!(text, "{} ({}, null pointer)", name, size).unwrap(),
         Shape::Uninhabited => writeln!(text, "{} ({}, uninhabited)", name, size).unwrap(),
-        Shape::List => {
-            writeln!(text, "{} ({})", name, size).unwrap();
-            let pointer = layouts.pointer;
-            let element = match ty {
-                Type::List(element) => element.to_string(),
-                other => other.to_string(),
-            };
-            for field in [ListField::Pointer, ListField::Size, ListField::Capacity] {
-                let ty = match field {
-                    ListField::Pointer => format!("&{}", element),
-                    ListField::Size | ListField::Capacity => "Int".to_string(),
-                };
-                let offset = field.offset(pointer);
-                writeln!(text, "  {}: {} at {}", field.name(), ty, offset).unwrap();
-            }
-        }
         Shape::Empty | Shape::Scalar(_) => writeln!(text, "{} ({})", name, size).unwrap(),
     }
 }
@@ -1019,21 +965,6 @@ mod tests {
         let offsets: Vec<u32> = allocated.captures.iter().map(|c| c.offset).collect();
         assert_eq!(offsets, [0, 8]);
         assert!(allocated.captures.iter().all(|c| c.owned));
-    }
-
-    /// D13 of `collections`: three words, whatever the element, laid out like any field.
-    #[test]
-    fn lists_are_three_words() {
-        let list = Type::List(Box::new(Type::Char));
-        let layout = layout_in("fun f() {}\n", &list);
-        assert_eq!(
-            (layout.size, layout.align, &layout.shape),
-            (24, 8, &Shape::List)
-        );
-        assert_eq!(
-            [ListField::Pointer, ListField::Size, ListField::Capacity].map(|f| f.offset(POINTER)),
-            [0, 8, 16]
-        );
     }
 
     #[test]

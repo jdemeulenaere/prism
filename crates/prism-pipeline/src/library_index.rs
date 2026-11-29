@@ -223,7 +223,6 @@ fn type_constructor_name(ty: &Type) -> Option<String> {
         Type::String => Some("String".to_string()),
         Type::Unit => Some("Unit".to_string()),
         Type::Nothing => Some("Nothing".to_string()),
-        Type::List(_) => Some("List".to_string()),
         Type::Class { id, .. } | Type::Interface { id, .. } if is_library_module(&id.module) => {
             Some(id.name.clone())
         }
@@ -471,7 +470,7 @@ mod tests {
             TypeError::UnknownField {
                 target_type: Type::Reference {
                     mutable: false,
-                    inner: Box::new(Type::List(Box::new(Type::Int))),
+                    inner: Box::new(Type::list_of(Type::Int)),
                 },
                 field_name: "sumOf".to_string(),
                 span,

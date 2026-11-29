@@ -21,8 +21,8 @@ use prism_ast::decl::ReceiverMode;
 use prism_ast::expr::{CallArg, Expr, ExprKind};
 use prism_ast::Span;
 use prism_typed_tree::{
-    Argument, BorrowOrigin, BuiltinFunction, Call, Callee, ExpressionId, ExpressionKind,
-    ParameterKind, SafeNavigationOrigin,
+    Argument, BorrowOrigin, Call, Callee, ExpressionId, ExpressionKind, ParameterKind,
+    SafeNavigationOrigin,
 };
 
 /// A call `target.member<type_arguments>(args)` whose target is a value, checked against
@@ -1465,26 +1465,6 @@ impl TypeChecker {
                 order.extend(evaluation_order.iter().map(|index| index + 1));
                 let mut parameters = vec![(Some(THIS.to_string()), this_ty)];
                 parameters.extend(parameter_list(&param_names, &recorded_params));
-                // Searching compares elements with `==`, which a type parameter lacks (D12 of
-                // `collections`).
-                if let (
-                    Some(BuiltinFunction::ListContains | BuiltinFunction::ListIndexOf),
-                    Some(element),
-                ) = (extension.builtin, type_arguments.first())
-                {
-                    if element.mentions_parameter_outside_functions() {
-                        self.errors.push(TypeError::OperatorMismatch {
-                            operator: "==".to_string(),
-                            left: element.clone(),
-                            right: element.clone(),
-                            span,
-                            help: Some(format!(
-                                "'{}' compares the elements with '==', and type parameters have no equality, with or without a bound, until traits exist",
-                                member
-                            )),
-                        });
-                    }
-                }
                 let mut fact_path = None;
                 let callee = match extension.builtin {
                     Some(builtin) => Callee::Builtin(builtin),

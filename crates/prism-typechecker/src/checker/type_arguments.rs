@@ -27,10 +27,6 @@ pub(super) fn not_an_object_help(argument: &Type) -> String {
             "an enum is not an object yet, so a '{}' cannot be a type argument of a class",
             argument
         ),
-        Type::List(_) => format!(
-            "a list is not an object until the collections land, so a '{}' cannot be a type argument of a class",
-            argument
-        ),
         Type::Fn { .. } => format!(
             "a function value is not an object until function values are shared, so a '{}' cannot be a type argument of a class; declare a 'fun interface'",
             argument
@@ -146,7 +142,7 @@ fn word_cannot_fill(ty: &Type, inside: bool) -> bool {
         Type::Class { arguments, .. } | Type::Interface { arguments, .. } => arguments
             .iter()
             .any(|argument| word_cannot_fill(argument, inside)),
-        Type::List(inner) | Type::Heap(inner) | Type::Rc(inner) | Type::Reference { inner, .. } => {
+        Type::Heap(inner) | Type::Rc(inner) | Type::Reference { inner, .. } => {
             word_cannot_fill(inner, true)
         }
         Type::Struct { arguments, .. } | Type::Enum { arguments, .. } => arguments
@@ -400,10 +396,9 @@ impl TypeChecker {
                     .any(|param| self.violates_variance(param, position.flip()))
                     || self.violates_variance(ret, position)
             }
-            Type::List(inner)
-            | Type::Heap(inner)
-            | Type::Rc(inner)
-            | Type::Reference { inner, .. } => self.violates_variance(inner, Position::Both),
+            Type::Heap(inner) | Type::Rc(inner) | Type::Reference { inner, .. } => {
+                self.violates_variance(inner, Position::Both)
+            }
             Type::Struct { arguments, .. } | Type::Enum { arguments, .. } => arguments
                 .iter()
                 .any(|argument| self.violates_variance(argument, Position::Both)),
@@ -496,10 +491,7 @@ impl TypeChecker {
                 }
                 self.check_variance_in(ret, whole, position, span);
             }
-            Type::List(inner)
-            | Type::Heap(inner)
-            | Type::Rc(inner)
-            | Type::Reference { inner, .. } => {
+            Type::Heap(inner) | Type::Rc(inner) | Type::Reference { inner, .. } => {
                 self.check_variance_in(inner, whole, Position::Both, span)
             }
             Type::Struct { arguments, .. } | Type::Enum { arguments, .. } => {
@@ -551,9 +543,6 @@ fn without_unsafe_variance(lowered: &Type, written: &prism_ast::types::Type) -> 
                     .map(|(argument, written)| without_unsafe_variance(argument, written))
                     .collect(),
             }
-        }
-        (Type::List(inner), TypeKind::Named { type_args, .. }) if type_args.len() == 1 => {
-            Type::List(Box::new(without_unsafe_variance(inner, &type_args[0])))
         }
         _ => lowered.clone(),
     }

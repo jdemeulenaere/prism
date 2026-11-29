@@ -220,7 +220,7 @@ impl<'r, 'b, 'm, M: Module> Comparison<'r, 'b, 'm, M> {
     /// equality glue for boxed contents. Asked only of types whose weight is small.
     fn calls(&self, ty: &Type) -> Result<bool, BackendError> {
         match ty {
-            Type::String | Type::List(_) | Type::Fn { .. } | Type::Any => Ok(true),
+            Type::String | Type::Fn { .. } | Type::Any => Ok(true),
             ty if self.is_object_reference(ty) => Ok(false),
             Type::Heap(inner) | Type::Rc(inner) if needs_equality_glue(inner) => Ok(true),
             Type::Reference { inner, .. }
@@ -412,8 +412,6 @@ impl<'r, 'b, 'm, M: Module> Comparison<'r, 'b, 'm, M> {
             Type::Heap(inner) | Type::Rc(inner) if needs_equality_glue(inner) => {
                 Ok(count(weight, 1))
             }
-            // A list compares in its equality glue: one call.
-            Type::List(_) => Ok(count(weight, 1)),
             Type::Reference { inner, .. } | Type::Heap(inner) | Type::Rc(inner) => {
                 self.add_weight(inner, limit, weight)
             }
@@ -790,12 +788,6 @@ impl<'r, 'b, 'm, M: Module> Comparison<'r, 'b, 'm, M> {
                 self.builder.switch_to_block(done);
                 let equal = self.builder.block_params(done)[0];
                 self.join(equal);
-            }
-            // Lists compare their elements in their equality glue (D15 of `collections`).
-            Type::List(_) => {
-                let id = self.context.equality_glue(ty)?;
-                let (left, right) = (self.address(left)?, self.address(right)?);
-                self.call(id, &[left, right])?;
             }
             // Two objects of a class are equal when they are one object: the references
             // compare, `null` being the reference 0 (D16 of `classes`).

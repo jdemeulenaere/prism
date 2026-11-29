@@ -405,14 +405,15 @@ mod tests {
             default_symbol(&by_reference, "h"),
             "main::area(Double, &main::Shape)#default(h)"
         );
-        let sum = DeclarationPath::new("main", "sum").with_signature(Some(signature(
-            vec![Type::List(Box::new(Type::Int))],
-            Some(0),
-        )));
+        let sum = DeclarationPath::new("main", "sum")
+            .with_signature(Some(signature(vec![Type::list_of(Type::Int)], Some(0))));
         assert_eq!(function_symbol(&sum), "main::sum(vararg Int)");
         let list = DeclarationPath::new("main", "sum")
-            .with_signature(Some(signature(vec![Type::List(Box::new(Type::Int))], None)));
-        assert_eq!(function_symbol(&list), "main::sum(List<Int>)");
+            .with_signature(Some(signature(vec![Type::list_of(Type::Int)], None)));
+        assert_eq!(
+            function_symbol(&list),
+            "main::sum(prism/collections/list::List<Int>)"
+        );
         let greet = DeclarationPath::extension("main", shape, "greet")
             .with_signature(Some(signature(vec![Type::Int], None)));
         assert_eq!(greet.to_string(), "main::Shape.greet(Int)");

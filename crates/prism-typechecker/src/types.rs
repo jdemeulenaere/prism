@@ -178,12 +178,6 @@ impl TypeRelations for Type {
             return same_modulo_errors(self_inner, exp_inner);
         }
 
-        // Lists are invariant (D2 of `collections`): their elements are stored in place, so a
-        // `List<Int>` cannot be read as a `List<Int?>`.
-        if let (Type::List(self_inner), Type::List(exp_inner)) = (self, expected) {
-            return same_modulo_errors(self_inner, exp_inner);
-        }
-
         // References are invariant: a reference points at existing storage, so it cannot change
         // the representation of its referent (`&Int` is not a `&(Int?)`). `&mut` may weaken to
         // `&` at the outer layer, and behind shared borrows.
@@ -370,7 +364,6 @@ pub fn type_from_abi(ty: &AbiType, parameters: &[TypeParameter]) -> Type {
         },
         AbiType::Heap(inner) => Type::Heap(Box::new(convert(inner))),
         AbiType::Rc(inner) => Type::Rc(Box::new(convert(inner))),
-        AbiType::List(inner) => Type::List(Box::new(convert(inner))),
         AbiType::Fn {
             compose,
             receiver,
@@ -475,8 +468,7 @@ fn abi_gives_to_object(ty: &AbiType, index: u32) -> bool {
         AbiType::Nullable(inner)
         | AbiType::Ref { inner, .. }
         | AbiType::Heap(inner)
-        | AbiType::Rc(inner)
-        | AbiType::List(inner) => abi_gives_to_object(inner, index),
+        | AbiType::Rc(inner) => abi_gives_to_object(inner, index),
         AbiType::Fn { params, ret, .. } => {
             params.iter().any(|param| abi_gives_to_object(param, index))
                 || abi_gives_to_object(ret, index)
@@ -591,8 +583,7 @@ fn same_modulo_errors(a: &Type, b: &Type) -> bool {
     match (a, b) {
         (Type::Nullable(a), Type::Nullable(b))
         | (Type::Heap(a), Type::Heap(b))
-        | (Type::Rc(a), Type::Rc(b))
-        | (Type::List(a), Type::List(b)) => same_modulo_errors(a, b),
+        | (Type::Rc(a), Type::Rc(b)) => same_modulo_errors(a, b),
         (
             Type::Reference {
                 mutable: a_mutable,
@@ -1013,7 +1004,6 @@ mod tests {
         for ty in [
             Type::Unit,
             Type::Heap(Box::new(Type::Int)),
-            Type::List(Box::new(Type::Any)),
             Type::plain_struct(NominalId::new("main", "P")),
             Type::function(false, Vec::new(), Type::Unit),
             reference,
@@ -1027,8 +1017,9 @@ mod tests {
             assert!(!nullable(Type::Any).is_assignable_to(&ty), "{}", ty);
         }
         // Generic types stay invariant.
-        let list = |ty: Type| Type::List(Box::new(ty));
-        assert!(!list(Type::Double).is_assignable_to(&list(Type::Any)));
+        assert!(
+            !Type::Heap(Box::new(Type::Double)).is_assignable_to(&Type::Heap(Box::new(Type::Any)))
+        );
         assert!(!Type::Rc(Box::new(Type::Double)).is_assignable_to(&Type::Rc(Box::new(Type::Any))));
         // Branches join to `Any` when one of them is one, and never otherwise.
         assert_eq!(Type::Any.join(&Type::Double), Some(Type::Any));

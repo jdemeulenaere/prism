@@ -778,11 +778,7 @@ impl<'a> Graph<'a> {
             | ExpressionKind::Borrow { place: child, .. }
             | ExpressionKind::SafeNavigation { chain: child, .. }
             | ExpressionKind::Unary { operand: child, .. } => self.expression(*child),
-            ExpressionKind::Index {
-                base: left,
-                index: right,
-            }
-            | ExpressionKind::Range {
+            ExpressionKind::Range {
                 start: left,
                 end: right,
                 ..

@@ -5,7 +5,7 @@
 //! accesses, closures, templates, `when` and operator functions are in their own modules.
 
 use super::closures::ClosureReturn;
-use super::ownership::{contents_writable, is_move_leaf, nullable_view, peel_indirection, Site};
+use super::ownership::{is_move_leaf, nullable_view, peel_indirection, Site};
 use super::statements::WhenUse;
 use super::{Origin, TypeChecker, THIS};
 use crate::error::{MissingImplicitParameter, TypeError};
@@ -1597,10 +1597,7 @@ impl TypeChecker {
         let (target_id, is_place, target_writable) = self.infer_index_target(target);
         let target_ty = self.ty(target_id);
         // Any other type is indexed through its `get` operator (D9 of `operator-conventions`).
-        if !matches!(
-            peel_indirection(&target_ty),
-            Type::List(_) | Type::String | Type::Error
-        ) {
+        if !matches!(peel_indirection(&target_ty), Type::String | Type::Error) {
             self.builder.accessor_index_spans.insert(span);
             return self.infer_accessor_index(
                 target,
@@ -1611,20 +1608,15 @@ impl TypeChecker {
         }
         let base = self.peel_indirection_nodes(target_id);
         let indexed = self.ty(base);
-        // A list and a string take exactly one index (D9 of `operator-conventions`).
-        if matches!(indexed, Type::List(_) | Type::String) && indices.len() != 1 {
+        // A string takes exactly one index (D9 of `operator-conventions`).
+        if indexed == Type::String && indices.len() != 1 {
             let mut children = vec![base];
             for index in indices {
                 children.push(self.with_origin(Origin::Value, |c| c.check_expr(index, &Type::Int)));
             }
             self.errors.push(TypeError::CallSignatureMismatch {
                 message: format!(
-                    "a '{}' takes exactly one index, found {}",
-                    if indexed == Type::String {
-                        "String"
-                    } else {
-                        "List"
-                    },
+                    "a 'String' takes exactly one index, found {}",
                     indices.len()
                 ),
                 span,
@@ -1634,18 +1626,6 @@ impl TypeChecker {
         let index = &indices[0];
         let index_id = self.with_origin(Origin::Value, |c| c.check_expr(index, &Type::Int));
         match self.ty(base) {
-            Type::List(element) => {
-                let base = self.as_place(base);
-                // The list is read where the element is, after the index is evaluated (D25
-                // of `smart-casts`).
-                self.recheck_place(base);
-                let writable = contents_writable(&target_ty, target_writable);
-                let kind = ExpressionKind::Index {
-                    base,
-                    index: index_id,
-                };
-                (self.add(kind, *element, span), writable)
-            }
             Type::String => {
                 let call = self.builtin_member_call(
                     BuiltinFunction::StringCharacter,
@@ -1661,7 +1641,10 @@ impl TypeChecker {
                     expected: Type::String,
                     found: other,
                     span,
-                    help: Some("only a 'List' or a 'String' can be indexed".to_string()),
+                    help: Some(
+                        "only a 'String' or a type with an operator 'get' can be indexed"
+                            .to_string(),
+                    ),
                 });
                 (self.error_node(vec![base, index_id], span), false)
             }

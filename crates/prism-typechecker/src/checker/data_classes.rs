@@ -110,10 +110,6 @@ impl TypeChecker {
         };
         match payload {
             Type::Struct { .. } | Type::Enum { .. } if self.types.is_copy(ty) => None,
-            Type::List(_) => Some(
-                "a list is an object from 'kotlin-collections' on; until then hold it in a class"
-                    .to_string(),
-            ),
             Type::Fn { .. } => Some(
                 "a function value is an object once function values are shared; until then hold it in a class"
                     .to_string(),

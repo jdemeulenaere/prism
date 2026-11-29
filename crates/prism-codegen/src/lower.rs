@@ -32,8 +32,8 @@
 
 use crate::equality::{Compared, Comparison};
 use crate::error::BackendError;
-use crate::glue::{allocate_box, drop_list_elements, free_box, Glue, GlueKind};
-use crate::layout::{EnvironmentKind, EnvironmentLayout, Layout, ListField, Member, Shape};
+use crate::glue::{allocate_box, free_box, Glue, GlueKind};
+use crate::layout::{EnvironmentKind, EnvironmentLayout, Layout, Member, Shape};
 use crate::representation::{
     function_value_signature, is_pointer, machine_type, representation, signature, Representation,
     INT,
@@ -132,14 +132,9 @@ enum Location {
 }
 
 /// Whether two places may share bytes: when they have one root local, or either is reached
-/// through a dereference or a list's buffer (D12 of `codegen-aggregates`).
+/// through a dereference (D12 of `codegen-aggregates`).
 fn may_overlap(a: &Place, b: &Place) -> bool {
-    let indirect = |place: &Place| {
-        place
-            .projections
-            .iter()
-            .any(|p| matches!(p, Projection::Deref | Projection::Index(_)))
-    };
+    let indirect = |place: &Place| place.projections.contains(&Projection::Deref);
     a.local == b.local || indirect(a) || indirect(b)
 }
 
@@ -1394,21 +1389,6 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     location = self.offset(location, member.offset)?;
                     ty = member.ty;
                 }
-                // An element of a list, at its index once it is checked against the size (D8 of
-                // `collections`).
-                Projection::Index(index) => {
-                    let element = match &ty {
-                        Type::List(element) => element.as_ref().clone(),
-                        other => return Err(BackendError::new(format!("an index of {}", other))),
-                    };
-                    let Location::Memory(list) = location else {
-                        return Err(BackendError::new("a list that is not in memory"));
-                    };
-                    let index = self.read_place(&Place::local(*index))?.scalar()?;
-                    let span = self.span;
-                    location = Location::Memory(self.element_address(list, index, &element, span)?);
-                    ty = element;
-                }
             }
         }
         Ok(location)
@@ -2355,9 +2335,8 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             }
         }
         if let Some(local) = self.owning_frame_move_local(operand) {
-            // Evaluate a potentially raising destination address (e.g. `Projection::Index`)
-            // before moving the owning frame closure to the heap so a raise never leaks it or
-            // clears its shadow record prematurely.
+            // Compute the destination location before moving the owning frame closure to the
+            // heap so its shadow record stays live until the move succeeds.
             let reference = self.read_place(&Place::local(local))?.scalar()?;
             let location = self.location(place)?;
             let moved = self.call_runtime(crate::glue::MOVE_CLOSURE, &[reference])?[0];
@@ -2851,16 +2830,6 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             value
         } else {
             self.builder.ins().sextend(pointer, value)
-        }
-    }
-
-    /// The machine word `value`, a size or a length, as an `Int`: its low 32 bits, exact since
-    /// no list or string holds more than the largest `Int` (D9 of `numeric-tower`).
-    fn word_to_int(&mut self, value: Value) -> Value {
-        if self.builder.func.dfg.value_type(value) == INT {
-            value
-        } else {
-            self.builder.ins().ireduce(INT, value)
         }
     }
 
@@ -3823,8 +3792,14 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     &[record, slot_type, value],
                 )?;
             }
-            Callee::Builtin(builtin) => {
-                self.list_call(*builtin, arguments, type_arguments, destination, span)?
+            Callee::Builtin(
+                builtin @ (BuiltinFunction::VarargList | BuiltinFunction::VarargSpread),
+            ) => self.vararg_call(*builtin, arguments, destination, span)?,
+            Callee::Builtin(other) => {
+                return Err(BackendError::new(format!(
+                    "built-in '{}' is not handled in call lowering",
+                    other.name()
+                )))
             }
             Callee::Composer(operation) => {
                 self.composer_call(operation, arguments, destination, span)?
@@ -4114,56 +4089,6 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         Ok(())
     }
 
-    // Lists.
-
-    /// The layout of the elements of a list of `element`, whose size is their stride, and
-    /// whether that is known.
-    fn element_layout(&self, element: &Type) -> Result<Rc<Layout>, BackendError> {
-        self.layout(element)
-    }
-
-    /// The address of element `index` of the list at `list`, whose elements are of type
-    /// `element`, after checking `index` against its size as an unsigned word, so a negative
-    /// index fails too: a failure calls the runtime's list-index error at `span` (D8 of
-    /// `collections`).
-    fn element_address(
-        &mut self,
-        list: Value,
-        index: Value,
-        element: &Type,
-        span: Span,
-    ) -> Result<Value, BackendError> {
-        let pointer = self.pointer();
-        let index = self.int_to_word(index);
-        let size = self.builder.ins().load(
-            pointer,
-            aligned(),
-            list,
-            ListField::Size.offset(pointer) as i32,
-        );
-        let outside = self
-            .builder
-            .ins()
-            .icmp(IntCC::UnsignedGreaterThanOrEqual, index, size);
-        self.fail_if(outside, &[index, size], |lowering, carried| {
-            let record = lowering.location_record(span)?;
-            lowering.call_runtime(
-                "prism_rt_raise_list_index",
-                &[carried[0], carried[1], record],
-            )?;
-            Ok(false)
-        })?;
-        let layout = self.element_layout(element)?;
-        let base = self.builder.ins().load(
-            pointer,
-            aligned(),
-            list,
-            ListField::Pointer.offset(pointer) as i32,
-        );
-        let offset = self.builder.ins().imul_imm_s(index, i64::from(layout.size));
-        Ok(self.builder.ins().iadd(base, offset))
-    }
-
     /// Continues in a new block when `condition` is false; when it is true, runs `failure` in a
     /// cold block, with the words `carried` as values, and ends that block, `failure` having
     /// called a runtime function that never returns, or ended it itself by raising, which it
@@ -4262,30 +4187,6 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         Ok(self.builder.inst_results(call).to_vec())
     }
 
-    /// A word of the list at `list`.
-    fn list_word(&mut self, list: Value, field: ListField) -> Value {
-        let pointer = self.pointer();
-        self.builder
-            .ins()
-            .load(pointer, aligned(), list, field.offset(pointer) as i32)
-    }
-
-    /// Writes `value` to a word of the list at `list`.
-    fn set_list_word(&mut self, list: Value, field: ListField, value: Value) {
-        let pointer = self.pointer();
-        self.builder
-            .ins()
-            .store(aligned(), value, list, field.offset(pointer) as i32);
-    }
-
-    /// The element's stride and alignment, as runtime arguments.
-    fn element_words(&mut self, layout: &Layout) -> (Value, Value) {
-        let pointer = self.pointer();
-        let stride = self.builder.ins().iconst(pointer, i64::from(layout.size));
-        let align = self.builder.ins().iconst(pointer, i64::from(layout.align));
-        (stride, align)
-    }
-
     /// The list a vararg's call passes (D12 of `kotlin-collections`), which the library builds:
     /// `/prism/collections/vararg_list::varargList` makes an `ArrayList` of the number of
     /// words (or gives the shared empty list for none), and the words, every one evaluated
@@ -4379,160 +4280,6 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             self.drop_value(place, &ty)?;
         }
         self.write_place(destination, Lowered::Scalar(list), false)
-    }
-
-    /// A call of a list built-in (D15 of `collections`): `size`, `isEmpty`, `add`, element
-    /// moves and the bounds checks inline, growth, gaps, reversal and the errors in the runtime,
-    /// and searches in index-of glue. The receiver, a borrow of the list, comes first.
-    fn list_call(
-        &mut self,
-        builtin: BuiltinFunction,
-        arguments: &[Operand],
-        type_arguments: &[Type],
-        destination: &Place,
-        span: Span,
-    ) -> Result<(), BackendError> {
-        if matches!(
-            builtin,
-            BuiltinFunction::VarargList | BuiltinFunction::VarargSpread
-        ) {
-            return self.vararg_call(builtin, arguments, destination, span);
-        }
-        let element = type_arguments
-            .first()
-            .ok_or_else(|| {
-                BackendError::new(format!("{} without an element type", builtin.name()))
-            })?
-            .clone();
-        let layout = self.element_layout(&element)?;
-        let pointer = self.pointer();
-        let list = self.receiver(arguments, span)?;
-        match builtin {
-            BuiltinFunction::ListSize => {
-                let size = self.list_word(list, ListField::Size);
-                let size = self.word_to_int(size);
-                self.write_place(destination, Lowered::Scalar(size), false)?;
-            }
-            // Written in place; the runtime is called only to grow a full buffer.
-            BuiltinFunction::ListAdd => {
-                let value = self.argument_value(arguments, 1, span)?;
-                let size = self.list_word(list, ListField::Size);
-                let capacity = self.list_word(list, ListField::Capacity);
-                let full = self.builder.ins().icmp(IntCC::Equal, size, capacity);
-                let grow = self.builder.create_block();
-                let write = self.builder.create_block();
-                self.builder.set_cold_block(grow);
-                self.builder.ins().brif(full, grow, &[], write, &[]);
-                self.builder.switch_to_block(grow);
-                let (stride, align) = self.element_words(&layout);
-                self.call_runtime("prism_rt_list_grow", &[list, stride, align])?;
-                self.builder.ins().jump(write, &[]);
-                self.builder.switch_to_block(write);
-                let base = self.list_word(list, ListField::Pointer);
-                let offset = self.builder.ins().imul_imm_s(size, i64::from(layout.size));
-                let address = self.builder.ins().iadd(base, offset);
-                self.write_location(Location::Memory(address), &element, value, false)?;
-                let grown = self.builder.ins().iadd_imm_s(size, 1);
-                self.set_list_word(list, ListField::Size, grown);
-            }
-            BuiltinFunction::ListInsert => {
-                let index = self.argument_value(arguments, 1, span)?.scalar()?;
-                let index = self.int_to_word(index);
-                // The index is checked before the list changes or the element moves, so its
-                // error raises with the element still the caller's (D5 of `error-returns`).
-                let size = self.list_word(list, ListField::Size);
-                let outside = self
-                    .builder
-                    .ins()
-                    .icmp(IntCC::UnsignedGreaterThan, index, size);
-                self.fail_if(outside, &[index, size], |lowering, carried| {
-                    let record = lowering.location_record(span)?;
-                    lowering.call_runtime(
-                        "prism_rt_raise_list_index",
-                        &[carried[0], carried[1], record],
-                    )?;
-                    Ok(false)
-                })?;
-                let value = self.argument_value(arguments, 2, span)?;
-                let (stride, align) = self.element_words(&layout);
-                let gap =
-                    self.call_runtime("prism_rt_list_open_gap", &[list, index, stride, align])?[0];
-                self.write_location(Location::Memory(gap), &element, value, false)?;
-            }
-            // The element moves to the destination before the gap closes over it.
-            BuiltinFunction::ListRemoveAt => {
-                let index = self.argument_value(arguments, 1, span)?.scalar()?;
-                let index = self.int_to_word(index);
-                let address = self.element_address(list, index, &element, span)?;
-                let value = self.read_location(Location::Memory(address), &element)?;
-                self.write_place(destination, value, false)?;
-                let stride = self.builder.ins().iconst(pointer, i64::from(layout.size));
-                self.call_runtime("prism_rt_list_close_gap", &[list, index, stride])?;
-            }
-            BuiltinFunction::ListRemoveLast => {
-                let size = self.list_word(list, ListField::Size);
-                let empty = self.builder.ins().icmp_imm_s(IntCC::Equal, size, 0);
-                self.fail_if(empty, &[], |lowering, _| {
-                    let record = lowering.location_record(span)?;
-                    lowering.call_runtime("prism_rt_raise_list_empty", &[record])?;
-                    Ok(false)
-                })?;
-                let last = self.builder.ins().iadd_imm_s(size, -1);
-                let base = self.list_word(list, ListField::Pointer);
-                let offset = self.builder.ins().imul_imm_s(last, i64::from(layout.size));
-                let address = self.builder.ins().iadd(base, offset);
-                let value = self.read_location(Location::Memory(address), &element)?;
-                self.write_place(destination, value, false)?;
-                self.set_list_word(list, ListField::Size, last);
-            }
-            BuiltinFunction::ListReverse => {
-                let stride = self.builder.ins().iconst(pointer, i64::from(layout.size));
-                self.call_runtime("prism_rt_list_reverse", &[list, stride])?;
-            }
-            // The elements are dropped and the buffer kept. The list is emptied first, so a
-            // drop hook reaching it through another reference (a top-level value) sees no
-            // element being dropped (D3 of `mutable-fields-through-references`).
-            BuiltinFunction::ListClear => {
-                let zero = self.builder.ins().iconst(pointer, 0);
-                if self.context.glue(GlueKind::Drop, &element)?.is_some() {
-                    let list_type = Type::List(Box::new(element.clone()));
-                    let old = self.temporary(&list_type)?;
-                    for field in [ListField::Pointer, ListField::Size, ListField::Capacity] {
-                        let word = self.list_word(list, field);
-                        self.set_list_word(old, field, word);
-                    }
-                    self.set_list_word(list, ListField::Size, zero);
-                    drop_list_elements(self.context, &mut self.builder, old, &element)?;
-                } else {
-                    self.set_list_word(list, ListField::Size, zero);
-                }
-            }
-            BuiltinFunction::ListContains | BuiltinFunction::ListIndexOf => {
-                let searched = self.argument_value(arguments, 1, span)?.scalar()?;
-                let list_type = Type::List(Box::new(element.clone()));
-                let id = self.context.index_of_glue(&list_type)?;
-                let reference = self
-                    .context
-                    .glue_reference(Glue::Generated(id), self.builder.func)?;
-                let call = self.builder.ins().call(reference, &[list, searched]);
-                let index = self.builder.inst_results(call)[0];
-                let result = if builtin == BuiltinFunction::ListContains {
-                    self.builder
-                        .ins()
-                        .icmp_imm_s(IntCC::SignedGreaterThanOrEqual, index, 0)
-                } else {
-                    self.word_to_int(index)
-                };
-                self.write_place(destination, Lowered::Scalar(result), false)?;
-            }
-            other => {
-                return Err(BackendError::new(format!(
-                    "the built-in '{}' is not a list member",
-                    other.name()
-                )))
-            }
-        }
-        Ok(())
     }
 
     /// The value of argument `index` of a built-in call.
@@ -4989,11 +4736,6 @@ fn scan_runs(
         }
 
         fn mention_place(&mut self, place: &Place, run: usize, step: usize) {
-            for projection in &place.projections {
-                if let Projection::Index(index) = projection {
-                    self.mention(*index, run, step, false);
-                }
-            }
             self.mention(place.local, run, step, false);
         }
 

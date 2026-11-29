@@ -126,7 +126,7 @@ impl Draws {
     }
 
     fn ty(&mut self, depth: u32) -> AbiType {
-        let variants = if depth == 0 { 5 } else { 13 };
+        let variants = if depth == 0 { 5 } else { 12 };
         match self.below(variants) {
             0 => AbiType::Prim(
                 [
@@ -171,7 +171,6 @@ impl Draws {
             },
             9 => AbiType::Heap(Box::new(self.ty(depth - 1))),
             10 => AbiType::Rc(Box::new(self.ty(depth - 1))),
-            11 => AbiType::List(Box::new(self.ty(depth - 1))),
             _ => AbiType::Fn {
                 compose: self.flag(),
                 receiver: self.flag(),

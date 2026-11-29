@@ -279,7 +279,6 @@ impl Builder<'_> {
             | ExpressionKind::TopLevelValue(_)
             | ExpressionKind::Field { .. }
             | ExpressionKind::Deref { .. }
-            | ExpressionKind::Index { .. }
             | ExpressionKind::NonNullPayload { .. }
             | ExpressionKind::SmartCast { .. }
             | ExpressionKind::PropertyPayload { .. }
@@ -329,14 +328,6 @@ impl Builder<'_> {
             | ExpressionKind::Deref { .. }
             | ExpressionKind::SmartCast { .. }
             | ExpressionKind::PropertyPayload { .. } => self.chain_place(id),
-            ExpressionKind::Index { base, index } => {
-                let index = *index;
-                let base = self.place(*base);
-                let index_span = self.expression(index).span;
-                let local = self.new_temporary(Type::Int, index_span);
-                self.expression_into(Some(&Place::local(local)), index);
-                base.project(Projection::Index(local))
-            }
             ExpressionKind::NonNullPayload { nullable } => self.lower_payload(*nullable, span),
             ExpressionKind::Temporary { value } => {
                 let value = *value;
@@ -694,7 +685,6 @@ impl Builder<'_> {
             | ExpressionKind::Coerce { value, .. }
             | ExpressionKind::TypeTest { value, .. }
             | ExpressionKind::Unary { operand: value, .. } => self.may_write(*value),
-            ExpressionKind::Index { base, index } => any(&[*base, *index]),
             ExpressionKind::Construct { fields, .. } => {
                 // A default's generator is a call, which may write.
                 fields.iter().any(|field| match field.value {
@@ -1142,9 +1132,6 @@ impl Builder<'_> {
                     ForIteration::String => {
                         self.lower_string_for(id, *variable, *iterable, *body, span)
                     }
-                    ForIteration::List { mutable } => {
-                        self.lower_list_for(id, *variable, *iterable, *mutable, *body, span)
-                    }
                     ForIteration::Cursor(protocol) => {
                         self.lower_cursor_for(id, *variable, *iterable, protocol, *body, span)
                     }
@@ -1293,13 +1280,11 @@ impl Builder<'_> {
         temporaries
     }
 
-    /// The `Temporary` node at the root of the place `id`, reached through fields and indices.
+    /// The `Temporary` node at the root of the place `id`, reached through fields.
     pub(super) fn temporary_root(&self, mut id: ExpressionId) -> Option<ExpressionId> {
         loop {
             match self.expression(id).kind {
-                ExpressionKind::Field { base, .. } | ExpressionKind::Index { base, .. } => {
-                    id = base
-                }
+                ExpressionKind::Field { base, .. } => id = base,
                 ExpressionKind::Temporary { .. } => return Some(id),
                 _ => return None,
             }
@@ -1336,15 +1321,8 @@ impl Builder<'_> {
             self.relocate_last_write(&place, target_span);
             return;
         }
-        // An element's index is evaluated before the value, as Kotlin's `xs.set(i, v)` evaluates
-        // its arguments; the bounds check runs at the write, after both (D8 of `collections`).
-        let (mut operand, place) = if self.indexes(target) {
-            let place = self.place(target);
-            (self.write_value(target, value), place)
-        } else {
-            let operand = self.write_value(target, value);
-            (operand, self.place(target))
-        };
+        let mut operand = self.write_value(target, value);
+        let place = self.place(target);
         let mut access = None;
         if self.needs_drop(&target_ty) {
             let value = self.expression(value);
@@ -1436,20 +1414,6 @@ impl Builder<'_> {
         matches!(self.expression(id).ty, Type::Nullable(_))
     }
 
-    /// Whether the place `id` is reached through an element of a list, whose index lowering
-    /// evaluates.
-    fn indexes(&self, id: ExpressionId) -> bool {
-        match &self.expression(id).kind {
-            ExpressionKind::Index { .. } => true,
-            ExpressionKind::Field { base, .. } => self.indexes(*base),
-            ExpressionKind::Deref { pointer } => self.indexes(*pointer),
-            ExpressionKind::NonNullPayload { nullable } => self.indexes(*nullable),
-            ExpressionKind::SmartCast { place } => self.indexes(*place),
-            ExpressionKind::PropertyPayload { storage, .. } => self.indexes(*storage),
-            _ => false,
-        }
-    }
-
     /// Whether the place `id` is a binding, whose lowering evaluates nothing.
     fn is_binding(&self, id: ExpressionId) -> bool {
         matches!(self.expression(id).kind, ExpressionKind::Local(_))
@@ -1462,11 +1426,7 @@ impl Builder<'_> {
 /// form alone, as this does.
 fn is_in_memory(ty: &Type) -> bool {
     match ty {
-        Type::Struct { .. }
-        | Type::Enum { .. }
-        | Type::Fn { .. }
-        | Type::String
-        | Type::List(_) => true,
+        Type::Struct { .. } | Type::Enum { .. } | Type::Fn { .. } | Type::String => true,
         Type::Nullable(inner) => !matches!(
             inner.as_ref(),
             Type::Reference { .. } | Type::Heap(_) | Type::Rc(_) | Type::Any

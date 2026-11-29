@@ -20,8 +20,7 @@
 
 use cranelift_codegen::ir::Type as MachineType;
 use prism_mir::{
-    Body, Callee, Capture, LocalId, Operand, Place, Projection, Rvalue, StatementKind,
-    TerminatorKind,
+    Body, Callee, Capture, LocalId, Operand, Place, Rvalue, StatementKind, TerminatorKind,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -249,13 +248,8 @@ fn write(place: &Place, note: &mut impl FnMut(LocalId, bool)) {
     }
 }
 
-/// Calls `read` with the locals `place` reads: its own and those its indices read.
+/// Calls `read` with the local `place` reads.
 fn place_reads(place: &Place, read: &mut impl FnMut(LocalId)) {
-    for projection in &place.projections {
-        if let Projection::Index(index) = projection {
-            read(*index);
-        }
-    }
     read(place.local);
 }
 

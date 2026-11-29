@@ -7,7 +7,7 @@
 
 use super::declarations::declared_default_inputs;
 use super::extensions::{ContextSource, ReceiverKey};
-use super::{operator_declarations, Origin, TypeChecker, LIST, THIS};
+use super::{operator_declarations, Origin, TypeChecker, THIS};
 use crate::builder::BodyBuilder;
 use crate::captures::{decide_captures, BodyKind};
 use crate::error::{MissingImplicitParameter, TypeError};
@@ -628,7 +628,6 @@ impl TypeChecker {
                     InferenceKey::Declaration(name, _) => name.clone(),
                     InferenceKey::Extension { receiver, name, .. } => match receiver {
                         ReceiverKey::Nominal(id) => format!("{}.{}", id.name, name),
-                        ReceiverKey::List => format!("{}.{}", LIST, name),
                         ReceiverKey::Other(ty) => format!("{}.{}", ty, name),
                     },
                     InferenceKey::Property(id, name) => format!("{}.{}", id.name, name),
@@ -894,17 +893,6 @@ impl TypeChecker {
                 prologue.push((p.name.clone(), local, p_ty.clone(), p.span));
                 parameters.push((p.name.clone(), word));
                 continue;
-            }
-            // A vararg's elements are stored in a list, so they hold no borrow (D2 of
-            // `vararg`).
-            if let (true, Type::List(element)) = (p.is_vararg, &p_ty) {
-                if element.reference_outside_functions().is_some() {
-                    self.errors.push(TypeError::BorrowInTypeArgument {
-                        argument: (**element).clone(),
-                        owner: format!("vararg parameter '{}'", p.name),
-                        span: p.ty.span,
-                    });
-                }
             }
             // A default value is evaluated as the call's argument, so it is borrowed like one.
             // Its generator only borrows `this` and the earlier parameters (D11 of

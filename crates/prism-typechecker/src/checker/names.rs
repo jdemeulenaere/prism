@@ -445,7 +445,6 @@ impl TypeChecker {
             AbiType::Nullable(inner)
             | AbiType::Heap(inner)
             | AbiType::Rc(inner)
-            | AbiType::List(inner)
             | AbiType::Ref { inner, .. } => self.record_nominals(inner),
             AbiType::Fn { params, ret, .. } => {
                 params.iter().for_each(|p| self.record_nominals(p));
@@ -1117,7 +1116,6 @@ pub(crate) fn is_built_in_type(ty: &Type) -> bool {
         | Type::Char
         | Type::String
         | Type::Unit
-        | Type::List(_)
         | Type::Heap(_)
         | Type::Any => true,
         Type::Struct { id, .. } => *id == NominalId::builtin_range(),
@@ -1137,8 +1135,7 @@ fn replace_opaque_parameters(ty: &mut Type, parameters: &[TypeParameter]) {
         Type::Reference { inner, .. }
         | Type::Nullable(inner)
         | Type::Heap(inner)
-        | Type::Rc(inner)
-        | Type::List(inner) => replace_opaque_parameters(inner, parameters),
+        | Type::Rc(inner) => replace_opaque_parameters(inner, parameters),
         Type::Struct { arguments, .. }
         | Type::Enum { arguments, .. }
         | Type::Class { arguments, .. }

@@ -37,7 +37,7 @@ pub enum Representation {
 pub fn representation(ty: &Type, pointer: MachineType) -> Option<Representation> {
     match ty {
         Type::Unit | Type::Nothing => Some(Representation::Empty),
-        Type::List(_) | Type::Struct { .. } | Type::Enum { .. } => Some(Representation::Memory),
+        Type::Struct { .. } | Type::Enum { .. } => Some(Representation::Memory),
         Type::Nullable(inner) if !is_pointer(inner) => Some(Representation::Memory),
         _ => machine_type(ty, pointer).map(Representation::Scalar),
     }

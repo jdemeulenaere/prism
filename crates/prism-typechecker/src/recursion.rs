@@ -303,8 +303,7 @@ fn generic_applications(ty: &Type, out: &mut Vec<Type>) {
         Type::Reference { inner, .. }
         | Type::Nullable(inner)
         | Type::Heap(inner)
-        | Type::Rc(inner)
-        | Type::List(inner) => generic_applications(inner, out),
+        | Type::Rc(inner) => generic_applications(inner, out),
         _ => {}
     }
 }

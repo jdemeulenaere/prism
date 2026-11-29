@@ -6,8 +6,8 @@
 
 use prism_ast::Span;
 use prism_mir::{
-    Callee, Capture, LocalId, Operand, Place, Projection, Rvalue, Statement, StatementKind,
-    Terminator, TerminatorKind,
+    Callee, Capture, LocalId, Operand, Place, Rvalue, Statement, StatementKind, Terminator,
+    TerminatorKind,
 };
 
 /// How a use reads its place, which words the diagnostic of a use after move.
@@ -124,13 +124,8 @@ fn destination_effects(place: &Place, span: Span, effects: &mut Vec<PlaceEffect>
     }
 }
 
-/// A use of `place` at `span`, after the uses of the locals its projections index by.
+/// A use of `place` at `span`.
 fn use_place(place: &Place, kind: UseKind, span: Span, effects: &mut Vec<PlaceEffect>) {
-    for projection in &place.projections {
-        if let Projection::Index(index) = projection {
-            effects.push(PlaceEffect::Use(Place::local(*index), UseKind::Used, span));
-        }
-    }
     effects.push(PlaceEffect::Use(place.clone(), kind, span));
 }
 

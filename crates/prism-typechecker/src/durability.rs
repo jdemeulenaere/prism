@@ -634,10 +634,6 @@ impl Walk<'_> {
                     steps.push((step, None));
                     current = *base;
                 }
-                ExpressionKind::Index { base, .. } => {
-                    steps.push((None, None));
-                    current = *base;
-                }
                 ExpressionKind::NonNullPayload { nullable } => {
                     steps.push((None, None));
                     current = *nullable;
@@ -1197,20 +1193,7 @@ impl Walk<'_> {
                     }
                 }
                 self.declared_in[variable.0 as usize] = self.context().id;
-                // An element of a durable list is durable.
-                if let ForIteration::List { mutable: false } = iteration {
-                    let origin = match self.kind(*iterable) {
-                        ExpressionKind::Borrow { place, .. } => match self.place(*place, false) {
-                            Outlives::Durable => Origin::Durable,
-                            Outlives::Rejected(step) => Origin::NotDurable(step),
-                            _ => {
-                                Origin::NotDurable(Step::new(self.span(*iterable), StepKind::Other))
-                            }
-                        },
-                        _ => Origin::NotDurable(Step::new(self.span(*iterable), StepKind::Other)),
-                    };
-                    self.origins[variable.0 as usize] = origin;
-                } else if matches!(self.body.locals[*variable].ty, Type::Reference { .. }) {
+                if matches!(self.body.locals[*variable].ty, Type::Reference { .. }) {
                     // A cursor loop binds what `next` returns (D11 of `operator-conventions`):
                     // a borrow a call returns, such as an element of a state list, which changes
                     // in place.

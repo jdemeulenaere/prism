@@ -807,7 +807,7 @@ impl Checker<'_, '_> {
                     helps,
                 };
             }
-            // The list a `for` loop iterates (D11 of `collections`).
+            // The iterable a cursor `for` loop iterates.
             LoanKind::Borrow(BorrowOrigin::Iteration) if conflict => related.push(Label {
                 span: loan.span,
                 message: if loan.mutable {

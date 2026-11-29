@@ -109,7 +109,6 @@ pub fn instance_display(
 ) -> String {
     let receiver = match &path.receiver {
         Some(Type::Struct { id, .. } | Type::Enum { id, .. }) => format!("{}.", id.name),
-        Some(Type::List(_)) => "List.".to_string(),
         Some(other) => format!("{}.", other),
         None => String::new(),
     };

@@ -80,9 +80,7 @@ pub(super) fn holds_no_borrow(ty: &Type) -> bool {
         | Type::Any
         | Type::EnumClass(_)
         | Type::Opaque(_) => true,
-        Type::Nullable(inner) | Type::Heap(inner) | Type::Rc(inner) | Type::List(inner) => {
-            holds_no_borrow(inner)
-        }
+        Type::Nullable(inner) | Type::Heap(inner) | Type::Rc(inner) => holds_no_borrow(inner),
         Type::Struct { arguments, .. }
         | Type::Enum { arguments, .. }
         | Type::Class { arguments, .. }
@@ -595,8 +593,7 @@ impl Builder<'_> {
                     let mut count = 0;
                     while current != at {
                         current = match &self.expression(current).kind {
-                            ExpressionKind::Field { base, .. }
-                            | ExpressionKind::Index { base, .. } => *base,
+                            ExpressionKind::Field { base, .. } => *base,
                             ExpressionKind::Deref { pointer } => *pointer,
                             ExpressionKind::NonNullPayload { nullable } => *nullable,
                             ExpressionKind::SmartCast { place } => *place,
@@ -975,9 +972,7 @@ impl Builder<'_> {
         }
         loop {
             match self.expression(id).kind {
-                ExpressionKind::Field { base, .. } | ExpressionKind::Index { base, .. } => {
-                    id = base
-                }
+                ExpressionKind::Field { base, .. } => id = base,
                 ExpressionKind::NonNullPayload { nullable } => id = nullable,
                 ExpressionKind::SmartCast { place } => id = place,
                 ExpressionKind::PropertyPayload { storage, .. } => id = storage,

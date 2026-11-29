@@ -1,7 +1,7 @@
 //! Statements and control flow: blocks, local declarations, loops, `when`, and the
 //! expressions whose value is discarded.
 
-use super::ownership::{contents_writable, Adjustment};
+use super::ownership::Adjustment;
 use super::{patterns, Origin, TypeChecker};
 use crate::builder::LoopJumps;
 use crate::error::TypeError;
@@ -13,7 +13,7 @@ use prism_ast::expr::{Expr, ExprKind, PatternKind, WhenBranch, WhenPattern};
 use prism_ast::statement::{Block, Statement, StatementKind};
 use prism_ast::Span;
 use prism_typed_tree::{
-    BorrowOrigin, ExpressionId, ExpressionKind, ForIteration, LocalKind, Pattern, StatementId,
+    ExpressionId, ExpressionKind, ForIteration, LocalKind, Pattern, StatementId,
     StatementKind as TreeStatementKind,
 };
 
@@ -229,7 +229,6 @@ impl TypeChecker {
                 self.env.enter_scope();
                 let (iterable_id, iteration, variable_ty) = self.check_iterable(iterable);
                 let shared = match &iteration {
-                    ForIteration::List { mutable } => !mutable,
                     ForIteration::Cursor(protocol) => !protocol.mutable,
                     ForIteration::Range | ForIteration::String | ForIteration::Protocol(_) => false,
                 };
@@ -249,9 +248,6 @@ impl TypeChecker {
                 );
                 let local = Self::local_of(&sym).expect("a bound local");
                 self.define_local(sym);
-                if matches!(iteration, ForIteration::List { .. }) {
-                    self.builder.element_variables.insert(local);
-                }
                 let id = self.builder.reserve_statement(statement.span);
                 self.builder.flow.enter_loop();
                 self.builder.flow.open();
@@ -289,16 +285,6 @@ impl TypeChecker {
         let peeled = self.peel_indirection_nodes(id);
         let range = Type::plain_struct(NominalId::builtin_range());
         match self.ty(peeled) {
-            Type::List(element) => {
-                let mutable = matches!(iterable_ty, Type::Reference { mutable: true, .. })
-                    && contents_writable(&iterable_ty, false);
-                let borrow = self.borrow(mutable, BorrowOrigin::Iteration, peeled);
-                let variable_ty = Type::Reference {
-                    mutable,
-                    inner: element,
-                };
-                (borrow, ForIteration::List { mutable }, variable_ty)
-            }
             // The loop holds a reference to the string, a share of a place, so that a body that
             // assigns the place goes on over the string it started with (D16 of
             // `strings-as-objects`).

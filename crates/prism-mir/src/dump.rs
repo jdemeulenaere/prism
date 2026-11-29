@@ -364,7 +364,6 @@ impl Printer<'_> {
                     let name = name.unwrap_or_else(|| variant.to_string());
                     format!("({} as {}).{}", text, name, field)
                 }
-                Projection::Index(local) => format!("{}[_{}]", text, local.0),
             };
             ty = ty.and_then(|ty| projection_type(&ty, *projection, self.types));
         }

@@ -57,10 +57,6 @@ pub fn projection_type(base: &Type, projection: Projection, types: &TypeTable) -
             .and_then(|variants| variants.get(variant))
             .and_then(|(_, payloads)| payloads.get(field))
             .map(|ty| ty.substitute(arguments)),
-        // An element of a list (D16 of `collections`). A string's character is computed by
-        // the built-in `get`, not stored, so a string is never indexed (D5 of
-        // `runtime-strings-and-drops`).
-        (Projection::Index(_), Type::List(element)) => Some(element.as_ref().clone()),
         _ => None,
     }
 }
@@ -230,11 +226,6 @@ mod tests {
             name.project(Projection::Payload).ty(&body, &types),
             Type::String
         );
-        // A string's character is not a place.
-        let character = name
-            .project(Projection::Payload)
-            .project(Projection::Index(LocalId(0)));
-        assert_eq!(character.try_ty(&body, &types), None);
         assert_eq!(
             referent.project(Projection::Field(2)).try_ty(&body, &types),
             None

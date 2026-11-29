@@ -359,9 +359,9 @@ fn has_shape(pattern: &Type, found: &Type) -> bool {
     match (pattern, found) {
         (Type::Nullable(pattern), Type::Nullable(found)) => has_shape(pattern, found),
         (Type::Nullable(pattern), found) => has_shape(pattern, found),
-        (Type::List(pattern), Type::List(found))
-        | (Type::Heap(pattern), Type::Heap(found))
-        | (Type::Rc(pattern), Type::Rc(found)) => has_shape(pattern, found),
+        (Type::Heap(pattern), Type::Heap(found)) | (Type::Rc(pattern), Type::Rc(found)) => {
+            has_shape(pattern, found)
+        }
         // A box and a share lend their contents.
         (pattern, Type::Heap(found) | Type::Rc(found)) => has_shape(pattern, found),
         (

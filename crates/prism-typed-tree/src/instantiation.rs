@@ -79,8 +79,7 @@ pub fn mentioned_parameters(ty: &Type) -> BTreeSet<u32> {
             Type::Reference { inner, .. }
             | Type::Nullable(inner)
             | Type::Heap(inner)
-            | Type::Rc(inner)
-            | Type::List(inner) => walk(inner, out),
+            | Type::Rc(inner) => walk(inner, out),
             // A class's arguments too: a generic function that reaches itself with a class of
             // its own parameter still grows (D5 of `generic-classes`); a type reaching itself
             // through a class's argument does not, which the walks of applications decide.

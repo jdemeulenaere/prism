@@ -4,36 +4,24 @@
 //!
 //! - **Inline checks** fail in a statement, in the evaluation of a terminator's operands, or in
 //!   a built-in the terminator calls, which checks before it consumes anything: arithmetic on
-//!   integers (division by zero: since `numeric-tower` the other operators wrap), a checked unbox, a place or an operand with an
-//!   [`Projection::Index`] (bounds), an operand reading a top-level value (its accessor, which
-//!   runs the initializer), a field access (`BeginAccess`), a checked property, and the
-//!   built-ins that check an index or an empty list, or index a string.
+//!   integers (division by zero: since `numeric-tower` the other operators wrap), a checked
+//!   unbox, an operand reading a top-level value (its accessor, which runs the initializer), a
+//!   field access (`BeginAccess`), a checked property, and the built-ins that check an array or
+//!   string index, a list modification, or an enum name.
 //! - **Calls** of a function, a function value, a default generator, a dispatched member,
 //!   `remember` and `key` ([`call_raises`]), and of an external the runtime's table marks.
 //!
 //! Glue, composer operations and the other built-ins raise nothing (D15).
 
 use crate::mir::{
-    Body, Callee, Constant, Operand, Place, Projection, Rvalue, Statement, StatementKind,
-    TemplatePart, Terminator, TerminatorKind,
+    Body, Callee, Constant, Operand, Rvalue, Statement, StatementKind, TemplatePart, Terminator,
+    TerminatorKind,
 };
 use prism_typed_tree::{BinaryOperator, BuiltinFunction, Type, TypeTable};
 
-/// Whether reading or addressing `place` can raise: a bounds check of an element.
-pub fn place_raises(place: &Place) -> bool {
-    place
-        .projections
-        .iter()
-        .any(|projection| matches!(projection, Projection::Index(_)))
-}
-
-/// Whether evaluating `operand` can raise: an element read, or a top-level value's accessor.
+/// Whether evaluating `operand` can raise: a top-level value's accessor.
 pub fn operand_raises(operand: &Operand) -> bool {
-    match operand {
-        Operand::Copy(place, _) | Operand::Move(place, _) => place_raises(place),
-        Operand::Constant(Constant::TopLevelValue(_)) => true,
-        Operand::Constant(_) => false,
-    }
+    matches!(operand, Operand::Constant(Constant::TopLevelValue(_)))
 }
 
 /// Whether `operator` on operands of type `ty` checks its operands: integer division.
@@ -88,29 +76,26 @@ pub fn rvalue_raises(body: &Body, types: &TypeTable, rvalue: &Rvalue) -> bool {
         }
         Rvalue::Unary(_, operand) => operand_raises(operand),
         Rvalue::Bits(_, left, right) => operand_raises(left) || operand_raises(right),
-        Rvalue::Borrow { place, .. } | Rvalue::Discriminant(place) | Rvalue::Share(place) => {
-            place_raises(place)
-        }
+        Rvalue::Borrow { .. }
+        | Rvalue::Discriminant(_)
+        | Rvalue::Share(_)
+        | Rvalue::Closure { .. } => false,
         Rvalue::Aggregate(_, operands) => operands.iter().any(operand_raises),
         Rvalue::Template(parts) => parts.iter().any(|part| match part {
             TemplatePart::Value(operand) => operand_raises(operand),
             TemplatePart::Text(_) => false,
         }),
-        Rvalue::Closure { captures, .. } => captures
-            .iter()
-            .any(|capture| capture.place().is_some_and(place_raises)),
     }
 }
 
 /// Whether `statement` of `body` can raise an inline check's error.
 pub fn statement_raises(body: &Body, types: &TypeTable, statement: &Statement) -> bool {
     match &statement.kind {
-        StatementKind::Assign(place, rvalue) => {
-            place_raises(place) || rvalue_raises(body, types, rvalue)
-        }
-        StatementKind::Read(place) | StatementKind::KeepShare(place) => place_raises(place),
+        StatementKind::Assign(_, rvalue) => rvalue_raises(body, types, rvalue),
         StatementKind::BeginAccess { .. } | StatementKind::CheckInitialized { .. } => true,
-        StatementKind::StorageLive(_)
+        StatementKind::Read(_)
+        | StatementKind::KeepShare(_)
+        | StatementKind::StorageLive(_)
         | StatementKind::StorageDead(_)
         | StatementKind::Destructure { .. }
         | StatementKind::GroupStart(_)
@@ -120,8 +105,8 @@ pub fn statement_raises(body: &Body, types: &TypeTable, statement: &Statement) -
     }
 }
 
-/// Whether the built-in `builtin` checks an index, an empty list or a string's index before it
-/// consumes its operands.
+/// Whether the built-in `builtin` checks an index, an array range, a modification or a name
+/// before it consumes its operands.
 pub fn builtin_raises(builtin: BuiltinFunction) -> bool {
     matches!(
         builtin,
@@ -136,9 +121,6 @@ pub fn builtin_raises(builtin: BuiltinFunction) -> bool {
             | BuiltinFunction::EnumValueOf
             | BuiltinFunction::VarargList
             | BuiltinFunction::VarargSpread
-            | BuiltinFunction::ListInsert
-            | BuiltinFunction::ListRemoveAt
-            | BuiltinFunction::ListRemoveLast
     )
 }
 
@@ -161,9 +143,8 @@ pub fn call_raises(callee: &Callee) -> bool {
     )
 }
 
-/// Whether `terminator` can raise an inline check's error: in evaluating its operands or its
-/// callee's place, in the drop of an element, or in a built-in that checks. A raise in a call's
-/// callee is not one ([`call_raises`]).
+/// Whether `terminator` can raise an inline check's error: in evaluating its operands, or in a
+/// built-in that checks. A raise in a call's callee is not one ([`call_raises`]).
 pub fn terminator_raises(terminator: &Terminator) -> bool {
     match &terminator.kind {
         TerminatorKind::SwitchInt { value, .. } => operand_raises(value),
@@ -171,18 +152,13 @@ pub fn terminator_raises(terminator: &Terminator) -> bool {
             callee, arguments, ..
         } => {
             arguments.iter().any(operand_raises)
-                || match callee {
-                    Callee::Value(place, _) => place_raises(place),
-                    Callee::Builtin(builtin) => builtin_raises(*builtin),
-                    _ => false,
-                }
+                || matches!(callee, Callee::Builtin(builtin) if builtin_raises(*builtin))
         }
-        TerminatorKind::Drop { place, .. } => place_raises(place),
         TerminatorKind::Remembered { composer, .. } => operand_raises(composer),
         // The fall-through of an exhaustive `when` raises `NoWhenBranchMatchedException`
         // (D12 of `data-enum-sealed`).
         TerminatorKind::Unreachable => true,
-        TerminatorKind::Goto(_) | TerminatorKind::Return => false,
+        TerminatorKind::Drop { .. } | TerminatorKind::Goto(_) | TerminatorKind::Return => false,
     }
 }
 

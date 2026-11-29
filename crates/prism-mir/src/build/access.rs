@@ -81,20 +81,14 @@ impl Builder<'_> {
                         }
                     }
                 }
-                Projection::Deref | Projection::Index(_) => {
+                Projection::Deref => {
                     if let Some(length) = guarded.take() {
                         accesses.push((prefix(place, length), false));
                         crossed = true;
                     }
                     // A share's contents are reached like a shared reference's referent (D2 of
                     // `shared-references`).
-                    if matches!(
-                        (projection, &ty),
-                        (
-                            Projection::Deref,
-                            Type::Reference { mutable: false, .. } | Type::Rc(_)
-                        )
-                    ) {
+                    if matches!(ty, Type::Reference { mutable: false, .. } | Type::Rc(_)) {
                         shared_layer = true;
                     }
                 }
@@ -463,9 +457,7 @@ impl Builder<'_> {
                     self.extended_accesses.insert(id, scope);
                     pending.push(*place);
                 }
-                ExpressionKind::Field { base, .. } | ExpressionKind::Index { base, .. } => {
-                    pending.push(*base)
-                }
+                ExpressionKind::Field { base, .. } => pending.push(*base),
                 ExpressionKind::Deref { pointer } => pending.push(*pointer),
                 ExpressionKind::NonNullPayload { nullable } => pending.push(*nullable),
                 ExpressionKind::SmartCast { place } => pending.push(*place),
@@ -517,9 +509,7 @@ impl Builder<'_> {
     pub(super) fn writes_through_shared_layer(&self, mut id: ExpressionId) -> bool {
         loop {
             match &self.expression(id).kind {
-                ExpressionKind::Field { base, .. } | ExpressionKind::Index { base, .. } => {
-                    id = *base
-                }
+                ExpressionKind::Field { base, .. } => id = *base,
                 ExpressionKind::NonNullPayload { nullable } => id = *nullable,
                 ExpressionKind::SmartCast { place } => id = *place,
                 ExpressionKind::PropertyPayload { storage, .. } => id = *storage,

@@ -3,7 +3,7 @@
 //! The tree's invariants, checked by [`TypedFile::validate`]:
 //!
 //! - **Places** (D5 of `typed-tree`). [`ExpressionKind::Local`], [`ExpressionKind::TopLevelValue`],
-//!   [`ExpressionKind::Field`], [`ExpressionKind::Deref`], [`ExpressionKind::Index`],
+//!   [`ExpressionKind::Field`], [`ExpressionKind::Deref`], [`ExpressionKind::NonNullPayload`],
 //!   [`ExpressionKind::NonNullPayload`], [`ExpressionKind::SmartCast`] and
 //!   [`ExpressionKind::Temporary`] are places. A place
 //!   whose value is consumed is wrapped in [`ExpressionKind::Move`] or [`ExpressionKind::Copy`];
@@ -246,11 +246,11 @@ impl Signature {
             .parameters
             .iter()
             .enumerate()
-            .map(|(index, ty)| match ty {
-                Type::List(element) if self.vararg == Some(index) => {
+            .map(|(index, ty)| match ty.list_element() {
+                Some(element) if self.vararg == Some(index) => {
                     format!("vararg {}", render(element))
                 }
-                other => render(other),
+                _ => render(ty),
             })
             .collect();
         format!("({})", parameters.join(", "))
@@ -505,13 +505,6 @@ pub enum ExpressionKind {
     },
     /// The referent of `pointer`, a `&T`, `&mut T` or `Heap<T>`.
     Deref { pointer: ExpressionId },
-    /// The element `index` of the place `base`, a `List<T>` (D7 of `collections`). A character
-    /// of a `String` is computed, not stored, so `s[i]` is a call of
-    /// [`BuiltinFunction::StringCharacter`] instead (D5 of `runtime-strings-and-drops`).
-    Index {
-        base: ExpressionId,
-        index: ExpressionId,
-    },
     /// The payload of `nullable`, which leaves the innermost enclosing chain with `null` when
     /// `nullable` is `null` (D7). A place when `nullable` is one.
     NonNullPayload { nullable: ExpressionId },
@@ -676,7 +669,6 @@ impl ExpressionKind {
                 | ExpressionKind::TopLevelValue(_)
                 | ExpressionKind::Field { .. }
                 | ExpressionKind::Deref { .. }
-                | ExpressionKind::Index { .. }
                 | ExpressionKind::NonNullPayload { .. }
                 | ExpressionKind::SmartCast { .. }
                 | ExpressionKind::PropertyPayload { .. }
@@ -698,7 +690,6 @@ impl ExpressionKind {
             | ExpressionKind::Continue { .. } => Vec::new(),
             ExpressionKind::Field { base, .. } => vec![*base],
             ExpressionKind::Deref { pointer } => vec![*pointer],
-            ExpressionKind::Index { base, index } => vec![*base, *index],
             ExpressionKind::NonNullPayload { nullable } => vec![*nullable],
             ExpressionKind::SmartCast { place } => vec![*place],
             ExpressionKind::PropertyPayload { storage, .. } => vec![*storage],
@@ -1045,26 +1036,6 @@ pub enum BuiltinFunction {
     /// `kotlin-collections`): declared like `fun <T> varargSpread(elements: Collection<T>):
     /// List<T>`, a new list of the collection's elements, which the library builds.
     VarargSpread,
-    /// `xs.size` of a `List<T>`: its number of elements. Like every list member below, declared
-    /// as an extension on `List<T>` ([`BuiltinFunction::list_member_signature`]) with the
-    /// element type as its type argument (D6 of `collections`).
-    ListSize,
-    /// `xs.contains(element)`: whether an element equals `element`.
-    ListContains,
-    /// `xs.indexOf(element)`: the first index of an element equal to `element`, or -1.
-    ListIndexOf,
-    /// `xs.add(element)`: appends `element`.
-    ListAdd,
-    /// `xs.insert(index, element)`: places `element` at `index`, moving the later elements up.
-    ListInsert,
-    /// `xs.removeAt(index)`: gives the element at `index` by move, moving the later ones down.
-    ListRemoveAt,
-    /// `xs.removeLast()`: gives the last element by move.
-    ListRemoveLast,
-    /// `xs.reverse()`: reverses the order of the elements in place.
-    ListReverse,
-    /// `xs.clear()`: drops every element, keeping the buffer.
-    ListClear,
     /// `remember(keys..., calculation)`, a composable: the kept value of its slot, or the
     /// calculation's result when the slot is new or a key changed (D12). Typed by a rule: up to
     /// three keys, each of a type parameter of its own bounded by `Copy`, before the
@@ -1154,16 +1125,6 @@ pub enum BuiltinFunction {
     EnumValueOf,
 }
 
-/// The declared signature of a built-in list member (D5 of `collections`), written with the
-/// element type parameter [`BuiltinFunction::list_element_parameter`]: how it takes its
-/// receiver, its parameters after the receiver and its result.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ListMemberSignature {
-    pub mode: ReceiverMode,
-    pub parameters: Vec<(&'static str, Type)>,
-    pub result: Type,
-}
-
 impl BuiltinFunction {
     /// The name the built-in is called by.
     pub fn name(self) -> &'static str {
@@ -1188,15 +1149,6 @@ impl BuiltinFunction {
             BuiltinFunction::Unbox => "unbox",
             BuiltinFunction::VarargList => "varargList",
             BuiltinFunction::VarargSpread => "varargSpread",
-            BuiltinFunction::ListSize => "size",
-            BuiltinFunction::ListContains => "contains",
-            BuiltinFunction::ListIndexOf => "indexOf",
-            BuiltinFunction::ListAdd => "add",
-            BuiltinFunction::ListInsert => "insert",
-            BuiltinFunction::ListRemoveAt => "removeAt",
-            BuiltinFunction::ListRemoveLast => "removeLast",
-            BuiltinFunction::ListReverse => "reverse",
-            BuiltinFunction::ListClear => "clear",
             BuiltinFunction::Remember => "remember",
             BuiltinFunction::Key => "key",
             BuiltinFunction::StructurallyEqual => "structurallyEqual",
@@ -1223,22 +1175,8 @@ impl BuiltinFunction {
         }
     }
 
-    /// The built-in list members, in the order of D5 of `collections`; `indices`, `isEmpty` and
-    /// `isNotEmpty` are written in Prism (D4 of `core-library-in-prism`).
-    pub const LIST_MEMBERS: [BuiltinFunction; 9] = [
-        BuiltinFunction::ListSize,
-        BuiltinFunction::ListContains,
-        BuiltinFunction::ListIndexOf,
-        BuiltinFunction::ListAdd,
-        BuiltinFunction::ListInsert,
-        BuiltinFunction::ListRemoveAt,
-        BuiltinFunction::ListRemoveLast,
-        BuiltinFunction::ListReverse,
-        BuiltinFunction::ListClear,
-    ];
-
-    /// The type parameter `T` of the list built-ins' declarations, the element type of
-    /// `List<T>` in the built-in `varargList` and `fun <T> List<T>.add(element: T)`.
+    /// The type parameter `T` of the vararg list built-ins' declarations, the element type of
+    /// `List<T>` in `varargList` and `varargSpread`.
     pub fn list_element_parameter() -> crate::types::TypeParameter {
         crate::types::TypeParameter {
             index: 0,
@@ -1248,75 +1186,10 @@ impl BuiltinFunction {
         }
     }
 
-    /// The declared signature of a list member, `None` for any other built-in (`varargList`
-    /// included, whose parameters are as many as its call's arguments).
-    pub fn list_member_signature(self) -> Option<ListMemberSignature> {
-        let element = Self::list_element_parameter().as_type();
-        let borrowed = Type::Reference {
-            mutable: false,
-            inner: Box::new(element.clone()),
-        };
-        let (mode, parameters, result) = match self {
-            BuiltinFunction::ListSize => (ReceiverMode::Shared, vec![], Type::Int),
-            BuiltinFunction::ListContains => (
-                ReceiverMode::Shared,
-                vec![("element", borrowed)],
-                Type::Bool,
-            ),
-            BuiltinFunction::ListIndexOf => {
-                (ReceiverMode::Shared, vec![("element", borrowed)], Type::Int)
-            }
-            BuiltinFunction::ListAdd => (
-                ReceiverMode::Mutable,
-                vec![("element", element)],
-                Type::Unit,
-            ),
-            BuiltinFunction::ListInsert => (
-                ReceiverMode::Mutable,
-                vec![("index", Type::Int), ("element", element)],
-                Type::Unit,
-            ),
-            BuiltinFunction::ListRemoveAt => {
-                (ReceiverMode::Mutable, vec![("index", Type::Int)], element)
-            }
-            BuiltinFunction::ListRemoveLast => (ReceiverMode::Mutable, vec![], element),
-            BuiltinFunction::ListReverse | BuiltinFunction::ListClear => {
-                (ReceiverMode::Mutable, vec![], Type::Unit)
-            }
-            _ => return None,
-        };
-        Some(ListMemberSignature {
-            mode,
-            parameters,
-            result,
-        })
-    }
-
-    /// The parameters a call of the list member `self` records, as [`Call::parameters`]: `this`
-    /// first, of the type its receiver mode passes (`&List<T>` or `&mut List<T>`).
-    pub fn list_member_parameters(self) -> Option<Vec<(Option<String>, Type)>> {
-        let signature = self.list_member_signature()?;
-        let list = Type::List(Box::new(Self::list_element_parameter().as_type()));
-        let this = Type::Reference {
-            mutable: signature.mode == ReceiverMode::Mutable,
-            inner: Box::new(list),
-        };
-        Some(
-            std::iter::once((Some("this".to_string()), this))
-                .chain(
-                    signature
-                        .parameters
-                        .into_iter()
-                        .map(|(name, ty)| (Some(name.to_string()), ty)),
-                )
-                .collect(),
-        )
-    }
-
     /// Whether the built-in's first argument is a receiver: that of every built-in member
-    /// (`clone`, `length`, `get`, `toString`, `unbox` and the list members), not the arguments
-    /// of `print`, `println`, `Heap`, `Rc`, `varargList`, `remember`, `key`, `structurallyEqual`,
-    /// `keepForReaders` and `currentComposer`.
+    /// (`clone`, `length`, `get`, `toString`, `unbox`, array and enum members), not the
+    /// arguments of `print`, `println`, `Heap`, `Rc`, `varargList`, `varargSpread`, `remember`,
+    /// `key`, `structurallyEqual`, `keepForReaders`, `currentComposer` and `object`.
     pub fn has_receiver(self) -> bool {
         !matches!(
             self,
@@ -1377,19 +1250,15 @@ pub enum BorrowOrigin {
     Receiver,
     /// Made by a nullable conversion (`&(T?)` read as `(&T)?`).
     Conversion,
-    /// The borrow of the list a `for` loop iterates, held for the whole loop (D9 of
-    /// `collections`).
+    /// The borrow of the iterable a cursor `for` loop iterates, held for the whole loop.
     Iteration,
 }
 
-/// How a `for` loop iterates its iterable (D10 of `collections`).
+/// How a `for` loop iterates its iterable.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ForIteration {
     /// Over a `Range` held by value: the variable is each `Int` in turn.
     Range,
-    /// Over a list, held as a borrow of origin [`BorrowOrigin::Iteration`], mutable when
-    /// `mutable`: the variable is a `&T` (or `&mut T`) to each element in turn.
-    List { mutable: bool },
     /// Over a type with the cursor protocol (D11 of `operator-conventions`), held as a borrow
     /// of origin [`BorrowOrigin::Iteration`]: the variable is what `next` returns each time.
     Cursor(Box<CursorProtocol>),

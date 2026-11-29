@@ -1843,11 +1843,6 @@ pub(super) fn invariant_box_help(found: &Type, expected: &Type) -> Option<String
             "'Rc' is invariant: build the share as a '{}' of the expected contents, as in 'Rc<{}>(...)'",
             expected, contents
         )),
-        // D2 of `collections`.
-        (Type::List(_), Type::List(element)) => Some(format!(
-            "list types are invariant: build the list as a '{}' of the expected elements, as in 'listOf<{}>(...)'",
-            expected, element
-        )),
         _ => None,
     }
 }

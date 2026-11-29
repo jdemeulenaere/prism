@@ -163,22 +163,17 @@ impl Extension {
 /// (D10 of `generics`), so `fun Box<Int>.sum()` and `fun <T> Box<T>.sum()` share a key.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum ReceiverKey {
-    /// A struct or enum, by identity.
+    /// A struct, enum, class or interface, by identity.
     Nominal(NominalId),
-    /// Any list, whatever its element type (D2 of `collections`).
-    List,
     /// Any other receiver type, as it is.
     Other(Type),
 }
 
 impl ReceiverKey {
     pub(crate) fn of(ty: &Type) -> Self {
-        match ty {
-            Type::List(_) => ReceiverKey::List,
-            _ => match ty.nominal_id() {
-                Some(id) => ReceiverKey::Nominal(id.clone()),
-                None => ReceiverKey::Other(ty.clone()),
-            },
+        match ty.nominal_id() {
+            Some(id) => ReceiverKey::Nominal(id.clone()),
+            None => ReceiverKey::Other(ty.clone()),
         }
     }
 }

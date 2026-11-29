@@ -10,7 +10,7 @@
 use super::extensions::{Extension, ReceiverKey};
 use super::ownership::{HEAP, RC};
 use super::structs::FieldVisibilities;
-use super::{operator_declarations, TypeChecker, LIST};
+use super::{operator_declarations, TypeChecker};
 use crate::error::TypeError;
 use crate::scope::{ImportLookup, Mutability, Symbol, SymbolKind};
 use crate::types::{NominalId, Type, TypeDef, TypeParameter};
@@ -1291,7 +1291,6 @@ impl TypeChecker {
             // `Box<Int>.size` and `Box<T>.size` are one name.
             let constructor = match &key.0 {
                 ReceiverKey::Nominal(id) => id.name.clone(),
-                ReceiverKey::List => LIST.to_string(),
                 ReceiverKey::Other(ty) => ty.to_string(),
             };
             let context = context.map_or(String::new(), |c| format!(" with the context '{}'", c));
@@ -1425,8 +1424,7 @@ fn type_size(ty: &Type) -> usize {
         Type::Reference { inner, .. }
         | Type::Nullable(inner)
         | Type::Heap(inner)
-        | Type::Rc(inner)
-        | Type::List(inner) => type_size(inner),
+        | Type::Rc(inner) => type_size(inner),
         Type::Struct { arguments, .. } | Type::Enum { arguments, .. } => {
             arguments.iter().map(type_size).sum()
         }
