@@ -107,6 +107,7 @@ impl BorrowSet {
         let mut carrier_index = vec![None; body.locals.len()];
         let mut inputs = Vec::new();
         let mut input_index = vec![None; body.locals.len()];
+        let in_composable = places::in_composable_context(file, body);
         for (local, declaration) in body.locals.iter() {
             if places::carries_loans(&declaration.ty, &file.types) {
                 carrier_index[local.index()] = Some(carriers.len());
@@ -114,7 +115,8 @@ impl BorrowSet {
             }
             // An argument or capture holds a borrow input only when it is a reference, a keeper
             // (`@Keeper`), an inline parameter of an `inline fun` (`shared-function-values` D4),
-            // a `@Composable` function parameter/capture of a `@Composable` body (until Group 7
+            // a `@Composable` function parameter/capture in a `@Composable` context (including
+            // nested non-composable closures and default-argument generators, until Group 7
             // removes `CaptureMode::Pointer` and durable `&T` captures in composable lambdas), or
             // a function parameter whose return type contains a reference (for `returns.rs`
             // `E5009`). Every other function parameter is an owning closure with no caller borrow.
@@ -123,7 +125,7 @@ impl BorrowSet {
                     || places::contains_keeper(&declaration.ty, &file.types)
                     || declaration.is_inline_parameter
                     || function_returns_reference(&declaration.ty)
-                    || (body.is_compose && places::contains_composable_function(&declaration.ty)))
+                    || (in_composable && places::contains_composable_function(&declaration.ty)))
             {
                 input_index[local.index()] = Some(inputs.len());
                 inputs.push(local);

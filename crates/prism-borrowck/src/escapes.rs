@@ -70,7 +70,8 @@ pub(crate) fn check_escapes(
             }
         })
     });
-    let has_composable_fn_input = body.is_compose
+    let in_composable = places::in_composable_context(file, body);
+    let has_composable_fn_input = in_composable
         && body.locals.iter().any(|(_, decl)| {
             matches!(decl.kind, LocalKind::Argument | LocalKind::Capture)
                 && places::contains_composable_function(&decl.ty)
@@ -741,7 +742,9 @@ impl Escapes<'_> {
                 let through_holder = captured
                     .as_ref()
                     .is_some_and(|(capture, _)| *capture != name);
-                if places::contains_function(&declaration.ty) {
+                let composable_param = places::in_composable_context(self.file, self.body)
+                    && places::contains_composable_function(&declaration.ty);
+                if composable_param || places::contains_function(&declaration.ty) {
                     let mut related = Vec::new();
                     if let Some(captured) = captured {
                         related.push(captured_label(captured));
@@ -750,8 +753,6 @@ impl Escapes<'_> {
                         span: declaration.span,
                         message: format!("{} is a parameter here", quoted),
                     });
-                    let composable_param = self.body.is_compose
-                        && places::contains_composable_function(&declaration.ty);
                     let mut notes = vec![if composable_param {
                         "a composable function parameter may hold a pointer into its caller's composition"
                             .to_string()
@@ -959,7 +960,8 @@ fn filter_escape_items(
                 LoanKind::Capture { pointer: true, .. } | LoanKind::Kept
             ),
             Item::Input(local) => {
-                body.is_compose && places::contains_composable_function(&body.locals[*local].ty)
+                places::in_composable_context(file, body)
+                    && places::contains_composable_function(&body.locals[*local].ty)
             }
             _ => false,
         })

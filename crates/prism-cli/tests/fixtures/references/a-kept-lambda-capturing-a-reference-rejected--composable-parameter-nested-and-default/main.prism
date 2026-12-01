@@ -1,0 +1,77 @@
+// expect: E5007
+import /prism/compose/runtime/effects
+import /prism/compose/runtime/remember
+
+class Store {
+    var saved: (@Composable () -> Unit)? = null
+}
+
+interface Runner {
+    fun run()
+}
+
+inline fun runInline(f: () -> Unit) {
+    f()
+}
+
+fun saveOutside(store: Store, c: @Composable () -> Unit): Int {
+    store.saved = c
+    return 0
+}
+
+@Composable
+fun LeakViaLocalLambda(store: Store, c: @Composable () -> Unit) {
+    val cb: () -> Unit = { store.saved = c }
+    cb()
+}
+
+@Composable
+fun LeakViaSideEffect(store: Store, c: @Composable () -> Unit) {
+    SideEffect { store.saved = c }
+}
+
+@Composable
+fun LeakViaRemember(store: Store, c: @Composable () -> Unit) {
+    val ignored = remember {
+        store.saved = c
+        0
+    }
+}
+
+@Composable
+fun LeakViaInline(store: Store, c: @Composable () -> Unit) {
+    runInline { store.saved = c }
+}
+
+@Composable
+fun LeakViaDefault(
+    store: Store,
+    c: @Composable () -> Unit,
+    x: Int = saveOutside(store, c),
+) {}
+
+@Composable
+fun LeakViaDefaultClosure(
+    store: Store,
+    c: @Composable () -> Unit,
+    x: Int = { store.saved = c; 0 }(),
+) {}
+
+@Composable
+fun LeakViaTwoLevelNested(store: Store, c: @Composable () -> Unit) {
+    val outer: () -> Unit = {
+        val inner: () -> Unit = { store.saved = c }
+        inner()
+    }
+    outer()
+}
+
+@Composable
+fun LeakViaObject(store: Store, c: @Composable () -> Unit) {
+    val r = object : Runner {
+        override fun run() {
+            store.saved = c
+        }
+    }
+    r.run()
+}

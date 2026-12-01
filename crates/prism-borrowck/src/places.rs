@@ -2,7 +2,7 @@
 //! types carry loans, when two places overlap, whether a place reaches into another through a
 //! reference, and how a place is named in a diagnostic.
 
-use prism_mir::{Body, Place, Projection};
+use prism_mir::{Body, BodyOwner, MirFile, Place, Projection};
 use prism_typed_tree::{Type, TypeTable};
 
 /// Whether a value of type `ty` can hold loans: a reference or a function type outside a
@@ -34,16 +34,42 @@ pub fn contains_function(ty: &Type) -> bool {
     }
 }
 
-/// Whether `ty` is a `@Composable` function type, or a nullable, `Heap<T>`, or `Rc<T>` of one.
+/// Whether `ty` is a `@Composable` function type, or a reference, nullable, `Heap<T>`, or `Rc<T>`
+/// of one. References are unwrapped because default-argument generators and borrowing closures
+/// receive earlier `@Composable` parameters as `&@Composable (...) -> ...`.
 pub fn contains_composable_function(ty: &Type) -> bool {
     match ty {
         Type::Fn {
             is_compose: true, ..
         } => true,
-        Type::Nullable(inner) | Type::Heap(inner) | Type::Rc(inner) => {
-            contains_composable_function(inner)
-        }
+        Type::Reference { inner, .. }
+        | Type::Nullable(inner)
+        | Type::Heap(inner)
+        | Type::Rc(inner) => contains_composable_function(inner),
         _ => false,
+    }
+}
+
+/// Whether `body` is a `@Composable` function/lambda, a default-argument generator of one, or a
+/// closure nested at any depth inside one (including inside a `@Composable` default argument).
+pub fn in_composable_context(file: &MirFile, body: &Body) -> bool {
+    let mut current = body;
+    loop {
+        if current.is_compose {
+            return true;
+        }
+        match &current.owner {
+            BodyOwner::Closure { parent, .. } | BodyOwner::Restart { function: parent } => {
+                current = &file.bodies[*parent];
+            }
+            BodyOwner::Default { function, .. } => {
+                return file.bodies.iter().any(|(_, candidate)| {
+                    candidate.is_compose
+                        && matches!(&candidate.owner, BodyOwner::Function(path) if path == function)
+                });
+            }
+            BodyOwner::Function(_) | BodyOwner::Value(_) => return false,
+        }
     }
 }
 
