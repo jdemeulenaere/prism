@@ -725,6 +725,7 @@ impl TypeChecker {
                 let in_lambda = self.builder.in_closure();
                 let lambda = self.builder.closure_label();
                 let written = label.as_ref().map(|label| label.name.as_str());
+                let targets_innermost_lambda = in_lambda && written.is_some() && written == lambda;
                 if (in_lambda || written.is_some()) && (written.is_none() || written != lambda) {
                     self.errors.push(TypeError::ReturnInLambda {
                         written: written.map(str::to_string),
@@ -743,7 +744,7 @@ impl TypeChecker {
                         }
                     } else {
                         let id = self.with_consuming(true, |c| c.infer_expr(e));
-                        if in_lambda
+                        if targets_innermost_lambda
                             && self.inferred_closure_referent
                             && matches!(self.ty(id), Type::Reference { .. })
                         {
@@ -774,7 +775,7 @@ impl TypeChecker {
                     other => other,
                 };
                 let ret_id = self.add(ExpressionKind::Return { value }, Type::Nothing, expr.span);
-                if in_lambda && expected.is_none() {
+                if targets_innermost_lambda && expected.is_none() {
                     self.inferred_closure_returns.push((ret_id, expr.span));
                 }
                 ret_id
