@@ -1665,8 +1665,24 @@ impl TypeChecker {
         };
         let place = self.peel_reference_nodes(base);
         // `.clone()` of a class value or a function value is the share a consuming use takes
-        // (D4 of `classes`, D3 of `shared-function-values`).
-        if cloned.is_object_type() || cloned.is_function_value() {
+        // (D4 of `classes`, D3 of `shared-function-values`). An inline parameter of an `inline fun`
+        // may not be cloned (D4): let it fall through to `BuiltinFunction::Clone` so borrowck
+        // rejects it with `E5007`.
+        let is_inline_fn_param = cloned.is_function_value() && {
+            let mut current = place;
+            loop {
+                match self.builder.body().expressions[current].kind {
+                    ExpressionKind::NonNullPayload { nullable: inner }
+                    | ExpressionKind::SmartCast { place: inner }
+                    | ExpressionKind::Deref { pointer: inner } => current = inner,
+                    ExpressionKind::Local(local) => {
+                        break self.builder.body().locals[local].is_inline_parameter;
+                    }
+                    _ => break false,
+                }
+            }
+        };
+        if (cloned.is_object_type() || cloned.is_function_value()) && !is_inline_fn_param {
             let shared = self.consume(place);
             return if nullable {
                 self.close_chain(joined, shared, SafeNavigationOrigin::Written, span)

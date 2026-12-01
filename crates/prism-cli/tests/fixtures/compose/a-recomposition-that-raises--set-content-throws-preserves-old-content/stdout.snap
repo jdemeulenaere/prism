@@ -1,0 +1,13 @@
+c1:hello:world:0
+caught1:abort setContent
+c1:hello:world:1
+true
+A:orig-a:orig-b:0
+B:orig-a:orig-b:0
+A:next-a:next-b:0
+caught2:mid-way
+A:next-a:next-b:1
+A:orig-a:orig-b:1
+B:orig-a:orig-b:1
+true
+clean-reset

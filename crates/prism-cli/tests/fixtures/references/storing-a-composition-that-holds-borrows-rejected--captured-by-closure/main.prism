@@ -1,0 +1,30 @@
+// expect: E5007
+// run: 1
+// Regression for shared-function-values Group 7 Finding #3: a `@Keeper` struct holding borrows
+// (`Composition` tied to a borrow via elision or passed as a parameter) must be rejected with
+// E5007 when captured by an owning closure (`Rvalue::Closure`).
+import /prism/compose/runtime/composition
+import /prism/core
+
+struct Box { val n: Int }
+class Holder(var f: () -> Bool)
+
+fun makeComp(b: &Box): Composition = composition { println("ok") }
+
+fun bad(): () -> Bool {
+    val b = Box(1)
+    val c = makeComp(b)
+    return { c.recompose() }
+}
+
+fun leakKeeper(r: &Box): () -> Bool {
+    val c = makeComp(r)
+    return { c.recompose() }
+}
+
+fun wrap(c: Composition): () -> Bool = { c.recompose() }
+
+fun store(h: Holder, r: &Box) {
+    val c = makeComp(r)
+    h.f = { c.recompose() }
+}

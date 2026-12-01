@@ -1,0 +1,10 @@
+error[E4037]: the argument for 'p' may not outlive the composable 'Show'
+  --> main.prism:21:44
+   21 |     val f: @Composable () -> Unit = { Show(o.point, trigger) }
+      |                                            ^ 'o' is captured from an enclosing scope, which may not outlive the composable
+   = help: pass a clone ('o.point.clone()'), which the composition keeps, or 'remember' the value, or share it in an 'Rc'
+error[E4037]: the argument for 'p' may not outlive the composable 'Show'
+  --> main.prism:28:48
+   28 |         val f: @Composable () -> Unit = { Show(p, trigger) }
+      |                                                ^ 'p' is captured from an enclosing scope, which may not outlive the composable
+   = help: pass a clone ('p.clone()'), which the composition keeps, or 'remember' the value, or share it in an 'Rc'

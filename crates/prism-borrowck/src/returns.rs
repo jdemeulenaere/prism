@@ -512,13 +512,13 @@ impl Returns<'_> {
         }
         if kept {
             notes.push(
-                "a closure written in a composable body for a callback, or a value given to a composable, is kept by the composition for that call only"
+                "a value moved into a composable call is kept by the composition for that call only"
                     .to_string(),
             );
         }
         let help = match (&borrowed, &self.body.owner) {
             _ if kept => {
-                "take the callback as a parameter ('onClick: &() -> Unit') and pass it on, so that the caller makes it"
+                "take the value as a reference parameter ('&T'), 'remember' it, or share it in a 'class'"
                     .to_string()
             }
             // The object of a member or of an extension on a class: the callee is given

@@ -1,0 +1,11 @@
+// expect: E5008
+// run: 1
+// Regression for shared-function-values Group 7 Finding #4: returning a borrow of a value kept
+// by a composable call must NOT emit stale `&() -> Unit` syntax in its E5008 note or help.
+struct Box { val n: Int }
+
+@Composable
+fun Id(b: &Box): &Box = b
+
+@Composable
+fun Bad(): &Box = Id(Box(1))

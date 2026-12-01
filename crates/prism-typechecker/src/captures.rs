@@ -143,6 +143,22 @@ struct Decision {
     errors: Vec<TypeError>,
 }
 
+/// Peels transparent wrappers around an argument to an inline parameter (`Temporary`,
+/// `WrapNullable`, `Subtype`) so both `captures.rs` and `durability.rs` identify the exact same
+/// direct borrowing closures (D5 of `shared-function-values`).
+pub(crate) fn direct_inline_closure(body: &Body, mut id: ExpressionId) -> ExpressionId {
+    loop {
+        match &body.expressions[id].kind {
+            ExpressionKind::Temporary { value } => id = *value,
+            ExpressionKind::Coerce {
+                value,
+                kind: CoercionKind::WrapNullable | CoercionKind::Subtype,
+            } => id = *value,
+            _ => return id,
+        }
+    }
+}
+
 fn reason(span: Span, kind: OwnershipReasonKind) -> OwnershipReason {
     OwnershipReason { span, kind }
 }
@@ -239,13 +255,19 @@ impl<'a> Graph<'a> {
                 ExpressionKind::Deref { pointer } => match &body.expressions[*pointer].ty {
                     Type::Heap(_) => CaptureProjection::Deref,
                     Type::Rc(_) | Type::Class { .. } if stops_at_shares => {
-                        if entry.share.is_none() && !entry.variable_field {
+                        if entry.share.is_none()
+                            && !entry.variable_field
+                            && !entry.mutable_reference
+                        {
                             entry.share = Some(entry.projections.clone());
                         }
                         break;
                     }
                     Type::Class { .. } if reaches_function_property => {
-                        if entry.share.is_none() && !entry.variable_field {
+                        if entry.share.is_none()
+                            && !entry.variable_field
+                            && !entry.mutable_reference
+                        {
                             entry.share = Some(entry.projections.clone());
                         }
                         break;
@@ -253,12 +275,15 @@ impl<'a> Graph<'a> {
                     // A share's contents are read like a shared reference's referent; an owning
                     // closure takes a share of the first `Rc` on the path (D4 of
                     // `shared-references`).
-                    // A share past a `var` field is not taken: the field may be re-pointed
-                    // after the closure is built, which a share of its old value would not see,
-                    // while a Kotlin lambda reads the field when it runs. An object of a
-                    // class is shared the same way (D4 of `classes`).
+                    // A share past a `var` field or a `&mut` reference is not taken: the field or
+                    // referent may be re-pointed after the closure is built, which a share of its
+                    // old value would not see, while a Kotlin lambda reads the place when it runs.
+                    // An object of a class is shared the same way (D4 of `classes`).
                     Type::Rc(_) | Type::Class { .. } => {
-                        if entry.share.is_none() && !entry.variable_field {
+                        if entry.share.is_none()
+                            && !entry.variable_field
+                            && !entry.mutable_reference
+                        {
                             entry.share = Some(entry.projections.clone());
                         }
                         through_shared_reference = true;
@@ -389,17 +414,8 @@ impl<'a> Graph<'a> {
 
     /// Unwraps only a temporary or harmless nullable/subtype coercion wrapping a lambda written
     /// directly as an argument of an inline parameter (`shared-function-values` D5).
-    fn direct_inline_closure(&self, mut id: ExpressionId) -> ExpressionId {
-        loop {
-            match &self.body.expressions[id].kind {
-                ExpressionKind::Temporary { value } => id = *value,
-                ExpressionKind::Coerce {
-                    value,
-                    kind: CoercionKind::WrapNullable | CoercionKind::Subtype,
-                } => id = *value,
-                _ => return id,
-            }
-        }
+    fn direct_inline_closure(&self, id: ExpressionId) -> ExpressionId {
+        direct_inline_closure(self.body, id)
     }
 
     /// If `id` names the current class or user-interface `this` binding (peeling harmless
@@ -903,14 +919,16 @@ impl<'a> Graph<'a> {
                     if ordinal == NONE || self.is_written_var(entry.local) {
                         continue;
                     }
-                    if let Some(prefix) = entry.share.take() {
-                        entry.projections = prefix;
-                        entry.mode = CaptureMode::Share;
-                        entry.node = None;
-                        entry.cut = None;
-                        entry.widened = None;
-                        entry.mutable_reference = false;
-                        entry.variable_field = false;
+                    if !entry.mutable_reference {
+                        if let Some(prefix) = entry.share.take() {
+                            entry.projections = prefix;
+                            entry.mode = CaptureMode::Share;
+                            entry.node = None;
+                            entry.cut = None;
+                            entry.widened = None;
+                            entry.mutable_reference = false;
+                            entry.variable_field = false;
+                        }
                     }
                 }
             }

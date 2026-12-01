@@ -3,10 +3,9 @@
 //! Each closure is a body of its own, lowered from the closure's subtree in its parent's
 //! arenas: its parameters are its arguments, and each binding it captures is a capture local,
 //! which stands for the binding itself and is never marked or dropped. The enclosing body builds
-//! the closure value from a move or copy of each binding the typed tree records as owned, the
-//! place of each other one, whose borrow's kind is left to the borrow checker (D2 of
-//! `escaping-closures`), and the place each pointer capture points at, whose address the
-//! closure value holds (D7 of `composable-arguments-outlive`).
+//! the closure value from a move, copy, or share of each binding the typed tree records as owned,
+//! or the place of each binding a borrowing closure captures, whose borrow's kind is left to the
+//! borrow checker (D5 of `shared-function-values`).
 //!
 //! A function name or variant constructor read as a value is an adapter: a closure without
 //! captures that calls the function or builds the variant (D7 of `closures`).

@@ -129,7 +129,8 @@ pub(crate) fn check_escapes(
             continue;
         }
         // The loan flow's state is sought only for a statement that may make a keeper escape:
-        // an aggregate or box of a keeper operand, or a write of one where it escapes.
+        // an aggregate, box, or owning closure capture of a keeper operand, or a write of one
+        // where it escapes.
         let operand_escape = match rvalue.as_ref() {
             Rvalue::Aggregate(_, operands) => operands.iter().any(|operand| {
                 operand
@@ -139,6 +140,11 @@ pub(crate) fn check_escapes(
             Rvalue::Box(operand) => operand
                 .place()
                 .is_some_and(|place| keeper_type(body, file, place).is_some()),
+            Rvalue::Closure { captures, .. } => captures.iter().any(|capture| {
+                matches!(capture, Capture::Owned(operand) if operand
+                    .place()
+                    .is_some_and(|place| keeper_type(body, file, place).is_some()))
+            }),
             _ => false,
         };
         if !operand_escape
@@ -185,6 +191,30 @@ pub(crate) fn check_escapes(
                     &items,
                     &ty,
                     position,
+                    operand_span(operand, statement.span),
+                ));
+            }
+        }
+        if let Rvalue::Closure { captures, .. } = rvalue.as_ref() {
+            for capture in captures {
+                let Capture::Owned(operand) = capture else {
+                    continue;
+                };
+                let Some(place) = operand.place() else {
+                    continue;
+                };
+                let Some(ty) = keeper_type(body, file, place) else {
+                    continue;
+                };
+                let items = flow.analysis.holds(state, place.local);
+                if items.is_empty() {
+                    continue;
+                }
+                escaped.extend(checker.loans(&items));
+                errors.extend(checker.escape(
+                    &items,
+                    &ty,
+                    "captured by a closure here",
                     operand_span(operand, statement.span),
                 ));
             }

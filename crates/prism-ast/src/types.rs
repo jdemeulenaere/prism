@@ -156,8 +156,6 @@ impl fmt::Display for Type {
             TypeKind::Nullable(inner) => write!(f, "{}?", inner),
             TypeKind::Reference { mutable, inner } => {
                 let prefix = if *mutable { "&mut " } else { "&" };
-                // `&(User.() -> Unit)`: without parentheses the reference would read as the
-                // function type's receiver.
                 match &inner.kind {
                     TypeKind::Function {
                         receiver: Some(_), ..

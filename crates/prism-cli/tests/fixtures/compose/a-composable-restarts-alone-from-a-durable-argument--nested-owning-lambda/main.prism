@@ -1,0 +1,95 @@
+// expect: ok
+// run: 0
+// Regression for shared-function-values Group 7 Finding #1: an owning composable lambda copies or
+// shares outer captures into its own environment (often on the caller's stack frame), so
+// `durability.rs` must NOT treat outer `Origin::Durable` roots (`&Outer`, `remember`, or an outer
+// `composition`'s captures) as durable inside a nested owning closure; shared values must be kept
+// by share (`ArgumentKeep::Moved`), and a reassigned `var` captured by `composition` must not be
+// treated as durable either.
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/core
+
+class Item(val name: String)
+struct Outer { val item: Item, val text: String }
+struct Inner { val label: String }
+class Boxed(val inner: Inner)
+
+@Composable
+fun ShowItem(item: &Item, trigger: MutableState<Int>) {
+    println("item:" + item.name + ":" + trigger.value.toString())
+}
+
+@Composable
+fun ShowText(text: &String, trigger: MutableState<Int>) {
+    println("text:" + text + ":" + trigger.value.toString())
+}
+
+@Composable
+fun ShowInner(inner: &Inner, trigger: MutableState<Int>) {
+    println("inner:" + inner.label + ":" + trigger.value.toString())
+}
+
+@Composable
+fun Holder(content: @Composable () -> Unit) {
+    content()
+}
+
+@Composable
+fun Parent(o: &Outer, trigger: MutableState<Int>) {
+    val f: @Composable () -> Unit = {
+        ShowItem(o.item, trigger)
+        ShowText(o.text, trigger)
+    }
+    f()
+    val g: @Composable () -> Unit = {
+        ShowItem(o.item, trigger)
+    }
+    Holder(g)
+    val r = remember { Outer(Item("rem-item"), "rem-text") }
+    val h: @Composable () -> Unit = {
+        ShowItem(r.item, trigger)
+        ShowText(r.text, trigger)
+    }
+    h()
+}
+
+fun clobber(n: Int): Int {
+    val a = n + 1
+    val b = a * 3
+    val c = b - 7
+    val d = c + 11
+    return if (n <= 0) d else clobber(n - 1) + (d % 3)
+}
+
+fun main() {
+    val trigger = mutableStateOf(0)
+    val outer = Outer(Item("outer-item"), "outer-text")
+    val c = composition {
+        Parent(outer, trigger)
+        val nested: @Composable () -> Unit = {
+            ShowItem(outer.item, trigger)
+        }
+        nested()
+    }
+    val sink = clobber(200)
+    if (sink == -999999) {
+        println("never")
+    }
+    trigger.value = 1
+    println(c.recompose())
+
+    val t2 = mutableStateOf(0)
+    var boxed = Boxed(Inner("old-inner"))
+    val c2 = composition {
+        ShowInner(boxed.inner, t2)
+    }
+    boxed = Boxed(Inner("new-inner"))
+    val garbage = Boxed(Inner("poison-a"))
+    if (garbage.inner.label == "") {
+        println("never")
+    }
+    t2.value = 1
+    println(c2.recompose())
+}

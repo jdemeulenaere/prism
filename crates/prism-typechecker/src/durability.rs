@@ -34,8 +34,10 @@ use std::collections::{HashMap, HashSet};
 #[derive(Debug, Clone, PartialEq)]
 enum Origin {
     /// A reference local whose referent is durable, or an owned local a composition's content
-    /// captures, inside that content.
-    Durable,
+    /// captures, durable only within the enclosing owning-closure scope `u32` (and borrowing
+    /// closures inside it): an owning closure copies/shares/moves outer captures into its own
+    /// ephemeral environment, never pointing at the outer durable place.
+    Durable(u32),
     /// An owned keeper local whose borrows are durable: what it holds outlives the composable,
     /// but the local itself is in the frame, so a composable given it by reference is given a
     /// value moved into the composition, not a pointer to it.
@@ -91,7 +93,7 @@ impl Step {
                 name
             ),
             StepKind::Capture(name) => format!(
-                "'{}' is a local of the enclosing composable, which this lambda only borrows",
+                "'{}' is captured from an enclosing scope, which may not outlive the composable",
                 name
             ),
             StepKind::MutableReference(name) => format!(
@@ -177,6 +179,13 @@ struct Walk<'a> {
     declared_in: Vec<u32>,
     contexts: Vec<Context>,
     next_context: u32,
+    /// Current owning-closure scope: 0 for the enclosing body, a fresh id for each owning closure
+    /// (inherited unchanged by borrowing closures written directly for inline parameters).
+    owning_scope: u32,
+    next_owning_scope: u32,
+    /// Direct arguments of inline parameters, which borrow their captures rather than copying or
+    /// sharing them into an owning closure environment.
+    borrowing_closures: HashSet<ExpressionId>,
     /// The keeps of each call that keeps some of its arguments.
     keeps: Vec<(ExpressionId, Vec<Option<ArgumentKeep>>)>,
     /// The index in `keeps` of each call recorded there, for the calls an argument is made of.
@@ -219,6 +228,9 @@ pub(crate) fn decide_durability(
             declared_in: vec![0; body.locals.len()],
             contexts: vec![Context { id: 0 }],
             next_context: 1,
+            owning_scope: 0,
+            next_owning_scope: 1,
+            borrowing_closures: HashSet::new(),
             keeps: Vec::new(),
             kept_calls: HashMap::new(),
             content_captures: HashMap::new(),
@@ -351,10 +363,19 @@ impl Walk<'_> {
                         | ExpressionKind::Move { place: inner }
                         | ExpressionKind::Share { place: inner } => value = *inner,
                         ExpressionKind::Closure { captures, .. } => {
-                            self.content_captures.insert(
-                                value,
-                                captures.iter().map(|capture| capture.local).collect(),
-                            );
+                            // Mutable locals (`var`, lowered as cells when reassigned) and `&mut`
+                            // references may be overwritten after the content closure starts, so
+                            // they are never durable roots inside it.
+                            let durable_locals = captures
+                                .iter()
+                                .map(|capture| capture.local)
+                                .filter(|&local| {
+                                    let decl = &body.locals[local];
+                                    !decl.mutable
+                                        && !matches!(decl.ty, Type::Reference { mutable: true, .. })
+                                })
+                                .collect();
+                            self.content_captures.insert(value, durable_locals);
                             break;
                         }
                         _ => break,
@@ -374,7 +395,7 @@ impl Walk<'_> {
                 declaration.span,
                 StepKind::MutableReference(declaration.name.clone()),
             )),
-            ty if composable && is_shared_reference(ty) => Origin::Durable,
+            ty if composable && is_shared_reference(ty) => Origin::Durable(self.owning_scope),
             ty if composable && ty.contains_keeper(self.types) => Origin::HoldsDurable,
             _ => return,
         };
@@ -396,7 +417,7 @@ impl Walk<'_> {
                 Origin::NotDurable(Step::new(span, StepKind::VariableLocal(name)))
             } else {
                 match self.value_origin(initializer) {
-                    Ok(()) => Origin::Durable,
+                    Ok(()) => Origin::Durable(self.owning_scope),
                     Err(step) => Origin::NotDurable(step),
                 }
             }
@@ -425,7 +446,7 @@ impl Walk<'_> {
                 continue;
             }
             let origin = match &durable {
-                Some(Outlives::Durable) => Origin::Durable,
+                Some(Outlives::Durable) => Origin::Durable(self.owning_scope),
                 Some(Outlives::Rejected(step)) => Origin::NotDurable(step.clone()),
                 _ => Origin::NotDurable(Step::new(self.body.locals[local].span, StepKind::Other)),
             };
@@ -448,7 +469,11 @@ impl Walk<'_> {
             ExpressionKind::Literal(prism_ast::Literal::Null)
             | ExpressionKind::TopLevelValue(_) => Ok(()),
             ExpressionKind::Local(local) => match &self.origins[local.0 as usize] {
-                Origin::Durable => Ok(()),
+                Origin::Durable(scope) if *scope == self.owning_scope => Ok(()),
+                Origin::Durable(_) => Err(Step::new(
+                    self.span(id),
+                    StepKind::Capture(self.local_name(*local)),
+                )),
                 Origin::HoldsDurable => Err(Step::new(
                     self.span(id),
                     StepKind::OwnedLocal(self.local_name(*local)),
@@ -547,7 +572,7 @@ impl Walk<'_> {
             match self.kind(id) {
                 ExpressionKind::Temporary { .. } => return Outlives::Moved,
                 ExpressionKind::Local(local) if !matches!(self.ty(id), Type::Reference { .. }) => {
-                    if self.origins[local.0 as usize] == Origin::Durable {
+                    if self.origins[local.0 as usize] == Origin::Durable(self.owning_scope) {
                         return Outlives::Durable;
                     }
                     if self.declared_in[local.0 as usize] == self.context().id {
@@ -611,15 +636,17 @@ impl Walk<'_> {
                 },
                 ExpressionKind::Local(local) => {
                     break match &self.origins[local.0 as usize] {
-                        Origin::Durable => None,
-                        Origin::HoldsDurable | Origin::NotDurable(_) => Some(Step::new(
-                            self.span(current),
-                            if self.declared_in[local.0 as usize] == self.context().id {
-                                StepKind::OwnedLocal(self.local_name(*local))
-                            } else {
-                                StepKind::Capture(self.local_name(*local))
-                            },
-                        )),
+                        Origin::Durable(scope) if *scope == self.owning_scope => None,
+                        Origin::Durable(_) | Origin::HoldsDurable | Origin::NotDurable(_) => {
+                            Some(Step::new(
+                                self.span(current),
+                                if self.declared_in[local.0 as usize] == self.context().id {
+                                    StepKind::OwnedLocal(self.local_name(*local))
+                                } else {
+                                    StepKind::Capture(self.local_name(*local))
+                                },
+                            ))
+                        }
                     }
                 }
                 ExpressionKind::TopLevelValue(_) | ExpressionKind::Error { .. } => break None,
@@ -662,7 +689,12 @@ impl Walk<'_> {
             | ExpressionKind::Share { place }
             | ExpressionKind::SmartCast { place } => self.held(*place),
             ExpressionKind::Local(local) => match &self.origins[local.0 as usize] {
-                Origin::Durable | Origin::HoldsDurable => Ok(()),
+                Origin::Durable(scope) if *scope == self.owning_scope => Ok(()),
+                Origin::Durable(_) => Err(Step::new(
+                    self.span(id),
+                    StepKind::Capture(self.local_name(*local)),
+                )),
+                Origin::HoldsDurable => Ok(()),
                 Origin::NotDurable(step) => Err(step.clone()),
             },
             ExpressionKind::Call(call) => {
@@ -963,8 +995,22 @@ impl Walk<'_> {
                 };
                 self.next_context += 1;
                 self.contexts.push(context);
-                // What a composition's content captures is durable inside the content only:
-                // the composition holds those borrows, not the code around it.
+                // Only borrowing closures (direct arguments of inline parameters) point into
+                // their enclosing scope's durable places. Every owning closure copies, shares, or
+                // moves its captures into its own environment (often on the caller's stack frame),
+                // so outer `Origin::Durable` roots are NOT durable inside it.
+                let is_borrowing = self.borrowing_closures.contains(&id);
+                let prev_owning_scope = if is_borrowing {
+                    None
+                } else {
+                    let next = self.next_owning_scope;
+                    self.next_owning_scope += 1;
+                    Some(std::mem::replace(&mut self.owning_scope, next))
+                };
+                // What a composition's content captures is durable inside the content itself
+                // (and borrowing closures directly inside it), never inside nested owning
+                // closures: the composition owns that root content closure.
+                let scope = self.owning_scope;
                 let saved: Vec<(LocalId, Origin)> = self
                     .content_captures
                     .get(&id)
@@ -974,7 +1020,7 @@ impl Walk<'_> {
                             .map(|&local| {
                                 let saved = std::mem::replace(
                                     &mut self.origins[local.0 as usize],
-                                    Origin::Durable,
+                                    Origin::Durable(scope),
                                 );
                                 (local, saved)
                             })
@@ -988,16 +1034,29 @@ impl Walk<'_> {
                 for (local, origin) in saved {
                     self.origins[local.0 as usize] = origin;
                 }
+                if let Some(prev) = prev_owning_scope {
+                    self.owning_scope = prev;
+                }
                 self.contexts.pop();
             }
             ExpressionKind::Call(call) => {
                 if let Callee::Value(callee) = call.callee {
                     self.expression(callee);
                 }
-                for argument in &call.arguments {
-                    if let Argument::Written(value) = argument {
-                        self.expression(*value);
+                for (index, argument) in call.arguments.iter().enumerate() {
+                    let Argument::Written(value) = argument else {
+                        continue;
+                    };
+                    if call.is_inline_parameter(index) {
+                        let direct = crate::captures::direct_inline_closure(body, *value);
+                        if matches!(
+                            body.expressions[direct].kind,
+                            ExpressionKind::Closure { .. }
+                        ) {
+                            self.borrowing_closures.insert(direct);
+                        }
                     }
+                    self.expression(*value);
                 }
                 self.call(id, call);
             }
@@ -1094,6 +1153,27 @@ impl Walk<'_> {
             StatementKind::Destructure { pattern, value } => {
                 self.expression(*value);
                 self.declare_pattern(pattern, Some(*value));
+            }
+            StatementKind::CompoundAssign {
+                target,
+                value,
+                function,
+                ..
+            } => {
+                self.expression(*target);
+                if function
+                    .as_ref()
+                    .is_some_and(|function| function.is_inline_parameter(1))
+                {
+                    let direct = crate::captures::direct_inline_closure(body, *value);
+                    if matches!(
+                        body.expressions[direct].kind,
+                        ExpressionKind::Closure { .. }
+                    ) {
+                        self.borrowing_closures.insert(direct);
+                    }
+                }
+                self.expression(*value);
             }
             kind => {
                 for child in kind.children() {

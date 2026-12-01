@@ -482,8 +482,6 @@ impl fmt::Display for AbiType {
                 write!(f, "({})?", inner)
             }
             AbiType::Nullable(inner) => write!(f, "{}?", inner),
-            // `&(User.() -> Unit)`: without parentheses the reference would read as the
-            // function type's receiver.
             AbiType::Ref { mutable, inner } => {
                 let prefix = if *mutable { "&mut " } else { "&" };
                 match &**inner {

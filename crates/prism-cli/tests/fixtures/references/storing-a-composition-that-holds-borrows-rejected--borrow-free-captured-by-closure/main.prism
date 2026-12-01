@@ -1,0 +1,24 @@
+// expect: ok
+// run: 0
+// Companion to Finding #3: a borrow-free `Composition` (holding no loans) may still be captured
+// and returned by an owning closure and freed cleanly.
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/state
+import /prism/core
+
+@Composable
+fun Show(n: State<Int>) {
+    println(n.value)
+}
+
+fun makeDriver(n: State<Int>): () -> Bool {
+    val c = composition { Show(n) }
+    return { c.recompose() }
+}
+
+fun main() {
+    val n = mutableStateOf(1)
+    val drive = makeDriver(n)
+    n.value = 2
+    println(drive())
+}

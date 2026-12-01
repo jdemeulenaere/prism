@@ -1,0 +1,58 @@
+// expect: ok
+// run: 0
+// Regression for shared-function-values Group 7 Finding #2: when `setContent` throws (either
+// immediately or mid-tree after replacing one child), the old root content closure must stay
+// parked on the root group while skipped children still hold durable `&S` pointers into its
+// moved captures, and must be released cleanly on a subsequent successful `setContent` or dispose.
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/state
+import /prism/core
+import /prism/core/exceptions
+
+struct Big { val a: String, val b: String }
+
+@Composable
+fun Show(s: &Big, tag: String, trigger: MutableState<Int>) {
+    println(tag + ":" + s.a + ":" + s.b + ":" + trigger.value.toString())
+}
+
+fun main() {
+    val t1 = mutableStateOf(0)
+    val s1 = Big("hello", "world")
+    val c1 = composition { Show(s1, "c1", t1) }
+    try {
+        c1.setContent { throw Exception("abort setContent") }
+    } catch (e: Exception) {
+        println("caught1:" + (e.message ?: ""))
+    }
+    val poison1 = Big("poison-a", "poison-b")
+    val poison2 = Big("poison-c", "poison-d")
+    if (poison1.a == "" || poison2.b == "") {
+        println("never")
+    }
+    t1.value = 1
+    println(c1.recompose())
+
+    // Mid-tree partial replacement: ChildA moves to `s2` (content2), ChildB stays on `s1`
+    // (content1); both content closures must survive until a clean `setContent` or dispose.
+    val tA = mutableStateOf(0)
+    val tB = mutableStateOf(0)
+    val orig = Big("orig-a", "orig-b")
+    val next = Big("next-a", "next-b")
+    val c2 = composition {
+        Show(orig, "A", tA)
+        Show(orig, "B", tB)
+    }
+    try {
+        c2.setContent {
+            Show(next, "A", tA)
+            throw Exception("mid-way")
+        }
+    } catch (e: Exception) {
+        println("caught2:" + (e.message ?: ""))
+    }
+    tA.value = 1
+    tB.value = 1
+    println(c2.recompose())
+    c2.setContent { println("clean-reset") }
+}

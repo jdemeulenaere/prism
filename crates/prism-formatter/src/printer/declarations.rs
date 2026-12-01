@@ -812,8 +812,6 @@ impl<'a> Printer<'a> {
                     concat(vec![inner, text("?")])
                 }
             }
-            // `&(User.() -> Unit)`: without parentheses the reference would read as the
-            // function type's receiver.
             TypeKind::Reference { mutable, inner } => {
                 let prefix = text(if *mutable { "&mut " } else { "&" });
                 match &inner.kind {

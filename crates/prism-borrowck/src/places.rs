@@ -7,8 +7,8 @@ use prism_typed_tree::{Type, TypeTable};
 
 /// Whether a value of type `ty` can hold loans: a reference or a function type outside a
 /// nominal type (`&T`, `&mut T`, `() -> Int`), a keeper (a `@Keeper` struct such as
-/// `Composition`, which holds the loans of the content it keeps, or `Modifier`, which holds its
-/// callbacks', D12 and D13 of `composable-arguments-outlive`), or a nullable or `Heap<T>` of one. Other structs and enums never carry loans, since their fields and payloads cannot be
+/// `Composition`, which holds the loans of the content it keeps, D13 of
+/// `composable-arguments-outlive`), or a nullable or `Heap<T>` of one. Other structs and enums never carry loans, since their fields and payloads cannot be
 /// borrows and a capturing closure cannot be stored in them. Neither does a value of a type
 /// parameter: type arguments are borrow-free, and a capturing closure is never passed for one
 /// (D7 of `generics`).
@@ -51,7 +51,7 @@ pub fn receives_written_loans(ty: &Type, types: &TypeTable) -> bool {
 }
 
 /// Whether a value of type `ty` lets whoever holds it write loans into what it points at: a
-/// `&mut R` whose `R` can receive written loans (`&mut &Int`, `&mut &() -> Unit`, `&mut Modifier`),
+/// `&mut R` whose `R` can receive written loans (`&mut &Int`, `&mut Composition`),
 /// a reference to a keeper that is not `Copy` (`&Composition`), or a nullable of one.
 pub fn writes_loans_through(ty: &Type, types: &TypeTable) -> bool {
     match ty {
@@ -60,7 +60,7 @@ pub fn writes_loans_through(ty: &Type, types: &TypeTable) -> bool {
             inner,
         } => receives_written_loans(inner, types),
         // A keeper keeps what an argument holds through any reference to it (`setContent`, D13
-        // of `composable-arguments-outlive`); a `Copy` keeper (`Modifier`) is plain data, which
+        // of `composable-arguments-outlive`); a `Copy` keeper is plain data, which
         // nothing writes through a shared reference.
         Type::Reference { inner, .. } if inner.contains_keeper(types) && !types.is_copy(inner) => {
             true

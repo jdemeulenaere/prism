@@ -110,6 +110,10 @@ impl Composition {
             };
             let old = std::mem::replace(&mut state.groups.get_mut(root).unwrap().restart, function);
             if let Some(old) = old {
+                // Record the replaced root content on `root` so `abort_scope` parks it instead of
+                // freeing it if the replacement pass raises while skipped children still hold
+                // pointers into its moved captures.
+                state.replaced_slots.push((root, state.releases.len()));
                 state.releases.push_back(Release::Function(old));
             }
             invalidate_in(state, root);
@@ -397,6 +401,17 @@ fn abort_scope(state: &mut State, index: usize, windows: (u32, usize)) {
                         None => state.parked_handlers.push((*group, vec![handler])),
                     },
                     false => state.releases.push_back(Release::Handler(handler)),
+                },
+                (Some(group), Release::Function(function)) => match state.groups.contains(*group) {
+                    true => match state
+                        .parked_functions
+                        .iter_mut()
+                        .find(|(owner, _)| owner == group)
+                    {
+                        Some((_, functions)) => functions.push(function),
+                        None => state.parked_functions.push((*group, vec![function])),
+                    },
+                    false => state.releases.push_back(Release::Function(function)),
                 },
                 (_, release) => state.releases.push_back(release),
             }
@@ -758,6 +773,19 @@ fn next_release(state: &mut State) -> ReleaseStep {
                                 });
                         }
                         state.parked_handlers.swap_remove(index);
+                    }
+                }
+                if !state.parked_functions.is_empty() {
+                    if let Some(index) = state
+                        .parked_functions
+                        .iter()
+                        .position(|(owner, _)| *owner == group)
+                    {
+                        if let Some(function) = state.parked_functions[index].1.pop() {
+                            state.release_work.push(work);
+                            return ReleaseStep::Function(function);
+                        }
+                        state.parked_functions.swap_remove(index);
                     }
                 }
                 if !state.parked.is_empty() {

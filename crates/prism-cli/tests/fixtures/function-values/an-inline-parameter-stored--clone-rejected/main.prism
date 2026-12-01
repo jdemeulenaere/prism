@@ -1,0 +1,11 @@
+// expect: E5007
+// run: 1
+// Regression for shared-function-values Group 7 minor polish: `.clone()` on an inline parameter
+// (or nullable inline parameter) must be rejected with E5007, consistent with `toString`/`hashCode`.
+inline fun runCloned(f: () -> Unit) {
+    f.clone()()
+}
+
+inline fun runNullableCloned(f: (() -> Unit)?) {
+    f?.clone()?.invoke()
+}

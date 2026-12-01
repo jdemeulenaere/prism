@@ -1,0 +1,13 @@
+// expect: E4037
+// run: 1
+// Regression for shared-function-values Group 7 Finding #6: an owning lambda capturing a path
+// through `&mut Class` or `&mut StructHoldingClass` must report E4037 rather than silently
+// snapshotting a share of the old class instance.
+class Box(val n: Int)
+struct Holder { val b: Box }
+
+fun sneak(r: &mut Box): () -> Int = { r.n }
+
+fun sneakNested(r: &mut Holder): () -> Int = { r.b.n }
+
+fun sneakBox(r: &mut Holder): () -> Box = { r.b }

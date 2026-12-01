@@ -1,0 +1,15 @@
+error[E4037]: an owning lambda cannot capture the reference 'r'
+  --> main.prism:9:39
+    9 | fun sneak(r: &mut Box): () -> Int = { r.n }
+      |                                       ^
+   = help: declare the type of 'r' as a 'class' so the lambda can share it, or pass a value the lambda can copy
+error[E4037]: an owning lambda cannot capture the reference 'r'
+  --> main.prism:11:48
+   11 | fun sneakNested(r: &mut Holder): () -> Int = { r.b.n }
+      |                                                ^
+   = help: declare the type of 'r' as a 'class' so the lambda can share it, or pass a value the lambda can copy
+error[E4037]: an owning lambda cannot capture the reference 'r'
+  --> main.prism:13:45
+   13 | fun sneakBox(r: &mut Holder): () -> Box = { r.b }
+      |                                             ^
+   = help: declare the type of 'r' as a 'class' so the lambda can share it, or pass a value the lambda can copy

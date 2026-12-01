@@ -1215,6 +1215,17 @@ pub(crate) fn finish_frame(state: &mut State) {
             }
         }
     }
+    if !state.parked_functions.is_empty() && !state.aborting && frame.kind != FrameKind::Window {
+        if let Some(index) = state
+            .parked_functions
+            .iter()
+            .position(|(owner, _)| *owner == group)
+        {
+            for function in state.parked_functions.swap_remove(index).1 {
+                state.releases.push_back(Release::Function(function));
+            }
+        }
+    }
     // A window's group is its scope's parent, which did not run.
     if frame.kind != FrameKind::Window {
         crate::handlers::finish_group(state, group, frame.handler_cursor, frame.handler_last);

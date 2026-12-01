@@ -1,0 +1,36 @@
+error[E5007]: a value of 'Composition' that holds a borrow of 'b' cannot escape
+  --> main.prism:17:14
+   17 |     return { c.recompose() }
+      |              ^ captured by a closure here
+  --> main.prism:16:22
+   16 |     val c = makeComp(b)
+      |                      ^ 'b' is borrowed here
+   = note: a value of 'Composition' holds the borrows of what made it, its content or callbacks, which loans not tracked here would let it outlive
+   = help: keep it in a local of the block that owns what it borrows, or let what it borrows be shared with 'Rc', whose shares a closure owns
+error[E5007]: a value of 'Composition' that holds a borrow of 'r' cannot escape
+  --> main.prism:22:14
+   22 |     return { c.recompose() }
+      |              ^ captured by a closure here
+  --> main.prism:20:16
+   20 | fun leakKeeper(r: &Box): () -> Bool {
+      |                ^^^^^^^ 'r' is a parameter here
+   = note: a value of 'Composition' holds the borrows of what made it, its content or callbacks, which loans not tracked here would let it outlive
+   = help: keep it in a local of the block that owns what it borrows, or let what it borrows be shared with 'Rc', whose shares a closure owns
+error[E5007]: a value of 'Composition' that holds a borrow of 'c' cannot escape
+  --> main.prism:25:42
+   25 | fun wrap(c: Composition): () -> Bool = { c.recompose() }
+      |                                          ^ captured by a closure here
+  --> main.prism:25:10
+   25 | fun wrap(c: Composition): () -> Bool = { c.recompose() }
+      |          ^^^^^^^^^^^^^^ 'c' is a parameter here
+   = note: a value of 'Composition' holds the borrows of what made it, its content or callbacks, which loans not tracked here would let it outlive
+   = help: keep it in a local of the block that owns what it borrows, or let what it borrows be shared with 'Rc', whose shares a closure owns
+error[E5007]: a value of 'Composition' that holds a borrow of 'r' cannot escape
+  --> main.prism:29:13
+   29 |     h.f = { c.recompose() }
+      |             ^ captured by a closure here
+  --> main.prism:27:22
+   27 | fun store(h: Holder, r: &Box) {
+      |                      ^^^^^^^ 'r' is a parameter here
+   = note: a value of 'Composition' holds the borrows of what made it, its content or callbacks, which loans not tracked here would let it outlive
+   = help: keep it in a local of the block that owns what it borrows, or let what it borrows be shared with 'Rc', whose shares a closure owns

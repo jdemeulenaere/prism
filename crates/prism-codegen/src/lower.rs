@@ -2651,7 +2651,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
     }
 
     /// [`Self::share`], promoting function values when `promote` is `true` (always, except for
-    /// a Group-2 frame-local copy of a non-`escaping` parameter).
+    /// a frame-local copy of an inline parameter or a callee-hold temporary).
     fn share_with(&mut self, place: &Place, promote: bool) -> Result<Lowered, BackendError> {
         let place_type = place.ty(self.body, self.types());
         let nullable = matches!(place_type, Type::Nullable(_));

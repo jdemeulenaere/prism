@@ -6,9 +6,8 @@
 //! borrows a place rooted at it mutably (written, as an argument or as a receiver), or builds a
 //! nested closure that captures a place rooted at it mutably; otherwise it is shared. Closures
 //! are visited innermost first, so a nested closure's mode is known when its parent is decided.
-//! A capture that the closure value moves or copies, as the type checker decided (D2 of
-//! `escaping-closures`), is `Owned`: it is a `val`, which the body never writes. A pointer
-//! capture is `Pointer` (D7 of `composable-arguments-outlive`).
+//! A capture that the closure value moves, copies, or shares, as the type checker decided (D5 of
+//! `shared-function-values`), is `Owned`: it is a `val`, which the body never writes.
 
 use prism_ast::Span;
 use prism_mir::{

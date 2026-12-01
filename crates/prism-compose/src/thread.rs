@@ -219,6 +219,11 @@ pub struct State {
     /// keeps slots: a node the error left as it was still names them (review R5 of
     /// `error-unwinding`). Empty unless a pass raised.
     pub parked_handlers: Vec<(Handle, Vec<Handle>)>,
+    /// Root content closures replaced by `set_content` whose pass raised, by root group, kept as
+    /// `parked` keeps slots: children the raised pass skipped may still hold durable pointers
+    /// into the replaced content closure's moved captures until the root group next finishes a
+    /// pass without raising or is removed. Empty unless a pass raised.
+    pub parked_functions: Vec<(Handle, Vec<FunctionValue>)>,
     /// The pass whose releases run now, 0 outside them.
     pub releasing_pass: u64,
     /// A spare effect queue, swapped with a composition's while its effects run.
@@ -274,6 +279,7 @@ impl State {
             aborting: false,
             parked: Vec::new(),
             parked_handlers: Vec::new(),
+            parked_functions: Vec::new(),
             releasing_pass: 0,
             spare_effects: Vec::new(),
             handlers: Arena::new(),

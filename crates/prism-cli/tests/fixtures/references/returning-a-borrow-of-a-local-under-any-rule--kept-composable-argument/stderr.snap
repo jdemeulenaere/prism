@@ -1,0 +1,10 @@
+error[E5008]: cannot return a borrow of a temporary value
+  --> main.prism:11:19
+   11 | fun Bad(): &Box = Id(Box(1))
+      |                   ^^^^^^^^^^ returned here
+  --> main.prism:11:22
+   11 | fun Bad(): &Box = Id(Box(1))
+      |                      ^^^^^^ the composition keeps this for the call here, for this body only
+   = note: 'Bad' takes no borrowed input, so it can only return borrows of top-level values (elision rule 4)
+   = note: a value moved into a composable call is kept by the composition for that call only
+   = help: take the value as a reference parameter ('&T'), 'remember' it, or share it in a 'class'

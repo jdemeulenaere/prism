@@ -1,0 +1,32 @@
+// expect: E4037
+// run: 1
+// Regression for shared-function-values Group 7 Finding #1: a non-shared Copy struct field
+// captured by a nested owning composable lambda lives in that lambda's ephemeral environment, not
+// in the outer durable `&Outer` or `composition` root, so passing it by reference to a composable
+// must be rejected with E4037 rather than taking a dangling pointer into the lambda's frame.
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/state
+import /prism/core
+
+struct Point : Copy { val x: Int, val y: Int }
+struct Outer { val point: Point }
+
+@Composable
+fun Show(p: &Point, trigger: MutableState<Int>) {
+    println(p.x + p.y + trigger.value)
+}
+
+@Composable
+fun Parent(o: &Outer, trigger: MutableState<Int>) {
+    val f: @Composable () -> Unit = { Show(o.point, trigger) }
+    f()
+}
+
+fun nestedInComposition(trigger: MutableState<Int>) {
+    val p = Point(1, 2)
+    val c = composition {
+        val f: @Composable () -> Unit = { Show(p, trigger) }
+        f()
+    }
+    println(c.recompose())
+}

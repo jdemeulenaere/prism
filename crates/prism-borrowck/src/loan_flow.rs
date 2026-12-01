@@ -413,9 +413,7 @@ impl<'a> LoanFlow<'a> {
 
     /// The items a closure value carries for `capture`: those of the captured place's root
     /// local, except for an owned value whose type carries no loans, such as an `Int` copied
-    /// through a reference (D6 of `escaping-closures`). A pointer capture carries them as a
-    /// borrowed one does, since it is a shared borrow of the place (D7 of
-    /// `composable-arguments-outlive`).
+    /// through a reference.
     pub fn capture_items(&self, state: &Holdings, capture: &Capture) -> Vec<usize> {
         let Some(place) = capture.place() else {
             return Vec::new();
