@@ -362,6 +362,10 @@ impl<'a> LoanFlow<'a> {
             let Capture::Borrowed(place) = capture else {
                 continue;
             };
+            let written = self.written_type(place);
+            if !places::receives_written_loans(&written, &self.file.types) {
+                continue;
+            }
             let mut others: Vec<usize> = items
                 .iter()
                 .enumerate()
@@ -370,7 +374,7 @@ impl<'a> LoanFlow<'a> {
                 .collect();
             others.sort_unstable();
             others.dedup();
-            let others = self.fitting(others, &self.written_type(place));
+            let others = self.fitting(others, &written);
             let mut receivers = vec![place.local];
             receivers.extend(self.referents(&self.held(state, place.local), true));
             for receiver in receivers {
@@ -561,7 +565,10 @@ impl<'a> LoanFlow<'a> {
                         .then_some(local)
                 }
             })
-            .filter(|local| self.borrows.carrier(*local).is_some())
+            .filter(|local| {
+                self.borrows.carrier(*local).is_some()
+                    && places::receives_written_loans(&self.body.locals[*local].ty, &self.file.types)
+            })
             .collect();
         referents.sort();
         referents.dedup();

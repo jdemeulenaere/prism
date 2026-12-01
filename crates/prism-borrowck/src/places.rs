@@ -34,15 +34,31 @@ pub fn contains_function(ty: &Type) -> bool {
     }
 }
 
+/// Whether a mutable variable or `&mut` referent of type `ty` can receive loans written into it:
+/// references (`&T`, `&mut T`, `&F`) and `@Keeper` types (`Composition`, `Modifier`), or
+/// nullables, `Heap<T>`, or `Rc<T>` of them. Function values (`Type::Fn`) cannot receive loans
+/// (`shared-function-values` D4/D5): any storable lambda is an owning closure whose captures hold
+/// no borrows (`E4037`), and inline parameters cannot be stored (`E5007`).
+pub fn receives_written_loans(ty: &Type, types: &TypeTable) -> bool {
+    match ty {
+        Type::Reference { .. } => true,
+        Type::Struct { .. } => ty.contains_keeper(types),
+        Type::Nullable(inner) | Type::Heap(inner) | Type::Rc(inner) => {
+            receives_written_loans(inner, types)
+        }
+        _ => false,
+    }
+}
+
 /// Whether a value of type `ty` lets whoever holds it write loans into what it points at: a
-/// `&mut R` whose `R` carries loans (`&mut &Int`), a reference to a keeper that is not `Copy`
-/// (`&Composition`), or a nullable of one.
+/// `&mut R` whose `R` can receive written loans (`&mut &Int`, `&mut &() -> Unit`, `&mut Modifier`),
+/// a reference to a keeper that is not `Copy` (`&Composition`), or a nullable of one.
 pub fn writes_loans_through(ty: &Type, types: &TypeTable) -> bool {
     match ty {
         Type::Reference {
             mutable: true,
             inner,
-        } => carries_loans(inner, types),
+        } => receives_written_loans(inner, types),
         // A keeper keeps what an argument holds through any reference to it (`setContent`, D13
         // of `composable-arguments-outlive`); a `Copy` keeper (`Modifier`) is plain data, which
         // nothing writes through a shared reference.
@@ -348,5 +364,24 @@ fun f(o: &mut Order, h: Heap<Point>, s: String) {
             inner: Box::new(int_reference.clone().nullable()),
         }));
         assert!(can_borrow_reference(&function));
+        assert!(!receives_written_loans(&function, &TypeTable::new()));
+        assert!(!writes_loans_through(
+            &Type::Reference {
+                mutable: true,
+                inner: Box::new(function.clone()),
+            },
+            &TypeTable::new()
+        ));
+        assert!(receives_written_loans(&int_reference, &TypeTable::new()));
+        assert!(writes_loans_through(
+            &Type::Reference {
+                mutable: true,
+                inner: Box::new(Type::Reference {
+                    mutable: false,
+                    inner: Box::new(function),
+                }),
+            },
+            &TypeTable::new()
+        ));
     }
 }

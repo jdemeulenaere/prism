@@ -1,0 +1,66 @@
+// expect: ok
+// run: 0
+import /prism/collections/{for_each, list_of, mutable_list_of}
+import /prism/core
+
+inline fun run(f: () -> Unit) {
+    f()
+}
+
+fun caseForEach() {
+    val xs = listOf(1, 2, 3, 4)
+    var sum = 0
+    var cb: () -> Int = { 0 }
+    xs.forEach { x ->
+        sum += x
+        cb = { x }
+    }
+    println(sum)
+    println(cb())
+}
+
+fun caseNestedForEach() {
+    val outer = listOf(10, 20)
+    val inner = listOf(1, 2, 3)
+    var sum = 0
+    var last: () -> Int = { 0 }
+    outer.forEach { a ->
+        inner.forEach { b ->
+            sum += a + b
+            last = { a + b }
+        }
+    }
+    println(sum)
+    println(last())
+}
+
+fun caseBlockScoped() {
+    var cb: () -> Int = { 0 }
+    if (true) {
+        var n = 1
+        run {
+            n += 1
+            cb = { 2 }
+        }
+        println(n)
+    }
+    println(cb())
+}
+
+fun caseMutateAfterForEach() {
+    val xs = mutableListOf(5, 6)
+    var cb: () -> Int = { 0 }
+    xs.forEach { x ->
+        cb = { x * 2 }
+    }
+    xs.add(7)
+    println(xs.size)
+    println(cb())
+}
+
+fun main() {
+    caseForEach()
+    caseNestedForEach()
+    caseBlockScoped()
+    caseMutateAfterForEach()
+}
