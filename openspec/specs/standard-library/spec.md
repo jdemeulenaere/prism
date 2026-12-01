@@ -468,7 +468,7 @@ A requirement or scenario of these specifications that names a library module by
 - **THEN** its fixture's snapshot shows `prism/collections/list_of::listOf<Int>`, and its fixture declares `import /prism/compose/runtime/remember`
 
 ### Requirement: The Library's Files
-The bundled library MUST be the files `core`, `system` and `composer` of `library/prism/` and the files of its directories `core`, `text`, `collections` and `compose/{runtime,ui,foundation,layout,material3}`: Compose's module split, then one file per component or concept after Compose's and Kotlin's source files, named in lower case with `_` between words. A file's module path MUST be its path, which an import names (`import /prism/compose/material3/button`).
+The bundled library MUST be `core`, `system` and `composer` of `library/prism/` and the files of `core`, `text`, `collections` and `compose/{runtime,ui,foundation,layout,material3}` (including `core/exceptions` and `core/preconditions`), named in lower case with `_` between words. A file's module path MUST be its path, which an import names (`import /prism/compose/material3/button`).
 
 #### Scenario: A screen with the library's imports
 - **WHEN** a file declares `import /prism/compose/layout/column`, `import /prism/compose/layout/padding`, `import /prism/compose/material3/text`, `import /prism/compose/ui/dp`, `import /prism/compose/ui/modifier`, `import /prism/compose/ui/run_app` and `fun main() { runApp { Column(modifier = Modifier.padding(8.dp)) { Text("a") } } }`, and runs with `--headless --check-allocations` and the script `dump`
@@ -476,7 +476,7 @@ The bundled library MUST be the files `core`, `system` and `composer` of `librar
 
 #### Scenario: The files of each directory
 - **WHEN** `library_tests.rs` lists the bundled files by directory
-- **THEN** `core` holds `primitives`, `equality` and `pair` among its files; `collections` holds the member files `iterator`, `iterable`, `collection`, `list`, `set` and `maps`, the implementation files `array_list`, `hash_map`, `linked_hash_map`, `hash_set`, `empty` and `vararg_list`, a file per constructor family (`list_of`, `mutable_list_of`, `set_of`, `map_of`) and a file per operator or family of operators; and the `compose` directories hold the files they held before, `measurable` and `placeable` declaring interfaces and classes
+- **THEN** `core` holds `primitives`, `equality`, `pair`, `exceptions`, and `preconditions` among its files; `collections` holds the member files `iterator`, `iterable`, `collection`, `list`, `set` and `maps`, the implementation files `array_list`, `hash_map`, `linked_hash_map`, `hash_set`, `empty` and `vararg_list`, a file per constructor family (`list_of`, `mutable_list_of`, `set_of`, `map_of`) and a file per operator or family of operators; and the `compose` directories hold the files they held before, `measurable` and `placeable` declaring interfaces and classes
 
 #### Scenario: A former module is not a file
 - **WHEN** a file declares `import /prism/collections` and `fun main() { val xs = listOf(1) }`
@@ -556,3 +556,21 @@ A library file that fails its checks or its code generation when the compiler is
 #### Scenario: Scalars where a Comparable is expected
 - **WHEN** `fun <T : Comparable<T>> larger(a: T, b: T): T = if (a > b) a else b` is declared and `fun main() { println("${larger(1, 2)} ${larger("b", "a")} ${larger(-0.0, 0.0)} ${listOf(3, 1, 2).sorted()} ${listOf(Double.NaN, 1.0).sorted()}") }` runs with `--check-allocations`
 - **THEN** stdout is `2 b 0.0 [1, 2, 3] [1.0, NaN]`, as Kotlin 2.1, and the exit status is 0
+
+### Requirement: The Exception Hierarchy Module
+`/prism/core/exceptions` MUST declare `open class Throwable` (with `message`, `cause`, construction location, and Kotlin's `toString()`) and Kotlin's standard hierarchy (`Exception`, `RuntimeException`, `Error`, and the thirteen standard subclasses), open to user subclasses and under 200 lines. It MUST be imported explicitly and NOT linked unless imported.
+
+#### Scenario: Standard exception classes and toString
+- **WHEN** a program importing `/prism/core/exceptions` constructs each standard exception with and without messages and causes and prints `toString()`, `message`, and `cause`
+- **THEN** each matches Kotlin's parent hierarchy, constructors, and `<SimpleName>: <message>` or `<SimpleName>` text form
+
+#### Scenario: User subclass of standard exception
+- **WHEN** a program declares `class DomainError(msg: String) : IllegalStateException(msg)` and prints `DomainError("bad").toString()`
+- **THEN** it prints `DomainError: bad`, dynamically using the subclass's simple name
+
+### Requirement: Preconditions and Resource Closing
+`/prism/core/preconditions` MUST declare `require`, `requireNotNull`, `check`, `checkNotNull`, `error`, `TODO`, and `use`, throwing Kotlin's exception classes with Kotlin's default messages and providing `@Asserts` flow facts.
+
+#### Scenario: Preconditions throw Kotlin exceptions and narrow types
+- **WHEN** `require(x != null)` succeeds on `x: String?` and `require(false)` runs
+- **THEN** `x` is narrowed to `String` after the first call, and the second throws `IllegalArgumentException: Failed requirement.`

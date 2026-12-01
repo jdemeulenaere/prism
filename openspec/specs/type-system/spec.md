@@ -140,7 +140,7 @@ Function calls and closures MUST validate argument count, argument types, defaul
 - **THEN** its return type is `Unit`, as if it declared `: Unit`
 
 ### Requirement: Control Flow Type Unification and Return Validation
-Control flow expressions (`if`/`else`, `when`), blocks, and function return statements MUST satisfy type unification and exhaustiveness rules.
+Control flow expressions (`if`/`else`, `when`, `try`), `throw`, blocks, and function return statements MUST satisfy type unification and exhaustiveness rules. A `throw` expression MUST have bottom type `Nothing`, which unifies with any expected branch type.
 
 #### Scenario: If-else branch unification
 - **WHEN** an `if (cond) e1 else e2` expression is evaluated
@@ -155,8 +155,12 @@ Control flow expressions (`if`/`else`, `when`), blocks, and function return stat
 - **THEN** the branches join to `T?`
 
 #### Scenario: Diverging expression has bottom type Nothing
-- **WHEN** an expression diverges (such as a `return` expression) inside an `if` or `when` branch
+- **WHEN** an expression diverges (such as a `return` or `throw` expression) inside an `if` or `when` branch
 - **THEN** the diverging branch has bottom type `Nothing`, which unifies with any expected target branch type (e.g. `val x: Int = if (cond) return 0 else 42`)
+
+#### Scenario: Diverging throw unifies with any branch type
+- **WHEN** `fun f(c: Boolean): Int = if (c) 42 else throw IllegalStateException("no")` is checked
+- **THEN** the `throw` branch has type `Nothing` and the `if` expression has type `Int`
 
 #### Scenario: Subject when expression branch checking
 - **WHEN** evaluating `when (subject) { p1 -> e1, p2 -> e2, else -> e3 }`
@@ -1407,7 +1411,7 @@ The operand of `== null` and `!= null`, and the subject of a `when` with a `null
 - **THEN** the file typechecks, `show` being lent the place `s` itself, of type `String?`
 
 ### Requirement: Facts Hold Where Every Path Agrees
-After an `if`, a fact MUST hold only if it holds at the end of every branch that reaches the code after it, a missing `else` being an empty branch that sees what the condition gives when false. A branch that exits (`return`, `break`, `continue`, a call returning `Nothing`) MUST NOT count. A fact a branch learned MUST NOT hold in its sibling branch.
+After an `if`, a fact MUST hold only if it holds at the end of every branch that reaches the code after it, a missing `else` being an empty branch that sees what the condition gives when false. A branch that exits (`return`, `throw`, `break`, `continue`, a call returning `Nothing`) MUST NOT count. A fact a branch learned MUST NOT hold in its sibling branch.
 
 #### Scenario: A guard clause
 - **WHEN** `fun f(s: String?): Int { if (s == null) return 0; return s.length }` and `fun g(s: String?): Int { if (s == null) { println(0); return 0 }; return s.length }` are checked with `import /prism/core`
@@ -1429,8 +1433,12 @@ After an `if`, a fact MUST hold only if it holds at the end of every branch that
 - **WHEN** a file importing `/prism/system` declares `fun f(s: String?): Int { if (s == null) { exitProcess(1) }; return s.length }`
 - **THEN** the file typechecks
 
+#### Scenario: Smart cast after guard throwing
+- **WHEN** `fun f(s: String?): Int { if (s == null) throw IllegalArgumentException("null"); return s.length }` is checked
+- **THEN** the file typechecks, with `s` narrowed to `String` after the guard
+
 ### Requirement: Operands That Exit Give Facts
-`p ?: e` MUST make the stable path `p`, and each stable receiver of a chain `p`, non-null after the expression when `e` exits. `c || e` MUST leave what `c` gives when true, and `c && e` what it gives when false, when `e` exits. The right operand of `&&`, `||` and `?:` and the arguments of a `?.` call MUST be checked under the facts their evaluation implies, and what they learn MUST NOT hold after them otherwise.
+`p ?: e` MUST make the stable path `p`, and each stable receiver of a chain `p`, non-null after the expression when `e` exits (`return`, `throw`, `break`, `continue`, or `Nothing`). `c || e` MUST leave what `c` gives when true, and `c && e` what it gives when false, when `e` exits. The right operand of `&&`, `||` and `?:` and the arguments of a `?.` call MUST be checked under the facts their evaluation implies, and what they learn MUST NOT hold after them otherwise.
 
 #### Scenario: Elvis with a return
 - **WHEN** `struct User { val nick: String? }` and `fun f(u: User?): Int { val n = u?.nick?.length ?: return 0; return n + u.nick.length }` are checked
@@ -1443,6 +1451,10 @@ After an `if`, a fact MUST hold only if it holds at the end of every branch that
 #### Scenario: The arguments of a safe call
 - **WHEN** `fun String.at(n: Int): Int = n` and `fun f(s: String?): Int? = s?.at(s.length)` are checked
 - **THEN** the file typechecks, the argument reading `s` as a `String`
+
+#### Scenario: Elvis with a throw
+- **WHEN** `fun f(s: String?): Int { val t = s ?: throw IllegalArgumentException("missing"); return t.length + s.length }` is checked
+- **THEN** the file typechecks, `t` is a `String`, and `s` is non-null after the declaration
 
 ### Requirement: Facts About Var Locals
 A fact about a path that starts at a `var` local MUST end at the next assignment of that local that can reach the use, and not at one in a branch the use is not after. An assignment or a declaration with a written nullable type whose value is non-null MUST make the local non-null. After a join, such a fact MUST hold when it holds at the end of every branch that reaches it.
@@ -2046,3 +2058,25 @@ An `E4026` diagnostic MUST carry help naming a fix: for a struct or enum without
 #### Scenario: An unusable toString rejected
 - **WHEN** `struct Point : Copy { val x: Int }`, `struct Counter { var n: Int }`, `fun Point.toString(): Int = x`, `mut fun Counter.toString(): String { n += 1; return "c" }`, `fun f(p: Point): String = "$p"` and `fun g(c: Counter): String = "$c"` are checked
 - **THEN** the type checker emits `E4026` in `f`, saying that `toString()` of `Point` returns `Int`, and `E4026` in `g`, with help suggesting `${c.toString()}`
+
+### Requirement: Throw Operand Must Be a Throwable
+`throw e` MUST have type `Nothing`. Its operand `e` MUST be a non-null subtype of `/prism/core/exceptions::Throwable`; any other type (including `Throwable?`, scalars, `String`, `Any`, or unrelated classes) MUST be `E4050` (`NotAThrowable`). Code after `throw` MUST be treated as unreachable.
+
+#### Scenario: Non-Throwable operand rejected
+- **WHEN** `fun main() { throw "boom" }` or `fun main() { throw 1 }` is checked
+- **THEN** the type checker emits `E4050` at the `throw` operand
+
+#### Scenario: Nullable Throwable operand rejected
+- **WHEN** `fun f(e: Throwable?) { throw e }` is checked with `import /prism/core/exceptions`
+- **THEN** the type checker emits `E4050` because `e` is nullable
+
+### Requirement: Try Expression Typing and Catch Parameters
+Each `catch (e: T)` parameter type `T` MUST be a non-null subtype of `Throwable` (`E4050` otherwise) and MUST bind `e: T` as an immutable `val` in its block. A `try` expression MUST join the types of its block and its `catch` clauses (ignoring `finally`), or have type `Unit` in statement position.
+
+#### Scenario: Try joins body and catch types
+- **WHEN** `val x = try { 1 } catch (e: Exception) { null }` is checked
+- **THEN** `x` has type `Int?`
+
+#### Scenario: Catch parameter must be a Throwable
+- **WHEN** `fun main() { try { } catch (e: String) { } }` is checked
+- **THEN** the type checker emits `E4050` at `String`

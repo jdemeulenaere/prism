@@ -212,11 +212,15 @@ A `when` MUST evaluate its subject once. A `when` without guards whose patterns 
 - **THEN** the loop's head switches on the negation of `c`, its zero target being the iteration and its other target the exit, so that the backend's branch has the exit as its first successor and lays each body out beside its head; a body of many loops then compiles in time linear in the loops (`compile_timing`'s `while-loops`)
 
 ### Requirement: Diverging Code Ends Its Block
-Code after an expression of type `Nothing` MUST NOT be lowered, and every block of a body MUST be reachable from its entry. A call whose callee returns `Nothing` MUST have no successor block.
+Code after an expression of type `Nothing` (`return`, `throw`, `break`, `continue`, or a call returning `Nothing`) MUST NOT be lowered, and every block of a body MUST be reachable from its entry. A call whose callee returns `Nothing` MUST have no successor block.
 
 #### Scenario: Code after return is not lowered
 - **WHEN** `fun g() {}` is declared and `fun f() { return; g() }` is lowered
 - **THEN** the body of `f` has no call of `g`
+
+#### Scenario: Code after throw is not lowered
+- **WHEN** `import /prism/core/exceptions`, `fun g() {}` and `fun f() { throw IllegalStateException("x"); g() }` are lowered
+- **THEN** the MIR body of `f` has no call of `g`
 
 ### Requirement: Calls Name Their Callee
 A call MUST name its callee: a declaration path for an own or imported function, extension or extension property getter, the built-in `clone`, `length`, `get` (a string's character), `Heap` (constructing a box), `Rc` (constructing a share), `unbox`, `print` or `println`, a function-typed place, or a default value's generator. It MUST pass one operand per parameter in parameter order, the receiver first, and be marked composable when its callee is composable.
@@ -990,3 +994,17 @@ A vararg's elements MUST be evaluated in order into the words of its elements, p
 #### Scenario: A vararg call in MIR
 - **WHEN** `prism dump-mir` runs on `fun sum(vararg xs: Int): Int = xs.size` and `fun f(): Int = sum(1, 2)`
 - **THEN** `f` boxes the two operands, calls the built-in `varargList` with them, then `sum` with its result
+
+### Requirement: Throw Lowers to a Diverging Raise Call
+A `throw e` expression MUST lower its operand, pass ownership of the `Throwable` object (retaining lent values or moving owned ones under counted MIR) to the built-in throw call, and terminate its block with no successor.
+
+#### Scenario: Throwing a lent parameter retains it
+- **WHEN** `import /prism/core/exceptions` and `fun rethrow(e: Throwable): Nothing { throw e }` are lowered to counted MIR
+- **THEN** `e` is retained before the diverging throw call so the runtime receives an owned reference
+
+### Requirement: Try Outlines Its Body With Exits
+A `try` body MUST be outlined into a local borrowing function of its enclosing body, called through the protected call, returning whether it ended normally or by `return`, `break`, or `continue`. With `finally`, the `try` and its `catch` clauses MUST be outlined once more so `finally` runs before any pending exit or raise.
+
+#### Scenario: Try body outlined as a local function
+- **WHEN** a function containing `try { work() } catch (e: Exception) { 0 }` is lowered to MIR
+- **THEN** the `try` body appears as a separate outlined body called through the protected call

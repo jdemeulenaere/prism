@@ -62,7 +62,7 @@ The grammar MUST accept value struct declarations with owned fields, and algebra
 - **THEN** the declaration parses into an enum whose variants carry `Heap<Expr>` payloads, and the compiler accepts it
 
 ### Requirement: Expression-Oriented Control Flow
-Control flow constructs (`if` and `when`) MUST function as first-class expressions producing values.
+Control flow constructs (`if`, `when`, `try`, and `throw`) MUST function as first-class expressions producing values.
 
 #### Scenario: If expression assignment
 - **WHEN** an `if-else` block is assigned to a variable (`val result = if (condition) 10 else 20`)
@@ -75,6 +75,10 @@ Control flow constructs (`if` and `when`) MUST function as first-class expressio
 #### Scenario: When branch without a pattern rejected
 - **WHEN** a `when` branch has no pattern before its arrow (`when (x) { -> 1 }`)
 - **THEN** the parser reports a syntax error at the arrow
+
+#### Scenario: Try expression assignment
+- **WHEN** a `try` expression is assigned to a variable (`val result = try { parse() } catch (e: Exception) { -1 }`)
+- **THEN** it parses as a `Try` expression whose value is assigned to `result`
 
 ### Requirement: Null Safety and Optional Types
 The language MUST enforce compile-time null safety where nullable types are designated with `T?`.
@@ -355,7 +359,7 @@ Two visibility modifiers on one field, a modifier written twice, a modifier not 
 - **THEN** each `vararg` parses as a function, parameter, variable, argument, member or type name, except the first `vararg` of `f`, which is the modifier of the parameter `vararg`
 
 ### Requirement: Braces Are Closures in Expression Position
-A `{` in expression position MUST start a closure, with or without a parameter header. A `{` MUST start a block only in block position: a function body, an `if`/`else` branch body, a `when` branch body, or a statement in a block or closure body. A closure without a `->` header MUST declare no parameters, and the syntax tree MUST record whether a closure has a header, so that the empty header `{ -> body }` stays distinct from no header. Every closure body MUST be a block.
+A `{` in expression position MUST start a closure, with or without a parameter header. A `{` MUST start a block only in block position: a function body, an `if`/`else` or `when` branch, a `try`, `catch`, or `finally` body, or a statement in a block or closure. A closure without a `->` header MUST declare no parameters, and the syntax tree MUST record whether a closure has a header, so that the empty header `{ -> body }` stays distinct from no header. Every closure body MUST be a block.
 
 #### Scenario: Trailing lambda without parameters is a closure
 - **WHEN** parsing `Column { Item() }` and `Button(onClick = handler) { Text("Click") }`
@@ -380,6 +384,10 @@ A `{` in expression position MUST start a closure, with or without a parameter h
 #### Scenario: An empty parameter header is recorded
 - **WHEN** parsing `run { -> 1 }`, `run { 1 }` and `run { -> }`
 - **THEN** the first and third closures have a header declaring zero parameters, and the second has no header
+
+#### Scenario: Try, catch and finally take blocks
+- **WHEN** parsing `try { work() } catch (e: Exception) { recover() } finally { cleanup() }`
+- **THEN** the braces of `try`, `catch`, and `finally` parse as blocks, not closures
 
 ### Requirement: Function Type Syntax
 The type grammar MUST accept function types `(A, B) -> R`, including the zero-parameter form `() -> R`, optionally prefixed by `compose` to mark a composable function type. A function type MAY name a receiver before its parameter list, `T.(A, B) -> R`, and `mut` before the receiver marks it mutable, `mut T.(A) -> R`; `compose` comes before `mut`. `()` alone is the unit type, a single parenthesized type without an arrow is that type, and `->` is right-associative.
@@ -1420,3 +1428,21 @@ After an operand, the identifier `to` on the operand's line MUST be parsed as an
 #### Scenario: Pairs written infix
 - **WHEN** `fun move(from: Int, to: Int): Int = to - from` is declared and `fun main() { val to = 3; val p = 1 to move(1, to); println(p) }` runs, importing `/prism/core/pair`
 - **THEN** stdout is `(1, 2)`
+
+### Requirement: Throw Expressions
+`throw` MUST be a reserved keyword starting a prefix expression `throw <expr>`, binding looser than Elvis and parsed wherever an expression may stand.
+
+#### Scenario: Throw as a statement and expression
+- **WHEN** parsing `fun f(x: Int?): Int { val v = x ?: throw IllegalArgumentException("missing"); throw IllegalStateException("stop") }`
+- **THEN** both `throw` forms parse as `Throw` expressions, the first as the right operand of `?:`
+
+### Requirement: Try, Catch and Finally Expressions
+`try`, `catch` and `finally` MUST be reserved keywords. A `try` expression MUST take a block followed by one or more `catch (<name>: <Type>) { ... }` clauses, an optional `finally { ... }` block, or a `finally { ... }` block alone; a bare `try { ... }` with neither MUST be `E2001`.
+
+#### Scenario: Try with catch and finally
+- **WHEN** parsing `try { a() } catch (e: IllegalStateException) { b() } catch (e: Exception) { c() } finally { d() }`
+- **THEN** it parses as a `Try` expression with two typed `catch` clauses and a `finally` block
+
+#### Scenario: Bare try rejected
+- **WHEN** parsing `fun main() { try { 1 } }`
+- **THEN** the parser reports `E2001` requiring at least one `catch` or `finally` clause

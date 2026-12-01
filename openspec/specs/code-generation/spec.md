@@ -1460,7 +1460,7 @@ A top-level value's accessor MUST call its initializer through the protected cal
 - **THEN** `main::LIMIT#get` calls `main::LIMIT#init` through the protected call and, on the path where it returned an error, calls the entry that ends program code, stores the uninitialized state and raises that error
 
 ### Requirement: An Error Is an Object of the Runtime
-An error MUST be an object with the standard header, allocated by the runtime under a descriptor of the runtime that holds no reference, whose creation site is the location that raised it. Whoever handles the error MUST release it. Under the allocation check it MUST be counted like any object, and one still live at exit MUST be reported with that location.
+An error word MUST refer either to a `prism::RuntimeError` object allocated by the runtime or directly to a thrown `Throwable` object. Whoever handles the error MUST release it. Under the allocation check either MUST be counted like any object and reported with its creation site if leaked.
 
 #### Scenario: An error that is never released
 - **WHEN** a Rust test of the runtime makes the error of a division by zero at `main.prism:3:9` under the allocation check, keeps it and finishes the run
@@ -1469,6 +1469,10 @@ An error MUST be an object with the standard header, allocated by the runtime un
 #### Scenario: An error reported at a boundary is freed
 - **WHEN** the same test hands the error to the function that reports an uncaught error
 - **THEN** stderr holds `ArithmeticException: / by zero` and `  at main.prism:3:9`, and the run reports no leak
+
+#### Scenario: A thrown error reported at a boundary is freed
+- **WHEN** `import /prism/core/exceptions` and `fun main() { val s = "a" + "b"; throw IllegalStateException(s) }` run with `--check-allocations`
+- **THEN** stderr holds `IllegalStateException: ab` and the location of `IllegalStateException(s)`, and no leak is reported
 
 ### Requirement: The Protected Call Is Written per Target
 The protected call and its resume MUST be written for each target the runtime is built for: aarch64 with Mach-O or ELF objects. Building the runtime for any other target MUST fail with a message naming the protected-call trampoline, never fall back to another mechanism.
@@ -1611,3 +1615,17 @@ A `for` loop, `xs[i]` or `xs.size` on a receiver whose static type is an interfa
 #### Scenario: An equals that raises inside contains
 - **WHEN** `class Bad { override fun equals(other: Any?): Boolean = listOf<Int>()[0] == 0 }` is declared and a headless app's handler calls `listOf(Bad()).contains(Bad())`, and the script clicks twice
 - **THEN** each click reports `IndexOutOfBoundsException` uncaught in an event handler, and the app keeps running
+
+### Requirement: Throwing an Object Raises It Directly
+`throw` MUST call `prism_rt_throw` with the owned `Throwable` object reference, unwinding directly with that reference as the error word without allocating a wrapper record. Allocating any class under `Throwable` MUST store its constructor's creation site at `Throwable`'s location offset.
+
+#### Scenario: Thrown object is raised without a wrapper
+- **WHEN** `prism dump-clif` runs on `import /prism/core/exceptions` and `fun f(e: Throwable): Nothing { throw e }`
+- **THEN** `f` calls `prism_rt_throw` with the retained `Throwable` reference and allocates no `RuntimeError`
+
+### Requirement: Try Calls Its Outlined Body Behind a Protected Call
+A `try` MUST call its outlined body through the protected call. On a non-zero error word, each `catch` clause MUST test a thrown object by its class display and a `RuntimeError` record by the runtime's kind table, materializing the library exception object only when a clause binds the error.
+
+#### Scenario: Protected call in try IR
+- **WHEN** `prism dump-clif` runs on a function containing `try { work() } catch (e: Exception) { 0 }`
+- **THEN** the function calls its outlined `try` body through `prism_rt_protected_call`

@@ -129,7 +129,7 @@ Output MUST appear in the order the program writes it. It MUST be written to std
 - **THEN** stdout is `3.5`, `3`, `-3`, `0`, `2147483647` and `-2147483648`, one per line, and the exit status is 0
 
 ### Requirement: Runtime Errors End the Program
-A runtime error that reaches the program's entry, and a fatal one where it happens, MUST flush the program's output, write `panic: <message>` and then `  at <path>:<line>:<column>` to stderr, where the path is the file's path relative to the workspace root and the position is that of the failing operation, and end the run with status 101. No further code of the program MUST run. "out of memory", "stack overflow" raised inside glue, and composition misuse (compose) MUST write no location line.
+An uncaught exception or runtime error reaching `main` MUST flush stdout, write `<Class>: <message>` (or the thrown object's `toString()`) and `  at <path>:<line>:<column>` to stderr, and exit with status 101. Fatal errors keep `panic: <message>` (omitting the location line for out of memory, stack overflow in glue, and composition misuse).
 
 #### Scenario: Runtime error location
 - **WHEN** `app/main.prism` declares `fun zero(): Int = 0` on line 2 and `fun main() { val a = 1; println(a / zero()) }` on line 3, with `a / zero()` starting at column 33
@@ -1706,7 +1706,7 @@ Each function a raised error leaves MUST drop every value it holds there, exactl
 - **THEN** stderr holds only the division's error and the exit status is 101: the half-built object is released with the part written before the error, and nothing is released for the rest
 
 ### Requirement: Fatal Errors End the Program Without Cleanup
-The fatal errors MUST end the program where they happen, printed as "Runtime Errors End the Program" states, with status 101, no further code and no drop: out of memory; an error raised in a drop hook, a clone hook, or an `equals` operator that glue or a comparison runs; a stack overflow or a conflicting field access inside glue; composition and UI misuse; event script and display failures. The allocation check MUST NOT run.
+Fatal errors MUST end the program immediately with no cleanup and no allocation check: out of memory, the memory ceiling, stack overflow in glue, a raise in a drop/clone/equals hook, reporting-error recursion, wrong-role threads, and composition/UI/script/display misuse. Fatal failures MUST NOT be seen by any `catch`.
 
 #### Scenario: An equals operator that raises inside a list search
 - **WHEN** `fun zero(): Int = 0`, `struct Key { val k: Int }` and `operator fun Key.equals(other: &Key): Bool = k / zero() == other.k` are declared and `fun main() { val s = "a" + "b"; val xs = listOf(Key(1)); val key = Key(1); println(xs.contains(key)); println("lost") }` runs with `--check-allocations`
@@ -1715,6 +1715,10 @@ The fatal errors MUST end the program where they happen, printed as "Runtime Err
 #### Scenario: A clone hook that raises
 - **WHEN** `fun zero(): Int = 0`, `struct Tag : Clone { val n: Int }` and `operator fun Tag.clone(): Tag = Tag(n / zero())` are declared and `fun main() { val t = Tag(1); val u = t.clone(); println("lost") }` runs
 - **THEN** stderr holds `ArithmeticException: / by zero` located in the hook, and the exit status is 101
+
+#### Scenario: Reporting error recursion stays fatal
+- **WHEN** an error is raised while the runtime is already reporting an uncaught error
+- **THEN** the runtime ends the program fatally with status 101 without recursing
 
 ### Requirement: A Top-Level Initializer That Raises Runs Again
 When a top-level value's initializer raises, the value MUST stay uninitialized and the error MUST continue in the code whose read ran the initializer. The next read of the value MUST run the initializer again.
@@ -1888,3 +1892,14 @@ On a release build, `prism run` of a program that adds a million `Int`s to a `mu
 #### Scenario: A million adds
 - **WHEN** `list_timing.rs` runs `prism run` on its program on a release build
 - **THEN** it reports the median and 90th percentile against the target, and fails on the time only when `PRISM_ASSERT_TIMING=1` is set
+
+### Requirement: Uncaught Thrown Exceptions Report Through toString
+An uncaught `Throwable` reaching a boundary MUST format its first line by calling its `toString()` behind a protected call, write `  at <path>:<line>:<column>` from its construction location as its second line, write the boundary line when not at `main`, release the object, and exit with status 101. If `toString()` raises, the first line MUST fall back to its simple class name without leaking.
+
+#### Scenario: Uncaught thrown exception whose toString raises
+- **WHEN** a subclass of `Exception` overrides `toString()` to throw another exception and is thrown uncaught from `main` under `--check-allocations`
+- **THEN** stderr's first line is the subclass's simple name, its second is the construction location, no leak is reported, and exit status is 101
+
+#### Scenario: Uncaught thrown exception in an event handler
+- **WHEN** a headless app's click handler throws `IllegalStateException("clicked")` under `--check-allocations`
+- **THEN** stderr holds `IllegalStateException: clicked`, the constructor's location, and `  uncaught in an event handler`, the app continues, and exit status is 101
