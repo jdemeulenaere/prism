@@ -7,8 +7,8 @@ Each group is one commit or a few, green on its own, and ends with `app_frame_ti
 - [x] 1.2 Measure the registry of live objects in a `--watch` session of the todo app (instructions per frame with and without); record it and D5's decision in `design.md`
 
 ## 2. The pass
-- [ ] 2.1 The side-table analysis of D1 in `prism-runtime/src/object.rs`, replacing the exit report's cycle search; the existing `execution` scenarios pass unchanged
-- [ ] 2.2 Rust tests for what must look like an outside holder: a frame's value, a slot of the composition, a handler entry, a static, an untraced environment
+- [x] 2.1 The side-table analysis of D1 in `prism-runtime/src/object.rs`, replacing the exit report's cycle search; the existing `execution` scenarios pass unchanged
+- [x] 2.2 Rust tests for what must look like an outside holder: a frame's value, a slot of the composition, a handler entry, a static, an untraced environment
 
 ## 3. Names and lines
 - [ ] 3.1 Property names beside descriptors in runs with the report on (D4); the code key's switch

@@ -64,9 +64,10 @@ use prism_object::{
     VARIABLE_KIND_STRING, VARIABLE_SIZE_FLAG,
 };
 use prism_object::{
-    Location, ObjectHeader, RuntimeTable, TypeDescriptor, BOX_FLAG, DESTROYING_COUNT_WORD,
-    FRAME_BIT, HEADER_SIZE, NEW_COUNT_WORD, NEW_PART_COUNT_WORD, OBJECT_ALIGNMENT,
-    OBJECT_LAYOUT_VERSION, ONE_REFERENCE, PART_BIT, PART_FLAG, RUNTIME_TABLE_VERSION, STATIC_BIT,
+    reference_count, Location, ObjectHeader, RuntimeTable, TypeDescriptor, BOX_FLAG,
+    DESTROYING_BIT, DESTROYING_COUNT_WORD, FRAME_BIT, HEADER_SIZE, NEW_COUNT_WORD,
+    NEW_PART_COUNT_WORD, OBJECT_ALIGNMENT, OBJECT_LAYOUT_VERSION, ONE_REFERENCE, PART_BIT,
+    PART_FLAG, RUNTIME_TABLE_VERSION, STATIC_BIT,
 };
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
@@ -125,6 +126,38 @@ thread_local! {
             last: Cell::new(std::ptr::null_mut()),
         }
     };
+    /// While `Graph::of` traces an object, holds its reference address (0 outside `Graph::of`).
+    /// Used by `prism_rt_word_trace` and `prism_rt_trace_function_outside` so that a part closure
+    /// held by an outside object (`holder != owner`) does not double-count `owner` in D1's inside
+    /// reference counts, while `holder == owner` (through `Any?` or a struct field) still visits
+    /// `owner` once.
+    static CURRENT_TRACED_OBJECT: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Whether `prism_rt_word_trace` / `prism_rt_trace_function_outside` should visit a part
+/// closure's `owner` directly: always true outside `Graph::of`, and true inside `Graph::of` only
+/// when `owner` is the object currently being traced (for `holder != owner`, `Graph::of` adds
+/// `owner` once for every part-closure edge).
+#[inline]
+pub(crate) fn should_visit_part_owner(owner: usize) -> bool {
+    let current = CURRENT_TRACED_OBJECT.with(Cell::get);
+    current == 0 || current == owner
+}
+
+/// Restores [`CURRENT_TRACED_OBJECT`] to 0 when leaving a trace call.
+struct TraceGuard;
+
+impl TraceGuard {
+    fn enter(reference: usize) -> Self {
+        CURRENT_TRACED_OBJECT.with(|cell| cell.set(reference));
+        TraceGuard
+    }
+}
+
+impl Drop for TraceGuard {
+    fn drop(&mut self) {
+        CURRENT_TRACED_OBJECT.with(|cell| cell.set(0));
+    }
 }
 
 /// Forgets the calling thread's destruction state: a new run starts with no object being
@@ -1087,52 +1120,72 @@ fn push_groups(groups: &[(String, usize)], lines: &mut Vec<String>) {
     }
 }
 
-/// The references among live objects: for each object, by its index in the order they were
-/// made, the indexes of the live objects it holds, in trace order. One array of targets and
-/// where each object's begin, so that a million objects cost two allocations.
+/// The references among live objects and D1's side-table reachability state: for each object, by
+/// its index in the order they were made, the indexes of the live objects it holds, in trace
+/// order, and whether the object is reachable from an outside root (`alive`). One array of
+/// targets and where each object's begin, so that a million objects cost two allocations. Writes
+/// no count word.
 struct Graph {
     starts: Vec<u32>,
     targets: Vec<u32>,
+    alive: Vec<bool>,
 }
 
 impl Graph {
     fn of(leaked: &[Leaked]) -> Graph {
-        let indexes: HashMap<usize, u32> = leaked
-            .iter()
-            .enumerate()
-            .map(|(index, object)| (object.reference, index as u32))
-            .collect();
-        let mut starts = Vec::with_capacity(leaked.len() + 1);
+        let count = leaked.len();
+        let mut indexes: PointerMap<u32> =
+            PointerMap::with_capacity_and_hasher(count, Default::default());
+        for (index, object) in leaked.iter().enumerate() {
+            indexes.insert(object.reference, index as u32);
+        }
+        let mut starts = Vec::with_capacity(count + 1);
         let mut targets = Vec::new();
+        let mut inside = vec![0u64; count];
+        let mut external_root = vec![false; count];
         let mut found: Vec<usize> = Vec::new();
-        for object in leaked {
+        for (idx, object) in leaked.iter().enumerate() {
             starts.push(targets.len() as u32);
-            // SAFETY: the object is live and its descriptor valid; its trace entry visits the
-            // references its contents hold, which the visitor only collects.
+            // SAFETY: the object is live (and `DESTRUCTION.active` was checked false by the
+            // caller), so its header and descriptor are valid; we only read the count word.
             unsafe {
+                let count_word = (*ObjectHeader::of(object.reference as *mut u8)).count;
+                if count_word & (STATIC_BIT | FRAME_BIT | DESTROYING_BIT) != 0 {
+                    external_root[idx] = true;
+                    // Do not trace an object mid-destruction: its fields may be half-dropped, and
+                    // leaving its remaining children untraced keeps their inside count below their
+                    // real count so they stay safely alive as outside roots too.
+                    if count_word & DESTROYING_BIT != 0 {
+                        continue;
+                    }
+                }
                 if let Some(trace) = (*object.descriptor).trace {
                     found.clear();
+                    let _guard = TraceGuard::enter(object.reference);
                     trace(
                         object.reference as *const u8,
                         collect_reference,
                         &mut found as *mut Vec<usize> as *mut u8,
                     );
+                    drop(_guard);
                     // A reference to an object the check does not know (a static one, or one
                     // made before the run) is no edge. An outside reference to a part closure
-                    // also keeps the part closure's owner alive (D11 of
-                    // `shared-function-values`), so add an edge to `owner` when the holder is
-                    // not `owner` itself; outside paths inside `owner` (such as an `Any?` or
-                    // struct field holding `owner`'s own part closure) visit `owner` directly
-                    // from their trace entry.
+                    // also retains the part closure's owner (D11 of `shared-function-values`), so
+                    // add an edge and inside-count to `owner` when the holder is not `owner`
+                    // itself; outside paths inside `owner` (such as an `Any?` or struct field
+                    // holding `owner`'s own part closure) visit `owner` directly from their trace
+                    // entry via `should_visit_part_owner`.
                     for &held in &found {
                         if let Some(&target) = indexes.get(&held) {
                             targets.push(target);
+                            inside[target as usize] += 1;
                             let header = ObjectHeader::of(held as *mut u8);
                             if (*header).count & PART_FLAG != 0 {
                                 let owner = *(held as *const usize);
                                 if owner != object.reference {
                                     if let Some(&owner_index) = indexes.get(&owner) {
                                         targets.push(owner_index);
+                                        inside[owner_index as usize] += 1;
                                     }
                                 }
                             }
@@ -1142,7 +1195,37 @@ impl Graph {
             }
         }
         starts.push(targets.len() as u32);
-        Graph { starts, targets }
+
+        // D1 side-table reachability: any live object whose reference count exceeds its inside
+        // count (or is static / frame / destroying) is held from outside; mark everything
+        // reachable from outside roots alive. Writes no count word.
+        let mut alive = vec![false; count];
+        let mut queue: Vec<u32> = Vec::new();
+        for (idx, object) in leaked.iter().enumerate() {
+            // SAFETY: header is valid for every live object in `leaked`.
+            let count_word = unsafe { (*ObjectHeader::of(object.reference as *mut u8)).count };
+            let rc = reference_count(count_word);
+            if external_root[idx] || rc > inside[idx] {
+                alive[idx] = true;
+                queue.push(idx as u32);
+            }
+        }
+        while let Some(node) = queue.pop() {
+            let start = starts[node as usize] as usize;
+            let end = starts[node as usize + 1] as usize;
+            for &held in &targets[start..end] {
+                if !alive[held as usize] {
+                    alive[held as usize] = true;
+                    queue.push(held);
+                }
+            }
+        }
+
+        Graph {
+            starts,
+            targets,
+            alive,
+        }
     }
 
     fn len(&self) -> usize {
@@ -1157,10 +1240,10 @@ impl Graph {
         &self.targets[start as usize..end as usize]
     }
 
-    /// The first-made object of each reference cycle, in order: of each strongly connected
-    /// component of two objects or more, or of one object that holds itself, with the
-    /// component each object is in. Tarjan's algorithm with an explicit stack, so that a chain
-    /// of a million leaked objects does not overflow the stack.
+    /// The first-made object of each unreachable reference cycle, in order: each strongly
+    /// connected component of two or more `!alive` objects, or one `!alive` object that holds
+    /// itself, with the component each `!alive` object is in. Tarjan's algorithm with an
+    /// explicit stack, so that a chain of a million objects does not overflow the stack.
     fn cycles(&self) -> (Vec<u32>, Vec<u32>) {
         const UNSEEN: u32 = u32::MAX;
         let count = self.len();
@@ -1175,7 +1258,7 @@ impl Graph {
         let mut components = 0u32;
         let mut firsts = Vec::new();
         for root in 0..count as u32 {
-            if index[root as usize] != UNSEEN {
+            if self.alive[root as usize] || index[root as usize] != UNSEEN {
                 continue;
             }
             visiting.push((root, self.starts[root as usize]));
@@ -1190,6 +1273,9 @@ impl Graph {
                 if *position < self.starts[object as usize + 1] {
                     let held = self.targets[*position as usize];
                     *position += 1;
+                    if self.alive[held as usize] {
+                        continue;
+                    }
                     if index[held as usize] == UNSEEN {
                         visiting.push((held, self.starts[held as usize]));
                     } else if on_stack[held as usize] {
@@ -1260,6 +1346,11 @@ impl Graph {
 /// [`REPORTED_CYCLES`] of them in order of their first-made objects, each a shortest path from
 /// that object back to itself, cut after [`REPORTED_PATH`] objects.
 fn cycle_lines(leaked: &[Leaked], lines: &mut Vec<String>) {
+    // While destruction is active on this thread, queued objects hold link pointers in their
+    // count words and the destroying object has half-dropped fields: skip analysis safely.
+    if DESTRUCTION.with(|destruction| destruction.active.get()) {
+        return;
+    }
     let graph = Graph::of(leaked);
     let (firsts, component) = graph.cycles();
     if firsts.is_empty() {
@@ -1391,6 +1482,65 @@ mod tests {
             assert!(destruction.last.get().is_null());
         });
         assert_eq!(crate::allocation_statistics().live_allocations, 0);
+        crate::start(Vec::new(), false);
+    }
+
+    /// Task 2.2 (D1): while destruction is active on the calling thread (`DESTRUCTION.active`),
+    /// queued dead objects have link pointers in their count words. The cycle analysis must bail
+    /// out safely without reading overwritten count words or reporting false cycles.
+    #[test]
+    fn cycle_analysis_skips_while_destruction_is_active() {
+        static SITE: Location = Location::new("destroy.prism", 1, 1);
+        unsafe extern "C" fn trace_self(
+            value: *const u8,
+            visit: prism_object::VisitFunction,
+            context: *mut u8,
+        ) {
+            let next = *(value as *const *mut u8);
+            if !next.is_null() {
+                visit(context, next);
+            }
+        }
+        static NODE: TypeDescriptor = TypeDescriptor {
+            drop: Some(count_drop),
+            trace: Some(trace_self),
+            ..TypeDescriptor::new("Node", 8, 8, [9; 32])
+        };
+
+        let _lock = crate::test_lock();
+        crate::start(Vec::new(), true);
+        DROPPED.store(0, Ordering::SeqCst);
+        unsafe {
+            // Build an unreachable self-cycle.
+            let cycle = prism_rt_object_allocate(&NODE, &SITE);
+            *(cycle as *mut *mut u8) = cycle;
+            // Simulate active destruction with two queued objects whose count words are link
+            // pointers (`q1.count = q2`, `q2.count = 0`).
+            DESTRUCTION.with(|destruction| destruction.active.set(true));
+            let q1 = prism_rt_object_allocate(&NODE, &SITE);
+            *(q1 as *mut *mut u8) = std::ptr::null_mut();
+            let q2 = prism_rt_object_allocate(&NODE, &SITE);
+            *(q2 as *mut *mut u8) = std::ptr::null_mut();
+            prism_rt_object_release(q1);
+            prism_rt_object_release(q2);
+            let q1_link = (*ObjectHeader::of(q1)).count;
+            let q2_link = (*ObjectHeader::of(q2)).count;
+            assert_eq!(q1_link, q2.expose_provenance() as u64);
+            assert_eq!(q2_link, 0);
+
+            // Running `object_report()` during active destruction skips cycle analysis safely
+            // and leaves queued count words intact.
+            let report = object_report().expect("live objects exist");
+            assert!(
+                !report.contains("reference cycles"),
+                "cycle analysis must skip while DESTRUCTION.active is set: {report}"
+            );
+            assert_eq!((*ObjectHeader::of(q1)).count, q1_link);
+            assert_eq!((*ObjectHeader::of(q2)).count, q2_link);
+
+            // Reset destruction state cleanly.
+            clear_destruction();
+        }
         crate::start(Vec::new(), false);
     }
 }

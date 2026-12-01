@@ -29,7 +29,7 @@
 //! | 10 to 15 | zero, reserved |
 //! | 9 | [`PART_FLAG`]: a part closure whose capture at offset 0 is its uncounted owner |
 //! | 8 | [`FRAME_BIT`]: a closure object in the frame of the function that built it |
-//! | 4 to 7 | the cycle collector's marks ([`COLLECTOR_MASK`]), reserved |
+//! | 4 to 7 | reserved ([`COLLECTOR_MASK`]); no cycle collector exists (D-024) |
 //! | 3 | [`DESTROYING_BIT`]: the object's drop entry is running |
 //! | 2 | [`SHARED_BIT`]: immutable and shared between threads, reserved |
 //! | 1 | [`WEAK_BIT`]: a weak reference to the object exists, reserved |
@@ -98,8 +98,8 @@ pub const SHARED_BIT: u64 = 1 << 2;
 /// reference taken and given up during its own destruction does not destroy it again.
 pub const DESTROYING_BIT: u64 = 1 << 3;
 
-/// The cycle collector's marks: two colour bits, "in the candidate buffer" and "can be in no
-/// cycle". Reserved: nothing sets them yet.
+/// Bits 4 to 7 of a count word: permanently reserved (D-024: no cycle collector exists;
+/// generated code and the runtime leave these bits zero).
 pub const COLLECTOR_MASK: u64 = 0xF0;
 
 /// The flag of a closure object in the frame of the function that built it

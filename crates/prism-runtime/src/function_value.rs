@@ -724,7 +724,9 @@ pub unsafe extern "C" fn prism_rt_trace_function_outside(
     visit(context, reference);
     if (*ObjectHeader::of(reference)).count & PART_FLAG != 0 {
         let owner = *reference.cast::<*mut u8>();
-        visit(context, owner);
+        if crate::object::should_visit_part_owner(owner as usize) {
+            visit(context, owner);
+        }
     }
 }
 
@@ -1759,15 +1761,25 @@ mod tests {
             );
             // Storing into `any` takes an outside share (self-cycle!).
             (*owner3.cast::<Owner>()).any = prism_rt_closure_share(part3) as u64;
+            // While the caller still holds its local reference to `owner3` (rc=2 > inside=1),
+            // D1 sees `owner3` as reachable from outside and reports no cycle.
+            let report_while_held = crate::object::object_report().unwrap();
+            assert!(
+                !report_while_held.contains("reference cycles"),
+                "a live outside reference to owner3 must prevent a false cycle report: {report_while_held}"
+            );
+            // Dropping the caller's local reference leaves `owner3` and `part3` keeping only
+            // each other alive (owner3 rc=1 == inside=1, part3 rc=2 == inside=2).
+            crate::object::prism_rt_object_release(owner3);
             let report_cycle = crate::object::object_report().unwrap();
             assert!(
                 report_cycle.contains("reference cycles: 1"),
-                "storing part closure in Any? must report a cycle: {report_cycle}"
+                "storing part closure in Any? must report a cycle once unreachable: {report_cycle}"
             );
-            // Break the cycle and release cleanly.
+            // Break the cycle and release cleanly: releasing `old_any` releases both `part3`
+            // and `owner3`, freeing `owner3`, `part3`, and `extra3`.
             let old_any = std::mem::replace(&mut (*owner3.cast::<Owner>()).any, 0);
             crate::word::prism_rt_word_release(old_any);
-            crate::object::prism_rt_object_release(owner3);
         }
 
         assert_eq!(crate::finish(), 0, "nothing is live");

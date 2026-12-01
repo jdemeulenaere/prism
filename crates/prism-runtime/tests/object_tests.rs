@@ -6,9 +6,9 @@
 //! [`prism_runtime::test_lock`]; the binary is a process of its own.
 
 use prism_runtime::{
-    allocation_statistics, prism_rt_object_allocate, prism_rt_object_release,
-    prism_rt_object_release_at, prism_rt_object_retain, ObjectHeader, TypeDescriptor,
-    DESTROYING_COUNT_WORD, NEW_COUNT_WORD, ONE_REFERENCE, STATIC_COUNT_WORD,
+    allocation_statistics, prism_rt_object_allocate, prism_rt_object_allocate_zeroed,
+    prism_rt_object_release, prism_rt_object_release_at, prism_rt_object_retain, ObjectHeader,
+    TypeDescriptor, DESTROYING_COUNT_WORD, NEW_COUNT_WORD, ONE_REFERENCE, STATIC_COUNT_WORD,
 };
 use std::sync::Mutex;
 
@@ -777,11 +777,24 @@ fn a_million_leaked_objects_are_reported_with_a_small_stack() {
                     format!("  Linked, created at chain.prism:2:5: {}", MANY_OBJECTS),
                 ]
             );
-            // Closing the chain makes it one cycle of a million objects.
+            // Closing the chain while a local reference to `first` is still held keeps the
+            // million-object ring reachable (outside root): D1 reports no unreachable cycle.
             // SAFETY: `last` is live and holds nothing yet.
             unsafe {
                 *(last as *mut *mut u8) = first;
                 prism_rt_object_retain(first);
+            }
+            let lines_held = report_lines();
+            assert_eq!(
+                lines_held.len(),
+                2,
+                "outside handle keeps ring alive: {:?}",
+                lines_held
+            );
+            // Dropping the local handle leaves the million-object ring keeping only itself alive.
+            // SAFETY: `first` has count 2 (one from `last`, one from our local handle).
+            unsafe {
+                prism_rt_object_release(first);
             }
             let lines = report_lines();
             assert_eq!(lines[2], "allocation check: reference cycles: 1");
@@ -861,12 +874,14 @@ fn a_reference_foreign_code_still_holds() {
 }
 
 /// The three sections of the report, in their order: the objects, the references foreign code
-/// holds, the cycles. A held object that is also on a cycle is in all three, and one held
-/// without a site says so.
+/// holds, the cycles. Under D1, an object held by foreign code is reachable from outside, so the
+/// unreachable cycle (`a <-> b`) and the foreign-held objects are separate, and one held without
+/// a site says so.
 #[test]
 fn the_sections_of_the_report_are_in_order() {
     static FIRST: prism_runtime::Location = prism_runtime::Location::new("main.prism", 7, 13);
     static SECOND: prism_runtime::Location = prism_runtime::Location::new("main.prism", 8, 13);
+    static HELD: prism_runtime::Location = prism_runtime::Location::new("main.prism", 9, 13);
     let _lock = prism_runtime::test_lock();
     start_checked();
     let node = named_descriptor("main::Node".to_string(), &LINKED);
@@ -874,11 +889,15 @@ fn the_sections_of_the_report_are_in_order() {
     // SAFETY: the table is a static of the runtime; the objects are left live on purpose.
     unsafe {
         let table = &*prism_runtime::prism_rt_runtime_table();
+        // Unreachable cycle: `a` and `b` hold only each other (count 1 each).
         let a = linked(node, &FIRST, std::ptr::null_mut());
         let b = linked(node, &SECOND, a);
         *(a as *mut *mut u8) = b;
-        prism_rt_object_retain(b);
-        (table.hold)(a, cache, cache_length);
+        // Foreign-held object with a site.
+        let kept = linked(node, &HELD, std::ptr::null_mut());
+        (table.hold)(kept, cache, cache_length);
+        (table.release)(kept);
+        // Foreign-held object without a site.
         let foreign = (table.allocate)(node, std::ptr::null());
         *(foreign as *mut *mut u8) = std::ptr::null_mut();
         (table.hold)(foreign, cache, cache_length);
@@ -887,16 +906,18 @@ fn the_sections_of_the_report_are_in_order() {
         let (other, other_length) = label("demo::Other");
         (table.retain)(foreign);
         (table.unhold)(foreign, other, other_length);
+        (table.release)(foreign);
     }
     assert_eq!(
         report_lines(),
         [
-            "allocation check: objects still live at exit: 3",
+            "allocation check: objects still live at exit: 4",
             "  main::Node, created at main.prism:7:13: 1",
             "  main::Node, created at main.prism:8:13: 1",
+            "  main::Node, created at main.prism:9:13: 1",
             "  main::Node, created by foreign code: 1",
             "allocation check: references held by foreign code: 2",
-            "  main::Node, created at main.prism:7:13, held by demo::Cache: 1",
+            "  main::Node, created at main.prism:9:13, held by demo::Cache: 1",
             "  main::Node, created by foreign code, held by demo::Cache: 1",
             "allocation check: reference cycles: 1",
             "  main::Node (main.prism:7:13) -> main::Node (main.prism:8:13) -> main::Node (main.prism:7:13)",
@@ -907,7 +928,8 @@ fn the_sections_of_the_report_are_in_order() {
 
 /// Cycles of several shapes among live objects: two cycles that share an object are one
 /// component, reported once by its first-made object and a shortest path; an object that a
-/// cycle holds, and one that holds a cycle, are on none.
+/// cycle holds is on none; and an outside holder (`objects[4]`) keeps the component reachable
+/// until that holder is dropped.
 #[test]
 fn cycles_of_several_shapes() {
     /// The contents: three references or nulls.
@@ -923,7 +945,16 @@ fn cycles_of_several_shapes() {
             }
         }
     }
+    unsafe extern "C" fn drop_three(value: *mut u8) {
+        for index in 0..3 {
+            let held = *(value as *const *mut u8).add(index);
+            if !held.is_null() {
+                prism_rt_object_release(held);
+            }
+        }
+    }
     static THREE: TypeDescriptor = TypeDescriptor {
+        drop: Some(drop_three),
         trace: Some(trace_three),
         ..TypeDescriptor::new("Three", 24, 8, [34; 32])
     };
@@ -938,7 +969,7 @@ fn cycles_of_several_shapes() {
     };
     let _lock = prism_runtime::test_lock();
     start_checked();
-    // SAFETY: the objects are left live on purpose.
+    // SAFETY: reference counts are maintained accurately for every stored edge.
     unsafe {
         let objects: Vec<*mut u8> = SITES
             .iter()
@@ -950,6 +981,7 @@ fn cycles_of_several_shapes() {
             .collect();
         let hold = |holder: usize, slot: usize, held: usize| {
             *(objects[holder] as *mut *mut u8).add(slot) = objects[held];
+            prism_rt_object_retain(objects[held]);
         };
         // 1 -> 2 -> 3 -> 1, and 2 -> 4 -> 2: two cycles sharing 2, one component of 1 to 4.
         hold(0, 0, 1);
@@ -957,12 +989,34 @@ fn cycles_of_several_shapes() {
         hold(2, 0, 0);
         hold(1, 1, 3);
         hold(3, 0, 1);
-        // 5 holds the component and is held by nothing; 3 holds 6, which holds nothing.
+        // 5 holds the component and is held by nothing (outside root until dropped);
+        // 3 holds 6, which holds nothing.
         hold(4, 0, 0);
         hold(2, 1, 5);
         // 7 holds itself, and the component.
         hold(6, 0, 6);
         hold(6, 1, 2);
+        // Drop the test's initial handles for every object except `objects[4]`:
+        // `objects[4]` still has an outside reference, keeping 0..=3 and 5 alive, while
+        // `objects[6]` (which only holds itself and alive `objects[2]`) is already unreachable!
+        for &index in &[0usize, 1, 2, 3, 5, 6] {
+            prism_rt_object_release(objects[index]);
+        }
+        let lines_with_holder = report_lines();
+        let cycles = lines_with_holder
+            .iter()
+            .position(|line| line.starts_with("allocation check: reference cycles"))
+            .unwrap();
+        assert_eq!(
+            lines_with_holder[cycles..],
+            [
+                "allocation check: reference cycles: 1",
+                "  Three (g.prism:7:1) -> Three (g.prism:7:1)",
+            ]
+        );
+        // Now drop `objects[4]` (destroying it and releasing its reference to `objects[0]`):
+        // the 0..=3 component becomes unreachable too.
+        prism_rt_object_release(objects[4]);
     }
     let lines = report_lines();
     let cycles = lines
@@ -1040,4 +1094,480 @@ fn the_tables_entries_pass_on_the_owning_thread_and_without_the_check() {
 /// The address of static text, for a closure that cannot capture a raw pointer.
 fn name_of(text: &'static str) -> *const u8 {
     text.as_ptr()
+}
+
+/// Task 2.2 (D1): every kind of outside holder — a frame local, a composition slot (`Any` word
+/// retained outside the object graph), a handler / foreign hold, a static or frame object, an
+/// untraced legacy environment, an object under construction, and an object being destroyed —
+/// keeps a cycle reachable (zero false positives) and D1 writes no count word.
+#[test]
+fn d1_outside_holders_prevent_false_cycle_reports_and_never_write_counts() {
+    static A_SITE: prism_runtime::Location = prism_runtime::Location::new("outside.prism", 1, 1);
+    static B_SITE: prism_runtime::Location = prism_runtime::Location::new("outside.prism", 2, 1);
+    static ENV_SITE: prism_runtime::Location = prism_runtime::Location::new("outside.prism", 3, 1);
+    static UNTRACED_ENV: TypeDescriptor = TypeDescriptor {
+        flags: 0,
+        ..TypeDescriptor::new("LegacyClosureEnv", 8, 8, [61; 32])
+    };
+    static TRACED_PANIC: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    unsafe extern "C" fn trace_must_not_run(
+        _: *const u8,
+        _: prism_runtime::VisitFunction,
+        _: *mut u8,
+    ) {
+        TRACED_PANIC.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+    static DESTROYING_NODE: TypeDescriptor = TypeDescriptor {
+        trace: Some(trace_must_not_run),
+        ..TypeDescriptor::new("DestroyingNode", 8, 8, [62; 32])
+    };
+
+    /// Helper: builds `a <-> b` with balanced internal counts (1 each), PLUS an extra outside
+    /// reference on `a` (`a.rc = 2, b.rc = 1`) that the caller owns.
+    unsafe fn make_cycle_with_handle() -> (*mut u8, *mut u8) {
+        let a = linked(&LINKED, &A_SITE, std::ptr::null_mut());
+        let b = linked(&LINKED, &B_SITE, a);
+        *(a as *mut *mut u8) = b;
+        // Retain `a` once more so caller owns a frame handle (`a.rc = 2, b.rc = 1`).
+        prism_rt_object_retain(a);
+        (a, b)
+    }
+
+    let _lock = prism_runtime::test_lock();
+
+    // (a) Frame value holding a cycle member, plus verifying count words are never modified.
+    start_checked();
+    unsafe {
+        let (a, b) = make_cycle_with_handle();
+        let before = (count_word(a), count_word(b));
+        let lines = report_lines();
+        assert!(
+            !lines.iter().any(|l| l.contains("reference cycles")),
+            "frame handle must keep cycle alive: {:?}",
+            lines
+        );
+        assert_eq!((count_word(a), count_word(b)), before, "D1 writes no count");
+        prism_rt_object_release(a);
+        let before_unreachable = (count_word(a), count_word(b));
+        let lines = report_lines();
+        assert!(
+            lines
+                .iter()
+                .any(|l| l == "allocation check: reference cycles: 1"),
+            "once frame handle drops, cycle is reported: {:?}",
+            lines
+        );
+        assert_eq!(
+            (count_word(a), count_word(b)),
+            before_unreachable,
+            "D1 writes no count even when finding a cycle"
+        );
+    }
+
+    // (b) Composition slot holding an `Any` word (retained via `prism_rt_word_retain`, untraced).
+    start_checked();
+    unsafe {
+        let (a, _b) = make_cycle_with_handle();
+        let slot_word = a as u64;
+        prism_runtime::prism_rt_word_retain(slot_word);
+        prism_rt_object_release(a);
+        assert!(
+            !report_lines()
+                .iter()
+                .any(|l| l.contains("reference cycles")),
+            "composition slot must keep cycle alive"
+        );
+        prism_runtime::prism_rt_word_release(slot_word);
+        assert!(
+            report_lines()
+                .iter()
+                .any(|l| l == "allocation check: reference cycles: 1"),
+            "once composition slot releases, cycle is reported"
+        );
+    }
+
+    // (c) Handler / Modifier entry holding via `RuntimeTable::hold`.
+    start_checked();
+    unsafe {
+        let table = &*prism_runtime::prism_rt_runtime_table();
+        let (a, _b) = make_cycle_with_handle();
+        let (handler, handler_len) = label("ui::ClickHandler");
+        (table.hold)(a, handler, handler_len);
+        prism_rt_object_release(a);
+        assert!(
+            !report_lines()
+                .iter()
+                .any(|l| l.contains("reference cycles")),
+            "handler hold must keep cycle alive"
+        );
+        (table.unhold)(a, handler, handler_len);
+        assert!(
+            report_lines()
+                .iter()
+                .any(|l| l == "allocation check: reference cycles: 1"),
+            "once handler unholds, cycle is reported"
+        );
+    }
+
+    // (d) Static object and frame-flagged object: never reported as unreachable cycles.
+    start_checked();
+    unsafe {
+        let (a, b) = make_cycle_with_handle();
+        // Simulate a static root retaining `a` (static object is not in `OBJECTS.live`).
+        prism_rt_object_retain(a);
+        prism_rt_object_release(a);
+        assert!(
+            !report_lines()
+                .iter()
+                .any(|l| l.contains("reference cycles")),
+            "static root retaining cycle member must keep cycle alive"
+        );
+        // Also verify STATIC_BIT and FRAME_BIT on tracked objects treat them as outside roots.
+        let s = linked(&LINKED, &A_SITE, std::ptr::null_mut());
+        *(s as *mut *mut u8) = s;
+        (*ObjectHeader::of(s)).count = prism_runtime::STATIC_COUNT_WORD;
+        let f = linked(&LINKED, &B_SITE, std::ptr::null_mut());
+        *(f as *mut *mut u8) = f;
+        (*ObjectHeader::of(f)).count = prism_runtime::FRAME_COUNT_WORD;
+        let _ = (a, b);
+        assert!(
+            !report_lines()
+                .iter()
+                .any(|l| l.contains("reference cycles")),
+            "STATIC_BIT and FRAME_BIT objects must be treated as outside roots"
+        );
+    }
+
+    // (e) Untraced legacy closure environment (`trace: None`) holding a counted reference to `a`.
+    start_checked();
+    unsafe {
+        let (a, _b) = make_cycle_with_handle();
+        let env = prism_rt_object_allocate(&UNTRACED_ENV, &ENV_SITE);
+        *(env as *mut *mut u8) = a; // transfers caller's handle on `a` into untraced `env`
+        assert!(
+            !report_lines()
+                .iter()
+                .any(|l| l.contains("reference cycles")),
+            "untraced environment holding cycle member must hide cycle rather than invent one"
+        );
+    }
+
+    // (f) Object under construction: zeroed allocation whose `init` wired a child pointing back
+    // to `this` while the constructor frame still owns `this`.
+    start_checked();
+    unsafe {
+        let this_obj = prism_rt_object_allocate_zeroed(&LINKED, &A_SITE);
+        // `this` starts with null link and rc = 1: clearly not a cycle.
+        assert!(
+            !report_lines()
+                .iter()
+                .any(|l| l.contains("reference cycles")),
+            "fresh zeroed object under construction must report no cycle"
+        );
+        // `init` constructs child pointing back to `this` and stores it on `this`, while
+        // constructor frame still holds `this` (`this.rc = 2`).
+        prism_rt_object_retain(this_obj);
+        let child = linked(&LINKED, &B_SITE, this_obj);
+        *(this_obj as *mut *mut u8) = child;
+        assert!(
+            !report_lines()
+                .iter()
+                .any(|l| l.contains("reference cycles")),
+            "object under construction with back-link must report no cycle while constructor runs"
+        );
+    }
+
+    // (g) Object being destroyed (`DESTROYING_BIT`): trace entry must NOT be invoked, and neither
+    // the destroying object nor its peer is reported as a cycle.
+    start_checked();
+    TRACED_PANIC.store(false, std::sync::atomic::Ordering::SeqCst);
+    unsafe {
+        let dying = prism_rt_object_allocate(&DESTROYING_NODE, &A_SITE);
+        let peer = linked(&LINKED, &B_SITE, dying);
+        *(dying as *mut *mut u8) = peer;
+        // Simulate `destroy_now` setting `DESTROYING_COUNT_WORD` while drop runs.
+        let header = ObjectHeader::of(dying);
+        (*header).count = prism_runtime::DESTROYING_COUNT_WORD;
+        let before = (*header).count;
+        let lines = report_lines();
+        assert!(
+            !TRACED_PANIC.load(std::sync::atomic::Ordering::SeqCst),
+            "D1 must never trace an object with DESTROYING_BIT set"
+        );
+        assert!(
+            !lines.iter().any(|l| l.contains("reference cycles")),
+            "destroying object and its children must not be reported as a cycle: {:?}",
+            lines
+        );
+        assert_eq!(
+            (*header).count,
+            before,
+            "D1 must not mutate DESTROYING_COUNT_WORD"
+        );
+    }
+
+    prism_runtime::start(Vec::new(), false);
+}
+
+/// Task 2.2 (D1 + `shared-function-values` part closures): verifies exact inside-count
+/// accounting for every part-closure shape — owner-held, unreachable cycle with owner-held part
+/// closure, outside-held part closure via direct `Fn` / `Any?` / struct field / `WordArray`,
+/// double-count regression checks, and live outside root (heap or stack) keeping owner alive.
+#[test]
+fn d1_part_closures_exact_inside_counts() {
+    use prism_runtime::closure::{Capture, ClosureTable, CAPTURE_PART_OWNER, DESCRIBED, PART};
+
+    #[repr(C)]
+    struct Model {
+        peer: *mut u8,
+        on_click: *mut u8,
+        any: u64,
+        struct_fn: *mut u8,
+    }
+    unsafe extern "C" fn trace_model(
+        value: *const u8,
+        visit: prism_runtime::VisitFunction,
+        context: *mut u8,
+    ) {
+        let m = &*(value as *const Model);
+        if !m.peer.is_null() {
+            visit(context, m.peer);
+        }
+        if !m.on_click.is_null() {
+            // Direct class function property: visits only the closure object.
+            visit(context, m.on_click);
+        }
+        if m.any != 0 {
+            prism_runtime::prism_rt_word_trace(m.any, visit, context);
+        }
+        if !m.struct_fn.is_null() {
+            prism_runtime::prism_rt_trace_function_outside(m.struct_fn, visit, context);
+        }
+    }
+    unsafe extern "C" fn drop_model(value: *mut u8) {
+        let m = &*(value as *const Model);
+        if !m.peer.is_null() {
+            prism_rt_object_release(m.peer);
+        }
+        if !m.on_click.is_null() {
+            prism_runtime::prism_rt_part_closure_release_from_owner(m.on_click, value);
+        }
+        if m.any != 0 {
+            prism_runtime::prism_rt_word_release(m.any);
+        }
+        if !m.struct_fn.is_null() {
+            prism_rt_object_release(m.struct_fn);
+        }
+    }
+
+    #[repr(C)]
+    struct PartDescriptor {
+        descriptor: TypeDescriptor,
+        table: ClosureTable,
+        captures: [Capture; 1],
+    }
+    static SLOT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    static PART_SITE: prism_runtime::Location = prism_runtime::Location::new("part.prism", 10, 5);
+    static MODEL_SITE: prism_runtime::Location = prism_runtime::Location::new("part.prism", 20, 5);
+    static OTHER_SITE: prism_runtime::Location = prism_runtime::Location::new("part.prism", 30, 5);
+
+    static MODEL_DESC: TypeDescriptor = TypeDescriptor {
+        drop: Some(drop_model),
+        trace: Some(trace_model),
+        ..TypeDescriptor::new("main::Model", std::mem::size_of::<Model>(), 8, [71; 32])
+    };
+    let part_desc = PartDescriptor {
+        descriptor: TypeDescriptor {
+            flags: prism_runtime::CLOSURE_FLAG,
+            drop: Some(prism_runtime::prism_rt_closure_drop),
+            trace: Some(prism_runtime::prism_rt_closure_trace),
+            ..TypeDescriptor::new("() -> Unit", 8, 8, [72; 32])
+        },
+        table: ClosureTable {
+            slot: (&SLOT as *const std::sync::atomic::AtomicUsize).cast(),
+            site: &PART_SITE,
+            flags: DESCRIBED | PART,
+            capture_count: 1,
+        },
+        captures: [Capture {
+            kind: CAPTURE_PART_OWNER,
+            offset: 0,
+        }],
+    };
+
+    unsafe fn make_model_with_part(
+        part_desc: &TypeDescriptor,
+        site: *const prism_runtime::Location,
+    ) -> (*mut u8, *mut u8) {
+        let m = prism_rt_object_allocate_zeroed(&MODEL_DESC, site);
+        prism_rt_object_retain(m);
+        let p = prism_runtime::prism_rt_closure_allocate_part(part_desc);
+        p.cast::<*mut u8>().write(m);
+        (*(m as *mut Model)).on_click = p;
+        prism_runtime::prism_rt_part_closure_store_to_owner(p, m);
+        (m, p)
+    }
+
+    let _lock = prism_runtime::test_lock();
+
+    // 1. Live owner + its own part closure -> ZERO false cycle report.
+    start_checked();
+    unsafe {
+        let (m, _p) = make_model_with_part(&part_desc.descriptor, &MODEL_SITE);
+        assert!(
+            !report_lines()
+                .iter()
+                .any(|l| l.contains("reference cycles")),
+            "live owner with own part closure must not report a cycle"
+        );
+        prism_rt_object_release(m);
+    }
+    assert_eq!(prism_runtime::finish(), 0);
+
+    // 2. Unreachable cycle `A -> B -> A` where `A` owns a part closure -> part closure is NOT
+    // an outside root of `A`, and `A -> B -> A` IS reported.
+    start_checked();
+    unsafe {
+        let (a, _p) = make_model_with_part(&part_desc.descriptor, &MODEL_SITE);
+        let b = prism_rt_object_allocate_zeroed(&MODEL_DESC, &OTHER_SITE);
+        (*(a as *mut Model)).peer = b;
+        prism_rt_object_retain(b);
+        (*(b as *mut Model)).peer = a;
+        prism_rt_object_retain(a);
+        // Drop both local handles so only `a <-> b` (and `a.on_click -> p`) remain.
+        prism_rt_object_release(a);
+        prism_rt_object_release(b);
+        let lines = report_lines();
+        assert!(
+            lines
+                .iter()
+                .any(|l| l == "allocation check: reference cycles: 1"),
+            "unreachable A <-> B where A owns a part closure must be reported: {:?}",
+            lines
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("main::Model (part.prism:20:5) -> main::Model (part.prism:30:5) -> main::Model (part.prism:20:5)")),
+            "cycle path should be A -> B -> A: {:?}",
+            lines
+        );
+    }
+
+    // 3. Double-counting regression (Any? word): outside holder `X != O` holds `O`'s part
+    // closure `P` in `X.any`, `O.peer = X`, and caller STILL holds one local ref to `O`.
+    // Must NOT falsely report a cycle while local holds `O`; MUST report once local releases `O`.
+    start_checked();
+    unsafe {
+        let (o, p) = make_model_with_part(&part_desc.descriptor, &MODEL_SITE);
+        let x = prism_rt_object_allocate_zeroed(&MODEL_DESC, &OTHER_SITE);
+        // `X.any = P` (outside share: retains both `P` and `O`).
+        (*(x as *mut Model)).any = prism_runtime::prism_rt_closure_share(p) as u64;
+        // `O.peer = X` (transfers caller's handle on `X` to `O`).
+        (*(o as *mut Model)).peer = x;
+        // Caller STILL holds 1 local ref to `O` (`O.rc == 2`, `inside[O] == 1`).
+        let while_live = report_lines();
+        assert!(
+            !while_live.iter().any(|l| l.contains("reference cycles")),
+            "no double-counting of part owner through X.any: {:?}",
+            while_live
+        );
+        // Release local ref to `O` (`O.rc == 1 == inside[O]`, `X.rc == 1 == inside[X]`):
+        // now `O -> X -> O` is a true unreachable cycle.
+        prism_rt_object_release(o);
+        let once_dead = report_lines();
+        assert!(
+            once_dead
+                .iter()
+                .any(|l| l == "allocation check: reference cycles: 1"),
+            "unreachable cycle through outside X.any -> part -> O must be reported: {:?}",
+            once_dead
+        );
+    }
+
+    // 4. Double-counting regression (struct fn via `prism_rt_trace_function_outside`):
+    // outside holder `X != O` holds `P` in `X.struct_fn`, `O.peer = X`, caller holds local `O`.
+    start_checked();
+    unsafe {
+        let (o, p) = make_model_with_part(&part_desc.descriptor, &MODEL_SITE);
+        let x = prism_rt_object_allocate_zeroed(&MODEL_DESC, &OTHER_SITE);
+        (*(x as *mut Model)).struct_fn = prism_runtime::prism_rt_closure_share(p);
+        (*(o as *mut Model)).peer = x;
+        assert!(
+            !report_lines()
+                .iter()
+                .any(|l| l.contains("reference cycles")),
+            "no double-counting of part owner through X.struct_fn"
+        );
+        prism_rt_object_release(o);
+        assert!(
+            report_lines()
+                .iter()
+                .any(|l| l == "allocation check: reference cycles: 1"),
+            "unreachable cycle through outside X.struct_fn -> part -> O must be reported"
+        );
+    }
+
+    // 5. Self-cycle through `O`'s own `struct_fn` (`prism_rt_trace_function_outside`):
+    // `O.struct_fn = share(P)` creates a real self-cycle once local `O` releases.
+    start_checked();
+    unsafe {
+        let (o, p) = make_model_with_part(&part_desc.descriptor, &MODEL_SITE);
+        (*(o as *mut Model)).struct_fn = prism_runtime::prism_rt_closure_share(p);
+        assert!(
+            !report_lines()
+                .iter()
+                .any(|l| l.contains("reference cycles")),
+            "local ref to O keeps self-cycle alive"
+        );
+        prism_rt_object_release(o);
+        assert!(
+            report_lines()
+                .iter()
+                .any(|l| l == "allocation check: reference cycles: 1"),
+            "self-cycle through O.struct_fn must be reported once unreachable"
+        );
+    }
+
+    // 6. Unreachable `Model` whose part closure is held by a live outside root (both via a live
+    // heap holder `H` and via a direct stack handle `cb`): `Model` stays reachable, ZERO false
+    // cycle report even if `Model` itself participates in `Model <-> Peer`.
+    start_checked();
+    unsafe {
+        let (m, p) = make_model_with_part(&part_desc.descriptor, &MODEL_SITE);
+        let peer = prism_rt_object_allocate_zeroed(&MODEL_DESC, &OTHER_SITE);
+        (*(m as *mut Model)).peer = peer;
+        prism_rt_object_retain(peer);
+        (*(peer as *mut Model)).peer = m;
+        prism_rt_object_retain(m);
+        // (6a) Direct stack variable `cb` holds `share(p)` while local `m` and `peer` drop.
+        let cb = prism_runtime::prism_rt_closure_share(p);
+        prism_rt_object_release(m);
+        prism_rt_object_release(peer);
+        assert!(
+            !report_lines()
+                .iter()
+                .any(|l| l.contains("reference cycles")),
+            "stack variable holding part closure must keep owner cycle reachable"
+        );
+        // (6b) Move `cb` into a live heap holder `h` (`h` has an outside stack ref).
+        let h = prism_rt_object_allocate_zeroed(&MODEL_DESC, &OTHER_SITE);
+        (*(h as *mut Model)).struct_fn = cb; // transfers `cb` ownership into `h`
+        assert!(
+            !report_lines()
+                .iter()
+                .any(|l| l.contains("reference cycles")),
+            "live heap holder of part closure must keep owner cycle reachable"
+        );
+        // Dropping `h` releases `cb` -> releases `p` and `m` -> now `m <-> peer` is unreachable.
+        prism_rt_object_release(h);
+        assert!(
+            report_lines()
+                .iter()
+                .any(|l| l == "allocation check: reference cycles: 1"),
+            "once live outside holder of part closure drops, owner cycle is reported"
+        );
+    }
+
+    prism_runtime::start(Vec::new(), false);
 }

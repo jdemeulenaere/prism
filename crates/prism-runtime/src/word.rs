@@ -543,7 +543,9 @@ pub unsafe extern "C" fn prism_rt_word_trace(word: u64, visit: VisitFunction, co
         visit(context, reference);
         if (*ObjectHeader::of(reference)).count & PART_FLAG != 0 {
             let owner = *reference.cast::<*mut u8>();
-            visit(context, owner);
+            if crate::object::should_visit_part_owner(owner as usize) {
+                visit(context, owner);
+            }
         }
     }
 }
