@@ -1,0 +1,147 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/exceptions
+import /prism/core/preconditions
+
+open class Animal(val kind: String)
+class Dog(val name: String) : Animal("dog")
+
+class Note(val text: String) {
+    override fun toString(): String = "Note($text)"
+}
+
+fun testSmartCasts(
+    s1: String?,
+    s2: String?,
+    a: Animal,
+    b: Animal,
+    n1: String?,
+    n2: String?,
+    n3: Int?,
+    n4: Int?,
+): String {
+    var lazyCalls = 0
+    require(s1 != null)
+    require(s2 != null) {
+        lazyCalls += 1
+        "should not run"
+    }
+    require(a is Dog)
+    check(b is Dog)
+    require(n1 != null && n2 != null)
+    val r1: String = requireNotNull(n1)
+    val r2: String = requireNotNull(n2) {
+        lazyCalls += 1
+        "should not run"
+    }
+    val i1: Int = checkNotNull(n3)
+    val i2: Int = checkNotNull(n4) {
+        lazyCalls += 1
+        "should not run"
+    }
+    // Verify narrowed variables are usable as non-null / subtype after each call.
+    val sum = s1.length + s2.length + a.name.length + b.name.length +
+        n1.length + n2.length + r1.length + r2.length + n3 + n4 + i1 + i2
+    return "$sum:$lazyCalls"
+}
+
+fun testRequireCheckNarrowing(x: String?, y: String?): Int {
+    requireNotNull(x)
+    checkNotNull(y)
+    return x.length + y.length
+}
+
+fun main() {
+    println(testSmartCasts("ab", "cde", Dog("rex"), Dog("max"), "hi", "yo", 10, 20))
+    println(testRequireCheckNarrowing("hello", "world"))
+
+    // require(false) default & lazy
+    try {
+        require(false)
+    } catch (e: IllegalArgumentException) {
+        println(e)
+    }
+    try {
+        require(false) { "bad arg: " + 7.toString() }
+    } catch (e: IllegalArgumentException) {
+        println(e)
+    }
+    try {
+        require(false) { 42 }
+    } catch (e: IllegalArgumentException) {
+        println(e)
+    }
+    try {
+        require(false) { Note("custom") }
+    } catch (e: IllegalArgumentException) {
+        println(e)
+    }
+
+    // requireNotNull(null) default & lazy
+    val nullStr: String? = null
+    try {
+        requireNotNull(nullStr)
+    } catch (e: IllegalArgumentException) {
+        println(e)
+    }
+    try {
+        requireNotNull(nullStr) { "missing name" }
+    } catch (e: IllegalArgumentException) {
+        println(e)
+    }
+
+    // check(false) default & lazy
+    try {
+        check(false)
+    } catch (e: IllegalStateException) {
+        println(e)
+    }
+    try {
+        check(false) { 99 }
+    } catch (e: IllegalStateException) {
+        println(e)
+    }
+
+    // checkNotNull(null) default & lazy
+    val nullInt: Int? = null
+    try {
+        checkNotNull(nullInt)
+    } catch (e: IllegalStateException) {
+        println(e)
+    }
+    try {
+        checkNotNull(nullInt) { "null int" }
+    } catch (e: IllegalStateException) {
+        println(e)
+    }
+
+    // error(Any)
+    try {
+        error("broken state")
+    } catch (e: IllegalStateException) {
+        println(e)
+    }
+    try {
+        error(123)
+    } catch (e: IllegalStateException) {
+        println(e)
+    }
+
+    // TODO() and TODO(reason)
+    try {
+        TODO()
+    } catch (e: NotImplementedError) {
+        println(e)
+    }
+    try {
+        TODO("later")
+    } catch (e: NotImplementedError) {
+        println(e)
+    }
+    try {
+        TODO("")
+    } catch (e: NotImplementedError) {
+        println(e)
+    }
+}

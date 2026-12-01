@@ -350,10 +350,11 @@ pub(crate) fn suggest_library_imports(library: &Library, errors: &mut [TypeError
             } => {
                 let receiver = type_constructor_name(target_type);
                 *import_suggestions = index.modules_extending(receiver.as_deref(), field_name);
-                // `a to b` calls the function `to` when the receiver has no `to` of its own
-                // (`/prism/core/pair`, until `to` is Kotlin's extension of any type).
-                if field_name == "to" {
-                    for module in index.modules_declaring("to") {
+                // `a to b` and `r.use { ... }` call the functions `to` and `use` when the
+                // receiver has no member/extension of that name (`/prism/core/pair`,
+                // `/prism/core/preconditions`, until bare type parameters can be receivers).
+                if field_name == "to" || field_name == "use" {
+                    for module in index.modules_declaring(field_name) {
                         if !import_suggestions.contains(&module) {
                             import_suggestions.push(module);
                         }
@@ -535,6 +536,27 @@ mod tests {
         );
         assert!(index.modules_declaring_type("Column").is_empty());
         assert!(index.modules_declaring_type("Missing").is_empty());
+        assert_eq!(
+            index.modules_declaring_type("Closeable"),
+            vec!["prism/core/preconditions"]
+        );
+        for name in [
+            "require",
+            "requireNotNull",
+            "check",
+            "checkNotNull",
+            "error",
+            "TODO",
+            "Closeable",
+            "use",
+        ] {
+            assert_eq!(
+                index.modules_declaring(name),
+                vec!["prism/core/preconditions"],
+                "expected /prism/core/preconditions for {}",
+                name
+            );
+        }
     }
 
     /// An opaque name the library declares as a type becomes `E4001`, and the `E4006` of a

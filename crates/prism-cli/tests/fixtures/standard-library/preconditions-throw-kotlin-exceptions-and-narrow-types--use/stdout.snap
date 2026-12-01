@@ -1,0 +1,21 @@
+close a
+normal -> val:a
+close inner
+close outer
+nested -> outer+inner
+close b
+blockThrows -> IllegalArgumentException: body
+close rt
+runtimeError -> ArithmeticException: / by zero
+close c
+closeThrows -> IllegalStateException: close failed: c
+close d
+bothThrow -> IllegalArgumentException: body wins
+nullUse -> was null
+close opt
+optUse -> opt
+nullThrows -> IllegalArgumentException: null body
+close safe
+safeNull -> null
+safeNonNull -> safe
+custom -> 21

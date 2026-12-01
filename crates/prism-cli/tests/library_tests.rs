@@ -67,7 +67,8 @@ fn the_files_of_each_directory() {
             "exceptions",
             "comparable",
             "comparator",
-            "pair"
+            "pair",
+            "preconditions",
         ])
     );
     assert_eq!(
@@ -1735,6 +1736,11 @@ fn inline_modifiers_of_the_library() {
         ("prism/compose/runtime/remember", "remember"),
         ("prism/compose/runtime/key", "key"),
         ("prism/compose/ui/measure_scope", "layout"),
+        ("prism/core/preconditions", "require"),
+        ("prism/core/preconditions", "requireNotNull"),
+        ("prism/core/preconditions", "check"),
+        ("prism/core/preconditions", "checkNotNull"),
+        ("prism/core/preconditions", "use"),
     ] {
         assert!(
             is_inline(module, name),
@@ -1847,5 +1853,63 @@ fn protected_call_in_try_ir_and_unused_catch_omits_materialize() {
         used_ir.contains("materializeRuntimeError"),
         "usedCatch must call materializeRuntimeError:\n{}",
         used_ir
+    );
+}
+
+/// D7 of `exceptions-surface`: `require`/`check`/`requireNotNull`/`checkNotNull` with a capturing
+/// `lazyMessage` lambda are `inline`, so passing them a true condition / non-null value allocates
+/// zero heap objects across 1,000 iterations.
+#[test]
+fn require_lazy_message_allocates_nothing_when_true() {
+    let directory =
+        std::env::temp_dir().join(format!("prism_preconditions_alloc_{}", std::process::id()));
+    std::fs::create_dir_all(directory.join("app")).unwrap();
+    let entry = directory.join("app/main.prism");
+    std::fs::write(
+        &entry,
+        concat!(
+            "package app\n",
+            "import /prism/core/preconditions\n",
+            "fun main() {\n",
+            "    var i = 0\n",
+            "    val label = \"item\"\n",
+            "    val s: String? = \"ok\"\n",
+            "    while (i < 1000) {\n",
+            "        require(i >= 0) { \"$label $i\" }\n",
+            "        check(i < 2000) { \"$label $i\" }\n",
+            "        val v = requireNotNull(s) { \"$label $i\" }\n",
+            "        val w = checkNotNull(s) { \"$label $i\" }\n",
+            "        if (v.length != w.length) return\n",
+            "        i += 1\n",
+            "    }\n",
+            "}\n",
+        ),
+    )
+    .unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_prism"))
+        .env("PRISM_CACHE", "off")
+        .env("PRISM_INSTRUCTION_STATS", "1")
+        .args(["run", "--timings", "--check-allocations"])
+        .arg(&entry)
+        .output()
+        .expect("failed to run prism");
+    std::fs::remove_dir_all(&directory).ok();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr);
+    assert!(
+        stderr.contains("timing: instructions of main "),
+        "expected timing stats in:\n{}",
+        stderr
+    );
+    // `run.rs` omits `timing: allocations of main` when `allocations_made == 0`.
+    let allocations: u64 = stderr
+        .lines()
+        .find_map(|line| line.strip_prefix("timing: allocations of main "))
+        .and_then(|value| value.trim().parse().ok())
+        .unwrap_or(0);
+    assert_eq!(
+        allocations, 0,
+        "expected 0 allocations when preconditions hold across 1,000 iterations:\n{}",
+        stderr
     );
 }

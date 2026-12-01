@@ -1,0 +1,133 @@
+// Kotlin's precondition checks (`require`, `requireNotNull`, `check`, `checkNotNull`, `error`,
+// `TODO`) and `Closeable.use` (`exceptions-surface`, D7). Imported explicitly with
+// `import /prism/core/preconditions`.
+package prism.core
+
+import /prism/core/exceptions
+import /prism/core/primitives
+
+// Throws `IllegalArgumentException` if `value` is `false`.
+@Asserts
+@TrackCaller
+public inline fun require(value: Boolean) {
+    if (!value) {
+        throw IllegalArgumentException("Failed requirement.")
+    }
+}
+
+// Throws `IllegalArgumentException` with the result of `lazyMessage` if `value` is `false`.
+@Asserts
+@TrackCaller
+public inline fun require(value: Boolean, lazyMessage: () -> Any) {
+    if (!value) {
+        val message = lazyMessage()
+        throw IllegalArgumentException(message.toString())
+    }
+}
+
+// Throws `IllegalArgumentException` if `value` is `null`; otherwise returns `value` as non-null.
+@Asserts
+@TrackCaller
+public inline fun <T : Any> requireNotNull(value: T?): T {
+    if (value == null) {
+        throw IllegalArgumentException("Required value was null.")
+    }
+    return value
+}
+
+// Throws `IllegalArgumentException` with `lazyMessage` if `value` is `null`; otherwise returns `value`.
+@Asserts
+@TrackCaller
+public inline fun <T : Any> requireNotNull(value: T?, lazyMessage: () -> Any): T {
+    if (value == null) {
+        val message = lazyMessage()
+        throw IllegalArgumentException(message.toString())
+    }
+    return value
+}
+
+// Throws `IllegalStateException` if `value` is `false`.
+@Asserts
+@TrackCaller
+public inline fun check(value: Boolean) {
+    if (!value) {
+        throw IllegalStateException("Check failed.")
+    }
+}
+
+// Throws `IllegalStateException` with the result of `lazyMessage` if `value` is `false`.
+@Asserts
+@TrackCaller
+public inline fun check(value: Boolean, lazyMessage: () -> Any) {
+    if (!value) {
+        val message = lazyMessage()
+        throw IllegalStateException(message.toString())
+    }
+}
+
+// Throws `IllegalStateException` if `value` is `null`; otherwise returns `value` as non-null.
+@Asserts
+@TrackCaller
+public inline fun <T : Any> checkNotNull(value: T?): T {
+    if (value == null) {
+        throw IllegalStateException("Required value was null.")
+    }
+    return value
+}
+
+// Throws `IllegalStateException` with `lazyMessage` if `value` is `null`; otherwise returns `value`.
+@Asserts
+@TrackCaller
+public inline fun <T : Any> checkNotNull(value: T?, lazyMessage: () -> Any): T {
+    if (value == null) {
+        val message = lazyMessage()
+        throw IllegalStateException(message.toString())
+    }
+    return value
+}
+
+// Throws `IllegalStateException` with `message.toString()`.
+@TrackCaller
+public fun error(message: Any): Nothing = throw IllegalStateException(message.toString())
+
+// Always throws `NotImplementedError` indicating that an operation is not implemented.
+@TrackCaller
+public fun TODO(): Nothing = throw NotImplementedError()
+
+// Always throws `NotImplementedError` indicating why an operation is not implemented.
+@TrackCaller
+public fun TODO(reason: String): Nothing =
+    throw NotImplementedError("An operation is not implemented: $reason")
+
+// A resource that can be closed, typically used with `use`.
+public interface Closeable {
+    public fun close()
+}
+
+// Executes `block` on `resource` and closes it down cleanly whether an exception is thrown or
+// not. When both `block` and `close` throw, the exception from `block` wins (`suppressed` is a
+// non-goal of `exceptions-surface`). Kotlin declares `fun <T : Closeable?, R> T.use(block)`, an
+// extension of a bare type parameter, which Prism does not have yet: until then `r.use { ... }`
+// calls this function when `r`'s type has no `use` of its own.
+public inline fun <T : Closeable?, R> use(resource: T, block: (T) -> R): R {
+    val closeable: Closeable? = resource
+    var exception: Throwable? = null
+    try {
+        return block(resource)
+    } catch (e: Throwable) {
+        exception = e
+        throw e
+    } finally {
+        if (closeable != null) {
+            if (exception == null) {
+                closeable.close()
+            } else {
+                try {
+                    closeable.close()
+                } catch (closeException: Throwable) {
+                    // Keep the primary exception from `block`.
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,10 @@
+error[E4001]: unresolved symbol 'require'
+  --> main.prism:4:5
+    4 |     require(true)
+      |     ^
+   = help: 'require' is declared by the library module '/prism/core/preconditions': add 'import /prism/core/preconditions'
+error[E4001]: unresolved symbol 'error'
+  --> main.prism:5:5
+    5 |     error("boom")
+      |     ^
+   = help: 'error' is declared by the library module '/prism/core/preconditions': add 'import /prism/core/preconditions'

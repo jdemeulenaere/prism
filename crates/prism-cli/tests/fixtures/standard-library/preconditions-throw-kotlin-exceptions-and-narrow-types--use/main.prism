@@ -1,0 +1,91 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/exceptions
+import /prism/core/preconditions
+
+class Res(val name: String, val failOnClose: Boolean = false) : Closeable {
+    override fun close() {
+        println("close $name")
+        if (failOnClose) {
+            throw IllegalStateException("close failed: $name")
+        }
+    }
+}
+
+class CustomUse(val offset: Int) {
+    fun use(f: (Int) -> Int): Int = f(offset) + 1
+}
+
+fun divZero(): Int = 0
+
+fun main() {
+    // Normal return; `it` keeps concrete type `Res`.
+    val v1 = Res("a").use { "val:${it.name}" }
+    println("normal -> $v1")
+
+    // Nested `use`: inner closes before outer.
+    val v2 = Res("outer").use { o ->
+        Res("inner").use { i ->
+            "${o.name}+${i.name}"
+        }
+    }
+    println("nested -> $v2")
+
+    // Block throws, close succeeds.
+    try {
+        Res("b").use { throw IllegalArgumentException("body") }
+    } catch (e: Throwable) {
+        println("blockThrows -> $e")
+    }
+
+    // Block raises runtime error, close succeeds.
+    try {
+        Res("rt").use { 1 / divZero() }
+    } catch (e: ArithmeticException) {
+        println("runtimeError -> $e")
+    }
+
+    // Block succeeds, close throws.
+    try {
+        val r = Res("c", true).use { "ok" }
+        println("unreachable $r")
+    } catch (e: Throwable) {
+        println("closeThrows -> $e")
+    }
+
+    // Both block and close throw: block's exception wins and close's is released cleanly.
+    try {
+        Res("d", true).use { throw IllegalArgumentException("body wins") }
+    } catch (e: Throwable) {
+        println("bothThrow -> $e")
+    }
+
+    // Nullable receiver holding null: block runs with null, close is not called.
+    val n: Res? = null
+    val vNull = n.use { if (it == null) "was null" else it.name }
+    println("nullUse -> $vNull")
+
+    // Nullable receiver holding non-null: close is called.
+    val opt: Res? = Res("opt")
+    val vOpt = opt.use { if (it == null) "none" else it.name }
+    println("optUse -> $vOpt")
+
+    // Nullable receiver where block throws: throws without calling close.
+    try {
+        n.use { throw IllegalArgumentException("null body") }
+    } catch (e: Throwable) {
+        println("nullThrows -> $e")
+    }
+
+    // Safe call `?.use` skips block when null and closes when non-null.
+    val safeNull = n?.use { it.name }
+    val safeNonNull = useNullable(Res("safe"))
+    println("safeNull -> $safeNull")
+    println("safeNonNull -> $safeNonNull")
+
+    // A class with its own `use` member wins over `/prism/core/preconditions::use`.
+    println("custom -> ${CustomUse(10).use { it * 2 }}")
+}
+
+fun useNullable(r: Res?): String? = r?.use { it.name }

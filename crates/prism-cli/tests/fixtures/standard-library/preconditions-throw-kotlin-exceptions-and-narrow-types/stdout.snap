@@ -1,0 +1,17 @@
+79:0
+10
+IllegalArgumentException: Failed requirement.
+IllegalArgumentException: bad arg: 7
+IllegalArgumentException: 42
+IllegalArgumentException: Note(custom)
+IllegalArgumentException: Required value was null.
+IllegalArgumentException: missing name
+IllegalStateException: Check failed.
+IllegalStateException: 99
+IllegalStateException: Required value was null.
+IllegalStateException: null int
+IllegalStateException: broken state
+IllegalStateException: 123
+NotImplementedError: An operation is not implemented.
+NotImplementedError: An operation is not implemented: later
+NotImplementedError: An operation is not implemented: 

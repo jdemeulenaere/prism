@@ -1,0 +1,6 @@
+error[E4006]: unknown field 'use' on type 'Res'
+  --> main.prism:9:5
+    9 |     r.use { it }
+      |     ^
+   = help: no field or extension function 'use' is declared on 'Res' in this file or exported by its imports
+   = help: 'use' is declared by the library module '/prism/core/preconditions': add 'import /prism/core/preconditions'

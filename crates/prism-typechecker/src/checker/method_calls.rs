@@ -197,12 +197,22 @@ impl TypeChecker {
                 return call;
             }
         }
-        // `a to b`, or `a.to(b)`, is the call `to(a, b)` of a function in scope when the
-        // receiver's type has no `to` (D16 of `kotlin-collections`): Kotlin's `to` is an
-        // extension of a bare type parameter, which `/prism/core/pair` declares as a function
-        // of two parameters until such receivers exist.
-        if member == "to" && args.len() == 1 && !is_safe_nav && type_arguments.is_empty() {
-            if let Some(id) = self.call_to_as_function(target, receiver, is_place, args, span) {
+        // `a to b` / `a.to(b)` and `r.use { ... }` are calls of the module functions `to(a, b)`
+        // and `use(r, block)` when the receiver's type has no member or extension of that name
+        // (D16 of `kotlin-collections`, D7 of `exceptions-surface`): Kotlin declares both as
+        // extensions of a bare type parameter, which Prism does not have yet.
+        if (member == "to" && args.len() == 1 && !is_safe_nav && type_arguments.is_empty())
+            || (member == "use" && args.len() == 1 && !is_safe_nav)
+        {
+            if let Some(id) = self.call_as_function(
+                member,
+                target,
+                receiver,
+                is_place,
+                type_arguments,
+                args,
+                span,
+            ) {
                 return id;
             }
         }
@@ -300,23 +310,25 @@ impl TypeChecker {
         // members, enum class members, and word type parameters' `Any` and upper-bound members.
         if is_safe_nav {
             if let Type::Nullable(inner) = peel_references(&receiver_ty) {
-                let through_chain = match peel_indirection(inner) {
-                    Type::Class { id, .. } | Type::Interface { id, .. } => {
-                        self.class_member(id, member).is_none()
-                            && self.member(&Type::Any, member).is_some()
-                    }
-                    Type::EnumClass(_) => {
-                        matches!(member, "toString" | "hashCode" | "compareTo")
-                    }
-                    Type::Parameter(parameter) if parameter.is_word => {
-                        self.member(&Type::Any, member).is_some()
-                            || matches!(
-                                parameter.upper_bound.as_deref(),
-                                Some(Type::Class { .. } | Type::Interface { .. })
-                            )
-                    }
-                    _ => false,
-                };
+                let through_chain = (member == "use"
+                    && self.env.lookup_module_function("use").is_some())
+                    || match peel_indirection(inner) {
+                        Type::Class { id, .. } | Type::Interface { id, .. } => {
+                            self.class_member(id, member).is_none()
+                                && self.member(&Type::Any, member).is_some()
+                        }
+                        Type::EnumClass(_) => {
+                            matches!(member, "toString" | "hashCode" | "compareTo")
+                        }
+                        Type::Parameter(parameter) if parameter.is_word => {
+                            self.member(&Type::Any, member).is_some()
+                                || matches!(
+                                    parameter.upper_bound.as_deref(),
+                                    Some(Type::Class { .. } | Type::Interface { .. })
+                                )
+                        }
+                        _ => false,
+                    };
                 if through_chain {
                     let (joined, unwrapped) = self.open_chain(receiver);
                     let call = MethodCall {
@@ -1832,25 +1844,34 @@ impl TypeChecker {
     /// `target.to(argument)` as the call `to(target, argument)` (D16 of `kotlin-collections`),
     /// with `receiver`, the target's node, passed on as the first argument; `None` when the
     /// receiver's type has a function `to` of its own, or no function `to` is in scope.
-    fn call_to_as_function(
+    /// Types `target.name(arg)` as `name(target, arg)` when the receiver's type has no member or
+    /// extension of that name and the file has a module function of that name in scope (D16 of
+    /// `kotlin-collections` for `to`, D7 of `exceptions-surface` for `use`).
+    #[allow(clippy::too_many_arguments)]
+    fn call_as_function(
         &mut self,
+        name: &str,
         target: &Expr,
         receiver: ExpressionId,
         is_place: bool,
+        type_arguments: &[prism_ast::Type],
         args: &[CallArg],
         span: Span,
     ) -> Option<ExpressionId> {
         let receiver_ty = self.ty(receiver);
         let mut layers = Vec::new();
-        let (own, _) = self.find_extension_through_indirection(receiver_ty, "to", &mut layers);
+        let (own, _) = self.find_extension_through_indirection(receiver_ty, name, &mut layers);
         if !matches!(own, ExtensionLookup::None) {
             return None;
         }
-        let function = self.env.lookup_module_function("to")?.clone();
-        // A local named `to` does not hide the function: the call is checked in a scope
+        if self.receiver_for_inherited(receiver, name).is_some() {
+            return None;
+        }
+        let function = self.env.lookup_module_function(name)?.clone();
+        // A local named `name` does not hide the function: the call is checked in a scope
         // where the name is the function.
         let shadowed = !matches!(
-            self.env.lookup("to").map(|symbol| &symbol.kind),
+            self.env.lookup(name).map(|symbol| &symbol.kind),
             Some(SymbolKind::Function { .. })
         );
         let first = CallArg {
@@ -1860,11 +1881,11 @@ impl TypeChecker {
             is_trailing_lambda: false,
             is_spread: false,
         };
-        let callee = Expr::new(ExprKind::Ident("to".to_string()), span);
+        let callee = Expr::new(ExprKind::Ident(name.to_string()), span);
         let call = Expr::new(
             ExprKind::Call {
                 callee: Box::new(callee),
-                type_arguments: Vec::new(),
+                type_arguments: type_arguments.to_vec(),
                 args: vec![first, args[0].clone()],
             },
             span,
@@ -1877,13 +1898,15 @@ impl TypeChecker {
         };
         let key = &arguments[0].value as *const Expr as usize;
         self.preinferred_arguments.insert(key, (receiver, is_place));
-        // The second operand sees the names where it is written.
-        let second_key = shadowed.then(|| {
-            let second = self.infer_operator_operand(&arguments[1].value);
-            let second_key = &arguments[1].value as *const Expr as usize;
-            self.preinferred_arguments.insert(second_key, second);
-            second_key
-        });
+        // The second operand sees the names where it is written (skip pre-inferring closures,
+        // which need the callee's expected parameter type for their parameter / `it` types).
+        let second_key = (shadowed && !matches!(arguments[1].value.kind, ExprKind::Closure { .. }))
+            .then(|| {
+                let second = self.infer_operator_operand(&arguments[1].value);
+                let second_key = &arguments[1].value as *const Expr as usize;
+                self.preinferred_arguments.insert(second_key, second);
+                second_key
+            });
         if shadowed {
             self.env.enter_scope();
             self.define_local(function);

@@ -1,0 +1,10 @@
+// expect: E4006
+// run: 1
+class Res {
+    fun close() {}
+}
+
+fun main() {
+    val r = Res()
+    r.use { it }
+}
