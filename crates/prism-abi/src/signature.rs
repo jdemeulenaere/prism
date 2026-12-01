@@ -1931,9 +1931,11 @@ fn hash_statement_span_free(statement: &Statement, hasher: &mut DeterministicHas
             name,
             ty,
             initializer,
+            delegate,
         } => {
             hasher.write_u8(22);
             hasher.write_u8(if *is_var { 1 } else { 0 });
+            hasher.write_u8(if delegate.is_some() { 1 } else { 0 });
             hasher.write_str(name);
             if let Some(t) = ty {
                 hasher.write_u8(1);

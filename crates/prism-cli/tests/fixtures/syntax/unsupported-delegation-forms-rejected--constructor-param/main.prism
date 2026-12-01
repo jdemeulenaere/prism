@@ -1,0 +1,2 @@
+// expect: E2001
+class A(val x by lazy { 1 })

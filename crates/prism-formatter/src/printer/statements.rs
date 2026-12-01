@@ -84,6 +84,7 @@ impl<'a> Printer<'a> {
                 name,
                 ty,
                 initializer,
+                delegate,
             } => {
                 let keyword = if *is_var { "var" } else { "val" };
                 let annotations = super::annotations::inline_annotations(&statement.annotations);
@@ -92,7 +93,7 @@ impl<'a> Printer<'a> {
                     parts.push(text(": "));
                     parts.push(self.ty(ty));
                 }
-                parts.push(text(" ="));
+                parts.push(text(if delegate.is_some() { " by" } else { " =" }));
                 parts.push(self.right_side(initializer));
                 concat(parts)
             }

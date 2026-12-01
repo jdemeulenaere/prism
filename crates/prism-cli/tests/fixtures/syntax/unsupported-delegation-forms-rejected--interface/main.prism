@@ -1,0 +1,4 @@
+// expect: E2001
+interface I {
+    val x: Int by lazy { 1 }
+}

@@ -1724,6 +1724,14 @@ impl Parser {
         };
         self.bump(); // '.'
         let (name, name_span) = self.expect_ident()?;
+        if matches!(self.peek_kind(), TokenKind::Ident(word) if word == "by")
+            && !self.peek().is_preceded_by_newline
+        {
+            return Err(ParseError::new(
+                "Delegated extension properties ('by') are not supported yet",
+                self.peek().span,
+            ));
+        }
         if self.peek_kind() != &TokenKind::Colon {
             return Err(ParseError::new(
                 format!(
@@ -1803,6 +1811,14 @@ impl Parser {
                 setter: None,
                 span: start_span.merge(ty.span),
             });
+        }
+        if matches!(self.peek_kind(), TokenKind::Ident(word) if word == "by")
+            && !self.peek().is_preceded_by_newline
+        {
+            return Err(ParseError::new(
+                "Delegated extension properties ('by') are not supported yet",
+                self.peek().span,
+            ));
         }
         if self.peek_kind() == &TokenKind::Eq && !self.peek().is_preceded_by_newline {
             let eq_span = self.bump().span;
@@ -2132,6 +2148,12 @@ impl Parser {
                 ));
             }
         }
+        if matches!(self.peek_kind(), TokenKind::Ident(word) if word == "by") {
+            return Err(ParseError::new(
+                "A parameter cannot have a delegate ('by'): declare a delegated property in the class body instead",
+                self.peek().span,
+            ));
+        }
         self.expect(TokenKind::Colon)?;
         if let (Some(_), Some(_)) = (vararg_span, self.parameter_modifier_before_type()) {
             return Err(ParseError::new(
@@ -2167,6 +2189,11 @@ impl Parser {
             }
             self.bump();
             default_value = Some(self.parse_expr(Precedence::Lowest)?);
+        } else if matches!(self.peek_kind(), TokenKind::Ident(word) if word == "by") {
+            return Err(ParseError::new(
+                "A parameter cannot have a delegate ('by'): declare a delegated property in the class body instead",
+                self.peek().span,
+            ));
         }
         let end_p_span = default_value.as_ref().map(|d| d.span).unwrap_or(ty.span);
         Ok(Param {
@@ -2395,6 +2422,12 @@ impl Parser {
         &mut self,
         name: &str,
     ) -> Result<(Type, Option<Expr>), ParseError> {
+        if matches!(self.peek_kind(), TokenKind::Ident(word) if word == "by") {
+            return Err(ParseError::new(
+                "A struct field cannot have a delegate ('by'): property delegation is supported on locals and class properties",
+                self.peek().span,
+            ));
+        }
         if self.peek_kind() != &TokenKind::Colon {
             return Err(ParseError::new(
                 format!(
@@ -2411,6 +2444,11 @@ impl Parser {
         let default = if self.peek_kind() == &TokenKind::Eq {
             self.bump();
             Some(self.parse_expr(Precedence::Lowest)?)
+        } else if matches!(self.peek_kind(), TokenKind::Ident(word) if word == "by") {
+            return Err(ParseError::new(
+                "A struct field cannot have a delegate ('by'): property delegation is supported on locals and class properties",
+                self.peek().span,
+            ));
         } else {
             None
         };
@@ -2510,6 +2548,12 @@ impl Parser {
             ty = Some(self.parse_type()?);
         }
 
+        if matches!(self.peek_kind(), TokenKind::Ident(word) if word == "by") {
+            return Err(ParseError::new(
+                "Top-level property delegation ('by') is not supported yet",
+                self.peek().span,
+            ));
+        }
         self.expect(TokenKind::Eq)?;
         let initializer = self.parse_initializer()?;
         let end_span = initializer.span;
@@ -4550,6 +4594,12 @@ impl Parser {
             self.bump();
             ty = Some(self.parse_type()?);
         }
+        if matches!(self.peek_kind(), TokenKind::Ident(word) if word == "by") {
+            return Err(ParseError::new(
+                format!("{}; property delegation ('by') is not allowed there", SHAPE),
+                self.peek().span,
+            ));
+        }
         if self.peek_kind() != &TokenKind::Eq {
             return Err(ParseError::new(
                 format!("{}; '{}' has none", SHAPE, name),
@@ -5015,8 +5065,26 @@ impl Parser {
             ty = Some(self.parse_type()?);
         }
 
-        self.expect(TokenKind::Eq)?;
-        let initializer = self.parse_initializer()?;
+        let (delegate, initializer) = if matches!(self.peek_kind(), TokenKind::Ident(word) if word == "by")
+        {
+            let by_span = self.bump().span;
+            let expr = self.parse_initializer_with_eq_error(
+                "A delegated local cannot have both 'by' and an initializer '='",
+            )?;
+            (Some(by_span), expr)
+        } else {
+            self.expect(TokenKind::Eq)?;
+            let expr = self.parse_initializer()?;
+            if matches!(self.peek_kind(), TokenKind::Ident(word) if word == "by")
+                && !self.at_line_break()
+            {
+                return Err(ParseError::new(
+                    "A local declaration cannot have both an initializer '=' and a delegate ('by')",
+                    self.peek().span,
+                ));
+            }
+            (None, expr)
+        };
         let span = start.merge(initializer.span);
 
         Ok(Statement::new(
@@ -5025,6 +5093,7 @@ impl Parser {
                 name,
                 ty,
                 initializer,
+                delegate,
             },
             span,
         ))
@@ -5037,6 +5106,12 @@ impl Parser {
         if self.peek_kind() == &TokenKind::Colon {
             return Err(ParseError::new(
                 "A destructuring declaration takes no type annotation; its locals have the types of the fields they bind",
+                self.peek().span,
+            ));
+        }
+        if matches!(self.peek_kind(), TokenKind::Ident(word) if word == "by") {
+            return Err(ParseError::new(
+                "A destructuring declaration cannot use a delegate ('by')",
                 self.peek().span,
             ));
         }
@@ -5135,12 +5210,15 @@ impl Parser {
     /// A declaration's initializer. It is parsed above assignment precedence, so
     /// `val a = b = c` is a chained assignment rather than `val a = (b = c)`.
     fn parse_initializer(&mut self) -> Result<Expr, ParseError> {
+        self.parse_initializer_with_eq_error(
+            "Chained assignments are not allowed; use separate statements",
+        )
+    }
+
+    fn parse_initializer_with_eq_error(&mut self, eq_message: &str) -> Result<Expr, ParseError> {
         let initializer = self.parse_expr(Precedence::Assign)?;
         if self.peek_kind() == &TokenKind::Eq && !self.at_line_break() {
-            return Err(ParseError::new(
-                "Chained assignments are not allowed; use separate statements",
-                self.peek().span,
-            ));
+            return Err(ParseError::new(eq_message, self.peek().span));
         }
         if self.at_assignment_operator() {
             return Err(ParseError::new(

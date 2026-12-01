@@ -123,6 +123,7 @@ fn rewrite_class(class: &mut ClassDecl) {
                 name_span: at,
                 ty: Some(parameter.param.ty.clone()),
                 initializer: Some(identifier(&parameter.param.name, at)),
+                delegate: None,
                 getter: None,
                 setter: None,
                 getter_first: true,

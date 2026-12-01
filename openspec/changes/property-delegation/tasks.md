@@ -6,7 +6,7 @@ Each group is one commit or a few, green on its own, and ends with `compile_timi
 - [x] 1.1 Reread `design.md` against `main`; write the MODIFIED deltas the proposal lists; verify `openspec validate property-delegation --strict`
 
 ## 2. The grammar
-- [ ] 2.1 `by` after a local or a class property in the parser and the formatter; `E2001` with its message everywhere else
+- [x] 2.1 `by` after a local or a class property in the parser and the formatter; `E2001` with its message everywhere else
 
 ## 3. Locals
 - [ ] 3.1 The hidden delegate, the resolution of `getValue` and `setValue` and their errors, the property's type

@@ -166,4 +166,44 @@ class Runner {
         assert!(once.contains("// always clean up\n    finally {\n"));
         assert!(once.contains("try {\n        work()\n    } finally {\n        close()\n    }"));
     }
+
+    #[test]
+    fn delegated_locals_and_properties_format_idempotently() {
+        let input = "\
+fun screen() {
+    var count  by  remember { mutableStateOf(0) }
+    val label: String by
+        lazy { \"hello\" }
+    val withComment by /* note */ provider
+}
+
+class Model {
+    val lazyVal by lazy { 1 }
+    var state: Int  by  mutableStateOf(0)
+        private set
+    val broken by
+        makeDelegate()
+}
+";
+        let expected = "\
+fun screen() {
+    var count by remember { mutableStateOf(0) }
+    val label: String by
+        lazy { \"hello\" }
+    val withComment by /* note */ provider
+}
+
+class Model {
+    val lazyVal by lazy { 1 }
+    var state: Int by mutableStateOf(0)
+        private set
+    val broken by
+        makeDelegate()
+}
+";
+        let once = format_source(input).expect("formats delegated locals and properties");
+        assert_eq!(once, expected);
+        let twice = format_source(&once).expect("delegation formatting is idempotent");
+        assert_eq!(once, twice);
+    }
 }

@@ -261,6 +261,10 @@ fn erase_members(members: &mut [ClassMember]) {
                 if let Some(initializer) = &mut property.initializer {
                     erase_expression(initializer);
                 }
+                if let Some(delegate) = &mut property.delegate {
+                    erase(&mut delegate.by_span);
+                    erase_expression(&mut delegate.expr);
+                }
                 if let Some(getter) = &mut property.getter {
                     erase(&mut getter.span);
                     erase_annotations(&mut getter.annotations);
@@ -365,12 +369,18 @@ fn erase_statement(statement: &mut Statement) {
     erase_annotations(&mut statement.annotations);
     match &mut statement.kind {
         StatementKind::Local {
-            ty, initializer, ..
+            ty,
+            initializer,
+            delegate,
+            ..
         } => {
             if let Some(ty) = ty {
                 erase_type(ty);
             }
             erase_expression(initializer);
+            if let Some(by_span) = delegate {
+                erase(by_span);
+            }
         }
         StatementKind::Destructure {
             entries,

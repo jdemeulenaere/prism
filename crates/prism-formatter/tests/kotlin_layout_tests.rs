@@ -36,10 +36,6 @@ const SKIPPED_SAMPLES: &[(&str, &str)] = &[
         "Kotlin's imports, which name declarations where a Prism import names a file (D-013)",
     ),
     (
-        "counter.prism",
-        "`by` on a local property (operators-and-delegation)",
-    ),
-    (
         "feed.kt",
         "Kotlin's imports, which name declarations where a Prism import names a file (D-013)",
     ),

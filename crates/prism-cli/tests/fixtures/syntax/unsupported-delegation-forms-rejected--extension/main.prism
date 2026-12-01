@@ -1,0 +1,2 @@
+// expect: E2001
+val Int.x by lazy { 1 }

@@ -756,6 +756,7 @@ impl TypeChecker {
                     name: name.clone(),
                     ty: None,
                     initializer: stable.clone(),
+                    delegate: None,
                 },
                 span,
             );
@@ -881,6 +882,7 @@ impl TypeChecker {
                             name: name.clone(),
                             ty: None,
                             initializer: index.clone(),
+                            delegate: None,
                         },
                         index.span,
                     );

@@ -237,6 +237,7 @@ impl ClassDecl {
                     name: "entry#".to_string(),
                     ty: None,
                     initializer: borrow,
+                    delegate: None,
                 },
                 span,
                 annotations: Vec::new(),

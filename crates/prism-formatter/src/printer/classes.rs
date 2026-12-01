@@ -421,8 +421,11 @@ impl<'a> Printer<'a> {
         if let Some(initializer) = &property.initializer {
             parts.push(text(" ="));
             parts.push(self.right_side(initializer));
+        } else if let Some(delegate) = &property.delegate {
+            parts.push(text(" by"));
+            parts.push(self.right_side(&delegate.expr));
         }
-        let has_initializer = property.initializer.is_some();
+        let has_initializer = property.initializer.is_some() || property.delegate.is_some();
         if property.getter_first {
             if let Some(getter) = &property.getter {
                 parts.push(self.member_getter(getter, has_initializer, property.setter.is_some()));

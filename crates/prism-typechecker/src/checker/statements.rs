@@ -119,6 +119,7 @@ impl TypeChecker {
                 name,
                 ty,
                 initializer,
+                delegate: _,
             } => self.check_local(*is_var, name, ty.as_ref(), initializer, statement.span),
             StatementKind::Destructure {
                 is_var,

@@ -297,7 +297,18 @@ fn class_forms_of_later_packets_are_rejected() {
             "class F(l: Listener) : Listener by l",
             "Delegation to an object ('by')",
         ),
-        ("class D { val x by lazy { 1 } }", "'by'"),
+        (
+            "val x by lazy { 1 }",
+            "Top-level property delegation ('by')",
+        ),
+        (
+            "val Int.x by lazy { 1 }",
+            "Delegated extension properties ('by')",
+        ),
+        (
+            "val Int.x: Int by lazy { 1 }",
+            "Delegated extension properties ('by')",
+        ),
         (
             "class E { fun Int.twice(): Int = this * 2 }",
             "Members with a receiver",
@@ -337,6 +348,155 @@ fn class_forms_of_later_packets_are_rejected() {
             error.message.contains(named) && error.message.contains("not supported yet"),
             "{}: {}",
             source,
+            error.message
+        );
+    }
+}
+
+/// syntax: "Delegated Locals and Properties" (`property-delegation` D1).
+#[test]
+fn delegated_locals_and_properties_parse() {
+    let file = parse_source(
+        "\
+fun f(by: Int): Int {
+    var count by mutableStateOf(by)
+    val lazyVal: Int by lazy { count }
+    return lazyVal
+}
+
+class Holder(p: Int) {
+    val title by lazy { \"hi\" }
+    var count: Int by mutableStateOf(p)
+        private set
+    override val label: String by provider
+}
+",
+    )
+    .expect("delegated locals and class properties parse");
+
+    let Declaration::Function(f) = &file.declarations[0] else {
+        panic!("expected function");
+    };
+    let Some(FunctionBody::Block(block)) = &f.body else {
+        panic!("expected block");
+    };
+    assert!(matches!(
+        &block.statements[0].kind,
+        StatementKind::Local {
+            is_var: true,
+            name,
+            ty: None,
+            delegate: Some(_),
+            ..
+        } if name == "count"
+    ));
+    assert!(matches!(
+        &block.statements[1].kind,
+        StatementKind::Local {
+            is_var: false,
+            name,
+            ty: Some(_),
+            delegate: Some(_),
+            ..
+        } if name == "lazyVal"
+    ));
+
+    let Declaration::Class(holder) = &file.declarations[1] else {
+        panic!("expected class");
+    };
+    let props: Vec<&PropertyDecl> = holder.properties().collect();
+    assert_eq!(props.len(), 3);
+    assert!(
+        props[0].delegate.is_some() && !props[0].is_stored() && !props[0].has_default_accessors()
+    );
+    assert!(
+        props[1].delegate.is_some()
+            && props[1]
+                .setter
+                .as_ref()
+                .is_some_and(|s| s.visibility == Some(Visibility::Private) && s.setter.is_none())
+    );
+    assert!(props[2].delegate.is_some() && props[2].modifiers.is_override);
+}
+
+/// syntax: "Unsupported delegation forms rejected" (`property-delegation` D1).
+#[test]
+fn unsupported_delegation_forms_rejected() {
+    for (source, snippet) in [
+        ("val x by e", "Top-level property delegation"),
+        ("val Int.x by e", "Delegated extension properties"),
+        ("val Int.x: Int by e", "Delegated extension properties"),
+        ("class A(val x by e)", "parameter cannot have a delegate"),
+        (
+            "class A(val x: Int by e)",
+            "parameter cannot have a delegate",
+        ),
+        ("fun f(x: Int by e) {}", "parameter cannot have a delegate"),
+        (
+            "struct S { val x by e }",
+            "struct field cannot have a delegate",
+        ),
+        (
+            "struct S { val x: Int by e }",
+            "struct field cannot have a delegate",
+        ),
+        (
+            "struct S(val x: Int by e)",
+            "struct field cannot have a delegate",
+        ),
+        (
+            "interface I { val x by e }",
+            "interface property cannot have a delegate",
+        ),
+        (
+            "interface I { val x: Int by e }",
+            "interface property cannot have a delegate",
+        ),
+        (
+            "class B { val x = 1 by e }",
+            "both an initializer '=' and a delegate",
+        ),
+        (
+            "class B { val x by e = 1 }",
+            "both 'by' and an initializer '='",
+        ),
+        (
+            "fun f() { val x = 1 by e }",
+            "both an initializer '=' and a delegate",
+        ),
+        (
+            "fun f() { val x by e = 1 }",
+            "both 'by' and an initializer '='",
+        ),
+        (
+            "fun f() { val (a, b) by e }",
+            "destructuring declaration cannot use a delegate",
+        ),
+        (
+            "fun f() { when (val x by e) { else -> 1 } }",
+            "property delegation ('by') is not allowed",
+        ),
+        (
+            "class C { val x by e\n    get() = 1 }",
+            "cannot have a custom getter",
+        ),
+        (
+            "class C { var x by e\n    set(v) {} }",
+            "cannot have a custom setter",
+        ),
+        (
+            "object O { const val x by e }",
+            "'const val' cannot have a delegate",
+        ),
+        ("class D : I by d", "Delegation to an object ('by')"),
+    ] {
+        let error = parse_source(source).expect_err(source);
+        assert_eq!(error.code, "E2001", "{}", source);
+        assert!(
+            error.message.contains(snippet),
+            "{}: expected '{}' in '{}'",
+            source,
+            snippet,
             error.message
         );
     }

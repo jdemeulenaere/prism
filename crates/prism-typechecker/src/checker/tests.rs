@@ -127,6 +127,7 @@ fn test_val_reassignment_rejected_e4003() {
         name: "x".to_string(),
         ty: Some(prism_ast::types::Type::named("Int", Span::dummy())),
         initializer: expr(ExprKind::Literal(Literal::Int(42))),
+        delegate: None,
     });
     checker.check_statement(&init);
 
@@ -216,6 +217,7 @@ fn test_block_unit_and_trailing_expr() {
             name: "a".to_string(),
             ty: None,
             initializer: expr(ExprKind::Literal(Literal::Int(10))),
+            delegate: None,
         })],
         tail: Some(Box::new(expr(ExprKind::Ident("a".to_string())))),
         span: Span::dummy(),
@@ -456,6 +458,7 @@ fn test_struct_field_mutability_validation_e4003() {
                 },
             ],
         }),
+        delegate: None,
     });
     checker.check_statement(&init_val);
 
@@ -516,6 +519,7 @@ fn test_struct_field_mutability_validation_e4003() {
                 },
             ],
         }),
+        delegate: None,
     });
     checker.check_statement(&init_var);
 
@@ -601,6 +605,7 @@ fn test_reference_and_borrow_typing() {
         name: "x".to_string(),
         ty: None,
         initializer: expr(ExprKind::Literal(Literal::Int(42))),
+        delegate: None,
     });
     checker.check_statement(&init_val);
 
@@ -631,6 +636,7 @@ fn test_reference_and_borrow_typing() {
         name: "y".to_string(),
         ty: None,
         initializer: expr(ExprKind::Literal(Literal::Int(100))),
+        delegate: None,
     });
     checker.check_statement(&init_var);
     let mut_borrow_var = expr(ExprKind::Unary {
@@ -660,6 +666,7 @@ fn test_nullability_safe_nav_and_elvis() {
         name: "opt".to_string(),
         ty: None,
         initializer: expr(ExprKind::Literal(Literal::Null)),
+        delegate: None,
     });
     checker.check_statement(&init_opt);
     checker.env.update_type("opt", opt_point_ty);

@@ -36,12 +36,16 @@ impl fmt::Display for Block {
 /// The specific kind of a statement.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum StatementKind {
-    /// A local `val`/`var` declaration.
+    /// A local `val`/`var` declaration, initialized with `=` or delegated with `by`
+    /// (`property-delegation` D1).
     Local {
         is_var: bool,
         name: String,
         ty: Option<Type>,
         initializer: Expr,
+        /// When `Some`, the declaration is `val`/`var name by expr`, `initializer` is the
+        /// delegate expression, and this is the span of `by`.
+        delegate: Option<Span>,
     },
     /// A destructuring declaration `val (name, email as address) = user` (D13 of
     /// `payload-patterns`): one local per entry, each bound to the field the entry names.
@@ -142,11 +146,13 @@ impl fmt::Display for Statement {
                 name,
                 ty,
                 initializer,
+                delegate,
             } => {
                 let keyword = if *is_var { "var" } else { "val" };
+                let op = if delegate.is_some() { "by" } else { "=" };
                 match ty {
-                    Some(t) => write!(f, "{} {}: {} = {}", keyword, name, t, initializer),
-                    None => write!(f, "{} {} = {}", keyword, name, initializer),
+                    Some(t) => write!(f, "{} {}: {} {} {}", keyword, name, t, op, initializer),
+                    None => write!(f, "{} {} {} {}", keyword, name, op, initializer),
                 }
             }
             StatementKind::Destructure {

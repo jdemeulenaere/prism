@@ -316,6 +316,9 @@ pub struct PropertyDecl {
     pub name_span: Span,
     pub ty: Option<Type>,
     pub initializer: Option<Expr>,
+    /// The delegate of `val`/`var name by expr` (`property-delegation` D1). Mutually exclusive
+    /// with `initializer`, `getter` and a written `setter` body.
+    pub delegate: Option<PropertyDelegate>,
     /// The written getter, `get() = expression` or `get() { ... }`.
     pub getter: Option<Getter>,
     /// The written setter, or the default one with a visibility (`private set`).
@@ -326,6 +329,13 @@ pub struct PropertyDecl {
     pub uses_field: bool,
     /// From the visibility or `val`/`var` to the end of the last accessor.
     pub span: Span,
+}
+
+/// The `by expr` clause of a delegated class property (`property-delegation` D1).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PropertyDelegate {
+    pub by_span: Span,
+    pub expr: Expr,
 }
 
 /// The setter clause of a member property: `private set`, or `set(value) { ... }` with an
@@ -366,16 +376,20 @@ impl PropertyDecl {
     }
 
     /// Whether the property takes room in its object (D11 of `classes`): one of its accessors
-    /// is the default one, or a written accessor names `field`.
+    /// is the default one, or a written accessor names `field`. A delegated property has no
+    /// backing field of its own (its hidden delegate is stored instead, `property-delegation` D2).
     pub fn is_stored(&self) -> bool {
+        if self.delegate.is_some() {
+            return false;
+        }
         let default_accessor =
             self.getter.is_none() || (self.is_var && self.written_setter().is_none());
         default_accessor || self.uses_field
     }
 
-    /// Whether neither accessor is written (D11 of `classes`).
+    /// Whether neither accessor is written and the property is not delegated (D11 of `classes`).
     pub fn has_default_accessors(&self) -> bool {
-        self.getter.is_none() && self.written_setter().is_none()
+        self.delegate.is_none() && self.getter.is_none() && self.written_setter().is_none()
     }
 
     /// The written setter, if there is one.

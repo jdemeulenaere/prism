@@ -1250,6 +1250,12 @@ impl Parser {
                 self.bump(); // `const`
                 let mut property =
                     self.parse_member_property(visibility, modifiers, place, start_span)?;
+                if let Some(delegate) = &property.delegate {
+                    return Err(ParseError::new(
+                        "A 'const val' cannot have a delegate ('by')",
+                        delegate.by_span,
+                    ));
+                }
                 property.is_const = true;
                 property.annotations = annotations;
                 Ok(ClassMember::Property(property))
@@ -1361,20 +1367,35 @@ impl Parser {
             end_span = parsed.span;
             ty = Some(parsed);
         }
-        if matches!(self.peek_kind(), TokenKind::Ident(word) if word == "by")
-            && !self.at_line_break()
-        {
-            return Err(not_supported_yet(
-                "Property delegates ('by')",
-                self.peek().span,
-            ));
-        }
+        let mut delegate = None;
         let mut initializer = None;
-        if self.peek_kind() == &TokenKind::Eq && !self.at_line_break() {
+        if matches!(self.peek_kind(), TokenKind::Ident(word) if word == "by") {
+            let by_span = self.peek().span;
+            if place == MemberPlace::Interface {
+                return Err(ParseError::new(
+                    "An interface property cannot have a delegate ('by')",
+                    by_span,
+                ));
+            }
+            self.bump();
+            let expr = self.parse_initializer_with_eq_error(
+                "A delegated property cannot have both 'by' and an initializer '='",
+            )?;
+            end_span = expr.span;
+            delegate = Some(PropertyDelegate { by_span, expr });
+        } else if self.peek_kind() == &TokenKind::Eq && !self.at_line_break() {
             self.bump();
             let value = self.parse_initializer()?;
             end_span = value.span;
             initializer = Some(value);
+            if matches!(self.peek_kind(), TokenKind::Ident(word) if word == "by")
+                && !self.at_line_break()
+            {
+                return Err(ParseError::new(
+                    "A property cannot have both an initializer '=' and a delegate ('by')",
+                    self.peek().span,
+                ));
+            }
         }
 
         let mut getter: Option<Getter> = None;
@@ -1405,11 +1426,14 @@ impl Parser {
             if !written && !(accessor == "set" && has_visibility) {
                 break;
             }
-            if initializer.is_some() && !self.peek().is_preceded_by_newline {
+            if (initializer.is_some() || delegate.is_some()) && !self.peek().is_preceded_by_newline
+            {
                 return Err(ParseError::new(
                     format!(
-                        "An accessor after an initializer starts on the next line: write '{}' on the line after the property '{}'",
-                        accessor, name
+                        "An accessor after {} starts on the next line: write '{}' on the line after the property '{}'",
+                        if delegate.is_some() { "a delegate" } else { "an initializer" },
+                        accessor,
+                        name
                     ),
                     self.peek().span,
                 ));
@@ -1420,6 +1444,15 @@ impl Parser {
             let accessor_visibility = self.parse_member_visibility()?;
             let word_span = self.bump().span; // `get` or `set`
             if accessor == "get" {
+                if delegate.is_some() {
+                    return Err(ParseError::new(
+                        format!(
+                            "A delegated property cannot have a custom getter 'get()': '{}' delegates its getter to 'by'",
+                            name
+                        ),
+                        word_span,
+                    ));
+                }
                 if let Some(visibility) = accessor_visibility {
                     return Err(ParseError::new(
                         format!(
@@ -1458,6 +1491,15 @@ impl Parser {
                     span: word_span,
                 });
             } else {
+                if delegate.is_some() && written {
+                    return Err(ParseError::new(
+                        format!(
+                            "A delegated property cannot have a custom setter 'set(...)': '{}' delegates its setter to 'by' (only a visibility modifier such as 'private set' is allowed)",
+                            name
+                        ),
+                        word_span,
+                    ));
+                }
                 if let Some(span) = composable {
                     return Err(Self::composable_marks_nothing(span));
                 }
@@ -1500,8 +1542,7 @@ impl Parser {
                 });
             }
         }
-        let _ = place;
-        if ty.is_none() && initializer.is_none() {
+        if ty.is_none() && initializer.is_none() && delegate.is_none() {
             return Err(ParseError::new(
                 format!(
                     "The property '{0}' declares its type or has an initializer: 'val {0}: Type' or 'val {0} = value'",
@@ -1520,6 +1561,7 @@ impl Parser {
             name_span,
             ty,
             initializer,
+            delegate,
             getter,
             setter,
             getter_first,

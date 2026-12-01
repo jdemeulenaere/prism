@@ -388,8 +388,10 @@ fn property(
         is_var: property.is_var,
         ty,
         setter_visibility: property.setter_visibility().unwrap_or(visibility),
-        default_getter: property.getter.is_none(),
-        default_setter: property.is_var && property.written_setter().is_none(),
+        default_getter: property.getter.is_none() && property.delegate.is_none(),
+        default_setter: property.is_var
+            && property.written_setter().is_none()
+            && property.delegate.is_none(),
         compose_getter: property
             .getter
             .as_ref()
