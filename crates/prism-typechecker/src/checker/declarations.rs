@@ -852,7 +852,9 @@ impl TypeChecker {
                 .is_some_and(|sym| match &sym.kind {
                     SymbolKind::Struct { .. } => true,
                     SymbolKind::Class { id, .. } => self.classes.get(id).is_some_and(|info| {
-                        info.object.is_none() && self.companion_of(id).is_none()
+                        !info.is_interface()
+                            && info.object.is_none()
+                            && self.companion_of(id).is_none()
                     }),
                     _ => false,
                 });

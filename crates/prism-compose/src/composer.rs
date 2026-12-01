@@ -724,7 +724,7 @@ pub(crate) unsafe fn assert_slot_value_not_in_frame(slot_type: *const SlotType, 
 /// As for [`store`].
 unsafe fn store_kept(state: &mut State, slot_type: *const SlotType, value: *mut u8) -> *mut u8 {
     let record = &*slot_type;
-    if record.size == 8 && record.alignment <= 8 && record.drop.is_some() {
+    if record.size == 8 && record.alignment == 8 && record.drop.is_some() {
         assert_slot_value_not_in_frame(slot_type, value);
         let frame = *state.frames.last().unwrap();
         let cursor = frame.slot_cursor as usize;
