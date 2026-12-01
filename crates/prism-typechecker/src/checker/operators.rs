@@ -991,12 +991,14 @@ impl TypeChecker {
         };
         let mut parameters = vec![(Some(super::THIS.to_string()), this_ty)];
         parameters.extend(super::arguments::parameter_list(&param_names, &params));
+        let inline_parameters = extension.symbol.inline_parameters().shifted(1);
         Ok((
             value_node,
             prism_typed_tree::CompoundFunction {
                 path: extension.path(name),
                 mode: extension.mode,
                 parameters,
+                inline_parameters,
                 type_arguments,
             },
         ))

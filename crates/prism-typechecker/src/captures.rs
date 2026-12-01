@@ -827,9 +827,26 @@ impl<'a> Graph<'a> {
                 }
                 self.expression(*value);
             }
-            StatementKind::CompoundAssign { target, value, .. } => {
+            StatementKind::CompoundAssign {
+                target,
+                value,
+                function,
+                ..
+            } => {
                 self.written(*target);
                 self.expression(*target);
+                if function
+                    .as_ref()
+                    .is_some_and(|function| function.is_inline_parameter(1))
+                {
+                    let direct = self.direct_inline_closure(*value);
+                    if matches!(
+                        self.body.expressions[direct].kind,
+                        ExpressionKind::Closure { .. }
+                    ) {
+                        self.borrowing_closures.insert(direct);
+                    }
+                }
                 self.expression(*value);
             }
             StatementKind::Expression { value } => self.expression(*value),

@@ -326,6 +326,7 @@ impl Builder<'_> {
             .iter()
             .map(|(_, ty)| ty.clone())
             .collect();
+        self.call_inline_parameters = function.inline_parameters.clone();
         self.emit_call(
             Callee::Function(function.path.clone()),
             vec![receiver, argument],

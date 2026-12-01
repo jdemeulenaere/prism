@@ -2727,3 +2727,29 @@ fn deeply_nested_copy_struct_capture_matches_layout_and_runs() {
     let run: IntToInt = function(&program, "main::run");
     assert_eq!(checked(|| assert_eq!(run(41), 42)), 2); // Holder + promoted closure
 }
+
+/// Regression for Finding #4 (`shared-function-values` Group 4): `inline operator fun` called via
+/// compound assignment (`+=`) preserves `inline_parameters` so direct lambdas borrow in place and
+/// forwarding an inline parameter through `+=` allocates nothing.
+#[test]
+fn inline_compound_operator_allocates_nothing() {
+    let source = "\
+struct Acc : Copy { val total: Int }
+inline operator fun Acc.plus(f: () -> Int): Acc = Acc(this.total + f())
+inline fun fwdCompound(initial: Acc, f: () -> Int): Int {
+    var acc = initial
+    acc += f
+    return acc.total
+}
+fun run(seed: Int): Int {
+    var n = seed
+    var acc = Acc(5)
+    acc += { n += 1; n }
+    val forwarded = fwdCompound(acc) { n += 2; n }
+    return forwarded + n
+}
+";
+    let program = compile(source);
+    let run: IntToInt = function(&program, "main::run");
+    assert_eq!(checked(|| assert_eq!(run(10), 42)), 0);
+}

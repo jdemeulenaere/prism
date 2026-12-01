@@ -966,6 +966,9 @@ pub struct CompoundFunction {
     pub mode: ReceiverMode,
     /// The parameters as a call records them: `this` (`&T` or `T`), then the value's.
     pub parameters: Vec<(Option<String>, Type)>,
+    /// Which parameter positions are inline parameters of an `inline operator fun`
+    /// (`shared-function-values` D4/D5): bit 0 is `this`, bit 1 is the right-hand operand.
+    pub inline_parameters: InlineParameters,
     /// The type arguments of a generic function, empty otherwise.
     pub type_arguments: Vec<Type>,
 }
@@ -976,6 +979,11 @@ impl CompoundFunction {
         self.parameters
             .get(index)
             .map(|(_, ty)| ty.substitute(&self.type_arguments))
+    }
+
+    /// Whether argument `index` fills an inline parameter of an `inline operator fun`.
+    pub fn is_inline_parameter(&self, index: usize) -> bool {
+        self.inline_parameters.is_inline(index)
     }
 }
 
