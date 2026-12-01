@@ -865,11 +865,11 @@ A `var` field whose type is neither `Copy` (a type parameter unless bounded by `
 
 #### Scenario: Iterating a field while replacing it through an alias
 - **WHEN** `struct Bag { var items: List<String> }` is declared and `fun clear(a: &Bag, b: &Bag) { for (s in a.items) { b.items = listOf() } }` and `fun main() { val bag = Bag(listOf("x")); clear(bag, bag) }` run
-- **THEN** stderr is `panic: field accessed while borrowed` and the location of `b.items` in the assignment, and the exit status is 101
+- **THEN** stderr is `IllegalStateException: field accessed while borrowed` and the location of `b.items` in the assignment, and the exit status is 101
 
 #### Scenario: A borrow bound to a val holds its access to the block's end
 - **WHEN** the `Bag` above is declared and `fun f(a: &Bag, b: &Bag) { val first = &a.items[0]; b.items.add("y"); println(first) }` and `fun main() { val bag = Bag(listOf("x")); f(bag, bag) }` run
-- **THEN** stderr is `panic: field accessed while borrowed` and the location of the call of `add`, and the exit status is 101
+- **THEN** stderr is `IllegalStateException: field accessed while borrowed` and the location of the call of `add`, and the exit status is 101
 
 #### Scenario: Accesses end with their statement
 - **WHEN** the `Bag` above is declared and `fun f(a: &Bag, b: &Bag) { println(a.items.size); b.items = listOf("y", "z"); println(a.items.size) }` and `fun main() { val bag = Bag(listOf("x")); f(bag, bag) }` run with `--check-allocations`
@@ -895,36 +895,36 @@ A shared access to a value MUST NOT conflict with an exclusive access lying with
 
 #### Scenario: Replacing a value while it is lent
 - **WHEN** `struct Sub { val id: Int, var name: String }`, `struct Model { var sub: Sub }` and `fun swap(s: &Sub, m: &Model) { m.sub = Sub(2, "n"); println(s.name) }` are declared and `fun main() { val m = Model(Sub(1, "a")); swap(m.sub, m) }` runs
-- **THEN** stderr is `panic: field accessed while borrowed` located at `m.sub` in `swap`, and the exit status is 101: `id` lies outside every guarded field of `Sub`; a write of `s.name` while the caller lends `m.sub.name` too, and `s.tags.add("q")` while the caller lends `m.sub.tags[0]`, fail the same way
+- **THEN** stderr is `IllegalStateException: field accessed while borrowed` located at `m.sub` in `swap`, and the exit status is 101: `id` lies outside every guarded field of `Sub`; a write of `s.name` while the caller lends `m.sub.name` too, and `s.tags.add("q")` while the caller lends `m.sub.tags[0]`, fail the same way
 
 #### Scenario: A mutable receiver past a guarded field holds it exclusively
 - **WHEN** `struct Sub { var items: List<Int> }`, `struct Model { var sub: Sub }`, `mut fun Sub.shout() { items = listOf(items.size + 1) }` and `fun f(m: &Model) { m.sub.shout() }` are declared and `fun main() { val m = Model(Sub(listOf())); m.sub.shout(); println(m.sub.items[0]); f(m) }` runs
-- **THEN** stdout is `1`, then stderr is `panic: field accessed while borrowed` located at the read of `items` in `shout`, and the exit status is 101: the receiver, a mutable borrow through a shared reference, holds `sub` exclusively, and the `mut fun`'s own reads of its fields are not told apart from another reference's; a method with a shared receiver writes the same fields
+- **THEN** stdout is `1`, then stderr is `IllegalStateException: field accessed while borrowed` located at the read of `items` in `shout`, and the exit status is 101: the receiver, a mutable borrow through a shared reference, holds `sub` exclusively, and the `mut fun`'s own reads of its fields are not told apart from another reference's; a method with a shared receiver writes the same fields
 
 ### Requirement: Replacing an Element Takes Its Guarded Field
 A write of an element or of a box's contents that owns memory, reached through a shared reference past a guarded field, and a mutable borrow of such a place that is not `Copy`, MUST take an exclusive access to the last guarded field before it: a borrow reaching into that element through the field's value in another body holds an access to the field only. A `Copy` place past the field owns nothing and MUST take an exclusive access to its own memory only.
 
 #### Scenario: Replacing an element while a callee iterates into it
 - **WHEN** `struct Bag { var items: List<List<String>> }` is declared and `fun h(xs: &List<List<String>>, b: &Bag) { for (x in xs[0]) { b.items[0] = listOf(); println(x) } }` and `fun main() { val bag = Bag(listOf(listOf("a"))); h(bag.items, bag) }` run
-- **THEN** stderr is `panic: field accessed while borrowed` and the location of `b.items[0]` in the assignment, and the exit status is 101: the write would free the list the loop walks
+- **THEN** stderr is `IllegalStateException: field accessed while borrowed` and the location of `b.items[0]` in the assignment, and the exit status is 101: the write would free the list the loop walks
 
 ### Requirement: Glue Running Prism Code Holds Accesses
 Equality glue and clone glue MUST hold a shared access to each guarded field they walk while comparing or cloning it may run Prism code (an `equals` operator, a clone hook, or a function value's captures reaching one), so that the code cannot replace the field under the walk through another reference. A conflict MUST end the program with `field accessed while borrowed`, located at the conflicting access in the code run.
 
 #### Scenario: An equals operator replacing the list it is compared in
 - **WHEN** `struct Key { val k: String }`, `struct Box { var items: List<Key> }`, `struct Holder { var boxed: Heap<Box> }`, `val G: Holder` holding two keys, `operator fun Key.equals(other: &Key): Bool { G.boxed.items = listOf(); return k == other.k }` and `fun Box.same(o: &Box): Bool = this == o` are declared and `main` prints `G.boxed.same(o)` for an equal `o`
-- **THEN** stderr is `panic: field accessed while borrowed` located at `G.boxed.items` in the operator, and the exit status is 101: the operator would free the list being compared, and its own receiver; so does `same(G.boxed, o)` with `var boxed: Box` and `fun same(b: &Box, o: &Box): Bool = b == o`
+- **THEN** stderr is `IllegalStateException: field accessed while borrowed` located at `G.boxed.items` in the operator, and the exit status is 101: the operator would free the list being compared, and its own receiver; so does `same(G.boxed, o)` with `var boxed: Box` and `fun same(b: &Box, o: &Box): Bool = b == o`
 
 #### Scenario: A clone hook replacing the list it is cloned from
 - **WHEN** `Key` and `Box` above are declared `: Clone`, `Key` with a clone hook that runs `G.boxed.items = listOf()`, and `fun Box.dup(): Box = this.clone()`, and `main` calls `G.boxed.dup()`
-- **THEN** stderr is `panic: field accessed while borrowed` located at `G.boxed.items` in the hook, and the exit status is 101
+- **THEN** stderr is `IllegalStateException: field accessed while borrowed` located at `G.boxed.items` in the hook, and the exit status is 101
 
 ### Requirement: A Function Value Called in a Guarded Field Holds an Access
 A call of a function value held in a guarded field, or in a place reached through one, MUST hold the shared accesses a borrow of the value would take, from after its arguments are evaluated to the end of the call when its result holds no borrow.
 
 #### Scenario: Replacing a closure while it runs
 - **WHEN** `struct H { var f: () -> Unit }` and `val G: H = H({ println("a") })` are declared and `fun main() { val s = "x" + "y"; G.f = { G.f = { println("b") }; println(s) }; G.f() }` runs
-- **THEN** stderr is `panic: field accessed while borrowed` and the location of `G.f` in the closure's assignment, and the exit status is 101: the write would free the closure running, and `s` with it
+- **THEN** stderr is `IllegalStateException: field accessed while borrowed` and the location of `G.f` in the closure's assignment, and the exit status is 101: the write would free the closure running, and `s` with it
 
 ### Requirement: A Replaced Value Is Dropped After the Write
 A write of a value reached through a reference MUST store the new value before the old one is dropped, so that a drop hook reaching the place through another reference sees the new value, and clearing a list MUST empty it before its elements are dropped. An access the write holds lasts through the drop, so a hook borrowing the field being written ends the program with `field accessed while borrowed`.
@@ -935,7 +935,7 @@ A write of a value reached through a reference MUST store the new value before t
 
 #### Scenario: A drop hook during a clear sees an empty list
 - **WHEN** `struct Item { val c: Heap<C> }`, `struct Bag { var items: List<Item> }` and `val Global: Bag` holding two items are declared, `C`'s drop hook prints `Global.items[0].c.x`, and `main` runs `Global.items.clear()`
-- **THEN** stderr is `panic: list index 0 out of range for size 0` and the location of the hook's read, and the exit status is 101: the hook finds no element, never a dropped one
+- **THEN** stderr is `IndexOutOfBoundsException: Index 0 out of bounds for length 0` and the location of the hook's read, and the exit status is 101: the hook finds no element, never a dropped one
 
 ### Requirement: Returned Borrows Hand Their Accesses to the Caller
 A function, extension, closure or composable whose result type can hold a borrow (a reference, or a keeper such as a composition) MUST return with the accesses it still holds at its return left held, and its caller MUST end them where the call's temporary scope ends: the end of the statement holding the call, or the block of the binding the call initializes when that binding can hold a borrow. A function whose result holds no borrow MUST end its accesses before it returns.
@@ -946,7 +946,7 @@ A function, extension, closure or composable whose result type can hold a borrow
 
 #### Scenario: A returned borrow keeps its access in the caller
 - **WHEN** the `Bag` and `first` above are declared and `fun f(a: &Bag, b: &Bag) { val s = a.first(); b.items = listOf(); println(s) }` and `fun main() { val bag = Bag(listOf("x")); f(bag, bag) }` run
-- **THEN** stderr is `panic: field accessed while borrowed` and the location of `b.items`, and the exit status is 101
+- **THEN** stderr is `IllegalStateException: field accessed while borrowed` and the location of `b.items`, and the exit status is 101
 
 #### Scenario: A receiver reached through a guarded field holds its access with the result
 - **WHEN** `struct Box { var items: List<String> }`, `val Box.first: &List<String> get() = &items` and `struct M { var b: Box }` are declared and `fun g(a: &M) { val v = &a.b.first; println(v.size) }`, `fun h(a: &M) { val v = a.b.first; println(v.size) }` and `fun main() { val m = M(Box(listOf("a"))); g(m); h(m) }` run with `--check-allocations`
@@ -954,7 +954,7 @@ A function, extension, closure or composable whose result type can hold a borrow
 
 #### Scenario: A returned composition keeps its content's accesses in the caller
 - **WHEN** `struct Bag { var items: List<String> }`, `fun build(b: &Bag): Composition { val first = &b.items[0]; return composition { println(first) } }` and `fun reset(b: &Bag) { b.items = listOf("y") }` are declared and `fun main() { val bag = Bag(listOf("x")); val c = build(bag); reset(bag) }` runs with `--check-allocations`
-- **THEN** stdout is `x`, stderr is `panic: field accessed while borrowed` and the location of `b.items` in `reset`, and the exit status is 101: the composition holds a borrow through `items`, so `build` leaves its access held for the block of `c`, rather than freeing the element the composition shows
+- **THEN** stdout is `x`, stderr is `IllegalStateException: field accessed while borrowed` and the location of `b.items` in `reset`, and the exit status is 101: the composition holds a borrow through `items`, so `build` leaves its access held for the block of `c`, rather than freeing the element the composition shows
 
 ### Requirement: Copy Reads and Assigned Values End Their Accesses Early
 A borrow of a guarded field, or a returned borrow holding accesses, that is used only to copy a `Copy` value out MUST hold its accesses only until the copy is made. An assignment MUST evaluate its value, then, when the value's type holds no borrow, end the accesses taken while evaluating it, and then write its target. Likewise, a call argument whose type holds no borrow MUST end the accesses taken while evaluating it before the call.
@@ -1017,11 +1017,11 @@ Since every share of a value reaches the same memory, a borrow of a guarded fiel
 
 #### Scenario: Two shares of one value alias
 - **WHEN** `struct Bag { var items: List<String> }` is declared and `fun main() { val a = Rc(Bag(listOf("x"))); val b = a.clone(); for (s in a.items) { b.items.add("z") } }` runs with `--check-allocations`
-- **THEN** stderr is `panic: field accessed while borrowed` located at `b.items`, and the exit status is 101
+- **THEN** stderr is `IllegalStateException: field accessed while borrowed` located at `b.items`, and the exit status is 101
 
 #### Scenario: A share replaced while its contents are borrowed
 - **WHEN** `struct Todo { var title: String }`, `struct Holder { var current: Rc<Todo> }` and `fun show(t: &Todo, h: &Holder) { h.current = Rc(Todo("other")); println(t.title) }` are declared and `fun main() { val h = Holder(Rc(Todo("first"))); show(h.current, h) }` runs with `--check-allocations`
-- **THEN** stderr is `panic: field accessed while borrowed` located at `h.current` in `show`, and the exit status is 101
+- **THEN** stderr is `IllegalStateException: field accessed while borrowed` located at `h.current` in `show`, and the exit status is 101
 
 ### Requirement: Arguments of Composables Outlive Them
 Every reference argument of a call of a composable or composable function value, receiver and context included, MUST outlive the callee's group: a durable place, a place reached through an `Rc` the composition keeps a share of, or a value moved into the composition. A callee MAY keep its shared-reference parameters, capture them in closures the composition keeps, pass them on and read them in a restart. A `&mut` parameter MUST be used during the call only.
@@ -1212,7 +1212,7 @@ A read of a `var` property, a list element or a top-level value of class type wh
 
 #### Scenario: The same shape with a share written by hand still conflicts
 - **WHEN** `struct Todo { var title: String }`, `struct Holder { var current: Rc<Todo> }` and `fun show(t: &Todo, h: &Holder) { h.current = Rc(Todo("other")); println(t.title) }` are declared and `fun main() { val h = Holder(Rc(Todo("first"))); show(h.current, h) }` runs
-- **THEN** stderr is `panic: field accessed while borrowed`, as before: the rule is for class values
+- **THEN** stderr is `IllegalStateException: field accessed while borrowed`, as before: the rule is for class values
 
 ### Requirement: A Borrow Locks the Reference, Not the Object
 A borrow of a place that holds a class value, or of a path through a class value, MUST conflict only with assigning the place that holds the reference. It MUST NOT make an assignment to a property of the object an error, whichever reference the assignment goes through: a guarded property is protected by its run-time access and a `val` property by never being assigned. Borrows through an `Rc<T>` MUST conflict as before.
@@ -1270,7 +1270,7 @@ A `var` field or property whose declared type is `String` or `String?` MUST NOT 
 
 #### Scenario: A state's string stays guarded
 - **WHEN** `fun clear(s: &MutableState<String>) { s.value = "" }` and `fun show(text: &String, s: &MutableState<String>) { clear(s); println(text) }` are declared and `fun main() { val s = mutableStateOf("old"); show(s.value, s) }` runs
-- **THEN** stderr holds `panic: field accessed while borrowed`, and the exit status is 101: the state's field has the type of a type parameter
+- **THEN** stderr holds `IllegalStateException: field accessed while borrowed`, and the exit status is 101: the state's field has the type of a type parameter
 
 ### Requirement: A Shared Borrow of a Var String Field Lends a Share
 A shared borrow of a place whose last field is a `var` field of type `String` or `String?`, written with `&` or implicit (an argument, a receiver, an operand, a template part, a printed argument), MUST borrow a temporary holding a reference to the string read at that point, living until the statement ends, or the block of the `val` or `var` it initializes. A later write of the field MUST NOT change what the borrow reads. A `&mut` borrow MUST be the field's own address.

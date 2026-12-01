@@ -1,2 +1,2 @@
-panic: class cast: (Foo) -> Int cannot be cast to (main::Bar) -> Int
+ClassCastException: (Foo) -> Int cannot be cast to (main::Bar) -> Int
   at main.prism:15:15

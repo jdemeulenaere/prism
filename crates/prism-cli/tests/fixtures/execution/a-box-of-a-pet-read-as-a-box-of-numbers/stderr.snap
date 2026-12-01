@@ -1,2 +1,2 @@
-panic: class cast: main::Pet cannot be cast to Int
+ClassCastException: main::Pet cannot be cast to Int
   at main.prism:12:13

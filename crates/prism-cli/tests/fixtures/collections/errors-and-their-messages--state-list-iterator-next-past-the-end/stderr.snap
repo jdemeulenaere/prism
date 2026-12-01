@@ -1,2 +1,2 @@
-panic: IndexOutOfBoundsException: index (1) is out of bound of [0, 1)
+IndexOutOfBoundsException: index (1) is out of bound of [0, 1)
   at main.prism:10:13

@@ -1,1 +1,1 @@
-panic: class cast: Long cannot be cast to Int
+ClassCastException: Long cannot be cast to Int

@@ -1,6 +1,6 @@
-panic: division by zero
+ArithmeticException: / by zero
   at main.prism:10:43
   uncaught in an event handler
-panic: division by zero
+ArithmeticException: / by zero
   at main.prism:10:43
   uncaught in an event handler

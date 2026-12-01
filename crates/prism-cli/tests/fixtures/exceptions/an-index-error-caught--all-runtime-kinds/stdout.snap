@@ -9,3 +9,4 @@ true
 IllegalArgumentException: repeat count -1 is less than zero
 ConcurrentModificationException
 true
+NullPointerException: null cannot be cast to non-null type String

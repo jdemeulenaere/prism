@@ -1,2 +1,2 @@
-panic: uninitialized property: 'box' of main::Holder was read before it was initialized
+UninitializedPropertyAccessException: 'box' of main::Holder was read before it was initialized
   at main.prism:18:40

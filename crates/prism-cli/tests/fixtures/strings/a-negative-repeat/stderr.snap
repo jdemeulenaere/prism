@@ -1,2 +1,2 @@
-panic: repeat count -1 is less than zero
+IllegalArgumentException: repeat count -1 is less than zero
   at main.prism:5:22

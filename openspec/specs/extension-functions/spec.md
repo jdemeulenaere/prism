@@ -367,7 +367,7 @@ An assignment whose target resolves to a writable extension property (after fiel
 
 #### Scenario: A setter called while a getter's borrow is held
 - **WHEN** the `Box<T>` and `value` above are declared and `fun main() { val b = Box("a"); val held = b.value; b.value = "b"; println(held) }` runs
-- **THEN** stderr is `panic: field accessed while borrowed` and the location of the write in the setter, and the exit status is 101: the setter would free the string `held` borrows
+- **THEN** stderr is `IllegalStateException: field accessed while borrowed` and the location of the write in the setter, and the exit status is 101: the setter would free the string `held` borrows
 
 ### Requirement: Compound Assignments of Properties Read Then Write
 A compound assignment of a writable extension property MUST evaluate its receiver once, call the getter, copying a `Copy` value out of a reference-typed property, apply the operator, and call the setter with the result. The getter's accesses MUST end before the setter runs when the result holds no borrow.

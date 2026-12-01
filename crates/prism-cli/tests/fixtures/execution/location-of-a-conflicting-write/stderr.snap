@@ -1,2 +1,2 @@
-panic: field accessed while borrowed
+IllegalStateException: field accessed while borrowed
   at app/main.prism:9:55

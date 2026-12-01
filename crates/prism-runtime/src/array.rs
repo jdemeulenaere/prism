@@ -638,13 +638,16 @@ mod tests {
             for (function, report) in [
                 (
                     copy_past_the_end as unsafe extern "C" fn(u64),
-                    "panic: IndexOutOfBoundsException: Index 5 out of bounds for length 4\n",
+                    "IndexOutOfBoundsException: Index 5 out of bounds for length 4\n",
                 ),
                 (
                     fill_backwards,
-                    "panic: IndexOutOfBoundsException: Index 2 out of bounds for length 4\n",
+                    "IndexOutOfBoundsException: Index 2 out of bounds for length 4\n",
                 ),
-                (negative, "panic: Array size is negative.\n"),
+                (
+                    negative,
+                    "IllegalArgumentException: Array size is negative.\n",
+                ),
             ] {
                 let (error, _) =
                     crate::unwind::protected_call1(function as *const () as usize, array as u64);

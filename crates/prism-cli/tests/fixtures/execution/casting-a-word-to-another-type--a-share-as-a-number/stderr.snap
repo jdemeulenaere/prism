@@ -1,2 +1,2 @@
-panic: class cast: main::Todo cannot be cast to Double
+ClassCastException: main::Todo cannot be cast to Double
   at main.prism:10:13

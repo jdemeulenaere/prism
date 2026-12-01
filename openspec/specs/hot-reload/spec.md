@@ -21,7 +21,7 @@ A change of a file that is not one of the program's files, nor the target of one
 
 #### Scenario: A file imported again is read again
 - **WHEN** a Rust test of the watch session runs `main.prism`, which imports `helper.prism`, then edits `main.prism` to drop the import, then changes `helper.prism` on disk so that `value` divides by zero, and then edits `main.prism` to import it again
-- **THEN** the last run of `main` stops with `panic: division by zero` in `helper.prism`
+- **THEN** the last run of `main` stops with `ArithmeticException: / by zero` in `helper.prism`
 
 #### Scenario: A broken file created beside the program does nothing
 - **WHEN** a Rust test of the watch session runs `app/main.prism`, then creates `app/draft.prism`, which no file imports, holding text that does not parse, and then saves `app/main.prism` with another body
@@ -207,7 +207,7 @@ Under `--watch`, a runtime error that ends the run MUST be reported as the `exec
 
 #### Scenario: Fixing a division by zero
 - **WHEN** `fun main() { val zero = 0; println(1 / zero) }` runs under `after exit: edit main.prism main.prism.v2`, where `main.prism.v2` prints `1 / 1`
-- **THEN** stderr holds `panic: division by zero` with its location, `watch: the program stopped with a runtime error; waiting for changes` and `watch: running main again`, stdout holds `1`, and the session exits with status 0
+- **THEN** stderr holds `ArithmeticException: / by zero` with its location, `watch: the program stopped with a runtime error; waiting for changes` and `watch: running main again`, stdout holds `1`, and the session exits with status 0
 
 ### Requirement: Changes Are Detected From File-System Events
 Without an edit script, the session MUST detect changes from the platform's file-system events on the directories that hold the program's files and its unresolved imports' targets, registered again after each reload. A file saved between a build's read and the registration MUST reload once it is done. After the first event it MUST wait for 10 ms without events, and at most 100 ms, before reloading. If events are unavailable, it MUST poll the files every 100 ms and say so on stderr.
@@ -332,7 +332,7 @@ After a reload that changes a type's definition, a word holding an object made b
 
 #### Scenario: A cast of an object of a changed type
 - **WHEN** the program of "A word holding an object of a changed type" runs under the same edit, where `main.prism.v2`'s `check` is `fun check(x: &Any) { println((x.clone() as Rc<Ticket>).name) }`
-- **THEN** stdout holds `true` and `made`, and stderr holds `panic: class cast: main::Ticket of another definition cannot be cast to Rc<main::Ticket>`
+- **THEN** stdout holds `true` and `made`, and stderr holds `ClassCastException: main::Ticket of another definition cannot be cast to Rc<main::Ticket>`
 
 #### Scenario: A word holding an object of an unchanged type
 - **WHEN** the program of "A word holding an object of a changed type" runs with `--check-allocations` under `after line 2: edit main.prism main.prism.v2`, where `main.prism.v2` changes only `check`, to `fun check(x: &Any) { println(x is Rc<Ticket>); println((x.clone() as Rc<Ticket>).name) }`
@@ -442,7 +442,7 @@ A reload applied while an error unwinds (at the entry of a hook that releasing a
 
 #### Scenario: An edit applied inside a hook on an error path
 - **WHEN** with the `Noisy` of `execution`'s "Locals run their hooks in reverse order", `fun zero(): Int = 0`, `fun fail(): Int = 1 / zero()`, `fun work(): Int { val a = Noisy("a"); return fail() }` and `fun main() { println(work()) }` run with `--check-allocations` under `after line 1: edit main.prism main.prism.v2`, where `work` returns `7` without calling `fail`
-- **THEN** stdout is `drop a`, stderr holds `reload: applied main.prism` and `panic: division by zero` with the location of the division in the first version, then `watch: the program stopped with a runtime error; waiting for changes`, and no leak is reported
+- **THEN** stdout is `drop a`, stderr holds `reload: applied main.prism` and `ArithmeticException: / by zero` with the location of the division in the first version, then `watch: the program stopped with a runtime error; waiting for changes`, and no leak is reported
 
 #### Scenario: A run after an uncaught error runs the new code
 - **WHEN** the same program runs under `after exit: edit main.prism main.prism.v2`

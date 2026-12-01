@@ -1836,8 +1836,8 @@ fn check_seed(seed: u64, root: &Path, cache: &Path) -> Result<Ending, String> {
             output.status.code(),
             expected_status
         ));
-    } else if divided && !stderr.contains("division by zero") {
-        problem = Some("no division by zero on stderr".to_string());
+    } else if divided && !stderr.contains("ArithmeticException: / by zero") {
+        problem = Some("no ArithmeticException: / by zero on stderr".to_string());
     } else if !divided && !stderr.is_empty() {
         problem = Some("something on stderr".to_string());
     } else if actual.len() != lines.len() {
@@ -2012,7 +2012,7 @@ fn one_number_program() {
         println!("> {}", line.unwrap_or_else(|| "<any>".to_string()));
     }
     if divided {
-        println!("> panic: division by zero");
+        println!("> ArithmeticException: / by zero");
     }
 }
 
@@ -2030,7 +2030,7 @@ fn write_kotlin(seeds: &[u64], path: &Path) {
         let _ = writeln!(kotlin, "fun program{}() {{\n{}}}\n", seed, body);
         let _ = writeln!(
             main,
-            "    println(\"seed {}\")\n    try {{ program{}() }} catch (e: ArithmeticException) {{ println(\"panic: division by zero\") }}",
+            "    println(\"seed {}\")\n    try {{ program{}() }} catch (e: ArithmeticException) {{ println(\"ArithmeticException: / by zero\") }}",
             seed, seed
         );
         let _ = writeln!(expected_text, "seed {}", seed);
@@ -2043,7 +2043,7 @@ fn write_kotlin(seeds: &[u64], path: &Path) {
             );
         }
         if divided {
-            let _ = writeln!(expected_text, "panic: division by zero");
+            let _ = writeln!(expected_text, "ArithmeticException: / by zero");
         }
     }
     main.push_str("}\n");

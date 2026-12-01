@@ -1,6 +1,6 @@
-panic: IllegalArgumentException: No enum constant app.Mode.Up
+IllegalArgumentException: No enum constant app.Mode.Up
   at app/main.prism:21:41
   uncaught in an event handler
-panic: IllegalArgumentException: No enum constant app.Mode.Up
+IllegalArgumentException: No enum constant app.Mode.Up
   at app/main.prism:21:41
   uncaught in an event handler

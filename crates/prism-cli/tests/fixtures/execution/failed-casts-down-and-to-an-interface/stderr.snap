@@ -1,2 +1,2 @@
-panic: class cast: main::Shape cannot be cast to main::Circle
+ClassCastException: main::Shape cannot be cast to main::Circle
   at main.prism:11:13

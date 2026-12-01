@@ -1,2 +1,2 @@
-panic: IllegalArgumentException: No enum constant probe.Plain.D
+IllegalArgumentException: No enum constant probe.Plain.D
   at probe/main.prism:21:13

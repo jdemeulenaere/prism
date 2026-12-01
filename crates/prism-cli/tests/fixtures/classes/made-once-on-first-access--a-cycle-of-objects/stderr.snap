@@ -1,2 +1,2 @@
-panic: object 'A' read during its own initialization
+IllegalStateException: object 'A' read during its own initialization
   at main.prism:13:18

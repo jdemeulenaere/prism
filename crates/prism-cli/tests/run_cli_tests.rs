@@ -769,7 +769,7 @@ fn a_runtime_error_is_not_checked() {
     assert_eq!(stdout(&output), "");
     assert_eq!(
         stderr(&output),
-        "panic: division by zero\n  at main.prism:3:41\n"
+        "ArithmeticException: / by zero\n  at main.prism:3:41\n"
     );
     fs::remove_dir_all(&directory).ok();
 }

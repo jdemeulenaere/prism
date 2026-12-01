@@ -1,2 +1,2 @@
-panic: NoSuchElementException: List contains no element matching the predicate.
+NoSuchElementException: List contains no element matching the predicate.
   at main.prism:8:13

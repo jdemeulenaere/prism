@@ -1,2 +1,2 @@
-panic: Requested character count -1 is less than zero.
+IllegalArgumentException: Requested character count -1 is less than zero.
   at main.prism:8:13

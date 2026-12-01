@@ -1,2 +1,2 @@
-panic: state created during composition outside remember
+IllegalStateException: state created during composition outside remember
   at app/main.prism:7:29

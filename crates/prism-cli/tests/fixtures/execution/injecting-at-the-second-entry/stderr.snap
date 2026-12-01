@@ -1,2 +1,2 @@
-panic: injected error
+RuntimeException: injected error
   at main.prism:6:1

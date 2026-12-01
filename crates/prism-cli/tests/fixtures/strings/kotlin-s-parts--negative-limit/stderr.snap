@@ -1,2 +1,2 @@
-panic: IllegalArgumentException: Limit must be non-negative, but was -1
+IllegalArgumentException: Limit must be non-negative, but was -1
   at main.prism:7:13

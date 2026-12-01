@@ -1,2 +1,2 @@
-panic: IllegalArgumentException: size 0 must be greater than zero.
+IllegalArgumentException: size 0 must be greater than zero.
   at main.prism:8:13

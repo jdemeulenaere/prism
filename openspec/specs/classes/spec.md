@@ -136,7 +136,7 @@ A stored property without an initializer MUST be assigned in an `init` block, or
 
 #### Scenario: A constructor body that raises between two writes
 - **WHEN** `class Child(val k: Int)`, `fun compute(d: Int): Int = 10 / d` and `class Holder { val c: Child; val n: Int; val t: Child; constructor(d: Int) { c = Child(d); n = compute(d); t = Child(d) } }` are declared and a `main` makes and drops `Holder(1)` a thousand times, then makes `Holder(0)`, with `--check-allocations`
-- **THEN** stderr holds only `panic: division by zero` with its location, and the exit status is 101: the first `Child` was freed with the object and nothing else was released
+- **THEN** stderr holds only `ArithmeticException: / by zero` with its location, and the exit status is 101: the first `Child` was freed with the object and nothing else was released
 
 ### Requirement: A Direct Read Before Initialization Is Rejected
 A read of a property by its name or through `this`, in an initializer, an `init` block or the body of a constructor that does not delegate, on a path where the property is not yet initialized, MUST be rejected with `E4042` at the read, with a related location at the property.
@@ -158,15 +158,15 @@ A read of a property that construction has not yet initialized, reached through 
 
 #### Scenario: A string read early
 - **WHEN** `class Greeting { val length: Int = size(); val text: String = "hello"; fun size(): Int = text.length }` is declared and `fun main() { val g = Greeting(); println(g.length) }` runs
-- **THEN** stderr is `panic: uninitialized property: 'text' of main::Greeting was read before it was initialized` located at `text.length` in `size`, and the exit status is 101
+- **THEN** stderr is `UninitializedPropertyAccessException: 'text' of main::Greeting was read before it was initialized` located at `text.length` in `size`, and the exit status is 101
 
 #### Scenario: An object read early
 - **WHEN** `class Owner { val first: Int = pet().id; val pet: Pet = Pet(3); fun pet(): Pet = pet }` and `class Pet(val id: Int)` are declared and `fun main() { println(Owner().first) }` runs
-- **THEN** stderr is `panic: uninitialized property: 'pet' of main::Owner was read before it was initialized`, located in `pet()`, and the exit status is 101
+- **THEN** stderr is `UninitializedPropertyAccessException: 'pet' of main::Owner was read before it was initialized`, located in `pet()`, and the exit status is 101
 
 #### Scenario: A property of a type parameter read early
 - **WHEN** `class Early<T>(v: T) { val wasNull: Boolean = peek() == null; val value: T = v; fun peek(): T = value }` and `class Late<T>(v: T) { val first: T = peek(); val value: T = v; fun peek(): T = value }` are declared and `fun main() { println(Early(5).wasNull); println(Early(5).value); val n: Int = Late(5).first; println(n) }` runs
-- **THEN** stdout is `true` and `5`, one per line, stderr is `panic: class cast: null cannot be cast to Int`, located at `Late(5).first`, and the exit status is 101: the null word met a type that is not nullable
+- **THEN** stdout is `true` and `5`, one per line, stderr is `NullPointerException: null cannot be cast to non-null type Int`, located at `Late(5).first`, and the exit status is 101: the null word met a type that is not nullable
 
 ### Requirement: Members Are Visible Where Their Modifier Allows
 A member and a constructor MUST take the visibility modifiers of declarations. An unmarked member MUST be visible wherever its class is. A `private` member MUST be visible only in the body of its class, the classes nested in it and the lambdas written there. A use of a member or constructor where it is not visible MUST be rejected with `E4007`, naming the member and its visibility, and a member that is not visible MUST NOT take part in resolving a name.
@@ -239,7 +239,7 @@ A value of class type MUST be assignable to `Any`, and its nullable to `Any?`, w
 
 #### Scenario: A failed cast to a class
 - **WHEN** `class Todo(val id: Int)` and `class Other` are declared and `fun main() { val a: Any = Other(); println((a as Todo).id) }` runs
-- **THEN** stderr is `panic: class cast: main::Other cannot be cast to main::Todo` with its location, and the exit status is 101
+- **THEN** stderr is `ClassCastException: main::Other cannot be cast to main::Todo` with its location, and the exit status is 101
 
 #### Scenario: An object of a subclass passes
 - **WHEN** `open class Shape`, `class Circle(val r: Int) : Shape()` and `class Square : Shape()` are declared and `fun main() { val a: Any = Circle(2); println(a is Shape); println(a is Circle); println(a is Square); println((a as Shape) === a) }` runs with `--check-allocations`
@@ -283,7 +283,7 @@ A `mut fun` of a `List` MUST be callable on a `var` property and MUST be `E4003`
 
 #### Scenario: A list property changed while it is iterated
 - **WHEN** `class Model { var items: List<Int> = listOf(1, 2) }` is declared and `fun main() { val m = Model(); for (x in m.items) { m.items.add(x) } }` runs
-- **THEN** stderr is `panic: field accessed while borrowed` with its location, and the exit status is 101
+- **THEN** stderr is `IllegalStateException: field accessed while borrowed` with its location, and the exit status is 101
 
 #### Scenario: A val list property is not changed in place
 - **WHEN** `class Model(val tags: List<Int>) { var items: List<Int> = listOf() }` is declared and `fun c(m: Model) { m.tags.add(1) }` and `fun d(m: Model) { m.items.add(1) }` are checked
@@ -316,7 +316,7 @@ An object whose construction raises before every one of its stored properties is
 
 #### Scenario: A property initializer that raises
 - **WHEN** `class Child(val k: Int)`, `fun compute(d: Int): Int = 10 / d` and `class Holder(d: Int) { val c: Child = Child(d); val n: Int = compute(d); val s: String = "a" + "b"; val t: Child = Child(d) }` are declared and a `main` makes and drops `Holder(1)` a thousand times, then makes `Holder(0)`, with `--check-allocations`
-- **THEN** stderr holds only `panic: division by zero` with its location, and the exit status is 101: the `Child` made before the error was freed with the object, and nothing else was released
+- **THEN** stderr holds only `ArithmeticException: / by zero` with its location, and the exit status is 101: the `Child` made before the error was freed with the object, and nothing else was released
 
 ### Requirement: Member Functions Overload on Their Parameter Types
 A class, an interface or an object expression MAY declare several member functions of one name whose parameter types differ, by the rule for functions. A call of such a name MUST choose among them as a call of an overloaded function chooses (`type-system`), `E4004` when none accepts it and `E4041` when none is most specific. On a value of a generic class, the receiver's type arguments MUST be substituted into the members' parameter types before the choice.

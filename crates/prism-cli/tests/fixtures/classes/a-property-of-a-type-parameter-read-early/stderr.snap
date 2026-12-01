@@ -1,2 +1,2 @@
-panic: class cast: null cannot be cast to Int
+NullPointerException: null cannot be cast to non-null type Int
   at main.prism:19:18

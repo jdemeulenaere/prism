@@ -1,2 +1,2 @@
-panic: class cast: main::Other cannot be cast to main::Todo
+ClassCastException: main::Other cannot be cast to main::Todo
   at main.prism:11:13

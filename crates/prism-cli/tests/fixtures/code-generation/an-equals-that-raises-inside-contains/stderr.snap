@@ -1,6 +1,6 @@
-panic: IndexOutOfBoundsException: Index 0 out of bounds for length 0
+IndexOutOfBoundsException: Index 0 out of bounds for length 0
   at prism/collections/vararg_list.prism:40:45
   uncaught in an event handler
-panic: IndexOutOfBoundsException: Index 0 out of bounds for length 0
+IndexOutOfBoundsException: Index 0 out of bounds for length 0
   at prism/collections/vararg_list.prism:40:45
   uncaught in an event handler

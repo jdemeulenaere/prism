@@ -171,11 +171,14 @@ pub enum PanicKind {
     /// `rust-packages`); the detail is the panic's message. Reported at the Prism call. It
     /// becomes the exception class `RustPanicException` with `rust-data-and-errors`.
     RustPanic = 33,
+    /// A null value where a non-null type is required (e.g. `null as T` or unboxing a null word
+    /// into a non-null type). Kotlin's `NullPointerException` (D5 of `exceptions-surface`).
+    NullPointer = 34,
 }
 
 impl PanicKind {
     /// Every kind, in code order.
-    pub const ALL: [PanicKind; 28] = [
+    pub const ALL: [PanicKind; 29] = [
         PanicKind::DivisionByZero,
         PanicKind::ValueReadDuringInitialization,
         PanicKind::Unreachable,
@@ -204,6 +207,7 @@ impl PanicKind {
         PanicKind::IllegalState,
         PanicKind::NoWhenBranchMatched,
         PanicKind::RustPanic,
+        PanicKind::NullPointer,
     ];
 
     /// The kind with code `code`.
@@ -212,19 +216,23 @@ impl PanicKind {
     }
 }
 
-/// The message of a runtime error of `kind` with `detail`, as written after `panic: `.
+/// The message of a runtime error of `kind` with `detail`. Catchable kinds take Kotlin's
+/// `<Class>: <message>` (or `<Class>` when empty) form (D5 of `exceptions-surface`); fatal kinds
+/// keep their text written after `panic: `.
 pub fn panic_message(kind: PanicKind, detail: &str) -> String {
     match kind {
-        PanicKind::DivisionByZero => "division by zero".to_string(),
+        PanicKind::DivisionByZero => "ArithmeticException: / by zero".to_string(),
+        PanicKind::NullPointer if detail.is_empty() => "NullPointerException".to_string(),
+        PanicKind::NullPointer => format!("NullPointerException: {}", detail),
         // An object's instance is the hidden value `Outer$Inner$object` (D10 of
         // `data-enum-sealed`), named as the object.
         PanicKind::ValueReadDuringInitialization => match detail.strip_suffix("$object") {
             Some(object) => format!(
-                "object '{}' read during its own initialization",
+                "IllegalStateException: object '{}' read during its own initialization",
                 object.replace('$', ".")
             ),
             None => format!(
-                "top-level value '{}' read during its own initialization",
+                "IllegalStateException: top-level value '{}' read during its own initialization",
                 detail
             ),
         },
@@ -235,11 +243,13 @@ pub fn panic_message(kind: PanicKind, detail: &str) -> String {
         }
         PanicKind::StackOverflow => "stack overflow".to_string(),
         PanicKind::OutOfMemory => "out of memory".to_string(),
-        PanicKind::StringIndexOutOfRange => format!("string index {}", detail),
+        PanicKind::StringIndexOutOfRange => format!("IndexOutOfBoundsException: {}", detail),
         PanicKind::CompositionMisuse => format!("composition misuse: {}", detail),
-        PanicKind::StateWrittenDuringComposition => "state written during composition".to_string(),
+        PanicKind::StateWrittenDuringComposition => {
+            "IllegalStateException: state written during composition".to_string()
+        }
         PanicKind::StateCreatedDuringComposition => {
-            "state created during composition outside remember".to_string()
+            "IllegalStateException: state created during composition outside remember".to_string()
         }
         PanicKind::UiMisuse => format!("ui misuse: {}", detail),
         PanicKind::EventScriptFailed => format!("event script line {}", detail),
@@ -248,15 +258,27 @@ pub fn panic_message(kind: PanicKind, detail: &str) -> String {
             "top-level value '{}' read after the allocation check dropped it",
             detail
         ),
-        PanicKind::FieldAccessedWhileBorrowed => "field accessed while borrowed".to_string(),
-        PanicKind::ClassCast => format!("class cast: {}", detail),
-        PanicKind::UninitializedProperty => format!("uninitialized property: {}", detail),
-        PanicKind::Injected => "injected error".to_string(),
-        PanicKind::StringRangeOutOfRange => format!("string range {}", detail),
-        PanicKind::IllegalArgument => detail.to_string(),
-        PanicKind::NumberFormat => format!("number format: \"{}\"", detail),
+        PanicKind::FieldAccessedWhileBorrowed => {
+            "IllegalStateException: field accessed while borrowed".to_string()
+        }
+        PanicKind::ClassCast if detail.is_empty() => "ClassCastException".to_string(),
+        PanicKind::ClassCast => format!("ClassCastException: {}", detail),
+        PanicKind::UninitializedProperty if detail.is_empty() => {
+            "UninitializedPropertyAccessException".to_string()
+        }
+        PanicKind::UninitializedProperty => {
+            format!("UninitializedPropertyAccessException: {}", detail)
+        }
+        PanicKind::Injected => "RuntimeException: injected error".to_string(),
+        PanicKind::StringRangeOutOfRange => format!("IndexOutOfBoundsException: {}", detail),
+        PanicKind::IllegalArgument if detail.is_empty() => "IllegalArgumentException".to_string(),
+        PanicKind::IllegalArgument => format!("IllegalArgumentException: {}", detail),
+        PanicKind::NumberFormat => {
+            format!("NumberFormatException: For input string: \"{}\"", detail)
+        }
         PanicKind::NoSuchElement if detail.is_empty() => "NoSuchElementException".to_string(),
         PanicKind::NoSuchElement => format!("NoSuchElementException: {}", detail),
+        PanicKind::IndexOutOfBounds if detail.is_empty() => "IndexOutOfBoundsException".to_string(),
         PanicKind::IndexOutOfBounds => format!("IndexOutOfBoundsException: {}", detail),
         PanicKind::ConcurrentModification => "ConcurrentModificationException".to_string(),
         PanicKind::UnsupportedOperation if detail.is_empty() => {
@@ -266,6 +288,7 @@ pub fn panic_message(kind: PanicKind, detail: &str) -> String {
         PanicKind::IllegalState if detail.is_empty() => "IllegalStateException".to_string(),
         PanicKind::IllegalState => format!("IllegalStateException: {}", detail),
         PanicKind::NoWhenBranchMatched => "NoWhenBranchMatchedException".to_string(),
+        PanicKind::RustPanic if detail.is_empty() => "RustPanicException".to_string(),
         PanicKind::RustPanic => format!("RustPanicException: {}", detail),
     }
 }
@@ -405,11 +428,11 @@ mod tests {
     #[test]
     fn messages_of_every_kind() {
         let cases = [
-            (PanicKind::DivisionByZero, "", "division by zero"),
+            (PanicKind::DivisionByZero, "", "ArithmeticException: / by zero"),
             (
                 PanicKind::ValueReadDuringInitialization,
                 "A",
-                "top-level value 'A' read during its own initialization",
+                "IllegalStateException: top-level value 'A' read during its own initialization",
             ),
             (
                 PanicKind::Unreachable,
@@ -425,8 +448,8 @@ mod tests {
             (PanicKind::OutOfMemory, "", "out of memory"),
             (
                 PanicKind::StringIndexOutOfRange,
-                "3 out of range for length 3",
-                "string index 3 out of range for length 3",
+                "Index 3 out of bounds for length 3",
+                "IndexOutOfBoundsException: Index 3 out of bounds for length 3",
             ),
             (
                 PanicKind::CompositionMisuse,
@@ -436,12 +459,12 @@ mod tests {
             (
                 PanicKind::StateWrittenDuringComposition,
                 "",
-                "state written during composition",
+                "IllegalStateException: state written during composition",
             ),
             (
                 PanicKind::StateCreatedDuringComposition,
                 "",
-                "state created during composition outside remember",
+                "IllegalStateException: state created during composition outside remember",
             ),
             (
                 PanicKind::UiMisuse,
@@ -466,30 +489,34 @@ mod tests {
             (
                 PanicKind::FieldAccessedWhileBorrowed,
                 "",
-                "field accessed while borrowed",
+                "IllegalStateException: field accessed while borrowed",
             ),
             (
                 PanicKind::ClassCast,
                 "Char cannot be cast to Double",
-                "class cast: Char cannot be cast to Double",
+                "ClassCastException: Char cannot be cast to Double",
             ),
             (
                 PanicKind::UninitializedProperty,
                 "'text' of main::Greeting was read before it was initialized",
-                "uninitialized property: 'text' of main::Greeting was read before it was initialized",
+                "UninitializedPropertyAccessException: 'text' of main::Greeting was read before it was initialized",
             ),
-            (PanicKind::Injected, "", "injected error"),
+            (PanicKind::Injected, "", "RuntimeException: injected error"),
             (
                 PanicKind::StringRangeOutOfRange,
-                "2..5 out of range for length 3",
-                "string range 2..5 out of range for length 3",
+                "Range 2..5 out of bounds for length 3",
+                "IndexOutOfBoundsException: Range 2..5 out of bounds for length 3",
             ),
             (
                 PanicKind::IllegalArgument,
                 "repeat count -1 is less than zero",
-                "repeat count -1 is less than zero",
+                "IllegalArgumentException: repeat count -1 is less than zero",
             ),
-            (PanicKind::NumberFormat, "x", "number format: \"x\""),
+            (
+                PanicKind::NumberFormat,
+                "x",
+                "NumberFormatException: For input string: \"x\"",
+            ),
             (
                 PanicKind::NoSuchElement,
                 "List is empty.",
@@ -525,11 +552,20 @@ mod tests {
                 "no such user",
                 "RustPanicException: no such user",
             ),
+            (
+                PanicKind::NullPointer,
+                "null cannot be cast to non-null type Char",
+                "NullPointerException: null cannot be cast to non-null type Char",
+            ),
         ];
 
         assert_eq!(
             panic_message(PanicKind::NoSuchElement, ""),
             "NoSuchElementException"
+        );
+        assert_eq!(
+            panic_message(PanicKind::NullPointer, ""),
+            "NullPointerException"
         );
         assert_eq!(cases.len(), PanicKind::ALL.len());
         for (kind, detail, message) in cases {

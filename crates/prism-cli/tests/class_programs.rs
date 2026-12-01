@@ -1335,8 +1335,8 @@ fn check_seed(seed: u64, root: &Path, cache: &Path) -> Result<Ending, String> {
         // Kotlin's; both forms raise the same one, and no other.
         Some(101) => {
             let errors = [
-                "panic: field accessed while borrowed",
-                "panic: ConcurrentModificationException",
+                "IllegalStateException: field accessed while borrowed",
+                "ConcurrentModificationException",
             ];
             let first = with_classes.stderr.lines().next();
             if !errors.iter().any(|error| first == Some(*error))
@@ -2190,7 +2190,7 @@ fn check_construction_seed(seed: u64, root: &Path, cache: &Path) -> Result<Endin
         }
         Some(property) => {
             let message = format!(
-                "panic: uninitialized property: '{}' of main::K was read before it was initialized",
+                "UninitializedPropertyAccessException: '{}' of main::K was read before it was initialized",
                 property
             );
             if outcome.status != Some(101) || outcome.stderr.lines().next() != Some(&message) {

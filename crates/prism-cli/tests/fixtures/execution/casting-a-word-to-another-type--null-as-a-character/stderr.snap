@@ -1,2 +1,2 @@
-panic: class cast: null cannot be cast to Char
+NullPointerException: null cannot be cast to non-null type Char
   at main.prism:10:13

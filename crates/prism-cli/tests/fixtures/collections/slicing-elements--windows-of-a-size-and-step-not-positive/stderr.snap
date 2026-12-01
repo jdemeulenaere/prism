@@ -1,2 +1,2 @@
-panic: IllegalArgumentException: Both size 0 and step 2 must be greater than zero.
+IllegalArgumentException: Both size 0 and step 2 must be greater than zero.
   at main.prism:8:13

@@ -783,7 +783,7 @@ A call of a function annotated `@TrackCaller`, or of a member that tracks its ca
 
 #### Scenario: A state written during composition is located at the program's write
 - **WHEN** `fun reset(s: MutableState<Int>) { s.value = 0 }` and `compose fun Bad(s: MutableState<Int>) { reset(s) }` are declared in `app/main.prism`, `s.value = 0` starting at line 7, column 35, and `fun main() { val s = mutableStateOf(1); val c = composition { Bad(s) } }` runs
-- **THEN** stderr is exactly `panic: state written during composition` and `  at app/main.prism:7:35`, each followed by a newline, and the exit status is 101: the write is a call of `MutableState.value#set` through the interface's table, which passes its location to `SnapshotMutableStateImpl`'s setter
+- **THEN** stderr is exactly `IllegalStateException: state written during composition` and `  at app/main.prism:7:35`, each followed by a newline, and the exit status is 101: the write is a call of `MutableState.value#set` through the interface's table, which passes its location to `SnapshotMutableStateImpl`'s setter
 
 ### Requirement: Small Allocations Come from a Per-Thread Pool
 The runtime's allocation functions MUST serve a request of 1 to 1,024 bytes aligned to at most 16 from the calling thread's pool: free lists of blocks by size class, every 16 bytes up to 256 and four classes per doubling above (320 to 1,024), carved from 64 KiB chunks obtained from the system, each holding blocks of one class. A block MUST be aligned to 16 and have no header: its free finds its class from the size it is given. Any other request MUST go to the system allocator.
@@ -1285,7 +1285,7 @@ An interface call MUST, in this order: take the descriptor from the header of th
 
 #### Scenario: A word that is no object of the interface
 - **WHEN** `interface Named { fun id(): Int }`, `interface Box<T> { fun get(): T }`, `class Todo` and `class Wrong : Box<Named> { override fun get(): Named = make() }` are declared, where a library test helper `make` returns a `Todo` through a conversion that is not checked, and `fun main() { val b: Box<Named> = Wrong(); println(b.get().id()) }` runs
-- **THEN** stderr is `panic: class cast: main::Todo cannot be cast to main::Named`, located at the call of `id`, and the exit status is 101: no function of `Todo` is called
+- **THEN** stderr is `ClassCastException: main::Todo cannot be cast to main::Named`, located at the call of `id`, and the exit status is 101: no function of `Todo` is called
 
 ### Requirement: Class and Interface Tests Compare Ids
 A test or cast to a class at a depth below 8 MUST compare the id at that index of the display of the operand's descriptor with the class's id; an operand that is a word MUST first be tested for 0, for bit 0 and for a zero directory word. A test to a class at depth 8 or more MUST call the runtime with the word, the id and the depth. A test to an interface MUST be the directory probe of an interface call. A passing cast MUST give the operand's word.
@@ -1436,7 +1436,7 @@ Raising an error MUST release, newest frame first, the set records of every shad
 
 #### Scenario: A raise from a drop hook during a raise
 - **WHEN** with `fun zero(): Int = 0`, `struct Bomb { val n: Int }` and `operator mut fun Bomb.drop() { println(n / zero()) }`, `fun main() { val b = Bomb(1); println(1 / zero()) }` runs with `--check-allocations`
-- **THEN** stderr holds the hook's `panic: division by zero` located in the hook, and the exit status is 101 with no allocation check
+- **THEN** stderr holds the hook's `ArithmeticException: / by zero` located in the hook, and the exit status is 101 with no allocation check
 
 ### Requirement: Runtime Entries Raise as Their Last Action
 A runtime entry that fails (the raise entries of run-time checks, a string's character, the state checks, and the composition's driving entries) MUST return through its own frames and raise only when no frame of the runtime holds anything, so that no frame of the runtime is left by a raise. An entry's symbol MUST have one address.
@@ -1468,7 +1468,7 @@ An error MUST be an object with the standard header, allocated by the runtime un
 
 #### Scenario: An error reported at a boundary is freed
 - **WHEN** the same test hands the error to the function that reports an uncaught error
-- **THEN** stderr holds `panic: division by zero` and `  at main.prism:3:9`, and the run reports no leak
+- **THEN** stderr holds `ArithmeticException: / by zero` and `  at main.prism:3:9`, and the run reports no leak
 
 ### Requirement: The Protected Call Is Written per Target
 The protected call and its resume MUST be written for each target the runtime is built for: aarch64 with Mach-O or ELF objects. Building the runtime for any other target MUST fail with a message naming the protected-call trampoline, never fall back to another mechanism.

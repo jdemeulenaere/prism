@@ -1,2 +1,2 @@
-panic: top-level value 'A' read during its own initialization
+IllegalStateException: top-level value 'A' read during its own initialization
   at main.prism:6:14

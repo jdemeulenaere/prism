@@ -2328,17 +2328,17 @@ fn an_index_outside_an_array_raises() {
         (
             "prism/test::read",
             2,
-            "panic: IndexOutOfBoundsException: Index 2 out of bounds for length 2\n",
+            "IndexOutOfBoundsException: Index 2 out of bounds for length 2\n",
         ),
         (
             "prism/test::read",
             -1,
-            "panic: IndexOutOfBoundsException: Index -1 out of bounds for length 2\n",
+            "IndexOutOfBoundsException: Index -1 out of bounds for length 2\n",
         ),
         (
             "prism/test::write",
             2,
-            "panic: IndexOutOfBoundsException: Index 2 out of bounds for length 2\n",
+            "IndexOutOfBoundsException: Index 2 out of bounds for length 2\n",
         ),
     ] {
         let address = program.function_address(symbol).expect("a slot");

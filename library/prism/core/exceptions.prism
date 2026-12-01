@@ -173,6 +173,7 @@ internal fun materializeRuntimeError(error: Any): Throwable {
         8 -> ConcurrentModificationException(msg)
         9 -> UnsupportedOperationException(msg)
         10 -> IllegalStateException(msg)
+        11 -> NullPointerException(msg)
         else -> RuntimeException(msg)
     }
     prism_rt_copy_error_location(e, error)

@@ -1,2 +1,2 @@
-panic: class cast: main::Size cannot be cast to main::Color
+ClassCastException: main::Size cannot be cast to main::Color
   at main.prism:13:13

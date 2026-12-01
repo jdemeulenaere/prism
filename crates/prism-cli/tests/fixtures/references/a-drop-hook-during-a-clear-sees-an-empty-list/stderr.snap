@@ -1,2 +1,2 @@
-panic: class cast: null cannot be cast to main::Item
+NullPointerException: null cannot be cast to non-null type main::Item
   at main.prism:11:37

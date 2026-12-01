@@ -133,7 +133,7 @@ A runtime error that reaches the program's entry, and a fatal one where it happe
 
 #### Scenario: Runtime error location
 - **WHEN** `app/main.prism` declares `fun zero(): Int = 0` on line 2 and `fun main() { val a = 1; println(a / zero()) }` on line 3, with `a / zero()` starting at column 33
-- **THEN** stderr is exactly `panic: division by zero` and `  at app/main.prism:3:33`, each followed by a newline
+- **THEN** stderr is exactly `ArithmeticException: / by zero` and `  at app/main.prism:3:33`, each followed by a newline
 
 #### Scenario: A composition misuse has no location
 - **WHEN** `import /prism/composer` and `fun main() { val c = startComposition { k -> endGroup(k) } }` run
@@ -144,7 +144,7 @@ Under `prism run --watch`, a runtime error that ends the run MUST be reported as
 
 #### Scenario: A runtime error under watch
 - **WHEN** `prism run --watch --edits edits app/main.prism` runs the program of "Runtime error location", with an edit script whose only step is `after exit` and fixes `zero` to return `1`
-- **THEN** stderr holds `panic: division by zero` and `  at app/main.prism:3:33`, then `watch: the program stopped with a runtime error; waiting for changes`, and the program runs again
+- **THEN** stderr holds `ArithmeticException: / by zero` and `  at app/main.prism:3:33`, then `watch: the program stopped with a runtime error; waiting for changes`, and the program runs again
 
 ### Requirement: Stack Overflow Is a Runtime Error
 A program whose calls nest deeper than its stack allows MUST raise the runtime error "stack overflow" at the declaration of the function being entered, which propagates as any raised error and leaves the stack usable afterwards. When the stack runs out inside drop, clone or equality glue the error MUST be fatal and have no location. A program MUST get a stack of the same size on every platform.
@@ -343,7 +343,7 @@ A string literal MUST evaluate to a string holding its decoded text. `a + b` MUS
 
 #### Scenario: An index out of range
 - **WHEN** `fun main() { val s = "abc"; println(s[0]); println(s[3]) }` runs
-- **THEN** stdout holds `a` and a newline, stderr holds `panic: string index 3 out of range for length 3` and the location of `s[3]`, and the exit status is 101
+- **THEN** stdout holds `a` and a newline, stderr holds `IndexOutOfBoundsException: Index 3 out of bounds for length 3` and the location of `s[3]`, and the exit status is 101
 
 ### Requirement: Scalars Convert to Text
 `x.toString()` of an `Int`, `Double`, `Bool` or `Char` MUST give a new string holding the text that `print(x)` writes.
@@ -715,7 +715,7 @@ A runtime error raised in a hook MUST end the program as any runtime error does 
 
 #### Scenario: A hook that divides by zero
 - **WHEN** with the `Noisy` of "Locals run their hooks in reverse order", `fun zero(): Int = 0`, `struct Bomb { val n: Int }` and `operator mut fun Bomb.drop() { println(n / zero()) }` are declared and `fun main() { val a = Noisy("a"); val b = Bomb(1); println("end") }` runs
-- **THEN** stdout is `end`, stderr holds `panic: division by zero` located at `n / zero()` in the hook, and the exit status is 101: `drop a` is never printed
+- **THEN** stdout is `end`, stderr holds `ArithmeticException: / by zero` located at `n / zero()` in the hook, and the exit status is 101: `drop a` is never printed
 
 #### Scenario: Exiting runs no hook
 - **WHEN** with that `Noisy`, `fun main() { val n = Noisy("n"); println("bye"); exitProcess(3) }` runs with `import /prism/system`
@@ -762,7 +762,7 @@ A runtime error raised by an instance MUST be reported at the location in the ge
 
 #### Scenario: Division by zero in an imported generic
 - **WHEN** `lib/math.prism` declares `public fun <T> ratio(x: T, a: Int, b: Int): Int = a / b` on line 2, with `a / b` starting at column 51, and `app/main.prism` imports `/lib/math` and declares `fun main() { println(ratio("x", 1, 0)) }`
-- **THEN** stderr is exactly `panic: division by zero` and `  at lib/math.prism:2:51`, each followed by a newline, and the exit status is 101
+- **THEN** stderr is exactly `ArithmeticException: / by zero` and `  at lib/math.prism:2:51`, each followed by a newline, and the exit status is 101
 
 ### Requirement: Calling a Function Value Runs Its Closure
 Calling a function value, also through references and boxes, MUST run the body of the closure, function or variant constructor it was made from, with the call's arguments, and give that body's result.
@@ -891,7 +891,7 @@ A runtime error raised by a closure's body MUST report the location of the faili
 
 #### Scenario: Division by zero in a closure
 - **WHEN** `app/main.prism` declares `fun run(f: () -> Int): Int = f()` on line 2 and `fun main() { val zero = 0; println(1); println(run { 10 / zero }) }` on line 3, with `10 / zero` starting at column 54
-- **THEN** `prism run app/main.prism` prints `1` to stdout, stderr is exactly `panic: division by zero` and `  at app/main.prism:3:54`, each followed by a newline, and the exit status is 101
+- **THEN** `prism run app/main.prism` prints `1` to stdout, stderr is exactly `ArithmeticException: / by zero` and `  at app/main.prism:3:54`, each followed by a newline, and the exit status is 101
 
 ### Requirement: Closures That Own Their Captures Keep Them
 A closure that owns its captures MUST keep the values it captured when it was built for as long as it lives, and each call MUST read those values, however many times it is called, wherever it is stored and after the function that built it has returned.
@@ -955,7 +955,7 @@ A program whose units and instances are loaded from the build cache MUST behave 
 
 #### Scenario: A runtime error in a cached instance
 - **WHEN** `lib/math.prism` declares `public fun <T> divide(x: T, n: Int): Int = 10 / n`, `app/main.prism` imports `/lib/math` and declares `fun main() { println(divide("a", 0)) }`, and `prism run app/main.prism` runs twice with the cache enabled
-- **THEN** both runs print the same `panic: division by zero` diagnostic located in `lib/math.prism` at `10 / n` to stderr and exit with status 101
+- **THEN** both runs print the same `ArithmeticException: / by zero` diagnostic located in `lib/math.prism` at `10 / n` to stderr and exit with status 101
 
 #### Scenario: Every executable fixture runs warm as cold
 - **WHEN** each executable fixture is run with `prism run --check-allocations` on an empty cache and then again on the cache that run filled
@@ -970,7 +970,7 @@ A runtime error raised by code of a library module MUST name its location by the
 
 #### Scenario: A division by zero inside a library module
 - **WHEN** a Rust test adds the library module `prism/test`, whose line 3 declares `public fun half(n: Int, d: Int): Int = n / d`, and a program importing `/prism/test` runs `fun main() { println(half(1, 0)) }`
-- **THEN** stderr holds `panic: division by zero` and `  at prism/test.prism:3:<column>`, the column of the division, and the exit status is 101
+- **THEN** stderr holds `ArithmeticException: / by zero` and `  at prism/test.prism:3:<column>`, the column of the division, and the exit status is 101
 
 ### Requirement: Receiver Lambdas Run as Closures Over Their Receiver
 A lambda with a receiver MUST run as a closure whose first parameter is the receiver: each call binds `this` to the receiver passed, by `f(r, a)`, `r.f(a)` or `f(a)`, reads and writes through it as through an extension's `this`, and frees what it owns as any closure does.
@@ -1124,7 +1124,7 @@ A conflicting access to a guarded field (references, "Writes of Guarded Fields A
 
 #### Scenario: Location of a conflicting write
 - **WHEN** `app/main.prism` declares `struct Bag { var items: List<String> }` and `fun clear(a: &Bag, b: &Bag) { for (s in a.items) { b.items = listOf() } }`, with `b.items` starting at line 9, column 52, and `main` calls `clear(bag, bag)`
-- **THEN** stderr is exactly `panic: field accessed while borrowed` and `  at app/main.prism:9:52`, each followed by a newline, and the exit status is 101
+- **THEN** stderr is exactly `IllegalStateException: field accessed while borrowed` and `  at app/main.prism:9:52`, each followed by a newline, and the exit status is 101
 
 #### Scenario: Model objects changed through references
 - **WHEN** a program declares `struct Todo { val id: Int, var title: String, var done: Bool }` and `fun Todo.toggle() { done = !done }`, `fun Todo.rename(t: String) { title = t }`, builds `val todos = listOf(Todo(1, "a", false), Todo(2, "b", false))`, runs `for (t in todos) { t.toggle() }`, `todos[1].rename("c")` and prints each item's title and `done` with `--check-allocations`
@@ -1132,7 +1132,7 @@ A conflicting access to a guarded field (references, "Writes of Guarded Fields A
 
 #### Scenario: A conflict in an event handler ends its accesses
 - **WHEN** `struct Bag { var items: List<String> }` is declared and a headless app remembers `Bag(listOf("a"))` as `bag` and composes `Button(onClick = { for (s in bag.items) { bag.items = listOf() } }) { Text("clear") }` and `Button(onClick = { bag.items = listOf("b", "c"); println(bag.items.size) }) { Text("set") }` under `--check-allocations`, with the script `click "clear"` and `click "set"`
-- **THEN** stdout is `2`, stderr holds `panic: field accessed while borrowed`, the location of the write in the loop and `  uncaught in an event handler`, once, and the exit status is 101: the access the loop held ended with its handler
+- **THEN** stdout is `2`, stderr holds `IllegalStateException: field accessed while borrowed`, the location of the write in the loop and `  uncaught in an event handler`, once, and the exit status is 101: the access the loop held ended with its handler
 
 ### Requirement: Shared Values Are Freed After Their Last Share
 A value in an `Rc` MUST be dropped exactly once, with its hooks, when its last share is dropped or right after the destruction in which that happens, wherever the shares are held (locals, fields, list elements, closures, nullables, top-level values), and its allocation freed. A cycle of shares MUST NOT be freed, and `--check-allocations` MUST report its allocations, its objects and the cycle.
@@ -1161,11 +1161,11 @@ A program assigning writable extension properties MUST run each assignment as on
 
 #### Scenario: Location of a write during composition
 - **WHEN** `main.prism` declares `val Count: MutableState<Int> = mutableStateOf(0)`, `fun bump() { Count.value = 1 }` and `compose fun Screen() { bump() }`, and `fun main() { val c = composition { Screen() } }` runs
-- **THEN** stderr is `panic: state written during composition` and `  at main.prism:` followed by the line and column of `Count.value = 1`, and the exit status is 101
+- **THEN** stderr is `IllegalStateException: state written during composition` and `  at main.prism:` followed by the line and column of `Count.value = 1`, and the exit status is 101
 
 #### Scenario: Location of a creation during composition
 - **WHEN** `app/main.prism` creates a state during a pass outside `remember` with `val s = mutableStateOf(0)` in a composable on line 10, `mutableStateOf(0)` starting at column 13
-- **THEN** stderr is exactly `panic: state created during composition outside remember` and `  at app/main.prism:10:13`, each followed by a newline, and the exit status is 101
+- **THEN** stderr is exactly `IllegalStateException: state created during composition outside remember` and `  at app/main.prism:10:13`, each followed by a newline, and the exit status is 101
 
 ### Requirement: Increments and Decrements Run as in Kotlin
 `x++` and `x--` MUST leave `x` one more or one less and give the value it had; `++x` and `--x` MUST give its new value. The target's place and its indices MUST be evaluated once, whether the target is a local, a field, a list element, an element written through `set`, or a property written through its setter. A postfix operator MUST read its target once: a property's getter, or the `get` of an element written through `set`, runs once.
@@ -1345,7 +1345,7 @@ A cast `e as T` of a word that does not hold a `T` MUST raise the runtime error 
 
 #### Scenario: Casting a word to another type
 - **WHEN** `struct Todo { val id: Int }` is declared and a `main` prints `before` and then runs `val x: Any = 'c'; println(x as Double)`, or `val y: Any? = null; println(y as Char)`, or `val z: Any = Rc(Todo(1)); println(z as Double)`, or `val w: Any = 1.5; println((w as Rc<Todo>).id)`
-- **THEN** stdout holds `before` and a newline, stderr holds `panic: class cast: Char cannot be cast to Double`, `panic: class cast: null cannot be cast to Char`, `panic: class cast: main::Todo cannot be cast to Double` or `panic: class cast: Double cannot be cast to Rc<main::Todo>` respectively, with the location of the cast, and the exit status is 101
+- **THEN** stdout holds `before` and a newline, stderr holds `ClassCastException: Char cannot be cast to Double`, `NullPointerException: null cannot be cast to non-null type Char`, `ClassCastException: main::Todo cannot be cast to Double` or `ClassCastException: Double cannot be cast to Rc<main::Todo>` respectively, with the location of the cast, and the exit status is 101
 
 #### Scenario: A cast to a nullable type accepts null
 - **WHEN** `fun main() { val y: Any? = null; val c = y as Char?; println(c == null); val d = y as? Double; println(d ?: 0.5) }` runs with `--check-allocations`
@@ -1482,7 +1482,7 @@ A checked read of a property that construction has not initialized MUST raise th
 
 #### Scenario: The error and its location
 - **WHEN** `main.prism` declares `class Greeting { val length: Int = size(); val text: String = "hello"; fun size(): Int = text.length }` on line 1 and `fun main() { println(Greeting().length) }` on line 2, and runs
-- **THEN** stdout is empty, stderr is `panic: uninitialized property: 'text' of main::Greeting was read before it was initialized` and `  at main.prism:1:` followed by the column of `text` in `size`, and the exit status is 101
+- **THEN** stdout is empty, stderr is `UninitializedPropertyAccessException: 'text' of main::Greeting was read before it was initialized` and `  at main.prism:1:` followed by the column of `text` in `size`, and the exit status is 101
 
 ### Requirement: Leak Reports Name Classes
 Under `--check-allocations`, an object of a class still live when `main` returns MUST be listed as `  <module>::<Class>, created at <file>:<line>:<column>: <count>`, the site being the construction expression that made it. Objects of classes that hold each other through properties MUST be listed as a cycle.
@@ -1510,7 +1510,7 @@ Until errors can be caught (`exceptions-surface`), `/` or `%` of any integer typ
 
 #### Scenario: Division by zero of a Long
 - **WHEN** `main.prism` imports `/prism/core` on line 1 and declares `fun zero(): Long = 0` on line 2 and `fun main() { println(7L % zero()) }` on line 3, with `7L % zero()` starting at column 22
-- **THEN** stderr is exactly `panic: division by zero` and `  at main.prism:3:22`, each followed by a newline, and the exit status is 101
+- **THEN** stderr is exactly `ArithmeticException: / by zero` and `  at main.prism:3:22`, each followed by a newline, and the exit status is 101
 
 ### Requirement: Conversions Between Number Types
 A conversion between integer types MUST keep the low bits of the value, sign-extending when it widens. An integer to `Float` or `Double` MUST give the nearest value, ties to even. `Float` or `Double` to `Int` or `Long` MUST truncate toward zero, giving `0` for NaN and the type's limit beyond it. `Float` to `Double` MUST be exact, and `Double` to `Float` the nearest value. None MUST raise a runtime error.
@@ -1590,7 +1590,7 @@ A test or cast to a class MUST pass for an object of that class or of a subclass
 
 #### Scenario: Failed casts down and to an interface
 - **WHEN** `main.prism` declares `interface Named`, `open class Shape`, `class Circle : Shape()` and `fun main() { val s: Shape = Shape(); val c = s as Circle }`, or the same with `val n = s as Named`, and runs
-- **THEN** stderr is `panic: class cast: main::Shape cannot be cast to main::Circle`, or `... to main::Named`, with the location of the cast, and the exit status is 101
+- **THEN** stderr is `ClassCastException: main::Shape cannot be cast to main::Circle`, or `... to main::Named`, with the location of the cast, and the exit status is 101
 
 ### Requirement: Objects of Subclasses Are Destroyed Whole
 Destroying an object of a class with a superclass MUST release what the superclass's properties hold, in declaration order from the outermost class down, then what its own hold, exactly once each, whichever units declare the classes and through whichever type the last reference was held. An object expression's object MUST also release its captures. A program whose objects form no cycle MUST pass `--check-allocations`.
@@ -1636,11 +1636,11 @@ A runtime error that is raised MUST return through the function that raised it a
 
 #### Scenario: An error leaves three functions
 - **WHEN** `fun zero(): Int = 0`, `fun inner(): Int { println("inner"); val n = 1 / zero(); println("lost"); return n }`, `fun middle(): Int { val n = inner(); println("lost"); return n }` and `fun main() { println("start"); println(middle()); println("lost") }` run with `--check-allocations`
-- **THEN** stdout is `start` and `inner`, stderr is `panic: division by zero` and the location of `1 / zero()`, and the exit status is 101
+- **THEN** stdout is `start` and `inner`, stderr is `ArithmeticException: / by zero` and the location of `1 / zero()`, and the exit status is 101
 
 #### Scenario: An error leaves a closure, a default generator and a top-level initializer
 - **WHEN** `fun zero(): Int = 0` is declared and a `main` prints `start` and then runs `apply { 1 / zero() }` with `fun apply(f: () -> Int): Int = f() + 1`, or calls `pick()` with `fun pick(n: Int = 1 / zero()): Int = n`, or prints `V` with `val V: Int = 1 / zero()`, each with `--check-allocations`
-- **THEN** each form prints `start`, writes `panic: division by zero` and the location of its division to stderr, and exits with status 101
+- **THEN** each form prints `start`, writes `ArithmeticException: / by zero` and the location of its division to stderr, and exits with status 101
 
 ### Requirement: A Raised Error Frees What Its Frames Hold
 Each function a raised error leaves MUST drop every value it holds there, exactly once and newest first, as a `return` at that point would: locals, temporaries, the arguments it owns, owned closure environments, boxes and shares, with their drop hooks. A value moved away before the error MUST NOT be dropped by it. A run that ends with an uncaught error MUST pass the allocation check.
@@ -1655,7 +1655,7 @@ Each function a raised error leaves MUST drop every value it holds there, exactl
 
 #### Scenario: Every kind of owner is freed
 - **WHEN** `struct Todo { val title: String }` and `fun zero(): Int = 0` are declared and `fun main() { val s = "a" + "b"; val xs = listOf("c" + "d", "e" + "f"); val h = Heap(Todo("g" + "h")); val r = Rc(Todo("i" + "j")); val r2 = r.clone(); val n: String? = "k" + "l"; val f: () -> Int = { r2.title.length }; println(f()); println(xs[2]) }` runs with `--check-allocations`
-- **THEN** stdout is `2`, stderr holds only `panic: list index 2 out of range for size 2` with its location, and the exit status is 101: nothing is reported as leaked or freed twice
+- **THEN** stdout is `2`, stderr holds only `IndexOutOfBoundsException: Index 2 out of bounds for length 2` with its location, and the exit status is 101: nothing is reported as leaked or freed twice
 
 #### Scenario: A value moved in one branch before the error
 - **WHEN** with that `Noisy`, `fun zero(): Int = 0`, `fun take(n: Noisy) {}` and `fun work(c: Bool): Int { val a = Noisy("a"); val b = Noisy("b"); if (c) take(a); return 1 / zero() }` are declared, and a `main` prints `work(true)`, or `work(false)`, with `--check-allocations`
@@ -1667,11 +1667,11 @@ Each function a raised error leaves MUST drop every value it holds there, exactl
 
 #### Scenario: An argument that raises beside a moved one
 - **WHEN** with that `Noisy`, `fun take(n: Noisy, k: Int): Int = k` and `fun main() { val xs = listOf(1); val a = Noisy("a"); println(take(a, xs[3])) }` run with `--check-allocations`
-- **THEN** stdout is `drop a`, stderr holds only `panic: list index 3 out of range for size 1` with its location, and the exit status is 101: `a` was still `main`'s when the element read failed
+- **THEN** stdout is `drop a`, stderr holds only `IndexOutOfBoundsException: Index 3 out of bounds for length 1` with its location, and the exit status is 101: `a` was still `main`'s when the element read failed
 
 #### Scenario: A closure that owns a capture built before a raising argument
 - **WHEN** `fun run(f: () -> Int, x: Int): Int = f() + x`, `fun boom(x: Int): Int = 10 / x` and `fun main() { val s = "abc" + "d"; println(run({ s.length }, boom(1))); val t = "abcd" + "e"; println(run({ t.length }, boom(0))) }` run with `--check-allocations`
-- **THEN** stdout is `14`, stderr holds only `panic: division by zero` with its location, and the exit status is 101: the closure holding `t` was freed once
+- **THEN** stdout is `14`, stderr holds only `ArithmeticException: / by zero` with its location, and the exit status is 101: the closure holding `t` was freed once
 
 #### Scenario: A value moved on one branch before a raising call
 - **WHEN** `fun take(s: String): Int = s.length`, `fun boom(x: Int): Int = 10 / x` and `fun f(c: Boolean, z: Int): Int { val s = "x" + "y"; var n = 0; if (c) n = take(s); return n + boom(z) }` are declared and `main` prints `f(true, 1)`, `f(false, 1)` and `f(true, 0)` with `--check-allocations`
@@ -1699,7 +1699,7 @@ Each function a raised error leaves MUST drop every value it holds there, exactl
 
 #### Scenario: A substring out of range is raised
 - **WHEN** with that `Noisy`, `fun cut(s: String, end: Int): String { val n = Noisy("cut"); return s.substring(1, end) }` and `fun main() { val m = Noisy("main"); val s = "ab" + "c"; println(cut(s, 3)); println(cut(s, 5)) }` run with `--check-allocations`
-- **THEN** stdout is `drop cut`, `bc`, `drop cut` and `drop main`, stderr holds only `panic: string range 1..5 out of range for length 3` and the location of the call, and the exit status is 101: the entry raised after freeing what it made, and the error object, released at `main`, is not reported
+- **THEN** stdout is `drop cut`, `bc`, `drop cut` and `drop main`, stderr holds only `IndexOutOfBoundsException: Range 1..5 out of bounds for length 3` and the location of the call, and the exit status is 101: the entry raised after freeing what it made, and the error object, released at `main`, is not reported
 
 #### Scenario: A superclass initializer that raises
 - **WHEN** `open class Base(d: Int)` initializes a `Part` property, then `val n: Int = 10 / d`, then another `Part`, `class Derived(d: Int) : Base(d)` adds a `Part` of its own, and `main` makes a thousand `Derived(1)` and then a `Derived(0)` under `--check-allocations`
@@ -1710,11 +1710,11 @@ The fatal errors MUST end the program where they happen, printed as "Runtime Err
 
 #### Scenario: An equals operator that raises inside a list search
 - **WHEN** `fun zero(): Int = 0`, `struct Key { val k: Int }` and `operator fun Key.equals(other: &Key): Bool = k / zero() == other.k` are declared and `fun main() { val s = "a" + "b"; val xs = listOf(Key(1)); val key = Key(1); println(xs.contains(key)); println("lost") }` runs with `--check-allocations`
-- **THEN** stdout is empty, stderr holds only `panic: division by zero` and the location of `k / zero()`, and the exit status is 101: `s` and `xs` are never freed and no leak is reported
+- **THEN** stdout is empty, stderr holds only `ArithmeticException: / by zero` and the location of `k / zero()`, and the exit status is 101: `s` and `xs` are never freed and no leak is reported
 
 #### Scenario: A clone hook that raises
 - **WHEN** `fun zero(): Int = 0`, `struct Tag : Clone { val n: Int }` and `operator fun Tag.clone(): Tag = Tag(n / zero())` are declared and `fun main() { val t = Tag(1); val u = t.clone(); println("lost") }` runs
-- **THEN** stderr holds `panic: division by zero` located in the hook, and the exit status is 101
+- **THEN** stderr holds `ArithmeticException: / by zero` located in the hook, and the exit status is 101
 
 ### Requirement: A Top-Level Initializer That Raises Runs Again
 When a top-level value's initializer raises, the value MUST stay uninitialized and the error MUST continue in the code whose read ran the initializer. The next read of the value MUST run the initializer again.
@@ -1728,14 +1728,14 @@ When `main` returns after an uncaught error was reported at a boundary where the
 
 #### Scenario: An app that reported an error and was closed
 - **WHEN** `fun zero(): Int = 0` is declared and a headless app composes `Button(onClick = { println(1 / zero()) }) { Text("boom") }`, calls `println("after")` once `runApp` returns, and runs under `--check-allocations` with the script `click "boom"`
-- **THEN** stdout is `after`, stderr holds `panic: division by zero`, its location and `  uncaught in an event handler`, and the exit status is 101
+- **THEN** stdout is `after`, stderr holds `ArithmeticException: / by zero`, its location and `  uncaught in an event handler`, and the exit status is 101
 
 ### Requirement: Injecting an Error
 `prism run --inject-error=<n>`, before the file, MUST make the n-th entry into a function of the program, counting `main`'s as the first, raise the runtime error `injected error` located at that function's declaration, and MUST change nothing else. `--inject-error=count` MUST run the program unchanged and then write `inject: <count> function entries` to stderr.
 
 #### Scenario: Injecting at the second entry
 - **WHEN** `fun size(s: String): Int = s.length` and `fun main() { val a = "x" + "y"; val n = size("p" + "q") }` run with `prism run --check-allocations --inject-error=2 main.prism`
-- **THEN** stderr is `panic: injected error` and the location of the declaration of `size`, and the exit status is 101: `size` freed its argument and `main` freed `a`
+- **THEN** stderr is `RuntimeException: injected error` and the location of the declaration of `size`, and the exit status is 101: `size` freed its argument and `main` freed `a`
 
 #### Scenario: Counting the entries
 - **WHEN** the same program runs with `--inject-error=count`
@@ -1768,7 +1768,7 @@ A value read from a property, parameter or result declared with a type parameter
 
 #### Scenario: A box of a pet read as a box of numbers
 - **WHEN** `class Box<T>(val value: T)` and `class Pet(val id: Int)` are declared and a `main` prints `before` and then runs `val any: Any = Box(Pet(1)); val b = any as Box<Int>; println(b.value + 1)`
-- **THEN** stdout holds `before` and a newline, stderr holds `panic: class cast: main::Pet cannot be cast to Int`, located at `b.value`, and the exit status is 101: the cast checked the class only
+- **THEN** stdout holds `before` and a newline, stderr holds `ClassCastException: main::Pet cannot be cast to Int`, located at `b.value`, and the exit status is 101: the cast checked the class only
 
 ### Requirement: Objects of a Generic Class Are Named Without Arguments
 The leak report, a failed cast and the default `toString()` MUST name an object of a generic class by the class alone, without type arguments, since none exists at run time.
@@ -1810,7 +1810,7 @@ A panic caught by a shim MUST be raised at the Prism call as the run-time error 
 
 #### Scenario: A panic with a formatted message
 - **WHEN** an exported function runs `panic!("no user {}", 7)` from `main`
-- **THEN** stderr is exactly `panic: RustPanicException: no user 7` and `  at <the call's location>`, and the status is 101
+- **THEN** stderr is exactly `RustPanicException: no user 7` and `  at <the call's location>`, and the status is 101
 
 #### Scenario: A panic whose payload is not text
 - **WHEN** an exported function runs `std::panic::panic_any(7)`

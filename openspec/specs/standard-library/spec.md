@@ -358,7 +358,7 @@ A library function or property accessor MAY be annotated `@TrackCaller`: its loc
 
 #### Scenario: An unremembered state located at the program's call
 - **WHEN** `compose fun Bad() { val s = mutableStateOf(0) }` is declared in `app/main.prism`, `mutableStateOf(0)` starting at line 6, column 29, and `fun main() { val c = composition { Bad() } }` runs
-- **THEN** stderr is exactly `panic: state created during composition outside remember` and `  at app/main.prism:6:29`, each followed by a newline, and the exit status is 101
+- **THEN** stderr is exactly `IllegalStateException: state created during composition outside remember` and `  at app/main.prism:6:29`, each followed by a newline, and the exit status is 101
 
 ### Requirement: Observable Reads
 A library getter returning a borrow MAY be annotated `@ObservableRead` (`E3002` in workspace files): its borrow stays valid until each composition that registered the read has ended a later pass, and moves to new storage when the value changes. `/prism/compose/runtime` MUST declare `public intrinsic fun <T> keepForReaders(value: T, record: Int)`, keeping `value` until each composition reading `record` has ended its next pass, after its releases, or dropping it at once without readers.

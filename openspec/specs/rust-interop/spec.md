@@ -80,7 +80,7 @@ A panic in an exported function MUST be caught by its shim and raised at the Pri
 
 #### Scenario: A panic in main
 - **WHEN** `main` calls an exported function that panics with `no such user`
-- **THEN** stderr is `panic: RustPanicException: no such user` and the location of the call, and the run ends with status 101 and no other output of Rust's
+- **THEN** stderr is `RustPanicException: no such user` and the location of the call, and the run ends with status 101 and no other output of Rust's
 
 #### Scenario: A panic in a click handler
 - **WHEN** an event handler calls an exported function that panics with `no such user`

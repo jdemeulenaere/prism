@@ -1,4 +1,4 @@
-panic: division by zero
+ArithmeticException: / by zero
   at app/main.prism:6:33
 watch: the program stopped with a runtime error; waiting for changes
 watch: running main again

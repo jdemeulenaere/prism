@@ -1,2 +1,2 @@
-panic: division by zero
+ArithmeticException: / by zero
   at main.prism:9:32

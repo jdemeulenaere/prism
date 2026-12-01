@@ -26,7 +26,7 @@ Every error the compiler reports MUST carry a code from the catalog below. A cod
 
 #### Scenario: Runtime errors carry no code
 - **WHEN** a running program raises a runtime error (see `execution`)
-- **THEN** it is reported as `panic: <message>` with its location, and, where the program goes on after it, a line `  uncaught in <where>` naming what the runtime was running (`ui`), without an `error[<code>]` header, because it is not a compiler error
+- **THEN** it is reported as `<Class>: <message>` (or `panic: <message>` for fatal errors) with its location, and, where the program goes on after it, a line `  uncaught in <where>` naming what the runtime was running (`ui`), without an `error[<code>]` header, because it is not a compiler error
 
 ### Requirement: Diagnostics Show Related Locations
 When a diagnostic has a label for its primary location or related locations, such as where a used value was moved, the CLI MUST render the primary location's snippet with its label, then each related location in source order with its own location line, snippet and label, then the diagnostic's notes and help lines.

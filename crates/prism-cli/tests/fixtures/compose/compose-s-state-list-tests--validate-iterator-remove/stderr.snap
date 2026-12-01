@@ -1,2 +1,2 @@
-panic: IllegalStateException
+IllegalStateException
   at prism/collections/array_list_iterator.prism:29:31

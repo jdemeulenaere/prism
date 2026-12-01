@@ -1,2 +1,2 @@
-panic: NoSuchElementException: Key b is missing in the map.
+NoSuchElementException: Key b is missing in the map.
   at main.prism:9:13

@@ -1,6 +1,6 @@
-panic: ConcurrentModificationException
+ConcurrentModificationException
   at main.prism:18:5
   uncaught in an event handler
-panic: ConcurrentModificationException
+ConcurrentModificationException
   at main.prism:18:5
   uncaught in an event handler

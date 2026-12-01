@@ -1,5 +1,5 @@
 reload: applied main.prism
-panic: division by zero
+ArithmeticException: / by zero
   at main.prism:15:13
   uncaught in a composable
 watch: main returned with status 101; waiting for changes

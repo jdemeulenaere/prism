@@ -1,2 +1,2 @@
-panic: IllegalArgumentException: Requested element count -1 is less than zero.
+IllegalArgumentException: Requested element count -1 is less than zero.
   at main.prism:8:13

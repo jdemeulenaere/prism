@@ -3126,7 +3126,11 @@ fn a_body_that_starts_raising_changes_no_hash() {
     let output = workspace.run(&["run", "--explain-cache", "app/main.prism"]);
     assert_eq!(output.status.code(), Some(101), "{}", report(&output));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("panic: division by zero\n"), "{}", stderr);
+    assert!(
+        stderr.contains("ArithmeticException: / by zero\n"),
+        "{}",
+        stderr
+    );
     let explained = run_explanation(&output);
     assert!(
         explained.contains(&"checked lib/math.prism".to_string()),

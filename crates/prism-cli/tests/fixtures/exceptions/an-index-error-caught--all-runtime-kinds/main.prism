@@ -91,4 +91,14 @@ fun main() {
     } catch (e: UninitializedPropertyAccessException) {
         println(e is RuntimeException)
     }
+    // 11. NullPointerException (null cast to non-null must NOT match ClassCastException)
+    try {
+        val n: Any? = null
+        val s = n as String
+        println(s)
+    } catch (e: ClassCastException) {
+        println("WRONG: caught as ClassCastException")
+    } catch (e: NullPointerException) {
+        println(e)
+    }
 }

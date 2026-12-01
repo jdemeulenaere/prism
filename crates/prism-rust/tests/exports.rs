@@ -179,10 +179,7 @@ fn a_panic_is_raised_at_the_prism_call() {
             let report = prism_runtime::errors::report_text(error);
             assert_eq!(
                 report,
-                format!(
-                    "panic: RustPanicException: {}\n  at ui/main.prism:3:5\n",
-                    message
-                )
+                format!("RustPanicException: {}\n  at ui/main.prism:3:5\n", message)
             );
             prism_runtime::prism_rt_object_release(error.0 as *mut u8);
         }

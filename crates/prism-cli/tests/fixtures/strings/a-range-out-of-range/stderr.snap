@@ -1,2 +1,2 @@
-panic: string range 2..5 out of range for length 3
+IndexOutOfBoundsException: Range 2..5 out of bounds for length 3
   at main.prism:8:13

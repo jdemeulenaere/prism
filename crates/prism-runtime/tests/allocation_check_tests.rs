@@ -404,6 +404,9 @@ fn an_error_reported_at_a_boundary_is_freed() {
         std::process::exit(prism_runtime::finish());
     }
     let (_, stderr, status) = run_child(name);
-    assert_eq!(stderr, "panic: division by zero\n  at main.prism:3:9\n");
+    assert_eq!(
+        stderr,
+        "ArithmeticException: / by zero\n  at main.prism:3:9\n"
+    );
     assert_eq!(status, Some(0));
 }

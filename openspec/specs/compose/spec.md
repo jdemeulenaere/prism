@@ -687,18 +687,18 @@ A write of a state or a change of a state list, run while a pass runs on the thr
 
 #### Scenario: A plain function writes during composition
 - **WHEN** `fun reset(s: MutableState<Int>) { s.value = 0 }` and `compose fun Bad(s: MutableState<Int>) { reset(s) }` are declared and `fun main() { val s = mutableStateOf(1); val c = composition { Bad(s) } }` runs
-- **THEN** stderr is `panic: state written during composition` and `  at main.prism:` followed by the line and column of `s.value = 0`, and the exit status is 101
+- **THEN** stderr is `IllegalStateException: state written during composition` and `  at main.prism:` followed by the line and column of `s.value = 0`, and the exit status is 101
 
 #### Scenario: A state list changed during a pass
 - **WHEN** `compose fun Bad(s: SnapshotStateList<Int>) { s.remove(1) }` (or `addAll`, `removeAll`, `retainAll`) is composed over `mutableStateListOf(1, 2)`
-- **THEN** stderr is `panic: state written during composition` at the check in `snapshot_state_list.prism`, the list is unchanged, and the exit status is 101
+- **THEN** stderr is `IllegalStateException: state written during composition` at the check in `snapshot_state_list.prism`, the list is unchanged, and the exit status is 101
 
 ### Requirement: State Created During a Pass Outside Remember Is a Runtime Error
 Creating a state while a pass runs, outside a `remember` calculation and outside a top-level value's initializer, MUST raise the runtime error `state created during composition outside remember`, at the call of `mutableStateOf`.
 
 #### Scenario: A plain function creates state during composition
 - **WHEN** `fun make(): MutableState<Int> = mutableStateOf(0)` and `compose fun Bad() { val s = make() }` are declared and `fun main() { val c = composition { Bad() } }` runs
-- **THEN** stderr is `panic: state created during composition outside remember` and the location of `mutableStateOf(0)`, and the exit status is 101
+- **THEN** stderr is `IllegalStateException: state created during composition outside remember` and the location of `mutableStateOf(0)`, and the exit status is 101
 
 ### Requirement: Side Effects Run After Their Pass
 `SideEffect(effect)`, whose `effect` is a function reference (`&() -> Unit`), MUST be a composable that queues `effect` each time a pass runs the call. After the pass ends and has released what it removed, the queued effects MUST run in the order they were queued, outside composition and as handlers of the composition, and the queue MUST then keep nothing; a closure given as an effect is kept by the group open at the call. An effect's writes MUST be recomposed by the next pass.
@@ -860,7 +860,7 @@ A hook that runs while a pass runs, for a value dropped in a composable body or 
 
 #### Scenario: A hook writing state during composition
 - **WHEN** `val Count: MutableState<Int> = mutableStateOf(0)`, `struct Bump { val n: Int }`, `operator mut fun Bump.drop() { Count.value += n }` and `compose fun Content() { val b = Bump(1) }` are declared, and `fun main() { val c = composition { Content() } }` runs
-- **THEN** stderr is `panic: state written during composition` and the location of `Count.value += n` in the hook, and the exit status is 101
+- **THEN** stderr is `IllegalStateException: state written during composition` and the location of `Count.value += n` in the hook, and the exit status is 101
 
 ### Requirement: Kept Arguments Are Compared by Address
 A skippable composable MUST keep each reference argument as its address, with no version, and each `Copy` or `String` argument by value, and a call MUST skip when each argument is the same as the kept one: equal by `==` for a `Copy` value or a string, and equal by address for a reference unless the caller says it is different, which it MUST say for a temporary or owned local, other than a string, that it moved into the composition and did not keep.
@@ -988,7 +988,7 @@ Keeping, comparing and releasing a kept temporary, closure or share MUST take ti
 
 #### Scenario: A state list changed while it is iterated
 - **WHEN** `fun main() { val s = mutableStateListOf(1, 2, 3); for (x in s) { if (x == 1) s.add(4) } }` runs
-- **THEN** stderr starts with `panic: ConcurrentModificationException`, and the exit status is 101
+- **THEN** stderr starts with `ConcurrentModificationException`, and the exit status is 101
 
 #### Scenario: Removing through the iterator tells the readers
 - **WHEN** `compose fun Count(s: SnapshotStateList<Int>) { println("count ${s.size}") }` is declared and `main` composes it over `mutableStateListOf(1, 2, 3)`, removes the even elements through `s.iterator()`'s `remove()` and prints what `recompose` returns
@@ -1083,11 +1083,11 @@ Starting a composition, setting its content and recomposing it MUST give the err
 
 #### Scenario: A composable that raises in a composition started by main
 - **WHEN** `fun zero(): Int = 0`, `compose fun Bad() { val s = remember { "a" + "b" }; println(1 / zero()) }` and `fun main() { val t = "c" + "d"; val c = composition { Bad() }; println("lost") }` run with `--check-allocations`
-- **THEN** stdout is empty, stderr holds only `panic: division by zero` and the location of `1 / zero()`, and the exit status is 101: the composition was disposed, and neither a composition nor an allocation is reported live
+- **THEN** stdout is empty, stderr holds only `ArithmeticException: / by zero` and the location of `1 / zero()`, and the exit status is 101: the composition was disposed, and neither a composition nor an allocation is reported live
 
 #### Scenario: A recomposition that raises
 - **WHEN** `val Count: MutableState<Int> = mutableStateOf(0)`, `compose fun Screen() { println(10 / (1 - Count.value)) }` and `fun main() { val c = composition { Screen() }; Count.value = 1; println(c.recompose()); println("lost") }` run with `--check-allocations`
-- **THEN** stdout is `10`, stderr holds only `panic: division by zero` and the location of the division, and the exit status is 101: `main`, on its way out, dropped the composition
+- **THEN** stdout is `10`, stderr holds only `ArithmeticException: / by zero` and the location of the division, and the exit status is 101: `main`, on its way out, dropped the composition
 
 ### Requirement: A Scope That Never Ended Recomposes With Its Enclosing Scope
 A restart scope that raised before it first ended has no restart function. Invalidating it MUST invalidate the nearest enclosing scope that has one, the root's content at the latest.

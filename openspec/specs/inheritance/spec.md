@@ -159,7 +159,7 @@ While a superclass's construction runs, the object MUST already be an object of 
 
 #### Scenario: An override reading an object early
 - **WHEN** `class Pet(val id: Int)`, `open class Base { val first: Int = pet().id; open fun pet(): Pet = Pet(1) }` and `class Derived : Base() { val own: Pet = Pet(2); override fun pet(): Pet = own }` are declared and `fun main() { println(Derived().first) }` runs
-- **THEN** stderr is `panic: uninitialized property: 'own' of main::Derived was read before it was initialized`, located in `pet` of `Derived`, and the exit status is 101
+- **THEN** stderr is `UninitializedPropertyAccessException: 'own' of main::Derived was read before it was initialized`, located in `pet` of `Derived`, and the exit status is 101
 
 ### Requirement: The Members of Any Can Be Overridden
 Every class MUST have the open members `equals(other: Any?): Boolean`, `hashCode(): Int` and `toString(): String` of `Any`, with identity, the identity hash and `<class>@<hash>` as their inherited bodies. A class MAY override each, and `super` MUST reach the inherited one. An override MUST be what `print`, `println`, string templates and a call through `Any` or an interface run.

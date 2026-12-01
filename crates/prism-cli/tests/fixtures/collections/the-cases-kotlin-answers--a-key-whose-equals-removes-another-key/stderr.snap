@@ -1,2 +1,2 @@
-panic: ConcurrentModificationException
+ConcurrentModificationException
   at prism/collections/hash_map.prism:128:48

@@ -404,14 +404,13 @@ impl Site {
             | Site::TopLevel
             | Site::Default
             | Site::Thunk
-            | Site::GenericOverride => "panic: division by zero",
-            Site::Element | Site::Insert | Site::RemoveAt => {
-                "panic: IndexOutOfBoundsException: Index "
-            }
-            Site::Cast => "panic: ",
-            Site::Substring | Site::Character => "panic: ",
-            Site::NumberFormat => "panic: number format: \"1x\"",
-            Site::EarlyRead => "panic: uninitialized property",
+            | Site::GenericOverride => "ArithmeticException: / by zero",
+            Site::Element | Site::Insert | Site::RemoveAt => "IndexOutOfBoundsException: Index ",
+            Site::Cast => "ClassCastException: ",
+            Site::Substring => "IndexOutOfBoundsException: Range ",
+            Site::Character => "IndexOutOfBoundsException: Index ",
+            Site::NumberFormat => "NumberFormatException: For input string: \"1x\"",
+            Site::EarlyRead => "UninitializedPropertyAccessException:",
             Site::Overflow => "panic: stack overflow",
         }
     }

@@ -334,11 +334,11 @@ mod tests {
             // `Long` reached as a `Comparable<Int>` is no `Int`.
             assert_eq!(
                 call(compare_int, int(1), a),
-                "panic: class cast: Long cannot be cast to Int\n"
+                "ClassCastException: Long cannot be cast to Int\n"
             );
             assert_eq!(
                 call(compare_string, word(&strings[0]), int(1)),
-                "panic: class cast: Int cannot be cast to String\n"
+                "ClassCastException: Int cannot be cast to String\n"
             );
             for word in [a, b, c].into_iter().chain(doubles) {
                 prism_rt_word_release(word);

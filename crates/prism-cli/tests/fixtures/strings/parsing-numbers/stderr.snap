@@ -1,2 +1,2 @@
-panic: number format: "x"
+NumberFormatException: For input string: "x"
   at main.prism:12:13

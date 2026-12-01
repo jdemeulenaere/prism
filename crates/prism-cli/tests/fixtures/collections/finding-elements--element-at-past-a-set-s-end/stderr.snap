@@ -1,2 +1,2 @@
-panic: IndexOutOfBoundsException: Collection doesn't contain element at index 5.
+IndexOutOfBoundsException: Collection doesn't contain element at index 5.
   at main.prism:8:13

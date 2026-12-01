@@ -1,2 +1,2 @@
-panic: NoSuchElementException: List is empty.
+NoSuchElementException: List is empty.
   at main.prism:11:13

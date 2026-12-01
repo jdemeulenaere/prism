@@ -1157,9 +1157,8 @@ mod tests {
         let report = crate::errors::report_text(error);
         crate::object::prism_rt_object_release(error.0 as *mut u8);
         report
-            .strip_prefix("panic: class cast: ")
-            .and_then(|detail| detail.strip_suffix('\n'))
-            .expect("a class cast's report")
+            .strip_suffix('\n')
+            .expect("a cast error's report")
             .to_string()
     }
 
@@ -1176,11 +1175,11 @@ mod tests {
         unsafe {
             assert_eq!(
                 class_cast_detail(0, null, "Char"),
-                "null cannot be cast to Char"
+                "NullPointerException: null cannot be cast to non-null type Char"
             );
             assert_eq!(
                 class_cast_detail(prism_object::word::narrow(CHAR, 99), null, "Double"),
-                "Char cannot be cast to Double"
+                "ClassCastException: Char cannot be cast to Double"
             );
             assert_eq!(
                 class_cast_detail(
@@ -1188,37 +1187,37 @@ mod tests {
                     &TICKET,
                     "Rc<main::Ticket>"
                 ),
-                "Boolean cannot be cast to Rc<main::Ticket>"
+                "ClassCastException: Boolean cannot be cast to Rc<main::Ticket>"
             );
             let double = prism_rt_box_double(1.5, no_site);
             assert_eq!(
                 class_cast_detail(double, &TICKET, "Rc<main::Ticket>"),
-                "Double cannot be cast to Rc<main::Ticket>"
+                "ClassCastException: Double cannot be cast to Rc<main::Ticket>"
             );
             let ticket = object::allocate(&TICKET, no_site) as u64;
             assert_eq!(
                 class_cast_detail(ticket, null, "Double"),
-                "main::Ticket cannot be cast to Double"
+                "ClassCastException: main::Ticket cannot be cast to Double"
             );
             // An object of a type a reload changed: the same name, another definition.
             assert_eq!(
                 class_cast_detail(ticket, &CHANGED_TICKET, "Rc<main::Ticket>"),
-                "main::Ticket of another definition cannot be cast to Rc<main::Ticket>"
+                "ClassCastException: main::Ticket of another definition cannot be cast to Rc<main::Ticket>"
             );
             // A box is not another definition of the share's contents that has its name.
             let integer = prism_rt_box_long(7, no_site);
             assert_eq!(
                 class_cast_detail(integer, &INT_CONTENTS, "Rc<Int>"),
-                "Long cannot be cast to Rc<Int>"
+                "ClassCastException: Long cannot be cast to Rc<Int>"
             );
             // An immediate of an id nothing is published for, and a wide immediate.
             assert_eq!(
                 class_cast_detail(prism_object::word::narrow(9, 1), null, "Char"),
-                "an unknown value cannot be cast to Char"
+                "ClassCastException: an unknown value cannot be cast to Char"
             );
             assert_eq!(
                 class_cast_detail(0b111, null, "Char"),
-                "an unknown value cannot be cast to Char"
+                "ClassCastException: an unknown value cannot be cast to Char"
             );
             for word in [double, ticket, integer] {
                 prism_rt_word_release(word);

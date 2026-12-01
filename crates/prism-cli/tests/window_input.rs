@@ -681,7 +681,7 @@ fn parent() -> Vec<String> {
         outcome,
         outcome.status == Some(101)
             && outcome.stdout.is_empty()
-            && outcome.stderr.contains("panic: division by zero"),
+            && outcome.stderr.contains("ArithmeticException: / by zero"),
         "a runtime error in a handler ends the program with status 101"
     );
 

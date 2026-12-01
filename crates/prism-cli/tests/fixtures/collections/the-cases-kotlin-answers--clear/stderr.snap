@@ -1,2 +1,2 @@
-panic: ConcurrentModificationException
+ConcurrentModificationException
   at main.prism:8:5

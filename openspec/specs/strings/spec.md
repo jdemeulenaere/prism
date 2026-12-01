@@ -18,7 +18,7 @@ What a `String` is and does: an immutable, shared sequence of UTF-16 units with 
 
 #### Scenario: An index past the last unit
 - **WHEN** `fun main() { val s = "🚀"; println(s[1] == '\uDE80'); println(s[2]) }` runs
-- **THEN** stdout holds `true`, stderr holds `panic: string index 2 out of range for length 2` and the location of `s[2]`, and the exit status is 101
+- **THEN** stdout holds `true`, stderr holds `IndexOutOfBoundsException: Index 2 out of bounds for length 2` and the location of `s[2]`, and the exit status is 101
 
 ### Requirement: A Char Is One UTF-16 Unit
 A `Char` MUST be one UTF-16 unit, from 0 to 65,535, and MAY be a surrogate. Two `Char`s MUST be equal and ordered by their unit. The text form of a `Char`, in `print`, a template and `toString()`, MUST be the UTF-8 encoding of its unit; a surrogate printed on its own MUST be written as U+FFFD.
@@ -105,7 +105,7 @@ A string whose text would be longer than 2,147,483,647 bytes MUST NOT be made, w
 
 #### Scenario: A range out of range
 - **WHEN** `fun main() { val s = "abc"; println(s.substring(1, 3)); println(s.substring(2, 5)) }` runs
-- **THEN** stdout holds `bc`, stderr holds `panic: string range 2..5 out of range for length 3` and the location of the call, and the exit status is 101
+- **THEN** stdout holds `bc`, stderr holds `IndexOutOfBoundsException: Range 2..5 out of bounds for length 3` and the location of the call, and the exit status is 101
 
 ### Requirement: Searching a String
 `s.indexOf(x, startIndex, ignoreCase)` and `s.lastIndexOf(x, startIndex, ignoreCase)`, for a `String` or a `Char` `x`, MUST give the unit offset of the first occurrence at or after `startIndex`, or of the last at or before it, or -1. `startIndex` defaults to 0, or to the last index, and is coerced into range; `ignoreCase` defaults to `false`. `contains(x, ignoreCase)` MUST be `indexOf(x, 0, ignoreCase) >= 0`. An empty string is found at `startIndex`.
@@ -169,7 +169,7 @@ With `ignoreCase`, two units that do not match MUST be compared again, as the JV
 
 #### Scenario: A negative repeat
 - **WHEN** `fun main() { println("ab".repeat(-1)) }` runs
-- **THEN** stderr holds `panic: repeat count -1 is less than zero` and the location of the call, and the exit status is 101
+- **THEN** stderr holds `IllegalArgumentException: repeat count -1 is less than zero` and the location of the call, and the exit status is 101
 
 ### Requirement: Characters by Position
 `getOrNull(i)` MUST be the unit at `i` or `null` out of range. `first()` and `last()` MUST be the first and last units, and a located runtime error on an empty string; `firstOrNull()` and `lastOrNull()` give `null` there. `lastIndex` MUST be `length - 1` and `indices` the range `0..<length`.
@@ -183,7 +183,7 @@ With `ignoreCase`, two units that do not match MUST be compared again, as the JV
 
 #### Scenario: Parsing numbers
 - **WHEN** `fun main() { println("42".toIntOrNull() ?: -1); println("-7".toInt()); println("4x".toIntOrNull() == null); println("".toIntOrNull() == null); println("1.5e2".toDoubleOrNull() ?: 0.0); println(" 1".toIntOrNull() == null); println("x".toInt()) }` runs
-- **THEN** stdout holds `42`, `-7`, `true`, `true`, `150.0` and `true`, stderr holds `panic: number format: "x"` and the location of the call, and the exit status is 101
+- **THEN** stdout holds `42`, `-7`, `true`, `true`, `150.0` and `true`, stderr holds `NumberFormatException: For input string: "x"` and the location of the call, and the exit status is 101
 
 ### Requirement: Digits of Other Scripts
 A digit of `toIntOrNull()` and `toInt()` MUST be any unit the JVM's `Character.digit(c, 10)` reads, as Kotlin's: the ASCII digits and the other decimal digits of the Basic Multilingual Plane.

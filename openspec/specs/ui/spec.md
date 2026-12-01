@@ -448,7 +448,7 @@ A measure policy MUST run during layout, outside any pass, as a handler of the a
 
 #### Scenario: A policy divides by zero
 - **WHEN** a headless app of 400 × 300 composes `Layout(content = { }) { measurables, constraints -> val zero = constraints.minWidth; layout(constraints.maxWidth / zero, 0) { } }` and no script
-- **THEN** stderr starts with `panic: division by zero`, names the division's location in `main.prism` and ends with `  uncaught in a measurement`, `runApp` returns, and the exit status is 101
+- **THEN** stderr starts with `ArithmeticException: / by zero`, names the division's location in `main.prism` and ends with `  uncaught in a measurement`, `runApp` returns, and the exit status is 101
 
 ### Requirement: Measure Policy Misuse
 Calling `measure` or `layout` outside the measurement of the node they name, calling `layout` twice in one measurement, and placing a child outside its parent's placement block or before measuring it MUST end the program with `ui misuse: a measurable was measured outside its parent's measure policy`, `ui misuse: layout was called outside its node's measurement`, `ui misuse: layout was called twice in one measurement` and `ui misuse: a placeable was placed outside its parent's placement`.
@@ -761,7 +761,7 @@ A runtime error raised by reloaded code, during the pass after the reload or lat
 
 #### Scenario: Reloaded code divides by zero
 - **WHEN** the counter screen, run headless under `--watch`, gets the script `click "+"`, then an edit whose `Counter` body prints `10 / (c.value - 1)`, then `dump`
-- **THEN** stderr holds `panic: division by zero` with its location and `  uncaught in a composable`, the dump holds the text node reading `Count: 1`, since the scope that raised kept what it showed, and the session exits with status 101
+- **THEN** stderr holds `ArithmeticException: / by zero` with its location and `  uncaught in a composable`, the dump holds the text node reading `Count: 1`, since the scope that raised kept what it showed, and the session exits with status 101
 
 ### Requirement: Event Scripts Can Edit Files Under Watch
 Under `prism run --watch`, the event script command `edit <target> <replacement>` MUST make the session read `<target>` as the content of `<replacement>`, both relative to the script's directory, as an edit script's `edit` does. Consecutive `edit` commands MUST form one reload, applied before the next command runs. Without `--watch`, `edit` MUST be a script error with status 1.
@@ -956,7 +956,7 @@ When an event handler returns an error, `runApp` MUST report it as an uncaught e
 
 #### Scenario: A click that divides by zero
 - **WHEN** `fun zero(): Int = 0` is declared and a headless app remembers `mutableStateOf(0)` as `count` and composes, in a `Column`, `Text("Count: ${count.value}")`, `Button(onClick = { count.value = count.value + 10 / zero() }) { Text("boom") }` and `Button(onClick = { count.value = count.value + 1 }) { Text("+") }`, under `--check-allocations` with the script `click "+"`, `click "boom"`, `click "+"` and `dump`
-- **THEN** the dump holds the text node reading `Count: 2`, stderr is `panic: division by zero`, the location of `10 / zero()` and `  uncaught in an event handler`, and the exit status is 101
+- **THEN** the dump holds the text node reading `Count: 2`, stderr is `ArithmeticException: / by zero`, the location of `10 / zero()` and `  uncaught in an event handler`, and the exit status is 101
 
 #### Scenario: What a handler wrote before its error stays
 - **WHEN** the `boom` handler of that app is `{ count.value = 5; val s = "a" + "b"; println(s.length / zero()) }` and the script is `click "boom"` and `dump`
@@ -983,7 +983,7 @@ When a pass of the app's composition raises, or one of its side effects does, `r
 
 #### Scenario: A recomposition that raises keeps the old content
 - **WHEN** a headless app remembers `mutableStateOf(0)` as `n` and composes, in a `Column`, `Text("a ${n.value}")`, `Text("b ${10 / (2 - n.value)}")`, `Text("c ${n.value}")` and `Button(onClick = { n.value += 1 }) { Text("+") }`, under `--check-allocations` with the script `click "+"`, `click "+"`, `dump`, `click "+"` and `dump`
-- **THEN** the first dump holds the text nodes reading `a 2`, `b 10` and `c 1`, the second `a 3`, `b -10` and `c 3`, stderr holds `panic: division by zero`, its location and `  uncaught in a composable`, once, and the exit status is 101
+- **THEN** the first dump holds the text nodes reading `a 2`, `b 10` and `c 1`, the second `a 3`, `b -10` and `c 3`, stderr holds `ArithmeticException: / by zero`, its location and `  uncaught in a composable`, once, and the exit status is 101
 
 #### Scenario: A first composition that raises shows what it composed
 - **WHEN** `fun zero(): Int = 0` is declared and a headless app composes `Column { Text("shown"); Text("${1 / zero()}"); Text("never") }` under `--check-allocations` with the script `dump`
@@ -991,7 +991,7 @@ When a pass of the app's composition raises, or one of its side effects does, `r
 
 #### Scenario: A recomposition that raises after replacing a click handler
 - **WHEN** a headless app remembers `mutableStateOf(0)` as `clicks`, sets `val label = "clicked " + clicks.value.toString()`, and composes, in a `Column`, `Text(label)` and a `Box` whose modifier is `Modifier.clickable(onClick = { println(label); clicks.value = clicks.value + 1 }).padding((10 / (2 - clicks.value)).dp)` holding `Text("go")`, under `--check-allocations` with the script `click "go"` three times and `dump`
-- **THEN** stdout is `clicked 0`, `clicked 1` and `clicked 1` before the dump, whose text reads `clicked 3`, stderr holds `panic: division by zero`, its location and `  uncaught in a composable`, once, and the exit status is 101: the pass that raised registered a new handler for the box and replaced the old one, which the box's modifier of the pass before still names, so the group keeps the old handler until it next ends in a pass that does not raise, as it keeps a replaced slot
+- **THEN** stdout is `clicked 0`, `clicked 1` and `clicked 1` before the dump, whose text reads `clicked 3`, stderr holds `ArithmeticException: / by zero`, its location and `  uncaught in a composable`, once, and the exit status is 101: the pass that raised registered a new handler for the box and replaced the old one, which the box's modifier of the pass before still names, so the group keeps the old handler until it next ends in a pass that does not raise, as it keeps a replaced slot
 
 #### Scenario: A side effect that raises
 - **WHEN** `fun zero(): Int = 0` is declared and a headless app composes `SideEffect { println(1 / zero()) }` and `Text("shown")` with the script `dump`
@@ -1013,7 +1013,7 @@ After a reload that changes the body of a composable whose scope raised, the nex
 
 #### Scenario: Fixing a composable that raised
 - **WHEN** the counter screen, run headless under `--watch`, gets the script `click "+"`, then an edit whose `Counter` body prints `10 / (c.value - 1)` before its `Column`, then an edit that removes that line, then `dump`
-- **THEN** stderr holds `panic: division by zero` with its location and `  uncaught in a composable`, once, the dump holds the text node reading `Count: 1`, and the session exits with status 101
+- **THEN** stderr holds `ArithmeticException: / by zero` with its location and `  uncaught in a composable`, once, the dump holds the text node reading `Count: 1`, and the session exits with status 101
 
 ### Requirement: Measurables and Placeables Are Their Nodes' Objects
 `Measurable` MUST be an interface and `Placeable` an abstract class, as Compose's, implemented by one object per node and per layout step of its chain, made when the node is created or its chain set and kept by the node; `measure` MUST return that object with its new size. A policy's list MUST be its node's ("A Node Keeps Its Children's List"), so that a layout pass allocates nothing.

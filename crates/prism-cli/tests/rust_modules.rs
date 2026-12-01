@@ -162,7 +162,7 @@ fn a_panic_in_main_with_a_compiled_crate() {
     assert_eq!(stdout(&output), "before\n");
     let errors = stderr(&output);
     assert!(
-        errors.ends_with("panic: RustPanicException: no such user\n  at ui/panic.prism:8:5\n"),
+        errors.ends_with("RustPanicException: no such user\n  at ui/panic.prism:8:5\n"),
         "{}",
         errors
     );
@@ -181,8 +181,7 @@ fn a_panic_whose_payload_is_not_text_with_a_compiled_crate() {
         &cache,
     );
     assert!(
-        stderr(&output)
-            .ends_with("panic: RustPanicException: Box<dyn Any>\n  at ui/edge.prism:8:17\n"),
+        stderr(&output).ends_with("RustPanicException: Box<dyn Any>\n  at ui/edge.prism:8:17\n"),
         "{}",
         stderr(&output)
     );
@@ -195,9 +194,8 @@ fn a_value_out_of_a_rust_types_range_with_a_compiled_crate() {
     let cache = temporary("range");
     let output = prism(&echo(), &["run", "ui/negative.prism"], &cache);
     assert!(
-        stderr(&output).ends_with(
-            "panic: RustPanicException: -1 is not a usize\n  at ui/negative.prism:7:13\n"
-        ),
+        stderr(&output)
+            .ends_with("RustPanicException: -1 is not a usize\n  at ui/negative.prism:7:13\n"),
         "{}",
         stderr(&output)
     );
@@ -400,7 +398,7 @@ fn a_panic_in_a_click_handler_with_a_compiled_crate() {
     );
     assert!(
         stderr(&output).ends_with(
-            "panic: RustPanicException: no such user\n  at ui/click.prism:20:17\n  uncaught in an event handler\n"
+            "RustPanicException: no such user\n  at ui/click.prism:20:17\n  uncaught in an event handler\n"
         ),
         "{}",
         stderr(&output)

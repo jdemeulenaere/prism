@@ -93,6 +93,9 @@ const HOLDS_STRING: u32 = 4;
 /// `words[0]` is a count that is less than zero, and `words[1]` says what it counted
 /// ([`crate::string::library::NegativeCount`]).
 const NEGATIVE_COUNT: u32 = 8;
+/// A cast or unbox of `null` to a non-null type whose name is in `text` (`NullPointerException:
+/// null cannot be cast to non-null type <T>`, D5 of `exceptions-surface`).
+const NULL_CAST: u32 = 16;
 
 /// The descriptor's drop entry: releases the string an error holds.
 ///
@@ -536,6 +539,16 @@ pub(crate) unsafe fn class_cast_error(
     name_length: usize,
     location: *const Location,
 ) -> ErrorWord {
+    if word == 0 {
+        return make(
+            PanicKind::NullPointer,
+            NULL_CAST,
+            name,
+            name_length,
+            [0; 2],
+            location,
+        );
+    }
     let (flags, found) = if prism_object::word::is_reference(word) {
         let held = (*ObjectHeader::of(word as *mut u8)).descriptor;
         let mut flags = FOUND_REFERENCE;
@@ -584,10 +597,11 @@ pub unsafe fn kind_of(word: ErrorWord) -> PanicKind {
     PanicKind::from_code(error.kind).unwrap_or(PanicKind::Unreachable)
 }
 
-/// The report of the error `word` refers to: for a `RuntimeError`, `panic: <message>` (until
-/// Task 5.1 converts older messages to Kotlin's form) and its location; for a thrown `Throwable`
-/// object, its `toString()` (called behind a protected call, falling back to its simple class
-/// name if `toString()` raises) and its recorded construction location (`exceptions-surface`, D5).
+/// The report of the error `word` refers to: for a catchable `RuntimeError`, `<Class>: <message>`
+/// (or `<Class>`) matching `materializeRuntimeError(err).toString()` and its location; for a fatal
+/// `RuntimeError`, `panic: <message>` and its location; for a thrown `Throwable` object, its
+/// `toString()` (called behind a protected call, falling back to its simple class name if
+/// `toString()` raises) and its recorded construction location (`exceptions-surface`, D5).
 ///
 /// # Safety
 ///
@@ -684,74 +698,157 @@ unsafe fn throwable_to_string_protected(
     rendered
 }
 
-unsafe fn report_runtime_error(word: ErrorWord) -> String {
-    let error = &*(word.0 as *const RuntimeError);
-    let kind = PanicKind::from_code(error.kind).unwrap_or(PanicKind::Unreachable);
-    let static_text = text(error.text, error.text_length);
-    let detail = match kind {
-        PanicKind::StringIndexOutOfRange => format!(
-            "{} out of range for length {}",
-            error.words[0] as i64, error.words[1] as i64
-        ),
-        PanicKind::StringRangeOutOfRange => format!(
-            "{}..{} out of range for length {}",
-            (error.words[0] >> 32) as u32 as i32,
-            error.words[0] as u32 as i32,
-            error.words[1] as u32 as i32
-        ),
-        PanicKind::IllegalArgument if error.flags & NEGATIVE_COUNT != 0 => {
+/// The Kotlin exception simple class name displayed for a catchable `RuntimeError` kind, or `None`
+/// for fatal kinds that keep the `panic: <message>` format (D5 and D6 of `exceptions-surface`).
+const fn runtime_error_display_class(kind: PanicKind) -> Option<&'static str> {
+    match kind {
+        PanicKind::DivisionByZero => Some("ArithmeticException"),
+        PanicKind::NullPointer => Some("NullPointerException"),
+        PanicKind::StringIndexOutOfRange
+        | PanicKind::StringRangeOutOfRange
+        | PanicKind::IndexOutOfBounds => Some("IndexOutOfBoundsException"),
+        PanicKind::ClassCast => Some("ClassCastException"),
+        PanicKind::UninitializedProperty => Some("UninitializedPropertyAccessException"),
+        PanicKind::IllegalArgument => Some("IllegalArgumentException"),
+        PanicKind::NumberFormat => Some("NumberFormatException"),
+        PanicKind::NoSuchElement => Some("NoSuchElementException"),
+        PanicKind::ConcurrentModification => Some("ConcurrentModificationException"),
+        PanicKind::UnsupportedOperation => Some("UnsupportedOperationException"),
+        PanicKind::IllegalState
+        | PanicKind::ValueReadDuringInitialization
+        | PanicKind::StateWrittenDuringComposition
+        | PanicKind::StateCreatedDuringComposition
+        | PanicKind::FieldAccessedWhileBorrowed => Some("IllegalStateException"),
+        PanicKind::Injected => Some("RuntimeException"),
+        PanicKind::NoWhenBranchMatched => Some("NoWhenBranchMatchedException"),
+        PanicKind::RustPanic => Some("RustPanicException"),
+        PanicKind::StackOverflow
+        | PanicKind::OutOfMemory
+        | PanicKind::CompositionMisuse
+        | PanicKind::UiMisuse
+        | PanicKind::EventScriptFailed
+        | PanicKind::DisplayFailed
+        | PanicKind::Unreachable
+        | PanicKind::UnlinkedFunction
+        | PanicKind::TopLevelValueDropped => None,
+    }
+}
+
+/// Formats Kotlin's detail message (without the `<Class>: ` prefix) for a catchable
+/// [`RuntimeError`], shared by [`report_runtime_error`] and [`prism_rt_runtime_error_message`] so
+/// an uncaught report's first line matches `materializeRuntimeError(err).toString()` byte-for-byte
+/// (D5 of `exceptions-surface`).
+unsafe fn runtime_error_detail_message(record: &RuntimeError, kind: PanicKind) -> Option<String> {
+    let static_text = text(record.text, record.text_length);
+    let held_non_empty = || -> Option<String> {
+        let view = crate::string::StringView::of(record.words[0] as *const u8);
+        if view.length() == 0 {
+            None
+        } else {
+            Some(view.to_text().into_owned())
+        }
+    };
+    match kind {
+        PanicKind::DivisionByZero => Some("/ by zero".to_string()),
+        PanicKind::NullPointer if record.flags & NULL_CAST != 0 => Some(format!(
+            "null cannot be cast to non-null type {}",
+            static_text
+        )),
+        PanicKind::NullPointer if record.flags & HOLDS_STRING != 0 => held_non_empty(),
+        PanicKind::NullPointer => (!static_text.is_empty()).then(|| static_text.into_owned()),
+        PanicKind::IndexOutOfBounds if record.flags & HOLDS_STRING != 0 => held_non_empty(),
+        PanicKind::IndexOutOfBounds | PanicKind::StringIndexOutOfRange => Some(format!(
+            "Index {} out of bounds for length {}",
+            record.words[0] as i64, record.words[1] as i64
+        )),
+        PanicKind::StringRangeOutOfRange => Some(format!(
+            "Range {}..{} out of bounds for length {}",
+            (record.words[0] >> 32) as u32 as i32,
+            record.words[0] as u32 as i32,
+            record.words[1] as u32 as i32
+        )),
+        PanicKind::ClassCast => {
+            let mut found = if record.flags & FOUND_REFERENCE != 0 {
+                (*(record.words[0] as *const TypeDescriptor))
+                    .name()
+                    .to_string()
+            } else {
+                crate::word::held_name(record.words[0])
+            };
+            if record.flags & FOUND_OTHER_DEFINITION != 0 {
+                found.push_str(" of another definition");
+            }
+            Some(format!("{} cannot be cast to {}", found, static_text))
+        }
+        PanicKind::UninitializedProperty => {
+            (!static_text.is_empty()).then(|| static_text.into_owned())
+        }
+        PanicKind::IllegalArgument if record.flags & NEGATIVE_COUNT != 0 => {
             use crate::string::library::{negative_count_text, NegativeCount};
-            let what = match error.words[1] {
+            let what = match record.words[1] {
                 1 => NegativeCount::Requested,
                 2 => NegativeCount::Desired,
                 _ => NegativeCount::Repeat,
             };
-            negative_count_text(error.words[0] as i64, what)
+            Some(negative_count_text(record.words[0] as i64, what))
         }
-        PanicKind::IndexOutOfBounds if error.flags & HOLDS_STRING != 0 => {
-            crate::string::StringView::of(error.words[0] as *const u8)
-                .to_text()
-                .into_owned()
-        }
-        PanicKind::IndexOutOfBounds => format!(
-            "Index {} out of bounds for length {}",
-            error.words[0] as i64, error.words[1] as i64
-        ),
-        PanicKind::IllegalArgument if error.flags & HOLDS_STRING != 0 => format!(
-            "IllegalArgumentException: {}",
-            crate::string::StringView::of(error.words[0] as *const u8).to_text()
-        ),
-        PanicKind::RustPanic if error.flags & HOLDS_STRING != 0 => {
-            crate::string::StringView::of(error.words[0] as *const u8)
-                .to_text()
-                .into_owned()
-        }
-        PanicKind::NumberFormat
+        PanicKind::IllegalArgument
         | PanicKind::NoSuchElement
         | PanicKind::UnsupportedOperation
         | PanicKind::IllegalState
-            if error.flags & HOLDS_STRING != 0 =>
+        | PanicKind::RustPanic
+            if record.flags & HOLDS_STRING != 0 =>
         {
-            crate::string::StringView::of(error.words[0] as *const u8)
-                .to_text()
-                .into_owned()
+            held_non_empty()
         }
-        PanicKind::ClassCast => {
-            let mut found = if error.flags & FOUND_REFERENCE != 0 {
-                (*(error.words[0] as *const TypeDescriptor))
-                    .name()
-                    .to_string()
-            } else {
-                crate::word::held_name(error.words[0])
-            };
-            if error.flags & FOUND_OTHER_DEFINITION != 0 {
-                found.push_str(" of another definition");
-            }
-            format!("{} cannot be cast to {}", found, static_text)
+        PanicKind::IllegalArgument
+        | PanicKind::NoSuchElement
+        | PanicKind::UnsupportedOperation
+        | PanicKind::IllegalState
+        | PanicKind::RustPanic => (!static_text.is_empty()).then(|| static_text.into_owned()),
+        PanicKind::NumberFormat if record.flags & HOLDS_STRING != 0 => {
+            let text = crate::string::StringView::of(record.words[0] as *const u8).to_text();
+            Some(format!("For input string: \"{}\"", text))
         }
-        _ => static_text.to_string(),
+        PanicKind::NumberFormat => Some(format!("For input string: \"{}\"", static_text)),
+        PanicKind::ConcurrentModification | PanicKind::NoWhenBranchMatched => None,
+        PanicKind::ValueReadDuringInitialization => {
+            Some(match static_text.strip_suffix("$object") {
+                Some(object) => format!(
+                    "object '{}' read during its own initialization",
+                    object.replace('$', ".")
+                ),
+                None => format!(
+                    "top-level value '{}' read during its own initialization",
+                    static_text
+                ),
+            })
+        }
+        PanicKind::StateWrittenDuringComposition => {
+            Some("state written during composition".to_string())
+        }
+        PanicKind::StateCreatedDuringComposition => {
+            Some("state created during composition outside remember".to_string())
+        }
+        PanicKind::FieldAccessedWhileBorrowed => Some("field accessed while borrowed".to_string()),
+        PanicKind::Injected => Some("injected error".to_string()),
+        _ => Some(panic_message(kind, &static_text)),
+    }
+}
+
+unsafe fn report_runtime_error(word: ErrorWord) -> String {
+    let error = &*(word.0 as *const RuntimeError);
+    let kind = PanicKind::from_code(error.kind).unwrap_or(PanicKind::Unreachable);
+    let first_line = if let Some(class_name) = runtime_error_display_class(kind) {
+        match runtime_error_detail_message(error, kind) {
+            Some(msg) => format!("{}: {}", class_name, msg),
+            None => class_name.to_string(),
+        }
+    } else {
+        let static_text = text(error.text, error.text_length);
+        format!("panic: {}", panic_message(kind, &static_text))
     };
-    let mut report = format!("panic: {}\n", panic_message(kind, &detail));
+    let mut report = format!("{}\n", first_line);
     if let Some(location) = error.location.as_ref() {
         report.push_str(&format!(
             "  at {}:{}:{}\n",
@@ -943,6 +1040,12 @@ mod class_chains {
         EXCEPTION,
         THROWABLE,
     ];
+    pub const NULL_POINTER_CHAIN: &[u64] = &[
+        NULL_POINTER_EXCEPTION,
+        RUNTIME_EXCEPTION,
+        EXCEPTION,
+        THROWABLE,
+    ];
 }
 
 /// The Kotlin exception class mapping for `kind`, or `None` when `kind` is fatal and MUST NOT be
@@ -995,6 +1098,10 @@ pub(crate) const fn runtime_error_class(kind: PanicKind) -> Option<RuntimeErrorC
         | PanicKind::FieldAccessedWhileBorrowed => Some(RuntimeErrorClass {
             factory_tag: 10,
             class_ids: ILLEGAL_STATE_CHAIN,
+        }),
+        PanicKind::NullPointer => Some(RuntimeErrorClass {
+            factory_tag: 11,
+            class_ids: NULL_POINTER_CHAIN,
         }),
         PanicKind::NoWhenBranchMatched | PanicKind::RustPanic | PanicKind::Injected => {
             Some(RuntimeErrorClass {
@@ -1073,80 +1180,29 @@ pub unsafe extern "C" fn prism_rt_runtime_error_class(error: *const u64) -> i32 
 pub unsafe extern "C" fn prism_rt_runtime_error_message(error: *const u64) -> *mut u8 {
     let record = &*(*error as *const RuntimeError);
     let kind = PanicKind::from_code(record.kind).unwrap_or(PanicKind::Unreachable);
-    let static_text = text(record.text, record.text_length);
-    let retain_held_or_null = |empty_as_null: bool| -> *mut u8 {
+    // Zero-copy fast path for string-bearing kinds whose held string is already the detail text.
+    if record.flags & HOLDS_STRING != 0
+        && matches!(
+            kind,
+            PanicKind::NullPointer
+                | PanicKind::IndexOutOfBounds
+                | PanicKind::IllegalArgument
+                | PanicKind::NoSuchElement
+                | PanicKind::UnsupportedOperation
+                | PanicKind::IllegalState
+                | PanicKind::RustPanic
+        )
+    {
         let ptr = record.words[0] as *mut u8;
-        if empty_as_null && crate::string::StringView::of(ptr).length() == 0 {
+        if crate::string::StringView::of(ptr).length() == 0 {
             return std::ptr::null_mut();
         }
         crate::object::prism_rt_object_retain(ptr);
-        ptr
-    };
-    let message: Option<String> = match kind {
-        PanicKind::DivisionByZero => Some("/ by zero".to_string()),
-        PanicKind::IndexOutOfBounds if record.flags & HOLDS_STRING != 0 => {
-            return retain_held_or_null(false);
-        }
-        PanicKind::IndexOutOfBounds | PanicKind::StringIndexOutOfRange => Some(format!(
-            "Index {} out of bounds for length {}",
-            record.words[0] as i64, record.words[1] as i64
-        )),
-        PanicKind::StringRangeOutOfRange => Some(format!(
-            "Range {}..{} out of bounds for length {}",
-            (record.words[0] >> 32) as u32 as i32,
-            record.words[0] as u32 as i32,
-            record.words[1] as u32 as i32
-        )),
-        PanicKind::ClassCast => {
-            let mut found = if record.flags & FOUND_REFERENCE != 0 {
-                (*(record.words[0] as *const TypeDescriptor))
-                    .name()
-                    .to_string()
-            } else {
-                crate::word::held_name(record.words[0])
-            };
-            if record.flags & FOUND_OTHER_DEFINITION != 0 {
-                found.push_str(" of another definition");
-            }
-            Some(format!("{} cannot be cast to {}", found, static_text))
-        }
-        PanicKind::UninitializedProperty => {
-            (!static_text.is_empty()).then(|| static_text.into_owned())
-        }
-        PanicKind::IllegalArgument if record.flags & NEGATIVE_COUNT != 0 => {
-            use crate::string::library::{negative_count_text, NegativeCount};
-            let what = match record.words[1] {
-                1 => NegativeCount::Requested,
-                2 => NegativeCount::Desired,
-                _ => NegativeCount::Repeat,
-            };
-            Some(negative_count_text(record.words[0] as i64, what))
-        }
-        PanicKind::IllegalArgument if record.flags & HOLDS_STRING != 0 => {
-            return retain_held_or_null(false);
-        }
-        PanicKind::IllegalArgument => (!static_text.is_empty()).then(|| static_text.into_owned()),
-        PanicKind::NumberFormat if record.flags & HOLDS_STRING != 0 => {
-            let text = crate::string::StringView::of(record.words[0] as *const u8).to_text();
-            Some(format!("For input string: \"{}\"", text))
-        }
-        PanicKind::NumberFormat => Some(format!("For input string: \"{}\"", static_text)),
-        PanicKind::NoSuchElement | PanicKind::UnsupportedOperation | PanicKind::IllegalState
-            if record.flags & HOLDS_STRING != 0 =>
-        {
-            return retain_held_or_null(true);
-        }
-        PanicKind::NoSuchElement | PanicKind::UnsupportedOperation | PanicKind::IllegalState => {
-            (!static_text.is_empty()).then(|| static_text.into_owned())
-        }
-        PanicKind::ConcurrentModification => None,
-        PanicKind::RustPanic if record.flags & HOLDS_STRING != 0 => {
-            return retain_held_or_null(false);
-        }
-        PanicKind::RustPanic => (!static_text.is_empty()).then(|| static_text.into_owned()),
+        return ptr;
+    }
+    let message = match kind {
         PanicKind::NoWhenBranchMatched => Some("NoWhenBranchMatchedException".to_string()),
-        PanicKind::Injected => Some("injected error".to_string()),
-        _ => Some(panic_message(kind, &static_text)),
+        _ => runtime_error_detail_message(record, kind),
     };
     match message {
         Some(text) => crate::string::create::from_utf8(text.as_bytes()),
@@ -1202,7 +1258,7 @@ mod tests {
             assert_eq!(kind_of(word), PanicKind::DivisionByZero);
             assert_eq!(
                 report_text(word),
-                "panic: division by zero\n  at main.prism:3:9\n"
+                "ArithmeticException: / by zero\n  at main.prism:3:9\n"
             );
             crate::object::prism_rt_object_release(word.0 as *mut u8);
             let word = make(
@@ -1215,9 +1271,34 @@ mod tests {
             );
             assert_eq!(
                 report_text(word),
-                "panic: IndexOutOfBoundsException: Index -1 out of bounds for length 4\n  at main.prism:3:9\n"
+                "IndexOutOfBoundsException: Index -1 out of bounds for length 4\n  at main.prism:3:9\n"
             );
             crate::object::prism_rt_object_release(word.0 as *mut u8);
+            // Fatal errors keep the `panic: ` prefix.
+            let fatal = error(PanicKind::StackOverflow, "", site);
+            assert_eq!(
+                report_text(fatal),
+                "panic: stack overflow\n  at main.prism:3:9\n"
+            );
+            crate::object::prism_rt_object_release(fatal.0 as *mut u8);
+            // NullPointerException with and without detail.
+            let npe_plain = error(PanicKind::NullPointer, "", site);
+            assert_eq!(
+                report_text(npe_plain),
+                "NullPointerException\n  at main.prism:3:9\n"
+            );
+            assert!(prism_rt_runtime_error_message(&npe_plain.0).is_null());
+            assert_eq!(prism_rt_runtime_error_class(&npe_plain.0), 11);
+            crate::object::prism_rt_object_release(npe_plain.0 as *mut u8);
+            let npe_msg = error(PanicKind::NullPointer, "missing", site);
+            assert_eq!(
+                report_text(npe_msg),
+                "NullPointerException: missing\n  at main.prism:3:9\n"
+            );
+            let msg = prism_rt_runtime_error_message(&npe_msg.0);
+            assert_eq!(crate::string::StringView::of(msg).to_text(), "missing");
+            crate::object::prism_rt_object_release(msg);
+            crate::object::prism_rt_object_release(npe_msg.0 as *mut u8);
         }
     }
 
@@ -1277,7 +1358,7 @@ mod tests {
                 assert_eq!(kind_of(word), kind);
                 assert_eq!(
                     report_text(word),
-                    format!("panic: {}\n  at main.prism:4:7\n", text)
+                    format!("{}\n  at main.prism:4:7\n", text)
                 );
                 crate::object::prism_rt_object_release(word.0 as *mut u8);
             }
@@ -1458,6 +1539,110 @@ mod tests {
                     0
                 );
                 crate::object::prism_rt_object_release(err.0 as *mut u8);
+            }
+        }
+        assert_eq!(crate::allocation_statistics().live_allocations, 0);
+        crate::allocation::start_tracking(false);
+    }
+
+    /// D5 of `exceptions-surface`: every `PanicKind` in `PanicKind::ALL` is audited so catchable
+    /// kinds report `<Class>` / `<Class>: <message>` matching `materializeRuntimeError(err).toString()`
+    /// byte-for-byte, and fatal kinds keep `panic: <message>`.
+    #[test]
+    fn every_panic_kind_report_matches_materialized_form() {
+        let _lock = crate::test_lock();
+        crate::allocation::start_tracking(true);
+        static SITE: Location = Location::new("audit.prism", 1, 1);
+
+        let factory_class_name = |tag: i32| -> &'static str {
+            match tag {
+                1 => "ArithmeticException",
+                2 => "IndexOutOfBoundsException",
+                3 => "ClassCastException",
+                4 => "UninitializedPropertyAccessException",
+                5 => "IllegalArgumentException",
+                6 => "NumberFormatException",
+                7 => "NoSuchElementException",
+                8 => "ConcurrentModificationException",
+                9 => "UnsupportedOperationException",
+                10 => "IllegalStateException",
+                11 => "NullPointerException",
+                _ => "RuntimeException",
+            }
+        };
+
+        // SAFETY: constructs one RuntimeError per PanicKind, checks report vs materialization,
+        // and releases every allocated string and error object.
+        unsafe {
+            for kind in PanicKind::ALL {
+                let word = match kind {
+                    PanicKind::ClassCast => class_cast_error(
+                        prism_object::word::narrow(prism_object::word::CHAR, 'a' as u32),
+                        std::ptr::null(),
+                        "Int".as_ptr(),
+                        3,
+                        &SITE,
+                    ),
+                    PanicKind::NullPointer => {
+                        class_cast_error(0, std::ptr::null(), "String".as_ptr(), 6, &SITE)
+                    }
+                    PanicKind::IndexOutOfBounds => error_with_words(kind, [3, 1], &SITE),
+                    PanicKind::StringIndexOutOfRange => raise_string_index(3, 1, &SITE),
+                    PanicKind::StringRangeOutOfRange => raise_string_range(1, 4, 2, &SITE),
+                    PanicKind::NumberFormat => error(kind, "abc", &SITE),
+                    PanicKind::UninitializedProperty => error(kind, "prop", &SITE),
+                    PanicKind::IllegalArgument
+                    | PanicKind::NoSuchElement
+                    | PanicKind::UnsupportedOperation
+                    | PanicKind::IllegalState
+                    | PanicKind::RustPanic => error(kind, "detail", &SITE),
+                    PanicKind::ValueReadDuringInitialization => error(kind, "X", &SITE),
+                    _ => error(kind, "", &SITE),
+                };
+
+                let report = report_text(word);
+                let first_line = report.lines().next().unwrap();
+
+                if let Some(entry) = runtime_error_class(kind) {
+                    assert!(
+                        !first_line.starts_with("panic: "),
+                        "catchable kind {:?} must not start with 'panic: ': {}",
+                        kind,
+                        first_line
+                    );
+                    let msg_ptr = prism_rt_runtime_error_message(&word.0);
+                    let msg = if msg_ptr.is_null() {
+                        None
+                    } else {
+                        let s = crate::string::StringView::of(msg_ptr)
+                            .to_text()
+                            .into_owned();
+                        crate::object::prism_rt_object_release(msg_ptr);
+                        Some(s)
+                    };
+                    // Every kind with a dedicated class in `/prism/core/exceptions` matches
+                    // `materializeRuntimeError(err).toString()` byte-for-byte.
+                    if !matches!(kind, PanicKind::NoWhenBranchMatched | PanicKind::RustPanic) {
+                        let class_name = factory_class_name(entry.factory_tag);
+                        let materialized = match msg {
+                            Some(m) => format!("{}: {}", class_name, m),
+                            None => class_name.to_string(),
+                        };
+                        assert_eq!(
+                            first_line, materialized,
+                            "uncaught report must match materializeRuntimeError().toString() for {:?}",
+                            kind
+                        );
+                    }
+                } else {
+                    assert!(
+                        first_line.starts_with("panic: "),
+                        "fatal kind {:?} must keep 'panic: ' prefix: {}",
+                        kind,
+                        first_line
+                    );
+                }
+                crate::object::prism_rt_object_release(word.0 as *mut u8);
             }
         }
         assert_eq!(crate::allocation_statistics().live_allocations, 0);
