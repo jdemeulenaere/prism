@@ -1,0 +1,4 @@
+// expect: ok
+import /prism/core/exceptions
+
+fun f(): Int = try { 1 } catch (e: Exception) { 0 } finally { }

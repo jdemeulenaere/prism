@@ -1,0 +1,32 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/exceptions
+
+fun check(x: String?): Int {
+    try {
+        if (x == null) return 0
+    } catch (e: Exception) {
+        return -1
+    }
+    // Every non-exiting branch (only try) proved x != null.
+    return x.length
+}
+
+fun checkFinally(x: String?): Int {
+    try {
+        if (x == null) throw IllegalArgumentException("null")
+    } catch (e: IllegalArgumentException) {
+    } finally {
+        if (x == null) return -2
+    }
+    // Finally proved x != null whenever it completes normally.
+    return x.length
+}
+
+fun main() {
+    println(check("abc"))
+    println(check(null))
+    println(checkFinally("hello"))
+    println(checkFinally(null))
+}

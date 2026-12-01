@@ -1,0 +1,50 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/exceptions
+
+fun main() {
+    // break and continue inside try/finally targeting enclosing loop
+    var sum = 0
+    for (i in 1..6) {
+        try {
+            if (i == 2) continue
+            if (i == 5) break
+            sum += i
+        } finally {
+            println("f1:" + i.toString())
+        }
+    }
+    println("sum1:" + sum.toString())
+
+    // Nested try/finally inside loop with break and continue
+    var sum2 = 0
+    for (i in 1..5) {
+        try {
+            try {
+                if (i == 2) continue
+                if (i == 4) break
+                sum2 += i
+            } finally {
+                println("in:" + i.toString())
+            }
+        } finally {
+            println("out:" + i.toString())
+        }
+    }
+    println("sum2:" + sum2.toString())
+
+    // break inside catch under finally
+    var last = 0
+    for (i in 1..4) {
+        try {
+            if (i == 3) throw IllegalStateException("stop")
+            last = i
+        } catch (e: IllegalStateException) {
+            break
+        } finally {
+            println("cf:" + i.toString())
+        }
+    }
+    println("last:" + last.toString())
+}

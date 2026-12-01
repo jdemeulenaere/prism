@@ -1,0 +1,99 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/exceptions
+
+fun <T> guardReturn(x: T, fallback: T, fail: Boolean): T {
+    try {
+        if (fail) throw IllegalStateException("fail")
+        return x
+    } catch (e: IllegalStateException) {
+        return fallback
+    } finally {
+        println("gen-fin")
+    }
+}
+
+fun run(f: () -> Unit) {
+    f()
+}
+
+class Initialized(flag: Boolean) {
+    val label: String
+
+    init {
+        label = try {
+            if (flag) throw IllegalArgumentException("bad-init")
+            "good"
+        } catch (e: IllegalArgumentException) {
+            "fixed:" + (e.message ?: "")
+        } finally {
+            println("init-fin")
+        }
+    }
+}
+
+struct Owned {
+    val tag: String,
+}
+
+fun consumeOwned(o: Owned): String = "got:" + o.tag
+
+fun noop() {}
+
+fun main() {
+    // Generics instantiated at Int, String, String? (null & non-null), Unit, and move-only Owned
+    println(guardReturn(10, -1, false))
+    println(guardReturn(10, -1, true))
+    println(guardReturn("hi" + "!", "fb", false))
+    println(guardReturn("hi" + "!", "fb", true))
+    val n1: String? = null
+    println(guardReturn(n1, "fb", false) ?: "null")
+    val n2: String? = "yes" + "!"
+    println(guardReturn(n2, null, false) ?: "null")
+    guardReturn(noop(), noop(), false)
+    val o1 = guardReturn(Owned(tag = "ok" + "1"), Owned(tag = "fb" + "1"), false)
+    val o2 = guardReturn(Owned(tag = "ok" + "2"), Owned(tag = "fb" + "2"), true)
+    println("owned:" + o1.tag + "," + o2.tag)
+
+    // Direct move of a non-Copy single-owner struct out of enclosing scope inside try/catch/finally
+    val m1 = Owned(tag = "direct" + "1")
+    val movedRes = try {
+        consumeOwned(m1)
+    } catch (e: Exception) {
+        "err"
+    } finally {
+        println("move-fin")
+    }
+    println(movedRes)
+
+    // Non-escaping borrowing closure mutating outer var inside try
+    var count = 0
+    try {
+        run { count += 5 }
+    } finally {
+        count += 1
+    }
+    println("count:" + count.toString())
+
+    // Escaping closure returned as value of try, and assigned to outer var inside try
+    val text = "hello" + "!"
+    val f1: () -> Int = try {
+        val g = { text.length }
+        g
+    } catch (e: Exception) {
+        val g = { 0 }
+        g
+    }
+    var f2: () -> Int = { 0 }
+    try {
+        f2 = { text.length + 10 }
+    } catch (e: Exception) {
+    }
+    println("closures:" + f1().toString() + "," + f2().toString())
+
+    // Class init block with try/catch/finally
+    val a = Initialized(false)
+    val b = Initialized(true)
+    println(a.label + "|" + b.label)
+}

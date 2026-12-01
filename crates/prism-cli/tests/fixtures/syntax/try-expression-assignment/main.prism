@@ -1,0 +1,11 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/exceptions
+
+fun parse(): Int = 7
+
+fun main() {
+    val result = try { parse() } catch (e: Exception) { -1 }
+    println(result)
+}

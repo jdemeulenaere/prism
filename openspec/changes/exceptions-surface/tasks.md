@@ -11,13 +11,13 @@ Each group is one commit or a few, green on its own (`cargo fmt --all -- --check
 - [x] 2.3 What stays fatal (D6), each with its case
 
 ## 3. `try` and `catch`
-- [ ] 3.1 The grammar, the formatter, the type of a `try` expression, the catch parameter
-- [ ] 3.2 The outlined body with its exits (D3) in `prism-mir`; the protected call from generated code; the counted-MIR checker and the naive counts mode over it
-- [ ] 3.3 Matching and binding (D4): the runtime's table of kinds, the test by type id, the library's factory; the library file linked only where a catch names a class
-- [ ] 3.4 The rejection of a composable call inside a `try` (D8)
+- [x] 3.1 The grammar, the formatter, the type of a `try` expression, the catch parameter
+- [x] 3.2 The outlined body with its exits (D3) in `prism-mir`; the protected call from generated code; the counted-MIR checker and the naive counts mode over it
+- [x] 3.3 Matching and binding (D4): the runtime's table of kinds, the test by type id, the library's factory; the library file linked only where a catch names a class
+- [x] 3.4 The rejection of a composable call inside a `try` (D8)
 
 ## 4. `finally`
-- [ ] 4.1 The second outlining, the pending exit or error, a `finally` that exits or throws
+- [x] 4.1 The second outlining, the pending exit or error, a `finally` that exits or throws
 
 ## 5. Messages and helpers
 - [ ] 5.1 Reports and messages in Kotlin's form (D5); the scenarios of `execution` that quote the old texts edited in place

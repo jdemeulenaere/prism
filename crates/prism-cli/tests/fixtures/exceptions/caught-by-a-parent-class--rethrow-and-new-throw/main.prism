@@ -1,0 +1,40 @@
+// expect: ok
+// run: 0
+// Note: main.prism does NOT directly import /prism/core/exceptions — only transitively via sub!
+import /prism/core
+import sub
+
+fun failValidation(): Int {
+    throw ValidationException("bad " + "input")
+}
+
+fun rethrowOnce(): Int {
+    return try {
+        failValidation()
+    } catch (e: DomainException) {
+        println("rethrowing:" + (e.message ?: ""))
+        throw e
+    }
+}
+
+fun replaceError(): Int {
+    return try {
+        failValidation()
+    } catch (e: DomainException) {
+        val prev = e.message ?: ""
+        throw DomainException("wrapped:" + prev)
+    }
+}
+
+fun main() {
+    try {
+        rethrowOnce()
+    } catch (e: ValidationException) {
+        println("caught1:" + e.toString())
+    }
+    try {
+        replaceError()
+    } catch (e: DomainException) {
+        println("caught2:" + e.toString())
+    }
+}

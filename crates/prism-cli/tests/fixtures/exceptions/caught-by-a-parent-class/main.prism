@@ -1,0 +1,20 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/exceptions
+
+fun parse(text: String): Int {
+    if (text == "bad") {
+        throw NumberFormatException("not a number")
+    }
+    return 42
+}
+
+fun main() {
+    val n = try {
+        parse("bad")
+    } catch (e: IllegalArgumentException) {
+        -1
+    }
+    println(n)
+}

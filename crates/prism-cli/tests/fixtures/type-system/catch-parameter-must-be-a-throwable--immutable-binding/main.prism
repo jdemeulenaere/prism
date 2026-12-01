@@ -1,0 +1,9 @@
+// expect: E4003
+import /prism/core/exceptions
+
+fun main() {
+    try {
+    } catch (e: Exception) {
+        e = Exception("new")
+    }
+}

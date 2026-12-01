@@ -1,0 +1,8 @@
+// expect: E4050
+import /prism/core/exceptions
+
+fun main() {
+    try {
+    } catch (e: Exception?) {
+    }
+}

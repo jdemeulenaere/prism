@@ -1,0 +1,3 @@
+rethrowing:bad input
+caught1:ValidationException: bad input
+caught2:DomainException: wrapped:bad input

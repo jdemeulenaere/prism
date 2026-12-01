@@ -1,0 +1,5 @@
+recovered
+window 400x300
+  column #1 0,0 88x40
+    text #2 0,0 88x20 "caught:oops"
+    text #3 0,20 32x20 "done"

@@ -1,0 +1,5 @@
+import /prism/core/exceptions
+
+public open class DomainException(message: String?) : RuntimeException(message)
+
+public class ValidationException(message: String?) : DomainException(message)

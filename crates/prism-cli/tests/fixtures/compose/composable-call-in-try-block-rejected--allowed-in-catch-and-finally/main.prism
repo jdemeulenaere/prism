@@ -1,0 +1,43 @@
+// expect: ok
+// run: 0
+// events: events.txt
+import /prism/core
+import /prism/core/exceptions
+import /prism/compose/layout/column
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/ui/run_app
+
+fun risky(fail: Boolean): String {
+    if (fail) throw IllegalStateException("oops")
+    return "ok"
+}
+
+@Composable
+fun Badge(label: String) {
+    val kept = remember { label }
+    Text(kept)
+}
+
+@Composable
+fun Screen(fail: Boolean) {
+    Column {
+        val value = try {
+            risky(fail)
+        } catch (e: IllegalStateException) {
+            Badge("caught:" + (e.message ?: ""))
+            "recovered"
+        }
+        try {
+            println(value)
+        } finally {
+            Badge("done")
+        }
+    }
+}
+
+fun main() {
+    runApp(width = 400, height = 300) {
+        Screen(true)
+    }
+}

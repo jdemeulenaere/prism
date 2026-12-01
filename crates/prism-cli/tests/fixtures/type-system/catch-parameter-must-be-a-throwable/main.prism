@@ -1,0 +1,6 @@
+// expect: E4050
+fun main() {
+    try {
+    } catch (e: String) {
+    }
+}

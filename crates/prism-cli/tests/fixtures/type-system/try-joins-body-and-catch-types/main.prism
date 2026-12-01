@@ -1,0 +1,19 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/exceptions
+
+fun pick(fail: Boolean): Int? {
+    val x: Int? = try {
+        if (fail) throw IllegalStateException("no")
+        1
+    } catch (e: Exception) {
+        null
+    }
+    return x
+}
+
+fun main() {
+    println(pick(false) ?: -1)
+    println(pick(true) ?: -1)
+}

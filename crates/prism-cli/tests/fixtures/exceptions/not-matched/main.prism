@@ -1,0 +1,20 @@
+// expect: ok
+// run: 101
+import /prism/core
+import /prism/core/exceptions
+
+fun parse(text: String): Int {
+    if (text == "bad") {
+        throw IllegalStateException("wrong state")
+    }
+    return 42
+}
+
+fun main() {
+    val n = try {
+        parse("bad")
+    } catch (e: IllegalArgumentException) {
+        -1
+    }
+    println(n)
+}

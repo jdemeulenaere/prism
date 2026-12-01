@@ -1,0 +1,29 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/exceptions
+import /prism/collections/list_of
+
+fun divide(a: Int, b: Int): Int = a / b
+
+fun main() {
+    // Unused named catch binding: D9 drops RuntimeError directly without constructing an object.
+    val a = try {
+        listOf(1)[5]
+    } catch (e: IndexOutOfBoundsException) {
+        10
+    }
+    // Wildcard catch binding: also drops RuntimeError directly.
+    val b = try {
+        divide(1, 0)
+    } catch (_: ArithmeticException) {
+        20
+    }
+    // Unused catch binding with a thrown Throwable object: releases the thrown object cleanly.
+    val c = try {
+        throw IllegalStateException("heap " + "msg")
+    } catch (unused: IllegalStateException) {
+        30
+    }
+    println(a + b + c)
+}

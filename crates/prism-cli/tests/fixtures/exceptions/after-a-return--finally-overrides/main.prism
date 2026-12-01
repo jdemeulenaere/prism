@@ -1,0 +1,86 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/exceptions
+
+fun finallyOverridesReturn(tag: String): String {
+    try {
+        return "from-try:" + tag
+    } finally {
+        return "from-finally:" + tag
+    }
+}
+
+fun finallySuppressesThrowWithReturn(tag: String): String {
+    try {
+        throw IllegalStateException("try-err:" + tag)
+    } finally {
+        return "saved:" + tag
+    }
+}
+
+fun finallyReplacesThrow(tag: String): String {
+    try {
+        throw IllegalStateException("first:" + tag)
+    } finally {
+        throw IllegalArgumentException("second:" + tag)
+    }
+}
+
+fun finallyThrowsOverNormalHeapValue(tag: String): String {
+    return try {
+        "normal:" + tag
+    } finally {
+        throw IllegalArgumentException("override-normal:" + tag)
+    }
+}
+
+fun finallyThrowsOverReturnHeapValue(tag: String): String {
+    try {
+        return "pending-ret:" + tag
+    } finally {
+        throw IllegalArgumentException("override-ret:" + tag)
+    }
+}
+
+fun main() {
+    println(finallyOverridesReturn("a"))
+    println(finallySuppressesThrowWithReturn("b"))
+    try {
+        finallyReplacesThrow("c")
+    } catch (e: IllegalArgumentException) {
+        println(e)
+    }
+    try {
+        finallyThrowsOverNormalHeapValue("d")
+    } catch (e: IllegalArgumentException) {
+        println(e)
+    }
+    try {
+        finallyThrowsOverReturnHeapValue("e")
+    } catch (e: IllegalArgumentException) {
+        println(e)
+    }
+    // finally suppresses throw with break, and overrides break with continue
+    var log = ""
+    for (i in 1..3) {
+        try {
+            if (i == 2) throw IllegalStateException("skip:" + i.toString())
+            log = log + i.toString()
+        } finally {
+            if (i == 2) break
+        }
+    }
+    println("break-suppress:" + log)
+
+    var log2 = ""
+    for (i in 1..3) {
+        try {
+            if (i == 1) break
+            log2 = log2 + i.toString()
+        } finally {
+            if (i == 1) continue
+        }
+    }
+    println("continue-wins:" + log2)
+}

@@ -1,0 +1,12 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/exceptions
+
+fun work(): Int = 42
+
+fun runTry(): Int = try { work() } catch (e: Exception) { 0 }
+
+fun main() {
+    println(runTry())
+}

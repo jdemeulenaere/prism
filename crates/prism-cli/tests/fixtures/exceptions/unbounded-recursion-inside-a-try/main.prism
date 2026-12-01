@@ -1,0 +1,14 @@
+// expect: ok
+// run: 101
+import /prism/core
+import /prism/core/exceptions
+
+fun forever(n: Int): Int = forever(n + 1)
+
+fun main() {
+    try {
+        println(forever(0))
+    } catch (e: Throwable) {
+        println("caught")
+    }
+}

@@ -1,0 +1,13 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/exceptions
+import /prism/collections/list_of
+
+fun main() {
+    try {
+        println(listOf(1)[5])
+    } catch (e: IndexOutOfBoundsException) {
+        println(e.message)
+    }
+}

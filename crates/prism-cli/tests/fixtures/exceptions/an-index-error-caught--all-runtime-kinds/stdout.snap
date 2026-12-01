@@ -1,0 +1,11 @@
+ArithmeticException: / by zero
+IndexOutOfBoundsException: Index 3 out of bounds for length 1
+IndexOutOfBoundsException: Index 5 out of bounds for length 2
+IndexOutOfBoundsException: Range 1..5 out of bounds for length 2
+ClassCastException: String cannot be cast to Int
+true
+NumberFormatException: For input string: "abc"
+true
+IllegalArgumentException: repeat count -1 is less than zero
+ConcurrentModificationException
+true

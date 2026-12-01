@@ -1,0 +1,12 @@
+// expect: E4006
+import /prism/core/exceptions
+
+fun bad(x: String?): Int {
+    try {
+        if (x == null) return 0
+        throw IllegalStateException("after guard")
+    } catch (e: Exception) {
+        // x != null learned in `try` does NOT hold in `catch`.
+        return x.length
+    }
+}

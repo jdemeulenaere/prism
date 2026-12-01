@@ -1,0 +1,44 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/exceptions
+import /prism/collections/list_of
+
+class MyIndexError(message: String?) : IndexOutOfBoundsException(message)
+
+fun main() {
+    // A RuntimeError (IndexOutOfBounds) MUST NOT match a user subclass of IndexOutOfBoundsException,
+    // but MUST match IndexOutOfBoundsException itself and ancestors.
+    val r1 = try {
+        listOf(1)[5]
+    } catch (e: MyIndexError) {
+        -1
+    } catch (e: IndexOutOfBoundsException) {
+        println(e.message)
+        1
+    }
+    println(r1)
+
+    // A RuntimeError matches ancestor RuntimeException and Throwable.
+    val r2 = try {
+        listOf(1)[9]
+    } catch (e: MyIndexError) {
+        -1
+    } catch (e: RuntimeException) {
+        println(e is IndexOutOfBoundsException)
+        println(e is MyIndexError)
+        2
+    }
+    println(r2)
+
+    // Throwing the user subclass itself DOES match MyIndexError.
+    val r3 = try {
+        throw MyIndexError("custom")
+    } catch (e: MyIndexError) {
+        println(e)
+        3
+    } catch (e: IndexOutOfBoundsException) {
+        -1
+    }
+    println(r3)
+}

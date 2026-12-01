@@ -1,0 +1,16 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/exceptions
+
+fun main() {
+    // In statement position, branches need no common type.
+    try {
+        1
+    } catch (e: Exception) {
+        "ignored"
+    } finally {
+        true
+    }
+    println("ok")
+}

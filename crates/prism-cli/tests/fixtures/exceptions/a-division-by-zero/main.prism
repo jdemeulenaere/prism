@@ -1,0 +1,15 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/exceptions
+
+fun divide(x: Int, zero: Int): Int = x / zero
+
+fun main() {
+    val zero = 0
+    try {
+        println(divide(1, zero))
+    } catch (e: ArithmeticException) {
+        println(e)
+    }
+}

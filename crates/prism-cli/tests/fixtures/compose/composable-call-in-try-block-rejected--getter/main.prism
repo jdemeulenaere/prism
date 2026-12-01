@@ -1,0 +1,16 @@
+// expect: E4008
+import /prism/core/exceptions
+
+class Theme {
+    val label: String
+        @Composable get() = "dark"
+}
+
+@Composable
+fun Screen(theme: Theme) {
+    val s = try {
+        theme.label
+    } catch (e: Exception) {
+        "fallback"
+    }
+}

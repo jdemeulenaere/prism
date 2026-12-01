@@ -1,0 +1,11 @@
+// expect: E4008
+import /prism/core/exceptions
+import /prism/compose/material3/text
+
+@Composable
+fun Screen() {
+    try {
+        Text("x")
+    } catch (e: Exception) {
+    }
+}

@@ -1,0 +1,17 @@
+// expect: E5001
+import /prism/core/exceptions
+
+struct Owned {
+    val id: Int,
+}
+
+fun consume(o: Owned) {}
+
+fun main() {
+    val o = Owned(id = 1)
+    try {
+        consume(o)
+        consume(o)
+    } catch (e: Exception) {
+    }
+}

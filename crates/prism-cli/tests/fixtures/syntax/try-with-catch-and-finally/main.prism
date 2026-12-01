@@ -1,0 +1,21 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/exceptions
+
+fun a(): Int {
+    throw IllegalStateException("s")
+}
+
+fun b(): Int = 10
+
+fun c(): Int = 20
+
+fun d() {
+    println("d")
+}
+
+fun main() {
+    val v = try { a() } catch (e: IllegalStateException) { b() } catch (e: Exception) { c() } finally { d() }
+    println(v)
+}

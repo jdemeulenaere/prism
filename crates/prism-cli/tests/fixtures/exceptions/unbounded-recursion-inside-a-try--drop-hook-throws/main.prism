@@ -1,0 +1,22 @@
+// expect: ok
+// run: 101
+import /prism/core
+import /prism/core/exceptions
+
+struct Bomb {
+    val tag: String,
+}
+
+operator mut fun Bomb.drop() {
+    println("dropping:" + this.tag)
+    throw IllegalStateException("drop-boom:" + this.tag)
+}
+
+fun main() {
+    try {
+        val b = Bomb(tag = "res" + "1")
+        println("in-try:" + b.tag)
+    } catch (e: Throwable) {
+        println("must not catch drop hook throw")
+    }
+}

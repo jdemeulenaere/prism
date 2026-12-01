@@ -1,0 +1,51 @@
+module main
+fun main::work(): Int @4:1
+  local _0: Int (return)
+  bb0:
+    _0 = const 1 @4:19
+    return @4:1
+fun main::f(): Int @6:1
+  local _0: Int (return)
+  local _1: Int (temporary)
+  local _2: Any (temporary)
+  local _3: Boolean (temporary)
+  local _4: Nothing (temporary)
+  bb0:
+    storage_live _1 @6:16
+    protected_call main::f#try0 [] (result: _1) -> [normal: bb1, error: bb2] @6:16
+  bb1:
+    _1 = try_result @6:16
+    _0 = copy _1 @6:16
+    storage_dead _1 @6:16
+    goto -> bb6 @6:16
+  bb2:
+    storage_live _2 @6:16
+    _2 = caught_error @6:16
+    storage_dead _1 @6:16
+    storage_live _3 @6:31
+    _3 = error_matches _2 prism/core/exceptions::Exception @6:31
+    switch move _3 [0 -> bb4, otherwise -> bb3] @6:31
+  bb3:
+    storage_dead _3 @6:31
+    drop _2 -> bb5 @6:31
+  bb4:
+    storage_dead _3 @6:31
+    storage_live _4 @6:16
+    _4 = call builtin reraise(move _2) @6:16
+  bb5:
+    storage_dead _2 @6:31
+    _0 = const 0 @6:54
+    goto -> bb6 @6:16
+  bb6:
+    return @6:1
+try main::f#try0(): Int @6:16
+  local _0: Int (return)
+  local _1: Int (temporary)
+  bb0:
+    storage_live _1 @6:16
+    _1 = call main::work() -> bb1 @6:22
+  bb1:
+    write_out result = copy _1 @6:16
+    storage_dead _1 @6:16
+    _0 = const 0 @6:16
+    return @6:16

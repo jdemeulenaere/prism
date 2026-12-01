@@ -1,0 +1,94 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/exceptions
+import /prism/collections/list_of
+import /prism/collections/mutable_list_of
+import /prism/collections/first
+import /prism/text/to_number
+import /prism/text/pad
+import /prism/text/substring
+
+open class Base {
+    init {
+        readEarly()
+    }
+    open fun readEarly() {}
+}
+
+class Child(val name: String) : Base() {
+    override fun readEarly() {
+        println(name.length)
+    }
+}
+
+fun div(a: Int, b: Int): Int = a / b
+
+fun main() {
+    // 1. ArithmeticException
+    try {
+        div(1, 0)
+    } catch (e: ArithmeticException) {
+        println(e)
+    }
+    // 2. IndexOutOfBoundsException (list)
+    try {
+        listOf(10)[3]
+    } catch (e: IndexOutOfBoundsException) {
+        println(e)
+    }
+    // 3. IndexOutOfBoundsException (string char)
+    try {
+        "hi"[5]
+    } catch (e: IndexOutOfBoundsException) {
+        println(e)
+    }
+    // 4. IndexOutOfBoundsException (substring range)
+    try {
+        "hi".substring(1, 5)
+    } catch (e: IndexOutOfBoundsException) {
+        println(e)
+    }
+    // 5. ClassCastException
+    try {
+        val x: Any = "hello"
+        val n = x as Int
+        println(n)
+    } catch (e: ClassCastException) {
+        println(e)
+    }
+    // 6. NumberFormatException (also caught as IllegalArgumentException)
+    try {
+        "abc".toInt()
+    } catch (e: NumberFormatException) {
+        println(e is IllegalArgumentException)
+        println(e)
+    }
+    // 7. NoSuchElementException
+    try {
+        emptyList<Int>().first()
+    } catch (e: NoSuchElementException) {
+        println(e is RuntimeException)
+    }
+    // 8. IllegalArgumentException
+    try {
+        "a".repeat(-1)
+    } catch (e: IllegalArgumentException) {
+        println(e)
+    }
+    // 9. ConcurrentModificationException
+    try {
+        val xs = mutableListOf(1, 2, 3)
+        for (x in xs) {
+            if (x == 1) xs.add(4)
+        }
+    } catch (e: ConcurrentModificationException) {
+        println(e)
+    }
+    // 10. UninitializedPropertyAccessException
+    try {
+        Child("abc")
+    } catch (e: UninitializedPropertyAccessException) {
+        println(e is RuntimeException)
+    }
+}

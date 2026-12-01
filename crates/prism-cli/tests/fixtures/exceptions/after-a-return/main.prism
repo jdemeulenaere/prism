@@ -1,0 +1,15 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun f(): Int {
+    try {
+        return 1
+    } finally {
+        println("done")
+    }
+}
+
+fun main() {
+    println(f())
+}

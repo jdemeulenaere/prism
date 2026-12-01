@@ -1,0 +1,23 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/exceptions
+
+fun work(): Int {
+    println("work")
+    return 1
+}
+
+fun recover(): Int {
+    println("recover")
+    return 2
+}
+
+fun cleanup() {
+    println("cleanup")
+}
+
+fun main() {
+    val v = try { work() } catch (e: Exception) { recover() } finally { cleanup() }
+    println(v)
+}

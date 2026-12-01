@@ -1,0 +1,19 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/exceptions
+import /prism/collections/list_of
+
+fun first(xs: List<Int>): Int {
+    for (x in xs) {
+        try {
+            if (x > 1) return x
+        } catch (e: Exception) {
+        }
+    }
+    return 0
+}
+
+fun main() {
+    println(first(listOf(1, 2, 3)))
+}

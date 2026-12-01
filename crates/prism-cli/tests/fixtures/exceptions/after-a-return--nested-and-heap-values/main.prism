@@ -1,0 +1,52 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/exceptions
+
+fun nullableReturn(giveNull: Boolean): String? {
+    try {
+        if (giveNull) return null
+        return "non-" + "null"
+    } finally {
+        println("fin-null:" + giveNull.toString())
+    }
+}
+
+fun nestedReturn(tag: String): String {
+    try {
+        try {
+            return "deep:" + tag
+        } finally {
+            println("f1")
+        }
+    } finally {
+        println("f2")
+    }
+}
+
+fun tryInsideCatchAndFinally(tag: String): String {
+    return try {
+        if (tag == "err") throw IllegalStateException("outer")
+        "val:" + tag
+    } catch (e: IllegalStateException) {
+        try {
+            throw IllegalArgumentException("inner:" + (e.message ?: ""))
+        } catch (e2: IllegalArgumentException) {
+            "rec:" + (e2.message ?: "")
+        }
+    } finally {
+        try {
+            throw IllegalStateException("inside-finally")
+        } catch (e3: IllegalStateException) {
+            println("caught-in-finally:" + (e3.message ?: ""))
+        }
+    }
+}
+
+fun main() {
+    println(nullableReturn(true) ?: "was-null")
+    println(nullableReturn(false) ?: "was-null")
+    println(nestedReturn("x"))
+    println(tryInsideCatchAndFinally("ok"))
+    println(tryInsideCatchAndFinally("err"))
+}

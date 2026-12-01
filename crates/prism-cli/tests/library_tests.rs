@@ -1760,3 +1760,92 @@ fn inline_modifiers_of_the_library() {
         );
     }
 }
+
+/// D4 and D9 of `exceptions-surface`: `try`/`finally` without `catch` does not pull in
+/// `/prism/core/exceptions`.
+#[test]
+fn a_program_with_try_finally_without_catch_does_not_link_the_exceptions_module() {
+    let directory = std::env::temp_dir().join(format!(
+        "prism_try_finally_no_exceptions_link_{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(directory.join("app")).unwrap();
+    let entry = directory.join("app/main.prism");
+    std::fs::write(
+        &entry,
+        "package app\nimport /prism/core\nfun main() { try { println(1) } finally { println(2) } }\n",
+    )
+    .unwrap();
+    let compiled = prism_cli::compile_program_with(&entry, &prism_cli::RunOptions::default())
+        .expect("compiles");
+    let has_exceptions = compiled
+        .files
+        .iter()
+        .any(|(path, _)| path.to_string_lossy().contains("prism/core/exceptions"));
+    std::fs::remove_dir_all(&directory).ok();
+    assert!(
+        !has_exceptions,
+        "prism/core/exceptions was linked into a try/finally program without catch"
+    );
+}
+
+/// `code-generation` ("Protected call in try IR") and D9 of `exceptions-surface`:
+/// `try { work() } catch (e: Exception) { 0 }` calls its outlined `try` body through
+/// `prism_rt_protected_call` and, because `e` is unused, never calls `materializeRuntimeError`.
+#[test]
+fn protected_call_in_try_ir_and_unused_catch_omits_materialize() {
+    let directory = std::env::temp_dir().join(format!("prism_try_clif_ir_{}", std::process::id()));
+    std::fs::create_dir_all(directory.join("app")).unwrap();
+    let entry = directory.join("app/main.prism");
+    std::fs::write(
+        &entry,
+        concat!(
+            "package app\n",
+            "import /prism/core/exceptions\n",
+            "fun work(): Int = 1\n",
+            "fun unusedCatch(): Int = try { work() } catch (e: Exception) { 0 }\n",
+            "fun usedCatch(): Int = try { work() } catch (e: Exception) { if (e.message == null) 0 else 1 }\n",
+        ),
+    )
+    .unwrap();
+    let ir = prism_cli::dump_clif(&entry).expect("dump-clif succeeds");
+    std::fs::remove_dir_all(&directory).ok();
+    assert!(
+        ir.contains("app/main::unusedCatch#try0"),
+        "expected outlined try body in CLIF IR:\n{}",
+        ir
+    );
+    assert!(
+        ir.contains("prism_rt_protected_call"),
+        "expected prism_rt_protected_call in CLIF IR:\n{}",
+        ir
+    );
+    // Split IR per function so we verify unusedCatch never calls materializeRuntimeError while
+    // usedCatch does.
+    let function_ir = |symbol: &str| -> &str {
+        let header = format!("function {}\n", symbol);
+        let start = ir
+            .find(&header)
+            .unwrap_or_else(|| panic!("no {} in:\n{}", header, ir));
+        let rest = &ir[start..];
+        let end = rest.find("\n\nfunction ").unwrap_or(rest.len());
+        &rest[..end]
+    };
+    let unused_ir = function_ir("app/main::unusedCatch");
+    assert!(
+        unused_ir.contains("prism_rt_protected_call"),
+        "unusedCatch must call prism_rt_protected_call:\n{}",
+        unused_ir
+    );
+    assert!(
+        !unused_ir.contains("materializeRuntimeError"),
+        "D9: unusedCatch must not materialize a RuntimeError:\n{}",
+        unused_ir
+    );
+    let used_ir = function_ir("app/main::usedCatch");
+    assert!(
+        used_ir.contains("materializeRuntimeError"),
+        "usedCatch must call materializeRuntimeError:\n{}",
+        used_ir
+    );
+}

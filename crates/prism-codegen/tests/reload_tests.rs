@@ -415,3 +415,87 @@ fn an_override_edited_and_an_override_added() {
     assert_eq!(prepared.changed_tables, ["main::Circle"]);
     prism_runtime::clear_stack_limit();
 }
+
+/// `exceptions-surface` (Task 3.2, Reviewer Attack #5): editing a function whose body contains
+/// `try`/`finally` reloads cleanly both when the outlined `try` body's contract stays the same
+/// and when its captures/out-slots change.
+#[test]
+fn a_function_with_try_reloads_cleanly() {
+    let _lock = prism_runtime::test_lock();
+    let _role = prism_runtime::unwind::take_role();
+    const INITIAL: &str = concat!(
+        "fun compute(x: Int): Int {\n",
+        "    var acc = x\n",
+        "    try {\n",
+        "        acc = acc + 10\n",
+        "    } finally {\n",
+        "        acc = acc + 1\n",
+        "    }\n",
+        "    return acc\n",
+        "}\n",
+        "fun main() {}\n",
+    );
+    let mut program = compile(INITIAL);
+    let call = |prog: &Program| -> i32 {
+        let addr = prog
+            .function_address("main::compute")
+            .expect("main::compute");
+        let f: extern "C" fn(i32) -> i32 = unsafe { std::mem::transmute(addr) };
+        f(5)
+    };
+    assert_eq!(call(&program), 16);
+
+    // 1. Body-only edit inside the outlined `try` body: contract unchanged, slot repointed.
+    let edited = lowered(&INITIAL.replace("acc + 10", "acc + 20"));
+    let mut linker = program.live().linker().expect("a linker");
+    linker.add_file(&edited).expect("body edit compiles");
+    let prepared = linker.prepare().expect("body edit prepares");
+    assert!(prepared.changed_layouts.is_empty());
+    assert!(prepared.changed_tables.is_empty());
+    assert!(prepared.splits.is_empty(), "{:?}", prepared.splits);
+    let writes = program.live_mut().hold(prepared);
+    reload::request(PendingReload::new(move || {
+        writes.apply();
+        AppliedReload {
+            units: vec!["main".to_string()],
+            ..AppliedReload::default()
+        }
+    }));
+    assert!(reload::apply_now().is_some());
+    program.live_mut().settle(true);
+    assert_eq!(call(&program), 26);
+
+    // 2. Contract-changing edit: `try` body now also captures a second outer local `extra` and
+    // takes a `return` exit out of `try` (adding a return out-slot).
+    const CHANGED_CONTRACT: &str = concat!(
+        "fun compute(x: Int): Int {\n",
+        "    var acc = x\n",
+        "    val extra = 100\n",
+        "    try {\n",
+        "        return acc + extra\n",
+        "    } finally {\n",
+        "        acc = acc + 1\n",
+        "    }\n",
+        "}\n",
+        "fun main() {}\n",
+    );
+    let changed = lowered(CHANGED_CONTRACT);
+    let mut linker = program.live().linker().expect("a linker");
+    linker.add_file(&changed).expect("contract edit compiles");
+    let prepared = linker.prepare().expect("contract edit prepares");
+    assert!(prepared.changed_layouts.is_empty());
+    assert!(prepared.changed_tables.is_empty());
+    let writes = program.live_mut().hold(prepared);
+    reload::request(PendingReload::new(move || {
+        writes.apply();
+        AppliedReload {
+            units: vec!["main".to_string()],
+            ..AppliedReload::default()
+        }
+    }));
+    assert!(reload::apply_now().is_some());
+    program.live_mut().settle(true);
+    assert_eq!(call(&program), 105);
+
+    prism_runtime::clear_stack_limit();
+}

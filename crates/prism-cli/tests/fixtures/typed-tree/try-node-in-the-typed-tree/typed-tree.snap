@@ -1,0 +1,27 @@
+module main
+import class prism/core/exceptions::ArithmeticException
+import class prism/core/exceptions::AssertionError
+import class prism/core/exceptions::ClassCastException
+import class prism/core/exceptions::ConcurrentModificationException
+import class prism/core/exceptions::Error
+import class prism/core/exceptions::Exception
+import class prism/core/exceptions::IllegalArgumentException
+import class prism/core/exceptions::IllegalStateException
+import class prism/core/exceptions::IndexOutOfBoundsException
+import class prism/core/exceptions::NoSuchElementException
+import class prism/core/exceptions::NotImplementedError
+import class prism/core/exceptions::NullPointerException
+import class prism/core/exceptions::NumberFormatException
+import class prism/core/exceptions::RuntimeException
+import class prism/core/exceptions::Throwable
+import class prism/core/exceptions::UninitializedPropertyAccessException
+import class prism/core/exceptions::UnsupportedOperationException
+fun main::f(): Int @4:1
+  local %0 e: Exception (val)
+  try: Int @4:16
+    body: block: Int @4:20
+      tail: literal 1: Int @4:22
+    catch (%0 e: Exception) @4:26
+      body: block: Int @4:47
+        tail: literal 0: Int @4:49
+    finally: block: Unit @4:61
