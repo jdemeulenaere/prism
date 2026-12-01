@@ -6305,10 +6305,9 @@ pub fn callee_hold_function_locals(body: &Body) -> Vec<bool> {
 }
 
 pub(crate) fn check_function_values(file: &MirFile, body: &Body) -> Vec<String> {
-    let has_fn = body
-        .locals
-        .iter()
-        .any(|(_, declaration)| declaration.ty.is_function_value() || declaration.is_inline_parameter);
+    let has_fn = body.locals.iter().any(|(_, declaration)| {
+        declaration.ty.is_function_value() || declaration.is_inline_parameter
+    });
     if !has_fn {
         return Vec::new();
     }
@@ -6332,8 +6331,9 @@ pub(crate) fn check_function_values(file: &MirFile, body: &Body) -> Vec<String> 
             .copied()
             .unwrap_or(false)
     };
-    let direct_local =
-        |place: &Place| -> Option<LocalId> { is_direct_borrowing_place(body, place).then_some(place.local) };
+    let direct_local = |place: &Place| -> Option<LocalId> {
+        is_direct_borrowing_place(body, place).then_some(place.local)
+    };
     let is_unpromoted_fn = |local: LocalId| is_lent_or_framed_fn(local) || is_borrowing(local);
 
     let mut violations = Vec::new();

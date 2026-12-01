@@ -567,7 +567,10 @@ impl<'a> LoanFlow<'a> {
             })
             .filter(|local| {
                 self.borrows.carrier(*local).is_some()
-                    && places::receives_written_loans(&self.body.locals[*local].ty, &self.file.types)
+                    && places::receives_written_loans(
+                        &self.body.locals[*local].ty,
+                        &self.file.types,
+                    )
             })
             .collect();
         referents.sort();
