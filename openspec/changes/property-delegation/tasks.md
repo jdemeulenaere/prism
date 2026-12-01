@@ -3,7 +3,7 @@
 Each group is one commit or a few, green on its own, and ends with `compile_timing` and `app_frame_timing` run with `PRISM_ASSERT_TIMING=1`. Prerequisite: `state-objects` is on `main`.
 
 ## 1. Reconciliation
-- [ ] 1.1 Reread `design.md` against `main`; write the MODIFIED deltas the proposal lists; verify `openspec validate property-delegation --strict`
+- [x] 1.1 Reread `design.md` against `main`; write the MODIFIED deltas the proposal lists; verify `openspec validate property-delegation --strict`
 
 ## 2. The grammar
 - [ ] 2.1 `by` after a local or a class property in the parser and the formatter; `E2001` with its message everywhere else
