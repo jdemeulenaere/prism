@@ -494,7 +494,10 @@ impl TypeChecker {
                         let Some(function) = self.member_function_with_key(&owner, &key) else {
                             continue;
                         };
-                        if *operators && !function.extension.is_operator {
+                        if *operators
+                            && !function.extension.is_operator
+                            && !self.overrides_operator(&owner, &key)
+                        {
                             continue;
                         }
                         let symbol = match self.member_arguments(reached, &owner) {

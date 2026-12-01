@@ -548,6 +548,7 @@ impl Validator<'_> {
         self.check_type_parameters_of(&ty, &format!("expression {}", id.0));
         match &expression.kind {
             ExpressionKind::Literal(_)
+            | ExpressionKind::PropertyDescriptor { .. }
             | ExpressionKind::TopLevelValue(_)
             | ExpressionKind::FunctionReference(_)
             | ExpressionKind::VariantConstructor { .. } => {}

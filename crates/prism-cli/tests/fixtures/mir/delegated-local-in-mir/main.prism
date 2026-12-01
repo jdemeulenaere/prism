@@ -1,0 +1,9 @@
+// expect: ok
+import /prism/compose/runtime/state
+
+fun f(): Int {
+    var n by mutableStateOf(0)
+    val bump = { n += 1 }
+    bump()
+    return n
+}

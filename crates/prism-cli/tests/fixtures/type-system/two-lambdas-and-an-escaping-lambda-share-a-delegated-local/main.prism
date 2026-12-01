@@ -1,0 +1,21 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/pair
+import /prism/compose/runtime/state
+
+fun make(): Pair<() -> Unit, () -> Int> {
+    var n by mutableStateOf(0)
+    val inc = { n += 1 }
+    val read = { n }
+    inc()
+    return inc to read
+}
+
+fun main() {
+    val p = make()
+    val inc = p.first
+    val read = p.second
+    inc()
+    println(read())
+}

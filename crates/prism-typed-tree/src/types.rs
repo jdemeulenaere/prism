@@ -63,6 +63,16 @@ impl NominalId {
     pub fn is_comparable(&self) -> bool {
         self.module == COMPARABLE_MODULE && self.name == "Comparable"
     }
+
+    /// `/prism/core/k_property::KProperty` (D4 of `property-delegation`).
+    pub fn k_property_interface() -> NominalId {
+        NominalId::new(KPROPERTY_MODULE, "KProperty")
+    }
+
+    /// Whether this nominal id names `/prism/core/k_property::KProperty`.
+    pub fn is_k_property(&self) -> bool {
+        self.module == KPROPERTY_MODULE && self.name == "KProperty"
+    }
 }
 
 /// The member file that declares `List` and `MutableList` (D-021).
@@ -70,6 +80,9 @@ pub const LIST_MODULE: &str = "prism/collections/list";
 
 /// The library file that declares `Comparable<in T>` (D17 of `kotlin-collections`).
 pub const COMPARABLE_MODULE: &str = "prism/core/comparable";
+
+/// The library file that declares `KProperty<out V>` (D4 of `property-delegation`).
+pub const KPROPERTY_MODULE: &str = "prism/core/k_property";
 
 impl Type {
     /// Whether this type is one of the built-in scalars or `String` that implement
@@ -104,6 +117,15 @@ impl Type {
                 arguments.first()
             }
             _ => None,
+        }
+    }
+
+    /// `KProperty<*>` (D4 of `property-delegation`): the type of the static property descriptor
+    /// passed as the `property` argument of `getValue` and `setValue`.
+    pub fn k_property_star() -> Type {
+        Type::Interface {
+            id: NominalId::k_property_interface(),
+            arguments: vec![TypeParameter::star().as_type()],
         }
     }
 }
@@ -1692,6 +1714,7 @@ impl Type {
             return self.substitute(arguments);
         }
         match self {
+            Type::Parameter(parameter) if parameter.is_star() => self.clone(),
             Type::Parameter(parameter) => match arguments.get(parameter.index as usize) {
                 Some(argument) if argument.is_star() => {
                     if out {
@@ -1735,6 +1758,7 @@ impl Type {
             return self.clone();
         }
         match self {
+            Type::Parameter(parameter) if parameter.is_star() => self.clone(),
             Type::Parameter(parameter) => arguments
                 .get(parameter.index as usize)
                 .cloned()

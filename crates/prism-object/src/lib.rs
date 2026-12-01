@@ -496,6 +496,20 @@ pub const COMPARABLE_NAME: &str = "Comparable";
 /// claiming a separate id.
 pub const COMPARABLE_INTERFACE_ID: u64 = 0xd9c6_58ab_f851_6f42;
 
+/// The module of `KProperty`'s file, from which, with its name, its interface id is derived
+/// (D4 of `property-delegation`).
+pub const KPROPERTY_MODULE: &str = "prism/core/k_property";
+
+/// The name of the interface `KProperty`.
+pub const KPROPERTY_NAME: &str = "KProperty";
+
+/// The interface id of `/prism/core/k_property::KProperty`: the first eight bytes of the
+/// nominal fingerprint that `prism_codegen::tables::type_id` computes for it, pinned by a test
+/// in `prism-codegen`. The runtime's `KProperty` descriptor holds this id in its one-entry
+/// directory so static property objects satisfy `KProperty<*>` and dispatch `.name` without
+/// heap allocation.
+pub const KPROPERTY_INTERFACE_ID: u64 = 0xa306_4d6d_16fe_243f;
+
 /// One slot of a static interface table: the address of the function implementing a member,
 /// read through one indirection as a generated slot is (D-019).
 #[repr(transparent)]

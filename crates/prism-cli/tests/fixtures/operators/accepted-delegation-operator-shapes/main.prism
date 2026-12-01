@@ -1,0 +1,18 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/k_property
+
+class Box(var v: Int) {
+    operator fun getValue(thisRef: Any?, property: KProperty<*>): Int = v
+    operator fun setValue(thisRef: Any?, property: Any?, value: Int): String {
+        v = value
+        return "ok"
+    }
+}
+
+fun main() {
+    var x by Box(1)
+    x = 7
+    println(x)
+}

@@ -37,7 +37,9 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module};
 use prism_abi::{ContentHash, DeterministicHasher};
 use prism_mir::{BodyId, BodyOwner, MirFile};
-use prism_runtime::{RuntimeType, STACK_LIMIT_SYMBOL, STRING_DESCRIPTOR_SYMBOL};
+use prism_runtime::{
+    RuntimeType, KPROPERTY_DESCRIPTOR_SYMBOL, STACK_LIMIT_SYMBOL, STRING_DESCRIPTOR_SYMBOL,
+};
 use prism_typed_tree::{ArenaId, DeclarationPath, NominalId, Type};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -410,6 +412,10 @@ pub(crate) struct UnitContext<'m, M: Module> {
     texts: HashMap<String, DataId>,
     /// The static string object of each distinct literal (D7 of `strings-as-objects`).
     string_literals: HashMap<String, DataId>,
+    /// Static `KProperty` objects defined for delegated declarations in this unit, keyed by
+    /// `(declaring module, property id)` so generic instantiations from other modules never
+    /// collide (D4 of `property-delegation`).
+    kproperty_objects: HashMap<(String, u32), DataId>,
     /// The caller location record of each line and column the unit's calls of functions
     /// annotated `@TrackCaller` pass (D6 of `library-state`).
     caller_locations: HashMap<(u32, u32), DataId>,
@@ -495,6 +501,7 @@ impl<'m, M: Module> UnitContext<'m, M> {
             file_name: (DataId::from_u32(0), 0),
             texts: HashMap::new(),
             string_literals: HashMap::new(),
+            kproperty_objects: HashMap::new(),
             caller_locations: HashMap::new(),
             error_locations: HashMap::new(),
             runtime: HashMap::new(),
@@ -678,6 +685,47 @@ impl<'m, M: Module> UnitContext<'m, M> {
         description.write_data_addr(8, descriptor, 0);
         self.module.define_data(id, &description)?;
         self.string_literals.insert(text.to_string(), id);
+        Ok(id)
+    }
+
+    /// The static `KProperty` object of the delegated declaration `(module, property_id)` named
+    /// `property_name`, defined on first use (D4 of `property-delegation`): a 16-byte header with
+    /// [`prism_runtime::STATIC_COUNT_WORD`] and the runtime's `KProperty` descriptor, followed by
+    /// the static string reference of `property_name`. Writable for static refcounting and aligned
+    /// as every object is; its reference is its address plus [`prism_runtime::HEADER_SIZE`].
+    pub fn kproperty_object(
+        &mut self,
+        module: &str,
+        property_id: u32,
+        property_name: &str,
+    ) -> Result<DataId, BackendError> {
+        let key = (module.to_string(), property_id);
+        if let Some(id) = self.kproperty_objects.get(&key) {
+            return Ok(*id);
+        }
+        let string = self.string_literal(property_name)?;
+        let symbol = format!("{}#kprop{}", self.name, self.kproperty_objects.len());
+        let id = self
+            .module
+            .declare_data(&symbol, Linkage::Local, true, false)?;
+        let mut bytes = vec![0u8; prism_runtime::HEADER_SIZE + 8];
+        bytes[..8].copy_from_slice(&prism_runtime::STATIC_COUNT_WORD.to_le_bytes());
+        let mut description = DataDescription::new();
+        description.define(bytes.into_boxed_slice());
+        description.set_align(prism_runtime::OBJECT_ALIGNMENT as u64);
+        let descriptor = self.runtime_data(KPROPERTY_DESCRIPTOR_SYMBOL)?;
+        let descriptor = self
+            .module
+            .declare_data_in_data(descriptor, &mut description);
+        description.write_data_addr(8, descriptor, 0);
+        let string = self.module.declare_data_in_data(string, &mut description);
+        description.write_data_addr(
+            prism_runtime::HEADER_SIZE as u32,
+            string,
+            prism_runtime::HEADER_SIZE as i64,
+        );
+        self.module.define_data(id, &description)?;
+        self.kproperty_objects.insert(key, id);
         Ok(id)
     }
 

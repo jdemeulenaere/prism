@@ -1,0 +1,8 @@
+// expect: E4035
+import /prism/core/k_property
+
+class D {
+    operator fun getValue(thisRef: Any?): Int = 0
+    operator fun getValue(thisRef: Any?, prop: Int): Int = 0
+    operator fun setValue(thisRef: Any?, prop: KProperty<*>): Unit {}
+}

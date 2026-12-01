@@ -318,6 +318,10 @@ impl TypeChecker {
         if let Some(field) = self.implicit_this_field(target) {
             return self.check_assignment_statement(&field, value, span);
         }
+        // `x = v` calls `setValue` when `x` is a delegated local (D2 of `property-delegation`).
+        if let Some(statement) = self.check_delegated_local_write(target, None, value, span) {
+            return statement;
+        }
         // `a[i] = v` calls `set` when the indexed type declares it (D10 of
         // `operator-conventions`).
         if let ExprKind::Index {
@@ -436,6 +440,11 @@ impl TypeChecker {
     ) -> StatementId {
         if let Some(field) = self.implicit_this_field(target) {
             return self.check_compound_assignment_statement(operator, &field, value, span);
+        }
+        if let Some(statement) =
+            self.check_delegated_local_write(target, Some(operator), value, span)
+        {
+            return statement;
         }
         if let ExprKind::Index {
             target: indexed,
@@ -813,6 +822,7 @@ impl TypeChecker {
         let spelled = prism_ast::ExprKind::increment_operator(decrement);
         let outer = self.increment_operator.replace(spelled);
         let written = match &target.kind {
+            ExprKind::Ident(_) => self.check_delegated_local_write(target, None, &changed, span),
             ExprKind::Index {
                 target: indexed,
                 indices,

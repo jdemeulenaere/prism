@@ -1,0 +1,5 @@
+import /prism/core/k_property
+
+public class D {
+    public operator fun getValue(thisRef: Any?, property: KProperty<*>): Int = 1
+}

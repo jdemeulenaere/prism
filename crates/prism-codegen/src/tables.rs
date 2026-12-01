@@ -433,6 +433,20 @@ mod tests {
     }
 
     #[test]
+    fn kproperty_interface_id_matches_prism_object() {
+        let id = type_id(&NominalId::new(
+            prism_object::KPROPERTY_MODULE,
+            prism_object::KPROPERTY_NAME,
+        ));
+        assert_eq!(
+            id,
+            prism_object::KPROPERTY_INTERFACE_ID,
+            "KPROPERTY_INTERFACE_ID should be 0x{:016x}",
+            id
+        );
+    }
+
+    #[test]
     fn exception_class_ids_match_prism_object() {
         use prism_object::exception_ids;
         let expected = [

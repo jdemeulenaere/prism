@@ -51,6 +51,13 @@ pub(crate) struct BodyBuilder {
     /// `core-library-in-prism`): calls, whose results are temporaries rather than fields, so
     /// moving one moves nothing out of its receiver.
     pub(crate) property_read_spans: HashSet<Span>,
+    /// The spans of reads of delegated locals and delegated class properties, with their declared
+    /// names, so smart-cast diagnostics explain why a delegated property is not narrowed (D3 of
+    /// `property-delegation`).
+    pub(crate) delegated_read_spans: HashMap<Span, String>,
+    /// Delegated locals declared in this body (`val`/`var x by e`), indexed by the id stored in
+    /// `SymbolKind::Variable::delegated` (D2 of `property-delegation`).
+    pub(crate) delegated_locals: Vec<crate::checker::delegation::DelegatedLocal>,
     /// The receivers `super` stands for: `this` as a supertype, whose members' calls and
     /// reads never dispatch (D9 of `interfaces-and-inheritance`).
     pub(crate) super_receivers: HashSet<ExpressionId>,
@@ -103,6 +110,8 @@ impl BodyBuilder {
             accessor_places: HashMap::new(),
             accessor_index_spans: HashSet::new(),
             property_read_spans: HashSet::new(),
+            delegated_read_spans: HashMap::new(),
+            delegated_locals: Vec::new(),
             super_receivers: HashSet::new(),
             flow: FlowFacts::new(),
         }

@@ -1,0 +1,20 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/k_property
+
+class Doubled(var raw: Int) {
+    operator fun getValue(thisRef: Any?, property: KProperty<*>): Int = raw * 2
+    operator fun setValue(thisRef: Any?, property: KProperty<*>, value: Int) {
+        raw = value
+    }
+}
+
+fun main() {
+    var x by Doubled(1)
+    x = 5
+    println(x)
+    println(++x)
+    println(x++)
+    println(x)
+}

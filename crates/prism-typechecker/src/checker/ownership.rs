@@ -164,7 +164,7 @@ enum ReceiverPass {
 
 /// A layer looked through to reach an extension's receiver type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Layer {
+pub(crate) enum Layer {
     Reference {
         mutable: bool,
     },

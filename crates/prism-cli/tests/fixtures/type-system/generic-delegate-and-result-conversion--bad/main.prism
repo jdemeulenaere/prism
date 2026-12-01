@@ -1,0 +1,10 @@
+// expect: E4002
+import /prism/core/k_property
+
+class Box<T>(var v: T) {
+    operator fun getValue(thisRef: Any?, property: KProperty<*>): T = v
+}
+
+fun main() {
+    val bad: String by Box(1)
+}

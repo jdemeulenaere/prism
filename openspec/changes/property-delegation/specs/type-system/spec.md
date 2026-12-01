@@ -48,8 +48,8 @@ When a value of type `T?` is used where a `T` is needed, the diagnostic (`E4006`
 A delegated declaration MUST resolve `operator fun getValue(thisRef, property)` (and `setValue(thisRef, property, value)` for `var`) once at `by`, passing `null` or `this` as `thisRef` and `KProperty<*>` as `property`. Missing, unmarked or incompatible operators MUST be `E4002` at `by` naming the operator and signature. An omitted type MUST be inferred from `getValue`'s return type; a written type MUST accept `getValue`'s result and fit `setValue`'s `value`.
 
 #### Scenario: Generic delegate and result conversion
-- **WHEN** a generic delegate `class Box<T>(var v: T)` defines `getValue`/`setValue`, and `val a: Any by Box(1)` and `var b: Int? by Box(1)` are checked and run
-- **THEN** `a` coerces `Int` to `Any` and `b` coerces `Int` to `Int?`, while `val bad: String by Box(1)` is rejected with `E4002`
+- **WHEN** a generic delegate `class Box<T>(var v: T)` defines `getValue`/`setValue`, and `val a: Any by Box(1)`, `val b: Int? by Box(1)` and `var c: Int? by Box<Int?>(1)` are checked and run
+- **THEN** `a` coerces `Int` to `Any`, `b` coerces `Int` to `Int?`, and `c` accepts `null`, while `val bad: String by Box(1)` is rejected with `E4002`
 
 #### Scenario: Missing setValue on delegated var rejected
 - **WHEN** `var x by lazy { 1 }` is checked

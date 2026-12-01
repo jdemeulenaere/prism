@@ -1,0 +1,4 @@
+// expect: E4002
+fun main() {
+    val x by 3
+}

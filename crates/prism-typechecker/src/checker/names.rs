@@ -596,7 +596,7 @@ impl TypeChecker {
     }
 
     /// The `E4007` of a use of `sym` at `span`, when this file may not use it.
-    fn visibility_error(&self, sym: &Symbol, span: Span) -> Option<TypeError> {
+    pub(super) fn visibility_error(&self, sym: &Symbol, span: Span) -> Option<TypeError> {
         if sym.visibility() == Visibility::Internal {
             let module = match &sym.kind {
                 SymbolKind::Struct { id, .. }
@@ -889,6 +889,10 @@ impl TypeChecker {
                 });
                 self.error_node(Vec::new(), span)
             }
+            SymbolKind::Variable {
+                delegated: Some(delegated_index),
+                ..
+            } => self.emit_delegated_local_read(*delegated_index, span),
             SymbolKind::Variable {
                 ty,
                 local: Some(local),

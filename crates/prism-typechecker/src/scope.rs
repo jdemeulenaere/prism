@@ -44,8 +44,12 @@ pub enum SymbolKind {
         mutability: Mutability,
         visibility: Visibility,
         defining_package: Option<String>,
-        /// The binding of the body being checked, for a local; `None` for a top-level `val`.
+        /// The binding of the body being checked, for a local; `None` for a top-level `val` or
+        /// a delegated local.
         local: Option<LocalId>,
+        /// Index into `BodyBuilder::delegated_locals` when this binding is a delegated local
+        /// (`val`/`var x by e`, D2 of `property-delegation`).
+        delegated: Option<u32>,
         /// The defining module, for a top-level `val` or a payload-free variant.
         module: Option<String>,
     },
@@ -117,6 +121,29 @@ impl Symbol {
                 visibility: Visibility::Private,
                 defining_package: None,
                 local: None,
+                delegated: None,
+                module: None,
+            },
+            span,
+        }
+    }
+
+    pub fn delegated_local(
+        name: impl Into<String>,
+        ty: Type,
+        mutability: Mutability,
+        delegated: u32,
+        span: Span,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            kind: SymbolKind::Variable {
+                ty,
+                mutability,
+                visibility: Visibility::Private,
+                defining_package: None,
+                local: None,
+                delegated: Some(delegated),
                 module: None,
             },
             span,
@@ -139,6 +166,7 @@ impl Symbol {
                 visibility,
                 defining_package,
                 local: None,
+                delegated: None,
                 module: None,
             },
             span,
@@ -1137,7 +1165,12 @@ impl ScopeStack {
             return match &symbol.kind {
                 SymbolKind::Struct { .. } => Some(symbol),
                 // The struct's companion value, or a function that overloads its constructor.
-                SymbolKind::Variable { local: None, .. } | SymbolKind::Function { .. }
+                SymbolKind::Variable {
+                    local: None,
+                    delegated: None,
+                    ..
+                }
+                | SymbolKind::Function { .. }
                     if *level == 0 =>
                 {
                     visible

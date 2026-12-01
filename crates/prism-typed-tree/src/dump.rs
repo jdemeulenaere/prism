@@ -377,6 +377,7 @@ impl Printer<'_> {
         let kind = &expression.kind;
         let text = match kind {
             ExpressionKind::Literal(literal) => format!("literal {}", literal_text(literal)),
+            ExpressionKind::PropertyDescriptor { name, .. } => format!("kproperty({:?})", name),
             ExpressionKind::Local(local) => format!("local {}", self.local_name(*local)),
             ExpressionKind::TopLevelValue(path) => format!("value {}", path),
             ExpressionKind::Field { index, name, .. } => format!("field {} {}", index, name),
@@ -602,6 +603,7 @@ impl Printer<'_> {
         let depth = depth + 1;
         match kind {
             ExpressionKind::Literal(_)
+            | ExpressionKind::PropertyDescriptor { .. }
             | ExpressionKind::Local(_)
             | ExpressionKind::TopLevelValue(_)
             | ExpressionKind::FunctionReference(_)

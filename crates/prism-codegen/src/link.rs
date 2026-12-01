@@ -494,6 +494,14 @@ impl Linker {
                         (prism_runtime::string_descriptor() as *const prism_object::TypeDescriptor)
                             .cast::<u8>(),
                     ),
+                    // The descriptor of every static `KProperty` object emitted for `by`
+                    // declarations (D4 of `property-delegation`), with its `KProperty` directory.
+                    (
+                        prism_runtime::KPROPERTY_DESCRIPTOR_SYMBOL,
+                        (prism_runtime::kproperty_descriptor()
+                            as *const prism_object::TypeDescriptor)
+                            .cast::<u8>(),
+                    ),
                     // The descriptor of compact `prism::RuntimeError` records, which generated
                     // `catch` clauses compare against to distinguish runtime errors from thrown
                     // `Throwable` objects (D4 of `exceptions-surface`).

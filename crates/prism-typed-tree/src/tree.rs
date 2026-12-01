@@ -498,6 +498,13 @@ pub struct Expression {
 pub enum ExpressionKind {
     /// A literal value.
     Literal(Literal),
+    /// A static `KProperty<*>` object emitted for a delegated declaration (D4 of
+    /// `property-delegation`), identified uniquely by `(module, id)` with property name `name`.
+    PropertyDescriptor {
+        module: String,
+        id: u32,
+        name: String,
+    },
 
     // Places (D5).
     /// A binding of the body.
@@ -702,6 +709,7 @@ impl ExpressionKind {
     pub fn children(&self, statements: &mut Vec<StatementId>) -> Vec<ExpressionId> {
         match self {
             ExpressionKind::Literal(_)
+            | ExpressionKind::PropertyDescriptor { .. }
             | ExpressionKind::Local(_)
             | ExpressionKind::TopLevelValue(_)
             | ExpressionKind::FunctionReference(_)

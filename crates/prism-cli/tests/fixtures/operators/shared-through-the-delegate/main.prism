@@ -1,0 +1,12 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/compose/runtime/state
+
+fun main() {
+    var n by mutableStateOf(0)
+    val bump = { n += 1 }
+    bump()
+    bump()
+    println(n)
+}

@@ -178,6 +178,8 @@ fn collection_supertypes(name: &str) -> &'static [&'static str] {
         "Collection" | "MutableIterable" => &["Iterable"],
         "MutableCollection" => &["Collection", "MutableIterable", "Iterable"],
         "MutableMap" | "HashMap" | "LinkedHashMap" => &["Map"],
+        "MutableState" => &["State"],
+        "SnapshotMutableState" => &["MutableState", "State"],
         _ => &[],
     }
 }

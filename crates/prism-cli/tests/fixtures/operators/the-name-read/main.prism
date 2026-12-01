@@ -1,0 +1,14 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/k_property
+
+class NameDelegate {
+    operator fun getValue(thisRef: Any?, property: KProperty<*>): String = property.name
+}
+
+fun main() {
+    val it = NameDelegate()
+    val title by it
+    println(title)
+}

@@ -1,0 +1,17 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/k_property
+
+struct PropProbe : Copy { val value: Int }
+
+operator fun PropProbe.getValue(thisRef: Any?, property: KProperty<*>): String {
+    val isProp = property is KProperty<*>
+    val held: Any = property
+    return property.name + ":" + isProp.toString() + ":" + (held is KProperty<*>).toString()
+}
+
+fun main() {
+    val label by PropProbe(1)
+    println(label)
+}

@@ -412,6 +412,7 @@ impl Printer<'_> {
             Constant::Bool(v) => v.to_string(),
             Constant::Char(v) => prism_ast::expr::char_debug(*v),
             Constant::String(v) => format!("{:?}", v),
+            Constant::KProperty { name, .. } => format!("kproperty({:?})", name),
             Constant::Unit => "()".to_string(),
             Constant::Null(_) => "null".to_string(),
             Constant::TopLevelValue(path) => format!("&{}", path),

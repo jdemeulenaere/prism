@@ -880,6 +880,13 @@ pub enum Constant {
     Char(u16),
     /// A string literal, which evaluates to a fresh owned `String`.
     String(String),
+    /// A static `KProperty<*>` object emitted for a delegated declaration (D4 of
+    /// `property-delegation`), identified uniquely by `(module, id)` with property name `name`.
+    KProperty {
+        module: String,
+        id: u32,
+        name: String,
+    },
     Unit,
     /// `null`, of the nullable type it is used at.
     Null(Type),

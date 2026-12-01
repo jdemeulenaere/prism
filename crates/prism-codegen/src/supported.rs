@@ -303,6 +303,7 @@ impl BodyChecker<'_> {
                 | Constant::Char(_)
                 | Constant::Entry { .. }
                 | Constant::String(_)
+                | Constant::KProperty { .. }
                 | Constant::Unit
                 | Constant::TopLevelValue(_)
                 | Constant::CallerLocation => None,

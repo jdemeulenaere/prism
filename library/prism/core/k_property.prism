@@ -1,0 +1,9 @@
+// `KProperty`: the reflection handle passed to a property delegate's `getValue` and `setValue`,
+// as Kotlin's `kotlin.reflect.KProperty`.
+package prism.core
+
+// A delegated property or local. The compiler emits one static object per delegated declaration
+// whose `name` returns the declaration's name without allocating.
+public interface KProperty<out V> {
+    public val name: String
+}

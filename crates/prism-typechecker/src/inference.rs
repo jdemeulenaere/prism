@@ -75,6 +75,7 @@ impl Unknowns {
 
     fn mentions(&self, pattern: &Type, unsolved: impl Fn(&Self, usize) -> bool + Copy) -> bool {
         match pattern {
+            Type::Parameter(parameter) if parameter.is_star() => false,
             Type::Parameter(parameter) => unsolved(self, parameter.index as usize),
             Type::Reference { inner, .. }
             | Type::Nullable(inner)
@@ -104,6 +105,7 @@ impl Unknowns {
             return;
         }
         match (pattern, actual) {
+            (Type::Parameter(parameter), _) if parameter.is_star() => {}
             (Type::Parameter(parameter), _) => {
                 if let Some(slot) = self.slots.get_mut(parameter.index as usize) {
                     if slot.exact.is_none() {
@@ -114,7 +116,7 @@ impl Unknowns {
             // `T?` as `X?`: `T` is `X` or `X?`, which nullables flattening makes the same type
             // (D4 of `generics`), so the arguments decide.
             (Type::Nullable(pattern), Type::Nullable(actual))
-                if matches!(**pattern, Type::Parameter(_)) =>
+                if matches!(pattern.as_ref(), Type::Parameter(p) if !p.is_star()) =>
             {
                 if let Type::Parameter(parameter) = pattern.as_ref() {
                     if let Some(slot) = self.slots.get_mut(parameter.index as usize) {
@@ -193,7 +195,7 @@ impl Unknowns {
         // Only the argument itself is a value that is copied or moved out of its borrows; a
         // borrow inside it stays, and makes the solution hold one (`E4022`).
         let mut found = found;
-        if matches!(pattern, Type::Parameter(_)) {
+        if matches!(pattern, Type::Parameter(p) if !p.is_star()) {
             while let Type::Reference { inner, .. } = found {
                 found = inner;
             }
@@ -206,6 +208,7 @@ impl Unknowns {
             return;
         }
         match (pattern, found) {
+            (Type::Parameter(parameter), _) if parameter.is_star() => {}
             (Type::Parameter(parameter), _) => {
                 if let Some(slot) = self.slots.get_mut(parameter.index as usize) {
                     slot.lower.push((found.clone(), span));

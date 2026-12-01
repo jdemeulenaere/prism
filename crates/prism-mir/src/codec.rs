@@ -1585,6 +1585,12 @@ impl Codec for Constant {
                 enum_id.encode(encoder);
                 encoder.u32(*ordinal);
             }
+            Constant::KProperty { module, id, name } => {
+                encoder.u8(14);
+                module.encode(encoder);
+                encoder.u32(*id);
+                name.encode(encoder);
+            }
         }
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -1605,6 +1611,11 @@ impl Codec for Constant {
             13 => Constant::Entry {
                 enum_id: decoder.decode()?,
                 ordinal: decoder.u32()?,
+            },
+            14 => Constant::KProperty {
+                module: decoder.decode()?,
+                id: decoder.u32()?,
+                name: decoder.decode()?,
             },
             _ => return None,
         })

@@ -1,0 +1,69 @@
+module main
+fun main::f(): Int @4:1
+  local _0: Int (return)
+  local _1 $delegate_n: Any (user)
+  local _2 bump: () -> Unit (user)
+  local _3: Any (temporary)
+  local _4: Unit (temporary)
+  local _5: Any (temporary)
+  local _6: Any (temporary)
+  bb0:
+    storage_live _1 @5:5
+    _1 = call prism/compose/runtime/state::mutableStateOf(T)<Int>(const 0, const caller_location) -> bb1 @5:14
+  bb1:
+    storage_live _2 @6:5
+    storage_live _3 @6:18
+    _3 = share _1 @6:18
+    _2 = closure main::f#closure0 [move _3] @6:16
+    storage_dead _3 @6:5
+    storage_live _4 @7:5
+    _4 = call _2() -> bb2 @7:5
+  bb2:
+    storage_dead _4 @7:5
+    storage_live _5 @8:12
+    storage_live _6 @8:12
+    _6 = share _1 @8:12
+    _5 = move _6 @8:12
+    _0 = call prism/compose/runtime/state::State.getValue<Int>(move _5, const null, const kproperty("n")) -> bb3 @8:12
+  bb3:
+    storage_dead _6 @8:5
+    storage_dead _5 @8:5
+    drop _2 -> bb4 @8:5
+  bb4:
+    storage_dead _2 @8:5
+    drop _1 -> bb5 @8:5
+  bb5:
+    storage_dead _1 @8:5
+    return @4:1
+closure main::f#closure0(): Unit @6:16
+  local _0: Unit (return)
+  local _1 $delegate_n: Any (capture)
+  local _2: Any (temporary)
+  local _3: Int (temporary)
+  local _4: Int (temporary)
+  local _5: Any (temporary)
+  local _6: Any (temporary)
+  local _7: Unit (temporary)
+  bb0:
+    storage_live _2 @6:18
+    _2 = share _1 @6:18
+    storage_live _3 @6:18
+    storage_live _4 @6:18
+    storage_live _5 @6:18
+    storage_live _6 @6:18
+    _6 = share _1 @6:18
+    _5 = move _6 @6:18
+    _4 = call prism/compose/runtime/state::State.getValue<Int>(move _5, const null, const kproperty("n")) -> bb1 @6:18
+  bb1:
+    _3 = move _4 + const 1 @6:18
+    storage_live _7 @6:18
+    _7 = call prism/compose/runtime/state::MutableState.setValue<Int>(move _2, const null, const kproperty("n"), move _3, const caller_location) -> bb2 @6:18
+  bb2:
+    storage_dead _7 @6:18
+    storage_dead _6 @6:18
+    storage_dead _5 @6:18
+    storage_dead _4 @6:18
+    storage_dead _3 @6:18
+    storage_dead _2 @6:18
+    _0 = const () @6:18
+    return @6:16

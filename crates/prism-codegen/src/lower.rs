@@ -1656,6 +1656,11 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 }
                 // A literal used as an operand is its static object's reference, owned.
                 Constant::String(text) => Lowered::Scalar(self.string_literal(text)?),
+                // A static `KProperty` descriptor used as an operand is its static object's
+                // reference, owned (D4 of `property-delegation`).
+                Constant::KProperty { module, id, name } => {
+                    Lowered::Scalar(self.kproperty_object(module, *id, name)?)
+                }
                 Constant::TopLevelValue(path) => Lowered::Scalar(self.top_level_value(path, span)?),
                 // A body with a caller location forwards its own; any other passes the record
                 // of the call's span (D6 of `library-state`).
@@ -1726,6 +1731,35 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
     /// The reference of the string literal `text`, borrowed: no count is taken.
     fn borrowed_string_literal(&mut self, text: &str) -> Result<Value, BackendError> {
         let data = self.context.string_literal(text)?;
+        let address = self.data(data);
+        Ok(self
+            .builder
+            .ins()
+            .iadd_imm_s(address, prism_runtime::HEADER_SIZE as i64))
+    }
+
+    /// The reference of a static `KProperty` object, owned: takes one count in place on the
+    /// static header, whose static bit keeps it from ever being destroyed.
+    fn kproperty_object(
+        &mut self,
+        module: &str,
+        property_id: u32,
+        name: &str,
+    ) -> Result<Value, BackendError> {
+        let reference = self.borrowed_kproperty_object(module, property_id, name)?;
+        crate::glue::retain_share(&mut self.builder, reference);
+        Ok(reference)
+    }
+
+    /// The reference of a static `KProperty` object, borrowed: no count is taken (D4 of
+    /// `property-delegation`).
+    fn borrowed_kproperty_object(
+        &mut self,
+        module: &str,
+        property_id: u32,
+        name: &str,
+    ) -> Result<Value, BackendError> {
+        let data = self.context.kproperty_object(module, property_id, name)?;
         let address = self.data(data);
         Ok(self
             .builder
@@ -2637,6 +2671,9 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             Operand::Constant(Constant::String(text)) => {
                 Ok(Lowered::Scalar(self.borrowed_string_literal(text)?))
             }
+            Operand::Constant(Constant::KProperty { module, id, name }) => Ok(Lowered::Scalar(
+                self.borrowed_kproperty_object(module, *id, name)?,
+            )),
             Operand::Move(place, read) => {
                 let outer = std::mem::replace(&mut self.span, *read);
                 let value = self.read_place(place);

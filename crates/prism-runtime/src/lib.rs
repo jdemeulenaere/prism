@@ -40,6 +40,7 @@ mod enum_class;
 pub mod errors;
 mod function_value;
 mod functions;
+mod kproperty;
 mod object;
 mod output;
 mod panic;
@@ -88,6 +89,7 @@ pub use function_value::{
 pub use functions::{
     runtime_function, RuntimeAddress, RuntimeFunction, RuntimeType, RUNTIME_FUNCTIONS,
 };
+pub use kproperty::{kproperty_descriptor, KPROPERTY_DESCRIPTOR_SYMBOL};
 pub use object::{
     object_report, prism_rt_object_allocate, prism_rt_object_allocate_zeroed,
     prism_rt_object_release, prism_rt_object_release_at, prism_rt_object_retain,

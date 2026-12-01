@@ -1,0 +1,7 @@
+// expect: ok
+import /prism/compose/runtime/state
+
+fun f() {
+    var x by mutableStateOf(1)
+    x = x + 1
+}

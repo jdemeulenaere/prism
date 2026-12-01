@@ -65,6 +65,7 @@ fn the_files_of_each_directory() {
             "bits",
             "equality",
             "exceptions",
+            "k_property",
             "comparable",
             "comparator",
             "pair",
@@ -862,7 +863,21 @@ fn signatures_of_the_compose_module() {
             "RecomposeScope [\"word: Long\"] [Private]",
         ]
     );
-    assert_eq!(texts.len(), 17, "{:?}", texts);
+    assert!(
+        texts.contains(
+            "public inline operator fun <T> State<T>.getValue(thisObj: Any?, property: KProperty<*>): T"
+        ),
+        "{:?}",
+        texts
+    );
+    assert!(
+        texts.contains(
+            "@TrackCaller public inline operator fun <T> MutableState<T>.setValue(thisObj: Any?, property: KProperty<*>, value: T): Unit"
+        ),
+        "{:?}",
+        texts
+    );
+    assert_eq!(texts.len(), 19, "{:?}", texts);
 }
 
 /// compilation-and-abi: "Adding caller tracking changes the ABI" (`library-state`).

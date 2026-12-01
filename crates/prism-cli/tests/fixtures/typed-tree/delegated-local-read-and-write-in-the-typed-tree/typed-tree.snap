@@ -1,0 +1,29 @@
+module main
+import type prism/compose/runtime/snapshot_mutation_policy::SnapshotMutationPolicy
+import type prism/compose/runtime/state::MutableState
+import type prism/compose/runtime/state::SnapshotMutableState
+import class prism/compose/runtime/state::SnapshotMutableStateImpl
+import type prism/compose/runtime/state::State
+import type prism/core/k_property::KProperty
+fun main::f(): Unit @4:1
+  local %0 $delegate_x: MutableState<Int> (val)
+  block: Unit @4:9
+    let %0 $delegate_x @5:5
+      call prism/compose/runtime/state::mutableStateOf(T)<Int>: MutableState<Int> @5:14
+        argument value: literal 1: Int @5:29
+    expression @6:5
+      call prism/compose/runtime/state::MutableState.setValue<Int>: Unit @6:5
+        receiver: share: MutableState<Int> @6:5
+          local %0 $delegate_x: MutableState<Int> @6:5
+        argument thisObj: coerce subtype: Any? @6:5
+          literal null: Nothing? @6:5
+        argument property: kproperty("x"): KProperty<*> @6:5
+        argument value: binary +: Int @6:9
+          call prism/compose/runtime/state::State.getValue<Int>: Int @6:9
+            receiver: coerce upcast: State<Int> @6:9
+              share: MutableState<Int> @6:9
+                local %0 $delegate_x: MutableState<Int> @6:9
+            argument thisObj: coerce subtype: Any? @6:9
+              literal null: Nothing? @6:9
+            argument property: kproperty("x"): KProperty<*> @6:9
+          literal 1: Int @6:13

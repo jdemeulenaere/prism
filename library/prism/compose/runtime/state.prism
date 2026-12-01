@@ -4,6 +4,7 @@
 package prism.compose.runtime
 
 import /prism/core
+import /prism/core/k_property
 import /prism/core/primitives
 import observer
 import snapshot_mutation_policy
@@ -48,6 +49,24 @@ public fun <T> mutableStateOf(value: T): MutableState<T> {
 public fun <T> mutableStateOf(value: T, policy: SnapshotMutationPolicy<T>): MutableState<T> {
     prism_compose_check_create()
     return SnapshotMutableStateImpl(value, policy)
+}
+
+// Permits property delegation (`val x by remember { mutableStateOf(0) }`) of a `State<T>`,
+// matching Compose's `SnapshotState.kt`.
+public inline operator fun <T> State<T>.getValue(
+    thisObj: Any?,
+    property: KProperty<*>,
+): T = value
+
+// Permits mutable property delegation (`var x by remember { mutableStateOf(0) }`) of a
+// `MutableState<T>`, matching Compose's `SnapshotState.kt`.
+@TrackCaller
+public inline operator fun <T> MutableState<T>.setValue(
+    thisObj: Any?,
+    property: KProperty<*>,
+    value: T,
+) {
+    this.value = value
 }
 
 // The one implementation of `MutableState`, as Compose's `SnapshotMutableStateImpl`, without

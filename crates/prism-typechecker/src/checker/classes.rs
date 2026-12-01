@@ -1095,6 +1095,8 @@ impl TypeChecker {
                                 | "iterator"
                                 | "hasNext"
                                 | "next"
+                                | "getValue"
+                                | "setValue"
                         ) && !is_component_name(&declaration.name)
                         {
                             self.invalid_class(

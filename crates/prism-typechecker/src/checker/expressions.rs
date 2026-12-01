@@ -87,7 +87,10 @@ impl TypeChecker {
             ExprKind::Ident(name) => {
                 matches!(
                     self.env.lookup(name).map(|sym| &sym.kind),
-                    Some(SymbolKind::Variable { .. })
+                    Some(SymbolKind::Variable {
+                        delegated: None,
+                        ..
+                    })
                 ) && !self.variant_owners.contains_key(name)
             }
             ExprKind::MemberAccess {

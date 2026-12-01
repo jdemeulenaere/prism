@@ -1,0 +1,4 @@
+// expect: E4001
+class Custom {
+    operator fun getValue(thisRef: Any?, property: KProperty<*>): Int = 1
+}

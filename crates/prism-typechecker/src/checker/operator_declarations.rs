@@ -40,6 +40,10 @@ pub(crate) enum Convention {
     Next,
     /// `componentN`: destructuring (D7 of `data-enum-sealed`).
     Component,
+    /// `getValue`: delegated property read (`by`, D2 of `property-delegation`).
+    GetValue,
+    /// `setValue`: delegated property write (`by`, D2 of `property-delegation`).
+    SetValue,
 }
 
 /// The convention of a function named `name`, if it names one.
@@ -56,6 +60,8 @@ pub(crate) fn convention(name: &str) -> Option<Convention> {
         "iterator" => Convention::Iterator,
         "hasNext" => Convention::HasNext,
         "next" => Convention::Next,
+        "getValue" => Convention::GetValue,
+        "setValue" => Convention::SetValue,
         name if super::classes::is_component_name(name) => Convention::Component,
         _ => return None,
     })
@@ -78,13 +84,14 @@ pub(super) fn served(name: &str) -> &'static str {
         "set" => "indexed assignment 'a[i] = v'",
         "invoke" => "calls 'a(...)'",
         "iterator" | "hasNext" | "next" => "'for' loops",
+        "getValue" | "setValue" => "property delegation ('by')",
         name if super::classes::is_component_name(name) => "destructuring 'val (a, b) = x'",
         _ => "no operator",
     }
 }
 
 /// The names of every convention, for the help of an unknown one.
-const CONVENTION_NAMES: &str = "plus, minus, times, div, rem, unaryMinus, not, compareTo, equals, contains, get, set, invoke, iterator, hasNext, next, componentN, and the hooks drop and clone";
+const CONVENTION_NAMES: &str = "plus, minus, times, div, rem, unaryMinus, not, compareTo, equals, contains, get, set, invoke, iterator, hasNext, next, componentN, getValue, setValue, and the hooks drop and clone";
 
 /// A drop or clone hook (D1 of `drop-and-clone-hooks`): an `operator` extension that the
 /// language calls when a value of its type is dropped or cloned.
@@ -302,7 +309,9 @@ impl TypeChecker {
             | Convention::Equals
             | Convention::Contains
             | Convention::Iterator
-            | Convention::HasNext => mode == ReceiverMode::Shared,
+            | Convention::HasNext
+            | Convention::GetValue
+            | Convention::SetValue => mode == ReceiverMode::Shared,
             // A shared `set` serves types that change through `var` fields, as a state list
             // does (`library-state` D15).
             Convention::Get | Convention::Next | Convention::Set => mode != ReceiverMode::Consuming,
@@ -345,6 +354,8 @@ impl TypeChecker {
                 count == 0
                     || count == 1 && matches!(parameters[0], Type::Reference { mutable: true, .. })
             }
+            Convention::GetValue => count == 2,
+            Convention::SetValue => count == 3,
         };
         if !parameters_ok {
             let required = match convention {
@@ -371,9 +382,37 @@ impl TypeChecker {
                     "takes no parameter, as in 'next()', or the cursor as a mutable borrow, as in 'next(cursor: &mut Int)'"
                         .to_string()
                 }
+                Convention::GetValue => {
+                    "takes two parameters, '(thisRef, property: KProperty<*>)'".to_string()
+                }
+                Convention::SetValue => {
+                    "takes three parameters, '(thisRef, property: KProperty<*>, value)'".to_string()
+                }
                 Convention::Invoke => unreachable!("invoke takes any parameters"),
             };
             return report(self, shape(&required), None);
+        }
+        if matches!(convention, Convention::GetValue | Convention::SetValue) {
+            let property_param = &parameters[1];
+            let unresolved_kproperty = matches!(property_param, Type::Error | Type::Opaque(_));
+            if !unresolved_kproperty
+                && !crate::types::TypeRelations::is_assignable_in(
+                    &Type::k_property_star(),
+                    property_param,
+                    &self.types,
+                )
+            {
+                return report(
+                    self,
+                    shape(&format!(
+                        "takes 'KProperty<*>' or a supertype ('Any', 'Any?') as its second parameter, not '{}'",
+                        property_param
+                    )),
+                    Some(
+                        "import '/prism/core/k_property' and write 'property: KProperty<*>' (or 'property: Any?')".to_string(),
+                    ),
+                );
+            }
         }
         if convention == Convention::Equals && !self.check_equality_operator(f, receiver_ty) {
             return false;

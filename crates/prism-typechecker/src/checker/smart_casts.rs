@@ -151,6 +151,7 @@ impl TypeChecker {
         loop {
             current = match self.builder.kind(current) {
                 ExpressionKind::Literal(_)
+                | ExpressionKind::PropertyDescriptor { .. }
                 | ExpressionKind::Closure { .. }
                 | ExpressionKind::Local(_)
                 | ExpressionKind::TopLevelValue(_) => return true,
@@ -914,6 +915,18 @@ impl TypeChecker {
                 _ => break,
             };
         }
+        // A delegated local or class property read is a call of its delegate's `getValue` (D3 of
+        // `property-delegation`).
+        if let Some(name) = self
+            .builder
+            .delegated_read_spans
+            .get(&self.builder.span_of(current))
+        {
+            return format!(
+                "'{}' is a delegated property and is not smart cast, since its delegate may give another value each time; bind it to a 'val' and test that",
+                name
+            );
+        }
         // A property read is a call of its getter.
         if self
             .builder
@@ -981,7 +994,19 @@ impl TypeChecker {
                     kind: CoercionKind::Unbox,
                     ..
                 } => break,
-                ExpressionKind::Call(_) => return self.open_property_help(current),
+                ExpressionKind::Call(_) => {
+                    if let Some(name) = self
+                        .builder
+                        .delegated_read_spans
+                        .get(&self.builder.span_of(current))
+                    {
+                        return Some(format!(
+                            "'{}' is a delegated property and is not smart cast, since its delegate may give another value each time; bind it to a 'val' and test that",
+                            name
+                        ));
+                    }
+                    return self.open_property_help(current);
+                }
                 ExpressionKind::Move { place: next }
                 | ExpressionKind::Copy { place: next }
                 | ExpressionKind::Borrow { place: next, .. }

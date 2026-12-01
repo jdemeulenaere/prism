@@ -120,6 +120,7 @@ impl Constant {
             Constant::Bool(_) => Some(Type::Bool),
             Constant::Char(_) => Some(Type::Char),
             Constant::String(_) => Some(Type::String),
+            Constant::KProperty { .. } => Some(Type::k_property_star()),
             Constant::Unit => Some(Type::Unit),
             Constant::Null(ty) => Some(ty.clone()),
             Constant::Entry { enum_id, .. } => Some(Type::EnumClass(enum_id.clone())),

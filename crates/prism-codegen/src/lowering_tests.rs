@@ -2628,6 +2628,61 @@ fn comparable_interface_table_matches_runtime_contract() {
     assert_eq!(file.types.interface_table(&id), vec!["compareTo()"]);
 }
 
+/// D4 of `property-delegation`: the runtime's static `KProperty` descriptor carries a one-slot
+/// `KProperty` interface table at position 0; compiling the real `k_property.prism` must agree
+/// on its interface id and its single member key `get name`.
+#[test]
+fn kproperty_interface_table_matches_runtime_contract() {
+    use prism_typed_tree::NominalId;
+    let files = lower_files(&with_library(&[prism_object::KPROPERTY_MODULE], &[]));
+    let file = file_named(files, prism_object::KPROPERTY_MODULE);
+    let id = NominalId::new(
+        prism_object::KPROPERTY_MODULE.to_string(),
+        prism_object::KPROPERTY_NAME.to_string(),
+    );
+    assert_eq!(
+        crate::tables::type_id(&id),
+        prism_object::KPROPERTY_INTERFACE_ID
+    );
+    assert_eq!(file.types.interface_table(&id), vec!["name"]);
+}
+
+/// D4 and D6 of `property-delegation`: passing `property` to `getValue`, reading `property.name`,
+/// checking `property is KProperty<*>` and keeping `property` in a local `Any` make zero heap
+/// allocations.
+#[test]
+fn passing_a_delegated_property_allocates_nothing() {
+    let source = "\
+import /prism/core/k_property
+
+struct S : Copy { val v: Int }
+
+operator fun S.getValue(thisRef: Any?, property: KProperty<*>): Int {
+    val isProp = property is KProperty<*>
+    val held: Any = property
+    val ok = held is KProperty<*> && property.name == \"target\"
+    return if (isProp && ok) v else 0
+}
+
+fun readTarget(): Int {
+    val target by S(42)
+    return target
+}
+";
+    let program = compile_files(lower_files(&with_library(
+        &[prism_object::KPROPERTY_MODULE],
+        &[("main", source)],
+    )));
+    let read_target: extern "C" fn() -> i32 = function(&program, "main::readTarget");
+    let made = checked(|| {
+        let before = allocation_statistics().allocations_made;
+        assert_eq!(read_target(), 42);
+        assert_eq!(read_target(), 42);
+        assert_eq!(allocation_statistics().allocations_made, before);
+    });
+    assert_eq!(made, 0);
+}
+
 /// D1 of `exceptions-surface`: `ObjectAllocate` and the runtime's exception reporting read and
 /// write `Throwable`'s `message`, `cause` and `location` fields at `ThrowableContents`'s offsets.
 #[test]

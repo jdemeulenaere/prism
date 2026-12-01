@@ -49,6 +49,19 @@ impl Builder<'_> {
                     );
                 }
             }
+            ExpressionKind::PropertyDescriptor { module, id, name } => {
+                if let Some(destination) = destination {
+                    self.assign(
+                        destination.clone(),
+                        Rvalue::Use(Operand::Constant(Constant::KProperty {
+                            module: module.clone(),
+                            id: *id,
+                            name: name.clone(),
+                        })),
+                        span,
+                    );
+                }
+            }
             ExpressionKind::FunctionReference(_) | ExpressionKind::VariantConstructor { .. } => {
                 self.lower_adapter(destination, id, id, &ty, span)
             }
@@ -465,6 +478,13 @@ impl Builder<'_> {
         let ty = expression.ty.clone();
         match &expression.kind {
             ExpressionKind::Literal(literal) => Operand::Constant(Self::constant(literal, &ty)),
+            ExpressionKind::PropertyDescriptor { module, id, name } => {
+                Operand::Constant(Constant::KProperty {
+                    module: module.clone(),
+                    id: *id,
+                    name: name.clone(),
+                })
+            }
             ExpressionKind::Move { place } => {
                 if let Some(cap) = self.move_capture_for(*place) {
                     let tmp = self.new_temporary(ty, span);
@@ -690,6 +710,7 @@ impl Builder<'_> {
                 statements, tail, ..
             } => !statements.is_empty() || tail.is_some_and(|tail| self.may_write(tail)),
             ExpressionKind::Literal(_)
+            | ExpressionKind::PropertyDescriptor { .. }
             | ExpressionKind::Local(_)
             | ExpressionKind::TopLevelValue(_)
             | ExpressionKind::FunctionReference(_)

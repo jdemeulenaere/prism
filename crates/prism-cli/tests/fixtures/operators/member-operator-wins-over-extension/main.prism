@@ -1,0 +1,12 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/k_property
+import del
+
+operator fun D.getValue(thisRef: Any?, property: KProperty<*>): Int = 2
+
+fun main() {
+    val x by D()
+    println(x)
+}

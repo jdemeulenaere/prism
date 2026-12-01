@@ -57,6 +57,7 @@ mod coercions;
 mod compose;
 mod data_classes;
 mod declarations;
+pub(crate) mod delegation;
 mod destructuring;
 mod diagnostics;
 mod embedded;
@@ -178,6 +179,9 @@ pub struct TypeChecker {
     preinferred_places: HashMap<usize, (ExpressionId, bool, bool)>,
     /// How many names the checker made up for locals it synthesized (`index#1`).
     synthesized_names: usize,
+    /// Per-file monotonically increasing counter for static `KProperty` objects emitted for
+    /// delegated declarations (D4 of `property-delegation`).
+    next_property_id: u32,
     /// Statements a statement's check made that its block puts before it: the locals of a
     /// destructuring through `componentN` but the last (D7 of `data-enum-sealed`).
     statements_before: Vec<StatementId>,
@@ -476,6 +480,7 @@ impl TypeChecker {
             overload_argument_checks: (0, 0),
             preinferred_places: HashMap::new(),
             synthesized_names: 0,
+            next_property_id: 0,
             statements_before: Vec::new(),
             setter_names: LayeredHashSet::new(),
             inference: HashMap::new(),

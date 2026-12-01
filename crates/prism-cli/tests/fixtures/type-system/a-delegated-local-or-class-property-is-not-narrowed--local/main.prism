@@ -1,0 +1,14 @@
+// expect: E4006
+import /prism/core
+import /prism/core/k_property
+
+class Opt(val v: String?) {
+    operator fun getValue(thisRef: Any?, property: KProperty<*>): String? = v
+}
+
+fun main() {
+    val s: String? by Opt("hi")
+    if (s != null) {
+        println(s.length)
+    }
+}
