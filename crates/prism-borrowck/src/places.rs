@@ -2,7 +2,7 @@
 //! types carry loans, when two places overlap, whether a place reaches into another through a
 //! reference, and how a place is named in a diagnostic.
 
-use prism_mir::{Body, BodyOwner, MirFile, Place, Projection};
+use prism_mir::{Body, BodyOwner, LocalDeclaration, LocalKind, MirFile, Place, Projection};
 use prism_typed_tree::{Type, TypeTable};
 
 /// Whether a value of type `ty` can hold loans: a reference or a function type outside a
@@ -70,6 +70,28 @@ pub fn in_composable_context(file: &MirFile, body: &Body) -> bool {
             }
             BodyOwner::Function(_) | BodyOwner::Value(_) => return false,
         }
+    }
+}
+
+/// Whether `decl` (an argument or capture of `body`) may hold a `@Composable` function value
+/// passed from a `@Composable` caller with `CaptureMode::Pointer` or durable `&T` captures:
+/// - in a `@Composable` body (`body.is_compose`): any `Argument` or `Capture`;
+/// - in a default-argument generator of a `@Composable` function: any `Argument`;
+/// - in a non-composable closure nested inside a `@Composable` context: any `Capture` (excluding
+///   the non-composable closure's own `Argument`s, such as a function-reference wrapper for
+///   `composition` or `runApp`).
+pub fn is_composable_fn_input(file: &MirFile, body: &Body, decl: &LocalDeclaration) -> bool {
+    if !contains_composable_function(&decl.ty) {
+        return false;
+    }
+    match decl.kind {
+        LocalKind::Argument => {
+            body.is_compose
+                || (matches!(body.owner, BodyOwner::Default { .. })
+                    && in_composable_context(file, body))
+        }
+        LocalKind::Capture => in_composable_context(file, body),
+        _ => false,
     }
 }
 

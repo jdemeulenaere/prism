@@ -70,12 +70,10 @@ pub(crate) fn check_escapes(
             }
         })
     });
-    let in_composable = places::in_composable_context(file, body);
-    let has_composable_fn_input = in_composable
-        && body.locals.iter().any(|(_, decl)| {
-            matches!(decl.kind, LocalKind::Argument | LocalKind::Capture)
-                && places::contains_composable_function(&decl.ty)
-        });
+    let has_composable_fn_input = body
+        .locals
+        .iter()
+        .any(|(_, decl)| places::is_composable_fn_input(file, body, decl));
     let check_composition_functions = has_pointer_or_keep || has_composable_fn_input;
     if !has_keeper && !check_composition_functions {
         return (errors, escaped);
@@ -742,8 +740,8 @@ impl Escapes<'_> {
                 let through_holder = captured
                     .as_ref()
                     .is_some_and(|(capture, _)| *capture != name);
-                let composable_param = places::in_composable_context(self.file, self.body)
-                    && places::contains_composable_function(&declaration.ty);
+                let composable_param =
+                    places::is_composable_fn_input(self.file, self.body, declaration);
                 if composable_param || places::contains_function(&declaration.ty) {
                     let mut related = Vec::new();
                     if let Some(captured) = captured {
@@ -959,10 +957,7 @@ fn filter_escape_items(
                 borrows.loans[*loan].kind,
                 LoanKind::Capture { pointer: true, .. } | LoanKind::Kept
             ),
-            Item::Input(local) => {
-                places::in_composable_context(file, body)
-                    && places::contains_composable_function(&body.locals[*local].ty)
-            }
+            Item::Input(local) => places::is_composable_fn_input(file, body, &body.locals[*local]),
             _ => false,
         })
         .collect()

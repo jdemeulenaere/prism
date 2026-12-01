@@ -107,7 +107,6 @@ impl BorrowSet {
         let mut carrier_index = vec![None; body.locals.len()];
         let mut inputs = Vec::new();
         let mut input_index = vec![None; body.locals.len()];
-        let in_composable = places::in_composable_context(file, body);
         for (local, declaration) in body.locals.iter() {
             if places::carries_loans(&declaration.ty, &file.types) {
                 carrier_index[local.index()] = Some(carriers.len());
@@ -125,7 +124,7 @@ impl BorrowSet {
                     || places::contains_keeper(&declaration.ty, &file.types)
                     || declaration.is_inline_parameter
                     || function_returns_reference(&declaration.ty)
-                    || (in_composable && places::contains_composable_function(&declaration.ty)))
+                    || places::is_composable_fn_input(file, body, declaration))
             {
                 input_index[local.index()] = Some(inputs.len());
                 inputs.push(local);

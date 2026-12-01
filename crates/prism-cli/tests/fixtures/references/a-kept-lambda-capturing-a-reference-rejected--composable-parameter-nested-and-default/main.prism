@@ -75,3 +75,9 @@ fun LeakViaObject(store: Store, c: @Composable () -> Unit) {
     }
     r.run()
 }
+
+@Composable
+fun LeakViaNonComposeParam(store: Store, c: @Composable () -> Unit) {
+    val f: (@Composable () -> Unit) -> Unit = { p -> store.saved = p }
+    f(c)
+}
