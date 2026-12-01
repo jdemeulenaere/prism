@@ -1,4 +1,4 @@
 // expect: ok
 import /prism/core
-compose fun Button(label: &String, onClick: &() -> Unit) { }
+compose fun Button(label: &String, onClick: () -> Unit) { }
 compose fun Screen(n: Int) { Button("count $n") { println(n) } }

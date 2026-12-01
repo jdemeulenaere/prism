@@ -4,7 +4,7 @@ import /prism/core
 import /prism/compose/runtime/composition
 import /prism/compose/runtime/state
 
-compose fun Plus(onClick: &() -> Unit) { println("plus") }
+compose fun Plus(onClick: () -> Unit) { println("plus") }
 compose fun Screen(tick: State<Int>) {
     println("screen ${tick.value}")
     val s = "a" + "b"

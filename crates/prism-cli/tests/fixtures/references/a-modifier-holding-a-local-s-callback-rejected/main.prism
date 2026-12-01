@@ -5,7 +5,7 @@ import /prism/compose/ui/modifier
 import /prism/core
 
 compose fun Card(m: &Modifier) { Box(modifier = m) { } }
-compose fun Show(onShow: &() -> Modifier) { Box(modifier = onShow()) { } }
+compose fun Show(onShow: () -> Modifier) { Box(modifier = onShow()) { } }
 compose fun A(n: Int) {
     val text = "t $n"
     val cb = { println(text) }

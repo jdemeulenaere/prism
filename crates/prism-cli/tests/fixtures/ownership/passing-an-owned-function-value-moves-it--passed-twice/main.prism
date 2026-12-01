@@ -4,7 +4,7 @@
 import /prism/core
 
 fun run(f: () -> Int): Int = f()
-fun g(h: escaping () -> Int): Int = run(h) + run(h)
+fun g(h: () -> Int): Int = run(h) + run(h)
 
 fun main() {
     val s = "hello" + "!"

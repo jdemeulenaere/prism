@@ -1,6 +1,6 @@
 // expect: ok
 // run: 0
-fun keepIt(f: escaping () -> Unit) {}
+fun keepIt(f: () -> Unit) {}
 fun now(r: (() -> Unit) -> Unit) {}
 fun h() {
     now { keepIt(it) }

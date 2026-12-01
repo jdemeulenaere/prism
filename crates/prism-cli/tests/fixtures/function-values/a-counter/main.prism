@@ -2,7 +2,7 @@
 // run: 0
 import /prism/core
 
-fun ownInt(f: escaping () -> Int): () -> Int = f
+fun ownInt(f: () -> Int): () -> Int = f
 
 fun counter(start: Int): () -> Int {
     var n = start

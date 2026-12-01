@@ -2,8 +2,8 @@
 // run: 0
 import /prism/core
 
-fun callTwice(f: escaping () -> Int): Int = f() + f()
-fun identity(f: escaping () -> Int): () -> Int = f
+fun callTwice(f: () -> Int): Int = f() + f()
+fun identity(f: () -> Int): () -> Int = f
 
 fun main() {
     val a = { 7 }

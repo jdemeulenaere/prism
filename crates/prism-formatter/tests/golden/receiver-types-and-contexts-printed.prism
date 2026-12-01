@@ -1,4 +1,4 @@
-fun f(a: ColumnScope . ()->Unit, b: escaping  compose  mut Builder.(Int)->Unit) {}
+fun f(a: ColumnScope . ()->Unit, b: compose  mut Builder.(Int)->Unit) {}
 
 // Weight.
 context( scope : RowScope ) public fun Modifier.weight(w: Double): Modifier = this

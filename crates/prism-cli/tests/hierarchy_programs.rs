@@ -1326,7 +1326,7 @@ fn sam_statements(rng: &mut Rng, program: &Program, main: &mut Main, objects: &[
     );
     main.translated_helper(
         "F".to_string(),
-        "fun F_twice(f: &(Int) -> Int, x: Int): Int = f(f(x))\n\nfun useF(f: &(Int) -> Int, x: Int): Int = F_twice(f, x) + f(1)\n".to_string(),
+        "fun F_twice(f: (Int) -> Int, x: Int): Int = f(f(x))\n\nfun useF(f: (Int) -> Int, x: Int): Int = F_twice(f, x) + f(1)\n".to_string(),
     );
     for index in 0..1 + rng.below(3) {
         let captured = format!("b{}", index);

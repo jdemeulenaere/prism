@@ -3,9 +3,9 @@
 // Function values are shared (D3 of `shared-function-values`): storing `h` leaves `h` callable.
 import /prism/core
 
-class Box(val f: escaping () -> Int)
-fun store(f: escaping () -> Int): Box = Box(f)
-fun f(h: escaping () -> Int): Int {
+class Box(val f: () -> Int)
+fun store(f: () -> Int): Box = Box(f)
+fun f(h: () -> Int): Int {
     val box = store(h)
     return box.f() + h()
 }

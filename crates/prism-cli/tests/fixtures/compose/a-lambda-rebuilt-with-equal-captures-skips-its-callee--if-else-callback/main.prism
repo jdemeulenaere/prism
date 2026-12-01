@@ -6,7 +6,7 @@ import /prism/core
 
 fun makeOther(label: String): () -> Unit = { println("other $label") }
 
-compose fun Button(onClick: &() -> Unit) {
+compose fun Button(onClick: () -> Unit) {
     onClick()
 }
 

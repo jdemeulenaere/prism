@@ -25,9 +25,9 @@ class Box<T>(val value: T)
 
 fun namedFoo(x: Foo): Int = x.foo() + 1
 
-fun <T> wrap(f: escaping (T) -> Int): (T) -> Int = { x -> f(x) }
+fun <T> wrap(f: (T) -> Int): (T) -> Int = { x -> f(x) }
 
-fun <T> makeGetter(producer: escaping () -> T): () -> T = { producer() }
+fun <T> makeGetter(producer: () -> T): () -> T = { producer() }
 
 fun main() {
     val f: (Foo) -> Int = { x -> x.foo() }

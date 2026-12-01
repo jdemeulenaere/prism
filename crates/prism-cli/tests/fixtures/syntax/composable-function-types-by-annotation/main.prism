@@ -8,7 +8,7 @@ fun Button(onClick: () -> Unit, content: @Composable RowScope.() -> Unit) { }
 
 fun Field(label: @Composable (() -> Unit)? = null) { }
 
-fun later(f: escaping @Composable () -> Unit) { }
+fun later(f: @Composable () -> Unit) { }
 
 fun slot(s: (@Composable () -> Unit)?) { }
 

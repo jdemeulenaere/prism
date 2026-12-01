@@ -4,7 +4,7 @@ import /prism/core
 
 class Boxed(val n: Int)
 
-data class Action(val name: String, val run: escaping () -> Int)
+data class Action(val name: String, val run: () -> Int)
 
 fun make(n: Int): () -> Int = { n }
 fun makeOther(n: Int): () -> Int = { n }
@@ -12,7 +12,7 @@ fun makeDouble(d: Double): () -> Double = { d }
 fun makeFloat(f: Float): () -> Float = { f }
 fun makeString(s: String): () -> Int = { s.length }
 fun makeObj(b: Boxed): () -> Int = { b.n }
-fun wrap(f: escaping () -> Int): () -> Int = { f() }
+fun wrap(f: () -> Int): () -> Int = { f() }
 
 fun makeCellPair(start: Int): () -> Int {
     var x = start

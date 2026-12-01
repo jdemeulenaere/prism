@@ -4,7 +4,7 @@ import /prism/core
 
 class Box(val label: String)
 
-fun runEscaping(f: escaping () -> Int, x: Int): Int = f() + x
+fun runEscaping(f: () -> Int, x: Int): Int = f() + x
 fun boom(x: Int): Int = 10 / x
 
 fun main() {

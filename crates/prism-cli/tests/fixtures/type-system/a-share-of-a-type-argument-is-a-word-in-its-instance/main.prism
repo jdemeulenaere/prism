@@ -14,7 +14,7 @@ fun <T> holds(x: &Any): Boolean = x is Rc<T>
 
 fun <T> reveal(x: Any): Rc<T>? = x as? Rc<T>
 
-fun run(f: &() -> Int): Int = f()
+fun run(f: () -> Int): Int = f()
 
 fun main() {
     val t = Rc(Todo("captured"))

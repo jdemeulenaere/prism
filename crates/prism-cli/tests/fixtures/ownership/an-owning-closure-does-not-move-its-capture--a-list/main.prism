@@ -8,7 +8,7 @@ import /prism/core
 fun take(s: List<Int>) {
     println(s)
 }
-fun store(f: escaping () -> Int): Int = f()
+fun store(f: () -> Int): Int = f()
 fun f(s: List<Int>): Int = store { take(s); s.size }
 
 fun main() {

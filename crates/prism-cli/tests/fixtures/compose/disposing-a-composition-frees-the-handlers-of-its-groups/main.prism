@@ -3,7 +3,7 @@
 import /prism/core
 import /prism/compose/runtime/composition
 
-compose fun Plus(onClick: &() -> Unit) { }
+compose fun Plus(onClick: () -> Unit) { }
 fun main() {
     val c = composition {
         val label = "a" + "b"

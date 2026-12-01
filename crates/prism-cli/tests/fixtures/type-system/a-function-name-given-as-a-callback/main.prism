@@ -3,5 +3,5 @@
 import /prism/compose/runtime/composition
 import /prism/core
 fun hello() { println("hello") }
-compose fun Button(onClick: &() -> Unit) { onClick() }
+compose fun Button(onClick: () -> Unit) { onClick() }
 fun main() { val c = composition { Button(onClick = hello) } }

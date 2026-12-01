@@ -5,7 +5,7 @@ import /prism/core
 struct Scope : Copy { val depth: Int }
 struct Section { val title: String, val content: Scope.() -> String }
 
-fun section(title: String, content: escaping Scope.() -> String): Section = Section(title, content)
+fun section(title: String, content: Scope.() -> String): Section = Section(title, content)
 
 fun main() {
     val mark = "!" + "?"

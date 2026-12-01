@@ -4,7 +4,7 @@ import /prism/core
 
 // A closure built in a generic body owns a value of a type parameter; each instance lays out
 // its own environment.
-fun <T> later(x: T, f: escaping (&T) -> Int): () -> Int = { f(x) }
+fun <T> later(x: T, f: (&T) -> Int): () -> Int = { f(x) }
 
 fun main() {
     val a = later("abcd") { s -> s.length }

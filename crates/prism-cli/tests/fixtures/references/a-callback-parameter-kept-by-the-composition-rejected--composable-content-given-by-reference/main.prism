@@ -12,7 +12,7 @@ import /prism/core
 // `Holder` restarts alone on `tick` and calls the content it keeps, whose environment, given to
 // an unmarked parameter, is in the frame of `Screen`'s column content.
 @Composable
-fun Holder(c: &@Composable () -> Unit, tick: State<Int>) {
+fun Holder(c: @Composable () -> Unit, tick: State<Int>) {
     Text("h ${tick.value}")
     c()
 }

@@ -6,7 +6,7 @@ import /prism/core
 
 fun makeCustom(tag: String): () -> Unit = { println("custom $tag") }
 
-compose fun Button(onClick: &() -> Unit) {
+compose fun Button(onClick: () -> Unit) {
     onClick()
 }
 

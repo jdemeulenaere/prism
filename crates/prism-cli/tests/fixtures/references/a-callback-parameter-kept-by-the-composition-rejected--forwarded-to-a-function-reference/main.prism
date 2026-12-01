@@ -21,7 +21,7 @@ class Model {
 }
 
 @Composable
-fun Inner(onPick: &() -> Unit) {
+fun Inner(onPick: () -> Unit) {
     Button(onClick = { onPick() }) { Text("pick") }
 }
 @Composable

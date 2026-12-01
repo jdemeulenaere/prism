@@ -3,7 +3,7 @@
 import /prism/core
 
 fun make(s: String): () -> Int = { s.length }
-fun twice(g: escaping () -> Int): () -> Int = { g() * 2 }
+fun twice(g: () -> Int): () -> Int = { g() * 2 }
 fun main() {
     val h = twice(make("abc"))
     println(h())

@@ -3,6 +3,6 @@
 import /prism/compose/runtime/composition
 import /prism/core
 
-compose fun Plus(onClick: escaping () -> Unit) { }
+compose fun Plus(onClick: () -> Unit) { }
 fun screen(show: Bool): compose () -> Unit = { if (show) { val a = 1; val b = 2; Plus(onClick = { println(a + b) }) } }
 fun main() { val c = composition(screen(true)); c.setContent(screen(false)); print(c.dump()) }

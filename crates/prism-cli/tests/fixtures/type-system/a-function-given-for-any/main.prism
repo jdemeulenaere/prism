@@ -4,7 +4,7 @@ import /prism/core
 
 fun make(n: Int): () -> Int = { n }
 
-fun boxEscaping(g: escaping () -> Int): Any = g
+fun boxEscaping(g: () -> Int): Any = g
 
 fun main() {
     val a: Any = { 42 }

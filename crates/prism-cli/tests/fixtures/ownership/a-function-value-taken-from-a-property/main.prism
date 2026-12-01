@@ -2,8 +2,8 @@
 // run: 0
 import /prism/core
 
-class Row(val onClick: escaping () -> Unit)
-class Button(var onClick: escaping (Button) -> Unit)
+class Row(val onClick: () -> Unit)
+class Button(var onClick: (Button) -> Unit)
 
 fun main() {
     val label = "row" + "-1"

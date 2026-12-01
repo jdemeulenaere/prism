@@ -2,7 +2,7 @@
 // run: 0
 import /prism/core
 
-fun call(f: escaping () -> Int): Int = f()
+fun call(f: () -> Int): Int = f()
 fun main() {
     val n = 5
     println(call { n })

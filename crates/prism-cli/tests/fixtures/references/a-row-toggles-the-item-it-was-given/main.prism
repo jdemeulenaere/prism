@@ -3,10 +3,10 @@
 import /prism/compose/runtime/composition
 import /prism/compose/runtime/remember
 import /prism/core
-struct Todo { val id: Int, var done: Bool }
+class Todo(val id: Int, var done: Bool)
 fun Todo.toggle() { done = !done }
-compose fun Check(onToggle: &() -> Unit) { onToggle() }
-compose fun Row(todo: &Todo) { Check(onToggle = { todo.toggle() }) }
+compose fun Check(onToggle: () -> Unit) { onToggle() }
+compose fun Row(todo: Todo) { Check(onToggle = { todo.toggle() }) }
 fun main() {
     val c = composition {
         val t = remember { Todo(1, false) }

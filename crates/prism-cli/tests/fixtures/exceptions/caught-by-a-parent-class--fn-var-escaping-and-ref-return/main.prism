@@ -27,7 +27,7 @@ fun passThroughUnmarked(fail: Bool, f: () -> String): () -> String {
     }
 }
 
-fun passThroughEscaping(fail: Bool, f: escaping () -> Int): () -> Int {
+fun passThroughEscaping(fail: Bool, f: () -> Int): () -> Int {
     try {
         if (fail) {
             throw IllegalStateException("esc")
@@ -40,7 +40,7 @@ fun passThroughEscaping(fail: Bool, f: escaping () -> Int): () -> Int {
     }
 }
 
-fun pickEscapingExpr(fail: Bool, a: escaping () -> Int, b: escaping () -> Int): () -> Int = try {
+fun pickEscapingExpr(fail: Bool, a: () -> Int, b: () -> Int): () -> Int = try {
     if (fail) {
         throw IllegalStateException("pick-esc")
     }

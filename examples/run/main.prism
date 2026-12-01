@@ -30,7 +30,7 @@ struct Button {
     val onClick: () -> Int
 }
 
-fun button(label: String, onClick: escaping () -> Int): Button = Button(label, onClick)
+fun button(label: String, onClick: () -> Int): Button = Button(label, onClick)
 
 fun press(b: &Button): Int = b.onClick()
 

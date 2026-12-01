@@ -40,7 +40,7 @@ fun makeFloatAndOptInt(n: Int?, f: Float): () -> Float = {
     f + (n ?: 0).toFloat()
 }
 
-fun makeNestedFn(n: Int?, f: escaping (() -> Int)?): () -> Int = {
+fun makeNestedFn(n: Int?, f: (() -> Int)?): () -> Int = {
     (n ?: 0) + (f?.invoke() ?: 0)
 }
 

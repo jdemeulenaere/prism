@@ -6,7 +6,7 @@ import /prism/core
 
 fun makeStatic(): () -> Unit = { println("static") }
 
-compose fun Button(onClick: &() -> Unit) {
+compose fun Button(onClick: () -> Unit) {
     onClick()
 }
 

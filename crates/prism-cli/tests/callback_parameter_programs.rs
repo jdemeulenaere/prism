@@ -1,21 +1,18 @@
-//! The family of programs around a composable's callback parameter (references, "The
-//! Composition Keeps No Unmarked Function-Typed Parameter"): each program is written twice,
-//! with the parameter declared as Kotlin writes it (`onPick: () -> Unit`) and as a function
-//! reference (`onPick: &() -> Unit`), and run headless under the allocation check with a
-//! script that clicks the callback, recomposes the screen, and clicks it again.
+//! The family of programs around a composable's callback parameter: each program is written
+//! as Kotlin writes it (`onPick: () -> Unit`), and run headless under the allocation check with
+//! a script that clicks the callback, recomposes the screen, and clicks it again.
 //!
 //! The programs cross what the callee does with the parameter (calls it, captures it in a
 //! closure given to a child or to a modifier or an effect, gives it whole to a child, passes
-//! it on by value or by reference, through locals, twice, nullable), what the caller's lambda
+//! it on through wrappers, through locals, twice, nullable), what the caller's lambda
 //! captures (nothing, a state, a `Copy` local, a `var`, a string, a remembered or a local class
 //! object) and where the callee is called (plainly, in a branch, a `key` and a loop, under a
 //! composable that restarts alone or is skipped).
 //!
-//! Before `shared-function-values`, a callee that let the composition keep an unmarked callback
-//! parameter was rejected (`E5007`). With `shared-function-values` Group 5 (D10), every `() ->
-//! Unit` callback parameter is a shared, keepable function value: every `() -> Unit` form in
-//! this family MUST compile and run to exit status 0 under `--check-allocations` and print its
-//! exact expected output, while the legacy `&() -> Unit` form stays sound (no crash or leak).
+//! With `shared-function-values` (D10), every `() -> Unit` callback parameter is a shared,
+//! keepable function value: every form in this family MUST compile and run to exit status 0
+//! under `--check-allocations` and print its exact expected output (or raise `state written
+//! during composition` cleanly with status 101 for `called-in-body__state__plain`).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -66,8 +63,8 @@ const SHAPES: &[(&str, &str, bool)] = &[
         false,
     ),
     (
-        "forward-by-reference",
-        "@Composable\nfun Inner(onPick: &() -> Unit) {\n    Button(onClick = { onPick() }) { Text(\"pick\") }\n}\n@Composable\nfun Row(onPick: {P}) {\n    Inner(onPick)\n}",
+        "forward-direct",
+        "@Composable\nfun Inner(onPick: () -> Unit) {\n    Button(onClick = { onPick() }) { Text(\"pick\") }\n}\n@Composable\nfun Row(onPick: {P}) {\n    Inner(onPick)\n}",
         false,
     ),
     (
@@ -163,7 +160,7 @@ const CONTEXT_SHAPES: &[&str] = &[
     "lambda-to-child",
     "direct-to-child",
     "forward-by-value",
-    "forward-by-reference",
+    "forward-direct",
     "clickable-lambda",
     "through-local-closure",
 ];
@@ -183,18 +180,12 @@ impl Case {
         )
     }
 
-    /// The program, with the callback parameter declared as Kotlin writes it or as a function
-    /// reference.
-    fn program(&self, reference: bool) -> String {
-        let (parameter, nullable) = if reference {
-            ("&() -> Unit", "(&() -> Unit)?")
-        } else {
-            ("() -> Unit", "(() -> Unit)?")
-        };
+    /// The program, with the callback parameter declared as Kotlin writes it (`() -> Unit`).
+    fn program(&self) -> String {
         let callee = SHAPES[self.shape]
             .1
-            .replace("{P}", parameter)
-            .replace("{N}", nullable);
+            .replace("{P}", "() -> Unit")
+            .replace("{N}", "(() -> Unit)?");
         let (_, setup, body) = CAPTURES[self.capture];
         let call = format!("Row {{ {} }}", body);
         let screen = match self.context {
@@ -298,16 +289,6 @@ fn run(directory: &Path, cache: &Path, source: &str) -> Outcome {
     }
 }
 
-/// Whether a run ended soundly: it ran to the end (0), ended with a runtime error (101) or did
-/// not compile (1, with a diagnostic), never by a signal or by failing the allocation check.
-fn sound(outcome: &Outcome) -> bool {
-    match outcome.status {
-        Some(0) | Some(101) => true,
-        Some(1) => outcome.stderr.contains("error["),
-        _ => false,
-    }
-}
-
 /// The exact expected stdout of the `() -> Unit` callback form of `case` under [`EVENTS`].
 fn expected_callback_stdout(case: &Case) -> String {
     let calls_while_composing = SHAPES[case.shape].2;
@@ -340,12 +321,10 @@ fn expected_callback_stdout(case: &Case) -> String {
     lines.join("\n")
 }
 
-/// The failure of `case`, if its callback form fails to run or prints unexpected lines, or if
-/// its reference form ends unsoundly.
+/// The failure of `case`, if its callback form fails to run or prints unexpected lines.
 fn check(case: &Case, root: &Path, cache: &Path) -> Option<String> {
     let directory = root.join(case.name());
-    let callback = run(&directory.join("callback"), cache, &case.program(false));
-    let reference = run(&directory.join("reference"), cache, &case.program(true));
+    let callback = run(&directory.join("callback"), cache, &case.program());
     let describe = |form: &str, outcome: &Outcome| {
         format!(
             "{} form: status {:?}\nstdout:\n{}\nstderr:\n{}",
@@ -383,13 +362,6 @@ fn check(case: &Case, root: &Path, cache: &Path) -> Option<String> {
                 describe("callback", &callback),
             ));
         }
-    }
-    if !sound(&reference) {
-        return Some(format!(
-            "{} reference form ended unsoundly\n{}",
-            directory.display(),
-            describe("reference", &reference),
-        ));
     }
     None
 }

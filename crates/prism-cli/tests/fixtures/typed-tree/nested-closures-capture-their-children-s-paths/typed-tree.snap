@@ -2,9 +2,9 @@ module main
 struct main::Todo @2:1
   field 0 val id: Int
   field 1 val title: String
-fun main::store(f: escaping () -> Int): Int @3:1
-  local %0 f: () -> Int (escaping parameter)
-  literal 1: Int @3:41
+fun main::store(f: () -> Int): Int @3:1
+  local %0 f: () -> Int (parameter)
+  literal 1: Int @3:32
 fun main::run(f: () -> Int): Int @4:1
   local %0 f: () -> Int (parameter)
   call value: Int @4:37

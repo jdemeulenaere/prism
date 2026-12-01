@@ -4,10 +4,10 @@ import /prism/core
 
 class Box(val label: String)
 
-fun ownUnit(f: escaping () -> Unit): () -> Unit = f
-fun ownInt(f: escaping () -> Int): () -> Int = f
-fun ownString(f: escaping () -> String): () -> String = f
-fun ownLong(f: escaping () -> Long): () -> Long = f
+fun ownUnit(f: () -> Unit): () -> Unit = f
+fun ownInt(f: () -> Int): () -> Int = f
+fun ownString(f: () -> String): () -> String = f
+fun ownLong(f: () -> Long): () -> Long = f
 
 fun runNow(f: () -> Unit) {
     f()

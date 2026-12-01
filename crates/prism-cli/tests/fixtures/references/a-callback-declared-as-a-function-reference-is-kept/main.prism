@@ -10,7 +10,7 @@ import /prism/compose/ui/run_app
 import /prism/core
 
 @Composable
-fun Row(onPick: &() -> Unit) {
+fun Row(onPick: () -> Unit) {
     Button(onClick = { onPick() }) { Text("x") }
 }
 

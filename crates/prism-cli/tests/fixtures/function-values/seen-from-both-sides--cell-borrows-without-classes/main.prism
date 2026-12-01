@@ -7,9 +7,9 @@ import /prism/core
 // body has cells, not only when `file.types.has_classes()` (`shared-function-values` Group 3
 // review fix 4).
 
-fun keepInt(f: escaping () -> Int): () -> Int = f
+fun keepInt(f: () -> Int): () -> Int = f
 
-fun keepString(f: escaping () -> String): () -> String = f
+fun keepString(f: () -> String): () -> String = f
 
 fun aliasMut(a: &mut Int, b: &mut Int): Int {
     *a = 10

@@ -3,7 +3,7 @@
 import /prism/core
 
 fun run(f: () -> Int): Int = f()
-fun k(h: escaping () -> Int): Int {
+fun k(h: () -> Int): Int {
     val a = run { h() }
     return a + run { h() }
 }

@@ -3,7 +3,7 @@
 import /prism/compose/runtime/state
 import /prism/core
 
-class Row(val onClick: escaping () -> Unit)
+class Row(val onClick: () -> Unit)
 class Box<T>(val value: T)
 
 fun main() {

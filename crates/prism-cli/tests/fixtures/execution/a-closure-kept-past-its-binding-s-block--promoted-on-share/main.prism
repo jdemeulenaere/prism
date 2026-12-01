@@ -3,12 +3,12 @@
 import /prism/core
 
 class Box(val label: String, val value: Int)
-class Holder(val f: escaping () -> Int)
-class OptHolder(val f: escaping (() -> Int)?)
+class Holder(val f: () -> Int)
+class OptHolder(val f: (() -> Int)?)
 
-fun keep(f: escaping () -> Int): Holder = Holder(f)
-fun keepOpt(f: escaping (() -> Int)?): (() -> Int)? = f
-fun storeOpt(f: escaping (() -> Int)?): OptHolder = OptHolder(f)
+fun keep(f: () -> Int): Holder = Holder(f)
+fun keepOpt(f: (() -> Int)?): (() -> Int)? = f
+fun storeOpt(f: (() -> Int)?): OptHolder = OptHolder(f)
 fun callOpt(f: (() -> Unit)?) {
     val g = f ?: {}
     g()

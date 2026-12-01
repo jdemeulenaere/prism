@@ -3,9 +3,9 @@
 import /prism/core
 
 class Tag(val name: String)
-class Holder(val f: escaping () -> Int)
+class Holder(val f: () -> Int)
 
-fun runEscaping(f: escaping () -> Int): Int = f()
+fun runEscaping(f: () -> Int): Int = f()
 
 fun maybeKeep(keepIt: Boolean, label: String): Holder? {
     val tag = Tag(label + "!")

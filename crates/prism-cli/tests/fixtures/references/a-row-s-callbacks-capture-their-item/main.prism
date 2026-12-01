@@ -20,7 +20,7 @@ class TodoList {
 }
 
 @Composable
-fun Button(onClick: &() -> Unit) {
+fun Button(onClick: () -> Unit) {
     onClick()
 }
 

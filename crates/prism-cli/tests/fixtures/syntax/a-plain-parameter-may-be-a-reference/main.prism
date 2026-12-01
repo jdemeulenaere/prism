@@ -4,7 +4,7 @@
 // exists for a call: neither is stored in the object.
 import /prism/core
 
-class Label(text: &String, val measure: escaping (&String) -> Int) {
+class Label(text: &String, val measure: (&String) -> Int) {
     val size: Int = measure(text)
 }
 

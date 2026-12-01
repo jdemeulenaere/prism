@@ -3,5 +3,5 @@
 import /prism/compose/runtime/composition
 import /prism/core
 
-compose fun Plus(onClick: escaping () -> Unit) { println("plus") }
+compose fun Plus(onClick: () -> Unit) { println("plus") }
 fun main() { val c = composition { val a = 1; val b = 2; Plus(onClick = { println(a + b) }) } }

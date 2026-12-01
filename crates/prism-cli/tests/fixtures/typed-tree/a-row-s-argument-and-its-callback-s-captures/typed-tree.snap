@@ -8,10 +8,10 @@ import class prism/compose/runtime/snapshot_state_list::SnapshotStateList
 struct main::Todo @4:1
   field 0 val id: Int
   field 1 var done: Boolean
-compose fun main::Row(t: &Todo, onClick: &() -> Unit): Unit @5:1
+compose fun main::Row(t: &Todo, onClick: () -> Unit): Unit @5:1
   local %0 t: &Todo (parameter)
-  local %1 onClick: &() -> Unit (parameter)
-  block: Unit @5:49
+  local %1 onClick: () -> Unit (parameter)
+  block: Unit @5:48
 compose fun main::Rows(items: SnapshotStateList<Rc<Todo>>): Unit @6:1
   local %0 items: SnapshotStateList<Rc<Todo>> (parameter)
   local %1 collection#1: SnapshotStateList<Rc<Todo>> (val)
@@ -45,18 +45,16 @@ compose fun main::Rows(items: SnapshotStateList<Rc<Todo>>): Unit @6:1
             argument t (share): borrow (argument): &Todo @8:13
               deref: Todo @8:13
                 local %4 t: Rc<Todo> @8:13
-            argument onClick (moved): borrow (argument): &() -> Unit @8:26
-              temporary: () -> Unit @8:26
-                closure () captures [share %4 t] (owning: kept by the composition here @8:26): () -> Unit @8:26
-                  block: Unit @9:13
-                    assign @9:13
-                      target: field 1 done: Boolean @9:13
-                        deref: Todo @9:13
-                          local %4 t: Rc<Todo> @9:13
-                      value: literal true: Boolean @9:22
-                    expression @10:13
-                      call builtin println: Unit @10:13
-                        argument 0: copy: Int @10:21
-                          field 0 id: Int @10:21
-                            deref: Todo @10:21
-                              local %4 t: Rc<Todo> @10:21
+            argument onClick: closure () captures [share %4 t] (owning): () -> Unit @8:26
+              block: Unit @9:13
+                assign @9:13
+                  target: field 1 done: Boolean @9:13
+                    deref: Todo @9:13
+                      local %4 t: Rc<Todo> @9:13
+                  value: literal true: Boolean @9:22
+                expression @10:13
+                  call builtin println: Unit @10:13
+                    argument 0: copy: Int @10:21
+                      field 0 id: Int @10:21
+                        deref: Todo @10:21
+                          local %4 t: Rc<Todo> @10:21

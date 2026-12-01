@@ -5,7 +5,7 @@
 import /prism/collections/list_of
 import /prism/core
 
-fun store(f: escaping () -> Int): Int = f()
+fun store(f: () -> Int): Int = f()
 fun take(s: List<Int>) {
     println(s)
 }

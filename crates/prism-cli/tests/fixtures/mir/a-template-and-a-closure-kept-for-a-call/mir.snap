@@ -1,10 +1,12 @@
 module main
-compose fun main::Button(_1: &String, _2: &() -> Unit): Unit @3:1
+compose fun main::Button(_1: &String, _2: () -> Unit): Unit @3:1
   local _0: Unit (return)
   local _1 label: &String (argument)
-  local _2 onClick: &() -> Unit (argument)
+  local _2 onClick: () -> Unit (argument)
   bb0:
-    _0 = const () @3:58
+    _0 = const () @3:57
+    drop _2 -> bb1 @3:1
+  bb1:
     return @3:1
 compose fun main::Screen(_1: Int): Unit @4:1
   local _0: Unit (return)
@@ -12,7 +14,7 @@ compose fun main::Screen(_1: Int): Unit @4:1
   local _2: String (temporary)
   local _3: &String (temporary)
   local _4: () -> Unit (temporary)
-  local _5: &() -> Unit (temporary)
+  local _5: () -> Unit (temporary)
   local _6: Unit (temporary)
   bb0:
     storage_live _2 @4:37

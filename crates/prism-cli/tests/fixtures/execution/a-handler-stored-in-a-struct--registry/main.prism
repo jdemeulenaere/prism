@@ -11,7 +11,7 @@ struct Registry {
 
 fun empty(): Registry = Registry({ 0 }, { 0 })
 
-fun register(r: Registry, handler: escaping () -> Int): Registry {
+fun register(r: Registry, handler: () -> Int): Registry {
     val (older, newer) = r
     return Registry(newer, handler)
 }

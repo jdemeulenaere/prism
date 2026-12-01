@@ -1,10 +1,10 @@
 // expect: ok
 import /prism/compose/runtime/snapshot_state_list
-struct Todo { val id: Int, var done: Bool }
-struct TodoList { val items: SnapshotStateList<Rc<Todo>> }
+class Todo(val id: Int, var done: Bool)
+class TodoList(val items: SnapshotStateList<Todo>)
 fun TodoList.remove(id: Int) { }
-compose fun Button(onClick: &() -> Unit) { }
-compose fun Screen(list: &TodoList) {
+compose fun Button(onClick: () -> Unit) { }
+compose fun Screen(list: TodoList) {
     for (todo in list.items) {
         Button(onClick = { list.remove(todo.id) })
         Button(onClick = { todo.done = true })

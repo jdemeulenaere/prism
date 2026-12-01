@@ -10,7 +10,7 @@ import /prism/core
 compose fun Show(s: &List<Int>) {
     println(s)
 }
-compose fun Hook(onCall: &() -> Unit) { }
+compose fun Hook(onCall: () -> Unit) { }
 compose fun A(n: Int) {
     val s = listOf(n)
     Show(s)

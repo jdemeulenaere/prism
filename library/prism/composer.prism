@@ -8,12 +8,12 @@ import /prism/compose/ui/node
 import /prism/core/conversions
 
 // Starts a composition of `content`, composes it once and gives its handle.
-public fun startComposition(content: escaping (Long) -> Unit): Long = prism_compose_start(content)
+public fun startComposition(content: (Long) -> Unit): Long = prism_compose_start(content)
 
 // Replaces the content of `composition` and recomposes its root.
 public fun setCompositionContent(
     composition: Long,
-    content: escaping (Long) -> Unit,
+    content: (Long) -> Unit,
 ): Unit = prism_compose_set_content(composition, content)
 
 // Recomposes the invalid scopes of `composition`, giving whether any was invalid.
@@ -57,7 +57,7 @@ public fun endGroup(composer: Long): Unit = prism_compose_end_group(composer)
 // Ends a restart group, which keeps `restart` to recompose itself alone.
 public fun endRestartGroup(
     composer: Long,
-    restart: escaping (Long) -> Unit,
+    restart: (Long) -> Unit,
 ): Unit = prism_compose_end_restart_group(composer, restart)
 
 // Whether the innermost restart group existed before this pass and is not invalid.
@@ -88,10 +88,10 @@ public fun changedInt(composer: Long, typeTag: Int, value: Int): Bool {
 }
 
 // The compose runtime's entry points.
-private external fun prism_compose_start(content: escaping (Long) -> Unit): Long
+private external fun prism_compose_start(content: (Long) -> Unit): Long
 
 // Replaces a composition's content.
-private external fun prism_compose_set_content(composition: Long, content: escaping (Long) -> Unit)
+private external fun prism_compose_set_content(composition: Long, content: (Long) -> Unit)
 
 // Runs a pass over a composition's invalid scopes.
 private external fun prism_compose_recompose(composition: Long): Bool
@@ -123,7 +123,7 @@ private external fun prism_compose_end_group(composer: Long)
 // Ends a restart group.
 private external fun prism_compose_end_restart_group(
     composer: Long,
-    restart: escaping (Long) -> Unit,
+    restart: (Long) -> Unit,
 )
 
 // Whether the innermost restart group may skip.

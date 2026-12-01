@@ -3,7 +3,7 @@
 // Function values are shared (`Clone`, D3 of `shared-function-values`): `.clone()` takes a share.
 import /prism/core
 
-fun f(g: escaping () -> Int): Int {
+fun f(g: () -> Int): Int {
     val h = g.clone()
     return g() + h()
 }

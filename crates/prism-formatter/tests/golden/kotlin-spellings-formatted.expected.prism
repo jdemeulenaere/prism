@@ -8,7 +8,7 @@ compose fun Old(on: Bool, slot: compose () -> Unit) {}
 private fun Field(
     label: @Composable (() -> Unit)? = null,
     slot: (@Composable () -> Unit)?,
-    later: escaping @Composable () -> Unit,
+    later: @Composable () -> Unit,
 ) {
     val content = @Composable { Item() }
 }

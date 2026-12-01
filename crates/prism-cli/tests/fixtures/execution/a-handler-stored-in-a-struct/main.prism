@@ -3,7 +3,7 @@
 import /prism/core
 
 struct Button { val label: String, val onClick: () -> Unit }
-fun button(label: String, onClick: escaping () -> Unit): Button = Button(label, onClick)
+fun button(label: String, onClick: () -> Unit): Button = Button(label, onClick)
 fun click(b: &Button) { b.onClick() }
 fun main() {
     val name = "Ada"

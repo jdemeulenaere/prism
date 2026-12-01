@@ -4,13 +4,13 @@
 // `h` twice takes two shares without `E5001`.
 import /prism/core
 
-fun keep(f: &() -> Unit) { f() }
-fun hold(f: escaping () -> Unit) { f() }
-fun a(onClick: &() -> Unit) {
+fun keep(f: () -> Unit) { f() }
+fun hold(f: () -> Unit) { f() }
+fun a(onClick: () -> Unit) {
     keep(onClick)
     keep(onClick)
 }
-fun b(h: escaping () -> Unit) {
+fun b(h: () -> Unit) {
     hold(h)
     hold(h)
 }

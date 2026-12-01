@@ -1364,20 +1364,20 @@ fn durable_arguments(n: usize) -> String {
     source
 }
 
-/// `n` composables each forwarding a function reference from inside a content lambda, sharing
-/// it among three callbacks made in a loop, and giving a callback that writes a field of a
-/// borrowed item (D7 and D12 of `composable-arguments-outlive`): kept closures with copied,
-/// pointer and forwarded captures, and the kept values of their calls.
+/// `n` composables each forwarding a callback from inside a content lambda, sharing it among
+/// three callbacks made in a loop, and giving a callback that writes a property of a class
+/// object: kept closures with copied, shared and forwarded captures, and the kept values of
+/// their calls.
 fn kept_callbacks(n: usize) -> String {
     let mut source = String::from(
-        "struct Todo { val id: Int, var done: Bool }\n\
+        "class Todo(val id: Int, var done: Bool)\n\
          compose fun Row(content: compose () -> Unit) { content() }\n\
-         compose fun Button(onClick: &() -> Unit) { }\n",
+         compose fun Button(onClick: () -> Unit) { }\n",
     );
     for i in 0..n {
         writeln!(
             source,
-            "compose fun Item{i}(todo: &Todo, onSelect: &(Int) -> Unit) {{\n\
+            "compose fun Item{i}(todo: Todo, onSelect: (Int) -> Unit) {{\n\
              Row {{ Button(onClick = {{ onSelect({i}) }}) }}\n\
              for (k in 1..3) {{ Button(onClick = {{ onSelect(k) }}) }}\n\
              Button(onClick = {{ todo.done = true; onSelect(todo.id) }})\n\
@@ -1390,7 +1390,7 @@ fn kept_callbacks(n: usize) -> String {
     });
     writeln!(
         source,
-        "compose fun Screen(todo: &Todo) {{\n{calls}\n}}\n\
+        "compose fun Screen(todo: Todo) {{\n{calls}\n}}\n\
          fun main() {{ val t = Todo(1, false); val c = composition {{ Screen(t) }} }}"
     )
     .unwrap();
@@ -1398,12 +1398,12 @@ fn kept_callbacks(n: usize) -> String {
 }
 
 /// One closure kept for a composable call, capturing `n` locals and `n` places reached through
-/// a borrowed parameter (D7 of `composable-arguments-outlive`): the width of one kept closure's
-/// environment and of its equality entry. The locals are computed in one block: a kept closure
-/// copies its `Copy` captures, and reading `n` values defined in `n` blocks of a chain costs
-/// Cranelift's SSA construction `n` steps each, as it does for any owning closure.
+/// a borrowed parameter: the width of one kept closure's environment and of its capture table.
+/// The locals are computed in one block: an owning closure copies its `Copy` captures, and
+/// reading `n` values defined in `n` blocks of a chain costs Cranelift's SSA construction `n`
+/// steps each, as it does for any owning closure.
 fn lambda_captures(n: usize) -> String {
-    let mut source = String::from("compose fun Count(n: &() -> Int) { }\n");
+    let mut source = String::from("compose fun Count(n: () -> Int) { }\n");
     writeln!(
         source,
         "struct Wide {{ {} }}",
@@ -1462,8 +1462,8 @@ fn nested_path_captures(n: usize) -> String {
     format!(
         "struct Inner {{ val a: Int }}\n\
          struct P {{ val x: Inner, val y: Int }}\n\
-         fun run(f: () -> Int): Int = f()\n\
-         fun store(f: escaping () -> Int): Int = f()\n\
+         inline fun run(f: () -> Int): Int = f()\n\
+         fun store(f: () -> Int): Int = f()\n\
          fun f(p: &P, q: P): Int = {body}\n\
          fun main() {{ println(f(P(Inner(1), 2), P(Inner(3), 4))) }}\n"
     )
@@ -1590,11 +1590,10 @@ fn escaping_handlers(n: usize) -> String {
     )
 }
 
-/// `n` functions, each returning a closure that owns a string and copies a handle, passed on
-/// to an `escaping` parameter (`escaping-closures`).
+/// `n` functions, each returning a closure that owns a string and copies a handle.
 fn returned_closures(n: usize) -> String {
     let mut source = String::from(
-        "struct Handle : Copy { val id: Int }\nfun keep(f: escaping () -> Int): () -> Int = f\n",
+        "struct Handle : Copy { val id: Int }\nfun keep(f: () -> Int): () -> Int = f\n",
     );
     for i in 0..n {
         writeln!(

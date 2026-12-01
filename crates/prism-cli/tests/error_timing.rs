@@ -60,7 +60,7 @@ const PROGRAMS: [(&str, &str, &str, f64, u64); 4] = [
     ),
     (
         "function-values",
-        "import /prism/core\nfun apply(f: &(Int) -> Int, n: Int): Int {\n    var x = 0\n    for (i in 0..<n) x = f(x)\n    return x\n}\nfun main() {\n    val base = 3\n    println(apply({ x -> if (x > 1000000) x - 999983 else x + base }, 300000000))\n}\n",
+        "import /prism/core\nfun apply(f: (Int) -> Int, n: Int): Int {\n    var x = 0\n    for (i in 0..<n) x = f(x)\n    return x\n}\nfun main() {\n    val base = 3\n    println(apply({ x -> if (x > 1000000) x - 999983 else x + base }, 300000000))\n}\n",
         "",
         0.02,
         10_562_762_561,

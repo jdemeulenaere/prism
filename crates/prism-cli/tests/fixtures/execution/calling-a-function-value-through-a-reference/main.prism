@@ -9,7 +9,7 @@ fun act(a: &Action): Int = when (a) {
     Action.Stop -> 0
 }
 
-fun call(f: &(() -> Int)): Int = f()
+fun call(f: () -> Int): Int = f()
 
 fun main() {
     println(act(Action.Run { n -> n * 3 }))

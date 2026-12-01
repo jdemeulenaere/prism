@@ -5,7 +5,7 @@ public struct Button {
     val onClick: () -> Unit
 }
 
-public fun button(label: String, onClick: escaping () -> Unit): Button = Button(label, onClick)
+public fun button(label: String, onClick: () -> Unit): Button = Button(label, onClick)
 
 public fun click(b: &Button): Unit {
     b.onClick()
