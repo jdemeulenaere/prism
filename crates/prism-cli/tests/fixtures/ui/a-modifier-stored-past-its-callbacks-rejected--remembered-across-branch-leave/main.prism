@@ -1,0 +1,41 @@
+// expect: ok
+// run: 0
+// events: events.txt
+// Repro 1A: a clickable Modifier passed to a child composable that remembers it survives
+// the creating `if`-branch leaving composition and still runs on subsequent clicks with 0 leaks.
+import /prism/compose/foundation/clickable
+import /prism/compose/layout/box
+import /prism/compose/layout/column
+import /prism/compose/layout/size
+import /prism/compose/material3/button
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/compose/ui/dp
+import /prism/compose/ui/modifier
+import /prism/compose/ui/run_app
+import /prism/core
+
+compose fun Child(m: Modifier) {
+    val kept = remember { m }
+    Box(modifier = kept.size(20.dp)) {}
+}
+
+compose fun Screen() {
+    val show = remember { mutableStateOf(true) }
+    val tag = remember { mutableStateOf(7) }
+    val m = if (show.value) {
+        val captured = tag.value
+        Modifier.clickable { println("kept $captured") }
+    } else {
+        Modifier
+    }
+    Column {
+        Child(m)
+        Button(onClick = { show.value = false }) { Text("leave") }
+    }
+}
+
+fun main() {
+    runApp(width = 400, height = 300) { Screen() }
+}

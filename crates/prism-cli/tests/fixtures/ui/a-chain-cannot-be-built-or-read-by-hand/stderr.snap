@@ -1,16 +1,8 @@
-error[E4007]: the field 'count' of 'Modifier' is private to 'prism/compose/ui/modifier', so it cannot be read, written or borrowed here
-  --> main.prism:4:32
-    4 | fun count(m: &Modifier): Int = m.count
-      |                                ^
-error[E4007]: 'Modifier' cannot be constructed here: a construction gives every field, and the field 'count' of 'Modifier' is private to 'prism/compose/ui/modifier'
+error[E4007]: 'count' is a internal member of the class 'Modifier': it is visible in the class's own workspace or library only
+  --> main.prism:4:31
+    4 | fun count(m: Modifier): Int = m.count
+      |                               ^
+error[E4007]: the constructor of the class 'Modifier' is internal: it is visible in the class's own workspace or library only
   --> main.prism:5:25
-    5 | fun empty(): Modifier = Modifier(0, Modifier.first, Modifier.second)
+    5 | fun empty(): Modifier = Modifier(0, ModifierElement.None, null, null)
       |                         ^
-error[E4007]: the field 'first' of 'Modifier' is private to 'prism/compose/ui/modifier', so it cannot be read, written or borrowed here
-  --> main.prism:5:37
-    5 | fun empty(): Modifier = Modifier(0, Modifier.first, Modifier.second)
-      |                                     ^
-error[E4007]: the field 'second' of 'Modifier' is private to 'prism/compose/ui/modifier', so it cannot be read, written or borrowed here
-  --> main.prism:5:53
-    5 | fun empty(): Modifier = Modifier(0, Modifier.first, Modifier.second)
-      |                                                     ^

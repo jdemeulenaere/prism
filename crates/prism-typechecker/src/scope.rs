@@ -652,15 +652,19 @@ impl ScopeStack {
         let visible = symbol.name.clone();
         let candidates = self.imports.entry(visible.clone()).or_default();
         let is_function = |symbol: &Symbol| matches!(symbol.kind, SymbolKind::Function { .. });
-        // What one module may give under one name besides a first candidate: a struct's
-        // companion value (D4 of `ui-toolkit`), and the functions of the name, overloads of
-        // each other and of the struct's constructor (D2 of `overloads`).
+        // What one module may give under one name besides a first candidate: a struct's or
+        // class's companion value (D4 of `ui-toolkit`), and the functions of the name, overloads
+        // of each other and of a struct's constructor (D2 of `overloads`).
         let coexists = |other: &Symbol| {
             matches!(
                 (&other.kind, &symbol.kind),
-                (SymbolKind::Struct { .. }, SymbolKind::Variable { .. })
-                    | (SymbolKind::Variable { .. }, SymbolKind::Struct { .. })
-                    | (SymbolKind::Struct { .. }, SymbolKind::Function { .. })
+                (
+                    SymbolKind::Struct { .. } | SymbolKind::Class { .. },
+                    SymbolKind::Variable { .. }
+                ) | (
+                    SymbolKind::Variable { .. },
+                    SymbolKind::Struct { .. } | SymbolKind::Class { .. }
+                ) | (SymbolKind::Struct { .. }, SymbolKind::Function { .. })
                     | (SymbolKind::Function { .. }, SymbolKind::Struct { .. })
             ) || (is_function(other)
                 && is_function(&symbol)
@@ -1078,21 +1082,21 @@ impl ScopeStack {
             .insert(0, (0, symbol));
     }
 
-    /// Defines the top-level value `symbol` as the companion value of the struct of its name
-    /// that the module scope already declares (D4 of `ui-toolkit`): the name then means the
-    /// value in value positions, the struct in type positions, and its constructor as a callee.
-    /// Without such a struct it is [`Self::define`], so every other pair is still `E4010`.
+    /// Defines the top-level value `symbol` as the companion value of the struct or class of its
+    /// name that the module scope already declares (D4 of `ui-toolkit`): the name then means the
+    /// value in value positions, the type in type positions, and its constructor as a callee.
+    /// Without such a struct or class it is [`Self::define`], so every other pair is still `E4010`.
     #[allow(clippy::result_large_err)]
     pub fn define_companion(&mut self, symbol: Symbol) -> Result<(), TypeError> {
-        // The struct alone, or with the functions that overload its constructor.
-        let has_struct = self.current_level() == 0
+        // The struct or class alone, or a struct with the functions that overload its constructor.
+        let has_companion_type = self.current_level() == 0
             && self.bindings.get(&symbol.name).is_some_and(|bindings| {
                 matches!(
                     bindings.as_slice(),
                     [(
                         0,
                         Symbol {
-                            kind: SymbolKind::Struct { .. },
+                            kind: SymbolKind::Struct { .. } | SymbolKind::Class { .. },
                             ..
                         }
                     )] | [
@@ -1113,13 +1117,13 @@ impl ScopeStack {
                     ]
                 )
             });
-        if !has_struct {
+        if !has_companion_type {
             return self.define(symbol);
         }
         self.levels[0].push(symbol.name.clone());
         self.bindings
             .get_mut(&symbol.name)
-            .expect("the struct's binding")
+            .expect("the type's binding")
             .push((0, symbol));
         Ok(())
     }

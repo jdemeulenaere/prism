@@ -1,45 +1,16 @@
-//! Modifier chains (D6, D23 and D25 of `ui-toolkit`): the `#[repr(C)]` mirrors of
-//! `/prism/compose/ui`'s `Modifier`, `ModifierElements` and `ModifierElement`, the decoder
-//! into a node's chain of [`Element`]s, and the comparison that tells layout, drawing and
-//! handler changes apart.
+//! Modifier chains (D6, D23 and D25 of `ui-toolkit`, updated by `shared-function-values`):
+//! the `#[repr(C)]` mirrors of `/prism/compose/ui`'s `Modifier` object and `ModifierElement`
+//! enum, the decoder into a node's chain of [`Element`]s, and the comparison that tells layout,
+//! drawing and input changes apart.
 //!
-//! A `Modifier` is a `Copy` struct of a count and two blocks of eight elements, laid out as
-//! `code-generation` lays out structs and enums ("Structs Are Laid Out Inline", "Enums Are
-//! Laid Out as a Tag and Payloads"): an element is an 8-bit tag, its variant's index, followed
-//! by the variant's payload laid out like a struct's fields after the tag, largest alignment
-//! first, so a variant's `Bool`s follow its 8-byte fields. Every variant fits in 40 bytes. The
-//! mirrors are byte arrays read at those offsets rather than Rust enums, because Rust's
-//! `#[repr(C, u8)]` starts every payload at the union's alignment instead.
-//!
-//! The layout this decoder reads, by variant, is [`PAYLOAD_OFFSETS`], in declaration order of
-//! each variant's payloads; a test of `prism-cli` compares it with `prism dump-layout` of
-//! `/prism/compose/ui`:
-//!
-//! | tag | variant | payload offsets |
-//! |---|---|---|
-//! | 0 | `None` | |
-//! | 1 | `Padding(Int, Int, Int, Int)` | 8, 16, 24, 32 |
-//! | 2 | `Size(Int, Int)` | 8, 16 |
-//! | 3 | `DefaultMinSize(Int, Int)` | 8, 16 |
-//! | 4 | `FillMax(Bool, Bool, Double)` | 16, 17, 8 |
-//! | 5 | `Weight(Double, Bool)` | 8, 16 |
-//! | 6 | `Align(Alignment)` | 8 (`Alignment` is `{ code: Int }`) |
-//! | 7 | `Background(Color, Shape)` | 8, 16 (`Shape` is `{ cornerRadius: Int, cornerPercent: Int }`) |
-//! | 8 | `Border(Int, Color, Shape)` | 8, 16, 24 |
-//! | 9 | `Clickable(HandlerId, Bool, Int)` | 8, 24, 16 |
-//! | 10 | `Toggleable(HandlerId, Bool, Bool, Int)` | 8, 24, 25, 16 |
-//! | 11 | `TextFieldFrame(Color, Color)` | 8, 16 |
-//! | 12 | `Offset(Int, Int)` | 8, 16 |
-//! | 13 | `LayoutModifier(HandlerId)` | 8 |
-//!
-//! The layout elements (`Padding`, `Size`, `DefaultMinSize`, `FillMax`, `Offset` and `Layout`)
-//! are measurement steps (D1 of `layout-in-prism`): for the built-in ones, layout calls the
-//! app's element measurer, Prism code, with the element encoded again from its decoded form
-//! ([`ElementMirror::encode`]), so that its sizes and paddings are already bounded (D11 of
-//! `layout-in-prism`); a `Layout` element names its own step, a handler of the node (D3).
+//! A `Modifier` is a shared `data class` of `val`s forming a linked chain of at most 16 nodes
+//! (`count`, `head: ModifierElement?`, `callback: Any?`, `previous: Modifier?`). Each node
+//! directly owns a counted share of its callback function value (when it has one), so a chain
+//! holds no borrows and can be stored in state, remembered, or reused across any number of
+//! nodes. The layout this decoder reads is verified against `prism dump-layout` in
+//! `prism-cli`'s `library_tests`.
 
 use crate::geometry::{clamp_extent, MAX_EXTENT};
-use crate::handle::HandlerId;
 use crate::properties::{Alignment, Color, Role, Shape};
 
 /// How many elements a chain holds at most.
@@ -48,7 +19,8 @@ pub const CAPACITY: usize = 16;
 pub const ELEMENT_SIZE: usize = 32;
 
 /// One element of a chain, as a node holds it: whole-pixel payloads, decoded codes, and the
-/// handler entries the node holds (D23).
+/// callback closure word (`FunctionValue::reference` as `u64`), kept alive by the node's
+/// retained `Modifier` object (or `owned_callbacks` in Rust tests).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Element {
     /// Start, top, end and bottom, never negative.
@@ -88,12 +60,12 @@ pub enum Element {
         shape: Shape,
     },
     Clickable {
-        handler: HandlerId,
+        callback: u64,
         enabled: bool,
         role: Option<Role>,
     },
     Toggleable {
-        handler: HandlerId,
+        callback: u64,
         value: bool,
         enabled: bool,
         role: Option<Role>,
@@ -108,9 +80,9 @@ pub enum Element {
         x: i64,
         y: i64,
     },
-    /// A `Modifier.layout`, whose step is the handler entry the node holds.
+    /// A `Modifier.layout`, whose step is the closure object word the chain owns.
     Layout {
-        handler: HandlerId,
+        callback: u64,
     },
 }
 
@@ -162,31 +134,22 @@ impl Element {
         self.class() != ElementClass::Layout
     }
 
-    /// The handler entry the element names.
-    pub fn handler(&self) -> Option<HandlerId> {
+    /// The callback closure word the element names, if any.
+    pub fn callback(&self) -> Option<u64> {
         match self {
-            Element::Clickable { handler, .. }
-            | Element::Toggleable { handler, .. }
-            | Element::Layout { handler } => Some(*handler),
+            Element::Clickable { callback, .. }
+            | Element::Toggleable { callback, .. }
+            | Element::Layout { callback } => Some(*callback),
             _ => None,
         }
     }
 
-    /// The kind of the handler the element names, when it names one.
-    pub fn handler_kind(&self) -> crate::handlers::HandlerKind {
-        match self {
-            Element::Toggleable { .. } => crate::handlers::HandlerKind::Toggle,
-            Element::Layout { .. } => crate::handlers::HandlerKind::LayoutModifier,
-            _ => crate::handlers::HandlerKind::Click,
-        }
-    }
-
-    /// The element naming `handler` instead.
-    pub fn with_handler(mut self, new: HandlerId) -> Element {
+    /// The element naming `new` as its callback word instead.
+    pub fn with_callback(mut self, new: u64) -> Element {
         match &mut self {
-            Element::Clickable { handler, .. }
-            | Element::Toggleable { handler, .. }
-            | Element::Layout { handler } => *handler = new,
+            Element::Clickable { callback, .. }
+            | Element::Toggleable { callback, .. }
+            | Element::Layout { callback } => *callback = new,
             _ => {}
         }
         self
@@ -205,27 +168,24 @@ pub struct ElementMirror {
     pub bytes: [u8; ELEMENT_SIZE],
 }
 
-/// A `ModifierElements`: eight elements, `e0` to `e7`.
-#[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ElementsMirror {
-    pub elements: [ElementMirror; 8],
-}
-
-/// A `Modifier`: the two blocks, then the number of elements, as generated code places its
-/// fields: by decreasing alignment.
-#[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ModifierMirror {
-    pub first: ElementsMirror,
-    pub second: ElementsMirror,
+/// The contents of a `Modifier` data class object in memory (directly at the object pointer,
+/// after its 16-byte `ObjectHeader`). Fields are laid out by decreasing alignment, with
+/// `element` stored as nullable `ModifierElement?` (tag at 0, payload at 8).
+#[repr(C, align(8))]
+#[derive(Debug, Clone, Copy)]
+pub struct ModifierObjectMirror {
+    pub element_tag: u8,
+    pub _element_pad: [u8; 7],
+    pub element: ElementMirror,
+    pub callback: u64,
+    pub previous: *const u8,
     pub count: i32,
+    pub _tail_pad: u32,
 }
 
 /// The offset of each payload of each variant of `ModifierElement`, by tag, in declaration
-/// order, as `prism dump-layout` prints them. An `Int` is 4 bytes and a `Color` or a
-/// `HandlerId`, a `Long`'s word, 8, placed by decreasing alignment after the tag (D10 of
-/// `numeric-tower`).
+/// order, as `prism dump-layout` prints them. An `Int` is 4 bytes and a `Color` (`Long`) is 8,
+/// placed by decreasing alignment after the tag (D10 of `numeric-tower`).
 pub const PAYLOAD_OFFSETS: [(&str, &[usize]); 14] = [
     ("None", &[]),
     ("Padding", &PADDING),
@@ -240,7 +200,7 @@ pub const PAYLOAD_OFFSETS: [(&str, &[usize]); 14] = [
     ("Toggleable", &TOGGLEABLE),
     ("TextFieldFrame", &TEXT_FIELD_FRAME),
     ("Offset", &SIZE),
-    ("LayoutModifier", &[8]),
+    ("LayoutModifier", &[]),
 ];
 
 /// `Padding(start: Int, top: Int, end: Int, bottom: Int)`.
@@ -255,10 +215,10 @@ const WEIGHT: [usize; 2] = [8, 16];
 const BACKGROUND: [usize; 2] = [8, 16];
 /// `Border(width: Int, color: Color, shape: Shape)`.
 const BORDER: [usize; 3] = [16, 8, 20];
-/// `Clickable(handler: HandlerId, enabled: Bool, role: Int)`.
-const CLICKABLE: [usize; 3] = [8, 20, 16];
-/// `Toggleable(handler: HandlerId, value: Bool, enabled: Bool, role: Int)`.
-const TOGGLEABLE: [usize; 4] = [8, 20, 21, 16];
+/// `Clickable(enabled: Bool, role: Int)`.
+const CLICKABLE: [usize; 2] = [8, 4];
+/// `Toggleable(value: Bool, enabled: Bool, role: Int)`.
+const TOGGLEABLE: [usize; 3] = [8, 9, 4];
 /// `TextFieldFrame(unfocused: Color, focused: Color)`.
 const TEXT_FIELD_FRAME: [usize; 2] = [8, 16];
 
@@ -319,8 +279,9 @@ impl ElementMirror {
         self.bytes[offset..offset + 8].copy_from_slice(&value.to_ne_bytes());
     }
 
-    /// The element this holds, or `None` for `ModifierElement.None` and unknown tags.
-    pub fn decode(&self) -> Option<Element> {
+    /// The element this holds, paired with `callback` (the enclosing `Modifier` node's
+    /// `callback: Any?` word), or `None` for `ModifierElement.None` and unknown tags.
+    pub fn decode(&self, callback: u64) -> Option<Element> {
         // Sizes and paddings are at most `MAX_EXTENT` (D23 of `layout-primitive`).
         let extent = |value: i64| value.clamp(0, MAX_EXTENT);
         // `Size` uses -1 for an axis that is not set; other negative sizes lay out as 0.
@@ -362,15 +323,15 @@ impl ElementMirror {
                 shape: Shape::new(self.int(BORDER[2]), self.int(BORDER[2] + 4)),
             },
             TAG_CLICKABLE => Element::Clickable {
-                handler: HandlerId(self.long(CLICKABLE[0]) as u64),
-                enabled: self.bool(CLICKABLE[1]),
-                role: Role::from_code(self.int(CLICKABLE[2])),
+                callback,
+                enabled: self.bool(CLICKABLE[0]),
+                role: Role::from_code(self.int(CLICKABLE[1])),
             },
             TAG_TOGGLEABLE => Element::Toggleable {
-                handler: HandlerId(self.long(TOGGLEABLE[0]) as u64),
-                value: self.bool(TOGGLEABLE[1]),
-                enabled: self.bool(TOGGLEABLE[2]),
-                role: Role::from_code(self.int(TOGGLEABLE[3])),
+                callback,
+                value: self.bool(TOGGLEABLE[0]),
+                enabled: self.bool(TOGGLEABLE[1]),
+                role: Role::from_code(self.int(TOGGLEABLE[2])),
             },
             TAG_TEXT_FIELD_FRAME => Element::TextFieldFrame {
                 unfocused: Color(self.long(TEXT_FIELD_FRAME[0])),
@@ -380,15 +341,14 @@ impl ElementMirror {
                 x: clamp_extent(self.int(SIZE[0])),
                 y: clamp_extent(self.int(SIZE[1])),
             },
-            TAG_LAYOUT => Element::Layout {
-                handler: HandlerId(self.long(8) as u64),
-            },
+            TAG_LAYOUT => Element::Layout { callback },
             TAG_NONE => return None,
             _ => return None,
         })
     }
 
-    /// The memory of `element`, as Prism code builds it.
+    /// The memory of `element`, as Prism code builds it (for passing built-in layout steps to
+    /// `measureElement` and round-trip tests).
     pub fn encode(element: &Element) -> ElementMirror {
         let mut mirror = ElementMirror::NONE;
         let axis = |value: Option<i64>| value.unwrap_or(-1);
@@ -451,27 +411,21 @@ impl ElementMirror {
                 mirror.set_int(BORDER[2], shape.corner_radius);
                 mirror.set_int(BORDER[2] + 4, shape.corner_percent);
             }
-            Element::Clickable {
-                handler,
-                enabled,
-                role,
-            } => {
+            Element::Clickable { enabled, role, .. } => {
                 mirror.bytes[0] = TAG_CLICKABLE;
-                mirror.set_long(CLICKABLE[0], handler.0 as i64);
-                mirror.set_bool(CLICKABLE[1], enabled);
-                mirror.set_int(CLICKABLE[2], role.map_or(0, |role| role as i64));
+                mirror.set_bool(CLICKABLE[0], enabled);
+                mirror.set_int(CLICKABLE[1], role.map_or(0, |role| role as i64));
             }
             Element::Toggleable {
-                handler,
                 value,
                 enabled,
                 role,
+                ..
             } => {
                 mirror.bytes[0] = TAG_TOGGLEABLE;
-                mirror.set_long(TOGGLEABLE[0], handler.0 as i64);
-                mirror.set_bool(TOGGLEABLE[1], value);
-                mirror.set_bool(TOGGLEABLE[2], enabled);
-                mirror.set_int(TOGGLEABLE[3], role.map_or(0, |role| role as i64));
+                mirror.set_bool(TOGGLEABLE[0], value);
+                mirror.set_bool(TOGGLEABLE[1], enabled);
+                mirror.set_int(TOGGLEABLE[2], role.map_or(0, |role| role as i64));
             }
             Element::TextFieldFrame { unfocused, focused } => {
                 mirror.bytes[0] = TAG_TEXT_FIELD_FRAME;
@@ -483,13 +437,46 @@ impl ElementMirror {
                 mirror.set_int(SIZE[0], x);
                 mirror.set_int(SIZE[1], y);
             }
-            Element::Layout { handler } => {
+            Element::Layout { .. } => {
                 mirror.bytes[0] = TAG_LAYOUT;
-                mirror.set_long(8, handler.0 as i64);
             }
         }
         mirror
     }
+}
+
+/// Decodes a live Prism `Modifier` object linked chain into a stack-allocated [`ChainBuffer`]
+/// in forward (outer-to-inner) order, allocating nothing on the heap.
+///
+/// # Safety
+///
+/// `ptr` must be null or point at a valid live `Modifier` object whose `previous` links point
+/// at valid live `Modifier` objects (or null).
+pub unsafe fn decode_modifier_object(ptr: *const u8) -> ChainBuffer {
+    if ptr.is_null() {
+        return ChainBuffer::new();
+    }
+    let mut reversed = [ChainBuffer::FILLER; CAPACITY];
+    let mut len = 0usize;
+    let mut current = ptr;
+    while !current.is_null() && len < CAPACITY {
+        let node = &*(current as *const ModifierObjectMirror);
+        if node.count <= 0 {
+            break;
+        }
+        if node.element_tag != 0 {
+            if let Some(element) = node.element.decode(node.callback) {
+                reversed[len] = element;
+                len += 1;
+            }
+        }
+        current = node.previous;
+    }
+    let mut buffer = ChainBuffer::new();
+    for index in (0..len).rev() {
+        buffer.push(reversed[index]);
+    }
+    buffer
 }
 
 /// A decoded chain of at most [`CAPACITY`] elements, on the stack.
@@ -539,61 +526,6 @@ impl ChainBuffer {
     }
 }
 
-impl ModifierMirror {
-    /// The empty chain, the companion value `Modifier`.
-    pub const EMPTY: ModifierMirror = ModifierMirror {
-        count: 0,
-        first: ElementsMirror {
-            elements: [ElementMirror::NONE; 8],
-        },
-        second: ElementsMirror {
-            elements: [ElementMirror::NONE; 8],
-        },
-    };
-
-    /// The element in slot `index` of the two blocks.
-    fn slot(&self, index: usize) -> &ElementMirror {
-        if index < 8 {
-            &self.first.elements[index]
-        } else {
-            &self.second.elements[index - 8]
-        }
-    }
-
-    /// Decodes the chain: the first `count` slots (at most 16, as only the library's `append`
-    /// writes them), skipping `None` elements and elements with unknown codes, which a chain
-    /// built by hand can hold.
-    pub fn decode(&self) -> ChainBuffer {
-        let count = self.count.clamp(0, CAPACITY as i32) as usize;
-        let mut buffer = ChainBuffer::new();
-        for index in 0..count {
-            if let Some(element) = self.slot(index).decode() {
-                buffer.push(element);
-            }
-        }
-        buffer
-    }
-
-    /// The memory of a chain of `elements`, as `Modifier.append` builds it.
-    pub fn encode(elements: &[Element]) -> ModifierMirror {
-        assert!(
-            elements.len() <= CAPACITY,
-            "a chain holds at most 16 elements"
-        );
-        let mut mirror = ModifierMirror::EMPTY;
-        for (index, element) in elements.iter().enumerate() {
-            let encoded = ElementMirror::encode(element);
-            if index < 8 {
-                mirror.first.elements[index] = encoded;
-            } else {
-                mirror.second.elements[index - 8] = encoded;
-            }
-        }
-        mirror.count = elements.len() as i32;
-        mirror
-    }
-}
-
 /// What a new chain changes on a node.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ChainChange {
@@ -601,7 +533,7 @@ pub struct ChainChange {
     pub layout: bool,
     /// A drawing element changed: the display list is stale.
     pub drawing: bool,
-    /// An input element's handler or flags changed: nothing to invalidate.
+    /// An input element's callback or flags changed: nothing to invalidate.
     pub input: bool,
 }
 
@@ -611,12 +543,12 @@ impl ChainChange {
     }
 }
 
-/// Compares two elements at one position, given whether their handlers are equal (D23),
+/// Compares two elements at one position, given whether their callbacks are equal (D23),
 /// and adds what changed to `change`.
 pub fn compare_elements(
     old: &Element,
     new: &Element,
-    handlers_equal: bool,
+    callbacks_equal: bool,
     change: &mut ChainChange,
 ) {
     if !old.same_variant(new) {
@@ -624,18 +556,38 @@ pub fn compare_elements(
         change.drawing = true;
         return;
     }
-    let payload_equal = old.with_handler(HandlerId(0)) == new.with_handler(HandlerId(0));
+    let payload_equal = old.with_callback(0) == new.with_callback(0);
     match old.class() {
-        // A `Modifier.layout`'s step is its handler: another one measures again.
-        ElementClass::Layout => change.layout |= !payload_equal || !handlers_equal,
+        // A `Modifier.layout`'s step is its callback: another one measures again.
+        ElementClass::Layout => change.layout |= !payload_equal || !callbacks_equal,
         ElementClass::Drawing => change.drawing |= !payload_equal,
-        ElementClass::Input => change.input |= !payload_equal || !handlers_equal,
+        ElementClass::Input => change.input |= !payload_equal || !callbacks_equal,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn encode_chain(elements: &[Element]) -> Vec<ModifierObjectMirror> {
+        let mut nodes = Vec::with_capacity(elements.len());
+        for (index, element) in elements.iter().enumerate() {
+            nodes.push(ModifierObjectMirror {
+                element_tag: 1,
+                _element_pad: [0; 7],
+                element: ElementMirror::encode(element),
+                callback: element.callback().unwrap_or(0),
+                previous: std::ptr::null(),
+                count: (index + 1) as i32,
+                _tail_pad: 0,
+            });
+        }
+        for index in 1..nodes.len() {
+            let prev = &nodes[index - 1] as *const ModifierObjectMirror as *const u8;
+            nodes[index].previous = prev;
+        }
+        nodes
+    }
 
     fn every_element() -> Vec<Element> {
         vec![
@@ -673,12 +625,12 @@ mod tests {
                 shape: Shape::new(2, 0),
             },
             Element::Clickable {
-                handler: HandlerId(7 | (1 << 32)),
+                callback: 7 | (1 << 32),
                 enabled: false,
                 role: Some(Role::Button),
             },
             Element::Toggleable {
-                handler: HandlerId(9 | (3 << 32)),
+                callback: 9 | (3 << 32),
                 value: true,
                 enabled: true,
                 role: Some(Role::Checkbox),
@@ -689,28 +641,31 @@ mod tests {
             },
             Element::Offset { x: -3, y: 4 },
             Element::Layout {
-                handler: HandlerId(11 | (2 << 32)),
+                callback: 11 | (2 << 32),
             },
         ]
     }
 
     #[test]
-    fn the_mirrors_have_the_layout_of_the_prism_structs() {
+    fn the_mirrors_have_the_layout_of_the_prism_types() {
         assert_eq!(std::mem::size_of::<ElementMirror>(), 32);
         assert_eq!(std::mem::align_of::<ElementMirror>(), 8);
-        assert_eq!(std::mem::size_of::<ElementsMirror>(), 256);
-        assert_eq!(std::mem::size_of::<ModifierMirror>(), 520);
-        assert_eq!(std::mem::offset_of!(ModifierMirror, first), 0);
-        assert_eq!(std::mem::offset_of!(ModifierMirror, second), 256);
-        assert_eq!(std::mem::offset_of!(ModifierMirror, count), 512);
+        assert_eq!(std::mem::size_of::<ModifierObjectMirror>(), 64);
+        assert_eq!(std::mem::align_of::<ModifierObjectMirror>(), 8);
+        assert_eq!(std::mem::offset_of!(ModifierObjectMirror, element_tag), 0);
+        assert_eq!(std::mem::offset_of!(ModifierObjectMirror, element), 8);
+        assert_eq!(std::mem::offset_of!(ModifierObjectMirror, callback), 40);
+        assert_eq!(std::mem::offset_of!(ModifierObjectMirror, previous), 48);
+        assert_eq!(std::mem::offset_of!(ModifierObjectMirror, count), 56);
     }
 
     #[test]
     fn every_element_round_trips_through_memory() {
         let elements = every_element();
-        let mirror = ModifierMirror::encode(&elements);
-        assert_eq!(mirror.count, 13);
-        assert_eq!(mirror.decode().as_slice(), &elements[..]);
+        let nodes = encode_chain(&elements);
+        let head = nodes.last().unwrap() as *const ModifierObjectMirror as *const u8;
+        let decoded = unsafe { decode_modifier_object(head) };
+        assert_eq!(decoded.as_slice(), &elements[..]);
     }
 
     #[test]
@@ -724,28 +679,30 @@ mod tests {
         assert_eq!((mirror.bytes[16], mirror.bytes[17]), (1, 1));
         assert_eq!(mirror.bytes[8..16], 0.25f64.to_ne_bytes());
         let mirror = ElementMirror::encode(&Element::Toggleable {
-            handler: HandlerId(5),
+            callback: 5,
             value: false,
             enabled: true,
             role: None,
         });
         assert_eq!(mirror.bytes[0], 10);
-        assert_eq!(mirror.bytes[8..16], 5i64.to_ne_bytes());
-        assert_eq!((mirror.bytes[20], mirror.bytes[21]), (0, 1));
-        assert_eq!(mirror.bytes[16..20], 0i32.to_ne_bytes());
+        assert_eq!((mirror.bytes[8], mirror.bytes[9]), (0, 1));
+        assert_eq!(mirror.bytes[4..8], 0i32.to_ne_bytes());
     }
 
     #[test]
-    fn a_chain_fills_the_second_block_after_eight() {
-        let element = Element::Padding {
-            start: 1,
-            top: 1,
-            end: 1,
-            bottom: 1,
-        };
-        let mirror = ModifierMirror::encode(&[element; 16]);
-        assert_eq!(mirror.second.elements[7].decode(), Some(element));
-        assert_eq!(mirror.decode().as_slice().len(), 16);
+    fn a_chain_decodes_up_to_sixteen_elements_in_order() {
+        let elements: Vec<Element> = (1..=16)
+            .map(|n| Element::Padding {
+                start: n,
+                top: n,
+                end: n,
+                bottom: n,
+            })
+            .collect();
+        let nodes = encode_chain(&elements);
+        let head = nodes.last().unwrap() as *const ModifierObjectMirror as *const u8;
+        let decoded = unsafe { decode_modifier_object(head) };
+        assert_eq!(decoded.as_slice(), &elements[..]);
     }
 
     #[test]
@@ -755,7 +712,7 @@ mod tests {
         mirror.set_int(SIZE[0], -1);
         mirror.set_int(SIZE[1], -5);
         assert_eq!(
-            mirror.decode(),
+            mirror.decode(0),
             Some(Element::Size {
                 width: None,
                 height: Some(0)
@@ -764,7 +721,7 @@ mod tests {
         mirror.bytes[0] = TAG_PADDING;
         mirror.set_int(PADDING[0], -4);
         assert!(matches!(
-            mirror.decode(),
+            mirror.decode(0),
             Some(Element::Padding {
                 start: 0,
                 top: 0,
@@ -775,7 +732,7 @@ mod tests {
         mirror.set_int(SIZE[0], -2);
         mirror.set_int(SIZE[1], 3);
         assert_eq!(
-            mirror.decode(),
+            mirror.decode(0),
             Some(Element::DefaultMinSize {
                 width: None,
                 height: Some(3)
@@ -784,25 +741,36 @@ mod tests {
     }
 
     #[test]
-    fn none_elements_unknown_tags_and_wrong_counts_are_skipped() {
+    fn none_elements_unknown_tags_and_empty_chains_are_skipped() {
         let element = Element::Size {
             width: Some(1),
             height: Some(1),
         };
-        let mut mirror = ModifierMirror::encode(&[element, element]);
-        mirror.first.elements[0] = ElementMirror::NONE;
-        assert_eq!(mirror.decode().as_slice(), &[element]);
-        mirror.first.elements[0].bytes[0] = 200;
-        assert_eq!(mirror.decode().as_slice(), &[element]);
-        mirror.count = -3;
-        assert!(mirror.decode().as_slice().is_empty());
-        mirror.count = 99;
-        assert_eq!(mirror.decode().as_slice(), &[element]);
+        let mut nodes = encode_chain(&[element, element]);
+        nodes[0].element = ElementMirror::NONE;
+        let head = nodes.last().unwrap() as *const ModifierObjectMirror as *const u8;
+        assert_eq!(
+            unsafe { decode_modifier_object(head) }.as_slice(),
+            &[element]
+        );
+        nodes[0].element.bytes[0] = 200;
+        assert_eq!(
+            unsafe { decode_modifier_object(head) }.as_slice(),
+            &[element]
+        );
+        nodes[1].count = 0;
+        assert!(unsafe { decode_modifier_object(head) }
+            .as_slice()
+            .is_empty());
+        nodes[1].count = -3;
+        assert!(unsafe { decode_modifier_object(head) }
+            .as_slice()
+            .is_empty());
         let mut align = ElementMirror::NONE;
         align.bytes[0] = TAG_ALIGN;
         align.set_int(4, 99);
-        assert_eq!(align.decode(), None, "an unknown alignment code");
-        assert_eq!(ElementMirror::NONE.decode(), None);
+        assert_eq!(align.decode(0), None, "an unknown alignment code");
+        assert_eq!(ElementMirror::NONE.decode(0), None);
     }
 
     #[test]
@@ -817,8 +785,8 @@ mod tests {
             color: Color(argb),
             shape: Shape::RECTANGLE,
         };
-        let clickable = |handler, enabled| Element::Clickable {
-            handler: HandlerId(handler),
+        let clickable = |callback, enabled| Element::Clickable {
+            callback,
             enabled,
             role: None,
         };
@@ -837,7 +805,7 @@ mod tests {
         let change = compare(padding(1), background(1), true);
         assert!(change.layout && change.drawing);
         let change = compare(clickable(1, true), clickable(2, true), true);
-        assert!(!change.any(), "equal handlers in different entries");
+        assert!(!change.any(), "equal callbacks");
         let change = compare(clickable(1, true), clickable(2, true), false);
         assert!(change.input && !change.layout && !change.drawing);
         assert!(compare(clickable(1, true), clickable(1, false), true).input);

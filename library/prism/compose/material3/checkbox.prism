@@ -4,9 +4,87 @@ package prism.compose.material3
 import /prism/compose/foundation/{background, border, shapes, toggleable}
 import /prism/compose/layout/box
 import /prism/compose/layout/size
-import /prism/compose/ui/{color, dp, modifier, role}
+import /prism/compose/runtime/remember
+import /prism/compose/ui/{color, dp, modifier, role, shape}
 import color_scheme
 import material_theme
+
+// The rounded square shape of a checkbox.
+private val checkboxShape: Shape = RoundedCornerShape(2.dp)
+
+// Caches a checkbox's checked and unchecked modifier chains while its base modifier, enabled
+// flag and callback match, so toggling allocates no modifier objects.
+private class CheckboxModifierCache {
+    var base: Modifier = Modifier
+    var enabled: Bool = false
+    var onCheckedChange: ((Bool) -> Unit)? = null
+    var checkedColor: Color = Color.Unspecified
+    var checkedModifier: Modifier = Modifier
+    var hasChecked: Bool = false
+    var uncheckedColor: Color = Color.Unspecified
+    var uncheckedModifier: Modifier = Modifier
+    var hasUnchecked: Bool = false
+
+    fun get(
+        base: Modifier,
+        checked: Bool,
+        enabled: Bool,
+        onCheckedChange: ((Bool) -> Unit)?,
+        color: Color,
+    ): Modifier {
+        val savedCallback = this.onCheckedChange
+        val sameInputs =
+            this.enabled == enabled &&
+                    savedCallback == onCheckedChange &&
+                    this.base == base
+        if (!sameInputs) {
+            this.base = base
+            this.enabled = enabled
+            this.onCheckedChange = onCheckedChange
+            this.checkedModifier = Modifier
+            this.uncheckedModifier = Modifier
+            this.hasChecked = false
+            this.hasUnchecked = false
+        }
+        if (checked) {
+            if (hasChecked && checkedColor == color) {
+                return checkedModifier
+            }
+            val built = build(base, true, enabled, onCheckedChange, color)
+            checkedColor = color
+            checkedModifier = built
+            hasChecked = true
+            return built
+        }
+        if (hasUnchecked && uncheckedColor == color) {
+            return uncheckedModifier
+        }
+        val built = build(base, false, enabled, onCheckedChange, color)
+        uncheckedColor = color
+        uncheckedModifier = built
+        hasUnchecked = true
+        return built
+    }
+
+    private fun build(
+        base: Modifier,
+        checked: Bool,
+        enabled: Bool,
+        onCheckedChange: ((Bool) -> Unit)?,
+        color: Color,
+    ): Modifier {
+        val interactive =
+            if (onCheckedChange != null)
+                base.toggleable(checked, enabled, Role.Checkbox, onCheckedChange)
+            else
+                base
+        val target = interactive.size(20.dp)
+        return if (checked)
+            target.background(color, checkboxShape).border(2.dp, color, checkboxShape)
+        else
+            target.border(2.dp, color, checkboxShape)
+    }
+}
 
 // A checkbox showing `checked`: a click calls `onCheckedChange` with the opposite when it is
 // non-null, and the box changes when the program passes it back.
@@ -23,17 +101,7 @@ public compose fun Checkbox(
     } else {
         MaterialTheme.colorScheme.onSurfaceVariant
     }
-    val shape = RoundedCornerShape(2.dp)
-    val interactive =
-        if (onCheckedChange != null)
-            modifier.toggleable(checked, enabled, Role.Checkbox, onCheckedChange)
-        else
-            modifier
-    val target = interactive.size(20.dp)
-    val drawn =
-        if (checked)
-            target.background(color, shape).border(2.dp, color, shape)
-        else
-            target.border(2.dp, color, shape)
+    val cache = remember { CheckboxModifierCache() }
+    val drawn = cache.get(modifier, checked, enabled, onCheckedChange, color)
     Box(drawn) {}
 }

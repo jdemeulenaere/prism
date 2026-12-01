@@ -230,9 +230,14 @@ impl UiTree {
     }
 
     /// Releases `id` and every node still linked under it, children first and the last child
-    /// first, freeing their texts. The handlers they name are their groups' (D11 of
-    /// `shareable-handlers`).
-    pub fn release(&mut self, id: NodeId) {
+    /// first, moving their retained `Modifier` objects and direct callback shares into
+    /// `dropped_objects` / `drops` so no user drop hook runs while the tree is borrowed.
+    pub fn release_into(
+        &mut self,
+        id: NodeId,
+        dropped_objects: &mut Vec<*mut u8>,
+        drops: &mut Vec<prism_runtime::FunctionValue>,
+    ) {
         if id == self.root || !self.nodes.contains(id.0) {
             return;
         }
@@ -250,6 +255,9 @@ impl UiTree {
                 }
                 None => {
                     stack.pop();
+                    if let Some(node) = self.node_mut(top) {
+                        node.detach_owned(dropped_objects, drops);
+                    }
                     self.nodes.remove(top.0);
                 }
             }
@@ -257,14 +265,55 @@ impl UiTree {
         self.release_stack = stack;
     }
 
-    /// Releases every node: what the end of an app does after disposing of its composition,
-    /// for nodes a misbehaving composition left.
+    /// Releases `id` and every node still linked under it directly (for standalone trees not
+    /// held behind `with_state`).
+    pub fn release(&mut self, id: NodeId) {
+        if id == self.root || !self.nodes.contains(id.0) {
+            return;
+        }
+        if let Some(parent) = self.node(id).unwrap().parent {
+            self.remove(parent, id);
+        }
+        let mut stack = std::mem::take(&mut self.release_stack);
+        stack.push(id);
+        while let Some(&top) = stack.last() {
+            match self.node(top).unwrap().last_child {
+                Some(child) => {
+                    self.unlink(child);
+                    stack.push(child);
+                }
+                None => {
+                    stack.pop();
+                    self.nodes.remove(top.0);
+                }
+            }
+        }
+        self.release_stack = stack;
+    }
+
+    /// Releases every node into `dropped_objects` / `drops`: what the end of an app does after
+    /// disposing of its composition, for nodes a misbehaving composition left.
+    pub fn release_all_into(
+        &mut self,
+        dropped_objects: &mut Vec<*mut u8>,
+        drops: &mut Vec<prism_runtime::FunctionValue>,
+    ) {
+        while let Some(child) = self.node(self.root).unwrap().first_child {
+            self.release_into(child, dropped_objects, drops);
+        }
+        // The root stays, and so would the list its policy was lent (D14 of
+        // `kotlin-collections`).
+        self.node_mut(self.root)
+            .unwrap()
+            .measurables
+            .release_children();
+    }
+
+    /// Releases every node directly (for standalone trees).
     pub fn release_all(&mut self) {
         while let Some(child) = self.node(self.root).unwrap().first_child {
             self.release(child);
         }
-        // The root stays, and so would the list its policy was lent (D14 of
-        // `kotlin-collections`).
         self.node_mut(self.root)
             .unwrap()
             .measurables
@@ -369,10 +418,9 @@ impl UiTree {
         Some(update)
     }
 
-    /// Sets a node's chain (D6, D23 of `ui-toolkit`). The elements' handlers are words, compared
-    /// as such: an equal handler made again at the same position is the same handle (D5 and D10
-    /// of `shareable-handlers`), so an equal chain changes nothing. The node names the handlers
-    /// without owning them.
+    /// Sets a node's chain (D6, D23 of `ui-toolkit`, updated by `shared-function-values`).
+    /// Callback elements carry their closure object word, compared by pointer equality (`a == b`):
+    /// a memoized callback whose word is unchanged changes nothing.
     pub fn set_chain(&mut self, id: NodeId, new: &[Element]) -> UiResult<Option<ChainChange>> {
         let Some(node) = self.node_mut(id) else {
             return Ok(None);
@@ -388,8 +436,8 @@ impl UiTree {
             }
         } else {
             for (entry, element) in node.chain.iter_mut().zip(new) {
-                let handlers_equal = entry.element.handler() == element.handler();
-                compare_elements(&entry.element, element, handlers_equal, &mut change);
+                let callbacks_equal = entry.element.callback() == element.callback();
+                compare_elements(&entry.element, element, callbacks_equal, &mut change);
                 entry.element = *element;
             }
         }
@@ -408,6 +456,76 @@ impl UiTree {
             },
         );
         Ok(Some(change))
+    }
+
+    /// Updates `id`'s modifier chain from a retained Prism `Modifier` object (`object` already
+    /// retained by the caller), pushing any replaced `Modifier` object / direct callback shares
+    /// into `dropped_objects` / `drops`.
+    pub fn set_modifier_object(
+        &mut self,
+        id: NodeId,
+        object: u64,
+        new: &[Element],
+        dropped_objects: &mut Vec<*mut u8>,
+        drops: &mut Vec<prism_runtime::FunctionValue>,
+    ) -> UiResult<Option<ChainChange>> {
+        let change = self.set_chain(id, new)?;
+        if let Some(node) = self.node_mut(id) {
+            let old = std::mem::replace(&mut node.modifier_object, object);
+            if old != 0 {
+                dropped_objects.push(old as *mut u8);
+            }
+            drops.append(&mut node.owned_callbacks);
+        }
+        Ok(change)
+    }
+
+    /// Updates `id`'s modifier chain from Rust test elements, retaining a share of each
+    /// callback word in `new` directly on the node unless the chain is already identical
+    /// (zero allocations on steady-state passes).
+    pub fn set_owned_chain(
+        &mut self,
+        id: NodeId,
+        new: &[Element],
+        dropped_objects: &mut Vec<*mut u8>,
+        drops: &mut Vec<prism_runtime::FunctionValue>,
+    ) -> UiResult<Option<ChainChange>> {
+        if let Some(node) = self.node(id) {
+            if node.modifier_object == 0
+                && node.chain.len() == new.len()
+                && node
+                    .chain
+                    .iter()
+                    .zip(new)
+                    .all(|(entry, element)| entry.element == *element)
+            {
+                return Ok(Some(ChainChange::default()));
+            }
+        }
+        let change = self.set_chain(id, new)?;
+        if let Some(node) = self.node_mut(id) {
+            let old_object = std::mem::replace(&mut node.modifier_object, 0);
+            if old_object != 0 {
+                dropped_objects.push(old_object as *mut u8);
+            }
+            let mut old_callbacks = std::mem::take(&mut node.owned_callbacks);
+            for element in new {
+                if let Some(word) = element.callback() {
+                    if word != 0 {
+                        // SAFETY: `word` is a live non-borrowing closure object in tests.
+                        let lent = prism_runtime::FunctionValue::from_reference(word as *mut u8);
+                        let owned = unsafe {
+                            let owned = lent.share();
+                            owned.assert_not_in_frame();
+                            owned
+                        };
+                        node.owned_callbacks.push(owned);
+                    }
+                }
+            }
+            drops.append(&mut old_callbacks);
+        }
+        Ok(change)
     }
 
     /// Gives a text field its value-change handler.
@@ -569,16 +687,18 @@ mod tests {
         tree.place_after(root, None, column);
         tree.place_after(column, None, first);
         tree.place_after(column, Some(first), second);
-        let mut ids = Vec::new();
+        let mut dropped_objects = Vec::new();
+        let mut dropped_fns = Vec::new();
         for (node, name) in [(column, "column"), (first, "first"), (second, "second")] {
-            let id = handlers::register(HandlerKind::Click, handler(name, || {}));
+            let cb = handler(name, || {});
             let chain = [Element::Clickable {
-                handler: id,
+                callback: cb.reference as u64,
                 enabled: true,
                 role: None,
             }];
-            tree.set_chain(node, &chain).unwrap();
-            ids.push(id);
+            tree.set_owned_chain(node, &chain, &mut dropped_objects, &mut dropped_fns)
+                .unwrap();
+            unsafe { cb.release() };
         }
         tree.set_text(first, "owned text");
         clean(&mut tree);
@@ -587,12 +707,8 @@ mod tests {
         assert!(tree.children(root).next().is_none());
         tree.release(column);
         assert!(tree.is_empty());
-        // The nodes named their handlers without owning them (D11 of `shareable-handlers`).
-        assert!(drops().is_empty());
-        for id in ids {
-            handlers::release(id);
-        }
-        assert_eq!(drops(), ["drop column", "drop first", "drop second"]);
+        // Post-order release (last child first) drops each node's owned callback share.
+        assert_eq!(drops(), ["drop second", "drop first", "drop column"]);
         // Numbers are never reused.
         let next = tree.create_kind(NodeKind::Text);
         assert_eq!(tree.node(next).unwrap().number, 4);
@@ -649,58 +765,100 @@ mod tests {
         reset_drops();
         let mut tree = UiTree::new(400, 300);
         let node = tree.create_kind(NodeKind::Box);
-        let clickable = |handler| Element::Clickable {
-            handler,
+        let clickable = |callback| Element::Clickable {
+            callback,
             enabled: true,
             role: Some(Role::Button),
         };
-        let first = handlers::register(HandlerKind::Click, handler("first", || {}));
-        let change = tree.set_chain(node, &[clickable(first)]).unwrap().unwrap();
+        let first = handler("first", || {});
+        let first_word = first.reference as u64;
+        let mut dropped_objects = Vec::new();
+        let mut dropped_fns = Vec::new();
+        let change = tree
+            .set_owned_chain(
+                node,
+                &[clickable(first_word)],
+                &mut dropped_objects,
+                &mut dropped_fns,
+            )
+            .unwrap()
+            .unwrap();
         assert!(change.layout, "a new chain");
-        // The same handle again changes nothing.
-        let change = tree.set_chain(node, &[clickable(first)]).unwrap().unwrap();
+        // The same callback word again changes nothing.
+        let change = tree
+            .set_owned_chain(
+                node,
+                &[clickable(first_word)],
+                &mut dropped_objects,
+                &mut dropped_fns,
+            )
+            .unwrap()
+            .unwrap();
         assert!(!change.any());
-        // Another handle changes the node's input.
-        let second = handlers::register(HandlerKind::Click, handler("second", || {}));
-        let change = tree.set_chain(node, &[clickable(second)]).unwrap().unwrap();
+        // Another callback word changes the node's input and queues the old share for drop.
+        let second = handler("second", || {});
+        let second_word = second.reference as u64;
+        let change = tree
+            .set_owned_chain(
+                node,
+                &[clickable(second_word)],
+                &mut dropped_objects,
+                &mut dropped_fns,
+            )
+            .unwrap()
+            .unwrap();
         assert!(change.input && !change.layout);
-        // The node owns neither: dropping the element releases nothing.
-        tree.set_chain(node, &[]).unwrap();
-        assert!(drops().is_empty());
-        handlers::release(first);
-        handlers::release(second);
+        // Clearing the chain drops the node's remaining share.
+        tree.set_owned_chain(node, &[], &mut dropped_objects, &mut dropped_fns)
+            .unwrap();
+        handlers::release_functions(&mut dropped_fns);
+        assert!(drops().is_empty(), "callers still hold their own shares");
+        unsafe { first.release() };
+        unsafe { second.release() };
         assert_eq!(drops(), ["drop first", "drop second"]);
     }
 
-    /// ui, "Nodes Name Handlers Their Groups Own": any number of nodes name one handler,
-    /// whatever its captures, and releasing them releases nothing of it.
+    /// Any number of nodes may share one callback word; each node owns a counted share that is
+    /// released when the node goes.
     #[test]
     fn a_handler_is_named_by_any_number_of_nodes() {
         reset_drops();
         let mut tree = UiTree::new(400, 300);
         let a = tree.create_kind(NodeKind::Box);
         let b = tree.create_kind(NodeKind::Box);
-        let clickable = |handler| Element::Clickable {
-            handler,
+        let clickable = |callback| Element::Clickable {
+            callback,
             enabled: true,
             role: None,
         };
-        let copy = handlers::register(HandlerKind::Click, inline_handler(1));
-        let owning = handlers::register(HandlerKind::Click, handler("owning", || {}));
+        let copy = inline_handler(1);
+        let owning = handler("owning", || {});
+        let mut dropped_objects = Vec::new();
+        let mut dropped_fns = Vec::new();
         for node in [a, b] {
-            tree.set_chain(node, &[clickable(copy), clickable(owning)])
-                .unwrap();
+            tree.set_owned_chain(
+                node,
+                &[
+                    clickable(copy.reference as u64),
+                    clickable(owning.reference as u64),
+                ],
+                &mut dropped_objects,
+                &mut dropped_fns,
+            )
+            .unwrap();
         }
         assert_eq!(
-            tree.node(b).unwrap().chain[1].element.handler(),
-            Some(owning)
+            tree.node(b).unwrap().chain[1].element.callback(),
+            Some(owning.reference as u64)
         );
-        tree.release(a);
-        tree.release(b);
+        // Release the caller's share while nodes `a` and `b` still hold theirs.
+        unsafe { owning.release() };
         assert!(drops().is_empty());
-        handlers::release(copy);
-        handlers::release(owning);
+        tree.release(a);
+        assert!(drops().is_empty());
+        tree.release(b);
         assert_eq!(drops(), ["drop owning"]);
+        unsafe { copy.release() };
     }
 
     #[test]

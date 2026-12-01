@@ -13,7 +13,6 @@
 //! it holds its own state, runs no program code. Function values the toolkit drops itself go to
 //! [`State::drops`], dropped by [`release_dropped`] once nothing is borrowed.
 
-use crate::handle::HandlerId;
 use crate::handlers::release_functions;
 use crate::layout::LayoutState;
 use crate::tree::UiTree;
@@ -34,12 +33,11 @@ pub struct RunningApp {
 pub struct State {
     pub tree: UiTree,
     pub app: Option<RunningApp>,
-    /// Handlers registered while the app runs outside any composition pass (for instance,
-    /// `Modifier.clickable` called in an event handler or `SideEffect`): released when the app
-    /// ends (`shared-function-values` D10).
-    pub app_handlers: Vec<HandlerId>,
     /// Function values the toolkit gave up, dropped by [`release_dropped`].
     pub drops: Vec<FunctionValue>,
+    /// `Modifier` objects nodes gave up, released by [`release_dropped`] outside any state
+    /// borrow so closure capture drop hooks never re-enter [`with_state`].
+    pub dropped_objects: Vec<*mut u8>,
     /// The nodes left in the trees [`install_tree`] replaced, which a release path forgot: the
     /// allocation check reports them with the current tree's ([`live_nodes_report`]).
     pub replaced_nodes: usize,
@@ -53,8 +51,8 @@ impl State {
         State {
             tree: UiTree::new(0, 0),
             app: None,
-            app_handlers: Vec::new(),
             drops: Vec::new(),
+            dropped_objects: Vec::new(),
             replaced_nodes: 0,
             layout: LayoutState::default(),
         }
@@ -93,23 +91,40 @@ pub fn live_nodes_report() -> Option<String> {
     (live > 0).then(|| format!("allocation check: nodes still live at exit: {}", live))
 }
 
-/// Drops the function values released handlers left in [`State::drops`], outside the state,
-/// keeping the vector's capacity. A drop entry that releases more handlers is followed.
+/// Drops the function values and `Modifier` objects released nodes left in [`State::drops`]
+/// and [`State::dropped_objects`], outside the state borrow, keeping each vector's capacity.
+/// A drop entry that releases more values is followed.
 pub fn release_dropped() {
     loop {
-        let mut drops = with_state(|state| std::mem::take(&mut state.drops));
-        if drops.is_empty() {
+        let (mut drops, mut objects) = with_state(|state| {
+            (
+                std::mem::take(&mut state.drops),
+                std::mem::take(&mut state.dropped_objects),
+            )
+        });
+        if drops.is_empty() && objects.is_empty() {
             with_state(|state| {
                 if state.drops.capacity() == 0 {
                     state.drops = drops;
+                }
+                if state.dropped_objects.capacity() == 0 {
+                    state.dropped_objects = objects;
                 }
             });
             return;
         }
         release_functions(&mut drops);
+        for object in objects.drain(..) {
+            // SAFETY: each pointer in `dropped_objects` is a retained share of a `Modifier`
+            // object released once here outside any state borrow.
+            unsafe { prism_runtime::prism_rt_word_release(object as u64) };
+        }
         with_state(|state| {
             if state.drops.is_empty() {
                 std::mem::swap(&mut state.drops, &mut drops);
+            }
+            if state.dropped_objects.is_empty() {
+                std::mem::swap(&mut state.dropped_objects, &mut objects);
             }
         });
     }

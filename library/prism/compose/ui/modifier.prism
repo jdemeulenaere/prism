@@ -1,8 +1,8 @@
-// Modifiers, after Compose's `Modifier`: an ordered chain of plain data elements that its node
-// applies. No modifier composes.
+// Modifiers, after Compose's `Modifier`: an ordered chain of elements that its node applies.
+// No modifier composes.
 package prism.compose.ui
 
-import {alignment, color, handler_id, shape}
+import {alignment, color, shape}
 
 // One element of a modifier chain, with whole-pixel payloads and codes.
 public enum ModifierElement : Copy {
@@ -15,99 +15,70 @@ public enum ModifierElement : Copy {
     Align(Alignment)
     Background(Color, Shape)
     Border(Int, Color, Shape)
-    Clickable(HandlerId, Bool, Int)
-    Toggleable(HandlerId, Bool, Bool, Int)
+    Clickable(Bool, Int)
+    Toggleable(Bool, Bool, Int)
     TextFieldFrame(Color, Color)
     Offset(Int, Int)
-    LayoutModifier(HandlerId)
-}
-
-// Eight elements of a chain.
-public struct ModifierElements : Copy {
-    private val e0: ModifierElement
-    private val e1: ModifierElement
-    private val e2: ModifierElement
-    private val e3: ModifierElement
-    private val e4: ModifierElement
-    private val e5: ModifierElement
-    private val e6: ModifierElement
-    private val e7: ModifierElement
+    LayoutModifier
 }
 
 // An ordered chain of at most 16 elements: each one applies to the layout of the elements after
-// it. Two chains are equal when they hold equal elements in the same order. Each handler an
-// element names owns a share of its callback, so a chain holds no borrow and may be stored,
-// remembered, or given to any number of nodes.
-public struct Modifier : Copy {
-    private val count: Int
-    private val first: ModifierElements
-    private val second: ModifierElements
-}
-
-// Eight empty elements.
-private val emptyElements: ModifierElements = ModifierElements(
-    ModifierElement.None,
-    ModifierElement.None,
-    ModifierElement.None,
-    ModifierElement.None,
-    ModifierElement.None,
-    ModifierElement.None,
-    ModifierElement.None,
-    ModifierElement.None,
+// it. Two chains are equal when they hold equal elements and callbacks in the same order. Each
+// element with a callback owns a share of its function value directly, so a chain holds no
+// borrow and may be stored, remembered, or given to any number of nodes.
+public data class Modifier internal constructor(
+    internal val count: Int,
+    internal val head: ModifierElement,
+    internal val callback: Any?,
+    internal val previous: Modifier?,
 )
 
 // The empty chain, which every chain starts from: `Modifier.padding(16.dp)`.
-public val Modifier: Modifier = Modifier(0, emptyElements, emptyElements)
+public val Modifier: Modifier = Modifier(0, ModifierElement.None, null, null)
 
-// The elements with `element` at `index`.
-private fun ModifierElements.with(
-    index: Int,
-    element: ModifierElement,
-): ModifierElements = when (index) {
-    0 -> ModifierElements(element, e1, e2, e3, e4, e5, e6, e7)
-    1 -> ModifierElements(e0, element, e2, e3, e4, e5, e6, e7)
-    2 -> ModifierElements(e0, e1, element, e3, e4, e5, e6, e7)
-    3 -> ModifierElements(e0, e1, e2, element, e4, e5, e6, e7)
-    4 -> ModifierElements(e0, e1, e2, e3, element, e5, e6, e7)
-    5 -> ModifierElements(e0, e1, e2, e3, e4, element, e6, e7)
-    6 -> ModifierElements(e0, e1, e2, e3, e4, e5, element, e7)
-    else -> ModifierElements(e0, e1, e2, e3, e4, e5, e6, element)
-}
-
-// The element at `index`.
-private fun ModifierElements.at(index: Int): ModifierElement = when (index) {
-    0 -> e0
-    1 -> e1
-    2 -> e2
-    3 -> e3
-    4 -> e4
-    5 -> e5
-    6 -> e6
-    else -> e7
-}
-
-// This chain followed by `element`; a seventeenth element ends the program.
-internal fun Modifier.append(element: ModifierElement): Modifier {
+// This chain followed by `element` (and its callback, if any); a seventeenth element ends
+// the program.
+internal fun Modifier.append(element: ModifierElement, callback: Any? = null): Modifier {
     if (count >= 16) {
         prism_ui_modifier_overflow()
     }
-    if (count < 8) {
-        return Modifier(count + 1, first.with(count, element), second)
-    }
-    return Modifier(count + 1, first, second.with(count - 8, element))
+    return Modifier(count + 1, element, callback, if (count == 0) null else this)
 }
 
 // The element at `index` of this chain.
-internal fun Modifier.element(index: Int): ModifierElement =
-    if (index < 8) first.at(index) else second.at(index - 8)
+internal fun Modifier.element(index: Int): ModifierElement {
+    if (index < 0 || index >= count) {
+        return ModifierElement.None
+    }
+    var current: Modifier = this
+    var steps: Int = count - 1 - index
+    while (steps > 0) {
+        val prev = current.previous
+        if (prev == null) {
+            return ModifierElement.None
+        }
+        current = prev
+        steps = steps - 1
+    }
+    return current.head
+}
+
+// Appends the elements of non-empty `tail` onto this chain, in order.
+private fun Modifier.appendChain(tail: Modifier): Modifier {
+    val prev = tail.previous
+    val prefix = if (prev == null) this else appendChain(prev)
+    return prefix.append(tail.head, tail.callback)
+}
 
 // This chain followed by the elements of `other`, in order.
 public fun Modifier.then(other: Modifier): Modifier {
-    var chain: Modifier = this
-    for (index in 0..<other.count) {
-        chain = chain.append(other.element(index))
+    if (other.count == 0) {
+        return this
     }
-    return chain
+    if (count == 0) {
+        return other
+    }
+    return appendChain(other)
 }
 
 // This chain followed by a text field's frame, drawn in `unfocused`, or `focused` when the

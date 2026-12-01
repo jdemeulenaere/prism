@@ -325,29 +325,30 @@ pub fn border(width: i64, argb: i64, shape: Shape) -> Element {
     }
 }
 
-/// `clickable(enabled, role)` naming `handler`.
-pub fn clickable(handler: HandlerId, enabled: bool, role: Option<Role>) -> Element {
+/// `clickable(enabled, role)` with callback word `callback`.
+pub fn clickable(callback: u64, enabled: bool, role: Option<Role>) -> Element {
     Element::Clickable {
-        handler,
+        callback,
         enabled,
         role,
     }
 }
 
-/// `toggleable(value, enabled, role)` naming `handler`.
-pub fn toggleable(handler: HandlerId, value: bool, enabled: bool, role: Option<Role>) -> Element {
+/// `toggleable(value, enabled, role)` with callback word `callback`.
+pub fn toggleable(callback: u64, value: bool, enabled: bool, role: Option<Role>) -> Element {
     Element::Toggleable {
-        handler,
+        callback,
         value,
         enabled,
         role,
     }
 }
 
-/// A tree built from Rust, with the handlers it registered, which it releases when dropped.
+/// A tree built from Rust, with the handlers and callbacks it owns, released when dropped.
 pub struct TreeBuilder {
     pub tree: UiTree,
     handlers: Vec<HandlerId>,
+    callbacks: Vec<FunctionValue>,
     /// The element measurer its layouts use, [`element_measurer`] unless a test gives another.
     pub steps: fn() -> FunctionValue,
 }
@@ -358,6 +359,7 @@ impl TreeBuilder {
         TreeBuilder {
             tree: UiTree::new(width, height),
             handlers: Vec::new(),
+            callbacks: Vec::new(),
             steps: element_measurer,
         }
     }
@@ -472,6 +474,14 @@ impl TreeBuilder {
         self
     }
 
+    /// Retains `function` on this builder and gives its callback word for [`clickable`],
+    /// [`toggleable`], or `Element::Layout`; released when the builder drops.
+    pub fn callback(&mut self, function: FunctionValue) -> u64 {
+        let word = function.reference as u64;
+        self.callbacks.push(function);
+        word
+    }
+
     /// Registers `function` as a handler of `kind`, which the builder releases when dropped.
     pub fn register(&mut self, kind: HandlerKind, function: FunctionValue) -> HandlerId {
         let id = handlers::register(kind, function);
@@ -503,6 +513,7 @@ impl Drop for TreeBuilder {
         for id in std::mem::take(&mut self.handlers) {
             handlers::release(id);
         }
+        handlers::release_functions(&mut self.callbacks);
     }
 }
 
@@ -514,7 +525,7 @@ pub struct CounterScreen {
     pub button: NodeId,
     pub row: NodeId,
     pub label: NodeId,
-    pub handler: HandlerId,
+    pub callback: u64,
 }
 
 /// The counter screen of the `ui` scenarios, as its composables build it (D24):
@@ -533,13 +544,13 @@ pub fn counter_screen(
         .arrangement(column, Arrangement::SpacedBy(8));
     let count = builder.text(column, count);
     let button = builder.add(column, NodeKind::Box);
-    let handler = builder.register(HandlerKind::Click, on_click);
+    let callback = builder.callback(on_click);
     builder
         .chain(
             button,
             &[
                 background(0xFF67_50A4, Shape::new(0, 50)),
-                clickable(handler, true, Some(Role::Button)),
+                clickable(callback, true, Some(Role::Button)),
             ],
         )
         .content_color(button, 0xFFFF_FFFF);
@@ -555,7 +566,7 @@ pub fn counter_screen(
         button,
         row,
         label,
-        handler,
+        callback,
     }
 }
 
@@ -1040,16 +1051,16 @@ pub fn element_measurer() -> FunctionValue {
 /// callback written in a composable body is kept by the composition and the toolkit registers
 /// it (`shared-function-values` D10): an equal function value given again keeps its storage
 /// and its registration. Outside a pass, registers directly and releases the caller's share.
-pub fn registered(kind: HandlerKind, function: FunctionValue) -> UiResult<HandlerId> {
+pub fn registered_text(function: FunctionValue) -> UiResult<HandlerId> {
     match prism_compose::active_composer() {
         Some(composer) => {
             let kept = prism_compose::test_support::kept(composer, function, false)
                 .expect("a kept callback");
             // SAFETY: the kept function value is live for the pass.
-            unsafe { crate::setters::register(kind, &*kept) }
+            unsafe { crate::setters::register_text(&*kept) }
         }
         None => {
-            let result = unsafe { crate::setters::register(kind, &function) };
+            let result = unsafe { crate::setters::register_text(&function) };
             unsafe { function.release() };
             result
         }
@@ -1088,7 +1099,7 @@ unsafe extern "C" fn element_step(
     let _ = measurable;
     let rest = scope.next();
     let c: Constraints = (*constraints).into();
-    let element = (*element).decode();
+    let element = (*element).decode(0);
     // The constraints of the rest, and where it goes.
     let (inner, x, y) = match element {
         Some(Element::Padding {

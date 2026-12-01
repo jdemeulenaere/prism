@@ -891,54 +891,66 @@ fn adding_caller_tracking_changes_the_abi() {
     assert_eq!(texts, ["@TrackCaller public fun f(): Int"]);
 }
 
-/// `ui-toolkit` task 11.1: `prism-ui`'s mirrors of `Modifier`, `ModifierElements` and
-/// `ModifierElement` read the offsets `prism dump-layout` gives the declarations of
-/// `/prism/compose/ui/modifier`.
+/// `ui-toolkit` task 11.1 (updated by `shared-function-values`): `prism-ui`'s mirrors of
+/// `Modifier` and `ModifierElement` read the offsets `prism dump-layout` gives the
+/// declarations of `/prism/compose/ui/modifier`.
 #[test]
 fn the_modifier_mirrors_match_the_layout_of_the_ui_module() {
+    let library = Library::bundled();
+    let source = &library.module("prism/compose/ui/modifier").unwrap().source;
+    let start = source
+        .find("public data class Modifier internal constructor(")
+        .expect("Modifier data class header in /prism/compose/ui/modifier");
+    let end = start + source[start..].find(')').unwrap() + 1;
+    let header = source[start..end]
+        .replace(
+            "public data class Modifier internal constructor(",
+            "data class ModifierMirror(",
+        )
+        .replace("Modifier?", "ModifierMirror?");
     let directory =
         std::env::temp_dir().join(format!("prism-modifier-layout-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
     let entry = directory.join("main.prism");
     std::fs::write(
         &entry,
-        "import /prism/compose/ui/modifier\nfun count(m: Modifier, e: ModifierElement): Int = 0\n",
+        format!(
+            "import /prism/compose/ui/modifier\n{}\nfun count(m: ModifierMirror, e: ModifierElement): Int = 0\n",
+            header
+        ),
     )
     .unwrap();
     let layout = prism_cli::dump_layout(&entry)
         .unwrap_or_else(|error| panic!("no layout:\n{}", error.render()));
     std::fs::remove_dir_all(&directory).unwrap();
-    // The mirrors' sizes are their Rust sizes (D10 of `numeric-tower`).
-    use prism_ui::modifier::{ElementMirror, ElementsMirror, ModifierMirror, ELEMENT_SIZE};
-    use std::mem::size_of;
+    use prism_ui::modifier::{ElementMirror, ModifierObjectMirror, ELEMENT_SIZE};
+    use std::mem::{offset_of, size_of};
     assert_eq!(size_of::<ElementMirror>(), ELEMENT_SIZE);
-    for (line, expected) in [
-        (
-            "struct prism/compose/ui/modifier::Modifier",
-            format!("(size {}, align 8)", size_of::<ModifierMirror>()),
+    for expected in [
+        format!(
+            "enum prism/compose/ui/modifier::ModifierElement : Copy (size {}, align 8, tag u8 at 0)",
+            ELEMENT_SIZE
         ),
-        (
-            "struct prism/compose/ui/modifier::ModifierElements",
-            format!("(size {}, align 8)", size_of::<ElementsMirror>()),
+        "class main::ModifierMirror (size 8, align 8, reference)".to_string(),
+        format!(
+            "contents of main::ModifierMirror (size {}, align 8)",
+            size_of::<ModifierObjectMirror>()
         ),
-        (
-            "enum prism/compose/ui/modifier::ModifierElement",
-            format!("(size {}, align 8, tag u8 at 0)", ELEMENT_SIZE),
+        format!(
+            "  count: Int at {}\n  head: ModifierElement? at {}\n  callback: Any? at {}\n  previous: Rc<ModifierMirror>? at {}\n",
+            offset_of!(ModifierObjectMirror, count),
+            offset_of!(ModifierObjectMirror, element_tag),
+            offset_of!(ModifierObjectMirror, callback),
+            offset_of!(ModifierObjectMirror, previous),
+        ),
+        format!(
+            "nullable ModifierElement? (size {}, align 8, tag u8 at 0)\n  payload ModifierElement at {}\n",
+            offset_of!(ModifierObjectMirror, callback) - offset_of!(ModifierObjectMirror, element_tag),
+            offset_of!(ModifierObjectMirror, element) - offset_of!(ModifierObjectMirror, element_tag),
         ),
     ] {
-        assert!(
-            layout.contains(&format!("{} : Copy {}", line, expected)),
-            "{} {} in:\n{}",
-            line,
-            expected,
-            layout
-        );
+        assert!(layout.contains(&expected), "{} in:\n{}", expected, layout);
     }
-    assert!(layout.contains(&format!(
-        "  first: ModifierElements at {}\n  second: ModifierElements at {}\n",
-        std::mem::offset_of!(ModifierMirror, first),
-        std::mem::offset_of!(ModifierMirror, second)
-    )));
     let element = layout
         .split("enum prism/compose/ui/modifier::ModifierElement ")
         .nth(1)

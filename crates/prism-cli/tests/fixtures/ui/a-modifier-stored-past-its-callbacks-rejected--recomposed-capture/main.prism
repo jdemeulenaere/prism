@@ -1,0 +1,33 @@
+// expect: ok
+// run: 0
+// events: events.txt
+// Repro 1C: an in-pass `Modifier.clickable` saved from pass 1 stays live and keeps its pass-1
+// capture after the same group recomposes with a different capture on subsequent passes.
+import /prism/compose/foundation/clickable
+import /prism/compose/layout/box
+import /prism/compose/layout/column
+import /prism/compose/layout/size
+import /prism/compose/material3/button
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/compose/ui/dp
+import /prism/compose/ui/modifier
+import /prism/compose/ui/run_app
+import /prism/core
+
+compose fun Screen() {
+    val tick = remember { mutableStateOf(1) }
+    val saved = remember { mutableStateOf(Modifier) }
+    val current = tick.value
+    val m = Modifier.clickable { println("pass $current") }
+    Column {
+        Box(modifier = saved.value.size(20.dp)) {}
+        Button(onClick = { saved.value = m }) { Text("save") }
+        Button(onClick = { tick.value += 1 }) { Text("tick") }
+    }
+}
+
+fun main() {
+    runApp(width = 400, height = 300) { Screen() }
+}

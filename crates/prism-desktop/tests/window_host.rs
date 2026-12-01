@@ -8,7 +8,6 @@ use prism_desktop::host::{connect, FrameSink, WindowEndpoint, WindowMessage};
 use prism_desktop::WindowHost;
 use prism_ui::draw::DisplayList;
 use prism_ui::dump::dump_display_list;
-use prism_ui::modifier::ModifierMirror;
 use prism_ui::properties::Shape;
 use prism_ui::test_support::{background, fill_max, node_group};
 use prism_ui::{setters, Host, HostEvent, NodeId};
@@ -52,11 +51,14 @@ fn a_resize_relays_out_the_app() {
         let measurer = host.measurer();
         let content = content(|k| {
             let node = node_group(k, 1, 3);
-            let chain = ModifierMirror::encode(&[
-                fill_max(true, true, 1.0),
-                background(0xFFFF_0000, Shape::RECTANGLE),
-            ]);
-            setters::set_modifier(node, &chain).unwrap();
+            setters::set_chain(
+                node,
+                &[
+                    fill_max(true, true, 1.0),
+                    background(0xFFFF_0000, Shape::RECTANGLE),
+                ],
+            )
+            .unwrap();
             k.end_group().unwrap();
         });
         prism_ui::app::run_app_with(Box::new(host), measurer, content)
@@ -104,7 +106,7 @@ fn a_reload_is_presented_without_input() {
             };
             setters::set_text(text, label).unwrap();
             k.end_group().unwrap();
-            setters::set_modifier(column, &ModifierMirror::encode(&[])).unwrap();
+            setters::set_chain(column, &[]).unwrap();
             k.end_group().unwrap();
         });
         prism_ui::app::run_app_with(Box::new(host), measurer, content)

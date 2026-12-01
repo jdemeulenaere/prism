@@ -17,9 +17,7 @@
 
 use prism_compose::test_support::content;
 use prism_compose::{invalidate, Composition};
-use prism_ui::handlers::HandlerKind;
 use prism_ui::host::{Host, HostEvent};
-use prism_ui::modifier::ModifierMirror;
 use prism_ui::properties::{Role, Shape};
 use prism_ui::test_support::*;
 use prism_ui::text::FixedAdvanceMetrics;
@@ -90,28 +88,29 @@ fn lock() -> std::sync::MutexGuard<'static, ()> {
 fn counter_screen() -> prism_runtime::FunctionValue {
     content(|k| {
         let column = node_group(k, 1, 1);
-        setters::set_modifier(column, &ModifierMirror::encode(&[padding(16)])).unwrap();
+        setters::set_chain(column, &[padding(16)]).unwrap();
         setters::set_arrangement(column, 8, 8).unwrap();
         let text = NodeId(k.start_node_group(2, 4).unwrap().0);
         setters::set_text(text, "Count: 0").unwrap();
         k.end_group().unwrap();
         let button = node_group(k, 3, 3);
-        // A handler capturing two `Copy` values, built in the frame, kept and registered as
-        // generated code does: equal to the one its position held, it keeps its storage and
-        // its registration, and allocates nothing (D4 and D12 of
-        // `composable-arguments-outlive`).
+        // A callback capturing two `Copy` values, built in the frame and memoized in a slot as
+        // generated code does: equal to the one its position held, it keeps its heap object
+        // (same word) and allocates nothing (`shared-function-values` D10).
         let object = framed_pair_handler([1u64, 2u64]);
         let kept = prism_compose::test_support::kept(k, object.value(), true).unwrap();
-        let handler = unsafe { setters::register(HandlerKind::Click, &*kept) }.unwrap();
-        let chain = ModifierMirror::encode(&[
-            background(0xFF67_50A4, Shape::new(0, 50)),
-            clickable(handler, true, Some(Role::Button)),
-        ]);
-        setters::set_modifier(button, &chain).unwrap();
+        let callback = unsafe { (*kept).reference as u64 };
+        setters::set_chain(
+            button,
+            &[
+                background(0xFF67_50A4, Shape::new(0, 50)),
+                clickable(callback, true, Some(Role::Button)),
+            ],
+        )
+        .unwrap();
         setters::set_content_color(button, 0xFFFF_FFFF).unwrap();
         let row = node_group(k, 4, 2);
-        let chain = ModifierMirror::encode(&[default_min_size(58, 40), padding_each(24, 8, 24, 8)]);
-        setters::set_modifier(row, &chain).unwrap();
+        setters::set_chain(row, &[default_min_size(58, 40), padding_each(24, 8, 24, 8)]).unwrap();
         let label = NodeId(k.start_node_group(5, 4).unwrap().0);
         setters::set_text(label, "+").unwrap();
         k.end_group().unwrap();
@@ -173,7 +172,7 @@ fn rows() -> prism_runtime::FunctionValue {
             let key = 10 + index * 10;
             node_group(k, key, 2);
             let boxed = node_group(k, key + 1, 3);
-            setters::set_modifier(boxed, &ModifierMirror::encode(&[padding(4)])).unwrap();
+            setters::set_chain(boxed, &[padding(4)]).unwrap();
             let text = node_group(k, key + 2, 4);
             setters::set_text(text, "item").unwrap();
             k.end_group().unwrap();
@@ -225,25 +224,21 @@ fn padded_rows() -> prism_runtime::FunctionValue {
         for index in 0..20 {
             let key = 10 + index * 10;
             let row = node_group(k, key, 2);
-            setters::set_modifier(
-                row,
-                &ModifierMirror::encode(&[fill_max(true, false, 0.5), padding_each(2, 1, 2, 1)]),
-            )
-            .unwrap();
-            let boxed = node_group(k, key + 1, 3);
-            setters::set_modifier(boxed, &ModifierMirror::encode(&[size(30, 20)])).unwrap();
-            let text = node_group(k, key + 2, 4);
-            setters::set_modifier(text, &ModifierMirror::encode(&[default_min_size(12, -1)]))
+            setters::set_chain(row, &[fill_max(true, false, 0.5), padding_each(2, 1, 2, 1)])
                 .unwrap();
+            let boxed = node_group(k, key + 1, 3);
+            setters::set_chain(boxed, &[size(30, 20)]).unwrap();
+            let text = node_group(k, key + 2, 4);
+            setters::set_chain(text, &[default_min_size(12, -1)]).unwrap();
             setters::set_text(text, "item").unwrap();
             k.end_group().unwrap();
             k.end_group().unwrap();
             let spacer = node_group(k, key + 3, 5);
-            setters::set_modifier(spacer, &ModifierMirror::encode(&[width(4)])).unwrap();
+            setters::set_chain(spacer, &[width(4)]).unwrap();
             k.end_group().unwrap();
             let text = node_group(k, key + 4, 4);
             let offset = prism_ui::modifier::Element::Offset { x: 3, y: 1 };
-            setters::set_modifier(text, &ModifierMirror::encode(&[offset, padding(1)])).unwrap();
+            setters::set_chain(text, &[offset, padding(1)]).unwrap();
             setters::set_text(text, "label").unwrap();
             k.end_group().unwrap();
             k.end_group().unwrap();

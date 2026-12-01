@@ -840,20 +840,27 @@ impl TypeChecker {
         }
     }
 
-    /// Defines the top-level `val` `symbol`: the companion value of the file's struct of its
-    /// name, if there is one (D4 of `ui-toolkit`). A value named like an imported struct is
-    /// `E4010`, since it would otherwise change what the imported name means.
+    /// Defines the top-level `val` `symbol`: the companion value of the file's struct or
+    /// non-object class (without a `companion object`) of its name, if there is one (D4 of
+    /// `ui-toolkit`, extended to classes for `Modifier`). A value named like an imported
+    /// struct or class is `E4010`, since it would otherwise change what the imported name means.
     fn define_value(&mut self, symbol: Symbol) {
-        let own_struct = self.env.resolves_at_module_level(&symbol.name)
+        let own_companion_type = self.env.resolves_at_module_level(&symbol.name)
             && self
                 .env
                 .lookup_type(&symbol.name)
-                .is_some_and(|sym| matches!(sym.kind, SymbolKind::Struct { .. }));
-        if !own_struct
+                .is_some_and(|sym| match &sym.kind {
+                    SymbolKind::Struct { .. } => true,
+                    SymbolKind::Class { id, .. } => self.classes.get(id).is_some_and(|info| {
+                        info.object.is_none() && self.companion_of(id).is_none()
+                    }),
+                    _ => false,
+                });
+        if !own_companion_type
             && !matches!(
                 self.env.lookup_import(&symbol.name, |sym| matches!(
                     sym.kind,
-                    SymbolKind::Struct { .. }
+                    SymbolKind::Struct { .. } | SymbolKind::Class { .. }
                 )),
                 ImportLookup::None
             )
@@ -862,11 +869,15 @@ impl TypeChecker {
                 name: symbol.name.clone(),
                 span: symbol.span,
             });
-            // Defined all the same, so that its uses do not report the struct as a value.
+            // Defined all the same, so that its uses do not report the type as a value.
             self.define_top_level(symbol);
             return;
         }
-        if let Err(err) = self.env.define_companion(symbol) {
+        if own_companion_type {
+            if let Err(err) = self.env.define_companion(symbol) {
+                self.errors.push(err);
+            }
+        } else if let Err(err) = self.env.define(symbol) {
             self.errors.push(err);
         }
     }

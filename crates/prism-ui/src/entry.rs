@@ -10,9 +10,7 @@
 use crate::app::run_app;
 use crate::error::{raise, UiResult};
 use crate::handle::{HandlerId, NodeId};
-use crate::handlers::HandlerKind;
 use crate::layout::{self, Position};
-use crate::modifier::ModifierMirror;
 use crate::runtime::{
     narrow, AlignmentMirror, ConstraintsMirror, LinePropertiesMirror, MeasuredChildMirror,
     MeasuredSizeMirror, ParentDataMirror,
@@ -50,15 +48,14 @@ pub extern "C" fn prism_ui_set_text_style(node: u64, color: i64, font_size: i32)
     or_raise(setters::set_text_style(NodeId(node), color, font_size))
 }
 
-/// Sets a node's modifier chain.
+/// Sets a node's modifier chain from a lent Prism `Modifier` object.
 ///
 /// # Safety
 ///
-/// `modifier` must point at a `Modifier`.
+/// `modifier` must point at a live `Modifier` object.
 #[no_mangle]
-pub unsafe extern "C" fn prism_ui_set_modifier(node: u64, modifier: *const u8) {
-    let modifier = &*(modifier as *const ModifierMirror);
-    or_raise(setters::set_modifier(NodeId(node), modifier))
+pub unsafe extern "C" fn prism_ui_set_modifier(node: u64, modifier: *mut u8) {
+    or_raise(setters::set_modifier_object(NodeId(node), modifier))
 }
 
 /// Sets a row's or column's arrangement: its code and spacing.
@@ -97,38 +94,15 @@ pub extern "C" fn prism_ui_set_on_value_change(node: u64, handler: u64) {
     ))
 }
 
-/// Registers a `clickable`'s lent `() -> Unit` handler (closure object reference) and gives
-/// its id (`shared-function-values` D10).
-///
-/// # Safety
-///
-/// `handler` must refer to a live non-borrowing `() -> Unit` closure object.
-#[no_mangle]
-pub unsafe extern "C" fn prism_ui_register_click(handler: *mut u8) -> u64 {
-    let function = prism_runtime::FunctionValue::from_reference(handler);
-    or_raise(setters::register(HandlerKind::Click, &function)).word()
-}
-
-/// Registers a `toggleable`'s lent `(Bool) -> Unit` handler and gives its id.
-///
-/// # Safety
-///
-/// As [`prism_ui_register_click`].
-#[no_mangle]
-pub unsafe extern "C" fn prism_ui_register_toggle(handler: *mut u8) -> u64 {
-    let function = prism_runtime::FunctionValue::from_reference(handler);
-    or_raise(setters::register(HandlerKind::Toggle, &function)).word()
-}
-
 /// Registers a text field's lent `(String) -> Unit` handler and gives its id.
 ///
 /// # Safety
 ///
-/// As [`prism_ui_register_click`].
+/// `handler` must refer to a live non-borrowing `(String) -> Unit` closure object.
 #[no_mangle]
 pub unsafe extern "C" fn prism_ui_register_text(handler: *mut u8) -> u64 {
     let function = prism_runtime::FunctionValue::from_reference(handler);
-    or_raise(setters::register(HandlerKind::Text, &function)).word()
+    or_raise(setters::register_text(&function)).word()
 }
 
 /// Ends the program: a seventeenth element was appended to a modifier chain.
@@ -141,7 +115,7 @@ pub extern "C" fn prism_ui_modifier_overflow() -> ! {
 ///
 /// # Safety
 ///
-/// As [`prism_ui_register_click`].
+/// As [`prism_ui_register_text`].
 #[no_mangle]
 pub unsafe extern "C" fn prism_ui_register_measure_policy(policy: *mut u8) -> u64 {
     let function = prism_runtime::FunctionValue::from_reference(policy);
@@ -153,22 +127,11 @@ pub unsafe extern "C" fn prism_ui_register_measure_policy(policy: *mut u8) -> u6
 ///
 /// # Safety
 ///
-/// As [`prism_ui_register_click`].
+/// As [`prism_ui_register_text`].
 #[no_mangle]
 pub unsafe extern "C" fn prism_ui_register_node_measure_policy(policy: *mut u8) -> u64 {
     let function = prism_runtime::FunctionValue::from_reference(policy);
     or_raise(setters::register_node_measure_policy(&function)).word()
-}
-
-/// Registers a `Modifier.layout`'s lent step and gives its id (D3 of `layout-in-prism`).
-///
-/// # Safety
-///
-/// As [`prism_ui_register_click`].
-#[no_mangle]
-pub unsafe extern "C" fn prism_ui_register_layout_modifier(step: *mut u8) -> u64 {
-    let function = prism_runtime::FunctionValue::from_reference(step);
-    or_raise(setters::register(HandlerKind::LayoutModifier, &function)).word()
 }
 
 /// Gives a layout node its measure policy.
@@ -496,7 +459,7 @@ mod tests {
 
     fn register_without_app_in_child() -> ! {
         let handler = inline_handler(0);
-        unsafe { prism_ui_register_click(handler.reference) };
+        unsafe { prism_ui_register_text(handler.reference) };
         unreachable!()
     }
 
@@ -508,7 +471,7 @@ mod tests {
         );
         assert_eq!(
             stderr(&output),
-            "panic: ui misuse: modifier handlers are made only while runApp runs\n"
+            "panic: ui misuse: node property set outside composition\n"
         );
     }
 
@@ -565,8 +528,8 @@ mod tests {
     /// when they name one handler.
     #[test]
     fn handler_ids_are_handle_words() {
-        let a = crate::handlers::register(HandlerKind::Click, inline_handler(3));
-        let b = crate::handlers::register(HandlerKind::Click, inline_handler(3));
+        let a = crate::handlers::register(crate::handlers::HandlerKind::Text, inline_handler(3));
+        let b = crate::handlers::register(crate::handlers::HandlerKind::Text, inline_handler(3));
         assert_ne!(a, b, "two registrations are two handlers");
         crate::handlers::release(a);
         crate::handlers::release(b);
@@ -575,7 +538,7 @@ mod tests {
     /// The scenario "Measuring with no layout running": the measure entry point, called by a
     /// click handler of a running app with a child of a laid-out column.
     fn measure_outside_layout_in_child() -> ! {
-        use crate::test_support::{clickable, node_group, registered};
+        use crate::test_support::{clickable, node_group};
         let child = Rc::new(Cell::new(0u64));
         let seen = child.clone();
         let content = content(move |k| {
@@ -592,12 +555,15 @@ mod tests {
                 let mut placeable = std::mem::MaybeUninit::uninit();
                 unsafe { prism_ui_measure(placeable.as_mut_ptr(), target.get(), 0, &constraints) };
             });
-            let handler = registered(HandlerKind::Click, probe).unwrap();
-            let chain = ModifierMirror::encode(&[
-                crate::test_support::size(100, 100),
-                clickable(handler, true, None),
-            ]);
-            setters::set_modifier(column, &chain).unwrap();
+            setters::set_chain(
+                column,
+                &[
+                    crate::test_support::size(100, 100),
+                    clickable(probe.reference as u64, true, None),
+                ],
+            )
+            .unwrap();
+            unsafe { probe.release() };
             k.end_group().unwrap();
         });
         let mut app =

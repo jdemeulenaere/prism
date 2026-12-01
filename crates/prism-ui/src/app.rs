@@ -580,21 +580,18 @@ impl App {
         self.perform(action);
     }
 
-    /// Calls an action's handler as a handler of the app's composition, with its function
-    /// value copied out of its entry and no state borrowed (D2, D14).
+    /// Calls an action's callback as a handler of the app's composition with no state borrowed
+    /// (D2, D14). Click and toggle actions already hold a retained share of their callback;
+    /// text actions look up their registered handler.
     fn perform(&mut self, action: Option<Action>) {
         let Some(action) = action else {
             return;
         };
-        // A node names a released handler only through a chain the program kept past the
-        // handler's group or slot (D7 of `shareable-handlers`): the event reaching it is the
-        // misuse, not a click that silently does nothing.
-        let Some(function) = crate::handlers::function(action.handler()) else {
+        // SAFETY: click/toggle actions hold retained callback shares of their expected types,
+        // and text actions name handlers whose kind was checked when attached to the node.
+        let Some(error) = (unsafe { action.perform_in(self.composition) }) else {
             crate::error::raise(&crate::error::STALE_HANDLER)
         };
-        // SAFETY: the entry is live and its kind was checked when its node was given it; no
-        // pass or release runs before the call returns.
-        let error = runtime::run_handler(self.composition, || unsafe { action.perform(&function) });
         // An error escaping a handler is reported, and the app goes on with what the handler
         // wrote before it (D12 of `error-returns`).
         if error.is_error() {
@@ -799,20 +796,17 @@ impl App {
     }
 
     fn release_state() {
-        let (element_measurer, list_maker, app_handlers) = with_state(|state| {
-            state.tree.release_all();
+        let (element_measurer, list_maker) = with_state(|state| {
+            state
+                .tree
+                .release_all_into(&mut state.dropped_objects, &mut state.drops);
             state.app = None;
             (
                 state.layout.element_measurer.take(),
                 state.layout.release_list_maker(),
-                std::mem::take(&mut state.app_handlers),
             )
         });
-        for handler in [element_measurer, list_maker]
-            .into_iter()
-            .flatten()
-            .chain(app_handlers)
-        {
+        for handler in [element_measurer, list_maker].into_iter().flatten() {
             crate::handlers::release(handler);
         }
         release_dropped();
@@ -823,12 +817,11 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::error::{HANDLER_WITHOUT_APP, OUTSIDE_COMPOSITION};
+    use crate::error::OUTSIDE_COMPOSITION;
     use crate::handle::NodeId;
-    use crate::handlers::HandlerKind;
     use crate::headless::HeadlessHost;
     use crate::host::{configure, HostConfiguration};
-    use crate::modifier::{Element, ModifierMirror};
+    use crate::modifier::Element;
     use crate::properties::{Role, Shape};
     use crate::script::parse_script;
     use crate::setters;
@@ -886,16 +879,18 @@ mod tests {
     /// `Button(onClick) { Text(label) }` as material3 builds it, keyed `key`.
     fn button(k: Composer, key: i64, label: &str, on_click: FunctionValue) {
         let node = node_group(k, key, 3);
-        let handler = registered(HandlerKind::Click, on_click).unwrap();
-        let chain = ModifierMirror::encode(&[
-            background(0xFF67_50A4, Shape::new(0, 50)),
-            clickable(handler, true, Some(Role::Button)),
-        ]);
-        setters::set_modifier(node, &chain).unwrap();
+        setters::set_chain(
+            node,
+            &[
+                background(0xFF67_50A4, Shape::new(0, 50)),
+                clickable(on_click.reference as u64, true, Some(Role::Button)),
+            ],
+        )
+        .unwrap();
+        unsafe { on_click.release() };
         setters::set_content_color(node, 0xFFFF_FFFF).unwrap();
         let row = node_group(k, key + 1, 2);
-        let chain = ModifierMirror::encode(&[default_min_size(58, 40), padding_each(24, 8, 24, 8)]);
-        setters::set_modifier(row, &chain).unwrap();
+        setters::set_chain(row, &[default_min_size(58, 40), padding_each(24, 8, 24, 8)]).unwrap();
         setters::set_arrangement(row, 4, 0).unwrap();
         setters::set_alignment(row, 13).unwrap();
         text(k, key + 2, label);
@@ -915,7 +910,7 @@ mod tests {
         content(move |k| {
             log.borrow_mut().push("compose".to_string());
             let column = node_group(k, 1, 1);
-            setters::set_modifier(column, &ModifierMirror::encode(&[padding(16)])).unwrap();
+            setters::set_chain(column, &[padding(16)]).unwrap();
             setters::set_arrangement(column, 8, 8).unwrap();
             text(k, 2, &format!("Count: {}", count.get()));
             let count = count.clone();
@@ -1088,8 +1083,7 @@ mod tests {
             headless("resize 200 100\ndump"),
             content(|k| {
                 let node = node_group(k, 1, 3);
-                let chain = ModifierMirror::encode(&[fill_max(true, true, 1.0)]);
-                setters::set_modifier(node, &chain).unwrap();
+                setters::set_chain(node, &[fill_max(true, true, 1.0)]).unwrap();
                 k.end_group().unwrap();
             }),
         );
@@ -1100,11 +1094,9 @@ mod tests {
     #[test]
     fn replaced_handlers_are_released_after_their_pass() {
         reset_drops();
-        // Each pass registers two handlers owning their environments, never equal to the last
-        // pass's: each gets a new handle, and the replaced ones are released at the end of the
-        // pass, in the order they were replaced, as the scenario "Replaced handlers are freed"
-        // does (D5 and D6 of `shareable-handlers`); the group releases the last ones when the
-        // app ends.
+        // Each pass replaces the node's clickable callback with a fresh owning closure; the
+        // replaced callback is released at the end of the pass, and the last one when the app
+        // ends.
         let passes = Rc::new(Cell::new(0));
         let seen = passes.clone();
         let (host, _) = scripted(vec![
@@ -1121,35 +1113,25 @@ mod tests {
                 let pass = seen.get();
                 seen.set(pass + 1);
                 let node = node_group(k, 1, 3);
-                let kept =
-                    registered(HandlerKind::Click, handler(names[pass], invalidate_app)).unwrap();
-                // A handler made in the pass and given to no node.
-                registered(HandlerKind::Click, handler("unclaimed", || {})).unwrap();
-                let chain = ModifierMirror::encode(&[size(20, 20), clickable(kept, true, None)]);
-                setters::set_modifier(node, &chain).unwrap();
+                let cb = handler(names[pass], invalidate_app);
+                setters::set_chain(
+                    node,
+                    &[size(20, 20), clickable(cb.reference as u64, true, None)],
+                )
+                .unwrap();
+                unsafe { cb.release() };
                 k.end_group().unwrap();
             }),
         )
         .unwrap();
         assert_eq!(passes.get(), 3);
-        assert_eq!(
-            drops(),
-            [
-                "drop first",
-                "drop unclaimed",
-                "drop second",
-                "drop unclaimed",
-                // Disposal releases what the group keeps last to first.
-                "drop unclaimed",
-                "drop third"
-            ]
-        );
+        assert_eq!(drops(), ["drop first", "drop second", "drop third"]);
     }
 
-    /// D5 of `shareable-handlers`: a group that makes an equal handler again at the same
-    /// position keeps its handle.
+    /// Equal callbacks kept across passes keep their word identity on the node without
+    /// replacing or registering anything new.
     #[test]
-    fn equal_handlers_keep_their_handles() {
+    fn equal_handlers_keep_their_words() {
         let held = Rc::new(RefCell::new(Vec::new()));
         let record = held.clone();
         let (host, _) = scripted(Vec::new());
@@ -1158,11 +1140,11 @@ mod tests {
             Box::new(FixedAdvanceMetrics),
             content(move |k| {
                 let node = node_group(k, 1, 3);
-                let id = registered(HandlerKind::Click, inline_handler(7)).unwrap();
-                let chain = ModifierMirror::encode(&[size(20, 20), clickable(id, true, None)]);
-                setters::set_modifier(node, &chain).unwrap();
+                let kept = prism_compose::test_support::kept(k, inline_handler(7), false).unwrap();
+                let word = unsafe { (*kept).reference as u64 };
+                setters::set_chain(node, &[size(20, 20), clickable(word, true, None)]).unwrap();
                 record.borrow_mut().push((
-                    with_state(|state| state.tree.node(node).unwrap().chain[1].element.handler()),
+                    with_state(|state| state.tree.node(node).unwrap().chain[1].element.callback()),
                     prism_compose::handlers::live_count(),
                 ));
                 k.end_group().unwrap();
@@ -1172,14 +1154,14 @@ mod tests {
         app.settle().unwrap();
         invalidate_app();
         app.settle().unwrap();
-        // The box's measure policy, capture-free, is kept the same way, beside the app's
-        // element measurer.
+        // Only the box's measure policy and the app's element measurer live in the handler
+        // table — clickable callbacks live directly on the node / modifier.
         let (first, live) = held.borrow()[0];
-        assert_eq!(live, 3);
+        assert_eq!(live, 2);
         assert_eq!(
             *held.borrow(),
             [(first, live), (first, live)],
-            "the second registration gives the first one's handle"
+            "the second pass keeps the exact same callback word"
         );
         let (calls, _) = inline_calls();
         app.handle(HostEvent::Press(10, 10)).unwrap();
@@ -1201,7 +1183,7 @@ mod tests {
                 button(k, 10, "a", handler("a", || {}));
                 button(k, 20, "b", handler("b", || {}));
                 let field = NodeId(k.start_node_group(30, 6).unwrap().0);
-                let edit = registered(HandlerKind::Text, text_handler("edit", |_| {})).unwrap();
+                let edit = registered_text(text_handler("edit", |_| {})).unwrap();
                 setters::set_on_value_change(field, edit).unwrap();
                 k.end_group().unwrap();
                 k.end_group().unwrap();
@@ -1233,24 +1215,24 @@ mod tests {
                 let current = state.borrow().clone();
                 setters::set_text(field, &current).unwrap();
                 let writer = state.clone();
-                let edit = registered(
-                    HandlerKind::Text,
-                    text_handler("edit", move |text| {
-                        *writer.borrow_mut() = text.to_string();
-                        invalidate_app();
-                    }),
-                )
+                let edit = registered_text(text_handler("edit", move |text| {
+                    *writer.borrow_mut() = text.to_string();
+                    invalidate_app();
+                }))
                 .unwrap();
                 setters::set_on_value_change(field, edit).unwrap();
-                let chain = ModifierMirror::encode(&[
-                    default_min_size(200, -1),
-                    Element::TextFieldFrame {
-                        unfocused: crate::properties::Color(0xFF79_747E),
-                        focused: crate::properties::Color(0xFF67_50A4),
-                    },
-                    padding(8),
-                ]);
-                setters::set_modifier(field, &chain).unwrap();
+                setters::set_chain(
+                    field,
+                    &[
+                        default_min_size(200, -1),
+                        Element::TextFieldFrame {
+                            unfocused: crate::properties::Color(0xFF79_747E),
+                            focused: crate::properties::Color(0xFF67_50A4),
+                        },
+                        padding(8),
+                    ],
+                )
+                .unwrap();
                 k.end_group().unwrap();
                 text(k, 3, &format!("Hello {}", current));
                 k.end_group().unwrap();
@@ -1314,7 +1296,7 @@ mod tests {
         let content = content(move |k| {
             push_line(&content_log, format!("compose {} {}", label(), count.get()));
             let column = node_group(k, 1, 1);
-            setters::set_modifier(column, &ModifierMirror::encode(&[padding(16)])).unwrap();
+            setters::set_chain(column, &[padding(16)]).unwrap();
             text(k, 2, &format!("{} {}", label(), count.get()));
             let (count, handler_log) = (count.clone(), handler_log.clone());
             button(
@@ -1379,7 +1361,7 @@ mod tests {
         prism_runtime::reload::defer_to_reload_points(wake);
         let content = content(|k| {
             let column = node_group(k, 1, 1);
-            setters::set_modifier(column, &ModifierMirror::encode(&[padding(16)])).unwrap();
+            setters::set_chain(column, &[padding(16)]).unwrap();
             text(k, 2, "kept");
             k.end_group().unwrap();
         });
@@ -1560,10 +1542,7 @@ mod tests {
     #[test]
     fn handlers_and_setters_outside_the_app() {
         install_tree(1, 1);
-        assert_eq!(
-            registered(HandlerKind::Click, inline_handler(0)),
-            Err(HANDLER_WITHOUT_APP)
-        );
+        assert_eq!(registered_text(inline_handler(0)), Err(OUTSIDE_COMPOSITION));
         // A handler of the app sets a property outside composition.
         let seen = Rc::new(RefCell::new(None));
         let record = seen.clone();
@@ -1578,15 +1557,15 @@ mod tests {
                 remembered.set(id);
                 let node = remembered.clone();
                 let record = record.clone();
-                let handler = registered(
-                    HandlerKind::Click,
-                    handler("set", move || {
-                        *record.borrow_mut() = Some(setters::set_text(node.get(), "x"));
-                    }),
+                let cb = handler("set", move || {
+                    *record.borrow_mut() = Some(setters::set_text(node.get(), "x"));
+                });
+                setters::set_chain(
+                    id,
+                    &[size(20, 20), clickable(cb.reference as u64, true, None)],
                 )
                 .unwrap();
-                let chain = ModifierMirror::encode(&[size(20, 20), clickable(handler, true, None)]);
-                setters::set_modifier(id, &chain).unwrap();
+                unsafe { cb.release() };
                 k.end_group().unwrap();
             }),
         )

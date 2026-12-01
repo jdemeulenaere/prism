@@ -1,0 +1,10 @@
+window 300x200
+  column #1 0,0 88x112
+    box #5 0,0 88x40 contentColor #FFFFFFFF background(#FF6750A4 RoundedCorner(50%)) clickable(Button)
+      row #6 0,0 88x40 arrangement Center alignment CenterVertically defaultMinSize(58x40) padding(24,8,24,8)
+        text #7 24,10 40x20 "leave"
+    box #8 0,40 80x40 contentColor #FFFFFFFF background(#FF6750A4 RoundedCorner(50%)) clickable(Button)
+      row #9 0,40 80x40 arrangement Center alignment CenterVertically defaultMinSize(58x40) padding(24,8,24,8)
+        text #10 24,50 32x20 "grow"
+    box #11 0,80 44x32 layout
+      text #12 12,80 32x20 "abcd"

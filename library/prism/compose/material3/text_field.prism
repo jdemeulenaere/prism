@@ -4,8 +4,35 @@ package prism.compose.material3
 import /prism/compose/foundation/basic_text_field
 import /prism/compose/layout/padding
 import /prism/compose/layout/size
+import /prism/compose/runtime/remember
 import /prism/compose/ui/{color, dp, modifier, text_style}
 import {color_scheme, material_theme, typography}
+
+// Caches a text field's framed modifier chain while its base modifier and frame colours match,
+// so typing into the field allocates no modifier objects.
+private class FramedModifierCache {
+    var base: Modifier = Modifier
+    var unfocused: Color = Color.Unspecified
+    var focused: Color = Color.Unspecified
+    var framed: Modifier = Modifier
+    var ready: Bool = false
+
+    fun get(base: Modifier, unfocused: Color, focused: Color): Modifier {
+        if (ready && this.unfocused == unfocused && this.focused == focused && this.base == base) {
+            return framed
+        }
+        val next = base
+            .defaultMinSize(minWidth = 200.dp)
+            .textFieldFrame(unfocused, focused)
+            .padding(8.dp)
+        this.base = base
+        this.unfocused = unfocused
+        this.focused = focused
+        this.framed = next
+        this.ready = true
+        return next
+    }
+}
 
 // A text field showing `value` in an outlined frame, at least 200 pixels wide, its text 8
 // pixels inside the frame.
@@ -18,9 +45,7 @@ public compose fun TextField(
 ) {
     val unfocused = if (enabled) MaterialTheme.colorScheme.outline else Color(0x1F1D1B20)
     val focused = if (enabled) MaterialTheme.colorScheme.primary else Color(0x1F1D1B20)
-    val framed = modifier
-        .defaultMinSize(minWidth = 200.dp)
-        .textFieldFrame(unfocused, focused)
-        .padding(8.dp)
+    val cache = remember { FramedModifierCache() }
+    val framed = cache.get(modifier, unfocused, focused)
     BasicTextField(value, onValueChange, framed, enabled, textStyle)
 }

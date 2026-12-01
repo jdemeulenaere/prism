@@ -35,12 +35,11 @@ import struct prism/compose/ui/dp::Dp : Copy
   field 0 val value: Int
 import struct prism/compose/ui/dp::Dps : Copy
   field 0 val Unspecified: Dp
-import struct prism/compose/ui/handler_id::HandlerId : Copy
-  field 0 val word: Long
-import struct prism/compose/ui/modifier::Modifier : Copy
-  field 0 val count: Int
-  field 1 val first: ModifierElements
-  field 2 val second: ModifierElements
+import class prism/compose/ui/modifier::Modifier
+  property 0 val callback: Any?
+  property 1 val count: Int
+  property 2 val head: ModifierElement checked
+  property 3 val previous: Modifier?
 import enum prism/compose/ui/modifier::ModifierElement : Copy
   variant 0 None
   variant 1 Padding(Int, Int, Int, Int)
@@ -51,20 +50,11 @@ import enum prism/compose/ui/modifier::ModifierElement : Copy
   variant 6 Align(Alignment)
   variant 7 Background(Color, Shape)
   variant 8 Border(Int, Color, Shape)
-  variant 9 Clickable(HandlerId, Boolean, Int)
-  variant 10 Toggleable(HandlerId, Boolean, Boolean, Int)
+  variant 9 Clickable(Boolean, Int)
+  variant 10 Toggleable(Boolean, Boolean, Int)
   variant 11 TextFieldFrame(Color, Color)
   variant 12 Offset(Int, Int)
-  variant 13 LayoutModifier(HandlerId)
-import struct prism/compose/ui/modifier::ModifierElements : Copy
-  field 0 val e0: ModifierElement
-  field 1 val e1: ModifierElement
-  field 2 val e2: ModifierElement
-  field 3 val e3: ModifierElement
-  field 4 val e4: ModifierElement
-  field 5 val e5: ModifierElement
-  field 6 val e6: ModifierElement
-  field 7 val e7: ModifierElement
+  variant 13 LayoutModifier
 import struct prism/compose/ui/shape::Shape : Copy
   field 0 val cornerRadius: Int
   field 1 val cornerPercent: Int
@@ -88,7 +78,7 @@ compose fun main::Counter(): Unit @15:1
     expression @17:5
       call compose prism/compose/layout/column::Column: Unit @17:5
         argument modifier: call prism/compose/layout/padding::Modifier.padding: Modifier @17:23
-          receiver: borrow (receiver): &Modifier @17:23
+          receiver: share: Modifier @17:23
             value prism/compose/ui/modifier::Modifier: Modifier @17:23
           argument all: call prism/compose/ui/dp::Int.dp: Dp @17:40
             receiver: borrow (receiver): &Int @17:40

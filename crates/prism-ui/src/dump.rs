@@ -286,7 +286,6 @@ pub fn bounds_text(tree: &UiTree, id: NodeId) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::handlers::HandlerKind;
     use crate::properties::{Alignment, Arrangement, Color, Role};
     use crate::test_support::*;
 
@@ -318,12 +317,12 @@ mod tests {
         let root = b.root();
         let row = b.add(root, NodeKind::Row);
         let checkbox = b.add(row, NodeKind::Box);
-        let id = b.register(HandlerKind::Toggle, bool_handler("toggle", |_| {}));
+        let cb = b.callback(bool_handler("toggle", |_| {}));
         let primary = 0xFF67_50A4;
         b.chain(
             checkbox,
             &[
-                toggleable(id, true, true, Some(Role::Checkbox)),
+                toggleable(cb, true, true, Some(Role::Checkbox)),
                 size(20, 20),
                 background(primary, crate::properties::Shape::new(2, 0)),
                 border(2, primary, crate::properties::Shape::new(2, 0)),
@@ -377,8 +376,8 @@ mod tests {
         b.style(text, 0xFF00_00FF, 24)
             .content_color(text, 0xFFFF_FFFF)
             .enabled(text, false);
-        let click = b.register(HandlerKind::Click, inline_handler(1));
-        let toggle = b.register(HandlerKind::Toggle, bool_handler("toggle", |_| {}));
+        let click = b.callback(inline_handler(1));
+        let toggle = b.callback(bool_handler("toggle", |_| {}));
         b.chain(
             text,
             &[

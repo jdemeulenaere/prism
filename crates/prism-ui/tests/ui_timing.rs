@@ -30,7 +30,6 @@
 //! of; that comparison is only printed, since it holds for that machine alone.
 
 use prism_ui::draw::DisplayList;
-use prism_ui::handlers::HandlerKind;
 use prism_ui::input::hit_test;
 use prism_ui::layout::Layout;
 use prism_ui::node::NodeKind;
@@ -58,13 +57,13 @@ fn build(nodes: usize) -> (TreeBuilder, Vec<NodeId>) {
         let row = builder.add(column, NodeKind::Row);
         texts.push(builder.text(row, &format!("row {:04}", index % 10_000)));
         let button = builder.add(row, NodeKind::Box);
-        let handler = builder.register(HandlerKind::Click, inline_handler(index as u64));
+        let cb = builder.callback(inline_handler(index as u64));
         builder.chain(
             button,
             &[
                 size(20, 20),
                 background(0xFF67_50A4, Shape::new(4, 0)),
-                clickable(handler, true, Some(Role::Button)),
+                clickable(cb, true, Some(Role::Button)),
             ],
         );
     }

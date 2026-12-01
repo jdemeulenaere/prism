@@ -49,7 +49,11 @@ impl Applier for UiApplier {
     }
 
     fn release(&mut self, node: NodeHandle) {
-        with_state(|state| state.tree.release(id(node)))
+        with_state(|state| {
+            state
+                .tree
+                .release_into(id(node), &mut state.dropped_objects, &mut state.drops)
+        })
     }
 
     fn number(&self, node: NodeHandle) -> u64 {
@@ -59,6 +63,12 @@ impl Applier for UiApplier {
     /// The tree dump of `dump` (D16), as of the last layout.
     fn dump(&self, out: &mut String) {
         with_state(|state| crate::dump::dump_tree(&state.tree, None, out))
+    }
+
+    /// Flushes modifiers and callbacks deferred by removed/updated UI nodes while
+    /// `prism-compose` still holds the pass's `releasing_pass` tag (with no state borrow).
+    fn release_flush(&self) -> Option<fn()> {
+        Some(crate::thread::release_dropped)
     }
 }
 

@@ -1,0 +1,49 @@
+// expect: ok
+// run: 0
+// events: events.txt
+// Finding #2: overwriting a `Modifier.clickable` stored in `MutableState<Modifier>` inside an
+// event handler drops each replaced modifier and its closure captures immediately (before
+// `runApp` exits), rather than leaking until exit.
+import /prism/compose/foundation/clickable
+import /prism/compose/layout/box
+import /prism/compose/layout/column
+import /prism/compose/layout/size
+import /prism/compose/material3/button
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/compose/ui/dp
+import /prism/compose/ui/modifier
+import /prism/compose/ui/run_app
+import /prism/core
+
+struct Tracked { val id: Int }
+operator mut fun Tracked.drop() {
+    println("drop $id")
+}
+
+fun show(t: &Tracked) {
+    println("hit ${t.id}")
+}
+
+compose fun Screen() {
+    val saved = remember { mutableStateOf(Modifier) }
+    val next = remember { mutableStateOf(0) }
+    Column {
+        Box(modifier = saved.value.size(20.dp)) {}
+        Button(
+            onClick = {
+                val id = next.value
+                next.value = id + 1
+                val token = Rc(Tracked(id))
+                saved.value = Modifier.clickable { show(token) }
+            },
+        ) { Text("replace") }
+        Button(onClick = { println("before exit") }) { Text("mark") }
+    }
+}
+
+fun main() {
+    runApp(width = 400, height = 300) { Screen() }
+    println("after exit")
+}

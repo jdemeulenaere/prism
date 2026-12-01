@@ -9,12 +9,11 @@
 //! the pass.
 
 use crate::error::{
-    UiError, UiResult, HANDLER_WITHOUT_APP, NOT_A_MEASURABLE, OUTSIDE_COMPOSITION, OUTSIDE_RUN_APP,
-    STALE_NODE,
+    UiError, UiResult, NOT_A_MEASURABLE, OUTSIDE_COMPOSITION, OUTSIDE_RUN_APP, STALE_NODE,
 };
 use crate::handle::{HandlerId, NodeId};
 use crate::handlers::{self, HandlerKind};
-use crate::modifier::ModifierMirror;
+use crate::modifier::{decode_modifier_object, Element};
 use crate::properties::{Alignment, Arrangement, Color, TextStyle};
 use crate::runtime;
 use crate::thread::{with_state, State};
@@ -105,18 +104,45 @@ pub fn set_enabled(node: NodeId, enabled: bool) -> UiResult<()> {
     })
 }
 
-/// `prism_ui_set_modifier`: decodes the chain, checks that each handler it names is live and
-/// of its element's kind, and sets it. The node names those handlers without owning them (D11
-/// of `shareable-handlers`).
-pub fn set_modifier(node: NodeId, modifier: &ModifierMirror) -> UiResult<()> {
-    let chain = modifier.decode();
-    for element in chain.as_slice() {
-        if let Some(handler) = element.handler() {
-            handlers::check(handler, element.handler_kind())?;
-        }
-    }
+/// `prism_ui_set_modifier`: applies the lent Prism `Modifier` object to `node`.
+///
+/// Fast-paths identical object pointers in one comparison (zero decoding, retains, releases or
+/// allocations). When the `Modifier` object changed, decodes its linked elements into a stack
+/// buffer, retains a counted share of `modifier` on the node, and queues any replaced object
+/// for deferred release in [`State::dropped_objects`].
+///
+/// # Safety
+///
+/// `modifier` must point at a valid live `Modifier` object.
+pub unsafe fn set_modifier_object(node: NodeId, modifier: *mut u8) -> UiResult<()> {
+    let word = modifier as u64;
     with_node(node, |state| {
-        state.tree.set_chain(node, chain.as_slice()).map(|_| ())
+        if state.tree.node(node).unwrap().modifier_object == word {
+            return Ok(());
+        }
+        let chain = decode_modifier_object(modifier);
+        prism_runtime::prism_rt_word_retain(word);
+        state
+            .tree
+            .set_modifier_object(
+                node,
+                word,
+                chain.as_slice(),
+                &mut state.dropped_objects,
+                &mut state.drops,
+            )
+            .map(|_| ())
+    })
+}
+
+/// Applies `elements` directly to `node` (for Rust tests building chains without a Prism
+/// `Modifier` object), retaining a share of each callback word on the node.
+pub fn set_chain(node: NodeId, elements: &[Element]) -> UiResult<()> {
+    with_node(node, |state| {
+        state
+            .tree
+            .set_owned_chain(node, elements, &mut state.dropped_objects, &mut state.drops)
+            .map(|_| ())
     })
 }
 
@@ -198,7 +224,7 @@ pub fn set_measure_policy(node: NodeId, policy: HandlerId) -> UiResult<()> {
 pub unsafe fn register_measure_policy(
     policy: &prism_runtime::FunctionValue,
 ) -> UiResult<HandlerId> {
-    register_policy(policy, HandlerKind::Measure)
+    register_in_app_pass(policy, HandlerKind::Measure)
 }
 
 /// `prism_ui_register_node_measure_policy`: [`register_measure_policy`] for a toolkit
@@ -211,16 +237,26 @@ pub unsafe fn register_measure_policy(
 pub unsafe fn register_node_measure_policy(
     policy: &prism_runtime::FunctionValue,
 ) -> UiResult<HandlerId> {
-    register_policy(policy, HandlerKind::NodeMeasure)
+    register_in_app_pass(policy, HandlerKind::NodeMeasure)
 }
 
-/// Registers the lent `policy`, tagged with `kind`, during a pass of the running app.
+/// `prism_ui_register_text`: registers a text field's lent `(String) -> Unit` handler during
+/// a pass of the running app, tagged with [`HandlerKind::Text`].
 ///
 /// # Safety
 ///
-/// As [`register_measure_policy`].
-unsafe fn register_policy(
-    policy: &prism_runtime::FunctionValue,
+/// `handler` must refer to a live non-borrowing function value.
+pub unsafe fn register_text(handler: &prism_runtime::FunctionValue) -> UiResult<HandlerId> {
+    register_in_app_pass(handler, HandlerKind::Text)
+}
+
+/// Registers the lent `function`, tagged with `kind`, during a pass of the running app.
+///
+/// # Safety
+///
+/// `function` must refer to a live non-borrowing function value.
+unsafe fn register_in_app_pass(
+    function: &prism_runtime::FunctionValue,
     kind: HandlerKind,
 ) -> UiResult<HandlerId> {
     match runtime::active_composition() {
@@ -237,38 +273,8 @@ unsafe fn register_policy(
             }
         }),
     }?;
-    let handle = prism_compose::handlers::register(policy).map_err(|_| OUTSIDE_COMPOSITION)?;
+    let handle = prism_compose::handlers::register(function).map_err(|_| OUTSIDE_COMPOSITION)?;
     handlers::tag(HandlerId(handle.word()), kind)
-}
-
-/// `prism_ui_register_click`, `_toggle`, `_text` and `_layout_modifier`: registers the lent
-/// function value `handler` with the group open at the call (or with the running app when
-/// called outside a pass, such as in an event handler or `SideEffect`), tags it with `kind`
-/// and gives its id (`shared-function-values` D10). Each entry owns a promoting share of
-/// `handler` and matches by word. With no app on the thread, the result is `ui misuse:
-/// modifier handlers are made only while runApp runs`.
-///
-/// # Safety
-///
-/// `handler` must refer to a live non-borrowing function value.
-pub unsafe fn register(
-    kind: HandlerKind,
-    handler: &prism_runtime::FunctionValue,
-) -> UiResult<HandlerId> {
-    if with_state(|state| state.app.is_none()) {
-        return Err(HANDLER_WITHOUT_APP);
-    }
-    match prism_compose::handlers::register(handler) {
-        Ok(handle) => handlers::tag(HandlerId(handle.word()), kind),
-        Err(prism_compose::handlers::OUTSIDE_PASS) => {
-            let owned = handler.share();
-            owned.assert_not_in_frame();
-            let id = handlers::register(kind, owned);
-            with_state(|state| state.app_handlers.push(id));
-            Ok(id)
-        }
-        Err(_) => Err(HANDLER_WITHOUT_APP),
-    }
 }
 
 /// `prism_ui_modifier_overflow`: the misuse of a seventeenth element.
@@ -361,42 +367,52 @@ mod tests {
         with_state(|state| state.app = None);
     }
 
-    /// Rule C / D10 of `shared-function-values`: registering needs a running app, succeeds
-    /// both during a pass (group-owned) and outside a pass while an app runs (app-owned), and
-    /// a registration has one kind.
+    /// Registering a text handler or policy requires an active pass of the running app (never
+    /// outside a pass, and never inside another composition).
     #[test]
-    fn registering_needs_an_app() {
+    fn registering_needs_an_app_pass() {
         install_tree(10, 10);
         let function = inline_handler(1);
         assert_eq!(
-            unsafe { register(HandlerKind::Click, &function) },
-            Err(HANDLER_WITHOUT_APP)
+            unsafe { register_text(&function) },
+            Err(OUTSIDE_COMPOSITION)
         );
         with_state(|state| state.app = Some(RunningApp { composition: None }));
-        let held = unsafe { register(HandlerKind::Click, &function) }.unwrap();
-        assert!(handlers::is_live(held));
+        assert_eq!(
+            unsafe { register_text(&function) },
+            Err(OUTSIDE_COMPOSITION)
+        );
         let c = Composition::start(
             Box::new(NodeTree::new()),
             content({
                 let borrowed = function.borrowed();
                 move |_| {
-                    let a = unsafe { register(HandlerKind::Click, &borrowed) }.unwrap();
+                    let a = unsafe { register_text(&borrowed) }.unwrap();
                     assert_eq!(
-                        handlers::tag(a, HandlerKind::Toggle),
+                        handlers::tag(a, HandlerKind::Measure),
                         Err(crate::error::HANDLER_OF_ANOTHER_TYPE)
                     );
                 }
             }),
         )
         .unwrap();
+        // Another composition while the app owns `c` is rejected (`OUTSIDE_RUN_APP`).
+        let seen = Rc::new(RefCell::new(None));
+        let other = Composition::start(
+            Box::new(NodeTree::new()),
+            content({
+                let borrowed = function.borrowed();
+                let seen = seen.clone();
+                move |_| {
+                    *seen.borrow_mut() = Some(unsafe { register_text(&borrowed) });
+                }
+            }),
+        )
+        .unwrap();
+        assert_eq!(seen.borrow_mut().take(), Some(Err(OUTSIDE_RUN_APP)));
+        Composition::dispose(other).unwrap();
         Composition::dispose(c).unwrap();
-        let app_handlers = with_state(|state| {
-            state.app = None;
-            std::mem::take(&mut state.app_handlers)
-        });
-        for handler in app_handlers {
-            handlers::release(handler);
-        }
+        with_state(|state| state.app = None);
         unsafe { function.release() };
         release_dropped();
     }

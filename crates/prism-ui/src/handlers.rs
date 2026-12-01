@@ -1,37 +1,62 @@
-//! Handlers as the UI names them (D12 of `composable-arguments-outlive`): the handlers of
-//! `clickable`, `toggleable` and text fields, the measure policies of layout nodes (D8 of
-//! `layout-primitive`) and the steps of `Modifier.layout` (D3 of `layout-in-prism`) are
-//! registrations of function values that outlive them, entries of the compose runtime's
-//! registration table named by [`HandlerId`]s, the handles' words.
-//!
-//! The UI keeps no table and owns no handler: the group that made a registration owns it
-//! (compose, "Handlers Belong to the Group That Made Them"), and a node only names it, so
-//! any number of nodes may name one handler, whatever its captures. Registering one for the UI sets its
-//! entry's tag to its kind, so a handler of another kind given to a modifier is a misuse; a
-//! node given a released handler is `stale modifier handler`. The UI calls a handler by copying
-//! its function value out of the compose table, and lets go of every borrow before it calls
-//! (D2 of `ui-toolkit`).
+//! Handlers as the UI names them: text field value-change handlers and measure policies of
+//! layout nodes (D8 of `layout-primitive`) are entries of the compose runtime's registration
+//! table named by [`HandlerId`]s. Modifier callbacks (`clickable`, `toggleable`,
+//! `Modifier.layout`) live directly as counted shares inside their `Modifier` objects (and
+//! retained by [`RetainedFunction`] across calls), never in the compose handler table.
 
 use crate::error::{UiResult, HANDLER_OF_ANOTHER_TYPE, STALE_HANDLER};
 use crate::handle::HandlerId;
 use prism_compose::Handle;
 use prism_runtime::FunctionValue;
 
-/// The type of a handler, the tag of its entry.
+/// A counted share of a non-borrowing [`FunctionValue`], released on drop. Used when a node
+/// or action holds a callback directly (from a `Modifier` object) so the callback stays alive
+/// throughout execution even if the handler mutates state or destroys the node.
+#[derive(Debug)]
+pub struct RetainedFunction(pub FunctionValue);
+
+impl RetainedFunction {
+    /// Retains a counted share of the live closure object at `word`.
+    ///
+    /// # Safety
+    ///
+    /// `word` must be the non-zero pointer of a live non-borrowing closure object.
+    pub unsafe fn share_word(word: u64) -> RetainedFunction {
+        let lent = FunctionValue::from_reference(word as *mut u8);
+        let owned = lent.share();
+        owned.assert_not_in_frame();
+        RetainedFunction(owned)
+    }
+
+    /// Takes ownership of an already-owned [`FunctionValue`] share.
+    pub fn from_owned(function: FunctionValue) -> RetainedFunction {
+        RetainedFunction(function)
+    }
+
+    pub fn as_function(&self) -> &FunctionValue {
+        &self.0
+    }
+
+    pub fn word(&self) -> u64 {
+        self.0.reference as u64
+    }
+}
+
+impl Drop for RetainedFunction {
+    fn drop(&mut self) {
+        // SAFETY: `self.0` is an owned share retained by this `RetainedFunction`.
+        unsafe { self.0.borrowed().release() }
+    }
+}
+
+/// The type of a registered handler, the tag of its entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum HandlerKind {
-    /// `() -> Unit`, of `clickable`.
-    Click,
-    /// `(Bool) -> Unit`, of `toggleable`.
-    Toggle,
     /// `(String) -> Unit`, of a text field.
     Text,
     /// `MeasureScope.(&List<Measurable>, Constraints) -> MeasureResult`, a node's measure
     /// policy (D8 of `layout-primitive`).
     Measure,
-    /// `MeasureScope.(Measurable, Constraints) -> MeasureResult`, the step of a
-    /// `Modifier.layout` (D3 of `layout-in-prism`).
-    LayoutModifier,
     /// `MeasureScope.(&ModifierElement, Measurable, Constraints) -> MeasureResult`, the
     /// element measurer of `/prism/compose/ui` (D2 of `layout-in-prism`).
     ElementMeasurer,
@@ -47,11 +72,8 @@ impl HandlerKind {
     /// The tag of the kind's entries, never 0.
     fn tag(self) -> u8 {
         match self {
-            HandlerKind::Click => 1,
-            HandlerKind::Toggle => 2,
             HandlerKind::Text => 3,
             HandlerKind::Measure => 4,
-            HandlerKind::LayoutModifier => 5,
             HandlerKind::ElementMeasurer => 6,
             HandlerKind::NodeMeasure => 7,
         }
@@ -137,16 +159,19 @@ mod tests {
     #[test]
     fn handlers_are_tagged_with_their_kind() {
         reset_drops();
-        let id = register(HandlerKind::Click, handler("a", || {}));
-        assert_eq!(check(id, HandlerKind::Click), Ok(()));
-        assert_eq!(tag(id, HandlerKind::Click), Ok(id));
-        assert_eq!(tag(id, HandlerKind::Toggle), Err(HANDLER_OF_ANOTHER_TYPE));
-        assert_eq!(check(id, HandlerKind::Toggle), Err(HANDLER_OF_ANOTHER_TYPE));
+        let id = register(HandlerKind::Text, handler("a", || {}));
+        assert_eq!(check(id, HandlerKind::Text), Ok(()));
+        assert_eq!(tag(id, HandlerKind::Text), Ok(id));
+        assert_eq!(tag(id, HandlerKind::Measure), Err(HANDLER_OF_ANOTHER_TYPE));
+        assert_eq!(
+            check(id, HandlerKind::Measure),
+            Err(HANDLER_OF_ANOTHER_TYPE)
+        );
         assert!(is_live(id));
         release(id);
         assert_eq!(drops(), ["drop a"]);
         assert!(!is_live(id));
-        assert_eq!(check(id, HandlerKind::Click), Err(STALE_HANDLER));
+        assert_eq!(check(id, HandlerKind::Text), Err(STALE_HANDLER));
         assert!(function(id).is_none());
     }
 
@@ -154,7 +179,7 @@ mod tests {
     /// never taken.
     #[test]
     fn a_handler_is_copied_out_to_call() {
-        let id = register(HandlerKind::Click, inline_handler(5));
+        let id = register(HandlerKind::Text, inline_handler(5));
         let a = function(id).unwrap();
         let b = function(id).unwrap();
         assert_eq!(a, b);

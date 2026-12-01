@@ -351,8 +351,15 @@ pub struct Node {
     pub alignment: Alignment,
     pub enabled: bool,
     pub content_color: Color,
-    /// The chain, each handler element naming the entry this node holds.
+    /// The chain, each callback element naming a closure kept alive by `modifier_object` or
+    /// `owned_callbacks`.
     pub chain: Vec<ChainEntry>,
+    /// The retained `Modifier` object pointer (0 when none or built from Rust tests), whose
+    /// linked nodes own counted shares of every callback in `chain`.
+    pub modifier_object: u64,
+    /// Function values retained directly by this node when built via Rust test helpers without
+    /// a Prism `Modifier` object.
+    pub owned_callbacks: Vec<prism_runtime::FunctionValue>,
     /// A text field's value-change handler.
     pub value_change: Option<HandlerId>,
     /// The measure policy of a node of a policy kind (D8 of `layout-primitive`).
@@ -405,6 +412,8 @@ impl Node {
             enabled: true,
             content_color: Color::UNSPECIFIED,
             chain: Vec::new(),
+            modifier_object: 0,
+            owned_callbacks: Vec::new(),
             value_change: None,
             policy: None,
             policy_lends_nodes: false,
@@ -448,12 +457,41 @@ impl Node {
             .map_or(self.content, |entry| entry.bounds)
     }
 
+    /// Moves this node's retained `Modifier` object and direct callback shares into the
+    /// caller's deferred drop buffers so releasing a node while state is borrowed never runs
+    /// user drop hooks re-entrantly.
+    pub fn detach_owned(
+        &mut self,
+        dropped_objects: &mut Vec<*mut u8>,
+        drops: &mut Vec<prism_runtime::FunctionValue>,
+    ) {
+        let object = std::mem::replace(&mut self.modifier_object, 0);
+        if object != 0 {
+            dropped_objects.push(object as *mut u8);
+        }
+        drops.append(&mut self.owned_callbacks);
+    }
+
     /// The node's own alignment in its parent: the first `align` of its chain.
     pub fn own_alignment(&self) -> Option<Alignment> {
         self.chain.iter().find_map(|entry| match entry.element {
             Element::Align(alignment) => Some(alignment),
             _ => None,
         })
+    }
+}
+
+impl Drop for Node {
+    fn drop(&mut self) {
+        let object = std::mem::replace(&mut self.modifier_object, 0);
+        if object != 0 {
+            // SAFETY: this node held a retained share of the `Modifier` object.
+            unsafe { prism_runtime::prism_rt_word_release(object) };
+        }
+        for function in self.owned_callbacks.drain(..) {
+            // SAFETY: owned directly by this node.
+            unsafe { function.release() };
+        }
     }
 }
 

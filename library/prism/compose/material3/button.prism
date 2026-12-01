@@ -38,6 +38,11 @@ public fun ButtonDefaultsValues.buttonColors(
     disabledContentColor,
 )
 
+// The inner row's modifier, constant across every button.
+private val buttonContentModifier: Modifier = Modifier
+    .defaultMinSize(ButtonDefaults.MinWidth, ButtonDefaults.MinHeight)
+    .padding(horizontal = 24.dp, vertical = 8.dp)
+
 // A filled button calling `onClick`, its content in a row centred in at least 58 × 40 pixels
 // with 24 pixels of padding on the sides and 8 above and below.
 public compose fun Button(
@@ -53,9 +58,7 @@ public compose fun Button(
     val surface = modifier.background(container, shape).clickable(enabled, Role.Button, onClick)
     SurfaceBox(surface, label) {
         Row(
-            Modifier
-                .defaultMinSize(ButtonDefaults.MinWidth, ButtonDefaults.MinHeight)
-                .padding(horizontal = 24.dp, vertical = 8.dp),
+            buttonContentModifier,
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {

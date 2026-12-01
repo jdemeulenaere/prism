@@ -89,15 +89,15 @@ pub(super) fn holds_no_borrow(ty: &Type) -> bool {
     }
 }
 
-/// Whether `ty` is `/prism/compose/ui/modifier::Modifier` (or a reference to it).
+/// Whether `ty` is `/prism/compose/ui/modifier::Modifier` (or a reference/share to it).
 pub(super) fn is_modifier_type(ty: &Type) -> bool {
-    let inner = match ty {
-        Type::Reference { inner, .. } => inner.as_ref(),
-        other => other,
-    };
+    let mut inner = ty;
+    while let Type::Reference { inner: next, .. } | Type::Rc(next) = inner {
+        inner = next.as_ref();
+    }
     matches!(
         inner,
-        Type::Struct { id, .. }
+        Type::Class { id, .. } | Type::Struct { id, .. }
             if id.module == "prism/compose/ui/modifier" && id.name == "Modifier"
     )
 }

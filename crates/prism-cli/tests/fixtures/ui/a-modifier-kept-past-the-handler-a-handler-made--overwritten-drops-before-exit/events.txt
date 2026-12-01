@@ -1,0 +1,7 @@
+click "replace"
+click "replace"
+click "replace"
+click "replace"
+click "replace"
+click 10 10
+click "mark"

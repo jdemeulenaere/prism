@@ -19,11 +19,11 @@
 //! let go of every borrow first and copy the function value out of its entry (D2).
 
 use crate::handle::{HandlerId, NodeId};
+use crate::handlers::RetainedFunction;
 use crate::modifier::Element;
 use crate::node::{NodeKind, NodeText};
 use crate::runtime;
 use crate::tree::UiTree;
-use prism_runtime::FunctionValue;
 
 /// What a pointer hits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,35 +44,49 @@ pub enum Key {
 /// A handler call that dispatch asks for.
 #[derive(Debug)]
 pub enum Action {
-    /// `onClick()`.
-    Click(HandlerId),
-    /// `onValueChange(value)` of a `toggleable`.
-    Toggle(HandlerId, bool),
+    /// `onClick()` — holds a retained share of the callback kept alive across the call.
+    Click(RetainedFunction),
+    /// `onValueChange(value)` of a `toggleable` — holds a retained share of the callback.
+    Toggle(RetainedFunction, bool),
     /// `onValueChange(value)` of a text field, the new value lent to the call.
     Text(HandlerId, NodeText),
 }
 
 impl Action {
-    pub fn handler(&self) -> HandlerId {
-        match self {
-            Action::Click(handler) | Action::Toggle(handler, _) | Action::Text(handler, _) => {
-                *handler
-            }
-        }
-    }
-
-    /// Calls `function`, the action's handler copied out of its entry, with the action's
-    /// arguments. It runs program code, so the caller must borrow no state.
+    /// Calls this action's callback with no state borrowed. For `Text`, looks up the
+    /// registered text handler in `prism-compose`'s handler table (returning `None` if stale);
+    /// for `Click` and `Toggle`, invokes the retained callback share directly and releases it
+    /// when `self` drops.
     ///
     /// # Safety
     ///
-    /// `function` must be the live function value of the action's handler, whose kind the
-    /// setters checked when the node was given it.
-    pub unsafe fn perform(self, function: &FunctionValue) -> prism_runtime::errors::ErrorWord {
+    /// The callback's type must match the action variant (guaranteed by the Prism toolkit).
+    pub unsafe fn perform_in(
+        self,
+        composition: prism_compose::Handle,
+    ) -> Option<prism_runtime::errors::ErrorWord> {
         match self {
-            Action::Click(_) => runtime::call_unit(function),
-            Action::Toggle(_, value) => runtime::call_with_bool(function, value),
-            Action::Text(_, value) => runtime::call_with_string(function, value.into_string()),
+            Action::Click(callback) => {
+                let error = runtime::run_handler(composition, || {
+                    runtime::call_unit(callback.as_function())
+                });
+                drop(callback);
+                Some(error)
+            }
+            Action::Toggle(callback, value) => {
+                let error = runtime::run_handler(composition, || {
+                    runtime::call_with_bool(callback.as_function(), value)
+                });
+                drop(callback);
+                Some(error)
+            }
+            Action::Text(handler, value) => {
+                let function = crate::handlers::function(handler)?;
+                let error = runtime::run_handler(composition, || {
+                    runtime::call_with_string(&function, value.into_string())
+                });
+                Some(error)
+            }
         }
     }
 }
@@ -177,16 +191,29 @@ impl Dispatcher {
                 let element = tree.node(node).unwrap().chain[index].element;
                 let action = match element {
                     Element::Clickable {
-                        handler,
+                        callback,
                         enabled: true,
                         ..
-                    } => Some(Action::Click(handler)),
+                    } => {
+                        // SAFETY: `callback` is kept alive by the node's `modifier_object` or
+                        // `owned_callbacks`.
+                        Some(Action::Click(unsafe {
+                            RetainedFunction::share_word(callback)
+                        }))
+                    }
                     Element::Toggleable {
-                        handler,
+                        callback,
                         value,
                         enabled: true,
                         ..
-                    } => Some(Action::Toggle(handler, !value)),
+                    } => {
+                        // SAFETY: `callback` is kept alive by the node's `modifier_object` or
+                        // `owned_callbacks`.
+                        Some(Action::Toggle(
+                            unsafe { RetainedFunction::share_word(callback) },
+                            !value,
+                        ))
+                    }
                     _ => None,
                 };
                 (action, false)
@@ -253,10 +280,17 @@ mod tests {
         dispatcher.release(&builder.tree, x, y).0
     }
 
-    fn perform(builder: &TreeBuilder, action: Action) {
-        let _ = builder;
-        let function = crate::handlers::function(action.handler()).unwrap();
-        let error = unsafe { action.perform(&function) };
+    fn perform(_builder: &TreeBuilder, action: Action) {
+        let error = unsafe {
+            match action {
+                Action::Click(cb) => runtime::call_unit(cb.as_function()),
+                Action::Toggle(cb, value) => runtime::call_with_bool(cb.as_function(), value),
+                Action::Text(handler, value) => {
+                    let function = crate::handlers::function(handler).unwrap();
+                    runtime::call_with_string(&function, value.into_string())
+                }
+            }
+        };
         assert!(error.is_none());
     }
 
@@ -266,15 +300,15 @@ mod tests {
         parent: NodeId,
         label: &str,
         enabled: bool,
-        on_click: FunctionValue,
+        on_click: prism_runtime::FunctionValue,
     ) -> NodeId {
         let node = builder.add(parent, NodeKind::Box);
-        let id = builder.register(HandlerKind::Click, on_click);
+        let cb = builder.callback(on_click);
         builder.chain(
             node,
             &[
                 background(0xFF67_50A4, Shape::new(0, 50)),
-                clickable(id, enabled, Some(Role::Button)),
+                clickable(cb, enabled, Some(Role::Button)),
             ],
         );
         let row = builder.add(node, NodeKind::Row);
@@ -324,7 +358,7 @@ mod tests {
         let mut b = TreeBuilder::new(400, 300);
         let root = b.root();
         let boxed = b.add(root, NodeKind::Box);
-        let id = b.register(HandlerKind::Click, inline_handler(0));
+        let id = b.callback(inline_handler(0));
         b.chain(
             boxed,
             &[padding(20), clickable(id, true, None), size(10, 10)],
@@ -350,8 +384,8 @@ mod tests {
         let mut b = TreeBuilder::new(400, 300);
         let root = b.root();
         let boxed = b.add(root, NodeKind::Box);
-        let outer = b.register(HandlerKind::Click, inline_handler(1));
-        let inner = b.register(HandlerKind::Click, inline_handler(2));
+        let outer = b.callback(inline_handler(1));
+        let inner = b.callback(inline_handler(2));
         b.chain(
             boxed,
             &[
@@ -403,7 +437,7 @@ mod tests {
         let mut b = TreeBuilder::new(400, 300);
         let root = b.root();
         let under = b.add(root, NodeKind::Box);
-        let id = b.register(HandlerKind::Click, inline_handler(0));
+        let id = b.callback(inline_handler(0));
         b.chain(under, &[clickable(id, true, None), size(100, 100)]);
         let boxed = b.add(root, NodeKind::Box);
         button(&mut b, boxed, "Go", false, inline_handler(1));
@@ -432,14 +466,13 @@ mod tests {
         let root = b.root();
         let checkbox = b.add(root, NodeKind::Box);
         let record = seen.clone();
-        let id = b.register(
-            HandlerKind::Toggle,
-            bool_handler("toggle", move |value| record.borrow_mut().push(value)),
-        );
+        let cb = b.callback(bool_handler("toggle", move |value| {
+            record.borrow_mut().push(value)
+        }));
         b.chain(
             checkbox,
             &[
-                toggleable(id, false, true, Some(Role::Checkbox)),
+                toggleable(cb, false, true, Some(Role::Checkbox)),
                 size(20, 20),
             ],
         );
@@ -450,7 +483,7 @@ mod tests {
         perform(&b, action);
         let held = b.tree.node(checkbox).unwrap().chain[0]
             .element
-            .handler()
+            .callback()
             .unwrap();
         b.chain(
             checkbox,

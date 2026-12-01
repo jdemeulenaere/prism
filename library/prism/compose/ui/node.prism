@@ -65,7 +65,7 @@ internal external fun prism_ui_set_text(node: Long, text: &String): Unit
 internal external fun prism_ui_set_text_style(node: Long, color: Long, fontSize: Int): Unit
 
 // Sets a node's modifier chain.
-internal external fun prism_ui_set_modifier(node: Long, modifier: &Modifier): Unit
+internal external fun prism_ui_set_modifier(node: Long, modifier: Modifier): Unit
 
 // Sets a row's or column's arrangement: its code and spacing.
 internal external fun prism_ui_set_arrangement(node: Long, code: Int, space: Int): Unit

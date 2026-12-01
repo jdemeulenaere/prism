@@ -1,0 +1,39 @@
+// expect: ok
+// run: 0
+// events: events.txt
+// Repro 1B: an in-pass `Modifier.layout` created inside an `if` branch and stored in
+// `MutableState<Modifier>` survives the creating branch leaving composition and continues to
+// measure and place cleanly across subsequent relayouts with 0 leaks.
+import /prism/compose/layout/box
+import /prism/compose/layout/column
+import /prism/compose/material3/button
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/compose/ui/{layout_modifier, measurable, measure_scope, modifier, placeable, run_app}
+import /prism/core
+
+compose fun Screen() {
+    val show = remember { mutableStateOf(true) }
+    val saved = remember { mutableStateOf(Modifier) }
+    val label = remember { mutableStateOf("a") }
+    Column {
+        if (show.value) {
+            val extra = 12
+            val built = Modifier.layout { measurable, constraints ->
+                val p = measurable.measure(constraints)
+                layout(p.width + extra, p.height + extra) {
+                    p.place(extra, 0)
+                }
+            }
+            Button(onClick = { saved.value = built }) { Text("capture") }
+        }
+        Button(onClick = { show.value = false }) { Text("leave") }
+        Button(onClick = { label.value = "abcd" }) { Text("grow") }
+        Box(modifier = saved.value) { Text(label.value) }
+    }
+}
+
+fun main() {
+    runApp(width = 400, height = 300) { Screen() }
+}

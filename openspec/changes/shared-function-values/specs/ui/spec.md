@@ -26,12 +26,38 @@ A composable whose content parameter the composition keeps to restart it MUST NO
 
 ## MODIFIED Requirements
 
+### Requirement: Modifier Chains Are Built Only Through Modifier Functions
+The constructor and properties of `Modifier` (`count`, `element`, `callback`, `previous`) MUST be `internal` to the bundled library. A program MUST build and combine chains only through `Modifier` and the modifier functions (`padding`, `size`, `clickable`, `then`, ...): constructing `Modifier` or reading its properties outside the bundled library MUST be `E4007`.
+
+#### Scenario: A chain cannot be built or read by hand
+- **WHEN** a file importing `/prism/compose/ui/modifier` declares `fun count(m: Modifier): Int = m.count` and `fun empty(): Modifier = Modifier(0, ModifierElement.None, null, null)`
+- **THEN** the type checker emits `E4007` at `count` and at the construction of `Modifier`, each naming an internal member or constructor of `Modifier`
+
+#### Scenario: Chains built through modifier functions still compare
+- **WHEN** a file importing `/prism/compose/ui`, `/prism/compose/layout` and `/prism/core` runs `fun main() { println(Modifier.padding(4.dp).size(8.dp) == Modifier.padding(4.dp).then(Modifier.size(8.dp))) }` with `--check-allocations`
+- **THEN** stdout is `true`, and the exit status is 0
+
 ### Requirement: Modifiers Hold the Callbacks They Name
-`clickable`, `toggleable` and `Modifier.layout` MUST stay plain functions, as in Compose. A modifier MUST own a share of each callback it names, so it MAY be stored, remembered and given to any number of nodes, and MUST hold no borrow: `Modifier` is not a keeper.
+`clickable`, `toggleable` and `Modifier.layout` MUST stay plain functions, as in Compose. `Modifier` MUST be a shared `data class` of `val`s that directly owns a counted share of each callback it names (with no composition handler registration needed to construct a modifier), so it MAY be stored in state (`MutableState<Modifier>`), remembered, passed across branches, and given to any number of nodes, and MUST hold no borrow: `Modifier` is not a keeper.
 
 #### Scenario: A modifier stored past its callbacks rejected
-- **WHEN** a headless app's screen declares `class SavedModifier(val value: Modifier)` and `val saved = remember { mutableStateOf(SavedModifier(Modifier)) }`, composes `Button(onClick = { saved.value = SavedModifier(Modifier.clickable { println("x") }) }) { Text("make") }` and a `Box(modifier = saved.value.value.size(20.dp)) { }`, under `--check-allocations`, and its script clicks the button and then the box
+- **WHEN** a headless app's screen declares `val saved = remember { mutableStateOf(Modifier) }`, composes `Button(onClick = { saved.value = Modifier.clickable { println("x") } }) { Text("make") }` and a `Box(modifier = saved.value.size(20.dp)) { }`, under `--check-allocations`, and its script clicks the button and then the box
 - **THEN** the program is accepted, where storing a clickable modifier was `E5007`: stdout is `x`, nothing is live at exit, and the exit status is 0
+
+### Requirement: Toolkit Handler Misuse
+Constructing a `Modifier` with `clickable`, `toggleable`, or `Modifier.layout` MUST NOT require a running app or composition pass, and storing or remembering a `Modifier` past its creating group or handler MUST keep its callbacks alive until the last `Modifier` and node holding them drop, releasing replaced callbacks immediately when overwritten. Registering a text field or measure policy handler outside an active pass of the running app, or naming a released registration in a node, MUST still end the program with the corresponding `ui misuse:` diagnostic.
+
+#### Scenario: Handlers need a running app
+- **WHEN** `fun main() { val m = Modifier.clickable { } }` runs under `--check-allocations`
+- **THEN** the modifier owns a share of its callback and drops it cleanly on scope exit: stderr is empty, nothing is live at exit, and the exit status is 0
+
+#### Scenario: A modifier kept past the handler a handler made
+- **WHEN** a headless app composes `compose fun Screen() { val saved = remember { mutableStateOf(Modifier) }; Column { Box(modifier = saved.value.size(20.dp)) { }; Button(onClick = { saved.value = Modifier.clickable { println("made") } }) { Text("make") } } }` under `--check-allocations`, clicks the button repeatedly (overwriting `saved.value`), and clicks the box
+- **THEN** each overwritten modifier and its callback captures drop before `runApp` exits, clicking the box invokes the latest saved callback, nothing is live at exit, and the exit status is 0
+
+#### Scenario: A remembered modifier kept past its parent's handler
+- **WHEN** a headless app composes `compose fun Card(onClick: () -> Unit) { val m = remember { Modifier.size(20.dp).clickable(onClick = onClick) }; Box(modifier = m) { } }` under `--check-allocations`, recomposes its parent, and clicks the box
+- **THEN** the program is accepted and runs without error: the remembered modifier keeps its callback alive across recompositions, nothing is live at exit, and the exit status is 0
 
 ## REMOVED Requirements
 

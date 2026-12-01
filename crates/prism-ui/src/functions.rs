@@ -79,22 +79,6 @@ pub static UI_FUNCTIONS: &[RuntimeFunction] = &[
         raises: false,
     },
     RuntimeFunction {
-        name: "prism_ui_register_click",
-        address: address(prism_ui_register_click as *const ()),
-        parameters: &[Pointer],
-        result: Some(I64),
-        never_returns: false,
-        raises: false,
-    },
-    RuntimeFunction {
-        name: "prism_ui_register_toggle",
-        address: address(prism_ui_register_toggle as *const ()),
-        parameters: &[Pointer],
-        result: Some(I64),
-        never_returns: false,
-        raises: false,
-    },
-    RuntimeFunction {
         name: "prism_ui_register_text",
         address: address(prism_ui_register_text as *const ()),
         parameters: &[Pointer],
@@ -121,14 +105,6 @@ pub static UI_FUNCTIONS: &[RuntimeFunction] = &[
     RuntimeFunction {
         name: "prism_ui_register_measure_policy",
         address: address(prism_ui_register_measure_policy as *const ()),
-        parameters: &[Pointer],
-        result: Some(I64),
-        never_returns: false,
-        raises: false,
-    },
-    RuntimeFunction {
-        name: "prism_ui_register_layout_modifier",
-        address: address(prism_ui_register_layout_modifier as *const ()),
         parameters: &[Pointer],
         result: Some(I64),
         never_returns: false,

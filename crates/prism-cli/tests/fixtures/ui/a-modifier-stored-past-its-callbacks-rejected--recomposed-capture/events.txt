@@ -1,0 +1,6 @@
+click "save"
+click "tick"
+click "tick"
+click 10 10
+click "save"
+click 10 10

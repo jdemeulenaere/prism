@@ -10,6 +10,9 @@ import /prism/compose/runtime/{key, remember, snapshot_state_list, state}
 import /prism/compose/ui/{alignment, dp, modifier}
 import model
 
+// Shared constant spacer modifier reused across the input row and item rows.
+private val itemGap: Modifier = Modifier.width(8.dp)
+
 // The app over an empty list: it remembers the list and gives it to the screen.
 package compose fun TodoApp() {
     val list = remember { TodoList() }
@@ -23,12 +26,13 @@ package compose fun TodoScreen(list: TodoList) {
     val filter = remember { mutableStateOf(Filter.All) }
     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            val fillWidth = remember { Modifier.weight(1.0) }
             TextField(
                 value = draft.value,
                 onValueChange = { draft.value = it },
-                modifier = Modifier.weight(1.0),
+                modifier = fillWidth,
             )
-            Spacer(Modifier.width(8.dp))
+            Spacer(itemGap)
             Button(
                 onClick = {
                     list.add(draft.value)
@@ -78,9 +82,10 @@ package compose fun FilterRow(selected: Filter, onSelect: (Filter) -> Unit) {
 // and typing into the field skips it.
 package compose fun TodoRow(todo: Todo, onRemove: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
+        val fillWidth = remember { Modifier.weight(1.0) }
         Checkbox(checked = todo.done.value, onCheckedChange = { todo.toggle() })
-        Spacer(Modifier.width(8.dp))
-        Text(todo.title, modifier = Modifier.weight(1.0))
+        Spacer(itemGap)
+        Text(todo.title, modifier = fillWidth)
         Button(onClick = onRemove) {
             Text("Remove")
         }

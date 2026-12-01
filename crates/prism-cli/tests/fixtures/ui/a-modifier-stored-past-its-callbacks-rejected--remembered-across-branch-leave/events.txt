@@ -1,0 +1,4 @@
+click 10 10
+click "leave"
+click 10 10
+click 10 10

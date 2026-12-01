@@ -301,6 +301,9 @@ struct PolicyCall {
 struct StepCall {
     /// The app's element measurer, called with the element, or a `Modifier.layout`'s step.
     function: FunctionValue,
+    /// When the step is a `Modifier.layout` callback, retains a share across the step call
+    /// (dropped outside `with_state` before `end_step`).
+    _owned: Option<crate::handlers::RetainedFunction>,
     /// The built-in element, as Prism lays it out, or `None` for a `Modifier.layout`.
     element: Option<ElementMirror>,
     /// The step's position.
@@ -405,7 +408,9 @@ fn take_next(id: NodeId, c: Constraints, next: Next) -> Size {
         }
         Next::Step(call) => {
             let raised = call_step(&call);
-            or_raise(with_state(|state| end_step(state, call.scope, c, raised)))
+            let scope = call.scope;
+            drop(call);
+            or_raise(with_state(|state| end_step(state, scope, c, raised)))
         }
     }
 }
@@ -426,17 +431,20 @@ fn next_from(state: &mut State, position: Position, c: Constraints) -> UiResult<
     }
     if element < count {
         let entry = node.chain[element];
-        let (function, encoded) = match entry.element {
-            Element::Layout { handler } => (
-                crate::handlers::function(handler).ok_or(crate::error::STALE_HANDLER)?,
-                None,
-            ),
+        let (function, owned, encoded) = match entry.element {
+            Element::Layout { callback } => {
+                // SAFETY: `callback` is kept alive by the node's retained `Modifier` object.
+                let retained = unsafe { crate::handlers::RetainedFunction::share_word(callback) };
+                let function = retained.as_function().borrowed();
+                (function, Some(retained), None)
+            }
             _ => (
                 state
                     .layout
                     .element_measurer
                     .and_then(crate::handlers::function)
                     .expect("a layout modifier measured without an app's element measurer"),
+                None,
                 Some(ElementMirror::encode(&entry.element)),
             ),
         };
@@ -444,6 +452,7 @@ fn next_from(state: &mut State, position: Position, c: Constraints) -> UiResult<
         push_frame(state, id, element, true, (0, 0), 1, true);
         return Ok(Next::Step(StepCall {
             function,
+            _owned: owned,
             element: encoded,
             scope: Position { node: id, element },
             measurable,
@@ -1526,7 +1535,7 @@ mod tests {
         let mut b = TreeBuilder::new(400, 300);
         let root = b.root();
         let button = b.add(root, NodeKind::Box);
-        let id = b.register(crate::handlers::HandlerKind::Click, inline_handler(0));
+        let id = b.callback(inline_handler(0));
         b.chain(
             button,
             &[
@@ -1554,7 +1563,7 @@ mod tests {
         let mut b = TreeBuilder::new(400, 300);
         let root = b.root();
         let boxed = b.add(root, NodeKind::Box);
-        let id = b.register(crate::handlers::HandlerKind::Click, inline_handler(0));
+        let id = b.callback(inline_handler(0));
         b.chain(
             boxed,
             &[
