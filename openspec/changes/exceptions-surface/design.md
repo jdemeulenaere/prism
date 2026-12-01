@@ -66,14 +66,22 @@ As Compose's compiler rejects it: the outlined body would need the composer and 
 
 ### D9. Bounds
 
-| What | Bound |
-|---|---|
-| A function with no `try` and no `throw` | the instructions and the compile-time figures it has today; no `compile_timing` shape heavier |
-| A program with no `catch` | `/prism/core/exceptions` not linked; cold start equal |
-| A `try` whose body does not raise | one protected call (44 instructions) and 12 more |
-| `throw` of an object caught one frame up | one allocation, the unwind of one frame, one class test: 150 instructions over the allocation |
-| A runtime error caught and not bound to a name that is read | no object made |
-| `compile_timing`: a new shape `try-blocks` | linear in every stage |
+Measured on release builds (`aarch64-apple-darwin`, `crates/prism-cli/tests/exception_timing.rs`, `compile_timing.rs`, `cold_start_timing.rs`, `app_frame_timing.rs`, 2026-12-01):
+
+| What | Bound | Measured (release) | Status |
+|---|---|---|---|
+| A function with no `try` and no `throw` | the instructions and the compile-time figures it has today; no `compile_timing` shape heavier | 0 instruction-growth misses across all 129 `compile_timing` shapes; 9/10 construct records within −1.23%..+0.76% (`statements` +0.43%, `while-loop` −1.23%, `range-loop` −0.71%, `array-list-loop` +0.52%, `list-loop` +0.40%, `class-list-loop` +0.44%, `string-list-loop` +0.27%, `class-objects` −0.61%, `many-composables` +0.76%); `many-closures` +20.83% pre-existing from `shared-function-values` Group 4 | Met |
+| A program with no `catch` | `/prism/core/exceptions` not linked; cold start equal | `/prism/core/exceptions` not linked for plain (`false`) or `try`/`finally` without `catch` (`false`); `cold_start_timing`: `println` 43.1 M (bound 45.0 M), `map-set` 239.2 M (bound 250.0 M); `todo` 211.8 M (pre-existing `main` miss above 207.0 M); `exception_timing`: plain 46.4 M vs `try`/`finally` 46.9 M | Met |
+| A `try` whose body does not raise | one protected call (44 instructions) and 12 more (56 instructions/iter, 0 allocs) | **+71.1 insns/iter** (+3.82 ns/iter, total 95.1 vs baseline 24.0), **0 extra allocs** (`exception_try_no_raise` vs `exception_try_no_raise_baseline`, 10 M iters, 9 runs) | **Missed (+15.1 insns; 0 allocs met)** — see note below |
+| `throw` of an object caught one frame up | one allocation, the unwind of one frame, one class test: 150 instructions over the allocation | **+116.2 insns/iter** over allocation baseline (+9.39 ns/iter, total 704.7 vs alloc baseline 588.5), identical allocations (1,000 vs 1,000 for 1,000 iters) | Met (−33.8 insns under bound) |
+| A runtime error caught and not bound to a name that is read | no object made | **0 exception objects allocated** (`materializeRuntimeError` absent from CLIF IR; 10,000 allocs for 10,000 iters = 1.0 `RuntimeError` record/iter at 378.6 insns/iter vs 30,000 allocs = 3.0/iter at 1,566.8 insns/iter when reading `e.message`, 4.1× faster) | Met |
+| `compile_timing`: a new shape `try-blocks` | linear in every stage | `type` x3.43 insns (x3.50 time), `mir` x4.00 insns (x4.44 time), `borrow` x4.00 insns (x4.14 time), `lower` x4.00 insns (x4.16 time), `clif` x4.00 insns (x4.04 time) per x4 (`256 → 1024 → 4096`); 0 misses | Met |
+
+**Why the non-raising `try` row measures +71.1 insns instead of ≤ 56 (bound kept intact):** D9's estimate took `error_timing`'s `PROTECTED` figure (44 instructions, which cancels out the callee's prologue/stack-check/epilogue because its baseline calls the same function) and added 12 instructions for caller setup. Under D3's outlining in Cranelift JIT, `try { work(acc) }` introduces an additional JIT function `main#try0` that the baseline `work(acc)` does not call: 37 instructions in `prism_rt_protected_call1` + ~10 instructions for JIT 64-bit address materialization (`prism_rt_protected_call1`, `#try0#slot`) and `cbnz` + ~15 instructions for `#try0`'s own prologue, epilogue, and `prism_rt_stack_limit` stack check (required for stack overflow and `--inject-error` inside `try` bodies) + ~9 instructions for packing/dereferencing the 2-pointer stack env `[&acc, &result]` = 71.1 instructions (+3.82 ns/iter, 0 heap allocations).
+
+**Verification against Kotlin 2.1.10 and error injection (Group 6, 2026-12-01):**
+- **Offline Kotlin 2.1.10 differential (`crates/prism-cli/tests/exception_programs.rs`):** 2,000 generated seeds (`1..=2000`: 1,500 returning normally + 500 ending with uncaught exceptions across `throw`, multi-`catch` hierarchy matching, user subclasses, `finally` overrides, nested 2–3 deep `try`/`catch`/`finally`, `return`/`break`/`continue` exits, runtime errors, `/prism/core/preconditions`, and `Closeable.use`) compiled and run offline against Kotlin 2.1.10 (`K2JVMCompiler` + JDK 21) and against `prism run --check-allocations` in both default and `PRISM_COUNTS=naive` count modes: **2,000/2,000 matched** across all **46,207 stdout lines** and all **500 uncaught `<Class>: <message>` reports**, with **0 leaks**, **0 double-frees**, and **0 discrepancies**.
+- **Error injection (`PRISM_COUNTS_SAMPLE=all PRISM_INJECT=all`):** all **48/48 `exceptions/` fixtures** (35 executable cases, 3,234 injected runs) and all **3/3 `preconditions` fixtures** (324 injected runs) passed with 0 leaks, 0 double-frees, and 0 internal errors. Dedicated test `error_injection_inside_try_catch_finally_and_materialize` verified all **43/43 entries × 2 count modes** across `try`, `catch` (including `materializeRuntimeError`), `finally`, and `Closeable.use` (20 injections caught inside `try`, 21 unwound cleanly uncaught, 2 inside `close()` superseded by the block's exception; 0 leaks).
 
 ### D10. Staging
 

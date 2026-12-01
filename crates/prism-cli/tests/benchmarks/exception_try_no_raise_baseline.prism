@@ -1,0 +1,11 @@
+import /prism/core
+
+fun work(x: Int): Int = x + 1
+
+fun main() {
+    var acc = 0
+    for (i in 0..<10000000) {
+        acc = work(acc)
+    }
+    println(acc)
+}

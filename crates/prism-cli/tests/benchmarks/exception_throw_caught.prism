@@ -1,0 +1,19 @@
+import /prism/core
+import /prism/core/exceptions
+
+fun fail(flag: Boolean): Int {
+    if (flag) throw IllegalStateException()
+    return 0
+}
+
+fun main() {
+    var acc = 0
+    for (i in 0..<1000000) {
+        acc += try {
+            fail(true)
+        } catch (e: IllegalStateException) {
+            1
+        }
+    }
+    println(acc)
+}

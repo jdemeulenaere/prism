@@ -208,7 +208,7 @@ const BACKEND_GROWTH: f64 = 4.6;
 /// conversions to `Any`, type tests, casts and comparisons of words cost a constant in every
 /// stage. Their `type`, `mir`, `borrow`, `lower` and `clif` times may each grow at most
 /// `BACKEND_GROWTH` per x4 on average from the smallest size to the largest.
-const LINEAR_STAGES: [&str; 27] = [
+const LINEAR_STAGES: [&str; 28] = [
     "enum-entries",
     "enum-classes",
     "objects",
@@ -236,6 +236,7 @@ const LINEAR_STAGES: [&str; 27] = [
     "many-overrides",
     "interface-calls",
     "object-expressions",
+    "try-blocks",
 ];
 /// The shapes whose type check is held to near-linear growth (`overloads`): a call of an
 /// overloaded name checks each of its arguments once, whatever the number of candidates, and
@@ -1090,6 +1091,39 @@ fn object_expressions(n: usize) -> String {
     source.push_str(
         "fun main() {\n    val m = Model(0)\n    println(make0(m, 1).twice(2) + sam0(3).apply(1))\n}\n",
     );
+    source
+}
+
+/// `n` functions each with a `try` / `catch` / `finally` expression, capturing a `var`,
+/// containing an early `return`, one catch reading its bound exception and one catch ignoring its
+/// parameter (D9 of `exceptions-surface`): every stage must grow linearly in `n`.
+fn try_blocks(n: usize) -> String {
+    let mut source = String::from(
+        "import /prism/core\nimport /prism/core/exceptions\n\
+         fun step(x: Int): Int {\n    if (x < 0) throw IllegalArgumentException(\"neg\")\n    return x + 1\n}\n",
+    );
+    for i in 0..n {
+        writeln!(
+            source,
+            "fun t{i}(x: Int): Int {{\n\
+             \x20   var acc = {i}\n\
+             \x20   val v = try {{\n\
+             \x20       if (x == 0) return acc\n\
+             \x20       acc += step(x)\n\
+             \x20       acc\n\
+             \x20   }} catch (e: IllegalArgumentException) {{\n\
+             \x20       (e.message ?: \"\").length\n\
+             \x20   }} catch (e: ArithmeticException) {{\n\
+             \x20       -1\n\
+             \x20   }} finally {{\n\
+             \x20       acc += 1\n\
+             \x20   }}\n\
+             \x20   return v + acc\n\
+             }}"
+        )
+        .unwrap();
+    }
+    source.push_str("fun main() {\n    println(t0(1))\n}\n");
     source
 }
 
@@ -3091,6 +3125,7 @@ fn shapes() -> Vec<Shape> {
         shape("collection-classes", true, SIZES, collection_classes),
         shape("collection-operators", true, SIZES, collection_operators),
         shape("object-expressions", true, SIZES, object_expressions),
+        shape("try-blocks", true, SIZES, try_blocks),
         shape("hierarchy-depth", true, HIERARCHY_DEPTHS, hierarchy_depth),
         shape("nested-receivers", true, CALL_DEPTHS, nested_receivers),
         shape("object-descriptors", true, SIZES, object_descriptors),
@@ -3180,6 +3215,14 @@ fn text_abis() -> &'static [prism_abi::FileAbi] {
             .filter(|path| path.starts_with("prism/text/"))
             .collect();
         prism_cli::library_abis(&files).unwrap_or_else(|error| panic!("{}", error.render()))
+    })
+}
+
+fn exceptions_abis() -> &'static [prism_abi::FileAbi] {
+    static ABIS: std::sync::OnceLock<Vec<prism_abi::FileAbi>> = std::sync::OnceLock::new();
+    ABIS.get_or_init(|| {
+        prism_cli::library_abis(&["prism/core/exceptions"])
+            .unwrap_or_else(|error| panic!("{}", error.render()))
     })
 }
 
@@ -3393,6 +3436,12 @@ fn compile(program: &Generated, compiled: bool) -> [Option<Cost>; 11] {
         // A program using the string library sees its files' ABIs, as for the toolkit.
         if source.contains("import /prism/text/") {
             for abi in text_abis() {
+                checker.ingest_file_abi(abi);
+            }
+        }
+        // A program using the exception classes sees `/prism/core/exceptions`'s ABI.
+        if source.contains("import /prism/core/exceptions") {
+            for abi in exceptions_abis() {
                 checker.ingest_file_abi(abi);
             }
         }

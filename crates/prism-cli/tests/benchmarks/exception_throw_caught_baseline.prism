@@ -1,0 +1,16 @@
+import /prism/core
+import /prism/core/exceptions
+
+fun makeErr(flag: Boolean): IllegalStateException? {
+    if (flag) return IllegalStateException()
+    return null
+}
+
+fun main() {
+    var acc = 0
+    for (i in 0..<1000000) {
+        val e = makeErr(true)
+        if (e != null) acc += 1
+    }
+    println(acc)
+}

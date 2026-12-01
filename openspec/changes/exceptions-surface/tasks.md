@@ -20,12 +20,12 @@ Each group is one commit or a few, green on its own (`cargo fmt --all -- --check
 - [x] 4.1 The second outlining, the pending exit or error, a `finally` that exits or throws
 
 ## 5. Messages and helpers
-- [ ] 5.1 Reports and messages in Kotlin's form (D5); the scenarios of `execution` that quote the old texts edited in place
-- [ ] 5.2 `/prism/core/preconditions.prism` and `use` (D7), with their flow facts
+- [x] 5.1 Reports and messages in Kotlin's form (D5); the scenarios of `execution` that quote the old texts edited in place
+- [x] 5.2 `/prism/core/preconditions.prism` and `use` (D7), with their flow facts
 
 ## 6. Against Kotlin
-- [ ] 6.1 `crates/prism-cli/tests/exception_programs.rs`: generated programs that throw, catch, rethrow and exit through `finally` at every boundary, with their Kotlin rendering; 2,000 run under Kotlin offline and compared line by line
-- [ ] 6.2 Error injection inside `try` bodies and handlers over the fixtures
+- [x] 6.1 `crates/prism-cli/tests/exception_programs.rs`: generated programs that throw, catch, rethrow and exit through `finally` at every boundary, with their Kotlin rendering; 2,000 run under Kotlin offline and compared line by line
+- [x] 6.2 Error injection inside `try` bodies and handlers over the fixtures
 
 ## 7. Measurements
-- [ ] 7.1 D9's table in `design.md`; the shape `try-blocks`; the guide's page
+- [x] 7.1 D9's table in `design.md`; the shape `try-blocks`; the guide's page

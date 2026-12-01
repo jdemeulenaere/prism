@@ -1,0 +1,16 @@
+import /prism/core
+import /prism/core/exceptions
+
+fun work(x: Int): Int = x + 1
+
+fun main() {
+    var acc = 0
+    for (i in 0..<10000000) {
+        acc = try {
+            work(acc)
+        } catch (e: IllegalStateException) {
+            -1
+        }
+    }
+    println(acc)
+}

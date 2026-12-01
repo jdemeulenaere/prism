@@ -1,0 +1,13 @@
+import /prism/core
+
+fun work(x: Int): Int = x + 1
+
+fun main() {
+    var acc = 0
+    try {
+        acc = work(acc)
+    } finally {
+        acc += 1
+    }
+    println(acc)
+}

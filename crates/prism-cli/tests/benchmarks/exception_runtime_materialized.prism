@@ -1,0 +1,16 @@
+import /prism/core
+import /prism/core/exceptions
+
+fun divide(a: Int, b: Int): Int = a / b
+
+fun main() {
+    var acc = 0
+    for (i in 0..<10000) {
+        acc += try {
+            divide(1, 0)
+        } catch (e: ArithmeticException) {
+            if (e.message != null) 1 else 0
+        }
+    }
+    println(acc)
+}
