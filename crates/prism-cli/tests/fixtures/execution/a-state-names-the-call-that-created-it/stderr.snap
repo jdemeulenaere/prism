@@ -5,4 +5,4 @@ allocation check: objects still live at exit: 3
   prism/compose/runtime/snapshot_mutation_policy::StructuralEqualityPolicy, created at prism/compose/runtime/snapshot_mutation_policy.prism:33:17: 1
   prism/compose/runtime/state::SnapshotMutableStateImpl, created at main.prism:9:28: 1
 allocation check: reference cycles: 1
-  main::Model (main.prism:9:13) -> main::Model (main.prism:9:13)
+  main::Model (main.prism:9:13) .me -> main::Model (main.prism:9:13)

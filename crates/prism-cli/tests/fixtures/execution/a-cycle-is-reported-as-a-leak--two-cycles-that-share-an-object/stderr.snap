@@ -2,4 +2,4 @@ allocation check: allocations still live at exit: 5 (200 bytes)
 allocation check: objects still live at exit: 5
   main::Node, created at main.prism:10:36: 5
 allocation check: reference cycles: 1
-  main::Node (main.prism:10:36) -> main::Node (main.prism:10:36) -> main::Node (main.prism:10:36) -> main::Node (main.prism:10:36)
+  main::Node (main.prism:10:36) .first -> main::Node (main.prism:10:36) .first -> main::Node (main.prism:10:36) .first -> main::Node (main.prism:10:36)

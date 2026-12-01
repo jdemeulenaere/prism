@@ -90,6 +90,7 @@ fn artifact(unit: &str, fingerprint: [u8; 32]) -> UnitArtifact {
         offset_cells: Vec::new(),
         base_cells: Vec::new(),
         sized_descriptors: Vec::new(),
+        trace_tables: Vec::new(),
     }
 }
 

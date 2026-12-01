@@ -317,6 +317,8 @@ pub(crate) struct BuildRequest<'a> {
     pub running: Option<&'a BuildPlan>,
     /// The precompiled library, or `None` to compile every library file.
     pub image: Option<&'a LibraryImage>,
+    /// Whether to emit property/capture name metadata beside descriptors (D4 of `cycle-reports`).
+    pub emit_trace_fields: bool,
 }
 
 /// One unit a build defines, with its artifact.
@@ -396,9 +398,16 @@ pub(crate) fn build_program(
         kept,
         running,
         image,
+        emit_trace_fields,
     } = request;
-    let (graph, cache, running) = (*graph, *cache, *running);
+    let (graph, cache, running, emit_trace_fields) = (*graph, *cache, *running, *emit_trace_fields);
+    linker.set_emit_trace_fields(emit_trace_fields);
     let target = prism_codegen::isa::target_identity().map_err(WorkspaceError::Backend)?;
+    let code_target = if emit_trace_fields {
+        format!("{}\ntrace_fields=1", target)
+    } else {
+        target.clone()
+    };
     let image = image.filter(|image| image.is_for(&target));
     // A library file the precompiled library holds gives its Phase 1 from it, unparsed (D8 of
     // `precompiled-library`).
@@ -421,7 +430,7 @@ pub(crate) fn build_program(
                 Some((entry, _)) => (entry.key, entry.key),
                 None => {
                     let check_key = file_check_key(keys, graph, &abis, path);
-                    (check_key, keys.unit_key(&check_key, &target))
+                    (check_key, keys.unit_key(&check_key, &code_target))
                 }
             };
             (path, node, check_key, code_key)
@@ -552,7 +561,7 @@ pub(crate) fn build_program(
     let instances: Vec<InstanceState> = planned
         .into_iter()
         .map(|planned| {
-            let key = instance_code_key(keys, &planned, &mut hasher, &target);
+            let key = instance_code_key(keys, &planned, &mut hasher, &code_target);
             InstanceState { planned, key }
         })
         .collect();
@@ -951,6 +960,7 @@ pub fn compile_program_with(
             kept: &KeptFiles::default(),
             running: None,
             image: options.library_image,
+            emit_trace_fields: options.check_allocations || options.track_objects,
         },
         &mut linker,
     )?;

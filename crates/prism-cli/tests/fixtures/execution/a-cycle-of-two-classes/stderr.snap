@@ -3,4 +3,4 @@ allocation check: objects still live at exit: 2
   main::Child, created at main.prism:11:15: 1
   main::Parent, created at main.prism:10:13: 1
 allocation check: reference cycles: 1
-  main::Parent (main.prism:10:13) -> main::Child (main.prism:11:15) -> main::Parent (main.prism:10:13)
+  main::Parent (main.prism:10:13) .child -> main::Child (main.prism:11:15) .parent -> main::Parent (main.prism:10:13)

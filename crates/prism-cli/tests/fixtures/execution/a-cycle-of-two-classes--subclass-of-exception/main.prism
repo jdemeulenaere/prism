@@ -1,0 +1,12 @@
+// expect: ok
+// run: 102
+import /prism/core/exceptions
+
+class CyclicError(msg: String) : Exception(msg) {
+    var next: CyclicError? = null
+}
+
+fun main() {
+    val e = CyclicError("boom")
+    e.next = e
+}

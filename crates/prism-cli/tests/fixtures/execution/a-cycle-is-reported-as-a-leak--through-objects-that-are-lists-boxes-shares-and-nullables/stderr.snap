@@ -8,7 +8,7 @@ allocation check: objects still live at exit: 10
   main::Node, created at main.prism:18:36: 4
   prism/collections/array_list::ArrayList, created at prism/collections/vararg_list.prism:17:16: 1
 allocation check: reference cycles: 4
-  main::Node (main.prism:18:36) -> Any (main.prism:22:15) -> prism/collections/array_list::ArrayList (prism/collections/vararg_list.prism:17:16) -> WordArray (the runtime) -> main::Node (main.prism:18:36)
-  main::Node (main.prism:18:36) -> Heap<main::Holder> (main.prism:24:15) -> main::Node (main.prism:18:36)
-  main::Node (main.prism:18:36) -> Rc<main::Node> (main.prism:26:15) -> main::Node (main.prism:18:36)
-  main::Node (main.prism:18:36) -> Rc<main::Node>? (main.prism:28:15) -> main::Node (main.prism:18:36)
+  main::Node (main.prism:18:36) .inner -> Any (main.prism:22:15) -> prism/collections/array_list::ArrayList (prism/collections/vararg_list.prism:17:16) -> WordArray (the runtime) -> main::Node (main.prism:18:36)
+  main::Node (main.prism:18:36) .boxed -> Heap<main::Holder> (main.prism:24:15) -> main::Node (main.prism:18:36)
+  main::Node (main.prism:18:36) .twice -> Rc<main::Node> (main.prism:26:15) -> main::Node (main.prism:18:36)
+  main::Node (main.prism:18:36) .maybe -> Rc<main::Node>? (main.prism:28:15) -> main::Node (main.prism:18:36)

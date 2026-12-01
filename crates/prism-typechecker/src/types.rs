@@ -698,6 +698,7 @@ pub fn class_contents_from_abi(
         data,
         opaque: false,
         iteration_list,
+        weak_candidates: Vec::new(),
     };
     (fields, class)
 }
@@ -871,6 +872,7 @@ pub fn class_definition_from_abi(
                 data: None,
                 opaque: false,
                 iteration_list: None,
+                weak_candidates: Vec::new(),
             })
         }
         _ => None,

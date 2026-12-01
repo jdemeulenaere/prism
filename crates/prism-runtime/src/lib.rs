@@ -96,7 +96,8 @@ pub use kproperty::{kproperty_descriptor, KPROPERTY_DESCRIPTOR_SYMBOL};
 pub use object::{
     object_activity, object_report, prism_rt_object_allocate, prism_rt_object_allocate_zeroed,
     prism_rt_object_release, prism_rt_object_release_at, prism_rt_object_retain,
-    prism_rt_runtime_table, FRAME_CLOSURE_RETAINED_MESSAGE, OBJECT_THREAD_MESSAGE,
+    prism_rt_runtime_table, report_new_cycles, FRAME_CLOSURE_RETAINED_MESSAGE,
+    OBJECT_THREAD_MESSAGE,
 };
 pub use output::{
     finish, flush_output, format_bool, format_char, format_int, prism_rt_print_bool,

@@ -11,8 +11,8 @@ Each group is one commit or a few, green on its own, and ends with `app_frame_ti
 - [x] 2.2 Rust tests for what must look like an outside holder: a frame's value, a slot of the composition, a handler entry, a static, an untraced environment
 
 ## 3. Names and lines
-- [ ] 3.1 Property names beside descriptors in runs with the report on (D4); the code key's switch
-- [ ] 3.2 The lines of D3, the help's choice of property, each cycle once
+- [x] 3.1 Property names beside descriptors in runs with the report on (D4); the code key's switch
+- [x] 3.2 The lines of D3, the help's choice of property, each cycle once
 
 ## 4. The session
 - [ ] 4.1 The idle trigger and the on-demand line (D2) in `prism run --watch` and checked runs of apps; no pass without activity

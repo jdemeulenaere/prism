@@ -17,7 +17,9 @@
 //! size, alignment and type fingerprint ([`ValueRecord`]). Each function with a slot records the
 //! contract of its code ([`crate::contract`]), which decides whether a reload repoints its slot.
 
-use crate::artifact::{BaseCell, ClassLayout, OffsetCell, SizedDescriptor, ValueRecord};
+use crate::artifact::{
+    BaseCell, ClassLayout, OffsetCell, SizedDescriptor, TraceTableRecord, ValueRecord,
+};
 use crate::contract::{accessor_contract, slot_contract, TypeFingerprints};
 use crate::error::BackendError;
 use crate::glue::{GlueKind, GlueTable};
@@ -78,6 +80,9 @@ pub struct CodeUnit {
     pub base_cells: Vec<(DataId, BaseCell)>,
     /// The descriptors whose size the linker writes, in order of their names.
     pub sized_descriptors: Vec<SizedDescriptor>,
+    /// The `TraceFieldTable` data objects emitted for the unit's classes when cycle reporting
+    /// is enabled (D4 of `cycle-reports`). Empty when off.
+    pub trace_tables: Vec<TraceTableRecord>,
     /// The ids of the classes and interfaces the unit's code and tables hold, with their
     /// types' names, in id order (D7 of `interfaces-and-inheritance`).
     pub type_claims: Vec<(u64, String)>,
@@ -115,6 +120,18 @@ impl CodeUnit {
         name: &str,
         module: &mut M,
     ) -> Result<CodeUnit, BackendError> {
+        Self::lower_named_with(file, name, module, false)
+    }
+
+    /// [`CodeUnit::lower_named`] with an explicit switch for emitting property/capture name
+    /// metadata beside descriptors (`emit_trace_fields`, D4 of `cycle-reports`). When `false`,
+    /// zero metadata bytes are emitted.
+    pub fn lower_named_with<M: Module>(
+        file: &MirFile,
+        name: &str,
+        module: &mut M,
+        emit_trace_fields: bool,
+    ) -> Result<CodeUnit, BackendError> {
         // The backend compiles composed MIR alone (D20 of `compose-transform`).
         if !file.phase.is_composed() {
             return Err(BackendError::new(format!(
@@ -122,7 +139,7 @@ impl CodeUnit {
                 file.module
             )));
         }
-        let mut context = UnitContext::new(file, name, module)?;
+        let mut context = UnitContext::new(file, name, module, emit_trace_fields)?;
         let mut builder_context = FunctionBuilderContext::new();
         let mut functions = Vec::new();
         for (body_id, body) in file.bodies.iter() {
@@ -219,6 +236,9 @@ impl CodeUnit {
                 for kind in [GlueKind::Drop, GlueKind::Trace] {
                     functions.push(context.class_glue_function(&id, kind, &mut builder_context)?);
                 }
+                if context.emit_trace_fields {
+                    context.define_class_trace_table(&id)?;
+                }
             }
             // The `equals`, `hashCode` and `toString` of the data classes the file declares,
             // generated from their layouts (D2 of `data-enum-sealed`).
@@ -245,6 +265,8 @@ impl CodeUnit {
         base_cells.sort_by(|a, b| a.1.name.cmp(&b.1.name));
         let mut sized_descriptors = std::mem::take(&mut context.sized_descriptors);
         sized_descriptors.sort_by(|a, b| a.name.cmp(&b.name));
+        let mut trace_tables = std::mem::take(&mut context.trace_tables);
+        trace_tables.sort_by(|a, b| a.class.cmp(&b.class));
         let type_claims = std::mem::take(&mut context.type_claims)
             .into_iter()
             .collect();
@@ -262,8 +284,23 @@ impl CodeUnit {
             offset_cells,
             base_cells,
             sized_descriptors,
+            trace_tables,
         })
     }
+}
+
+/// Strips synthetic suffixes (`#delegate`, `@capture`, `#delegate@capture`, `@super`,
+/// `this@outer<n>`) from stored field/capture names for cycle-report paths (D3/D4 of
+/// `cycle-reports`).
+fn display_field_name(raw: &str) -> &str {
+    if raw.starts_with("this@outer") {
+        return "this";
+    }
+    raw.strip_suffix("#delegate@capture")
+        .or_else(|| raw.strip_suffix("@capture"))
+        .or_else(|| raw.strip_suffix("#delegate"))
+        .or_else(|| raw.strip_suffix("@super"))
+        .unwrap_or(raw)
 }
 
 /// Kotlin's `String.hashCode()` of `text`: `31 * h + unit` over its UTF-16 units.
@@ -474,6 +511,15 @@ pub(crate) struct UnitContext<'m, M: Module> {
     function_types: HashMap<Type, FunctionTypeInfo>,
     /// Number of function-type fingerprint data symbols defined so far.
     function_fingerprints: usize,
+    /// Whether to emit [`prism_object::TraceFieldTable`] property/capture metadata beside
+    /// descriptors (D4 of `cycle-reports`).
+    emit_trace_fields: bool,
+    /// Cached `TraceFieldTable` data ids for classes declared in this file.
+    class_trace_tables: HashMap<NominalId, Option<DataId>>,
+    /// Metadata records for class `TraceFieldTable`s exported to the linker.
+    trace_tables: Vec<TraceTableRecord>,
+    /// Deduplicated static UTF-8 name blobs for `TraceField::name`.
+    field_name_data: HashMap<String, DataId>,
 }
 
 #[derive(Clone, Copy)]
@@ -485,7 +531,12 @@ struct FunctionTypeInfo {
 }
 
 impl<'m, M: Module> UnitContext<'m, M> {
-    fn new(file: &'m MirFile, unit_name: &str, module: &'m mut M) -> Result<Self, BackendError> {
+    fn new(
+        file: &'m MirFile,
+        unit_name: &str,
+        module: &'m mut M,
+        emit_trace_fields: bool,
+    ) -> Result<Self, BackendError> {
         let pointer = module.target_config().pointer_type();
         let call_conv = module.target_config().default_call_conv;
         let name = format!("{}.prism", file.module);
@@ -528,6 +579,10 @@ impl<'m, M: Module> UnitContext<'m, M> {
             type_ids: Vec::new(),
             function_types: HashMap::new(),
             function_fingerprints: 0,
+            emit_trace_fields,
+            class_trace_tables: HashMap::new(),
+            trace_tables: Vec::new(),
+            field_name_data: HashMap::new(),
         };
         let id = context.define_bytes(&format!("{}#file", unit_name), name.as_bytes())?;
         context.file_name = (id, name.len());
@@ -1402,7 +1457,22 @@ impl<'m, M: Module> UnitContext<'m, M> {
                 });
             }
         }
-        let mut bytes = vec![0u8; prefix + DESCRIPTOR_SIZE + tables_size];
+        let trace_field_table = if self.emit_trace_fields && entries.trace {
+            match (&class, imported_class, ty) {
+                (Some(_), false, Type::Struct { id, .. }) => self.define_class_trace_table(id)?,
+                (None, false, Type::Struct { .. }) => {
+                    self.define_struct_trace_table(ty, &pending.symbol)?
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
+        if trace_field_table.is_some() {
+            flags |= prism_object::FIELD_NAMES_FLAG;
+        }
+        let trace_fields_tail = if trace_field_table.is_some() { 8 } else { 0 };
+        let mut bytes = vec![0u8; prefix + DESCRIPTOR_SIZE + tables_size + trace_fields_tail];
         {
             let descriptor = &mut bytes[prefix..prefix + DESCRIPTOR_SIZE];
             descriptor[DESCRIPTOR_SIZE_OFFSET..][..8].copy_from_slice(&size.to_le_bytes());
@@ -1512,6 +1582,10 @@ impl<'m, M: Module> UnitContext<'m, M> {
                 description.write_data_addr(offset as u32, table, 0);
             }
         }
+        if let Some(table_id) = trace_field_table {
+            let table = self.module.declare_data_in_data(table_id, &mut description);
+            description.write_data_addr(at(DESCRIPTOR_SIZE + tables_size), table, 0);
+        }
         self.module.define_data(pending.id, &description)?;
         Ok(())
     }
@@ -1561,7 +1635,17 @@ impl<'m, M: Module> UnitContext<'m, M> {
         if !cyclic {
             flags |= prism_runtime::NO_CYCLE_FLAG;
         }
-        let mut bytes = vec![0u8; closure::descriptor_size(record_count)];
+        let heap = environment.kind == EnvironmentKind::Allocated;
+        let trace_field_table = if self.emit_trace_fields && heap && cyclic && records.is_some() {
+            self.define_closure_trace_table(body, &symbol, &environment)?
+        } else {
+            None
+        };
+        if trace_field_table.is_some() {
+            flags |= prism_object::FIELD_NAMES_FLAG;
+        }
+        let trace_fields_tail = if trace_field_table.is_some() { 8 } else { 0 };
+        let mut bytes = vec![0u8; closure::descriptor_size(record_count) + trace_fields_tail];
         bytes[DESCRIPTOR_SIZE_OFFSET..][..8]
             .copy_from_slice(&u64::from(environment.size).to_le_bytes());
         bytes[DESCRIPTOR_ALIGNMENT_OFFSET..][..4]
@@ -1605,7 +1689,6 @@ impl<'m, M: Module> UnitContext<'m, M> {
             bytes[at..][..4].copy_from_slice(&record.kind.to_le_bytes());
             bytes[at + 4..][..4].copy_from_slice(&record.offset.to_le_bytes());
         }
-        let heap = environment.kind == EnvironmentKind::Allocated;
         let id =
             self.module
                 .declare_data(&descriptor_symbol(&symbol), Linkage::Local, false, false)?;
@@ -1668,9 +1751,278 @@ impl<'m, M: Module> UnitContext<'m, M> {
                 description.write_function_addr(offset as u32, entry);
             }
         }
+        if let Some(table_id) = trace_field_table {
+            let table = self.module.declare_data_in_data(table_id, &mut description);
+            description.write_data_addr(closure::descriptor_size(record_count) as u32, table, 0);
+        }
         self.module.define_data(id, &description)?;
         self.descriptors[body.index()] = Some(id);
         Ok(id)
+    }
+
+    /// Static read-only UTF-8 bytes of a field or capture name, deduplicated per unit.
+    fn field_name_data(&mut self, name: &str) -> Result<DataId, BackendError> {
+        if let Some(&id) = self.field_name_data.get(name) {
+            return Ok(id);
+        }
+        let index = self.field_name_data.len();
+        let symbol = format!("{}#field_name#{}", self.name, index);
+        let id = self.define_bytes(&symbol, name.as_bytes())?;
+        self.field_name_data.insert(name.to_string(), id);
+        Ok(id)
+    }
+
+    /// Maps a traced field type to its `TraceField` slot kind and optional `sub_trace` glue
+    /// function, matching `glue.rs::trace_value` exactly. Returns `None` when `ty` holds no
+    /// traced reference.
+    fn trace_slot_for_type(
+        &mut self,
+        ty: &Type,
+        is_class_property: bool,
+    ) -> Result<Option<(u32, Option<FuncId>)>, BackendError> {
+        if !crate::glue::needs_trace(ty, &self.file.types) {
+            return Ok(None);
+        }
+        let result = match ty {
+            Type::Rc(_) | Type::WordArray => (prism_object::TRACE_SLOT_POINTER, None),
+            Type::Fn { .. } => (
+                if is_class_property {
+                    prism_object::TRACE_SLOT_POINTER
+                } else {
+                    prism_object::TRACE_SLOT_FUNCTION_OUTSIDE
+                },
+                None,
+            ),
+            ty if ty.is_word() => (prism_object::TRACE_SLOT_WORD, None),
+            Type::Nullable(inner) if crate::representation::is_pointer(inner) => {
+                match inner.as_ref() {
+                    Type::Rc(_) | Type::WordArray => (prism_object::TRACE_SLOT_POINTER, None),
+                    Type::Fn { .. } => (
+                        if is_class_property {
+                            prism_object::TRACE_SLOT_POINTER
+                        } else {
+                            prism_object::TRACE_SLOT_FUNCTION_OUTSIDE
+                        },
+                        None,
+                    ),
+                    _ => {
+                        let sub = match self.glue(GlueKind::Trace, ty)? {
+                            Some(crate::glue::Glue::Generated(id)) => Some(id),
+                            _ => None,
+                        };
+                        (prism_object::TRACE_SLOT_GLUE, sub)
+                    }
+                }
+            }
+            _ => {
+                let sub = match self.glue(GlueKind::Trace, ty)? {
+                    Some(crate::glue::Glue::Generated(id)) => Some(id),
+                    _ => None,
+                };
+                (prism_object::TRACE_SLOT_GLUE, sub)
+            }
+        };
+        Ok(Some(result))
+    }
+
+    /// Emits a `TraceFieldTable` data object under `symbol` with optional `super_trace_slot`
+    /// relocation and `fields` records.
+    fn emit_trace_field_table(
+        &mut self,
+        symbol: &str,
+        super_trace_slot: Option<DataId>,
+        fields: &[(String, u32, u32, Option<FuncId>)],
+    ) -> Result<DataId, BackendError> {
+        let header = prism_object::TRACE_FIELD_TABLE_HEADER_SIZE;
+        let rec_size = prism_object::TRACE_FIELD_SIZE;
+        let mut bytes = vec![0u8; header + rec_size * fields.len()];
+        bytes[prism_object::TRACE_FIELD_TABLE_FIELD_COUNT_OFFSET..][..4]
+            .copy_from_slice(&(fields.len() as u32).to_le_bytes());
+        for (i, (name, offset, flags, _)) in fields.iter().enumerate() {
+            let at = header + rec_size * i;
+            bytes[at + 8..][..8].copy_from_slice(&(name.len() as u64).to_le_bytes());
+            bytes[at + 16..][..4].copy_from_slice(&offset.to_le_bytes());
+            bytes[at + 20..][..4].copy_from_slice(&flags.to_le_bytes());
+        }
+        let id = self
+            .module
+            .declare_data(symbol, Linkage::Local, false, false)?;
+        let mut description = DataDescription::new();
+        description.define(bytes.into_boxed_slice());
+        description.set_align(8);
+        if let Some(slot_id) = super_trace_slot {
+            let slot_ref = self.module.declare_data_in_data(slot_id, &mut description);
+            description.write_data_addr(
+                prism_object::TRACE_FIELD_TABLE_SUPER_TRACE_SLOT_OFFSET as u32,
+                slot_ref,
+                0,
+            );
+        }
+        for (i, (name, _, _, sub_trace)) in fields.iter().enumerate() {
+            let at = header + rec_size * i;
+            if !name.is_empty() {
+                let name_id = self.field_name_data(name)?;
+                let name_ref = self.module.declare_data_in_data(name_id, &mut description);
+                description.write_data_addr(at as u32, name_ref, 0);
+            }
+            if let Some(func_id) = *sub_trace {
+                let func_ref = self.module.declare_func_in_data(func_id, &mut description);
+                description.write_function_addr((at + 24) as u32, func_ref);
+            }
+        }
+        self.module.define_data(id, &description)?;
+        Ok(id)
+    }
+
+    /// Emits (once per class) the `TraceFieldTable` of a class declared in this file, collecting
+    /// all traced fields across its same-unit superclass chain and linking to its foreign base
+    /// class if any (D4 of `cycle-reports`).
+    fn define_class_trace_table(&mut self, id: &NominalId) -> Result<Option<DataId>, BackendError> {
+        if let Some(&cached) = self.class_trace_tables.get(id) {
+            return Ok(cached);
+        }
+        // Walk same-unit ancestors outermost-first.
+        let mut chain = Vec::new();
+        let mut current = Some(id.clone());
+        while let Some(class_id) = current {
+            if self.file.types.is_imported_class(&class_id) {
+                break;
+            }
+            chain.push(class_id.clone());
+            current = self.file.types.superclass(&class_id).cloned();
+        }
+        chain.reverse();
+        let foreign_base = self.file.types.foreign_base(id);
+
+        let mut specs: Vec<(String, u32, u32, Option<FuncId>)> = Vec::new();
+        for ancestor in &chain {
+            let layout = self
+                .layouts
+                .layout(&Type::plain_struct(ancestor.clone()))
+                .map_err(|construct| {
+                    BackendError::new(format!(
+                        "no layout for {}::{}: {}",
+                        ancestor.module,
+                        ancestor.name,
+                        construct.description()
+                    ))
+                })?;
+            let Shape::Struct { fields } = &layout.shape else {
+                continue;
+            };
+            let fields = fields.clone();
+            let weak_candidates = self
+                .file
+                .types
+                .class(ancestor)
+                .map(|c| c.weak_candidates.clone())
+                .unwrap_or_default();
+            for (index, field) in fields.iter().enumerate() {
+                if let Some((slot_kind, sub_trace)) = self.trace_slot_for_type(&field.ty, true)? {
+                    let mut flags = slot_kind;
+                    if weak_candidates.get(index).copied().unwrap_or(false) {
+                        flags |= prism_object::TRACE_FIELD_NULLABLE_REF;
+                    }
+                    let display = display_field_name(&field.name).to_string();
+                    specs.push((display, field.offset, flags, sub_trace));
+                }
+            }
+        }
+
+        if specs.is_empty() && foreign_base.is_none() {
+            self.class_trace_tables.insert(id.clone(), None);
+            return Ok(None);
+        }
+        let super_trace_slot = match &foreign_base {
+            Some(base) => {
+                let sym = crate::glue::class_glue_symbol(base, GlueKind::Trace);
+                Some(self.slot(&sym)?)
+            }
+            None => None,
+        };
+        let table_symbol = format!("{}#trace_fields({}::{})", self.name, id.module, id.name);
+        let data_id = self.emit_trace_field_table(&table_symbol, super_trace_slot, &specs)?;
+        self.trace_tables.push(TraceTableRecord {
+            class: format!("{}::{}", id.module, id.name),
+            name: table_symbol,
+            base: foreign_base.map(|b| format!("{}::{}", b.module, b.name)),
+        });
+        self.class_trace_tables.insert(id.clone(), Some(data_id));
+        Ok(Some(data_id))
+    }
+
+    /// Emits the `TraceFieldTable` of a non-class struct descriptor (`Rc<Struct>`).
+    fn define_struct_trace_table(
+        &mut self,
+        ty: &Type,
+        descriptor_symbol: &str,
+    ) -> Result<Option<DataId>, BackendError> {
+        let layout = self.layouts.layout(ty).map_err(|construct| {
+            BackendError::new(format!("no layout for {}: {}", ty, construct.description()))
+        })?;
+        let Shape::Struct { fields } = &layout.shape else {
+            return Ok(None);
+        };
+        let fields = fields.clone();
+        let mut specs: Vec<(String, u32, u32, Option<FuncId>)> = Vec::new();
+        for field in &fields {
+            if let Some((slot_kind, sub_trace)) = self.trace_slot_for_type(&field.ty, false)? {
+                let display = display_field_name(&field.name).to_string();
+                specs.push((display, field.offset, slot_kind, sub_trace));
+            }
+        }
+        if specs.is_empty() {
+            return Ok(None);
+        }
+        let table_symbol = format!("{}#trace_fields", descriptor_symbol);
+        let data_id = self.emit_trace_field_table(&table_symbol, None, &specs)?;
+        Ok(Some(data_id))
+    }
+
+    /// Emits the `TraceFieldTable` of a described heap closure, matching `prism_rt_closure_trace`
+    /// capture-for-capture and marking `this`-captures with [`prism_object::TRACE_FIELD_THIS_CAPTURE`].
+    fn define_closure_trace_table(
+        &mut self,
+        body: BodyId,
+        closure_symbol: &str,
+        environment: &EnvironmentLayout,
+    ) -> Result<Option<DataId>, BackendError> {
+        use prism_runtime::closure;
+        let Some(records) = environment.records.as_ref() else {
+            return Ok(None);
+        };
+        let mir_body = &self.file.bodies[body];
+        let mut specs: Vec<(String, u32, u32, Option<FuncId>)> = Vec::new();
+        for record in records {
+            let slot_kind = match record.kind {
+                closure::CAPTURE_STRING | closure::CAPTURE_OBJECT | closure::CAPTURE_FUNCTION => {
+                    prism_object::TRACE_SLOT_POINTER
+                }
+                closure::CAPTURE_WORD => prism_object::TRACE_SLOT_WORD,
+                _ => continue,
+            };
+            let raw_name = environment
+                .captures
+                .iter()
+                .position(|c| c.offset == record.offset)
+                .and_then(|index| {
+                    let local = prism_mir::LocalId((mir_body.argument_count + 1 + index) as u32);
+                    mir_body.locals[local].name.as_deref()
+                })
+                .unwrap_or("");
+            let display = display_field_name(raw_name);
+            let mut flags = slot_kind;
+            if display == "this" {
+                flags |= prism_object::TRACE_FIELD_THIS_CAPTURE;
+            }
+            specs.push((display.to_string(), record.offset, flags, None));
+        }
+        if specs.is_empty() {
+            return Ok(None);
+        }
+        let table_symbol = format!("{}#trace_fields", closure_symbol);
+        let data_id = self.emit_trace_field_table(&table_symbol, None, &specs)?;
+        Ok(Some(data_id))
     }
 
     /// Cached canonical display name and 32-byte fingerprint for a function type (D1, D8 of

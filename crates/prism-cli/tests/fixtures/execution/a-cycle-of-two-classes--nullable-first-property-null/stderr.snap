@@ -1,0 +1,8 @@
+allocation check: allocations still live at exit: 5 (248 bytes)
+allocation check: objects still live at exit: 5
+  WordArray, made by the runtime: 1
+  main::Comment, created at main.prism:12:16: 1
+  main::Comment, created at main.prism:13:17: 1
+  prism/collections/array_list::ArrayList, created at prism/collections/mutable_list_of.prism:21:12: 2
+allocation check: reference cycles: 1
+  main::Comment (main.prism:12:16) .replies -> prism/collections/array_list::ArrayList (prism/collections/mutable_list_of.prism:21:12) -> WordArray (the runtime) -> main::Comment (main.prism:13:17) .parent -> main::Comment (main.prism:12:16)

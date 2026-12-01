@@ -64,13 +64,15 @@ use prism_object::{
     VARIABLE_KIND_STRING, VARIABLE_SIZE_FLAG,
 };
 use prism_object::{
-    reference_count, Location, ObjectHeader, RuntimeTable, TypeDescriptor, BOX_FLAG,
-    DESTROYING_BIT, DESTROYING_COUNT_WORD, FRAME_BIT, HEADER_SIZE, NEW_COUNT_WORD,
-    NEW_PART_COUNT_WORD, OBJECT_ALIGNMENT, OBJECT_LAYOUT_VERSION, ONE_REFERENCE, PART_BIT,
-    PART_FLAG, RUNTIME_TABLE_VERSION, STATIC_BIT,
+    reference_count, trace_field_table, Location, ObjectHeader, RuntimeTable, TraceField,
+    TraceFieldTable, TypeDescriptor, BOX_FLAG, DESTROYING_BIT, DESTROYING_COUNT_WORD, FRAME_BIT,
+    HEADER_SIZE, NEW_COUNT_WORD, NEW_PART_COUNT_WORD, OBJECT_ALIGNMENT, OBJECT_LAYOUT_VERSION,
+    ONE_REFERENCE, PART_BIT, PART_FLAG, RUNTIME_TABLE_VERSION, STATIC_BIT,
+    TRACE_FIELD_NULLABLE_REF, TRACE_FIELD_THIS_CAPTURE, TRACE_SLOT_FUNCTION_OUTSIDE,
+    TRACE_SLOT_GLUE, TRACE_SLOT_KIND_MASK, TRACE_SLOT_POINTER, TRACE_SLOT_WORD,
 };
 use std::cell::Cell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -107,6 +109,7 @@ impl Hasher for PointerHasher {
 }
 
 pub(crate) type PointerMap<V> = HashMap<usize, V, BuildHasherDefault<PointerHasher>>;
+pub(crate) type PointerSet = HashSet<usize, BuildHasherDefault<PointerHasher>>;
 
 /// The destruction state of a thread: whether an object is being destroyed on it, and the
 /// objects waiting to be, first in, first out, linked through their count words.
@@ -817,6 +820,9 @@ struct ObjectTable {
     /// For each object foreign code holds through the table's `hold`, each holder's label and
     /// how many references it holds.
     held: Option<PointerMap<Vec<(String, usize)>>>,
+    /// Addresses of objects already reported in a live/session cycle report (D3 of
+    /// `cycle-reports`), cleared when each object is freed or a new run starts.
+    reported: Option<PointerSet>,
 }
 
 static OBJECTS: Mutex<ObjectTable> = Mutex::new(ObjectTable {
@@ -824,6 +830,7 @@ static OBJECTS: Mutex<ObjectTable> = Mutex::new(ObjectTable {
     made: 0,
     activity: 0,
     held: None,
+    reported: None,
 });
 
 fn with_objects<T>(f: impl FnOnce(&mut ObjectTable) -> T) -> T {
@@ -843,6 +850,9 @@ pub(crate) fn clear_objects() {
         }
         if let Some(held) = &mut objects.held {
             held.clear();
+        }
+        if let Some(reported) = &mut objects.reported {
+            reported.clear();
         }
         objects.made = 0;
         objects.activity = 0;
@@ -913,6 +923,9 @@ fn forget_object(reference: *mut u8) {
         // that a later object at the same address does not inherit them.
         if let Some(held) = &mut objects.held {
             held.remove(&(reference as usize));
+        }
+        if let Some(reported) = &mut objects.reported {
+            reported.remove(&(reference as usize));
         }
     })
 }
@@ -1120,15 +1133,114 @@ fn push_groups(groups: &[(String, usize)], lines: &mut Vec<String>) {
     }
 }
 
+/// Context passed to [`collect_field_reference`] while tracing a single named [`TraceField`].
+struct FieldCollect<'a> {
+    found: &'a mut Vec<(usize, *const TraceField)>,
+    field: *const TraceField,
+}
+
+/// Visitor used while walking a [`TraceFieldTable`]: records each visited reference alongside
+/// the [`TraceField`] whose slot produced it.
+unsafe extern "C" fn collect_field_reference(context: *mut u8, reference: *mut u8) {
+    let collect = &mut *(context as *mut FieldCollect<'_>);
+    collect.found.push((reference as usize, collect.field));
+}
+
+/// Walks a [`TraceFieldTable`] (and its superclass chain or fallback trace slot) for the live
+/// object at `object_ref`, pushing `(target_reference, field_metadata)` into `found` in exact
+/// trace order.
+unsafe fn walk_trace_table(
+    object_ref: usize,
+    table: *const TraceFieldTable,
+    found: &mut Vec<(usize, *const TraceField)>,
+) {
+    let record = &*table;
+    if !record.super_table.is_null() {
+        walk_trace_table(object_ref, record.super_table, found);
+    } else if !record.super_trace_slot.is_null() {
+        let entry = *record.super_trace_slot;
+        if entry != 0 {
+            let trace: prism_object::TraceEntry = std::mem::transmute(entry);
+            let mut raw = Vec::new();
+            trace(
+                object_ref as *const u8,
+                collect_reference,
+                &mut raw as *mut Vec<usize> as *mut u8,
+            );
+            for reference in raw {
+                found.push((reference, std::ptr::null()));
+            }
+        }
+    }
+    let base = (object_ref as *const u8).add(record.base_offset as usize);
+    for field in record.fields() {
+        let field_ptr: *const TraceField = field;
+        let address = base.add(field.offset as usize);
+        match field.flags & TRACE_SLOT_KIND_MASK {
+            TRACE_SLOT_POINTER => {
+                let ptr = *(address as *const *mut u8);
+                if !ptr.is_null() {
+                    found.push((ptr as usize, field_ptr));
+                }
+            }
+            TRACE_SLOT_WORD => {
+                let word = *(address as *const u64);
+                let mut ctx = FieldCollect {
+                    found,
+                    field: field_ptr,
+                };
+                crate::word::prism_rt_word_trace(
+                    word,
+                    collect_field_reference,
+                    &mut ctx as *mut FieldCollect<'_> as *mut u8,
+                );
+            }
+            TRACE_SLOT_FUNCTION_OUTSIDE => {
+                let ptr = *(address as *const *mut u8);
+                let mut ctx = FieldCollect {
+                    found,
+                    field: field_ptr,
+                };
+                crate::function_value::prism_rt_trace_function_outside(
+                    ptr,
+                    collect_field_reference,
+                    &mut ctx as *mut FieldCollect<'_> as *mut u8,
+                );
+            }
+            TRACE_SLOT_GLUE => {
+                if let Some(sub_trace) = field.sub_trace {
+                    let mut ctx = FieldCollect {
+                        found,
+                        field: field_ptr,
+                    };
+                    sub_trace(
+                        address,
+                        collect_field_reference,
+                        &mut ctx as *mut FieldCollect<'_> as *mut u8,
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// The references among live objects and D1's side-table reachability state: for each object, by
-/// its index in the order they were made, the indexes of the live objects it holds, in trace
-/// order, and whether the object is reachable from an outside root (`alive`). One array of
-/// targets and where each object's begin, so that a million objects cost two allocations. Writes
-/// no count word.
+/// its index in the order they were made, the indexes of the live objects it holds (and optional
+/// `TraceField` metadata per edge), in trace order, and whether the object is reachable from an
+/// outside root (`alive`). Writes no count word.
 struct Graph {
     starts: Vec<u32>,
     targets: Vec<u32>,
+    edge_fields: Vec<*const TraceField>,
     alive: Vec<bool>,
+}
+
+/// One unreachable reference cycle SCC found by D1: its first-made member index and all member
+/// indexes in the SCC.
+struct CycleComponent {
+    first: u32,
+    members: Vec<u32>,
 }
 
 impl Graph {
@@ -1141,9 +1253,11 @@ impl Graph {
         }
         let mut starts = Vec::with_capacity(count + 1);
         let mut targets = Vec::new();
+        let mut edge_fields: Vec<*const TraceField> = Vec::new();
         let mut inside = vec![0u64; count];
         let mut external_root = vec![false; count];
         let mut found: Vec<usize> = Vec::new();
+        let mut found_fields: Vec<(usize, *const TraceField)> = Vec::new();
         for (idx, object) in leaked.iter().enumerate() {
             starts.push(targets.len() as u32);
             // SAFETY: the object is live (and `DESTRUCTION.active` was checked false by the
@@ -1159,7 +1273,13 @@ impl Graph {
                         continue;
                     }
                 }
-                if let Some(trace) = (*object.descriptor).trace {
+                found_fields.clear();
+                let table = trace_field_table(object.descriptor);
+                if !table.is_null() {
+                    let _guard = TraceGuard::enter(object.reference);
+                    walk_trace_table(object.reference, table, &mut found_fields);
+                    drop(_guard);
+                } else if let Some(trace) = (*object.descriptor).trace {
                     found.clear();
                     let _guard = TraceGuard::enter(object.reference);
                     trace(
@@ -1168,25 +1288,30 @@ impl Graph {
                         &mut found as *mut Vec<usize> as *mut u8,
                     );
                     drop(_guard);
-                    // A reference to an object the check does not know (a static one, or one
-                    // made before the run) is no edge. An outside reference to a part closure
-                    // also retains the part closure's owner (D11 of `shared-function-values`), so
-                    // add an edge and inside-count to `owner` when the holder is not `owner`
-                    // itself; outside paths inside `owner` (such as an `Any?` or struct field
-                    // holding `owner`'s own part closure) visit `owner` directly from their trace
-                    // entry via `should_visit_part_owner`.
                     for &held in &found {
-                        if let Some(&target) = indexes.get(&held) {
-                            targets.push(target);
-                            inside[target as usize] += 1;
-                            let header = ObjectHeader::of(held as *mut u8);
-                            if (*header).count & PART_FLAG != 0 {
-                                let owner = *(held as *const usize);
-                                if owner != object.reference {
-                                    if let Some(&owner_index) = indexes.get(&owner) {
-                                        targets.push(owner_index);
-                                        inside[owner_index as usize] += 1;
-                                    }
+                        found_fields.push((held, std::ptr::null()));
+                    }
+                }
+                // A reference to an object the check does not know (a static one, or one
+                // made before the run) is no edge. An outside reference to a part closure
+                // also retains the part closure's owner (D11 of `shared-function-values`), so
+                // add an edge and inside-count to `owner` when the holder is not `owner`
+                // itself; outside paths inside `owner` (such as an `Any?` or struct field
+                // holding `owner`'s own part closure) visit `owner` directly from their trace
+                // entry via `should_visit_part_owner`.
+                for &(held, field) in &found_fields {
+                    if let Some(&target) = indexes.get(&held) {
+                        targets.push(target);
+                        edge_fields.push(field);
+                        inside[target as usize] += 1;
+                        let header = ObjectHeader::of(held as *mut u8);
+                        if (*header).count & PART_FLAG != 0 {
+                            let owner = *(held as *const usize);
+                            if owner != object.reference {
+                                if let Some(&owner_index) = indexes.get(&owner) {
+                                    targets.push(owner_index);
+                                    edge_fields.push(field);
+                                    inside[owner_index as usize] += 1;
                                 }
                             }
                         }
@@ -1224,6 +1349,7 @@ impl Graph {
         Graph {
             starts,
             targets,
+            edge_fields,
             alive,
         }
     }
@@ -1240,11 +1366,19 @@ impl Graph {
         &self.targets[start as usize..end as usize]
     }
 
-    /// The first-made object of each unreachable reference cycle, in order: each strongly
+    fn held_by_with_fields(&self, object: u32) -> (&[u32], &[*const TraceField]) {
+        let (start, end) = (
+            self.starts[object as usize] as usize,
+            self.starts[object as usize + 1] as usize,
+        );
+        (&self.targets[start..end], &self.edge_fields[start..end])
+    }
+
+    /// Each unreachable reference cycle SCC, ordered by its first-made object: each strongly
     /// connected component of two or more `!alive` objects, or one `!alive` object that holds
     /// itself, with the component each `!alive` object is in. Tarjan's algorithm with an
     /// explicit stack, so that a chain of a million objects does not overflow the stack.
-    fn cycles(&self) -> (Vec<u32>, Vec<u32>) {
+    fn cycles(&self) -> (Vec<CycleComponent>, Vec<u32>) {
         const UNSEEN: u32 = u32::MAX;
         let count = self.len();
         let mut index = vec![UNSEEN; count];
@@ -1256,7 +1390,7 @@ impl Graph {
         let mut visiting: Vec<(u32, u32)> = Vec::new();
         let mut next_index = 0u32;
         let mut components = 0u32;
-        let mut firsts = Vec::new();
+        let mut cycles = Vec::new();
         for root in 0..count as u32 {
             if self.alive[root as usize] || index[root as usize] != UNSEEN {
                 continue;
@@ -1291,41 +1425,43 @@ impl Graph {
                     continue;
                 }
                 // `object` is the root of a component: everything above it on the stack.
-                let mut size = 0;
+                let mut members = Vec::new();
                 let mut first = object;
                 loop {
                     let member = stack.pop().expect("the component's root is on the stack");
                     on_stack[member as usize] = false;
                     component[member as usize] = components;
                     first = first.min(member);
-                    size += 1;
+                    members.push(member);
                     if member == object {
                         break;
                     }
                 }
-                if size > 1 || self.held_by(object).contains(&object) {
-                    firsts.push(first);
+                if members.len() > 1 || self.held_by(object).contains(&object) {
+                    cycles.push(CycleComponent { first, members });
                 }
                 components += 1;
             }
         }
-        firsts.sort_unstable();
-        (firsts, component)
+        cycles.sort_unstable_by_key(|cycle| cycle.first);
+        (cycles, component)
     }
 
     /// A shortest path from `first` back to itself through objects of its component, following
-    /// references in trace order: the objects on it, `first` first.
-    fn shortest_cycle(&self, first: u32, component: &[u32]) -> Vec<u32> {
-        let mut parent: HashMap<u32, u32> = HashMap::new();
+    /// references in trace order: each step is `(node, edge_field_to_next)`, `first` first.
+    fn shortest_cycle(&self, first: u32, component: &[u32]) -> Vec<(u32, *const TraceField)> {
+        let mut parent: HashMap<u32, (u32, *const TraceField)> = HashMap::new();
         let mut queue = std::collections::VecDeque::from([first]);
         while let Some(object) = queue.pop_front() {
-            for &held in self.held_by(object) {
+            let (targets, fields) = self.held_by_with_fields(object);
+            for (&held, &field) in targets.iter().zip(fields.iter()) {
                 if held == first {
-                    let mut path = vec![object];
+                    let mut path = vec![(object, field)];
                     let mut at = object;
                     while at != first {
-                        at = parent[&at];
-                        path.push(at);
+                        let (prev, edge_field) = parent[&at];
+                        path.push((prev, edge_field));
+                        at = prev;
                     }
                     path.reverse();
                     return path;
@@ -1333,12 +1469,112 @@ impl Graph {
                 if component[held as usize] == component[first as usize]
                     && !parent.contains_key(&held)
                 {
-                    parent.insert(held, object);
+                    parent.insert(held, (object, field));
                     queue.push_back(held);
                 }
             }
         }
-        vec![first]
+        vec![(first, std::ptr::null())]
+    }
+
+    /// Total allocation bytes of `members` and every unreachable (`!alive`) object reachable
+    /// from them (D3: "B bytes with what they hold"). Uses `seen`/`stamp` to avoid O(N)
+    /// allocation per cycle.
+    fn retained_bytes(
+        &self,
+        members: &[u32],
+        leaked: &[Leaked],
+        seen: &mut [u32],
+        stamp: u32,
+    ) -> usize {
+        let mut stack: Vec<u32> = Vec::with_capacity(members.len());
+        let mut total = 0usize;
+        for &member in members {
+            if seen[member as usize] != stamp {
+                seen[member as usize] = stamp;
+                stack.push(member);
+            }
+        }
+        while let Some(node) = stack.pop() {
+            let object = &leaked[node as usize];
+            // SAFETY: every object in `leaked` is live with a valid descriptor.
+            let bytes = unsafe {
+                let desc = &*object.descriptor;
+                desc.object_alignment() + contents_size(object.reference as *const u8, desc)
+            };
+            total += bytes;
+            for &held in self.held_by(node) {
+                if !self.alive[held as usize] && seen[held as usize] != stamp {
+                    seen[held as usize] = stamp;
+                    stack.push(held);
+                }
+            }
+        }
+        total
+    }
+}
+
+/// Formats one shortest cycle path as `<Type> (<site>) [.<prop>] -> ...`, cut after
+/// [`REPORTED_PATH`] objects with ` -> ...`.
+fn format_cycle_path(leaked: &[Leaked], first: u32, path: &[(u32, *const TraceField)]) -> String {
+    let mut names: Vec<String> = path
+        .iter()
+        .take(REPORTED_PATH)
+        .map(|&(node, field)| {
+            let object = &leaked[node as usize];
+            let base = format!("{} ({})", object.name, object.site.place());
+            // SAFETY: `field` is null or points at immutable static descriptor metadata.
+            let prop = if field.is_null() {
+                ""
+            } else {
+                unsafe { (*field).name() }
+            };
+            if prop.is_empty() {
+                base
+            } else {
+                format!("{} .{}", base, prop)
+            }
+        })
+        .collect();
+    names.push(if path.len() > REPORTED_PATH {
+        "...".to_string()
+    } else {
+        let object = &leaked[first as usize];
+        format!("{} ({})", object.name, object.site.place())
+    });
+    names.join(" -> ")
+}
+
+/// Formats D3's `= help:` line for `path`, choosing the last nullable class/interface property
+/// or lambda `this`-capture in path order.
+fn format_help_line(leaked: &[Leaked], path: &[(u32, *const TraceField)]) -> String {
+    let mut chosen: Option<(u32, *const TraceField)> = None;
+    for &(node, field) in path {
+        if field.is_null() {
+            continue;
+        }
+        // SAFETY: `field` points at immutable static descriptor metadata.
+        let flags = unsafe { (*field).flags };
+        if flags & (TRACE_FIELD_NULLABLE_REF | TRACE_FIELD_THIS_CAPTURE) != 0 {
+            chosen = Some((node, field));
+        }
+    }
+    match chosen {
+        Some((_, field)) if unsafe { (*field).flags & TRACE_FIELD_THIS_CAPTURE != 0 } => {
+            "  = help: mark one reference of the cycle '@Weak', for example '@Weak { ... }', or clear it when the owner is done".to_string()
+        }
+        Some((node, field)) => {
+            // SAFETY: `field` points at immutable static descriptor metadata.
+            let prop = unsafe { (*field).name() };
+            let ty = &leaked[node as usize].name;
+            format!(
+                "  = help: mark one reference of the cycle '@Weak', for example '{}' of '{}', or clear it when the owner is done",
+                prop, ty
+            )
+        }
+        None => {
+            "  = help: mark one reference of the cycle '@Weak', or clear it when the owner is done".to_string()
+        }
     }
 }
 
@@ -1352,31 +1588,113 @@ fn cycle_lines(leaked: &[Leaked], lines: &mut Vec<String>) {
         return;
     }
     let graph = Graph::of(leaked);
-    let (firsts, component) = graph.cycles();
-    if firsts.is_empty() {
+    let (cycles, component) = graph.cycles();
+    if cycles.is_empty() {
         return;
     }
     lines.push(format!(
         "allocation check: reference cycles: {}",
-        firsts.len()
+        cycles.len()
     ));
-    let named = |object: u32| {
-        let object = &leaked[object as usize];
-        format!("{} ({})", object.name, object.site.place())
-    };
-    for &first in firsts.iter().take(REPORTED_CYCLES) {
-        let path = graph.shortest_cycle(first, &component);
-        let mut names: Vec<String> = path.iter().take(REPORTED_PATH).map(|o| named(*o)).collect();
-        names.push(if path.len() > REPORTED_PATH {
-            "...".to_string()
+    for cycle in cycles.iter().take(REPORTED_CYCLES) {
+        let path = graph.shortest_cycle(cycle.first, &component);
+        lines.push(format!(
+            "  {}",
+            format_cycle_path(leaked, cycle.first, &path)
+        ));
+    }
+    if cycles.len() > REPORTED_CYCLES {
+        lines.push(format!("  ... and {} more", cycles.len() - REPORTED_CYCLES));
+    }
+}
+
+/// Runs D1's side-table reachability pass over all tracked live objects and returns D3's
+/// formatted report for any newly unreachable reference cycles, remembering every reported
+/// object address until it is freed so each cycle is reported only once per session.
+///
+/// Frees nothing, writes no count word, and returns `None` when object tracking is off,
+/// destruction is active on this thread, or no new cycle is found.
+pub fn report_new_cycles() -> Option<String> {
+    if !tracking_objects() || DESTRUCTION.with(|destruction| destruction.active.get()) {
+        return None;
+    }
+    let (live, already_reported) = with_objects(|objects| {
+        let mut records: Vec<(&usize, &ObjectRecord)> =
+            objects.live.iter().flat_map(|live| live.iter()).collect();
+        records.sort_by_key(|(_, record)| record.ordinal);
+        let live: Vec<Leaked> = records
+            .into_iter()
+            .map(|(reference, record)| {
+                // SAFETY: a live object's descriptor and site are valid for the run.
+                let (name, site) = unsafe {
+                    (
+                        (*record.descriptor).name().to_string(),
+                        Site::of(record.site),
+                    )
+                };
+                Leaked {
+                    reference: *reference,
+                    descriptor: record.descriptor,
+                    name,
+                    site,
+                }
+            })
+            .collect();
+        let reported = objects.reported.clone().unwrap_or_default();
+        (live, reported)
+    });
+    if live.is_empty() {
+        return None;
+    }
+    let graph = Graph::of(&live);
+    let (cycles, component) = graph.cycles();
+    if cycles.is_empty() {
+        return None;
+    }
+    let mut blocks = Vec::new();
+    let mut newly_reported = Vec::new();
+    let mut seen = vec![0u32; live.len()];
+    let mut stamp = 0u32;
+    for cycle in &cycles {
+        let has_new = cycle
+            .members
+            .iter()
+            .any(|&member| !already_reported.contains(&live[member as usize].reference));
+        if !has_new {
+            continue;
+        }
+        stamp += 1;
+        let bytes = graph.retained_bytes(&cycle.members, &live, &mut seen, stamp);
+        let path = graph.shortest_cycle(cycle.first, &component);
+        let count = cycle.members.len();
+        let header = if count == 1 {
+            format!(
+                "cycle: 1 object that keeps itself alive ({} bytes with what it holds)",
+                bytes
+            )
         } else {
-            named(first)
-        });
-        lines.push(format!("  {}", names.join(" -> ")));
+            format!(
+                "cycle: {} objects that only each other keep alive ({} bytes with what it holds)",
+                count, bytes
+            )
+        };
+        let path_line = format!("  {}", format_cycle_path(&live, cycle.first, &path));
+        let help_line = format_help_line(&live, &path);
+        blocks.push(format!("{}\n{}\n{}", header, path_line, help_line));
+        for &member in &cycle.members {
+            newly_reported.push(live[member as usize].reference);
+        }
     }
-    if firsts.len() > REPORTED_CYCLES {
-        lines.push(format!("  ... and {} more", firsts.len() - REPORTED_CYCLES));
+    if blocks.is_empty() {
+        return None;
     }
+    with_objects(|objects| {
+        let reported = objects.reported.get_or_insert_with(PointerSet::default);
+        for address in newly_reported {
+            reported.insert(address);
+        }
+    });
+    Some(blocks.join("\n"))
 }
 
 #[cfg(test)]

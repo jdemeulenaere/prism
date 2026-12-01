@@ -1571,3 +1571,234 @@ fn d1_part_closures_exact_inside_counts() {
 
     prism_runtime::start(Vec::new(), false);
 }
+
+/// Task 3.2 (D3): `report_new_cycles` formats live/session cycle reports with object counts,
+/// retained bytes (including unreachable held leaves, excluding live shared objects), `.property`
+/// names, `@Weak` help selection (last nullable ref vs `@Weak { ... }` vs fallback), remembers
+/// reported addresses until freed, frees nothing, and writes no count word.
+#[test]
+fn d3_live_cycle_report_formatting_and_deduplication() {
+    use prism_object::{
+        TraceField, TraceFieldTable, FIELD_NAMES_FLAG, TRACE_FIELD_NULLABLE_REF,
+        TRACE_FIELD_THIS_CAPTURE, TRACE_SLOT_POINTER,
+    };
+
+    #[repr(C)]
+    struct NamedNodeDescriptor {
+        descriptor: TypeDescriptor,
+        fields_ptr: *const TraceFieldTable,
+    }
+    unsafe impl Sync for NamedNodeDescriptor {}
+    #[repr(C)]
+    struct SingleFieldTable {
+        header: TraceFieldTable,
+        fields: [TraceField; 2],
+    }
+
+    unsafe extern "C" fn trace_pair(
+        value: *const u8,
+        visit: prism_runtime::VisitFunction,
+        context: *mut u8,
+    ) {
+        let slots = value as *const *mut u8;
+        for i in 0..2 {
+            let p = *slots.add(i);
+            if !p.is_null() {
+                visit(context, p);
+            }
+        }
+    }
+    unsafe extern "C" fn drop_pair(value: *mut u8) {
+        let slots = value as *const *mut u8;
+        for i in 0..2 {
+            let p = *slots.add(i);
+            if !p.is_null() {
+                prism_rt_object_release(p);
+            }
+        }
+    }
+
+    static SITE_A: prism_runtime::Location = prism_runtime::Location::new("d3.prism", 10, 5);
+    static SITE_B: prism_runtime::Location = prism_runtime::Location::new("d3.prism", 11, 5);
+    static SITE_LEAF: prism_runtime::Location = prism_runtime::Location::new("d3.prism", 12, 5);
+
+    static LEAF_DESC: TypeDescriptor = TypeDescriptor {
+        flags: prism_runtime::NO_CYCLE_FLAG,
+        ..TypeDescriptor::new("main::Leaf", 16, 8, [81; 32])
+    };
+    static TABLE_A: SingleFieldTable = SingleFieldTable {
+        header: TraceFieldTable {
+            super_table: std::ptr::null(),
+            super_trace_slot: std::ptr::null(),
+            base_offset: 0,
+            field_count: 2,
+        },
+        fields: [
+            TraceField {
+                name: b"forward".as_ptr(),
+                name_length: 7,
+                offset: 0,
+                flags: TRACE_SLOT_POINTER | TRACE_FIELD_NULLABLE_REF,
+                sub_trace: None,
+            },
+            TraceField {
+                name: b"leaf".as_ptr(),
+                name_length: 4,
+                offset: 8,
+                flags: TRACE_SLOT_POINTER,
+                sub_trace: None,
+            },
+        ],
+    };
+    static TABLE_B: SingleFieldTable = SingleFieldTable {
+        header: TraceFieldTable {
+            super_table: std::ptr::null(),
+            super_trace_slot: std::ptr::null(),
+            base_offset: 0,
+            field_count: 2,
+        },
+        fields: [
+            TraceField {
+                name: b"parent".as_ptr(),
+                name_length: 6,
+                offset: 0,
+                flags: TRACE_SLOT_POINTER | TRACE_FIELD_NULLABLE_REF,
+                sub_trace: None,
+            },
+            TraceField {
+                name: b"shared".as_ptr(),
+                name_length: 6,
+                offset: 8,
+                flags: TRACE_SLOT_POINTER,
+                sub_trace: None,
+            },
+        ],
+    };
+    static DESC_A: NamedNodeDescriptor = NamedNodeDescriptor {
+        descriptor: TypeDescriptor {
+            flags: FIELD_NAMES_FLAG,
+            drop: Some(drop_pair),
+            trace: Some(trace_pair),
+            ..TypeDescriptor::new("main::A", 16, 8, [82; 32])
+        },
+        fields_ptr: &TABLE_A.header,
+    };
+    static DESC_B: NamedNodeDescriptor = NamedNodeDescriptor {
+        descriptor: TypeDescriptor {
+            flags: FIELD_NAMES_FLAG,
+            drop: Some(drop_pair),
+            trace: Some(trace_pair),
+            ..TypeDescriptor::new("main::B", 16, 8, [83; 32])
+        },
+        fields_ptr: &TABLE_B.header,
+    };
+    static TABLE_LAMBDA: SingleFieldTable = SingleFieldTable {
+        header: TraceFieldTable {
+            super_table: std::ptr::null(),
+            super_trace_slot: std::ptr::null(),
+            base_offset: 0,
+            field_count: 2,
+        },
+        fields: [
+            TraceField {
+                name: b"this".as_ptr(),
+                name_length: 4,
+                offset: 0,
+                flags: TRACE_SLOT_POINTER | TRACE_FIELD_THIS_CAPTURE,
+                sub_trace: None,
+            },
+            TraceField {
+                name: b"unused".as_ptr(),
+                name_length: 6,
+                offset: 8,
+                flags: TRACE_SLOT_POINTER,
+                sub_trace: None,
+            },
+        ],
+    };
+    static DESC_LAMBDA: NamedNodeDescriptor = NamedNodeDescriptor {
+        descriptor: TypeDescriptor {
+            flags: FIELD_NAMES_FLAG,
+            drop: Some(drop_pair),
+            trace: Some(trace_pair),
+            ..TypeDescriptor::new("() -> Unit", 16, 8, [84; 32])
+        },
+        fields_ptr: &TABLE_LAMBDA.header,
+    };
+
+    let _lock = prism_runtime::test_lock();
+    // Run with live-object tracking ON, full allocation check OFF (watch-session mode!).
+    prism_runtime::start_with_tracking(Vec::new(), false, true);
+    unsafe {
+        // Build cycle A <-> B, where A holds an unreachable leaf (32 bytes = 16 header + 16 body)
+        // and B holds a LIVE shared leaf (still held on the stack, so NOT counted in cycle bytes).
+        let a = prism_rt_object_allocate_zeroed(&DESC_A.descriptor, &SITE_A);
+        let b = prism_rt_object_allocate_zeroed(&DESC_B.descriptor, &SITE_B);
+        let dead_leaf = prism_rt_object_allocate_zeroed(&LEAF_DESC, &SITE_LEAF);
+        let live_leaf = prism_rt_object_allocate_zeroed(&LEAF_DESC, &SITE_LEAF);
+
+        *(a as *mut *mut u8).add(0) = b;
+        *(a as *mut *mut u8).add(1) = dead_leaf; // transfers ownership of dead_leaf
+        *(b as *mut *mut u8).add(0) = a;
+        prism_rt_object_retain(live_leaf);
+        *(b as *mut *mut u8).add(1) = live_leaf; // live_leaf has rc = 2 (stack + B)
+
+        let counts_before = (count_word(a), count_word(b), count_word(dead_leaf));
+        let first_report = prism_runtime::report_new_cycles().expect("must report new cycle");
+        // 3 unreachable objects (A: 32B, B: 32B, dead_leaf: 32B) = 96 bytes; live_leaf excluded!
+        assert_eq!(
+            first_report,
+            concat!(
+                "cycle: 2 objects that only each other keep alive (96 bytes with what it holds)\n",
+                "  main::A (d3.prism:10:5) .forward -> main::B (d3.prism:11:5) .parent -> main::A (d3.prism:10:5)\n",
+                "  = help: mark one reference of the cycle '@Weak', for example 'parent' of 'main::B', or clear it when the owner is done"
+            )
+        );
+        // Must free nothing and write no count word!
+        assert_eq!(
+            (count_word(a), count_word(b), count_word(dead_leaf)),
+            counts_before
+        );
+        // Deduplication: running again reports NOTHING!
+        assert_eq!(prism_runtime::report_new_cycles(), None);
+
+        // Break the cycle and free A, B, dead_leaf, live_leaf cleanly.
+        *(a as *mut *mut u8).add(0) = std::ptr::null_mut();
+        prism_rt_object_release(b); // frees B -> releases A -> frees A & dead_leaf
+        prism_rt_object_release(live_leaf);
+
+        // Build a brand-new cycle (possibly reusing A's freed pool address!) involving a
+        // `this`-capturing lambda: must be reported (proving `forget_object` cleared `reported`)
+        // and help must suggest `'@Weak { ... }'`.
+        let a2 = prism_rt_object_allocate_zeroed(&DESC_A.descriptor, &SITE_A);
+        let lam = prism_rt_object_allocate_zeroed(&DESC_LAMBDA.descriptor, &SITE_B);
+        *(a2 as *mut *mut u8).add(0) = lam;
+        *(lam as *mut *mut u8).add(0) = a2;
+        let second_report = prism_runtime::report_new_cycles().expect("new cycle after free");
+        assert!(
+            second_report.contains("for example '@Weak { ... }'"),
+            "lambda this-capture must suggest @Weak {{ ... }}:\n{}",
+            second_report
+        );
+        assert_eq!(prism_runtime::report_new_cycles(), None);
+
+        // Clean up second cycle.
+        *(a2 as *mut *mut u8).add(0) = std::ptr::null_mut();
+        prism_rt_object_release(lam);
+
+        // Self-cycle wording: "cycle: 1 object that keeps itself alive".
+        let solo = prism_rt_object_allocate_zeroed(&DESC_A.descriptor, &SITE_A);
+        *(solo as *mut *mut u8).add(0) = solo;
+        let solo_report = prism_runtime::report_new_cycles().expect("self-cycle");
+        assert!(
+            solo_report.starts_with(
+                "cycle: 1 object that keeps itself alive (32 bytes with what it holds)\n"
+            ),
+            "self-cycle wording:\n{}",
+            solo_report
+        );
+        *(solo as *mut *mut u8).add(0) = std::ptr::null_mut();
+        prism_rt_object_release(solo);
+    }
+    prism_runtime::start(Vec::new(), false);
+}

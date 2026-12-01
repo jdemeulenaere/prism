@@ -25,7 +25,7 @@
 
 use crate::artifact::{
     BaseCell, ClassLayout, CompiledFunction, DataContents, DataObject, Declaration, OffsetCell,
-    Relocation, RelocationTarget, SizedDescriptor, UnitArtifact, ValueRecord,
+    Relocation, RelocationTarget, SizedDescriptor, TraceTableRecord, UnitArtifact, ValueRecord,
 };
 use crate::error::BackendError;
 use crate::instances::InstanceUnit;
@@ -74,6 +74,9 @@ struct TableInner {
     /// uses it is current: the id follows the entries, so another id is another list of
     /// entries (D16 of `data-enum-sealed`).
     enum_ids: HashMap<String, u32>,
+    /// Finalized `TraceFieldTable` address of each class (when cycle reporting is enabled),
+    /// kept across reloads so reloaded subclasses can resolve their superclass table.
+    trace_tables: HashMap<String, usize>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -148,8 +151,19 @@ impl FunctionTable {
                 slots: HashMap::new(),
                 layouts: HashMap::new(),
                 enum_ids: HashMap::new(),
+                trace_tables: HashMap::new(),
             }),
         })
+    }
+
+    /// The finalized `TraceFieldTable` address of `class`, if any load defined one.
+    pub fn trace_table(&self, class: &str) -> Option<usize> {
+        self.lock().trace_tables.get(class).copied()
+    }
+
+    /// Records `address` as the finalized `TraceFieldTable` of `class` for later loads.
+    pub fn commit_trace_table(&self, class: &str, address: usize) {
+        self.lock().trace_tables.insert(class.to_string(), address);
     }
 
     /// The type id of the enum class `name`, `<module>::<Enum>`, in the running program.
@@ -442,6 +456,14 @@ pub struct Linker {
     /// The descriptors whose size the linker writes, each with its object's description and
     /// its unit, defined when the load is finalized.
     sized_descriptors: Vec<(DataId, DataDescription, SizedDescriptor, String)>,
+    /// Whether `compile_unit` emits `TraceFieldTable` metadata beside descriptors (D4 of
+    /// `cycle-reports`). Defaults to `false`.
+    emit_trace_fields: bool,
+    /// `DataId` of each class's `TraceFieldTable` defined in this load, by `<module>::<Class>`.
+    trace_table_ids: HashMap<String, DataId>,
+    /// Subclass `TraceFieldTable`s whose `base_offset` and `super_table` are patched at
+    /// finalization once every layout and superclass table in the load is known.
+    linked_trace_tables: Vec<(DataId, DataDescription, TraceTableRecord, String)>,
     /// The number of functions compiled by Cranelift in this load, cached ones excluded.
     compiled_functions: usize,
 }
@@ -558,8 +580,17 @@ impl Linker {
             cells: Vec::new(),
             base_cells: Vec::new(),
             sized_descriptors: Vec::new(),
+            emit_trace_fields: false,
+            trace_table_ids: HashMap::new(),
+            linked_trace_tables: Vec::new(),
             compiled_functions: 0,
         })
+    }
+
+    /// Controls whether units compiled by this linker emit `TraceFieldTable` property/capture
+    /// metadata beside descriptors (D4 of `cycle-reports`). Off by default.
+    pub fn set_emit_trace_fields(&mut self, on: bool) {
+        self.emit_trace_fields = on;
     }
 
     /// Keys the storage of the values defined from now on by their initializers' hashes.
@@ -624,7 +655,8 @@ impl Linker {
             inner: &mut self.module,
             data: Vec::new(),
         };
-        let unit = CodeUnit::lower_named(file, unit_name, &mut recording)?;
+        let unit =
+            CodeUnit::lower_named_with(file, unit_name, &mut recording, self.emit_trace_fields)?;
         let data = std::mem::take(&mut recording.data);
         let mut artifact = ArtifactBuilder::new(&self.module);
         let mut context = self.module.make_context();
@@ -659,6 +691,7 @@ impl Linker {
             unit.offset_cells,
             unit.base_cells,
             unit.sized_descriptors,
+            unit.trace_tables,
             unit.type_claims,
             unit.type_ids,
         )
@@ -786,6 +819,14 @@ impl Linker {
             .iter()
             .map(|descriptor| (descriptor.name.as_str(), descriptor))
             .collect();
+        let mut trace_table_records: HashMap<&str, &TraceTableRecord> = HashMap::new();
+        for record in &artifact.trace_tables {
+            let id = data_id(&record.name)?;
+            self.trace_table_ids.insert(record.class.clone(), id);
+            if record.base.is_some() {
+                trace_table_records.insert(record.name.as_str(), record);
+            }
+        }
         for object in &artifact.data {
             let id = data_id(&object.name)?;
             let mut description = DataDescription::new();
@@ -838,6 +879,15 @@ impl Linker {
                     id,
                     description,
                     (*descriptor).clone(),
+                    unit.to_string(),
+                ));
+                continue;
+            }
+            if let Some(record) = trace_table_records.get(object.name.as_str()) {
+                self.linked_trace_tables.push((
+                    id,
+                    description,
+                    (*record).clone(),
                     unit.to_string(),
                 ));
                 continue;
@@ -982,6 +1032,50 @@ impl Linker {
             }
             self.module.define_data(id, &description)?;
         }
+        // A subclass's `TraceFieldTable` below another unit's class: patch `base_offset` from
+        // the base class's layout and link `super_table` when the base class also carries one.
+        for (id, mut description, record, unit) in std::mem::take(&mut self.linked_trace_tables) {
+            let base_name = record
+                .base
+                .as_deref()
+                .expect("linked trace tables have a foreign base");
+            let base_offset = self.base_of(base_name, &unit)?;
+            match &mut description.init {
+                cranelift_module::Init::Bytes { contents } => {
+                    let at = prism_object::TRACE_FIELD_TABLE_BASE_OFFSET_OFFSET;
+                    contents
+                        .get_mut(at..at + 4)
+                        .ok_or_else(|| {
+                            BackendError::new(format!(
+                                "the trace table {} is too short for base_offset",
+                                record.name
+                            ))
+                        })?
+                        .copy_from_slice(&base_offset.to_le_bytes());
+                    if !self.trace_table_ids.contains_key(base_name) {
+                        if let Some(super_addr) = self.table.trace_table(base_name) {
+                            contents[0..8].copy_from_slice(&(super_addr as u64).to_le_bytes());
+                        }
+                    }
+                }
+                _ => {
+                    return Err(BackendError::new(format!(
+                        "the trace table {} has no bytes",
+                        record.name
+                    )))
+                }
+            }
+            if let Some(&super_id) = self.trace_table_ids.get(base_name) {
+                let target =
+                    description.import_global_value(ModuleRelocTarget::user(1, super_id.as_u32()));
+                description.write_data_addr(
+                    prism_object::TRACE_FIELD_TABLE_SUPER_TABLE_OFFSET as u32,
+                    target,
+                    0,
+                );
+            }
+            self.module.define_data(id, &description)?;
+        }
         // Each offset cell holds the offset its property has in the layout of the unit that
         // declares the class: one of this load, or the running program's (D18 of `classes`),
         // after the base of the class when it has one.
@@ -1037,6 +1131,10 @@ impl Linker {
         for (type_id, data) in &self.type_ids {
             let (address, _) = self.module.get_finalized_data(*data);
             writes.descriptor(*type_id, address.cast());
+        }
+        for (class, data) in &self.trace_table_ids {
+            let (address, _) = self.module.get_finalized_data(*data);
+            writes.trace_table(class.clone(), address as usize);
         }
         Ok(writes)
     }
@@ -1451,6 +1549,7 @@ impl<'m> ArtifactBuilder<'m> {
         cells: Vec<(DataId, OffsetCell)>,
         base_cells: Vec<(DataId, BaseCell)>,
         sized_descriptors: Vec<SizedDescriptor>,
+        trace_tables: Vec<TraceTableRecord>,
         type_claims: Vec<(u64, String)>,
         type_ids: Vec<String>,
     ) -> Result<UnitArtifact, BackendError> {
@@ -1477,6 +1576,7 @@ impl<'m> ArtifactBuilder<'m> {
             offset_cells,
             base_cells: cells_of_bases,
             sized_descriptors,
+            trace_tables,
         })
     }
 }

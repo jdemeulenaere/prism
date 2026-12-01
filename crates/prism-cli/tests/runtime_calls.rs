@@ -83,7 +83,12 @@ const CONVERSIONS: &[(&str, &str, usize, Kind)] = &[
         1,
         Kind::Protected,
     ),
-    ("prism-codegen/src/program.rs", "start", 1, Kind::Protected),
+    (
+        "prism-codegen/src/program.rs",
+        "start_with_tracking",
+        1,
+        Kind::Protected,
+    ),
     (
         "prism-runtime/src/unwind.rs",
         "protected_call",
@@ -116,6 +121,14 @@ const CONVERSIONS: &[(&str, &str, usize, Kind)] = &[
     ("prism-object/src/lib.rs", "EqualsEntry", 1, Kind::Glue),
     ("prism-object/src/lib.rs", "HashEntry", 1, Kind::Glue),
     ("prism-object/src/lib.rs", "TextEntry", 1, Kind::Glue),
+    // Fallback call of a precompiled superclass's trace glue from `TraceFieldTable` (D4 of
+    // `cycle-reports`).
+    (
+        "prism-runtime/src/object.rs",
+        "walk_trace_table",
+        1,
+        Kind::Glue,
+    ),
     // The drop entry of a top-level value, run when the run ends.
     (
         "prism-runtime/src/allocation.rs",

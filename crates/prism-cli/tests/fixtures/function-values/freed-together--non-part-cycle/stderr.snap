@@ -5,4 +5,4 @@ allocation check: objects still live at exit: 4
   main::Cyclic, created at main.prism:15:13: 1
   prism/collections/array_list::ArrayList, created at prism/collections/mutable_list_of.prism:21:12: 1
 allocation check: reference cycles: 1
-  main::Cyclic (main.prism:15:13) -> prism/collections/array_list::ArrayList (prism/collections/mutable_list_of.prism:21:12) -> WordArray (the runtime) -> () -> Unit (main.prism:10:18) -> main::Cyclic (main.prism:15:13)
+  main::Cyclic (main.prism:15:13) .list -> prism/collections/array_list::ArrayList (prism/collections/mutable_list_of.prism:21:12) -> WordArray (the runtime) -> () -> Unit (main.prism:10:18) .this -> main::Cyclic (main.prism:15:13)

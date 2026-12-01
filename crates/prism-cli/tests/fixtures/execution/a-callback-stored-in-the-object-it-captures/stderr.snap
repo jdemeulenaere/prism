@@ -3,4 +3,4 @@ allocation check: objects still live at exit: 2
   () -> Unit, created at main.prism:10:17: 1
   main::Button, created at main.prism:9:13: 1
 allocation check: reference cycles: 1
-  main::Button (main.prism:9:13) -> () -> Unit (main.prism:10:17) -> main::Button (main.prism:9:13)
+  main::Button (main.prism:9:13) .onClick -> () -> Unit (main.prism:10:17) .b -> main::Button (main.prism:9:13)

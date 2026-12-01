@@ -2,4 +2,4 @@ allocation check: allocations still live at exit: 5 (144 bytes)
 allocation check: objects still live at exit: 1
   main::Owner, created at main.prism:12:17: 1
 allocation check: reference cycles: 1
-  main::Owner (main.prism:12:17) -> main::Owner (main.prism:12:17)
+  main::Owner (main.prism:12:17) .tree -> main::Owner (main.prism:12:17)

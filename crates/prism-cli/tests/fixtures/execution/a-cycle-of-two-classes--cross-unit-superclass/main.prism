@@ -1,0 +1,14 @@
+// expect: ok
+// run: 102
+import base
+
+class Sub : Base() {
+    var link: Sub? = null
+}
+
+fun main() {
+    val a = Sub()
+    val b = Sub()
+    a.link = b
+    b.parent = a
+}

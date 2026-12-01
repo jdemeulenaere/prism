@@ -53,6 +53,9 @@ pub struct UnitArtifact {
     /// The descriptors of the unit's classes whose superclass is another unit's: their size,
     /// zero in the artifact, is written by the linker as the base and the own part's size.
     pub sized_descriptors: Vec<SizedDescriptor>,
+    /// The `TraceFieldTable` data objects emitted for the unit's classes when cycle reporting
+    /// is enabled (D4 of `cycle-reports`). Empty when cycle reporting is off.
+    pub trace_tables: Vec<TraceTableRecord>,
 }
 
 /// The layout of the objects of a class, in the artifact of the unit that declares it (D18
@@ -99,6 +102,16 @@ pub struct SizedDescriptor {
     pub offset: u32,
     pub base: String,
     pub size: u32,
+}
+
+/// A `TraceFieldTable` data object emitted for `class` (`<module>::<Class>`) under the symbol
+/// `name` (D4 of `cycle-reports`). When `base` is `Some(<module>::<Super>)`, the linker patches
+/// `base_offset` from `base`'s layout and wires `super_table` to `base`'s table when present.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TraceTableRecord {
+    pub class: String,
+    pub name: String,
+    pub base: Option<String>,
 }
 
 /// An offset cell of a unit: the data object `name`, four bytes that hold the offset of the
@@ -280,6 +293,7 @@ fn encode_artifact(artifact: &UnitArtifact, encoder: &mut Encoder) -> Option<()>
         offset_cells,
         base_cells,
         sized_descriptors,
+        trace_tables,
     } = artifact;
     encoder.length(declarations.len());
     for declaration in declarations {
@@ -406,6 +420,15 @@ fn encode_artifact(artifact: &UnitArtifact, encoder: &mut Encoder) -> Option<()>
         encoder.u32(descriptor.offset);
         encoder.string(&descriptor.base);
         encoder.u32(descriptor.size);
+    }
+    encoder.length(trace_tables.len());
+    for table in trace_tables {
+        encoder.string(&table.class);
+        encoder.string(&table.name);
+        encoder.bool(table.base.is_some());
+        if let Some(base) = &table.base {
+            encoder.string(base);
+        }
     }
     Some(())
 }
@@ -558,6 +581,18 @@ fn decode_artifact(decoder: &mut Decoder) -> Option<UnitArtifact> {
             size: decoder.u32()?,
         });
     }
+    let count = decoder.sequence_length()?;
+    let mut trace_tables = Vec::new();
+    for _ in 0..count {
+        let class = decoder.string()?;
+        let name = decoder.string()?;
+        let base = if decoder.bool()? {
+            Some(decoder.string()?)
+        } else {
+            None
+        };
+        trace_tables.push(TraceTableRecord { class, name, base });
+    }
     Some(UnitArtifact {
         declarations,
         functions,
@@ -569,6 +604,7 @@ fn decode_artifact(decoder: &mut Decoder) -> Option<UnitArtifact> {
         offset_cells,
         base_cells,
         sized_descriptors,
+        trace_tables,
     })
 }
 
@@ -928,6 +964,11 @@ mod tests {
                 offset: 16,
                 base: "lib::Entity".to_string(),
                 size: 32,
+            }],
+            trace_tables: vec![TraceTableRecord {
+                class: "main::Todo".to_string(),
+                name: "main#trace_fields(main::Todo)".to_string(),
+                base: Some("lib::Entity".to_string()),
             }],
         }
     }

@@ -983,10 +983,16 @@ fn leaks_only_cycles(stderr: &str) -> bool {
 }
 
 fn split_cycle_path(path: &str) -> Vec<&str> {
+    fn strip_property(entry: &str) -> &str {
+        match entry.rsplit_once(" .") {
+            Some((prefix, prop)) if !prop.contains(' ') && prefix.ends_with(')') => prefix,
+            _ => entry,
+        }
+    }
     let mut parts = Vec::new();
     let mut start = 0;
     for (idx, _) in path.match_indices(" -> ") {
-        let candidate = &path[start..idx];
+        let candidate = strip_property(&path[start..idx]);
         let ends_with_site = candidate
             .strip_suffix(')')
             .and_then(|without_close| without_close.rsplit_once(" ("))
@@ -996,7 +1002,7 @@ fn split_cycle_path(path: &str) -> Vec<&str> {
             start = idx + " -> ".len();
         }
     }
-    parts.push(&path[start..]);
+    parts.push(strip_property(&path[start..]));
     parts
 }
 

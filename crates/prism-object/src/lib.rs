@@ -247,6 +247,157 @@ pub const ENUM_FLAG: u32 = 1 << 6;
 /// closure's code.
 pub const CLOSURE_FLAG: u32 = 1 << 7;
 
+/// The flag of a descriptor followed by a pointer to a [`TraceFieldTable`] naming its traced
+/// properties or captures (D4 of `cycle-reports`). Set only when cycle reporting is enabled;
+/// absent (zero bytes emitted) otherwise.
+pub const FIELD_NAMES_FLAG: u32 = 1 << 8;
+
+/// Slot kind in [`TraceField::flags`] (low 8 bits): direct non-null or nullable object pointer
+/// (`*const *mut u8`), including direct class function properties.
+pub const TRACE_SLOT_POINTER: u32 = 0;
+
+/// Slot kind in [`TraceField::flags`]: 64-bit uniform word (`Any`, `Any?`, interface, generic `T`).
+pub const TRACE_SLOT_WORD: u32 = 1;
+
+/// Slot kind in [`TraceField::flags`]: function value in an outside position (struct, enum, box),
+/// traced through `prism_rt_trace_function_outside`.
+pub const TRACE_SLOT_FUNCTION_OUTSIDE: u32 = 2;
+
+/// Slot kind in [`TraceField::flags`]: nested aggregate (struct, enum, tagged nullable, heap box)
+/// traced by [`TraceField::sub_trace`].
+pub const TRACE_SLOT_GLUE: u32 = 3;
+
+/// Mask for the slot kind stored in the low 8 bits of [`TraceField::flags`].
+pub const TRACE_SLOT_KIND_MASK: u32 = 0xFF;
+
+/// Flag in [`TraceField::flags`]: the property's declared type is a nullable class or interface
+/// (eligible for D3's `@Weak` suggestion).
+pub const TRACE_FIELD_NULLABLE_REF: u32 = 1 << 8;
+
+/// Flag in [`TraceField::flags`]: the capture is a lambda's capture of `this` (for D3's
+/// `@Weak { ... }` suggestion).
+pub const TRACE_FIELD_THIS_CAPTURE: u32 = 1 << 9;
+
+/// Byte size of [`TraceFieldTable`] header before its trailing [`TraceField`] array.
+pub const TRACE_FIELD_TABLE_HEADER_SIZE: usize = 24;
+
+/// Byte offset of [`TraceFieldTable::super_table`].
+pub const TRACE_FIELD_TABLE_SUPER_TABLE_OFFSET: usize = 0;
+
+/// Byte offset of [`TraceFieldTable::super_trace_slot`].
+pub const TRACE_FIELD_TABLE_SUPER_TRACE_SLOT_OFFSET: usize = 8;
+
+/// Byte offset of [`TraceFieldTable::base_offset`].
+pub const TRACE_FIELD_TABLE_BASE_OFFSET_OFFSET: usize = 16;
+
+/// Byte offset of [`TraceFieldTable::field_count`].
+pub const TRACE_FIELD_TABLE_FIELD_COUNT_OFFSET: usize = 20;
+
+/// Byte size of one [`TraceField`] record.
+pub const TRACE_FIELD_SIZE: usize = 32;
+
+/// Static metadata naming the traced properties or captures of a class, struct, or closure
+/// descriptor (D4 of `cycle-reports`), followed immediately in memory by `field_count`
+/// [`TraceField`] records in trace order.
+#[repr(C)]
+#[derive(Debug)]
+pub struct TraceFieldTable {
+    /// For a subclass whose superclass is another unit's class and also carries a
+    /// [`TraceFieldTable`], points at that superclass's table (resolved by the linker); null
+    /// otherwise.
+    pub super_table: *const TraceFieldTable,
+    /// For a subclass whose superclass is another unit's class, points at the superclass's
+    /// `<super>#trace#slot` function-table slot so superclass references are still traced when
+    /// `super_table` is null (for example, a precompiled library superclass such as `Exception`).
+    pub super_trace_slot: *const usize,
+    /// Byte offset where this table's own fields begin in the object's contents: 0 for root
+    /// classes, same-unit subclasses, structs, and closures; patched by the linker with the
+    /// foreign superclass's base size (rounded up to 8) for subclasses of another unit's class.
+    pub base_offset: u32,
+    /// Number of [`TraceField`] records immediately following this header.
+    pub field_count: u32,
+}
+
+// SAFETY: a `TraceFieldTable` is immutable static data for the life of the JIT module.
+unsafe impl Sync for TraceFieldTable {}
+unsafe impl Send for TraceFieldTable {}
+
+impl TraceFieldTable {
+    /// The [`TraceField`] records that immediately follow this header in memory.
+    ///
+    /// # Safety
+    ///
+    /// `self` must be followed by `self.field_count` initialized [`TraceField`] records.
+    pub unsafe fn fields(&self) -> &[TraceField] {
+        let start = (self as *const TraceFieldTable).add(1).cast::<TraceField>();
+        core::slice::from_raw_parts(start, self.field_count as usize)
+    }
+}
+
+/// One traced property or capture in a [`TraceFieldTable`].
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct TraceField {
+    /// UTF-8 name bytes of the property or capture (static read-only data).
+    pub name: *const u8,
+    /// Byte length of `name`.
+    pub name_length: usize,
+    /// Offset of the field from `object_reference + table.base_offset`.
+    pub offset: u32,
+    /// Slot kind in the low 8 bits ([`TRACE_SLOT_KIND_MASK`]) plus `TRACE_FIELD_*` flags.
+    pub flags: u32,
+    /// For [`TRACE_SLOT_GLUE`]: the trace glue entry taking `field_address`; null otherwise.
+    pub sub_trace: Option<TraceEntry>,
+}
+
+// SAFETY: a `TraceField` points only at immutable static data and function code.
+unsafe impl Sync for TraceField {}
+unsafe impl Send for TraceField {}
+
+impl TraceField {
+    /// The UTF-8 name of this field, or `""` when empty or invalid UTF-8.
+    ///
+    /// # Safety
+    ///
+    /// `self.name` must point at `self.name_length` readable bytes (or be null when
+    /// `self.name_length == 0`).
+    pub unsafe fn name(&self) -> &str {
+        if self.name.is_null() || self.name_length == 0 {
+            return "";
+        }
+        core::str::from_utf8(core::slice::from_raw_parts(self.name, self.name_length)).unwrap_or("")
+    }
+}
+
+/// Returns the [`TraceFieldTable`] attached to `descriptor` when [`FIELD_NAMES_FLAG`] is set,
+/// or null otherwise.
+///
+/// # Safety
+///
+/// `descriptor` must point at a valid [`TypeDescriptor`] laid out by `prism-codegen` (with its
+/// trailing table pointer when [`FIELD_NAMES_FLAG`] is set).
+pub unsafe fn trace_field_table(descriptor: *const TypeDescriptor) -> *const TraceFieldTable {
+    let record = &*descriptor;
+    if record.flags & FIELD_NAMES_FLAG == 0 {
+        return core::ptr::null();
+    }
+    let offset = if record.flags & CLASS_FLAG != 0 {
+        let depth = *(descriptor.cast::<u8>().add(TABLES_OFFSET).cast::<u32>()) as usize;
+        let table_len = *(descriptor.cast::<u8>().add(TABLES_OFFSET + 4).cast::<u32>()) as usize;
+        let deep = (depth + 1).saturating_sub(DISPLAY_LENGTH);
+        CLASS_TABLE_OFFSET + 8 * table_len + 8 * deep
+    } else if record.flags & CLOSURE_FLAG != 0 {
+        let capture_count = (*closure::ClosureTable::of(descriptor)).capture_count as usize;
+        closure::descriptor_size(capture_count)
+    } else {
+        core::mem::size_of::<TypeDescriptor>()
+    };
+    *(descriptor
+        .cast::<u8>()
+        .add(offset)
+        .cast::<*const TraceFieldTable>())
+}
+
 /// The static table of an enum class, which follows its descriptor ([`ENUM_FLAG`]), at
 /// [`enum_table::OFFSET`] from the descriptor's address, all words little-endian:
 ///
@@ -1411,5 +1562,36 @@ mod tests {
         assert!(!second.matches(&first));
         assert!(!first.matches(&non_closure));
         assert!(!non_closure.matches(&first));
+    }
+
+    /// The layout of [`TraceFieldTable`] and [`TraceField`] matches the byte offsets written by
+    /// `prism-codegen` (D4 of `cycle-reports`).
+    #[test]
+    fn trace_field_table_layout() {
+        assert_eq!(size_of::<TraceFieldTable>(), TRACE_FIELD_TABLE_HEADER_SIZE);
+        assert_eq!(align_of::<TraceFieldTable>(), 8);
+        assert_eq!(
+            offset_of!(TraceFieldTable, super_table),
+            TRACE_FIELD_TABLE_SUPER_TABLE_OFFSET
+        );
+        assert_eq!(
+            offset_of!(TraceFieldTable, super_trace_slot),
+            TRACE_FIELD_TABLE_SUPER_TRACE_SLOT_OFFSET
+        );
+        assert_eq!(
+            offset_of!(TraceFieldTable, base_offset),
+            TRACE_FIELD_TABLE_BASE_OFFSET_OFFSET
+        );
+        assert_eq!(
+            offset_of!(TraceFieldTable, field_count),
+            TRACE_FIELD_TABLE_FIELD_COUNT_OFFSET
+        );
+        assert_eq!(size_of::<TraceField>(), TRACE_FIELD_SIZE);
+        assert_eq!(align_of::<TraceField>(), 8);
+        assert_eq!(offset_of!(TraceField, name), 0);
+        assert_eq!(offset_of!(TraceField, name_length), 8);
+        assert_eq!(offset_of!(TraceField, offset), 16);
+        assert_eq!(offset_of!(TraceField, flags), 20);
+        assert_eq!(offset_of!(TraceField, sub_trace), 24);
     }
 }

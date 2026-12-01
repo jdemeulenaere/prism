@@ -3,4 +3,4 @@ allocation check: objects still live at exit: 2
   () -> Unit, created at main.prism:9:18: 1
   main::Model, created at main.prism:8:13: 1
 allocation check: reference cycles: 1
-  main::Model (main.prism:8:13) -> () -> Unit (main.prism:9:18) -> main::Model (main.prism:8:13)
+  main::Model (main.prism:8:13) .onChange -> () -> Unit (main.prism:9:18) .m -> main::Model (main.prism:8:13)

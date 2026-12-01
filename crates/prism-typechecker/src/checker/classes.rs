@@ -1200,6 +1200,7 @@ impl TypeChecker {
                     data: Self::data_class_record(class),
                     opaque: false,
                     iteration_list,
+                    weak_candidates: Vec::new(),
                 },
             );
         }

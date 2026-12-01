@@ -299,6 +299,11 @@ pub struct ClassDef {
     /// gives the `ArrayList` a `for` loop over an object of the class walks: its descriptor
     /// names the member's slot. `None` for every other class.
     pub iteration_list: Option<String>,
+    /// For each stored property of a class declared in this file, whether its declared type
+    /// before class/interface lowering is a nullable class or interface (excluding checked
+    /// non-null properties, synthetic delegate/capture fields, and val-only data classes), for
+    /// D3/D4 of `cycle-reports`. Empty when no property qualifies.
+    pub weak_candidates: Vec<bool>,
 }
 
 impl ClassDef {
@@ -587,9 +592,42 @@ impl TypeTable {
             match definition {
                 TypeDef::Struct { fields, parameters } => {
                     // A generic class's contents are laid out once, each field of a type
-                    // parameter a word (D11 of `generic-classes`).
-                    if classes.contains_key(id) {
+                    // parameter a word (D11 of `generic-classes`). Record which properties are
+                    // nullable class or interface references before erasing interfaces to `Any`
+                    // (D3/D4 of `cycle-reports`).
+                    if let Some(class) = classes.get(id) {
                         parameters.clear();
+                        if !class.imported && class.weak_candidates.is_empty() {
+                            let mut flags = Vec::new();
+                            let mut any = false;
+                            for (index, (name, _, ty)) in fields.iter().enumerate() {
+                                let is_checked = class.checked.get(index).copied().unwrap_or(false);
+                                let is_synthetic =
+                                    name.ends_with("#delegate") || name.contains('@');
+                                let candidate = !is_checked
+                                    && !is_synthetic
+                                    && match ty {
+                                        Type::Nullable(inner) => match inner.as_ref() {
+                                            Type::Interface { .. } => true,
+                                            Type::Class { id: target, .. } => !classes
+                                                .get(target)
+                                                .and_then(|c| c.data.as_ref())
+                                                .is_some_and(|d| d.only_val_properties),
+                                            _ => false,
+                                        },
+                                        _ => false,
+                                    };
+                                if candidate {
+                                    any = true;
+                                }
+                                flags.push(candidate);
+                            }
+                            if any {
+                                if let Some(dest) = lowered.classes.get_mut(id) {
+                                    dest.weak_candidates = flags;
+                                }
+                            }
+                        }
                     }
                     for (_, _, ty) in fields {
                         *ty = ty.lowered_classes();

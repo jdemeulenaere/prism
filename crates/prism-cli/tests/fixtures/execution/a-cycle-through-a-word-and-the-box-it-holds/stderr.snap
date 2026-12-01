@@ -3,4 +3,4 @@ allocation check: objects still live at exit: 2
   Double, created at main.prism:6:27: 1
   main::Node, created at main.prism:6:13: 1
 allocation check: reference cycles: 1
-  main::Node (main.prism:6:13) -> main::Node (main.prism:6:13)
+  main::Node (main.prism:6:13) .other -> main::Node (main.prism:6:13)

@@ -3,4 +3,4 @@ allocation check: objects still live at exit: 2
   () -> Unit, created at main.prism:5:28: 1
   main::SelfAny, created at main.prism:14:13: 1
 allocation check: reference cycles: 1
-  main::SelfAny (main.prism:14:13) -> main::SelfAny (main.prism:14:13)
+  main::SelfAny (main.prism:14:13) .any -> main::SelfAny (main.prism:14:13)

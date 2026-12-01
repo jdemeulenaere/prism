@@ -39,6 +39,9 @@ pub struct ReloadWrites {
     layouts: Vec<crate::artifact::ClassLayout>,
     /// The type id of each enum class the load uses (D16 of `data-enum-sealed`).
     enum_ids: Vec<(String, u32)>,
+    /// The finalized `TraceFieldTable` address of each class the load defines when cycle
+    /// reporting is enabled (D4 of `cycle-reports`).
+    trace_tables: Vec<(String, usize)>,
 }
 
 /// A type id and the address of the descriptor a load publishes for it.
@@ -65,7 +68,12 @@ impl ReloadWrites {
             descriptors: Vec::new(),
             layouts: Vec::new(),
             enum_ids: Vec::new(),
+            trace_tables: Vec::new(),
         }
+    }
+
+    pub(crate) fn trace_table(&mut self, class: String, address: usize) {
+        self.trace_tables.push((class, address));
     }
 
     pub(crate) fn enum_id(&mut self, name: String, id: u32) {
@@ -139,6 +147,9 @@ impl ReloadWrites {
         }
         for (name, id) in &self.enum_ids {
             self.table.commit_enum_id(name, *id);
+        }
+        for (class, address) in &self.trace_tables {
+            self.table.commit_trace_table(class, *address);
         }
         for (type_id, descriptor) in &self.descriptors {
             prism_runtime::type_registry::publish(

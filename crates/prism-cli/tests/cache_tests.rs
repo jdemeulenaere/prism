@@ -3365,8 +3365,14 @@ fn a_private_property_added_to_another_unit_s_superclass() {
         "padded-base",
         &[("lib/base.prism", BASE), ("app/main.prism", MAIN)],
     );
-    let (stdout, _) = workspace.run_explain("app/main.prism");
-    assert_eq!(stdout, "8\n");
+    let first = workspace.run(&[
+        "run",
+        "--explain-cache",
+        "--check-allocations",
+        "app/main.prism",
+    ]);
+    assert_success(&first);
+    assert_eq!(String::from_utf8_lossy(&first.stdout), "8\n");
     workspace.write(
         "lib/base.prism",
         "package lib\npublic open class Base(val id: Int) {\n    private val pad: String = \"x\"\n    private var more: Long = 3L\n}\n",
@@ -3554,8 +3560,7 @@ fn an_override_s_form_follows_its_supertypes_edits() {
             ("app/main.prism", FORM_MAIN),
         ],
     );
-    let (stdout, _) = workspace.run_explain("app/main.prism");
-    assert_eq!(stdout, "12.5\n1.5\n6\n");
+    run_checking_main(&workspace, "12.5\n1.5\n6\n", CHECKED_MAIN, "initial");
     // The introducer's parameter made concrete: `C.pick` takes raw numbers.
     let concrete = FORM_BASE.replace(
         "public open fun pick(x: T, flag: Boolean): T = if (flag) x else seed",

@@ -1,0 +1,6 @@
+allocation check: allocations still live at exit: 2 (64 bytes)
+allocation check: objects still live at exit: 2
+  main::Sub, created at main.prism:10:13: 1
+  main::Sub, created at main.prism:11:13: 1
+allocation check: reference cycles: 1
+  main::Sub (main.prism:10:13) .link -> main::Sub (main.prism:11:13) .parent -> main::Sub (main.prism:10:13)

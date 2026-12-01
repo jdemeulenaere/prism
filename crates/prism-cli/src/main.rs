@@ -376,6 +376,7 @@ fn run_program(args: &[String], started: std::time::Instant) {
     let options = prism_cli::RunOptions {
         timings,
         check_allocations,
+        track_objects: watch,
         frame_stats,
         arguments,
         started,

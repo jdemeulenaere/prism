@@ -668,6 +668,7 @@ impl WatchSession {
                 kept: &self.kept,
                 running: None,
                 image: self.options.library_image,
+                emit_trace_fields: self.options.check_allocations || self.options.track_objects,
             },
             &mut linker,
         )?;
@@ -715,6 +716,7 @@ impl WatchSession {
                 kept: &self.kept,
                 running: self.running_plan.as_ref(),
                 image: self.options.library_image,
+                emit_trace_fields: self.options.check_allocations || self.options.track_objects,
             },
             &mut linker,
         )?;
