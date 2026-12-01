@@ -49,9 +49,9 @@ Each group is one commit or a few, green on its own (`cargo fmt --all -- --check
 
 ## 7. Deletion
 
-- [ ] 7.1 The codemod: `escaping` removed and `&F` rewritten to `F` in the library, the examples and the fixtures counted by 1.2; no case directory deleted
-- [ ] 7.2 `escaping` and the function reference type leave the parser, the checker, the ABI and the specs; the inline and allocated environment kinds, the duplicate entry, `CaptureMode::Pointer` and the durability analysis for function values, the keepers of callbacks leave the compiler; the diagnostics catalog's rows follow
-- [ ] 7.3 `compile_timing`, the frames and the cold start; verify D14
+- [x] 7.1 The codemod: `escaping` removed and `&F` rewritten to `F` in the library, the examples and the fixtures counted by 1.2; no case directory deleted
+- [x] 7.2 `escaping` and the function reference type leave the parser, the checker, the ABI and the specs; the inline and allocated environment kinds, the duplicate entry, `CaptureMode::Pointer` and the durability analysis for function values, the keepers of callbacks leave the compiler; the diagnostics catalog's rows follow
+- [x] 7.3 `compile_timing`, the frames and the cold start; verify D14
 
 ## 8. Function types over type parameters
 
