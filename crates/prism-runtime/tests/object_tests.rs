@@ -514,10 +514,10 @@ fn an_object_made_and_released_through_the_table() {
     start_checked();
     // SAFETY: the table is a static of the runtime.
     let table = unsafe { &*prism_runtime::prism_rt_runtime_table() };
-    assert_eq!((table.version, table.object_layout), (3, 6));
+    assert_eq!((table.version, table.object_layout), (3, 7));
     assert_eq!(table.version, prism_runtime::RUNTIME_TABLE_VERSION);
     assert_eq!(table.object_layout, prism_runtime::OBJECT_LAYOUT_VERSION);
-    assert!(table.is_compatible(1, 6));
+    assert!(table.is_compatible(1, 7));
     let (name, length) = label("demo::Handle");
     // SAFETY: three references are taken, by the allocation, `retain` and `hold`, and three
     // given up, on this thread.

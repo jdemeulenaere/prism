@@ -100,9 +100,31 @@ pub(crate) const DISCARD_CLOSURE: &str = "prism_rt_closure_discard";
 /// site is its lambda's (D2 of `shared-function-values`).
 pub(crate) const ALLOCATE_CLOSURE: &str = "prism_rt_closure_allocate";
 
+/// The runtime function that allocates a part closure object with `PART_BIT | PART_FLAG` set
+/// (D11 of `shared-function-values`).
+pub(crate) const ALLOCATE_PART_CLOSURE: &str = "prism_rt_closure_allocate_part";
+
 /// The runtime function that takes a promoting share of a function value (D3 of
 /// `shared-function-values`).
 pub(crate) const SHARE_CLOSURE: &str = "prism_rt_closure_share";
+
+/// The runtime function that retains a function value in place without promoting a frame
+/// object, retaining a part closure's owner when `PART_FLAG` is set (D11).
+pub(crate) const RETAIN_CLOSURE_IN_PLACE: &str = "prism_rt_closure_retain_in_place";
+
+/// The runtime function that adjusts a holder's count after storing a function value into one
+/// of its direct function-typed properties (D11).
+pub(crate) const STORE_PART_TO_OWNER: &str = "prism_rt_part_closure_store_to_owner";
+
+/// The runtime function that releases a function value held directly in a function-typed
+/// property of its holder (D11).
+pub(crate) const RELEASE_PART_FROM_OWNER: &str = "prism_rt_part_closure_release_from_owner";
+
+/// The runtime function that traces a function value held in a non-class position (D11).
+pub(crate) const TRACE_FUNCTION_OUTSIDE: &str = "prism_rt_trace_function_outside";
+
+/// The runtime function that traces a uniform word, including a part closure's owner (D11).
+pub(crate) const TRACE_WORD: &str = "prism_rt_word_trace";
 
 /// The clone glue of every function type and nullable function type: writes a promoting share
 /// (or `null`) to the destination (D3 of `shared-function-values`).
@@ -910,7 +932,11 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
         let environment = lowering.builder.block_params(entry)[0];
         lowering.check_stack()?;
         let layout = lowering.context.environment_layout(body)?;
-        for field in layout.captures.iter().filter(|field| field.owned) {
+        let is_part = lowering.context.file.bodies[body].is_part;
+        for (index, field) in layout.captures.iter().enumerate() {
+            if !field.owned || (is_part && index == 0) {
+                continue;
+            }
             let address = if field.offset == 0 {
                 environment
             } else {
@@ -1163,6 +1189,21 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
         );
     }
 
+    /// Calls the runtime function named `name` with `arguments`.
+    fn call_runtime(
+        &mut self,
+        name: &'static str,
+        arguments: &[Value],
+    ) -> Result<(), BackendError> {
+        let id = self.context.runtime_function(name)?;
+        let function = self
+            .context
+            .module
+            .declare_func_in_func(id, self.builder.func);
+        self.builder.ins().call(function, arguments);
+        Ok(())
+    }
+
     /// Calls the glue of `kind` for `ty` on `arguments`, if `ty` has any. A share's clone is
     /// written in place: four instructions rather than a glue function per `Rc` type.
     fn call_glue(
@@ -1364,10 +1405,16 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
                     ty,
                     &[address, visitor.visit, visitor.context],
                 )?;
+                let is_class = matches!(
+                    ty,
+                    Type::Struct { id, .. }
+                        if self.context.file.types.is_class_contents(ty)
+                            || self.context.file.types.superclass(id).is_some()
+                );
                 let own = self.own_part(ty, address)?;
                 self.for_owning_parts(GlueKind::Trace, ty, layout, address, |lowering, member| {
                     let part = lowering.add(member_base(member, address, own), member.offset);
-                    lowering.trace_value(&member.ty, part, visitor)
+                    lowering.trace_value(&member.ty, part, visitor, is_class)
                 })
             }
             // A box's trace glue traces its contents in place: the glue of a `Heap<T>` that is
@@ -1378,9 +1425,9 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
                     .builder
                     .ins()
                     .load(pointer, MemFlagsData::trusted(), address, 0);
-                self.trace_value(contents, boxed, visitor)
+                self.trace_value(contents, boxed, visitor, false)
             }
-            _ => self.trace_value(ty, address, visitor),
+            _ => self.trace_value(ty, address, visitor, false),
         }
     }
 
@@ -1397,31 +1444,41 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
         ty: &Type,
         address: Value,
         visitor: Visitor,
+        is_class_property: bool,
     ) -> Result<(), BackendError> {
         let pointer = self.context.pointer;
         let flags = MemFlagsData::trusted();
         match ty {
             // An array is an object, whose own trace entry visits its words (D3 of
             // `kotlin-collections`).
-            // A function value is a reference to a closure object, whose trace entry visits
-            // what it captures (D9 of `shared-function-values`).
-            Type::Rc(_) | Type::WordArray | Type::Fn { .. } => {
+            Type::Rc(_) | Type::WordArray => {
                 let shared = self.builder.ins().load(pointer, flags, address, 0);
                 self.visit(visitor, shared);
                 Ok(())
             }
-            // A word is given to the visitor when it is a reference: not `null` and not an
-            // immediate (D15 of `uniform-words`).
+            // A function value is a reference to a closure object (D9, D11 of
+            // `shared-function-values`): a direct class property visits only the closure
+            // (its owner edge is followed by `Graph::of` only when the holder is not its
+            // owner); a non-class field (struct/enum/box) visits both closure and owner so
+            // self-cycles like `m.box = Box(m.bump)` are reported.
+            Type::Fn { .. } => {
+                let shared = self.builder.ins().load(pointer, flags, address, 0);
+                if is_class_property {
+                    self.visit(visitor, shared);
+                } else {
+                    self.call_runtime(
+                        TRACE_FUNCTION_OUTSIDE,
+                        &[shared, visitor.visit, visitor.context],
+                    )?;
+                }
+                Ok(())
+            }
+            // A word is given to the visitor when it is a reference, and if it holds a part
+            // closure its owner is visited too (D15 of `uniform-words`, D11 of
+            // `shared-function-values`).
             ty if ty.is_word() => {
                 let word = self.builder.ins().load(pointer, flags, address, 0);
-                let reference = crate::word::is_reference(&mut self.builder, word);
-                let present = self.builder.create_block();
-                let done = self.builder.create_block();
-                self.builder.ins().brif(reference, present, &[], done, &[]);
-                self.builder.switch_to_block(present);
-                self.visit(visitor, word);
-                self.builder.ins().jump(done, &[]);
-                self.builder.switch_to_block(done);
+                self.call_runtime(TRACE_WORD, &[word, visitor.visit, visitor.context])?;
                 Ok(())
             }
             Type::Nullable(inner) if crate::representation::is_pointer(inner) => {
@@ -1429,6 +1486,13 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
                     return Ok(());
                 }
                 let value = self.builder.ins().load(pointer, flags, address, 0);
+                if matches!(inner.as_ref(), Type::Fn { .. }) && !is_class_property {
+                    self.call_runtime(
+                        TRACE_FUNCTION_OUTSIDE,
+                        &[value, visitor.visit, visitor.context],
+                    )?;
+                    return Ok(());
+                }
                 let present = self.builder.create_block();
                 let done = self.builder.create_block();
                 self.builder.ins().brif(value, present, &[], done, &[]);
@@ -1436,7 +1500,7 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
                 match inner.as_ref() {
                     // The pointer that was tested is the share.
                     Type::Rc(_) | Type::WordArray | Type::Fn { .. } => self.visit(visitor, value),
-                    inner => self.trace_value(inner, address, visitor)?,
+                    inner => self.trace_value(inner, address, visitor, false)?,
                 }
                 self.builder.ins().jump(done, &[]);
                 self.builder.switch_to_block(done);
@@ -1485,6 +1549,26 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
         let unwritten = matches!(ty, Type::Struct { id, .. } if self.context.file.types.is_class_contents(ty) || self.context.file.types.superclass(id).is_some());
         self.for_owning_parts(GlueKind::Drop, ty, layout, address, |lowering, member| {
             let part = lowering.add(member_base(member, address, own), member.offset);
+            // A direct function-typed property of a class may hold a part closure owned by
+            // `address`: release it through `prism_rt_part_closure_release_from_owner` so a
+            // part closure of `address` is freed without re-decrementing `address` (D11 of
+            // `shared-function-values`). `address` is the whole object even in superclass
+            // drop glue.
+            if unwritten && member.ty.is_function_value() {
+                let pointer = lowering.context.pointer;
+                let value = lowering
+                    .builder
+                    .ins()
+                    .load(pointer, MemFlagsData::trusted(), part, 0);
+                let written = lowering.builder.create_block();
+                let done = lowering.builder.create_block();
+                lowering.builder.ins().brif(value, written, &[], done, &[]);
+                lowering.builder.switch_to_block(written);
+                lowering.call_runtime(RELEASE_PART_FROM_OWNER, &[value, address])?;
+                lowering.builder.ins().jump(done, &[]);
+                lowering.builder.switch_to_block(done);
+                return Ok(());
+            }
             let tested = unwritten
                 && matches!(
                     member.ty,

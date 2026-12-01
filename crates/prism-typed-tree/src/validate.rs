@@ -1290,6 +1290,8 @@ impl Validator<'_> {
             ExpressionKind::Closure {
                 parameters,
                 body,
+                is_borrowing,
+                is_part,
                 captures,
                 ownership_reason,
                 ..
@@ -1380,6 +1382,27 @@ impl Validator<'_> {
                             id.0, path
                         );
                         self.report(message);
+                    }
+                }
+                if *is_part {
+                    if *is_borrowing {
+                        self.report(format!(
+                            "closure {} is both a part closure and borrowing",
+                            id.0
+                        ));
+                    }
+                    let valid_owner = captures.first().is_some_and(|first| {
+                        first.projections.is_empty()
+                            && first.mode == CaptureMode::Share
+                            && self.body.locals.get(first.local).is_some_and(|local| {
+                                matches!(local.ty, Type::Class { .. } | Type::Rc(_) | Type::Error)
+                            })
+                    });
+                    if !valid_owner {
+                        self.report(format!(
+                            "part closure {} must capture its class owner by share at index 0",
+                            id.0
+                        ));
                     }
                 }
                 let owns = captures.iter().any(|c| c.mode.is_owned());
@@ -2513,6 +2536,7 @@ mod tests {
                 body: sum,
                 is_compose: false,
                 is_borrowing: false,
+                is_part: false,
                 captures: vec![],
                 ownership_reason: None,
             },

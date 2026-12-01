@@ -222,6 +222,7 @@ impl TypeChecker {
             body: body_id,
             is_compose,
             is_borrowing: false,
+            is_part: false,
             captures,
             ownership_reason: None,
         };

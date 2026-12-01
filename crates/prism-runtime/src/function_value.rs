@@ -35,7 +35,7 @@ use prism_object::closure::{
 };
 use prism_object::{
     DropEntry, EqualsEntry, ObjectHeader, TypeDescriptor, VisitFunction, CLOSURE_FLAG, FRAME_BIT,
-    FRAME_COUNT_WORD, ONE_REFERENCE, STATIC_COUNT_WORD,
+    FRAME_COUNT_WORD, ONE_REFERENCE, PART_FLAG, STATIC_COUNT_WORD,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -617,10 +617,24 @@ pub unsafe extern "C" fn prism_rt_closure_allocate(descriptor: *const TypeDescri
     crate::object::allocate(descriptor, (*ClosureTable::of(descriptor)).site)
 }
 
-/// The promoting share of the function value `reference` (D3): what keeping a value of
-/// function type does. A heap object is counted once more and a static one too, harmlessly;
-/// an object in a frame is promoted. The result is the reference to store, which is never in
-/// a frame.
+/// A new part closure object of the closure descriptor `descriptor` on the heap, counted once
+/// with [`prism_object::PART_BIT`] set, whose capture at offset 0 is the owner reference (D11
+/// of `shared-function-values`).
+///
+/// # Safety
+///
+/// `descriptor` must be a part closure's descriptor, valid for as long as the object lives.
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_closure_allocate_part(
+    descriptor: *const TypeDescriptor,
+) -> *mut u8 {
+    crate::object::allocate_part(descriptor, (*ClosureTable::of(descriptor)).site)
+}
+
+/// The promoting share of the function value `reference` (D3, D11): what keeping a value of
+/// function type does. A heap object is counted once more and a static one too, harmlessly; a
+/// part closure counts both itself and its owner; an object in a frame is promoted. The result
+/// is the reference to store, which is never in a frame.
 ///
 /// # Safety
 ///
@@ -629,11 +643,115 @@ pub unsafe extern "C" fn prism_rt_closure_allocate(descriptor: *const TypeDescri
 pub unsafe extern "C" fn prism_rt_closure_share(reference: *mut u8) -> *mut u8 {
     let header = ObjectHeader::of(reference);
     let count = (*header).count;
+    if count & PART_FLAG != 0 {
+        (*header).count = count.wrapping_add(ONE_REFERENCE);
+        crate::object::retain_part_owner(reference);
+        return reference;
+    }
     if count & FRAME_BIT != 0 {
         return prism_rt_closure_promote(reference);
     }
     (*header).count = count.wrapping_add(ONE_REFERENCE);
     reference
+}
+
+/// Retains the function value `reference` in place without promoting a frame object (D11 of
+/// `shared-function-values`): for a part closure, counts both the closure and its owner; for
+/// any other closure object, increments its count word alone.
+///
+/// # Safety
+///
+/// `reference` must refer to a live closure object, on the thread that runs the program.
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_closure_retain_in_place(reference: *mut u8) {
+    let header = ObjectHeader::of(reference);
+    let count = (*header).count;
+    (*header).count = count.wrapping_add(ONE_REFERENCE);
+    if count & PART_FLAG != 0 {
+        crate::object::retain_part_owner(reference);
+    }
+}
+
+/// Adjusts `holder`'s count after storing a function value `reference` (or `null`) directly
+/// into a function-typed property of `holder` (D11 of `shared-function-values`): when
+/// `reference` is a part closure owned by `holder`, decrements `holder`'s count by one so the
+/// property's reference does not keep `holder` alive.
+///
+/// # Safety
+///
+/// `reference` must be null or a live closure object whose owned share was just written into
+/// `holder`'s property; `holder` must be a live class object whose count is at least 2 when
+/// `reference` is a part closure owned by `holder`.
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_part_closure_store_to_owner(reference: *mut u8, holder: *mut u8) {
+    if reference.is_null() {
+        return;
+    }
+    let header = ObjectHeader::of(reference);
+    if (*header).count & PART_FLAG != 0 {
+        let owner = *reference.cast::<*mut u8>();
+        if owner == holder {
+            let holder_header = ObjectHeader::of(holder);
+            let next = (*holder_header).count.wrapping_sub(ONE_REFERENCE);
+            debug_assert!(
+                next >= ONE_REFERENCE,
+                "owner count underflowed while storing its own part closure"
+            );
+            (*holder_header).count = next;
+        }
+    }
+}
+
+/// Releases the function value `reference` (or `null`) held directly in a function-typed
+/// property of `holder` (D11 of `shared-function-values`): when `reference` is a part closure
+/// owned by `holder`, releases `reference` without decrementing `holder`; otherwise performs
+/// an ordinary object release.
+///
+/// # Safety
+///
+/// `reference` must be null or a live closure object reference held by `holder`'s property;
+/// `holder` must be the class object that held it.
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_part_closure_release_from_owner(
+    reference: *mut u8,
+    holder: *mut u8,
+) {
+    if reference.is_null() {
+        return;
+    }
+    let header = ObjectHeader::of(reference);
+    if (*header).count & PART_FLAG != 0 {
+        let owner = *reference.cast::<*mut u8>();
+        if owner == holder {
+            crate::object::release_without_owner(reference);
+            return;
+        }
+    }
+    crate::object::release(reference);
+}
+
+/// Traces a function value (or `null`) held in an outside position (a struct, enum, or box
+/// field rather than a direct function-typed property of a class): visits the closure object,
+/// and for a part closure also visits its owner so self-cycles through nested values are
+/// reported (D11 of `shared-function-values`).
+///
+/// # Safety
+///
+/// `reference` must be null or a live closure object reference.
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_trace_function_outside(
+    reference: *mut u8,
+    visit: VisitFunction,
+    context: *mut u8,
+) {
+    if reference.is_null() {
+        return;
+    }
+    visit(context, reference);
+    if (*ObjectHeader::of(reference)).count & PART_FLAG != 0 {
+        let owner = *reference.cast::<*mut u8>();
+        visit(context, owner);
+    }
 }
 
 /// Writes to `destination` a promoting share of the function value (or `null`) at `source`:
@@ -725,9 +843,11 @@ unsafe fn copy_small_captures(reference: *const u8, object: *mut u8, size: usize
 unsafe extern "C" fn move_closure_slow(reference: *mut u8) -> *mut u8 {
     let descriptor = (*ObjectHeader::of(reference)).descriptor;
     let table = &*ClosureTable::of(descriptor);
-    if table.flags & closure::BORROWING != 0 || table.flags & closure::DESCRIBED == 0 {
+    if table.flags & (closure::BORROWING | closure::PART) != 0
+        || table.flags & closure::DESCRIBED == 0
+    {
         crate::panic::report_fatal(
-            "internal error: a closure that borrows its frame, or holds a value with one owner, was kept by a share",
+            "internal error: a closure that borrows its frame, is a part closure, or holds a value with one owner, was kept by a share",
         );
     }
     let object = crate::object::allocate(descriptor, table.site);
@@ -782,7 +902,7 @@ pub unsafe extern "C" fn prism_rt_closure_promote(reference: *mut u8) -> *mut u8
     let descriptor = (*ObjectHeader::of(reference)).descriptor;
     let table = &*ClosureTable::of(descriptor);
     let size = (*descriptor).size;
-    if table.flags & (closure::BORROWING | closure::DESCRIBED) == closure::DESCRIBED
+    if table.flags & (closure::BORROWING | closure::PART | closure::DESCRIBED) == closure::DESCRIBED
         && (*descriptor).drop.is_none()
         && size <= 24
     {
@@ -811,7 +931,9 @@ pub unsafe extern "C" fn prism_rt_closure_move(reference: *mut u8) -> *mut u8 {
     let descriptor = (*ObjectHeader::of(reference)).descriptor;
     let table = &*ClosureTable::of(descriptor);
     let size = (*descriptor).size;
-    if table.flags & (closure::BORROWING | closure::DESCRIBED) == closure::DESCRIBED && size <= 24 {
+    if table.flags & (closure::BORROWING | closure::PART | closure::DESCRIBED) == closure::DESCRIBED
+        && size <= 24
+    {
         let object = crate::object::allocate_quickly(descriptor);
         if !object.is_null() {
             copy_small_captures(reference.cast_const(), object, size);
@@ -1538,6 +1660,155 @@ mod tests {
         assert_eq!(kept_borrowing.reference, frame_borrowing.value().reference);
         assert!(unsafe { kept_borrowing.is_in_frame() });
         unsafe { kept_borrowing.release() };
+
+        assert_eq!(crate::finish(), 0, "nothing is live");
+    }
+
+    #[test]
+    fn part_closure_lifecycle_and_cycle_reporting() {
+        let _lock = crate::test_lock();
+        crate::start(Vec::new(), true);
+
+        // An owner class holding two function-typed properties and an `Any?` word property.
+        #[repr(C)]
+        struct Owner {
+            p1: *mut u8,
+            p2: *mut u8,
+            any: u64,
+        }
+        unsafe extern "C" fn drop_owner(owner: *mut u8) {
+            let fields = owner.cast::<Owner>();
+            prism_rt_part_closure_release_from_owner((*fields).p1, owner);
+            prism_rt_part_closure_release_from_owner((*fields).p2, owner);
+            crate::word::prism_rt_word_release((*fields).any);
+        }
+        unsafe extern "C" fn trace_owner(owner: *const u8, visit: VisitFunction, context: *mut u8) {
+            let fields = owner.cast::<Owner>();
+            if !(*fields).p1.is_null() {
+                visit(context, (*fields).p1);
+            }
+            if !(*fields).p2.is_null() {
+                visit(context, (*fields).p2);
+            }
+            crate::word::prism_rt_word_trace((*fields).any, visit, context);
+        }
+        static OWNER_DESC: TypeDescriptor = TypeDescriptor {
+            drop: Some(drop_owner),
+            trace: Some(trace_owner),
+            ..TypeDescriptor::new("Owner", std::mem::size_of::<Owner>(), 8, [9; 32])
+        };
+
+        let part_desc = described(
+            16,
+            DESCRIBED | closure::PART,
+            [
+                capture(closure::CAPTURE_PART_OWNER, 0),
+                capture(CAPTURE_STRING, 8),
+            ],
+        );
+
+        unsafe {
+            // 1. Freed together: owner + part closure + extra captured string.
+            let owner =
+                crate::object::prism_rt_object_allocate_zeroed(&OWNER_DESC, std::ptr::null());
+            let extra = SharedString::new("tag").into_owned();
+            // Building the part closure shares `owner` first (matches MIR capture 0).
+            crate::object::prism_rt_object_retain(owner);
+            let part = prism_rt_closure_allocate_part(&part_desc.descriptor);
+            part.cast::<(*mut u8, *mut u8)>().write((owner, extra));
+            (*owner.cast::<Owner>()).p1 = part;
+            prism_rt_part_closure_store_to_owner(part, owner);
+            assert_eq!(
+                prism_object::reference_count((*ObjectHeader::of(owner)).count),
+                1
+            );
+            assert_eq!(
+                prism_object::reference_count((*ObjectHeader::of(part)).count),
+                1
+            );
+
+            // 2. Copy into second property p2 + self-assign p1 = p1.
+            let shared = prism_rt_closure_share(part);
+            assert_eq!(
+                prism_object::reference_count((*ObjectHeader::of(owner)).count),
+                2
+            );
+            assert_eq!(
+                prism_object::reference_count((*ObjectHeader::of(part)).count),
+                2
+            );
+            (*owner.cast::<Owner>()).p2 = shared;
+            prism_rt_part_closure_store_to_owner(shared, owner);
+            assert_eq!(
+                prism_object::reference_count((*ObjectHeader::of(owner)).count),
+                1
+            );
+            assert_eq!(
+                prism_object::reference_count((*ObjectHeader::of(part)).count),
+                2
+            );
+
+            // 3. Held from outside: outside share outlives first reference to owner.
+            let outside = prism_rt_closure_share(part);
+            assert_eq!(
+                prism_object::reference_count((*ObjectHeader::of(owner)).count),
+                2
+            );
+            assert_eq!(
+                prism_object::reference_count((*ObjectHeader::of(part)).count),
+                3
+            );
+            crate::object::prism_rt_object_release(owner);
+            assert_eq!(
+                prism_object::reference_count((*ObjectHeader::of(owner)).count),
+                1
+            );
+            // Releasing `outside` drops `owner` to 0, which destroys `owner`, `p1`, `p2`, `part`, `extra`.
+            crate::object::prism_rt_object_release(outside);
+
+            // 4. Unwinding before store: part closure released before being stored into owner.
+            let owner2 =
+                crate::object::prism_rt_object_allocate_zeroed(&OWNER_DESC, std::ptr::null());
+            let extra2 = SharedString::new("unwind").into_owned();
+            crate::object::prism_rt_object_retain(owner2);
+            let unstored = prism_rt_closure_allocate_part(&part_desc.descriptor);
+            unstored
+                .cast::<(*mut u8, *mut u8)>()
+                .write((owner2, extra2));
+            crate::object::prism_rt_object_release(unstored);
+            assert_eq!(
+                prism_object::reference_count((*ObjectHeader::of(owner2)).count),
+                1
+            );
+            crate::object::prism_rt_object_release(owner2);
+
+            // 5. Cycle reporting: storing part in `owner.any` (`Any?`) creates a real self-cycle.
+            let owner3 =
+                crate::object::prism_rt_object_allocate_zeroed(&OWNER_DESC, std::ptr::null());
+            let extra3 = SharedString::new("cycle").into_owned();
+            crate::object::prism_rt_object_retain(owner3);
+            let part3 = prism_rt_closure_allocate_part(&part_desc.descriptor);
+            part3.cast::<(*mut u8, *mut u8)>().write((owner3, extra3));
+            (*owner3.cast::<Owner>()).p1 = part3;
+            prism_rt_part_closure_store_to_owner(part3, owner3);
+            // Before putting into `any`, if `owner3` were leaked externally, NO cycle is reported.
+            let report_no_cycle = crate::object::object_report().unwrap();
+            assert!(
+                !report_no_cycle.contains("reference cycles"),
+                "direct part closure must not report a false cycle: {report_no_cycle}"
+            );
+            // Storing into `any` takes an outside share (self-cycle!).
+            (*owner3.cast::<Owner>()).any = prism_rt_closure_share(part3) as u64;
+            let report_cycle = crate::object::object_report().unwrap();
+            assert!(
+                report_cycle.contains("reference cycles: 1"),
+                "storing part closure in Any? must report a cycle: {report_cycle}"
+            );
+            // Break the cycle and release cleanly.
+            let old_any = std::mem::replace(&mut (*owner3.cast::<Owner>()).any, 0);
+            crate::word::prism_rt_word_release(old_any);
+            crate::object::prism_rt_object_release(owner3);
+        }
 
         assert_eq!(crate::finish(), 0, "nothing is live");
     }

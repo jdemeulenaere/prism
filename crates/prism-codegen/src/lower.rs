@@ -866,7 +866,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         if written != place {
             return Ok(false);
         }
-        let Location::Memory(address) = self.location(place)? else {
+        let (Location::Memory(address), holder) = self.location_with_holder(place)? else {
             return Ok(false);
         };
         let old = self.read_location(Location::Memory(address), ty)?;
@@ -876,7 +876,11 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         if let (Some(nullable), Lowered::Scalar(shared)) = (counted_pointer(ty), old) {
             self.span = statement.span;
             self.assign_recorded(written, rvalue, statement.span)?;
-            self.release_counted(shared, nullable)?;
+            if let Some(holder) = holder {
+                self.release_class_function_property(shared, holder, nullable)?;
+            } else {
+                self.release_counted(shared, nullable)?;
+            }
             self.replaced.insert(target, skipped);
             return Ok(true);
         }
@@ -921,6 +925,87 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         self.builder.seal_block(release);
         self.builder.switch_to_block(release);
         self.release_object_in_line(reference)?;
+        self.builder.ins().jump(done, &[]);
+        self.builder.seal_block(done);
+        self.builder.switch_to_block(done);
+        Ok(())
+    }
+
+    /// Adjusts `holder`'s count after storing a function value `reference` (or `null` when
+    /// `nullable`) directly into a function-typed property of `holder` (D11 of
+    /// `shared-function-values`): on the common path (non-part closure), costs one load and one
+    /// bit test (`PART_FLAG`); when `PART_FLAG` is set, calls
+    /// `prism_rt_part_closure_store_to_owner(reference, holder)` on a cold block.
+    fn adjust_part_closure_store(
+        &mut self,
+        reference: Value,
+        holder: Value,
+        nullable: bool,
+    ) -> Result<(), BackendError> {
+        if !self.take_in_line_join() {
+            self.call_runtime(crate::glue::STORE_PART_TO_OWNER, &[reference, holder])?;
+            return Ok(());
+        }
+        let done = self.builder.create_block();
+        if nullable {
+            let present = self.builder.create_block();
+            self.builder.ins().brif(reference, present, &[], done, &[]);
+            self.builder.seal_block(present);
+            self.builder.switch_to_block(present);
+        }
+        let flags = MemFlagsData::trusted();
+        let offset = -(prism_runtime::HEADER_SIZE as i32);
+        let count = self
+            .builder
+            .ins()
+            .load(types::I64, flags, reference, offset);
+        let is_part = self
+            .builder
+            .ins()
+            .band_imm_s(count, prism_runtime::PART_FLAG as i64);
+        let adjust = self.builder.create_block();
+        self.builder.set_cold_block(adjust);
+        self.builder.ins().brif(is_part, adjust, &[], done, &[]);
+        self.builder.seal_block(adjust);
+        self.builder.switch_to_block(adjust);
+        self.call_runtime(crate::glue::STORE_PART_TO_OWNER, &[reference, holder])?;
+        self.builder.ins().jump(done, &[]);
+        self.builder.seal_block(done);
+        self.builder.switch_to_block(done);
+        Ok(())
+    }
+
+    /// Releases a function value `reference` (or `null` when `nullable`) that was held directly
+    /// in a function-typed property of `holder` (D11 of `shared-function-values`): decrements in
+    /// line when the object is a non-part closure with count >= 2, and otherwise calls
+    /// `prism_rt_part_closure_release_from_owner(reference, holder)`.
+    fn release_class_function_property(
+        &mut self,
+        reference: Value,
+        holder: Value,
+        nullable: bool,
+    ) -> Result<(), BackendError> {
+        if !nullable {
+            return self.release_object_in_line_calling(
+                reference,
+                crate::glue::RELEASE_PART_FROM_OWNER,
+                &[reference, holder],
+            );
+        }
+        if !self.take_in_line_join() {
+            self.call_runtime(crate::glue::RELEASE_PART_FROM_OWNER, &[reference, holder])?;
+            return Ok(());
+        }
+        let release = self.builder.create_block();
+        let done = self.builder.create_block();
+        self.builder.ins().brif(reference, release, &[], done, &[]);
+        self.builder.seal_block(release);
+        self.builder.switch_to_block(release);
+        self.release_object_in_line_calling(
+            reference,
+            crate::glue::RELEASE_PART_FROM_OWNER,
+            &[reference, holder],
+        )?;
         self.builder.ins().jump(done, &[]);
         self.builder.seal_block(done);
         self.builder.switch_to_block(done);
@@ -1286,6 +1371,16 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
     // Places.
 
     fn location(&mut self, place: &Place) -> Result<Location, BackendError> {
+        Ok(self.location_with_holder(place)?.0)
+    }
+
+    /// Computes `place`'s location and, when `place` is a direct function-typed property of a
+    /// class (`(*holder).prop` or its payload), also returns `holder`'s object reference in one
+    /// pass without re-evaluating the base chain (D11 of `shared-function-values`).
+    fn location_with_holder(
+        &mut self,
+        place: &Place,
+    ) -> Result<(Location, Option<Value>), BackendError> {
         let mut ty = self.body.locals[place.local].ty.clone();
         let pointer = self.pointer();
         let mut location = match self.locals[place.local.0 as usize] {
@@ -1330,10 +1425,20 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 }
             }
         };
+        let mut last_class_deref: Option<Value> = None;
+        let mut holder: Option<Value> = None;
         for projection in &place.projections {
             match projection {
                 Projection::Deref => {
                     let address = self.read_location(location, &ty)?.scalar()?;
+                    let is_class_rc = matches!(
+                        &ty,
+                        Type::Rc(inner)
+                            if self.types().is_class_contents(inner)
+                                || matches!(inner.as_ref(), Type::Struct { id, .. } if self.types().superclass(id).is_some())
+                    );
+                    last_class_deref = is_class_rc.then_some(address);
+                    holder = None;
                     location = Location::Memory(address);
                     ty = match ty {
                         Type::Reference { inner, .. } | Type::Heap(inner) | Type::Rc(inner) => {
@@ -1349,6 +1454,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 // the properties the class's ABI entry gives, not where they are (D18 of
                 // `classes`).
                 Projection::Field(index) if self.is_imported_contents(&ty) => {
+                    holder = last_class_deref.take();
                     let Type::Struct { id, arguments } = &ty else {
                         unreachable!("the contents of a class are a struct");
                     };
@@ -1379,6 +1485,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     ty = field_ty;
                 }
                 Projection::Field(index) => {
+                    holder = last_class_deref.take();
                     let layout = self.layout(&ty)?;
                     let field = match &layout.shape {
                         Shape::Struct { fields } => fields.get(*index).cloned(),
@@ -1403,12 +1510,14 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     ty = field.ty;
                 }
                 Projection::Payload => {
+                    last_class_deref = None;
                     let inner = match &ty {
                         Type::Nullable(inner) => inner.as_ref().clone(),
                         other => return Err(BackendError::new(format!("payload of {}", other))),
                     };
                     // A nullable pointer is its payload; a tagged nullable holds it after the tag.
                     if !is_pointer(&inner) {
+                        holder = None;
                         let layout = self.layout(&ty)?;
                         let Shape::Nullable { payload } = &layout.shape else {
                             return Err(BackendError::new(format!("payload of {}", ty)));
@@ -1420,6 +1529,8 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 // Payload `field` of variant `variant`, at its offset in the variant's payload
                 // layout, after the tag (D17 of `payload-patterns`).
                 Projection::VariantField { variant, field } => {
+                    last_class_deref = None;
+                    holder = None;
                     let layout = self.layout(&ty)?;
                     let member = match &layout.shape {
                         Shape::Enum { variants, .. } => variants
@@ -1439,7 +1550,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 }
             }
         }
-        Ok(location)
+        Ok((location, holder.filter(|_| ty.is_function_value())))
     }
 
     /// Whether `ty` is the contents of a class that another unit declares, whose layout
@@ -1552,8 +1663,17 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         may_overlap: bool,
     ) -> Result<(), BackendError> {
         let ty = place.ty(self.body, self.types());
-        let location = self.location(place)?;
-        self.write_location(location, &ty, value, may_overlap)
+        let (location, holder) = self.location_with_holder(place)?;
+        let written_scalar = match value {
+            Lowered::Scalar(scalar) => Some(scalar),
+            _ => None,
+        };
+        self.write_location(location, &ty, value, may_overlap)?;
+        if let (Some(holder), Some(reference)) = (holder, written_scalar) {
+            let nullable = matches!(ty, Type::Nullable(_));
+            self.adjust_part_closure_store(reference, holder, nullable)?;
+        }
+        Ok(())
     }
 
     /// Copies the bytes of a value of `layout` from `source` to `destination`: inline loads and
@@ -1933,7 +2053,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     let word = self.builder.ins().load(types::I64, aligned(), address, 0);
                     // A lent result takes no count (lent results, D6 of `count-optimizer`).
                     if !lent {
-                        self.retain_word(word);
+                        self.retain_word(word)?;
                     }
                     Ok(Some(word))
                 } else {
@@ -1954,7 +2074,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     // `old` keeps the object live when overwriting a slot with itself, and
                     // storing before releasing leaves the array whole for any drop hook.
                     if !matches!(argument(2)?, Operand::Constant(Constant::Null(_))) {
-                        self.retain_word(element);
+                        self.retain_word(element)?;
                     }
                     let old = self.builder.ins().load(types::I64, aligned(), address, 0);
                     self.builder.ins().store(aligned(), element, address, 0);
@@ -2267,6 +2387,14 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 prism_mir::counts::ClosurePlace::Borrowing => {
                     debug_assert_eq!(layout.kind, EnvironmentKind::Frame);
                 }
+                prism_mir::counts::ClosurePlace::Part => {
+                    debug_assert!(self.context.file.bodies[body].is_part);
+                    debug_assert_eq!(layout.kind, EnvironmentKind::Allocated);
+                    debug_assert!(layout
+                        .captures
+                        .first()
+                        .is_some_and(|first| first.offset == 0));
+                }
                 prism_mir::counts::ClosurePlace::Described { counts } => {
                     debug_assert_eq!(layout.kind, EnvironmentKind::Allocated);
                     debug_assert!(layout.records.is_some());
@@ -2345,8 +2473,12 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     self.context.descriptor(body, Some(&written), span)?
                 };
                 let descriptor = self.data(descriptor);
-                let environment =
-                    self.call_runtime(crate::glue::ALLOCATE_CLOSURE, &[descriptor])?[0];
+                let allocate = if self.context.file.bodies[body].is_part {
+                    crate::glue::ALLOCATE_PART_CLOSURE
+                } else {
+                    crate::glue::ALLOCATE_CLOSURE
+                };
+                let environment = self.call_runtime(allocate, &[descriptor])?[0];
                 self.write_environment(environment, &layout, values)?;
                 environment
             }
@@ -2531,7 +2663,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         // A word, which an interface value is: retained when it holds an object (D3 of
         // `interfaces-and-inheritance`).
         if place_type.is_word() {
-            self.retain_word(shared);
+            self.retain_word(shared)?;
             return Ok(Lowered::Scalar(shared));
         }
         // A function value's share promotes a closure object in a frame (D3 of
@@ -2570,6 +2702,10 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             let promoted = self.share_function_value(shared)?;
             return Ok(Lowered::Scalar(promoted));
         }
+        if place_type.is_function_value() {
+            self.retain_function_in_place(shared, nullable)?;
+            return Ok(Lowered::Scalar(shared));
+        }
         if nullable {
             let retain = self.builder.create_block();
             let done = self.builder.create_block();
@@ -2584,11 +2720,12 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         Ok(Lowered::Scalar(shared))
     }
 
-    /// Takes a promoting share of the non-null function value `shared` (D3 of
-    /// `shared-function-values`): tests `FRAME_BIT` in line so sharing a heap or static closure
-    /// increments its count word with zero calls, and calls `prism_rt_closure_promote` only in a
-    /// cold block when the object lives in a frame. Falls back to `prism_rt_closure_share` when
-    /// the body has reached its in-line join budget.
+    /// Takes a promoting share of the non-null function value `shared` (D3, D11 of
+    /// `shared-function-values`): tests `FRAME_BIT | PART_FLAG` in one bitmask so sharing an
+    /// ordinary heap or static closure increments its count word with zero calls, and calls
+    /// `prism_rt_closure_share` on a cold block when the object lives in a frame or is a part
+    /// closure. Falls back directly to `prism_rt_closure_share` when the body has reached its
+    /// in-line join budget.
     fn share_function_value(&mut self, shared: Value) -> Result<Value, BackendError> {
         if !self.take_in_line_join() {
             return Ok(self.call_runtime(crate::glue::SHARE_CLOSURE, &[shared])?[0]);
@@ -2597,16 +2734,16 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         let flags = MemFlagsData::trusted();
         let offset = -(prism_runtime::HEADER_SIZE as i32);
         let count = self.builder.ins().load(types::I64, flags, shared, offset);
-        let is_frame = self
-            .builder
-            .ins()
-            .band_imm_s(count, prism_runtime::FRAME_BIT as i64);
-        let promote = self.builder.create_block();
+        let special = self.builder.ins().band_imm_s(
+            count,
+            (prism_runtime::FRAME_BIT | prism_runtime::PART_FLAG) as i64,
+        );
+        let slow = self.builder.create_block();
         let retain = self.builder.create_block();
         let done = self.builder.create_block();
-        self.builder.set_cold_block(promote);
+        self.builder.set_cold_block(slow);
         self.builder.append_block_param(done, pointer);
-        self.builder.ins().brif(is_frame, promote, &[], retain, &[]);
+        self.builder.ins().brif(special, slow, &[], retain, &[]);
         self.builder.seal_block(retain);
         self.builder.switch_to_block(retain);
         let next = self
@@ -2615,13 +2752,66 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             .iadd_imm_s(count, prism_runtime::ONE_REFERENCE as i64);
         self.builder.ins().store(flags, next, shared, offset);
         self.builder.ins().jump(done, &[shared.into()]);
-        self.builder.seal_block(promote);
-        self.builder.switch_to_block(promote);
-        let promoted = self.call_runtime(crate::glue::PROMOTE_CLOSURE, &[shared])?[0];
+        self.builder.seal_block(slow);
+        self.builder.switch_to_block(slow);
+        let promoted = self.call_runtime(crate::glue::SHARE_CLOSURE, &[shared])?[0];
         self.builder.ins().jump(done, &[promoted.into()]);
         self.builder.seal_block(done);
         self.builder.switch_to_block(done);
         Ok(self.builder.block_params(done)[0])
+    }
+
+    /// Retains a function value (or `null` when `nullable`) in place without promoting a frame
+    /// object (D11 of `shared-function-values`): increments the closure's count word, and when
+    /// `PART_FLAG` is set also increments its owner's count word.
+    fn retain_function_in_place(
+        &mut self,
+        shared: Value,
+        nullable: bool,
+    ) -> Result<(), BackendError> {
+        if nullable {
+            let retain = self.builder.create_block();
+            let done = self.builder.create_block();
+            self.builder.ins().brif(shared, retain, &[], done, &[]);
+            self.builder.seal_block(retain);
+            self.builder.switch_to_block(retain);
+            self.retain_function_in_place(shared, false)?;
+            self.builder.ins().jump(done, &[]);
+            self.builder.seal_block(done);
+            self.builder.switch_to_block(done);
+            return Ok(());
+        }
+        if !self.take_in_line_join() {
+            self.call_runtime(crate::glue::RETAIN_CLOSURE_IN_PLACE, &[shared])?;
+            return Ok(());
+        }
+        let flags = MemFlagsData::trusted();
+        let offset = -(prism_runtime::HEADER_SIZE as i32);
+        let count = self.builder.ins().load(types::I64, flags, shared, offset);
+        let next = self
+            .builder
+            .ins()
+            .iadd_imm_s(count, prism_runtime::ONE_REFERENCE as i64);
+        self.builder.ins().store(flags, next, shared, offset);
+        let is_part = self
+            .builder
+            .ins()
+            .band_imm_s(count, prism_runtime::PART_FLAG as i64);
+        let retain_owner = self.builder.create_block();
+        let done = self.builder.create_block();
+        self.builder.set_cold_block(retain_owner);
+        self.builder
+            .ins()
+            .brif(is_part, retain_owner, &[], done, &[]);
+        self.builder.seal_block(retain_owner);
+        self.builder.switch_to_block(retain_owner);
+        let pointer = self.pointer();
+        let owner = self.builder.ins().load(pointer, flags, shared, 0);
+        crate::glue::retain_share(&mut self.builder, owner);
+        self.builder.ins().jump(done, &[]);
+        self.builder.seal_block(done);
+        self.builder.switch_to_block(done);
+        Ok(())
     }
 
     /// Whether `place` is a lent argument of the body, or its payload: a reference the
@@ -3726,7 +3916,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             Callee::Builtin(BuiltinFunction::Clone) if result_type.is_word() => {
                 let receiver = self.receiver(arguments, span)?;
                 let word = self.builder.ins().load(types::I64, aligned(), receiver, 0);
-                self.retain_word(word);
+                self.retain_word(word)?;
                 self.write_place(destination, Lowered::Scalar(word), false)?;
             }
             Callee::Builtin(BuiltinFunction::Clone)
@@ -4254,11 +4444,11 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 if ty.is_word() {
                     // A kept word, which an interface value is: retained when it holds an
                     // object.
-                    self.retain_word(value.scalar()?);
-                } else if ty.is_string_value()
-                    || ty.is_function_value()
-                    || matches!(peeled_nullable(ty), Type::Rc(_))
-                {
+                    self.retain_word(value.scalar()?)?;
+                } else if ty.is_function_value() {
+                    let shared = value.scalar()?;
+                    self.retain_function_in_place(shared, matches!(ty, Type::Nullable(_)))?;
+                } else if ty.is_string_value() || matches!(peeled_nullable(ty), Type::Rc(_)) {
                     let shared = value.scalar()?;
                     if matches!(ty, Type::Nullable(_)) {
                         let retain = self.builder.create_block();
@@ -4400,17 +4590,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             let value = self.read_location(Location::Memory(address), slot_type)?;
             if slot_type.is_function_value() {
                 let shared = value.scalar()?;
-                if matches!(slot_type, Type::Nullable(_)) {
-                    let retain = self.builder.create_block();
-                    let done = self.builder.create_block();
-                    self.builder.ins().brif(shared, retain, &[], done, &[]);
-                    self.builder.switch_to_block(retain);
-                    crate::glue::retain_share(&mut self.builder, shared);
-                    self.builder.ins().jump(done, &[]);
-                    self.builder.switch_to_block(done);
-                } else {
-                    crate::glue::retain_share(&mut self.builder, shared);
-                }
+                self.retain_function_in_place(shared, matches!(slot_type, Type::Nullable(_)))?;
             }
             self.write_place(destination, value, false)?;
         }
@@ -5212,8 +5392,11 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             {
                 return Ok(());
             }
-            let location = self.location(place)?;
+            let (location, holder) = self.location_with_holder(place)?;
             let reference = self.read_location(location, ty)?.scalar()?;
+            if let Some(holder) = holder {
+                return self.release_class_function_property(reference, holder, nullable);
+            }
             // A described owning closure in this frame gives up the captures it owns when
             // discarded (D2 and D10 of `shared-function-values`).
             if place

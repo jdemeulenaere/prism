@@ -37,7 +37,7 @@ const MAGIC: &[u8; 8] = b"PRISMLIB";
 
 /// The version of the image's format: an image of another version is read as no image. Version
 /// 2 added each module's package and Phase 1 (D8); version 3 each unit's link requirements.
-pub const IMAGE_FORMAT_VERSION: u32 = 5;
+pub const IMAGE_FORMAT_VERSION: u32 = 6;
 
 /// One library file's outputs, as the builder writes them.
 #[derive(Debug, Clone, PartialEq, Eq)]

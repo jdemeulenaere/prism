@@ -23,11 +23,14 @@ use crate::errors::{
     prism_rt_throwable_location,
 };
 use crate::function_value::{
-    prism_rt_closure_allocate, prism_rt_closure_discard, prism_rt_closure_discard_at,
-    prism_rt_closure_drop, prism_rt_closure_equals, prism_rt_closure_hash, prism_rt_closure_move,
-    prism_rt_closure_promote, prism_rt_closure_share, prism_rt_closure_share_at,
+    prism_rt_closure_allocate, prism_rt_closure_allocate_part, prism_rt_closure_discard,
+    prism_rt_closure_discard_at, prism_rt_closure_drop, prism_rt_closure_equals,
+    prism_rt_closure_hash, prism_rt_closure_move, prism_rt_closure_promote,
+    prism_rt_closure_retain_in_place, prism_rt_closure_share, prism_rt_closure_share_at,
     prism_rt_closure_text, prism_rt_closure_trace, prism_rt_function_value_equals,
     prism_rt_function_value_equals_at, prism_rt_function_value_equals_word,
+    prism_rt_part_closure_release_from_owner, prism_rt_part_closure_store_to_owner,
+    prism_rt_trace_function_outside,
 };
 use crate::object::{
     prism_rt_object_allocate, prism_rt_object_allocate_zeroed, prism_rt_object_release,
@@ -63,6 +66,7 @@ use crate::word::{
     prism_rt_word_equals_at, prism_rt_word_hash, prism_rt_word_identical,
     prism_rt_word_identity_hash, prism_rt_word_is, prism_rt_word_is_function,
     prism_rt_word_release, prism_rt_word_release_at, prism_rt_word_retain, prism_rt_word_to_string,
+    prism_rt_word_trace,
 };
 
 /// The type of a runtime function's parameter or result, as the code generator maps it to a
@@ -560,6 +564,46 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         never_returns: false,
         raises: false,
     },
+    RuntimeFunction {
+        name: "prism_rt_closure_allocate_part",
+        address: RuntimeAddress(prism_rt_closure_allocate_part as *const u8),
+        parameters: &[Pointer],
+        result: Some(Pointer),
+        never_returns: false,
+        raises: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_closure_retain_in_place",
+        address: RuntimeAddress(prism_rt_closure_retain_in_place as *const u8),
+        parameters: &[Pointer],
+        result: None,
+        never_returns: false,
+        raises: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_part_closure_store_to_owner",
+        address: RuntimeAddress(prism_rt_part_closure_store_to_owner as *const u8),
+        parameters: &[Pointer, Pointer],
+        result: None,
+        never_returns: false,
+        raises: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_part_closure_release_from_owner",
+        address: RuntimeAddress(prism_rt_part_closure_release_from_owner as *const u8),
+        parameters: &[Pointer, Pointer],
+        result: None,
+        never_returns: false,
+        raises: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_trace_function_outside",
+        address: RuntimeAddress(prism_rt_trace_function_outside as *const u8),
+        parameters: &[Pointer, Pointer, Pointer],
+        result: None,
+        never_returns: false,
+        raises: false,
+    },
     // The equality glue of every function type (`function_value`).
     RuntimeFunction {
         name: "prism_rt_function_value_equals_at",
@@ -992,6 +1036,14 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         name: "prism_rt_word_clone_at",
         address: RuntimeAddress(prism_rt_word_clone_at as *const u8),
         parameters: &[Pointer, Pointer],
+        result: None,
+        never_returns: false,
+        raises: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_word_trace",
+        address: RuntimeAddress(prism_rt_word_trace as *const u8),
+        parameters: &[I64, Pointer, Pointer],
         result: None,
         never_returns: false,
         raises: false,

@@ -180,6 +180,7 @@ pub(crate) fn restart_body(
     let mut body = Body {
         owner: BodyOwner::Restart { function },
         is_compose: false,
+        is_part: false,
         explicit_groups: false,
         type_parameters: original.type_parameters.clone(),
         type_arguments: Vec::new(),

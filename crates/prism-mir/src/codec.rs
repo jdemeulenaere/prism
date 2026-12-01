@@ -2540,6 +2540,7 @@ impl Codec for Body {
         let Body {
             owner,
             is_compose,
+            is_part,
             type_parameters,
             type_arguments,
             locals,
@@ -2572,6 +2573,7 @@ impl Codec for Body {
             try_exits.encode(encoder);
         }
         is_compose.encode(encoder);
+        is_part.encode(encoder);
         type_parameters.encode(encoder);
         type_arguments.encode(encoder);
         locals.encode(encoder);
@@ -2600,6 +2602,7 @@ impl Codec for Body {
         let mut body = Body {
             owner,
             is_compose: decoder.decode()?,
+            is_part: decoder.decode()?,
             type_parameters: decoder.decode()?,
             type_arguments: decoder.decode()?,
             locals: decoder.decode()?,

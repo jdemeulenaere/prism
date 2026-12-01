@@ -132,6 +132,7 @@ pub(super) fn is_memoizable_lambda(tree: &prism_typed_tree::Body, mut value: Exp
             } => value = *inner,
             ExpressionKind::Closure {
                 is_borrowing: false,
+                is_part: false,
                 captures,
                 ..
             } => return !captures.is_empty(),

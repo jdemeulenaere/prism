@@ -59,6 +59,9 @@ pub enum ClosurePlace {
     /// Only borrowed (`Shared` or `Mutable`) captures: built in the frame, marked `BORROWING`,
     /// owns nothing, never promoted.
     Borrowing,
+    /// Part closure (D11 of `shared-function-values`, D-024): allocated directly on the heap
+    /// with `PART_BIT` and `PART_FLAG` set, capture 0 being its uncounted owner reference.
+    Part,
     /// At least one `Owned` or `Pointer` capture, and every capture is describable by the
     /// closure table's records: built in the frame, promoted on share. `counts` is `true`
     /// when at least one capture owns a counted value that must be released on discard.
@@ -117,6 +120,9 @@ fn describe_capture_type(ty: &Type, types: &TypeTable, depth: usize) -> Option<b
 /// `shared-function-values`).
 pub fn closure_place(file: &MirFile, id: BodyId) -> ClosurePlace {
     let closure = &file.bodies[id];
+    if closure.is_part {
+        return ClosurePlace::Part;
+    }
     if closure.capture_count == 0 {
         return ClosurePlace::Static;
     }
@@ -7414,6 +7420,7 @@ mod tests {
                 index: 0,
             },
             is_compose: false,
+            is_part: false,
             explicit_groups: false,
             type_parameters: Vec::new(),
             type_arguments: Vec::new(),

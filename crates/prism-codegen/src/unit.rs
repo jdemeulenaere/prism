@@ -1594,6 +1594,9 @@ impl<'m, M: Module> UnitContext<'m, M> {
         if records.is_some() {
             table_flags |= closure::DESCRIBED;
         }
+        if self.file.bodies[body].is_part {
+            table_flags |= closure::PART;
+        }
         let table = closure::TABLE_OFFSET;
         bytes[table + 16..][..4].copy_from_slice(&table_flags.to_le_bytes());
         bytes[table + 20..][..4].copy_from_slice(&(record_count as u32).to_le_bytes());

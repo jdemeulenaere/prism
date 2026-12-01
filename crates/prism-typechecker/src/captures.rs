@@ -39,7 +39,7 @@ use prism_typed_tree::{
     OwnershipReasonKind, Pattern, StatementId, StatementKind, Type, TypeTable, Widening,
     WideningReason,
 };
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// What a body's value is, which names why a closure it returns owns its captures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,6 +75,11 @@ struct Graph<'a> {
     /// Closure expressions written directly as the argument of an inline parameter
     /// (`shared-function-values` D5): the only closures that borrow their captures.
     borrowing_closures: HashSet<ExpressionId>,
+    /// Closure expressions written directly to a function-typed property of a class `this`,
+    /// mapped to that `this` binding (`shared-function-values` D11 / D-024): any non-borrowing,
+    /// non-kept closure among these that captures that `this` by share becomes a part closure
+    /// with `this` at capture index 0.
+    part_closures: HashMap<ExpressionId, LocalId>,
     /// Source edges: (source, binding, the store's span), recorded only when `durability` is
     /// present (for legacy kept closures until Group 5/7 remove `CaptureMode::Pointer`).
     edges: Vec<(Node, LocalId, Span)>,
@@ -163,12 +168,14 @@ pub(crate) fn decide_captures(
         errors.extend(decision.errors);
         if let ExpressionKind::Closure {
             is_borrowing,
+            is_part,
             captures,
             ownership_reason,
             ..
         } = &mut body.expressions[decision.expression].kind
         {
             *is_borrowing = decision.is_borrowing;
+            *is_part = decision.is_part;
             *captures = decision.captures;
             *ownership_reason = decision.reason;
         }
@@ -179,6 +186,7 @@ pub(crate) fn decide_captures(
 struct Decision {
     expression: ExpressionId,
     is_borrowing: bool,
+    is_part: bool,
     captures: Vec<Capture>,
     reason: Option<OwnershipReason>,
     errors: Vec<TypeError>,
@@ -200,6 +208,7 @@ impl<'a> Graph<'a> {
             closure_stack: Vec::new(),
             in_default: false,
             borrowing_closures: HashSet::new(),
+            part_closures: HashMap::new(),
             edges: Vec::new(),
             roots: Vec::new(),
             ordinary_roots: Vec::new(),
@@ -273,11 +282,25 @@ impl<'a> Graph<'a> {
                 ..
             }
         );
+        // A borrowing closure accessing a function-typed property of a class stops before the
+        // class dereference so it captures `&obj` rather than `&(*obj).prop`: writing or dropping
+        // the property inside the borrowing closure needs the holder reference `obj` for part
+        // closures (D11 of `shared-function-values`).
+        let reaches_function_property = chain.iter().any(|&node| {
+            matches!(body.expressions[node].kind, ExpressionKind::Field { .. })
+                && body.expressions[node].ty.is_function_value()
+        });
         for &node in chain.iter().rev() {
             let projection = match &body.expressions[node].kind {
                 ExpressionKind::Deref { pointer } => match &body.expressions[*pointer].ty {
                     Type::Heap(_) => CaptureProjection::Deref,
                     Type::Rc(_) | Type::Class { .. } if stops_at_shares => {
+                        if entry.share.is_none() && !entry.variable_field {
+                            entry.share = Some(entry.projections.clone());
+                        }
+                        break;
+                    }
+                    Type::Class { .. } if reaches_function_property => {
                         if entry.share.is_none() && !entry.variable_field {
                             entry.share = Some(entry.projections.clone());
                         }
@@ -432,6 +455,95 @@ impl<'a> Graph<'a> {
                 } => id = *value,
                 _ => return id,
             }
+        }
+    }
+
+    /// If `id` names the current class `this` binding (peeling harmless coercions, shares,
+    /// moves, copies, borrows, smart casts, and temporaries), returns its local id.
+    fn this_class_local(&self, mut id: ExpressionId) -> Option<LocalId> {
+        loop {
+            match &self.body.expressions[id].kind {
+                ExpressionKind::Temporary { value }
+                | ExpressionKind::Move { place: value }
+                | ExpressionKind::Copy { place: value }
+                | ExpressionKind::Share { place: value }
+                | ExpressionKind::SmartCast { place: value }
+                | ExpressionKind::Borrow { place: value, .. } => id = *value,
+                ExpressionKind::Coerce {
+                    value,
+                    kind: CoercionKind::Upcast | CoercionKind::Subtype,
+                } => id = *value,
+                ExpressionKind::Local(local) => {
+                    let decl = &self.body.locals[*local];
+                    return (decl.name == "this"
+                        && !decl.mutable
+                        && matches!(decl.ty, Type::Class { .. }))
+                    .then_some(*local);
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    /// If `target` is a direct function-typed property of a class `this` (`(*this).p`),
+    /// returns `this`'s local id (D11 of `shared-function-values`).
+    fn this_function_property_owner(&self, target: ExpressionId) -> Option<LocalId> {
+        if !self.body.expressions[target].ty.is_function_value() {
+            return None;
+        }
+        let ExpressionKind::Field { base, .. } = &self.body.expressions[target].kind else {
+            return None;
+        };
+        let ExpressionKind::Deref { pointer } = &self.body.expressions[*base].kind else {
+            return None;
+        };
+        if !matches!(self.body.expressions[*pointer].ty, Type::Class { .. }) {
+            return None;
+        }
+        self.this_class_local(*pointer)
+    }
+
+    /// Records any lambda written directly as the value of `id` (through temporaries, nullable
+    /// or subtype coercions, and conditional/block tails) as a candidate part closure of `owner`.
+    fn record_part_closures(&mut self, id: ExpressionId, owner: LocalId) {
+        match &self.body.expressions[id].kind {
+            ExpressionKind::Closure { .. } => {
+                self.part_closures.insert(id, owner);
+            }
+            ExpressionKind::Temporary { value }
+            | ExpressionKind::Coerce {
+                value,
+                kind: CoercionKind::WrapNullable | CoercionKind::Subtype,
+            } => self.record_part_closures(*value, owner),
+            ExpressionKind::If {
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                let (then_branch, else_branch) = (*then_branch, *else_branch);
+                self.record_part_closures(then_branch, owner);
+                if let Some(else_branch) = else_branch {
+                    self.record_part_closures(else_branch, owner);
+                }
+            }
+            ExpressionKind::When { branches, .. } => {
+                let bodies: Vec<ExpressionId> = branches.iter().map(|b| b.body).collect();
+                for body in bodies {
+                    self.record_part_closures(body, owner);
+                }
+            }
+            ExpressionKind::Elvis { nullable, fallback } => {
+                let (nullable, fallback) = (*nullable, *fallback);
+                self.record_part_closures(nullable, owner);
+                self.record_part_closures(fallback, owner);
+            }
+            ExpressionKind::Block {
+                tail: Some(tail), ..
+            } => {
+                let tail = *tail;
+                self.record_part_closures(tail, owner);
+            }
+            _ => {}
         }
     }
 
@@ -737,6 +849,35 @@ impl<'a> Graph<'a> {
                 if let Callee::Value(callee) = call.callee {
                     self.expression(callee);
                 }
+                // Assigning an overridable or custom-setter property on `this` (`this.p = { ... }`)
+                // lowers to `p#set(this, { ... })`: recognize the lambda as a candidate part
+                // closure when the setter's declared parameter is a function type (D11).
+                if call.has_receiver && call.arguments.len() == 2 {
+                    let is_setter = match &call.callee {
+                        Callee::Function(path) => {
+                            path.name.ends_with(prism_ast::decl::SETTER_SUFFIX)
+                        }
+                        Callee::Dispatched(dispatch) => dispatch
+                            .member
+                            .name
+                            .ends_with(prism_ast::decl::SETTER_SUFFIX),
+                        _ => false,
+                    };
+                    if is_setter
+                        && call
+                            .parameters
+                            .get(1)
+                            .is_some_and(|(_, declared)| declared.is_function_value())
+                    {
+                        if let (Argument::Written(receiver), Argument::Written(value)) =
+                            (&call.arguments[0], &call.arguments[1])
+                        {
+                            if let Some(owner) = self.this_class_local(*receiver) {
+                                self.record_part_closures(*value, owner);
+                            }
+                        }
+                    }
+                }
                 for (index, argument) in call.arguments.iter().enumerate() {
                     let Argument::Written(value) = argument else {
                         continue;
@@ -907,6 +1048,9 @@ impl<'a> Graph<'a> {
             }
             StatementKind::Assign { target, value, .. } => {
                 self.written(*target);
+                if let Some(owner) = self.this_function_property_owner(*target) {
+                    self.record_part_closures(*value, owner);
+                }
                 if self.durability.is_some() {
                     if let Some(local) = self.assigned_binding(*target) {
                         self.store(*value, local, statement.span);
@@ -1166,12 +1310,29 @@ impl<'a> Graph<'a> {
                     }
                 }
             }
+            let mut is_part = false;
+            if !is_borrowing && !kept {
+                if let Some(&owner_local) = self.part_closures.get(&closure.expression) {
+                    if let Some(pos) = captures.iter().position(|c| {
+                        c.local == owner_local
+                            && c.projections.is_empty()
+                            && c.mode == CaptureMode::Share
+                    }) {
+                        if pos != 0 {
+                            let owner = captures.remove(pos);
+                            captures.insert(0, owner);
+                        }
+                        is_part = true;
+                    }
+                }
+            }
             if !captures.iter().any(|c| c.mode.is_owned()) {
                 reason = None;
             }
             decisions.push(Decision {
                 expression: closure.expression,
                 is_borrowing,
+                is_part,
                 captures,
                 reason,
                 errors,

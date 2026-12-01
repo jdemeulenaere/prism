@@ -529,6 +529,7 @@ impl Printer<'_> {
                 parameters,
                 is_compose,
                 is_borrowing,
+                is_part,
                 captures,
                 ownership_reason,
                 ..
@@ -580,6 +581,8 @@ impl Printer<'_> {
                 }
                 if *is_borrowing {
                     text.push_str(" (borrowing)");
+                } else if *is_part {
+                    text.push_str(" (part)");
                 } else if let Some(reason) = ownership_reason
                     .as_ref()
                     .filter(|r| r.kind != crate::tree::OwnershipReasonKind::NotInlineArgument)

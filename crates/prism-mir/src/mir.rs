@@ -211,6 +211,9 @@ pub struct Body {
     pub owner: BodyOwner,
     /// Whether the body is a `compose fun` or a composable closure.
     pub is_compose: bool,
+    /// Whether the body is a part closure (D11 of `shared-function-values`, D-024): allocated
+    /// on the heap with `PART_BIT` + `PART_FLAG`, capture 0 being its uncounted owner.
+    pub is_part: bool,
     /// Whether the body is a composable annotated `@ExplicitGroupsComposable`, which the
     /// compose transform gives no group of its own, no kept parameters, no skipping and no
     /// restart function (D5 of `compose-library-in-prism`).

@@ -186,8 +186,24 @@ impl<M: Module> BodyLowering<'_, '_, M> {
     /// runtime's release otherwise, which may destroy it: the same count word as
     /// `prism_rt_object_release` leaves, without a call on the common path.
     pub(super) fn release_object_in_line(&mut self, reference: Value) -> Result<(), BackendError> {
+        self.release_object_in_line_calling(reference, crate::glue::RELEASE, &[reference])
+    }
+
+    /// [`Self::release_object_in_line`], calling `slow_release` with `arguments` on the cold
+    /// path (used by direct class function-typed properties to pass the holder reference to
+    /// `prism_rt_part_closure_release_from_owner`, D11 of `shared-function-values`).
+    ///
+    /// Uses a signed comparison against `2 * ONE_REFERENCE`: every part closure sets bit 63
+    /// (`PART_BIT`), making its count word negative so it always takes the runtime path with
+    /// zero extra instructions on non-part objects.
+    pub(super) fn release_object_in_line_calling(
+        &mut self,
+        reference: Value,
+        slow_release: &'static str,
+        arguments: &[Value],
+    ) -> Result<(), BackendError> {
         if !self.take_in_line_join() {
-            self.call_runtime(crate::glue::RELEASE, &[reference])?;
+            self.call_runtime(slow_release, arguments)?;
             return Ok(());
         }
         let header = -(prism_object::HEADER_SIZE as i32);
@@ -195,8 +211,8 @@ impl<M: Module> BodyLowering<'_, '_, M> {
             .builder
             .ins()
             .load(types::I64, aligned(), reference, header);
-        let kept = self.builder.ins().icmp_imm_u(
-            IntCC::UnsignedGreaterThanOrEqual,
+        let kept = self.builder.ins().icmp_imm_s(
+            IntCC::SignedGreaterThanOrEqual,
             count,
             (2 * prism_object::ONE_REFERENCE) as i64,
         );
@@ -221,7 +237,7 @@ impl<M: Module> BodyLowering<'_, '_, M> {
         self.builder.ins().jump(done, &[]);
         self.builder.switch_to_block(through_runtime);
         self.builder.set_cold_block(through_runtime);
-        self.call_runtime(crate::glue::RELEASE, &[reference])?;
+        self.call_runtime(slow_release, arguments)?;
         self.builder.ins().jump(done, &[]);
         self.builder.seal_block(done);
         self.builder.switch_to_block(done);
@@ -270,7 +286,7 @@ impl<M: Module> BodyLowering<'_, '_, M> {
         let address = self.array_element(storage, index, true, span)?;
         let word = self.builder.ins().load(types::I64, aligned(), address, 0);
         if !lent {
-            self.retain_word(word);
+            self.retain_word(word)?;
         }
         Ok(word)
     }

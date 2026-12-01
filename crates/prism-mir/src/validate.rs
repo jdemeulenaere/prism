@@ -249,6 +249,31 @@ impl Validator<'_> {
         if self.file.phase == MirPhase::Elaborated && owns && body.ownership_reason.is_none() {
             self.report("a closure owning captures records no reason".to_string());
         }
+        if body.is_part {
+            if !body.owner.is_closure() {
+                self.report("only a closure body may be marked as a part closure".to_string());
+            }
+            if body.capture_count == 0 {
+                self.report(
+                    "a part closure must have at least one capture (its owner)".to_string(),
+                );
+            } else {
+                let owner_local = LocalId((body.argument_count + 1) as u32);
+                if let Some(decl) = body.locals.get(owner_local) {
+                    if !matches!(decl.ty, Type::Rc(_) | Type::Error) {
+                        self.report(format!(
+                            "part closure capture 0 must be a class share (Rc), found {}",
+                            decl.ty
+                        ));
+                    }
+                }
+                if self.file.phase != MirPhase::Built
+                    && body.capture_modes.first() != Some(&CaptureMode::Owned)
+                {
+                    self.report("part closure capture 0 must have CaptureMode::Owned".to_string());
+                }
+            }
+        }
         if body.locals.len() <= body.argument_count + body.capture_count {
             self.report("fewer locals than arguments and captures".to_string());
         }

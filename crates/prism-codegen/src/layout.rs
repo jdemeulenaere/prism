@@ -331,7 +331,12 @@ impl<'t> LayoutTable<'t> {
             let is_owned = mode == Some(&CaptureMode::Owned);
             if is_owned {
                 let ty = closure.locals[local].ty.clone();
-                needs_drop |= crate::glue::needs_glue(crate::glue::GlueKind::Drop, &ty, self.types);
+                // For a part closure, capture 0 is its uncounted owner reference (D11 of
+                // `shared-function-values`): the closure's drop entry never releases it.
+                if !(closure.is_part && index == 0) {
+                    needs_drop |=
+                        crate::glue::needs_glue(crate::glue::GlueKind::Drop, &ty, self.types);
+                }
                 members.push((String::new(), ty));
             } else {
                 // `Type::Any` has pointer size and alignment without allocating a boxed referent.
@@ -350,10 +355,25 @@ impl<'t> LayoutTable<'t> {
                 ty: if owned { member.ty } else { Type::Unit },
             })
             .collect();
+        if closure.is_part {
+            debug_assert!(
+                captures.first().is_some_and(|first| first.offset == 0),
+                "part closure owner capture must lie at offset 0"
+            );
+        }
         // One record per word the runtime must know of, or none when a capture is a value
         // the records cannot describe (D9).
         let mut records = Some(Vec::with_capacity(captures.len()));
-        for field in &captures {
+        for (index, field) in captures.iter().enumerate() {
+            if closure.is_part && index == 0 {
+                if let Some(records) = records.as_mut() {
+                    records.push(CaptureRecord {
+                        kind: prism_runtime::closure::CAPTURE_PART_OWNER,
+                        offset: field.offset,
+                    });
+                }
+                continue;
+            }
             let described = records
                 .as_mut()
                 .is_some_and(|records| self.capture_records(field, records, 0));

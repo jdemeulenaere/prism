@@ -673,6 +673,10 @@ pub enum ExpressionKind {
         /// of an inline parameter, `shared-function-values` D5). Every other lambda owns its
         /// captures (`false`).
         is_borrowing: bool,
+        /// Whether this lambda is a part closure (D11 of `shared-function-values`, D-024):
+        /// written directly to a function-typed property of `this` and capturing `this` at
+        /// capture index 0 as an uncounted owner reference.
+        is_part: bool,
         /// The bindings of enclosing scopes its body uses, each once, in first-use order, with
         /// how the closure takes each (D2 of `escaping-closures`).
         captures: Vec<Capture>,

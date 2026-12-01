@@ -45,6 +45,10 @@ pub const BORROWING: u32 = 1 << 0;
 /// heap: a closure that holds a single-owner value.
 pub const DESCRIBED: u32 = 1 << 1;
 
+/// The flag of a part closure (D11 of `shared-function-values`, D-024): a heap closure object
+/// whose capture at offset 0 is an uncounted reference to its owner object.
+pub const PART: u32 = 1 << 2;
+
 /// A capture of 1 byte compared as it is: a `Boolean`, a `Byte`.
 pub const CAPTURE_BITS_8: u32 = 1;
 /// A capture of 2 bytes compared as they are: a `Short`.
@@ -70,6 +74,10 @@ pub const CAPTURE_ADDRESS: u32 = 10;
 /// A reference to a closure object (or null for a nullable function value): counted, traced,
 /// promoted via `prism_rt_closure_share`, and compared by `FunctionValue::equals` (D8).
 pub const CAPTURE_FUNCTION: u32 = 11;
+/// The uncounted owner object of a part closure, always at offset 0 (D11 of
+/// `shared-function-values`, D-024): neither released nor traced by the closure's entries, and
+/// compared by pointer identity.
+pub const CAPTURE_PART_OWNER: u32 = 12;
 
 /// What follows a closure's descriptor.
 #[repr(C)]

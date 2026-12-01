@@ -543,6 +543,7 @@ pub fn slot_contract(
                 hasher.write_str(body.locals[local].name.as_deref().unwrap_or(""));
             }
         }
+        hasher.write_u8(u8::from(body.is_part));
         hasher.write_u8(match environment {
             None => 0,
             Some(EnvironmentKind::None) => 1,

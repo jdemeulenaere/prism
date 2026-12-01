@@ -65,8 +65,8 @@ use prism_object::{
 };
 use prism_object::{
     Location, ObjectHeader, RuntimeTable, TypeDescriptor, BOX_FLAG, DESTROYING_COUNT_WORD,
-    FRAME_BIT, HEADER_SIZE, NEW_COUNT_WORD, OBJECT_ALIGNMENT, OBJECT_LAYOUT_VERSION, ONE_REFERENCE,
-    RUNTIME_TABLE_VERSION, STATIC_BIT,
+    FRAME_BIT, HEADER_SIZE, NEW_COUNT_WORD, NEW_PART_COUNT_WORD, OBJECT_ALIGNMENT,
+    OBJECT_LAYOUT_VERSION, ONE_REFERENCE, PART_BIT, PART_FLAG, RUNTIME_TABLE_VERSION, STATIC_BIT,
 };
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
@@ -152,6 +152,22 @@ pub(crate) unsafe fn allocate(descriptor: *const TypeDescriptor, site: *const Lo
         return reference;
     }
     allocate_slowly(descriptor, site)
+}
+
+/// Allocates a part closure object of `descriptor`, counted once with [`PART_BIT`] set
+/// ([`NEW_PART_COUNT_WORD`]), and gives its reference (D11 of `shared-function-values`).
+///
+/// # Safety
+///
+/// As [`prism_rt_object_allocate`].
+#[inline(always)]
+pub(crate) unsafe fn allocate_part(
+    descriptor: *const TypeDescriptor,
+    site: *const Location,
+) -> *mut u8 {
+    let reference = allocate(descriptor, site);
+    (*ObjectHeader::of(reference)).count = NEW_PART_COUNT_WORD;
+    reference
 }
 
 /// The fast path of [`allocate`] alone: an object of `descriptor` in a block of the program
@@ -243,6 +259,29 @@ fn frame_closure_retained() -> ! {
     crate::panic::report_fatal("internal error: a frame closure was retained without promotion")
 }
 
+/// Retains the owner of the part closure `reference` refers to: capture 0, at offset 0 of
+/// the closure's contents (D11 of `shared-function-values`). An owner is always a class
+/// instance (never a frame closure, never a part closure).
+#[inline(always)]
+pub(crate) unsafe fn retain_part_owner(reference: *mut u8) {
+    let owner = *reference.cast::<*mut u8>();
+    let header = ObjectHeader::of(owner);
+    (*header).count = (*header).count.wrapping_add(ONE_REFERENCE);
+}
+
+/// Cold path of [`prism_rt_object_retain`] when [`FRAME_BIT`] or [`PART_FLAG`] is set.
+#[cold]
+#[inline(never)]
+unsafe extern "C" fn retain_special(reference: *mut u8) {
+    let header = ObjectHeader::of(reference);
+    let count = (*header).count;
+    if count & FRAME_BIT != 0 {
+        frame_closure_retained();
+    }
+    (*header).count = count.wrapping_add(ONE_REFERENCE);
+    retain_part_owner(reference);
+}
+
 /// Takes one more reference to the object `reference` refers to: what generated code does in
 /// place where it clones a share.
 ///
@@ -253,8 +292,9 @@ fn frame_closure_retained() -> ! {
 pub unsafe extern "C" fn prism_rt_object_retain(reference: *mut u8) {
     let header = ObjectHeader::of(reference);
     let count = (*header).count;
-    if count & FRAME_BIT != 0 {
-        frame_closure_retained();
+    if count & (FRAME_BIT | PART_FLAG) != 0 {
+        retain_special(reference);
+        return;
     }
     (*header).count = count.wrapping_add(ONE_REFERENCE);
 }
@@ -282,11 +322,77 @@ pub unsafe extern "C" fn prism_rt_object_release(reference: *mut u8) {
 #[inline(always)]
 pub(crate) unsafe fn release(reference: *mut u8) {
     let header = ObjectHeader::of(reference);
+    let count = (*header).count;
+    if (count as i64) < 0 {
+        release_part_closure(reference, count);
+        return;
+    }
     // One unsigned comparison that ignores the flags: they are below the count.
-    let count = (*header).count.wrapping_sub(ONE_REFERENCE);
+    let count = count.wrapping_sub(ONE_REFERENCE);
     (*header).count = count;
     if count < ONE_REFERENCE {
         destroy(reference)
+    }
+}
+
+/// Gives up an outside reference to the part closure `reference` refers to: decrements both
+/// the closure and its owner (D11 of `shared-function-values`). Reading `owner` before
+/// decrementing the closure keeps it valid even when the closure reaches zero and is
+/// destroyed before `owner` is released.
+///
+/// Declared `extern "C"` so [`release`] tail-calls it without keeping a stack frame on the
+/// ordinary path.
+#[inline(never)]
+unsafe extern "C" fn release_part_closure(reference: *mut u8, count: u64) {
+    let header = ObjectHeader::of(reference);
+    if count & PART_FLAG == 0 {
+        // An ordinary object whose 47-bit count overflowed into bit 63: plain wrapping decrement.
+        let next = count.wrapping_sub(ONE_REFERENCE);
+        (*header).count = next;
+        if next < ONE_REFERENCE {
+            destroy(reference);
+        }
+        return;
+    }
+    let owner = *reference.cast::<*mut u8>();
+    let count = count.wrapping_sub(ONE_REFERENCE);
+    (*header).count = count;
+    if (count & !PART_BIT) >= ONE_REFERENCE {
+        let owner_header = ObjectHeader::of(owner);
+        let owner_count = (*owner_header).count.wrapping_sub(ONE_REFERENCE);
+        (*owner_header).count = owner_count;
+        if owner_count < ONE_REFERENCE {
+            destroy(owner);
+        }
+        return;
+    }
+    release_part_closure_destroy_slow(reference, owner);
+}
+
+/// Cold path of [`release_part_closure`] when the part closure's own count reached zero:
+/// destroys the closure first (dropping its non-owner captures), then releases the outside
+/// share's count on `owner`.
+#[cold]
+#[inline(never)]
+unsafe extern "C" fn release_part_closure_destroy_slow(reference: *mut u8, owner: *mut u8) {
+    destroy(reference);
+    release(owner);
+}
+
+/// Gives up one reference to the part closure `reference` refers to without decrementing its
+/// owner: a reference held directly by a property of the owner itself (D11 of
+/// `shared-function-values`).
+///
+/// # Safety
+///
+/// `reference` must refer to a live part closure on the thread that allocated it.
+#[inline(always)]
+pub(crate) unsafe fn release_without_owner(reference: *mut u8) {
+    let header = ObjectHeader::of(reference);
+    let count = (*header).count.wrapping_sub(ONE_REFERENCE);
+    (*header).count = count;
+    if (count & !PART_BIT) < ONE_REFERENCE {
+        destroy(reference);
     }
 }
 
@@ -915,8 +1021,26 @@ impl Graph {
                         &mut found as *mut Vec<usize> as *mut u8,
                     );
                     // A reference to an object the check does not know (a static one, or one
-                    // made before the run) is no edge.
-                    targets.extend(found.iter().filter_map(|held| indexes.get(held)));
+                    // made before the run) is no edge. An outside reference to a part closure
+                    // also keeps the part closure's owner alive (D11 of
+                    // `shared-function-values`), so add an edge to `owner` when the holder is
+                    // not `owner` itself; outside paths inside `owner` (such as an `Any?` or
+                    // struct field holding `owner`'s own part closure) visit `owner` directly
+                    // from their trace entry.
+                    for &held in &found {
+                        if let Some(&target) = indexes.get(&held) {
+                            targets.push(target);
+                            let header = ObjectHeader::of(held as *mut u8);
+                            if (*header).count & PART_FLAG != 0 {
+                                let owner = *(held as *const usize);
+                                if owner != object.reference {
+                                    if let Some(&owner_index) = indexes.get(&owner) {
+                                        targets.push(owner_index);
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

@@ -39,6 +39,7 @@ impl Builder<'_> {
             body,
             is_compose,
             is_borrowing: _,
+            is_part,
             captures,
             ownership_reason,
         } = &expression.kind
@@ -68,6 +69,7 @@ impl Builder<'_> {
             span,
         );
         closure.is_compose = *is_compose;
+        closure.is_part = *is_part;
         closure.start_regions(marks);
         closure.origin = origin;
         closure.type_parameters = self.type_parameters.clone();

@@ -38,7 +38,8 @@ use prism_object::word::{
 };
 use prism_object::{
     Location, ObjectHeader, SingleInterfaceDescriptor, SingleSlotInterfaceTable, TypeDescriptor,
-    BOX_FLAG, CLASS_FLAG, COMPARABLE_INTERFACE_ID, EQUALS_TAKES_WORD_FLAG, NO_CYCLE_FLAG,
+    VisitFunction, BOX_FLAG, CLASS_FLAG, COMPARABLE_INTERFACE_ID, EQUALS_TAKES_WORD_FLAG,
+    NO_CYCLE_FLAG, PART_FLAG,
 };
 use std::cell::Cell;
 
@@ -129,10 +130,7 @@ unsafe extern "C" fn cell_word_trace(
     visit: prism_object::VisitFunction,
     context: *mut u8,
 ) {
-    let word = *contents.cast::<u64>();
-    if is_reference(word) {
-        visit(context, word as *mut u8);
-    }
+    prism_rt_word_trace(*contents.cast::<u64>(), visit, context);
 }
 
 /// The descriptor of a 24-byte cell (16-byte header + 8-byte slot) holding a non-counted scalar
@@ -529,6 +527,25 @@ pub unsafe extern "C" fn prism_rt_word_release(word: u64) {
 #[no_mangle]
 pub unsafe extern "C" fn prism_rt_word_release_at(place: *mut u64) {
     prism_rt_word_release(*place)
+}
+
+/// Traces the uniform word `word`: if it is an object reference, visits it, and if that
+/// object is a part closure, also visits its owner so self-cycles through `Any` / `Any?`
+/// properties (such as `m.any = m.bump`) are reported (D11 of `shared-function-values`).
+///
+/// # Safety
+///
+/// `word` must be 0, an immediate, or a reference to a live object.
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_word_trace(word: u64, visit: VisitFunction, context: *mut u8) {
+    if is_reference(word) {
+        let reference = word as *mut u8;
+        visit(context, reference);
+        if (*ObjectHeader::of(reference)).count & PART_FLAG != 0 {
+            let owner = *reference.cast::<*mut u8>();
+            visit(context, owner);
+        }
+    }
 }
 
 /// Writes to `destination` a copy of the word at `source` that owns what it holds: the clone

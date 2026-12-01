@@ -352,6 +352,7 @@ pub(crate) struct Builder<'a> {
     id: BodyId,
     owner: BodyOwner,
     is_compose: bool,
+    is_part: bool,
     /// Whether the body is a composable with explicit groups (D5 of `compose-library-in-prism`).
     explicit_groups: bool,
     /// Whether the body's last argument is its call's location (D6 of `library-state`).
@@ -454,6 +455,7 @@ impl<'a> Builder<'a> {
             id,
             owner,
             is_compose: false,
+            is_part: false,
             explicit_groups: false,
             caller_location: false,
             creation_site: None,
@@ -649,6 +651,7 @@ impl<'a> Builder<'a> {
         let mut body = Body {
             owner: self.owner,
             is_compose: self.is_compose,
+            is_part: self.is_part,
             explicit_groups: self.explicit_groups,
             type_parameters: self.type_parameters,
             type_arguments: Vec::new(),

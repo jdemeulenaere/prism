@@ -413,7 +413,7 @@ impl<M: Module> BodyLowering<'_, '_, M> {
         // A word read in place into a value that is not `Copy` takes a reference to what it
         // holds (D3 of `generic-classes`): an instance at a shared type argument.
         if !consumed && !self.types().is_copy(&target) {
-            self.retain_word(word);
+            self.retain_word(word)?;
         }
         let contents = self.word_contents(word, &target)?;
         match (address, machine) {
@@ -645,16 +645,43 @@ impl<M: Module> BodyLowering<'_, '_, M> {
     }
 
     /// Takes one more reference to the object `word` refers to, in place, on a path taken only
-    /// when the word is a reference (D10 of `uniform-words`): the clone of a word held in a
-    /// variable.
-    pub(super) fn retain_word(&mut self, word: Value) {
+    /// when the word is a reference (D10 of `uniform-words`, D11 of `shared-function-values`):
+    /// if the object is a part closure (`PART_FLAG`), retains its owner too on a cold path.
+    pub(super) fn retain_word(&mut self, word: Value) -> Result<(), BackendError> {
+        if !self.take_in_line_join() {
+            self.call_runtime("prism_rt_word_retain", &[word])?;
+            return Ok(());
+        }
         let retain = self.builder.create_block();
+        let retain_owner = self.builder.create_block();
         let done = self.builder.create_block();
         let reference = word::is_reference(&mut self.builder, word);
         self.builder.ins().brif(reference, retain, &[], done, &[]);
+        self.builder.seal_block(retain);
         self.builder.switch_to_block(retain);
-        crate::glue::retain_share(&mut self.builder, word);
+        let offset = -(prism_runtime::HEADER_SIZE as i32);
+        let count = self.builder.ins().load(types::I64, aligned(), word, offset);
+        let next = self
+            .builder
+            .ins()
+            .iadd_imm_s(count, prism_runtime::ONE_REFERENCE as i64);
+        self.builder.ins().store(aligned(), next, word, offset);
+        let is_part = self
+            .builder
+            .ins()
+            .band_imm_s(count, prism_runtime::PART_FLAG as i64);
+        self.builder.set_cold_block(retain_owner);
+        self.builder
+            .ins()
+            .brif(is_part, retain_owner, &[], done, &[]);
+        self.builder.seal_block(retain_owner);
+        self.builder.switch_to_block(retain_owner);
+        let pointer = self.pointer();
+        let owner = self.builder.ins().load(pointer, aligned(), word, 0);
+        crate::glue::retain_share(&mut self.builder, owner);
         self.builder.ins().jump(done, &[]);
+        self.builder.seal_block(done);
         self.builder.switch_to_block(done);
+        Ok(())
     }
 }

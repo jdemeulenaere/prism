@@ -79,12 +79,15 @@ pub use errors::{
     ERROR_DESCRIPTOR_SYMBOL, REPORTING_ERROR_MESSAGE,
 };
 pub use function_value::{
-    prism_rt_closure_allocate, prism_rt_closure_discard, prism_rt_closure_discard_at,
-    prism_rt_closure_drop, prism_rt_closure_equals, prism_rt_closure_hash, prism_rt_closure_move,
-    prism_rt_closure_promote, prism_rt_closure_share, prism_rt_closure_share_at,
+    prism_rt_closure_allocate, prism_rt_closure_allocate_part, prism_rt_closure_discard,
+    prism_rt_closure_discard_at, prism_rt_closure_drop, prism_rt_closure_equals,
+    prism_rt_closure_hash, prism_rt_closure_move, prism_rt_closure_promote,
+    prism_rt_closure_retain_in_place, prism_rt_closure_share, prism_rt_closure_share_at,
     prism_rt_closure_text, prism_rt_closure_trace, prism_rt_function_value_equals,
-    prism_rt_function_value_equals_at, prism_rt_function_value_equals_word, Descriptor,
-    FrameClosure, FunctionValue, StaticClosure, FRAME_CLOSURE_KEPT_MESSAGE,
+    prism_rt_function_value_equals_at, prism_rt_function_value_equals_word,
+    prism_rt_part_closure_release_from_owner, prism_rt_part_closure_store_to_owner,
+    prism_rt_trace_function_outside, Descriptor, FrameClosure, FunctionValue, StaticClosure,
+    FRAME_CLOSURE_KEPT_MESSAGE,
 };
 pub use functions::{
     runtime_function, RuntimeAddress, RuntimeFunction, RuntimeType, RUNTIME_FUNCTIONS,
@@ -114,9 +117,10 @@ pub use prism_object::{
     enum_table, reference_count, DropEntry, EqualsEntry, HashEntry, Location, ObjectHeader,
     RuntimeTable, StringContents, TextEntry, TraceEntry, TypeDescriptor, VisitFunction, BOX_FLAG,
     CLASS_FLAG, CLOSURE_FLAG, COLLECTOR_MASK, COUNT_SHIFT, DESTROYING_BIT, DESTROYING_COUNT_WORD,
-    ENUM_FLAG, FLAGS_MASK, FRAME_BIT, FRAME_COUNT_WORD, HEADER_SIZE, NEW_COUNT_WORD, NO_CYCLE_FLAG,
-    OBJECT_ALIGNMENT, OBJECT_LAYOUT_VERSION, ONE_REFERENCE, RUNTIME_TABLE_VERSION, SHARED_BIT,
-    STATIC_BIT, STATIC_COUNT_WORD, WEAK_BIT,
+    ENUM_FLAG, FLAGS_MASK, FRAME_BIT, FRAME_COUNT_WORD, HEADER_SIZE, LOW_FLAGS_MASK,
+    NEW_COUNT_WORD, NEW_PART_COUNT_WORD, NO_CYCLE_FLAG, OBJECT_ALIGNMENT, OBJECT_LAYOUT_VERSION,
+    ONE_REFERENCE, PART_BIT, PART_FLAG, RUNTIME_TABLE_VERSION, SHARED_BIT, STATIC_BIT,
+    STATIC_COUNT_WORD, WEAK_BIT,
 };
 pub use prism_object::{
     ArrayContents, ArrayListContents, ARRAY_ELEMENTS_OFFSET, ARRAY_INT_KIND, ARRAY_LENGTH_OFFSET,
@@ -142,7 +146,7 @@ pub use word::{
     prism_rt_word_equals, prism_rt_word_equals_at, prism_rt_word_hash, prism_rt_word_identical,
     prism_rt_word_identity_hash, prism_rt_word_is, prism_rt_word_is_function,
     prism_rt_word_release, prism_rt_word_release_at, prism_rt_word_retain, prism_rt_word_to_string,
-    reset_box_counts, scalar_cell_descriptor, word_cell_descriptor, DOUBLE_DESCRIPTOR_SYMBOL,
-    LONG_DESCRIPTOR_SYMBOL, OTHER_BOXES, SCALAR_CELL_DESCRIPTOR_SYMBOL,
+    prism_rt_word_trace, reset_box_counts, scalar_cell_descriptor, word_cell_descriptor,
+    DOUBLE_DESCRIPTOR_SYMBOL, LONG_DESCRIPTOR_SYMBOL, OTHER_BOXES, SCALAR_CELL_DESCRIPTOR_SYMBOL,
     WORD_CELL_DESCRIPTOR_SYMBOL,
 };

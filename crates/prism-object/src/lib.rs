@@ -24,9 +24,10 @@
 //!
 //! | Bits | Meaning |
 //! |---|---|
-//! | 63 | zero, reserved |
+//! | 63 | [`PART_BIT`]: sign bit set on part closures so signed inline release routes to runtime |
 //! | 16 to 62 | the number of references; one reference is [`ONE_REFERENCE`] |
-//! | 9 to 15 | zero, reserved |
+//! | 10 to 15 | zero, reserved |
+//! | 9 | [`PART_FLAG`]: a part closure whose capture at offset 0 is its uncounted owner |
 //! | 8 | [`FRAME_BIT`]: a closure object in the frame of the function that built it |
 //! | 4 to 7 | the cycle collector's marks ([`COLLECTOR_MASK`]), reserved |
 //! | 3 | [`DESTROYING_BIT`]: the object's drop entry is running |
@@ -67,7 +68,7 @@ pub mod foreign;
 /// The version of the object layout: the header, the count word and the fields of
 /// [`TypeDescriptor`], [`Location`] and [`RuntimeTable`] that exist. It changes with any
 /// incompatible change to one of them.
-pub const OBJECT_LAYOUT_VERSION: u32 = 6;
+pub const OBJECT_LAYOUT_VERSION: u32 = 7;
 
 /// The version of the [`RuntimeTable`]: it rises by one with each entry appended.
 pub const RUNTIME_TABLE_VERSION: u32 = 3;
@@ -106,8 +107,23 @@ pub const COLLECTOR_MASK: u64 = 0xF0;
 /// heap by the share that keeps it.
 pub const FRAME_BIT: u64 = 1 << 8;
 
-/// The bits of a count word that are flags. Bits 9 to 15 and bit 63 are zero.
-pub const FLAGS_MASK: u64 = 0x1FF;
+/// The flag of a part closure (D11 of `shared-function-values`, D-024): a heap closure object
+/// whose capture at offset 0 is an uncounted reference to its owner object. Taking an outside
+/// reference to it also retains its owner, and releasing an outside reference also releases its
+/// owner. Placed at bit 9 beside [`FRAME_BIT`] so retaining tests `FRAME_BIT | PART_FLAG` in
+/// one instruction (`0x300`) and never confuses a 47-bit count overflow with a part closure.
+pub const PART_FLAG: u64 = 1 << 9;
+
+/// The sign bit set alongside [`PART_FLAG`] on every part closure so generated code's inline
+/// release (`(count as i64) >= 2 * ONE_REFERENCE`) routes part closures to the runtime with
+/// zero extra instructions on non-part objects.
+pub const PART_BIT: u64 = 1 << 63;
+
+/// The flag bits stored below the reference count (bits 0 to 9). Bits 10 to 15 are zero.
+pub const LOW_FLAGS_MASK: u64 = 0x3FF;
+
+/// Every flag bit of a count word: [`LOW_FLAGS_MASK`] and [`PART_BIT`].
+pub const FLAGS_MASK: u64 = LOW_FLAGS_MASK | PART_BIT;
 
 /// The count word a static object starts with: a count of 2 to the power 46 and
 /// [`STATIC_BIT`], so that taking and giving up references to it needs no test.
@@ -120,13 +136,16 @@ pub const FRAME_COUNT_WORD: u64 = STATIC_COUNT_WORD | FRAME_BIT;
 /// The count word of a new object: one reference and no flag.
 pub const NEW_COUNT_WORD: u64 = ONE_REFERENCE;
 
+/// The count word of a new part closure: one reference, [`PART_FLAG`] and [`PART_BIT`].
+pub const NEW_PART_COUNT_WORD: u64 = ONE_REFERENCE | PART_FLAG | PART_BIT;
+
 /// The count word of an object while its drop entry runs: one reference and
 /// [`DESTROYING_BIT`].
 pub const DESTROYING_COUNT_WORD: u64 = ONE_REFERENCE | DESTROYING_BIT;
 
 /// The number of references a count word holds.
 pub const fn reference_count(word: u64) -> u64 {
-    (word & !(1 << 63)) >> COUNT_SHIFT
+    (word & !PART_BIT) >> COUNT_SHIFT
 }
 
 /// The header of an object, right before its contents.
@@ -1066,7 +1085,7 @@ mod tests {
         assert_eq!(offset_of!(RuntimeTable, raise_foreign_panic), 80);
         assert_eq!(size_of::<RuntimeTable>(), 88);
 
-        assert_eq!(OBJECT_LAYOUT_VERSION, 6);
+        assert_eq!(OBJECT_LAYOUT_VERSION, 7);
         assert_eq!(RUNTIME_TABLE_VERSION, 3);
         assert_eq!(offset_of!(StringContents, bytes), 0);
         assert_eq!(offset_of!(StringContents, length), 4);
@@ -1128,17 +1147,27 @@ mod tests {
     fn the_count_words_constants() {
         assert_eq!(ONE_REFERENCE, 65536);
         assert_eq!(NEW_COUNT_WORD, 65536);
+        assert_eq!(NEW_PART_COUNT_WORD, (1 << 63) | 65536 | PART_FLAG);
         assert_eq!(DESTROYING_COUNT_WORD, 65544);
         assert_eq!(STATIC_COUNT_WORD, 0x4000_0000_0000_0001);
         assert_eq!(reference_count(STATIC_COUNT_WORD), 1 << 46);
         assert_eq!(reference_count(NEW_COUNT_WORD), 1);
+        assert_eq!(reference_count(NEW_PART_COUNT_WORD), 1);
         assert_eq!(reference_count(DESTROYING_COUNT_WORD), 1);
         assert_eq!(reference_count((3 * ONE_REFERENCE) | FLAGS_MASK), 3);
-        // The flags are distinct bits below the count, and the collector's four are together.
+        // The low flags sit below the count, and `PART_BIT` occupies bit 63.
         assert_eq!(
-            STATIC_BIT | WEAK_BIT | SHARED_BIT | DESTROYING_BIT | COLLECTOR_MASK | FRAME_BIT,
-            FLAGS_MASK
+            STATIC_BIT
+                | WEAK_BIT
+                | SHARED_BIT
+                | DESTROYING_BIT
+                | COLLECTOR_MASK
+                | FRAME_BIT
+                | PART_FLAG,
+            LOW_FLAGS_MASK
         );
+        assert_eq!(FRAME_BIT | PART_FLAG, 0x300);
+        assert_eq!(LOW_FLAGS_MASK | PART_BIT, FLAGS_MASK);
         // A closure object in a frame is released like a static object: no release ever
         // brings its count to zero, and none changes its flags (D3 of
         // `shared-function-values`).
@@ -1148,7 +1177,9 @@ mod tests {
             (FRAME_COUNT_WORD - 3 * ONE_REFERENCE) & FLAGS_MASK,
             STATIC_BIT | FRAME_BIT
         );
-        const { assert!(FLAGS_MASK < ONE_REFERENCE) };
+        assert!((FRAME_COUNT_WORD as i64) >= (2 * ONE_REFERENCE) as i64);
+        assert!((NEW_PART_COUNT_WORD as i64) < 0);
+        const { assert!(LOW_FLAGS_MASK < ONE_REFERENCE) };
         // Three releases of a static object leave its flag (the scenario "A static object
         // survives its releases").
         assert_eq!(STATIC_COUNT_WORD - 3 * ONE_REFERENCE, 0x3FFF_FFFF_FFFD_0001);
