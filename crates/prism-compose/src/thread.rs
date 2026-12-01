@@ -45,9 +45,9 @@ pub struct CompositionRecord {
     /// Set when disposing starts: the handle is stale from then on, while the releases that
     /// need the applier run.
     pub disposed: bool,
-    /// The side effects its passes queued, run after each pass (D13 of `state-handles`): the
-    /// closures their groups keep (D10 of `composable-arguments-outlive`).
-    pub effects: Vec<*const prism_runtime::FunctionValue>,
+    /// The side effects its passes queued, run after each pass (D13 of `state-handles`): each
+    /// entry owns a share of its `() -> Unit` function value (`shared-function-values` D10).
+    pub effects: Vec<FunctionValue>,
     /// Whether a reload was applied since its last pass, whose next pass then compares every
     /// kept argument (`compose-hot-reload`).
     pub reloaded: bool,
@@ -216,7 +216,7 @@ pub struct State {
     /// The pass whose releases run now, 0 outside them.
     pub releasing_pass: u64,
     /// A spare effect queue, swapped with a composition's while its effects run.
-    pub spare_effects: Vec<*const prism_runtime::FunctionValue>,
+    pub spare_effects: Vec<FunctionValue>,
     /// The registrations of the thread (D12 of `composable-arguments-outlive`).
     pub handlers: Arena<crate::handlers::HandlerEntry>,
     /// The handlers registered in each `remember` calculation running in a pass, as the first
@@ -435,9 +435,8 @@ mod tests {
             let descriptor: &'static prism_runtime::Descriptor = Box::leak(Box::new(
                 prism_runtime::Descriptor::new(Box::leak(Box::new(slot)), 8),
             ));
-            let function =
-                crate::test_support::leaked(crate::test_support::inline_function(descriptor, 1));
-            // SAFETY: the leaked function value outlives the registration.
+            let function = crate::test_support::inline_function(descriptor, 1);
+            // SAFETY: the function value is an owned heap closure.
             unsafe { crate::handlers::register_held(function) };
             assert_eq!(
                 live_objects_report().as_deref(),

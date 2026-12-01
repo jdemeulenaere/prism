@@ -97,16 +97,15 @@ pub extern "C" fn prism_ui_set_on_value_change(node: u64, handler: u64) {
     ))
 }
 
-/// Registers a `clickable`'s `() -> Unit` handler, a reference to a function value that
-/// outlives the registration, with the group open at the call, and gives its id (D12 of
-/// `composable-arguments-outlive`, Rule C).
+/// Registers a `clickable`'s `() -> Unit` handler and gives its id (`shared-function-values` D10).
 ///
 /// # Safety
 ///
-/// `handler` must point at a function value that outlives the group open at the call.
+/// `handler` must point to a live non-borrowing `() -> Unit` function value.
 #[no_mangle]
 pub unsafe extern "C" fn prism_ui_register_click(handler: *const u8) -> u64 {
-    or_raise(setters::register(HandlerKind::Click, handler.cast())).word()
+    let function = &*handler.cast::<prism_runtime::FunctionValue>();
+    or_raise(setters::register(HandlerKind::Click, function)).word()
 }
 
 /// Registers a `toggleable`'s `(Bool) -> Unit` handler and gives its id.
@@ -116,7 +115,8 @@ pub unsafe extern "C" fn prism_ui_register_click(handler: *const u8) -> u64 {
 /// As [`prism_ui_register_click`].
 #[no_mangle]
 pub unsafe extern "C" fn prism_ui_register_toggle(handler: *const u8) -> u64 {
-    or_raise(setters::register(HandlerKind::Toggle, handler.cast())).word()
+    let function = &*handler.cast::<prism_runtime::FunctionValue>();
+    or_raise(setters::register(HandlerKind::Toggle, function)).word()
 }
 
 /// Registers a text field's `(String) -> Unit` handler and gives its id.
@@ -126,7 +126,8 @@ pub unsafe extern "C" fn prism_ui_register_toggle(handler: *const u8) -> u64 {
 /// As [`prism_ui_register_click`].
 #[no_mangle]
 pub unsafe extern "C" fn prism_ui_register_text(handler: *const u8) -> u64 {
-    or_raise(setters::register(HandlerKind::Text, handler.cast())).word()
+    let function = &*handler.cast::<prism_runtime::FunctionValue>();
+    or_raise(setters::register(HandlerKind::Text, function)).word()
 }
 
 /// Ends the program: a seventeenth element was appended to a modifier chain.
@@ -142,18 +143,20 @@ pub extern "C" fn prism_ui_modifier_overflow() -> ! {
 /// As [`prism_ui_register_click`].
 #[no_mangle]
 pub unsafe extern "C" fn prism_ui_register_measure_policy(policy: *const u8) -> u64 {
-    or_raise(setters::register_measure_policy(policy.cast())).word()
+    let function = &*policy.cast::<prism_runtime::FunctionValue>();
+    or_raise(setters::register_measure_policy(function)).word()
 }
 
-/// Registers a toolkit layout's measure policy, lent its children's own `NodeMeasurable`s, and
-/// gives its id (owner's decision 1 of `kotlin-collections` after its tasks 5.1 to 5.3).
+/// Registers a toolkit layout's measure policy, lent its children's own `NodeMeasurable`s,
+/// and gives its id (owner's decision 1 of `kotlin-collections` after its tasks 5.1 to 5.3).
 ///
 /// # Safety
 ///
 /// As [`prism_ui_register_click`].
 #[no_mangle]
 pub unsafe extern "C" fn prism_ui_register_node_measure_policy(policy: *const u8) -> u64 {
-    or_raise(setters::register_node_measure_policy(policy.cast())).word()
+    let function = &*policy.cast::<prism_runtime::FunctionValue>();
+    or_raise(setters::register_node_measure_policy(function)).word()
 }
 
 /// Registers a `Modifier.layout`'s step and gives its id (D3 of `layout-in-prism`).
@@ -163,7 +166,8 @@ pub unsafe extern "C" fn prism_ui_register_node_measure_policy(policy: *const u8
 /// As [`prism_ui_register_click`].
 #[no_mangle]
 pub unsafe extern "C" fn prism_ui_register_layout_modifier(step: *const u8) -> u64 {
-    or_raise(setters::register(HandlerKind::LayoutModifier, step.cast())).word()
+    let function = &*step.cast::<prism_runtime::FunctionValue>();
+    or_raise(setters::register(HandlerKind::LayoutModifier, function)).word()
 }
 
 /// Gives a layout node its measure policy.
@@ -362,15 +366,17 @@ pub unsafe extern "C" fn prism_ui_run_app(
     let height = i64::from(height);
     let content = prism_runtime::FunctionValue::share_for_keeper(content);
     let content = prism_compose::RootContent::Composable(content);
-    // Held for the call, which borrows it: the app releases the registration when it ends.
+    // Held for the call, owning a share: the app releases the registration when it ends.
+    let element_measurer_fn = (&*element_measurer.cast::<prism_runtime::FunctionValue>()).share();
     let element_measurer =
-        HandlerId(prism_compose::handlers::register_held(element_measurer.cast()).word());
+        HandlerId(prism_compose::handlers::register_held(element_measurer_fn).word());
     // The maker of the lists measure policies are lent (D14 of `kotlin-collections`), held
     // likewise; given to the app only when no app runs, and let go here if none started.
     if !list_maker.is_null()
         && with_state(|state| state.app.is_none() && state.layout.list_maker.is_none())
     {
-        let maker = HandlerId(prism_compose::handlers::register_held(list_maker.cast()).word());
+        let list_maker_fn = (&*list_maker.cast::<prism_runtime::FunctionValue>()).share();
+        let maker = HandlerId(prism_compose::handlers::register_held(list_maker_fn).word());
         with_state(|state| state.layout.list_maker = Some(maker));
     }
     let result = run_app(

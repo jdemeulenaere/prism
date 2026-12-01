@@ -482,13 +482,15 @@ pub extern "C" fn prism_compose_end_remember(composer: u64) {
     or_misuse(Composer(composer).end_remember())
 }
 
-/// Queues the side effect `effect`, a reference to a `() -> Unit` function value the
-/// composition keeps, to run after the pass (D10 of `composable-arguments-outlive`).
+/// Queues the side effect `effect`, a `() -> Unit` function value, to run after the pass
+/// (`shared-function-values` D10): the composition takes a promoting share and releases it when
+/// the effect finishes or is discarded.
 ///
 /// # Safety
 ///
-/// `effect` must point at a function value that lives until the effect runs.
+/// `effect` must point to a live non-borrowing `() -> Unit` function value.
 #[no_mangle]
 pub unsafe extern "C" fn prism_compose_side_effect(composer: u64, effect: *const u8) {
-    or_misuse(Composer(composer).side_effect(effect.cast::<FunctionValue>()))
+    let function = &*effect.cast::<FunctionValue>();
+    or_misuse(Composer(composer).side_effect(function))
 }

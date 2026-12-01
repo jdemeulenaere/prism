@@ -799,15 +799,20 @@ impl App {
     }
 
     fn release_state() {
-        let (element_measurer, list_maker) = with_state(|state| {
+        let (element_measurer, list_maker, app_handlers) = with_state(|state| {
             state.tree.release_all();
             state.app = None;
             (
                 state.layout.element_measurer.take(),
                 state.layout.release_list_maker(),
+                std::mem::take(&mut state.app_handlers),
             )
         });
-        for handler in [element_measurer, list_maker].into_iter().flatten() {
+        for handler in [element_measurer, list_maker]
+            .into_iter()
+            .flatten()
+            .chain(app_handlers)
+        {
             crate::handlers::release(handler);
         }
         release_dropped();

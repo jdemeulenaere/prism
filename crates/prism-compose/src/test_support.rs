@@ -199,13 +199,15 @@ pub fn leaked(function: FunctionValue) -> *const FunctionValue {
     Box::leak(Box::new(function))
 }
 
-/// Registers `function`, which the test leaks so that it outlives the registration, as a
-/// toolkit external registers a callback during a pass: the innermost group open owns the
-/// registration (D12 of `composable-arguments-outlive`).
+/// Registers `function` (taking ownership of it, releasing the caller's share after the entry
+/// takes its own), as a toolkit external registers a callback during a pass: the innermost
+/// group open owns the registration (`shared-function-values` D10).
 pub fn registered(function: FunctionValue) -> crate::composer::ComposeResult<crate::Handle> {
-    let function: &'static FunctionValue = Box::leak(Box::new(function));
-    // SAFETY: the leaked function value lives as long as the thread.
-    unsafe { crate::handlers::register(function) }
+    // SAFETY: `function` is a live non-borrowing function value.
+    let result = unsafe { crate::handlers::register(&function) };
+    // SAFETY: caller gave up ownership of `function`.
+    unsafe { function.release() };
+    result
 }
 
 /// A static descriptor whose slot holds `code` and whose objects hold one word that needs no

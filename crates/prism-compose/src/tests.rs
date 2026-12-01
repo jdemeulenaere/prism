@@ -518,23 +518,25 @@ fn release_order_of_a_removed_subtree() {
 /// `composable-arguments-outlive`).
 fn kept_and_registered(k: Composer, function: FunctionValue) -> Handle {
     let kept = kept(k, function, false).unwrap();
-    unsafe { crate::handlers::register(kept) }.unwrap()
+    unsafe { crate::handlers::register(&*kept) }.unwrap()
 }
 
 unsafe extern "C" fn handler_code(_: *mut u8, _: u64) -> u64 {
     0
 }
 
-/// D12 of `composable-arguments-outlive`: a group's registrations are matched in order with
-/// its last run's by their function value's address alone: the same function value keeps its
-/// handle, another gets a new one and the replaced entry is released at the end of the pass,
-/// the entries of the last run left unmatched too; a skipped group keeps its entries.
+/// D12 of `composable-arguments-outlive` / D10 of `shared-function-values`: a group's
+/// registrations are matched in order with its last run's by their closure object word alone:
+/// the same closure keeps its handle, another gets a new one and the replaced entry is
+/// released at the end of the pass, the entries of the last run left unmatched too; a skipped
+/// group keeps its entries.
 #[test]
 fn registrations_are_matched_in_order_with_the_last_run() {
-    let functions: Vec<*const FunctionValue> = (0..6u64)
-        .map(|word| leaked(inline_function(keepable_descriptor(handler_code), word)))
+    let functions: Vec<FunctionValue> = (0..6u64)
+        .map(|word| inline_function(keepable_descriptor(handler_code), word))
         .collect();
-    let chosen = Rc::new(RefCell::new(vec![functions[1], functions[2], functions[3]]));
+    let refs: Vec<*const FunctionValue> = functions.iter().map(|f| f as *const _).collect();
+    let chosen = Rc::new(RefCell::new(vec![refs[1], refs[2], refs[3]]));
     let skip = Rc::new(Cell::new(false));
     let handles: Rc<RefCell<Vec<Handle>>> = Rc::default();
     let (w, s, h) = (chosen.clone(), skip.clone(), handles.clone());
@@ -548,7 +550,7 @@ fn registrations_are_matched_in_order_with_the_last_run() {
                 h.borrow_mut().clear();
                 for &function in w.borrow().iter() {
                     h.borrow_mut()
-                        .push(unsafe { crate::handlers::register(function) }.unwrap());
+                        .push(unsafe { crate::handlers::register(&*function) }.unwrap());
                 }
             }
             k.end_group().unwrap();
@@ -563,7 +565,7 @@ fn registrations_are_matched_in_order_with_the_last_run() {
     Composition::recompose(c).unwrap();
     assert_eq!(*handles.borrow(), first);
     // The second differs: a new handle, and the old one is released; the third is matched.
-    *chosen.borrow_mut() = vec![functions[1], functions[5], functions[3]];
+    *chosen.borrow_mut() = vec![refs[1], refs[5], refs[3]];
     invalidate(root);
     Composition::recompose(c).unwrap();
     let second = handles.borrow().clone();
@@ -581,13 +583,16 @@ fn registrations_are_matched_in_order_with_the_last_run() {
         .all(|handle| crate::handlers::is_live(*handle)));
     // One registration fewer: the unmatched last entry is released.
     skip.set(false);
-    *chosen.borrow_mut() = vec![functions[1], functions[5]];
+    *chosen.borrow_mut() = vec![refs[1], refs[5]];
     invalidate(root);
     Composition::recompose(c).unwrap();
     assert_eq!(*handles.borrow(), second[..2]);
     assert!(!crate::handlers::is_live(second[2]));
     Composition::dispose(c).unwrap();
     assert_eq!(crate::handlers::live_count(), 0);
+    for function in functions {
+        unsafe { function.release() };
+    }
 }
 
 /// D4 of `shareable-handlers`: a handler registered while a `remember` calculation runs
@@ -605,12 +610,11 @@ fn a_remembered_handler_belongs_to_its_slot() {
             let changed = k.changed_word(1, k_.get()).unwrap();
             if changed || unsafe { k.slot(tracked).unwrap() }.is_null() {
                 k.begin_remember().unwrap();
+                let function = named_restart("remembered", |_| {});
                 h.set(Some(
-                    unsafe {
-                        crate::handlers::register(leaked(named_restart("remembered", |_| {})))
-                    }
-                    .unwrap(),
+                    unsafe { crate::handlers::register(&function) }.unwrap(),
                 ));
+                unsafe { function.release() };
                 let mut value = std::mem::ManuallyDrop::new(Tracked("value"));
                 unsafe {
                     k.remember_slot(tracked, (&mut *value as *mut Tracked).cast())
@@ -632,8 +636,21 @@ fn a_remembered_handler_belongs_to_its_slot() {
     invalidate(root);
     Composition::recompose(c).unwrap();
     assert!(!crate::handlers::is_live(first));
-    assert_eq!(drops(), ["drop value"], "a registration owns nothing");
+    assert_eq!(
+        drops(),
+        ["drop remembered", "drop value"],
+        "a registration owns a share of its handler and releases it with the slot"
+    );
     Composition::dispose(c).unwrap();
+    assert_eq!(
+        drops(),
+        [
+            "drop remembered",
+            "drop value",
+            "drop remembered",
+            "drop value"
+        ]
+    );
 }
 
 #[test]

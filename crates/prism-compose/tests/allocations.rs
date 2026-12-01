@@ -178,7 +178,7 @@ fn holder(k: Composer, index: u64) {
     k.start_group(GroupKind::Restart, 3, 0).unwrap();
     let object = framed_pair(PAIR.with(Cell::get).unwrap(), [index, index + 1]);
     let kept = kept(k, object.value(), true).unwrap();
-    let handle = unsafe { prism_compose::handlers::register(kept) }.unwrap();
+    let handle = unsafe { prism_compose::handlers::register(&*kept) }.unwrap();
     std::hint::black_box(handle);
     let restart = inline_function(HOLDER.with(Cell::get).unwrap(), index);
     k.end_restart_group(restart).unwrap();

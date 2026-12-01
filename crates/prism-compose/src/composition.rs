@@ -143,15 +143,14 @@ impl Composition {
             Ok(())
         })?;
         process_releases();
-        // The effects no pass ran name closures its groups kept.
-        with_state(|state| {
-            state
-                .compositions
-                .get_mut(composition)
-                .unwrap()
-                .effects
-                .clear()
+        // Release any queued side effects whose pass never ran, outside the state borrow.
+        let dropped_effects = with_state(|state| {
+            std::mem::take(&mut state.compositions.get_mut(composition).unwrap().effects)
         });
+        for effect in dropped_effects {
+            // SAFETY: `record.effects` owned one share of each queued side effect.
+            unsafe { effect.release() };
+        }
         // The applier is dropped outside the state.
         let record = with_state(|state| state.compositions.remove(composition));
         drop(record);
@@ -289,13 +288,19 @@ fn run_pass(composition: Handle) -> ComposeResult<bool> {
     // `compose-hot-reload`).
     crate::reload::handle_queued_reloads();
     if error.is_error() {
-        // The side effects of a pass that raised do not run: they are closures their groups
-        // keep, so the queue only forgets them.
-        with_state(|state| {
-            if let Some(record) = state.compositions.get_mut(composition) {
-                record.effects.clear();
-            }
+        // The side effects of a pass that raised do not run: release every owned share outside
+        // the state borrow.
+        let dropped_effects = with_state(|state| {
+            state
+                .compositions
+                .get_mut(composition)
+                .map(|record| std::mem::take(&mut record.effects))
+                .unwrap_or_default()
         });
+        for effect in dropped_effects {
+            // SAFETY: `record.effects` owned one share of each queued side effect.
+            unsafe { effect.release() };
+        }
     }
     let in_effect = error.is_none();
     if in_effect {
@@ -418,17 +423,14 @@ fn run_effects(composition: Handle) -> prism_runtime::errors::ErrorWord {
     };
     let mut error = prism_runtime::errors::ErrorWord::NONE;
     for effect in effects.drain(..) {
-        // A queued effect is a closure a group that ran in the pass keeps, so it is live (D10
-        // of `composable-arguments-outlive`); the queue keeps nothing.
-        // SAFETY: the effect is a live `() -> Unit` function value its group keeps.
-        let function = unsafe { (*effect).borrowed() };
-        // SAFETY: as above.
-        error = Composition::run_handler(composition, || unsafe { function.call() });
-        if error.is_error() {
-            break;
+        if error.is_none() {
+            // SAFETY: the effect is an owned live `() -> Unit` function value.
+            error = Composition::run_handler(composition, || unsafe { effect.call() });
         }
+        // SAFETY: `effects` owned one share of each queued side effect; always release it,
+        // including effects skipped after an earlier effect raised.
+        unsafe { effect.release() };
     }
-    effects.clear();
     with_state(|state| {
         if state.spare_effects.capacity() < effects.capacity() {
             state.spare_effects = effects;
@@ -667,12 +669,12 @@ fn next_release(state: &mut State) -> ReleaseStep {
                 }
                 // Then the registrations the group owns, in registration order.
                 if let Some(head) = record.handlers {
-                    let next = crate::handlers::take_first(state, head);
+                    let (next, released) = crate::handlers::take_first(state, head);
                     if let Some(record) = state.groups.get_mut(group) {
                         record.handlers = next;
                     }
                     state.release_work.push(work);
-                    return ReleaseStep::Continue;
+                    return released.map_or(ReleaseStep::Continue, ReleaseStep::Function);
                 }
                 let record = state.groups.get_mut(group).unwrap();
                 if let Some(function) = record.restart.take() {
@@ -686,7 +688,7 @@ fn next_release(state: &mut State) -> ReleaseStep {
                 }) = record.slots.last_mut()
                 {
                     let head = handlers.take().unwrap();
-                    let next = crate::handlers::take_first(state, head);
+                    let (next, released) = crate::handlers::take_first(state, head);
                     if let Some(Some(Slot::Typed { handlers, .. })) = state
                         .groups
                         .get_mut(group)
@@ -695,7 +697,7 @@ fn next_release(state: &mut State) -> ReleaseStep {
                         *handlers = next;
                     }
                     state.release_work.push(work);
-                    return ReleaseStep::Continue;
+                    return released.map_or(ReleaseStep::Continue, ReleaseStep::Function);
                 }
                 if let Some(slot) = record.slots.pop() {
                     state.release_work.push(work);
@@ -708,9 +710,16 @@ fn next_release(state: &mut State) -> ReleaseStep {
                         .iter()
                         .position(|(owner, _)| *owner == group)
                     {
-                        for handler in state.parked_handlers.swap_remove(index).1 {
-                            state.handlers.remove(handler);
+                        if let Some(handler) = state.parked_handlers[index].1.pop() {
+                            state.release_work.push(work);
+                            return state
+                                .handlers
+                                .remove(handler)
+                                .map_or(ReleaseStep::Continue, |entry| {
+                                    ReleaseStep::Function(entry.function)
+                                });
                         }
+                        state.parked_handlers.swap_remove(index);
                     }
                 }
                 if !state.parked.is_empty() {
@@ -741,19 +750,21 @@ fn next_release(state: &mut State) -> ReleaseStep {
             value,
             handlers: Some(head),
         })) => {
-            let next = crate::handlers::take_first(state, head);
+            let (next, released) = crate::handlers::take_first(state, head);
             state.releases.push_front(Release::Slot(Slot::Typed {
                 slot_type,
                 value,
                 handlers: next,
             }));
-            ReleaseStep::Continue
+            released.map_or(ReleaseStep::Continue, ReleaseStep::Function)
         }
         Some(Release::Slot(slot)) => ReleaseStep::Slot(slot),
-        Some(Release::Handler(handler)) => {
-            state.handlers.remove(handler);
-            ReleaseStep::Continue
-        }
+        Some(Release::Handler(handler)) => state
+            .handlers
+            .remove(handler)
+            .map_or(ReleaseStep::Continue, |entry| {
+                ReleaseStep::Function(entry.function)
+            }),
         Some(Release::Function(function)) => ReleaseStep::Function(function),
         Some(Release::Node {
             composition,

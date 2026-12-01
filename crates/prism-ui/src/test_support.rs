@@ -585,7 +585,7 @@ pub fn node_group(k: prism_compose::Composer, key: i64, kind: i64) -> NodeId {
         // is (D4 of `composable-arguments-outlive`).
         let policy = prism_compose::test_support::kept(k, policy, false).unwrap();
         // SAFETY: the kept policy lives as long as the group's position.
-        let id = unsafe { crate::setters::register_measure_policy(policy) }.unwrap();
+        let id = unsafe { crate::setters::register_measure_policy(&*policy) }.unwrap();
         crate::setters::set_measure_policy(node, id).unwrap();
     }
     node
@@ -1038,19 +1038,22 @@ pub fn element_measurer() -> FunctionValue {
 
 /// Keeps `function` in the group open during a pass and registers it there, tagged, as a
 /// callback written in a composable body is kept by the composition and the toolkit registers
-/// it (D4 and D12 of `composable-arguments-outlive`): an equal function value given again
-/// keeps its storage and its registration. Outside a pass, the function value is leaked and the
-/// result is the misuse.
+/// it (`shared-function-values` D10): an equal function value given again keeps its storage
+/// and its registration. Outside a pass, registers directly and releases the caller's share.
 pub fn registered(kind: HandlerKind, function: FunctionValue) -> UiResult<HandlerId> {
-    let function: *const FunctionValue = match prism_compose::active_composer() {
+    match prism_compose::active_composer() {
         Some(composer) => {
-            prism_compose::test_support::kept(composer, function, false).expect("a kept callback")
+            let kept = prism_compose::test_support::kept(composer, function, false)
+                .expect("a kept callback");
+            // SAFETY: the kept function value is live for the pass.
+            unsafe { crate::setters::register(kind, &*kept) }
         }
-        None => prism_compose::test_support::leaked(function),
-    };
-    // SAFETY: a kept function value lives as long as its group's position, and a leaked one
-    // as long as the thread.
-    unsafe { crate::setters::register(kind, function) }
+        None => {
+            let result = unsafe { crate::setters::register(kind, &function) };
+            unsafe { function.release() };
+            result
+        }
+    }
 }
 
 /// [`element_measurer`] registered as a handler a temporary owns, as `runApp`'s element measurer

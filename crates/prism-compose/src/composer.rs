@@ -609,13 +609,20 @@ impl Composer {
         })
     }
 
-    /// Queues the side effect `effect`, a `() -> Unit` function value the composition keeps, to
-    /// run after the pass (D13 of `state-handles`, D10 of `composable-arguments-outlive`).
-    pub fn side_effect(self, effect: *const FunctionValue) -> ComposeResult<()> {
+    /// Queues the side effect `effect`, a lent `() -> Unit` function value, to run after the
+    /// pass (D13 of `state-handles`, `shared-function-values` D10): the queue owns a promoting
+    /// share of `effect` and releases it after running or on error/disposal.
+    ///
+    /// # Safety
+    ///
+    /// `effect` must refer to a live non-borrowing `() -> Unit` function value.
+    pub unsafe fn side_effect(self, effect: &FunctionValue) -> ComposeResult<()> {
         with_state(|state| {
             let pass = check(state, self)?;
+            let owned = effect.share();
+            owned.assert_not_in_frame();
             let record = state.compositions.get_mut(pass.composition).unwrap();
-            record.effects.push(effect);
+            record.effects.push(owned);
             Ok(())
         })
     }

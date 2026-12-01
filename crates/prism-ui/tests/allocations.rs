@@ -102,7 +102,7 @@ fn counter_screen() -> prism_runtime::FunctionValue {
         // `composable-arguments-outlive`).
         let object = framed_pair_handler([1u64, 2u64]);
         let kept = prism_compose::test_support::kept(k, object.value(), true).unwrap();
-        let handler = unsafe { setters::register(HandlerKind::Click, kept) }.unwrap();
+        let handler = unsafe { setters::register(HandlerKind::Click, &*kept) }.unwrap();
         let chain = ModifierMirror::encode(&[
             background(0xFF67_50A4, Shape::new(0, 50)),
             clickable(handler, true, Some(Role::Button)),

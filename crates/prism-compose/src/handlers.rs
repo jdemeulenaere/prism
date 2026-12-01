@@ -1,27 +1,27 @@
-//! The registration table (D10 and D12 of `composable-arguments-outlive`): the callbacks a
-//! node names, which the UI calls through `HandlerId`s, each a registration's handle.
+//! The registration table (`shared-function-values` D10): the callbacks a node names, which the
+//! UI calls through `HandlerId`s, each a registration's handle.
 //!
-//! A registration refers to a function value without owning it: the function value outlives
-//! the group that made the registration, since whatever a composable is given outlives it, and
-//! a closure written in a composable body is kept by the composition in a slot of the group open
-//! where it is written. An entry holds the function value's address, its owner, the next entry
-//! of the same owner in registration order, and one tag the UI may set. Each entry has exactly
-//! one owner:
+//! Each registration owns a share of its function value (never in a frame) and releases it when
+//! the registration is removed. An entry holds that owned share, its owner, the next entry of the
+//! same owner in registration order, and one tag the UI may set. Each entry has exactly one
+//! owner:
 //!
 //! - **A group** owns what is registered while it is the innermost group open during a pass.
 //!   When the group runs again, its registrations are matched in order with those of its last
-//!   run: one whose match refers to the same function value, by address alone, gives the
-//!   matched handle; any other gets a new entry, and the replaced entry, and every entry of the
-//!   last run left unmatched when the group ends, is released at the end of the pass. A skipped
-//!   group keeps its entries. The old function value is never read: a kept value changes its
-//!   address when it changes.
+//!   run: one whose match holds the same function value word (`a == b`) keeps the matched handle
+//!   without retaining or allocating; any other gets a new entry owning a promoting share, and
+//!   the replaced entry, and every entry of the last run left unmatched when the group ends, is
+//!   released at the end of the pass. A skipped group keeps its entries.
 //! - **A `remember` slot** owns what its calculation registers (the window between
 //!   `begin_remember` and `end_remember`).
 //! - **The release queue** of the current pass, for what is registered in the window of a scope
 //!   recomposed alone before its group starts.
+//! - **Held** registrations owned by Rust code outside a composition (`register_held` /
+//!   `release_held`).
 //!
-//! Releasing an entry frees only the entry. The entries and the owner lists reuse their
-//! storage, so a steady-state pass that registers the same callbacks allocates nothing.
+//! Releasing an entry releases its owned function value outside the state borrow. The entries
+//! and the owner lists reuse their storage, so a steady-state pass that registers the same
+//! callbacks allocates nothing.
 
 use crate::composer::{ComposeResult, Misuse};
 use crate::handle::Handle;
@@ -48,8 +48,9 @@ pub enum Owner {
 /// One registration.
 #[derive(Debug)]
 pub struct HandlerEntry {
-    /// The function value the entry refers to, which it does not own.
-    pub(crate) function: *const FunctionValue,
+    /// The function value the entry owns a share of (`shared-function-values` D10): never in a
+    /// frame, released when the entry is removed.
+    pub(crate) function: FunctionValue,
     pub(crate) owner: Owner,
     /// The next entry of the same owner, in registration order.
     pub(crate) next: Option<Handle>,
@@ -68,15 +69,15 @@ enum Position {
     Pass,
 }
 
-/// Registers the function value at `function`, which the registration refers to without
-/// owning it, giving its handle: the handle of the entry its position held in the group's last
-/// run when that entry refers to the same function value, else a new one. Outside a pass, the
+/// Registers `function` (lent to this call), giving its handle: the handle of the entry its
+/// position held in the group's last run when that entry holds the same closure object word
+/// (`a == b`), else a new entry owning a promoting share of `function`. Outside a pass, the
 /// misuse `callback registered outside a pass`.
 ///
 /// # Safety
 ///
-/// `function` must point at a function value that lives as long as the registration.
-pub unsafe fn register(function: *const FunctionValue) -> ComposeResult<Handle> {
+/// `function` must refer to a live non-borrowing function value.
+pub unsafe fn register(function: &FunctionValue) -> ComposeResult<Handle> {
     with_state(|state| {
         let position = position(state).ok_or(OUTSIDE_PASS)?;
         if let Position::Group {
@@ -87,7 +88,7 @@ pub unsafe fn register(function: *const FunctionValue) -> ComposeResult<Handle> 
             if state
                 .handlers
                 .get(old)
-                .is_some_and(|entry| std::ptr::eq(entry.function, function))
+                .is_some_and(|entry| entry.function.reference == function.reference)
             {
                 let frame = state.frames.last_mut().expect("a frame");
                 debug_assert_eq!(frame.group, group);
@@ -97,18 +98,21 @@ pub unsafe fn register(function: *const FunctionValue) -> ComposeResult<Handle> 
                 return Ok(old);
             }
         }
-        Ok(insert(state, position, function))
+        let owned = function.share();
+        owned.assert_not_in_frame();
+        Ok(insert(state, position, owned))
     })
 }
 
-/// Registers the function value at `function` outside any composition, for Rust code that
-/// releases the registration with [`release_held`] before the function value ends: how `runApp`
-/// registers the element measurer it borrows for its call.
+/// Registers `function`, which the entry takes ownership of, outside any composition, for Rust
+/// code that releases the registration with [`release_held`]: how `runApp` registers the
+/// element measurer, list maker, and any modifier handlers created in event handlers.
 ///
 /// # Safety
 ///
-/// `function` must point at a function value that lives until [`release_held`].
-pub unsafe fn register_held(function: *const FunctionValue) -> Handle {
+/// `function` must be an owned live heap or static function value (not in a frame).
+pub unsafe fn register_held(function: FunctionValue) -> Handle {
+    function.assert_not_in_frame();
     with_state(|state| {
         state.handlers.insert(HandlerEntry {
             function,
@@ -119,17 +123,24 @@ pub unsafe fn register_held(function: *const FunctionValue) -> Handle {
     })
 }
 
-/// Releases a registration [`register_held`] made.
+/// Releases a registration [`register_held`] made, dropping its owned function value outside the
+/// runtime state borrow (the re-entrancy rule).
 pub fn release_held(handle: Handle) {
-    with_state(|state| {
+    let released = with_state(|state| {
         if state
             .handlers
             .get(handle)
             .is_some_and(|entry| entry.owner == Owner::Held)
         {
-            state.handlers.remove(handle);
+            state.handlers.remove(handle).map(|entry| entry.function)
+        } else {
+            None
         }
-    })
+    });
+    if let Some(function) = released {
+        // SAFETY: the removed entry owned this share.
+        unsafe { function.release() };
+    }
 }
 
 /// Where a registration made now goes in `state`, or `None` outside a pass.
@@ -148,10 +159,10 @@ fn position(state: &State) -> Option<Position> {
     }
 }
 
-/// Inserts an entry for `function` at `position`, giving its handle: in place of the group's
+/// Inserts an entry owning `function` at `position`, giving its handle: in place of the group's
 /// next old entry, which is then released at the end of the pass, or after the last entry the
 /// group registered in this run.
-fn insert(state: &mut State, position: Position, function: *const FunctionValue) -> Handle {
+fn insert(state: &mut State, position: Position, function: FunctionValue) -> Handle {
     match position {
         Position::Pass => {
             let handle = state.handlers.insert(HandlerEntry {
@@ -242,21 +253,26 @@ pub(crate) fn finish_group(
     }
 }
 
-/// Removes the first entry of the list starting at `head`, giving the next entry: how a removed
-/// group and a released slot release their entries in order.
-pub(crate) fn take_first(state: &mut State, head: Handle) -> Option<Handle> {
-    state.handlers.remove(head).and_then(|entry| entry.next)
+/// Removes the first entry of the list starting at `head`, giving the next entry and the
+/// removed entry's owned function value to release outside the state borrow.
+pub(crate) fn take_first(
+    state: &mut State,
+    head: Handle,
+) -> (Option<Handle>, Option<FunctionValue>) {
+    match state.handlers.remove(head) {
+        Some(entry) => (entry.next, Some(entry.function)),
+        None => (None, None),
+    }
 }
 
-/// A bitwise copy of the function value `handle` refers to, to call outside the table; `None`
+/// A bitwise copy of the function value `handle` owns, to call outside the table; `None`
 /// for a released handle.
 pub fn function(handle: Handle) -> Option<FunctionValue> {
     with_state(|state| {
-        state.handlers.get(handle).map(|entry| {
-            // SAFETY: a live registration's function value outlives it.
-            let function = unsafe { &*entry.function };
-            function.borrowed()
-        })
+        state
+            .handlers
+            .get(handle)
+            .map(|entry| entry.function.borrowed())
     })
 }
 

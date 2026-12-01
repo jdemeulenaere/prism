@@ -354,7 +354,7 @@ unsafe extern "C" fn handlers_code(_: *mut u8, composer: u64) -> u64 {
     for index in 0..HANDLERS.with(Cell::get) {
         let object = prism_compose::test_support::framed_pair(descriptor, [index, 7]);
         let kept = prism_compose::test_support::kept(k, object.value(), true).unwrap();
-        std::hint::black_box(prism_compose::handlers::register(kept).unwrap());
+        std::hint::black_box(prism_compose::handlers::register(&*kept).unwrap());
     }
     k.end_group().unwrap();
     0

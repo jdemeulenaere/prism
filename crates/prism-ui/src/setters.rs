@@ -187,16 +187,16 @@ pub fn set_measure_policy(node: NodeId, policy: HandlerId) -> UiResult<()> {
     })
 }
 
-/// `prism_ui_register_measure_policy`: registers a toolkit layout's policy, the function value
-/// at `policy`, during a pass of the running app only, as the toolkit's setters check (D8 of
-/// `layout-primitive`); otherwise the result is the setters' misuse.
+/// `prism_ui_register_measure_policy`: registers a toolkit layout's policy (lent to this
+/// call) during a pass of the running app only, as the toolkit's setters check (D8 of
+/// `layout-primitive`, `shared-function-values` D10); otherwise the result is the setters'
+/// misuse.
 ///
 /// # Safety
 ///
-/// `policy` must point at a function value that outlives the registration (D12 of
-/// `composable-arguments-outlive`).
+/// `policy` must refer to a live non-borrowing function value.
 pub unsafe fn register_measure_policy(
-    policy: *const prism_runtime::FunctionValue,
+    policy: &prism_runtime::FunctionValue,
 ) -> UiResult<HandlerId> {
     register_policy(policy, HandlerKind::Measure)
 }
@@ -209,18 +209,18 @@ pub unsafe fn register_measure_policy(
 ///
 /// As [`register_measure_policy`].
 pub unsafe fn register_node_measure_policy(
-    policy: *const prism_runtime::FunctionValue,
+    policy: &prism_runtime::FunctionValue,
 ) -> UiResult<HandlerId> {
     register_policy(policy, HandlerKind::NodeMeasure)
 }
 
-/// Registers the policy at `policy`, tagged with `kind`, during a pass of the running app.
+/// Registers the lent `policy`, tagged with `kind`, during a pass of the running app.
 ///
 /// # Safety
 ///
 /// As [`register_measure_policy`].
 unsafe fn register_policy(
-    policy: *const prism_runtime::FunctionValue,
+    policy: &prism_runtime::FunctionValue,
     kind: HandlerKind,
 ) -> UiResult<HandlerId> {
     match runtime::active_composition() {
@@ -241,24 +241,34 @@ unsafe fn register_policy(
     handlers::tag(HandlerId(handle.word()), kind)
 }
 
-/// `prism_ui_register_click`, `_toggle`, `_text` and `_layout_modifier`: registers the function
-/// value at `handler` with the group open at the call, tags it with `kind` and gives its id,
-/// which a modifier element holds (D12 of `composable-arguments-outlive`, Rule C). With no app
-/// on the thread, or outside a pass, the result is `ui misuse: modifier handlers are made only
-/// while runApp runs`.
+/// `prism_ui_register_click`, `_toggle`, `_text` and `_layout_modifier`: registers the lent
+/// function value `handler` with the group open at the call (or with the running app when
+/// called outside a pass, such as in an event handler or `SideEffect`), tags it with `kind`
+/// and gives its id (`shared-function-values` D10). Each entry owns a promoting share of
+/// `handler` and matches by word. With no app on the thread, the result is `ui misuse:
+/// modifier handlers are made only while runApp runs`.
 ///
 /// # Safety
 ///
-/// `handler` must point at a function value that outlives the registration.
+/// `handler` must refer to a live non-borrowing function value.
 pub unsafe fn register(
     kind: HandlerKind,
-    handler: *const prism_runtime::FunctionValue,
+    handler: &prism_runtime::FunctionValue,
 ) -> UiResult<HandlerId> {
     if with_state(|state| state.app.is_none()) {
         return Err(HANDLER_WITHOUT_APP);
     }
-    let handle = prism_compose::handlers::register(handler).map_err(|_| HANDLER_WITHOUT_APP)?;
-    handlers::tag(HandlerId(handle.word()), kind)
+    match prism_compose::handlers::register(handler) {
+        Ok(handle) => handlers::tag(HandlerId(handle.word()), kind),
+        Err(prism_compose::handlers::OUTSIDE_PASS) => {
+            let owned = handler.share();
+            owned.assert_not_in_frame();
+            let id = handlers::register(kind, owned);
+            with_state(|state| state.app_handlers.push(id));
+            Ok(id)
+        }
+        Err(_) => Err(HANDLER_WITHOUT_APP),
+    }
 }
 
 /// `prism_ui_modifier_overflow`: the misuse of a seventeenth element.
@@ -273,7 +283,6 @@ mod tests {
     use crate::thread::{install_tree, release_dropped, RunningApp};
     use prism_compose::test_support::content;
     use prism_compose::{Composition, NodeTree};
-    use prism_runtime::FunctionValue;
     use std::cell::RefCell;
     use std::rc::Rc;
 
@@ -352,35 +361,43 @@ mod tests {
         with_state(|state| state.app = None);
     }
 
-    /// Rule C of `composable-arguments-outlive`: registering needs an app's pass, and a
-    /// registration has one kind.
+    /// Rule C / D10 of `shared-function-values`: registering needs a running app, succeeds
+    /// both during a pass (group-owned) and outside a pass while an app runs (app-owned), and
+    /// a registration has one kind.
     #[test]
     fn registering_needs_an_app() {
         install_tree(10, 10);
-        let function: &'static FunctionValue = Box::leak(Box::new(inline_handler(1)));
+        let function = inline_handler(1);
         assert_eq!(
-            unsafe { register(HandlerKind::Click, function) },
+            unsafe { register(HandlerKind::Click, &function) },
             Err(HANDLER_WITHOUT_APP)
         );
         with_state(|state| state.app = Some(RunningApp { composition: None }));
-        assert_eq!(
-            unsafe { register(HandlerKind::Click, function) },
-            Err(HANDLER_WITHOUT_APP),
-            "outside a pass"
-        );
+        let held = unsafe { register(HandlerKind::Click, &function) }.unwrap();
+        assert!(handlers::is_live(held));
         let c = Composition::start(
             Box::new(NodeTree::new()),
-            content(move |_| {
-                let a = unsafe { register(HandlerKind::Click, function) }.unwrap();
-                assert_eq!(
-                    handlers::tag(a, HandlerKind::Toggle),
-                    Err(crate::error::HANDLER_OF_ANOTHER_TYPE)
-                );
+            content({
+                let borrowed = function.borrowed();
+                move |_| {
+                    let a = unsafe { register(HandlerKind::Click, &borrowed) }.unwrap();
+                    assert_eq!(
+                        handlers::tag(a, HandlerKind::Toggle),
+                        Err(crate::error::HANDLER_OF_ANOTHER_TYPE)
+                    );
+                }
             }),
         )
         .unwrap();
         Composition::dispose(c).unwrap();
-        with_state(|state| state.app = None);
+        let app_handlers = with_state(|state| {
+            state.app = None;
+            std::mem::take(&mut state.app_handlers)
+        });
+        for handler in app_handlers {
+            handlers::release(handler);
+        }
+        unsafe { function.release() };
         release_dropped();
     }
 }

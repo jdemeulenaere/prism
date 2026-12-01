@@ -13,6 +13,7 @@
 //! it holds its own state, runs no program code. Function values the toolkit drops itself go to
 //! [`State::drops`], dropped by [`release_dropped`] once nothing is borrowed.
 
+use crate::handle::HandlerId;
 use crate::handlers::release_functions;
 use crate::layout::LayoutState;
 use crate::tree::UiTree;
@@ -33,6 +34,10 @@ pub struct RunningApp {
 pub struct State {
     pub tree: UiTree,
     pub app: Option<RunningApp>,
+    /// Handlers registered while the app runs outside any composition pass (for instance,
+    /// `Modifier.clickable` called in an event handler or `SideEffect`): released when the app
+    /// ends (`shared-function-values` D10).
+    pub app_handlers: Vec<HandlerId>,
     /// Function values the toolkit gave up, dropped by [`release_dropped`].
     pub drops: Vec<FunctionValue>,
     /// The nodes left in the trees [`install_tree`] replaced, which a release path forgot: the
@@ -48,6 +53,7 @@ impl State {
         State {
             tree: UiTree::new(0, 0),
             app: None,
+            app_handlers: Vec::new(),
             drops: Vec::new(),
             replaced_nodes: 0,
             layout: LayoutState::default(),

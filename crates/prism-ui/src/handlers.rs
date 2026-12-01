@@ -100,38 +100,22 @@ pub fn is_live(id: HandlerId) -> bool {
     prism_compose::handlers::is_live(Handle(id.0))
 }
 
-/// Registers `function`, a function value the UI takes, as a handler of `kind` held outside
-/// any composition: for Rust tests and [`crate::test_support`], which build handlers that
-/// program code would register. The UI keeps the function value until [`release`] releases the
-/// registration and drops it.
+/// Registers `function`, a function value the entry takes ownership of, as a handler of `kind`
+/// held outside any composition: for Rust tests, [`crate::test_support`], `runApp`'s built-in
+/// handlers, and modifiers created outside a pass while an app runs (`shared-function-values`
+/// D10). Releasing with [`release`] removes the registration and releases its owned share.
 pub fn register(kind: HandlerKind, function: FunctionValue) -> HandlerId {
-    let function = Box::new(function);
-    // SAFETY: the boxed function value lives until `release` drops it, after the registration.
-    let handle = unsafe { prism_compose::handlers::register_held(&*function) };
+    // SAFETY: `function` is an owned heap/static closure object.
+    let handle = unsafe { prism_compose::handlers::register_held(function) };
     let id = HandlerId(handle.word());
-    HELD.with(|held| held.borrow_mut().push((id, function)));
     tag(id, kind).expect("a handler just registered");
     id
 }
 
-/// Releases a handler [`register`] made, and drops its function value.
+/// Releases a handler [`register`] made, releasing its owned function value outside the
+/// compose runtime state borrow.
 pub fn release(id: HandlerId) {
     prism_compose::handlers::release_held(Handle(id.0));
-    let function = HELD.with(|held| {
-        let mut held = held.borrow_mut();
-        let index = held.iter().position(|(held, _)| *held == id)?;
-        Some(held.swap_remove(index).1)
-    });
-    if let Some(function) = function {
-        // SAFETY: the UI owned the function value, and no registration refers to it any more.
-        unsafe { function.release() }
-    }
-}
-
-thread_local! {
-    /// The function values of the handlers [`register`] made, with their ids.
-    static HELD: std::cell::RefCell<Vec<(HandlerId, Box<FunctionValue>)>> =
-        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// Drops the function values in `drops`, emptying it and keeping its capacity: what every
