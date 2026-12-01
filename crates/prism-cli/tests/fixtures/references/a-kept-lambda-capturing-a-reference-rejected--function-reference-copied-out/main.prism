@@ -1,0 +1,9 @@
+// expect: E4017
+class FnStore {
+    var cb: (() -> Unit)? = null
+}
+
+@Composable
+fun SneakyRef(store: FnStore, cb: &() -> Unit) {
+    store.cb = cb
+}

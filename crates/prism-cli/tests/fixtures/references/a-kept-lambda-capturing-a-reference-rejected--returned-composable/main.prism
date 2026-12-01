@@ -1,0 +1,27 @@
+// expect: E4037
+import /prism/compose/runtime/remember
+import /prism/core
+
+struct Data {
+    var tag: String
+    var n: Int
+}
+
+fun show(d: &Data) {
+    println(d.tag)
+}
+
+@Composable
+fun ReturnDangling(): @Composable () -> Unit {
+    val d = remember { Data("ret-" + "slot", 55) }
+    return {
+        println(d.tag)
+        println(d.n)
+    }
+}
+
+@Composable
+fun ReturnDanglingWhole(): @Composable () -> Unit {
+    val d = remember { Data("ret-" + "whole", 11) }
+    return { show(d) }
+}

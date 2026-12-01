@@ -1,0 +1,47 @@
+// expect: E4037
+import /prism/compose/layout/column
+import /prism/compose/runtime/remember
+import /prism/core
+
+struct Data {
+    var tag: String
+    var n: Int
+}
+
+class Store {
+    var saved: (@Composable () -> Unit)? = null
+    var cb: (() -> Unit)? = null
+}
+
+@Composable
+fun CaptureRemembered(store: Store) {
+    val d = remember { Data("from-slot-" + "heap", 42) }
+    store.saved = {
+        println(d.tag)
+        println(d.n)
+    }
+}
+
+@Composable
+fun CaptureParamRef(store: Store, d: &Data) {
+    store.saved = {
+        println(d.tag)
+        println(d.n)
+    }
+}
+
+@Composable
+fun CaptureFnRefParam(store: Store, cb: &() -> Unit) {
+    store.cb = { cb() }
+}
+
+@Composable
+fun SharedWithColumnAndStore(store: Store) {
+    val d = remember { Data("col-" + "store", 9) }
+    val c: @Composable () -> Unit = {
+        println(d.tag)
+        println(d.n)
+    }
+    Column(content = { c() })
+    store.saved = c
+}

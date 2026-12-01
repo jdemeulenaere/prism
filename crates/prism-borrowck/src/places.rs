@@ -34,6 +34,19 @@ pub fn contains_function(ty: &Type) -> bool {
     }
 }
 
+/// Whether `ty` is a `@Composable` function type, or a nullable, `Heap<T>`, or `Rc<T>` of one.
+pub fn contains_composable_function(ty: &Type) -> bool {
+    match ty {
+        Type::Fn {
+            is_compose: true, ..
+        } => true,
+        Type::Nullable(inner) | Type::Heap(inner) | Type::Rc(inner) => {
+            contains_composable_function(inner)
+        }
+        _ => false,
+    }
+}
+
 /// Whether a mutable variable or `&mut` referent of type `ty` can receive loans written into it:
 /// references (`&T`, `&mut T`, `&F`) and `@Keeper` types (`Composition`, `Modifier`), or
 /// nullables, `Heap<T>`, or `Rc<T>` of them. Function values (`Type::Fn`) cannot receive loans

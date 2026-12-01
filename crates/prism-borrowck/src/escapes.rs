@@ -47,14 +47,36 @@ pub(crate) fn check_escapes(
 ) -> (Vec<BorrowError>, HashSet<LoanId>) {
     let mut errors = check_inline_parameters(body);
     let mut escaped = HashSet::new();
-    // Every non-inline function parameter is now a keepable shared owning closure
-    // (`shared-function-values` D4/D5). Until Group 5 removes `@Keeper`, only bodies holding a
-    // `@Keeper` type (`Composition`, `Modifier`) still need the legacy loan-flow escape scan.
+    // Every non-inline, non-composable function parameter is now a keepable shared owning closure
+    // (`shared-function-values` D4/D5). Until Groups 5/7 remove `@Keeper`, `CaptureMode::Pointer`,
+    // and durable `&T` captures inside composable lambdas, bodies holding a `@Keeper` type, a
+    // `Capture::Pointer`/`Rvalue::Keep`, or a `@Composable` function input inside a `@Composable`
+    // body still run the loan-flow escape scan so composition pointers can never escape.
     let has_keeper = body
         .locals
         .iter()
         .any(|(_, decl)| places::contains_keeper(&decl.ty, &file.types));
-    if !has_keeper {
+    let has_pointer_or_keep = body.blocks.iter().any(|(_, block)| {
+        block.statements.iter().any(|stmt| {
+            let StatementKind::Assign(_, rvalue) = &stmt.kind else {
+                return false;
+            };
+            match rvalue.as_ref() {
+                Rvalue::Keep(_) => true,
+                Rvalue::Closure { captures, .. } => captures
+                    .iter()
+                    .any(|capture| matches!(capture, Capture::Pointer(_))),
+                _ => false,
+            }
+        })
+    });
+    let has_composable_fn_input = body.is_compose
+        && body.locals.iter().any(|(_, decl)| {
+            matches!(decl.kind, LocalKind::Argument | LocalKind::Capture)
+                && places::contains_composable_function(&decl.ty)
+        });
+    let check_composition_functions = has_pointer_or_keep || has_composable_fn_input;
+    if !has_keeper && !check_composition_functions {
         return (errors, escaped);
     }
     let mut cursor = flow.cursor(body);
@@ -78,6 +100,8 @@ pub(crate) fn check_escapes(
                 arguments,
                 parameters,
                 parameter_kinds,
+                inline_parameters,
+                is_compose,
                 ..
             } = &terminator.kind
             else {
@@ -86,7 +110,7 @@ pub(crate) fn check_escapes(
             // A box is an owned container that can be returned or stored anywhere, like a
             // struct (D11 of `heap-boxes`); an `escaping` parameter may be kept by the callee; a
             // generic slot's body sees a value of a type parameter.
-            let position = |index: usize, parameter: &Type| -> Option<&'static str> {
+            let keeper_position = |index: usize, parameter: &Type| -> Option<&'static str> {
                 Some(
                     if *callee == Callee::Builtin(BuiltinFunction::HeapAllocate) {
                         "stored in a box here"
@@ -106,18 +130,44 @@ pub(crate) fn check_escapes(
                     },
                 )
             };
-            // The arguments that may escape: those of keeper type at an escaping
-            // position. The loan flow's state is sought only when there is one, or a keeper
-            // given by reference, so a body without such calls replays nothing.
-            let candidates: Vec<(usize, &'static str, &Place, Type)> = arguments
+            let is_non_composable_escape_call = !*is_compose
+                && !matches!(
+                    callee,
+                    Callee::Composer(_)
+                        | Callee::Builtin(
+                            BuiltinFunction::FunctionEquals
+                                | BuiltinFunction::FunctionHash
+                                | BuiltinFunction::FunctionText
+                        )
+                );
+            // The arguments that may escape: those of keeper or composition-function type at an
+            // escaping position. The loan flow's state is sought only when there is one, or a
+            // keeper given by reference, so a body without such calls replays nothing.
+            let candidates: Vec<(usize, &'static str, &Place, Type, bool)> = arguments
                 .iter()
                 .zip(parameters)
                 .enumerate()
                 .filter_map(|(index, (operand, parameter))| {
-                    let position = position(index, parameter)?;
                     let place = operand.place()?;
-                    let ty = escape_candidate_type(body, file, place)?;
-                    Some((index, position, place, ty))
+                    let ty = escape_candidate_type(body, file, place, check_composition_functions)?;
+                    let is_keeper = places::contains_keeper(&ty, &file.types);
+                    if let Some(position) = keeper_position(index, parameter) {
+                        return Some((index, position, place, ty, false));
+                    }
+                    if !is_keeper
+                        && has_composable_fn_input
+                        && is_non_composable_escape_call
+                        && !inline_parameters.is_inline(index)
+                    {
+                        return Some((
+                            index,
+                            "passed to a non-composable function here",
+                            place,
+                            ty,
+                            true,
+                        ));
+                    }
+                    None
                 })
                 .collect();
             let gives_keeper = parameters.iter().any(|parameter| {
@@ -128,9 +178,19 @@ pub(crate) fn check_escapes(
             }
             let _ = parameter_kinds;
             let state = cursor.seek(location);
-            for (index, position, place, ty) in candidates {
+            for (index, position, place, ty, composable_input_only) in candidates {
                 let operand = &arguments[index];
-                let items = flow.analysis.holds(state, place.local);
+                let items = filter_escape_items(
+                    body,
+                    file,
+                    borrows,
+                    &ty,
+                    flow.analysis.holds(state, place.local),
+                    composable_input_only,
+                );
+                if items.is_empty() {
+                    continue;
+                }
                 let value = Value::Local(place.local);
                 escaped.extend(checker.loans(&items));
                 errors.extend(checker.escape(
@@ -159,40 +219,52 @@ pub(crate) fn check_escapes(
             continue;
         }
         // The loan flow's state is sought only for a statement that may make a value escape:
-        // an aggregate or box of a keeper operand, or a write of one where it escapes.
+        // an aggregate or box of a keeper/composition-function operand, or a write of one where
+        // it escapes.
         let operand_escape = match rvalue.as_ref() {
             Rvalue::Aggregate(_, operands) => operands.iter().any(|operand| {
-                operand
-                    .place()
-                    .is_some_and(|place| escape_candidate_type(body, file, place).is_some())
+                operand.place().is_some_and(|place| {
+                    escape_candidate_type(body, file, place, check_composition_functions).is_some()
+                })
             }),
-            Rvalue::Box(operand) => operand
-                .place()
-                .is_some_and(|place| escape_candidate_type(body, file, place).is_some()),
+            Rvalue::Box(operand) => operand.place().is_some_and(|place| {
+                escape_candidate_type(body, file, place, check_composition_functions).is_some()
+            }),
             _ => false,
         };
         if !operand_escape
             && (checker.position(destination).is_none()
-                || escape_candidate_type(body, file, destination).is_none())
+                || escape_candidate_type(body, file, destination, check_composition_functions)
+                    .is_none())
         {
             continue;
         }
         let state = cursor.seek(location);
         if let Rvalue::Box(operand) = rvalue.as_ref() {
             if let Some(place) = operand.place() {
-                let ty = place.ty(body, &file.types);
-                if places::contains_keeper(&ty, &file.types) {
-                    let items = flow.analysis.holds(state, place.local);
-                    escaped.extend(checker.loans(&items));
-                    let value = Value::Local(place.local);
-                    errors.extend(checker.escape(
-                        state,
-                        &items,
-                        &value,
+                if let Some(ty) =
+                    escape_candidate_type(body, file, place, check_composition_functions)
+                {
+                    let items = filter_escape_items(
+                        body,
+                        file,
+                        borrows,
                         &ty,
-                        "boxed as 'Any' here",
-                        operand_span(operand, statement.span),
-                    ));
+                        flow.analysis.holds(state, place.local),
+                        false,
+                    );
+                    if !items.is_empty() {
+                        escaped.extend(checker.loans(&items));
+                        let value = Value::Local(place.local);
+                        errors.extend(checker.escape(
+                            state,
+                            &items,
+                            &value,
+                            &ty,
+                            "boxed as 'Any' here",
+                            operand_span(operand, statement.span),
+                        ));
+                    }
                 }
             }
         }
@@ -205,11 +277,22 @@ pub(crate) fn check_escapes(
                 let Some(place) = operand.place() else {
                     continue;
                 };
-                let ty = place.ty(body, &file.types);
-                if !places::contains_keeper(&ty, &file.types) {
+                let Some(ty) =
+                    escape_candidate_type(body, file, place, check_composition_functions)
+                else {
+                    continue;
+                };
+                let items = filter_escape_items(
+                    body,
+                    file,
+                    borrows,
+                    &ty,
+                    flow.analysis.holds(state, place.local),
+                    false,
+                );
+                if items.is_empty() {
                     continue;
                 }
-                let items = flow.analysis.holds(state, place.local);
                 escaped.extend(checker.loans(&items));
                 let value = Value::Local(place.local);
                 errors.extend(checker.escape(
@@ -222,11 +305,11 @@ pub(crate) fn check_escapes(
                 ));
             }
         }
-        let ty = destination.ty(body, &file.types);
-        let keeper = places::contains_keeper(&ty, &file.types);
-        if !keeper {
+        let Some(ty) = escape_candidate_type(body, file, destination, check_composition_functions)
+        else {
             continue;
-        }
+        };
+        let keeper = places::contains_keeper(&ty, &file.types);
         let Some(position) = checker.position(destination) else {
             continue;
         };
@@ -234,12 +317,16 @@ pub(crate) fn check_escapes(
         if keeper && *destination == Place::return_place() {
             continue;
         }
-        let items: Vec<Item> = flow
+        let raw_items: Vec<Item> = flow
             .analysis
             .rvalue_items(state, rvalue, location)
             .into_iter()
             .map(|item| borrows.item(item))
             .collect();
+        let items = filter_escape_items(body, file, borrows, &ty, raw_items, false);
+        if items.is_empty() {
+            continue;
+        }
         let (value, span) = match rvalue.as_ref() {
             Rvalue::Use(operand) | Rvalue::WrapNullable(operand) | Rvalue::Subtype(operand) => (
                 operand
@@ -663,23 +750,32 @@ impl Escapes<'_> {
                         span: declaration.span,
                         message: format!("{} is a parameter here", quoted),
                     });
-                    let mut notes = vec![
+                    let composable_param = self.body.is_compose
+                        && places::contains_composable_function(&declaration.ty);
+                    let mut notes = vec![if composable_param {
+                        "a composable function parameter may hold a pointer into its caller's composition"
+                            .to_string()
+                    } else {
                         "an unmarked function-typed parameter may borrow its caller's variables"
-                            .to_string(),
-                    ];
+                            .to_string()
+                    }];
                     if is_closure {
                         notes.insert(
                             0,
                             "a closure that escapes owns what it captures".to_string(),
                         );
                     }
-                    let helps = match (&name, declaration.kind) {
-                        (Some(name), LocalKind::Argument) => vec![format!(
-                            "declare it as '{}: escaping {}' if the function may keep it",
-                            name,
-                            escaping_type(&self.file.types.written_classes(&declaration.ty))
-                        )],
-                        _ => Vec::new(),
+                    let helps = if composable_param {
+                        Vec::new()
+                    } else {
+                        match (&name, declaration.kind) {
+                            (Some(name), LocalKind::Argument) => vec![format!(
+                                "declare it as '{}: escaping {}' if the function may keep it",
+                                name,
+                                escaping_type(&self.file.types.written_classes(&declaration.ty))
+                            )],
+                            _ => Vec::new(),
+                        }
                     };
                     let holder = if is_closure {
                         EscapingHolder::ClosureOwningParameter(name)
@@ -841,10 +937,48 @@ fn escaping_type(ty: &Type) -> String {
     ty.to_string()
 }
 
-/// The type of `place` when a value of it may escape: it contains a `@Keeper` type. A whole
-/// local's type is tested in place, without copying it.
-fn escape_candidate_type(body: &Body, file: &MirFile, place: &Place) -> Option<Type> {
-    let escapes = |ty: &Type| places::contains_keeper(ty, &file.types);
+/// Retains only the items in `items` that must not escape for a value of type `ty`: all items
+/// for a `@Keeper`, and for a function value only composition-tied items (`Capture::Pointer`,
+/// `LoanKind::Kept`, or a `@Composable` function input inside a `@Composable` body).
+fn filter_escape_items(
+    body: &Body,
+    file: &MirFile,
+    borrows: &BorrowSet,
+    ty: &Type,
+    items: Vec<Item>,
+    composable_input_only: bool,
+) -> Vec<Item> {
+    if places::contains_keeper(ty, &file.types) {
+        return items;
+    }
+    items
+        .into_iter()
+        .filter(|item| match item {
+            Item::Loan(loan) if !composable_input_only => matches!(
+                borrows.loans[*loan].kind,
+                LoanKind::Capture { pointer: true, .. } | LoanKind::Kept
+            ),
+            Item::Input(local) => {
+                body.is_compose && places::contains_composable_function(&body.locals[*local].ty)
+            }
+            _ => false,
+        })
+        .collect()
+}
+
+/// The type of `place` when a value of it may escape: it contains a `@Keeper` type, or (when
+/// `check_composition_functions` is set) a function type. A whole local's type is tested in
+/// place, without copying it.
+fn escape_candidate_type(
+    body: &Body,
+    file: &MirFile,
+    place: &Place,
+    check_composition_functions: bool,
+) -> Option<Type> {
+    let escapes = |ty: &Type| {
+        places::contains_keeper(ty, &file.types)
+            || (check_composition_functions && places::contains_function(ty))
+    };
     if place.projections.is_empty() {
         let ty = &body.locals[place.local].ty;
         return escapes(ty).then(|| ty.clone());

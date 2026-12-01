@@ -114,13 +114,16 @@ impl BorrowSet {
             }
             // An argument or capture holds a borrow input only when it is a reference, a keeper
             // (`@Keeper`), an inline parameter of an `inline fun` (`shared-function-values` D4),
-            // or a function parameter whose return type contains a reference (for `returns.rs`
+            // a `@Composable` function parameter/capture of a `@Composable` body (until Group 7
+            // removes `CaptureMode::Pointer` and durable `&T` captures in composable lambdas), or
+            // a function parameter whose return type contains a reference (for `returns.rs`
             // `E5009`). Every other function parameter is an owning closure with no caller borrow.
             if matches!(declaration.kind, LocalKind::Argument | LocalKind::Capture)
                 && (places::is_input_borrow(&declaration.ty)
                     || places::contains_keeper(&declaration.ty, &file.types)
                     || declaration.is_inline_parameter
-                    || function_returns_reference(&declaration.ty))
+                    || function_returns_reference(&declaration.ty)
+                    || (body.is_compose && places::contains_composable_function(&declaration.ty)))
             {
                 input_index[local.index()] = Some(inputs.len());
                 inputs.push(local);

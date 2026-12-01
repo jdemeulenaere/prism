@@ -1,0 +1,39 @@
+// expect: E5007
+import /prism/compose/layout/column
+
+class Store {
+    var saved: (@Composable () -> Unit)? = null
+}
+
+fun saveOutside(store: Store, c: @Composable () -> Unit) {
+    store.saved = c
+}
+
+@Composable
+fun EvilStore(store: Store, content: @Composable () -> Unit) {
+    store.saved = content
+}
+
+@Composable
+fun EvilNested(store: Store, content: @Composable () -> Unit) {
+    Column {
+        store.saved = content
+    }
+}
+
+@Composable
+fun EvilReturn(content: @Composable () -> Unit): @Composable () -> Unit = content
+
+@Composable
+fun EvilCall(store: Store, content: @Composable () -> Unit) {
+    saveOutside(store, content)
+}
+
+@Composable
+fun EvilBox(content: @Composable () -> Unit): Any = content
+
+@Composable
+fun EvilWrapped(store: Store, content: @Composable () -> Unit) {
+    val wrap: @Composable () -> Unit = { content() }
+    store.saved = wrap
+}

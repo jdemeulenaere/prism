@@ -76,10 +76,14 @@ struct Graph<'a> {
     /// (`shared-function-values` D5): the only closures that borrow their captures.
     borrowing_closures: HashSet<ExpressionId>,
     /// Source edges: (source, binding, the store's span), recorded only when `durability` is
-    /// present (for legacy kept closures until Group 5 removes `CaptureMode::Pointer`).
+    /// present (for legacy kept closures until Group 5/7 remove `CaptureMode::Pointer`).
     edges: Vec<(Node, LocalId, Span)>,
     /// Legacy kept-by-composition roots, recorded only when `durability` is present.
     roots: Vec<(Node, OwnershipReason)>,
+    /// Ordinary (non-composition-kept) escaping roots, recorded only when `durability` is present:
+    /// any closure/local reachable from here is treated as an ordinary owning closure even if it
+    /// also flows into a composition-kept position (`store.cb = f; SideEffect(f)`).
+    ordinary_roots: Vec<(Node, OwnershipReason)>,
     /// A buffer for [`Graph::tops`].
     scratch: Vec<(Node, Span)>,
     /// The bindings each closure writes, assigning them or a field of them or borrowing them
@@ -198,6 +202,7 @@ impl<'a> Graph<'a> {
             borrowing_closures: HashSet::new(),
             edges: Vec::new(),
             roots: Vec::new(),
+            ordinary_roots: Vec::new(),
             scratch: Vec::new(),
             writes: HashSet::new(),
             written_locals: HashSet::new(),
@@ -585,6 +590,23 @@ impl<'a> Graph<'a> {
         self.scratch = tops;
     }
 
+    /// Records an ordinary (non-composition-kept) escaping root when `durability` is present, so a
+    /// closure that escapes outside a composition-kept position is never given `CaptureMode::Pointer`
+    /// or copied durable `&T` captures even if it also flows into a kept position.
+    fn own_escaping(&mut self, id: ExpressionId) {
+        if self.durability.is_none() {
+            return;
+        }
+        let mut tops = std::mem::take(&mut self.scratch);
+        self.tops(id, &mut tops);
+        for &(node, span) in &tops {
+            self.ordinary_roots
+                .push((node, reason(span, OwnershipReasonKind::NotInlineArgument)));
+        }
+        tops.clear();
+        self.scratch = tops;
+    }
+
     /// Records the value `id` as stored into binding `local` by the store at `span`, only when
     /// `durability` is present (for legacy kept-by-composition propagation).
     fn store(&mut self, id: ExpressionId, local: LocalId, span: Span) {
@@ -604,10 +626,12 @@ impl<'a> Graph<'a> {
         let defaults: Vec<ExpressionId> = self.body.defaults.iter().flatten().copied().collect();
         for default in defaults {
             self.in_default = true;
+            self.own_escaping(default);
             self.expression(default);
             self.in_default = false;
         }
         if let Some(value) = self.body.value {
+            self.own_escaping(value);
             self.expression(value);
         }
     }
@@ -642,6 +666,7 @@ impl<'a> Graph<'a> {
                 for parameter in parameters {
                     self.declare(*parameter);
                 }
+                self.own_escaping(*closure_body);
                 self.expression(*closure_body);
                 self.closure_stack.pop();
             }
@@ -716,9 +741,41 @@ impl<'a> Graph<'a> {
                             self.expression(*value);
                             continue;
                         }
+                        // Group 4 bridge (until Groups 5/7 remove `&T`/`&F` composable params and
+                        // `CaptureMode::Pointer`): a `@Composable` argument passed to a
+                        // `@Composable` call (`Column`, `Row`, `Box`, `Layout`, `Button`) stays
+                        // inside the composition (enforced by `escapes.rs`) and participates in
+                        // durability-based capture checking unless it also escapes outside kept
+                        // positions.
+                        if call.is_compose
+                            && !matches!(call.callee, Callee::Builtin(_))
+                            && call
+                                .parameter_type(index)
+                                .is_some_and(|ty| is_composable_function_type(&ty))
+                        {
+                            self.own_kept(*value, OwnershipReasonKind::KeptByComposition);
+                            self.expression(*value);
+                            continue;
+                        }
+                        self.own_escaping(*value);
                     }
                     self.expression(*value);
                 }
+            }
+            ExpressionKind::Construct { fields, .. } => {
+                for field in fields {
+                    let Argument::Written(value) = field.value else {
+                        continue;
+                    };
+                    self.own_escaping(value);
+                    self.expression(value);
+                }
+            }
+            ExpressionKind::Coerce { value: child, kind } => {
+                if matches!(kind, CoercionKind::Box) {
+                    self.own_escaping(*child);
+                }
+                self.expression(*child);
             }
             ExpressionKind::Borrow {
                 mutable: true,
@@ -737,7 +794,6 @@ impl<'a> Graph<'a> {
             // the cast to its capture (D10 of `smart-casts`).
             | ExpressionKind::SmartCast { place: child }
             | ExpressionKind::Temporary { value: child }
-            | ExpressionKind::Coerce { value: child, .. }
             | ExpressionKind::Move { place: child }
             | ExpressionKind::Copy { place: child }
             | ExpressionKind::Share { place: child }
@@ -745,7 +801,10 @@ impl<'a> Graph<'a> {
             | ExpressionKind::SafeNavigation { chain: child, .. }
             | ExpressionKind::Unary { operand: child, .. }
             | ExpressionKind::Throw { value: child } => self.expression(*child),
-            ExpressionKind::Return { value: Some(child) } => self.expression(*child),
+            ExpressionKind::Return { value: Some(child) } => {
+                self.own_escaping(*child);
+                self.expression(*child);
+            }
             ExpressionKind::Range {
                 start: left,
                 end: right,
@@ -797,6 +856,8 @@ impl<'a> Graph<'a> {
                 if self.durability.is_some() {
                     if let Some(local) = self.assigned_binding(*target) {
                         self.store(*value, local, statement.span);
+                    } else {
+                        self.own_escaping(*value);
                     }
                 }
                 self.expression(*target);
@@ -846,6 +907,8 @@ impl<'a> Graph<'a> {
                     ) {
                         self.borrowing_closures.insert(direct);
                     }
+                } else if self.durability.is_some() {
+                    self.own_escaping(*value);
                 }
                 self.expression(*value);
             }
@@ -899,8 +962,20 @@ impl<'a> Graph<'a> {
                     source_fill[binding] += 1;
                 }
                 let mut escaping: Vec<u32> = vec![NONE; node_count];
-                let mut kept_roots = std::mem::take(&mut self.roots);
                 let mut reasons: Vec<OwnershipReason> = Vec::new();
+                // Search ordinary (non-kept) escape roots first: any closure reachable from an
+                // escaping store, return, box, or non-kept call is an ordinary owning closure
+                // (never kept with `CaptureMode::Pointer` or durable `&T` copies).
+                let mut ordinary_roots = std::mem::take(&mut self.ordinary_roots);
+                self.search(
+                    &mut ordinary_roots,
+                    &mut escaping,
+                    &mut reasons,
+                    &sources_start,
+                    &sources,
+                );
+                let before_kept = escaping.clone();
+                let mut kept_roots = std::mem::take(&mut self.roots);
                 self.search(
                     &mut kept_roots,
                     &mut escaping,
@@ -911,7 +986,7 @@ impl<'a> Graph<'a> {
                 (0..self.closures.len())
                     .map(|index| {
                         let node = self.local_count + index;
-                        (escaping[node] != NONE).then(|| {
+                        (before_kept[node] == NONE && escaping[node] != NONE).then(|| {
                             let found = &reasons[escaping[node] as usize];
                             let kind = match found.kind {
                                 OwnershipReasonKind::ContentOfComposition => {
@@ -943,29 +1018,11 @@ impl<'a> Graph<'a> {
         for index in (0..self.closures.len()).rev() {
             let closure = &self.closures[index];
             let is_borrowing = self.borrowing_closures.contains(&closure.expression);
-            let is_compose = matches!(
-                self.body.expressions[closure.expression].kind,
-                ExpressionKind::Closure {
-                    is_compose: true,
-                    ..
-                }
-            );
-            // Until Group 5/7 remove `&F` callbacks and `CaptureMode::Pointer`, any non-borrowing
-            // composable lambda inside a composable body (`durability.is_some()`) also participates
-            // in durability-based capture checking so durable `&T`/`&F` parameters can pass through
-            // non-inline composables (`Column`, `Row`, `Box`, `Layout`).
-            let kept = !is_borrowing
-                && (kept_reasons.get(index).is_some_and(Option::is_some)
-                    || (is_compose && self.durability.is_some()));
+            let kept = !is_borrowing && kept_reasons.get(index).is_some_and(Option::is_some);
             let mut reason = if is_borrowing {
                 None
             } else if kept {
-                kept_reasons.get(index).and_then(|r| r.clone()).or_else(|| {
-                    Some(reason(
-                        self.body.expressions[closure.expression].span,
-                        OwnershipReasonKind::KeptByComposition,
-                    ))
-                })
+                kept_reasons.get(index).and_then(|r| r.clone())
             } else {
                 Some(reason(
                     self.body.expressions[closure.expression].span,
@@ -1579,6 +1636,17 @@ impl<'a> Graph<'a> {
                 }
             }
         }
+    }
+}
+
+/// Whether `ty` is a `@Composable` function type or nullable of one.
+fn is_composable_function_type(ty: &Type) -> bool {
+    match ty {
+        Type::Fn {
+            is_compose: true, ..
+        } => true,
+        Type::Nullable(inner) => is_composable_function_type(inner),
+        _ => false,
     }
 }
 

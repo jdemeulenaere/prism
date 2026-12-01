@@ -1267,10 +1267,12 @@ impl TypeChecker {
         let mut layers = 0;
         let mut through_box = true;
         let mut through_share = false;
+        let mut through_reference = false;
         loop {
             referent = match referent {
                 Type::Reference { inner, .. } => {
                     through_box = false;
+                    through_reference = true;
                     inner
                 }
                 Type::Heap(inner) if !through_nullable => inner,
@@ -1287,9 +1289,13 @@ impl TypeChecker {
             if !referent.is_assignable_in(expected, &self.types) {
                 continue;
             }
+            // A legacy `&F` function reference (until Group 7 removes `&F`) may point at a
+            // composition-kept closure holding a slot pointer, so it must not be implicitly
+            // shared out into an independent function value.
+            let ref_to_fn = through_reference && referent.is_function_value();
             // A class value or a string is shared out of where it is borrowed (D4 of
             // `classes`, D10 of `strings-as-objects`).
-            return if self.is_copy(referent) || referent.is_shared_value() {
+            return if !ref_to_fn && (self.is_copy(referent) || referent.is_shared_value()) {
                 Coercion::Fits(Adjustment::CopyOut {
                     layers,
                     through_nullable,

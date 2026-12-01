@@ -1,0 +1,35 @@
+// expect: E4037
+import /prism/compose/runtime/effects
+import /prism/compose/runtime/remember
+import /prism/core
+
+struct Data {
+    var tag: String
+    var n: Int
+}
+
+class FnStore {
+    var cb: (() -> Unit)? = null
+}
+
+@Composable
+fun LeakViaSideEffect(store: FnStore) {
+    val d = remember { Data("slot-" + "string", 77) }
+    val f = {
+        println(d.tag)
+        println(d.n)
+    }
+    store.cb = f
+    SideEffect(f)
+}
+
+@Composable
+fun LeakViaWrappedSideEffect(store: FnStore) {
+    val d = remember { Data("slot-" + "wrap", 88) }
+    val f = {
+        println(d.tag)
+        println(d.n)
+    }
+    store.cb = { f() }
+    SideEffect(f)
+}
