@@ -4,13 +4,12 @@ package prism.compose.runtime
 import current_composer
 
 // Runs `effect` after the pass that composed this call, outside composition. It starts no
-// group and never skips, so every pass that calls it queues its effect, a closure its caller's
-// group keeps.
+// group and never skips, so every pass that calls it queues its effect.
 @ExplicitGroupsComposable
-public compose fun SideEffect(effect: &() -> Unit): Unit = prism_compose_side_effect(
+public compose fun SideEffect(effect: () -> Unit): Unit = prism_compose_side_effect(
     currentComposer(),
     effect,
 )
 
 // Queues a side effect of the current pass.
-private external fun prism_compose_side_effect(composer: Long, effect: &() -> Unit)
+private external fun prism_compose_side_effect(composer: Long, effect: () -> Unit)

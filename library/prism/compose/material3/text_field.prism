@@ -11,7 +11,7 @@ import {color_scheme, material_theme, typography}
 // pixels inside the frame.
 public compose fun TextField(
     value: &String,
-    onValueChange: &(String) -> Unit,
+    onValueChange: (String) -> Unit,
     modifier: Modifier = Modifier,
     enabled: Bool = true,
     textStyle: TextStyle = MaterialTheme.typography.bodyLarge,

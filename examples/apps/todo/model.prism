@@ -24,10 +24,10 @@ package fun Todo.toggle() {
 // The app's list, as Compose's state holder classes: the items, a state list whose elements
 // are objects, so that a row keeps its item while the list changes, and the next item's
 // identifier, a plain field since nothing shows it. Only the methods below write them.
-package struct TodoList {
-    val items: SnapshotStateList<Todo> = mutableStateListOf()
-    var nextId: Int = 1
-}
+package class TodoList(
+    val items: SnapshotStateList<Todo> = mutableStateListOf(),
+    var nextId: Int = 1,
+)
 
 // A list of `todos`, numbering new items after them.
 package fun todoListOf(todos: List<Todo>): TodoList {

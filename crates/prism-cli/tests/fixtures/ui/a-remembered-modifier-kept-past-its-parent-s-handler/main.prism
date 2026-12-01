@@ -1,4 +1,4 @@
-// expect: E5007
+// expect: ok
 import /prism/compose/foundation/clickable
 import /prism/compose/layout/box
 import /prism/compose/layout/size
@@ -6,7 +6,7 @@ import /prism/compose/runtime/remember
 import /prism/compose/ui/dp
 import /prism/compose/ui/modifier
 
-compose fun Card(onClick: &() -> Unit) {
+compose fun Card(onClick: () -> Unit) {
     val m = remember { Modifier.size(20.dp).clickable(onClick = onClick) }
     Box(modifier = m) { }
 }

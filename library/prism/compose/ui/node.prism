@@ -73,15 +73,15 @@ internal external fun prism_ui_set_arrangement(node: Long, code: Int, space: Int
 // Sets a box's content alignment, or the cross-axis alignment of a row or column.
 internal external fun prism_ui_set_alignment(node: Long, code: Int): Unit
 
-// Registers a layout's measure policy and gives its id; it moves nothing.
+// Registers a layout's measure policy and gives its id.
 private external fun prism_ui_register_measure_policy(
-    policy: &(MeasureScope.(&List<Measurable>, Constraints) -> MeasureResult),
+    policy: MeasureScope.(&List<Measurable>, Constraints) -> MeasureResult,
 ): Long
 
 // Registers a toolkit layout's measure policy, lent its children's own `NodeMeasurable`s, and
-// gives its id; it moves nothing.
+// gives its id.
 private external fun prism_ui_register_node_measure_policy(
-    policy: &(MeasureScope.(&List<NodeMeasurable>, Constraints) -> MeasureResult),
+    policy: MeasureScope.(&List<NodeMeasurable>, Constraints) -> MeasureResult,
 ): Long
 
 // Gives a layout node its measure policy.
@@ -96,7 +96,7 @@ private external fun prism_ui_set_measure_policy(node: Long, policy: Long): Unit
 @ExplicitGroupsComposable
 internal inline compose fun LayoutNode(
     kind: Int,
-    measurePolicy: &(MeasureScope.(&List<Measurable>, Constraints) -> MeasureResult),
+    noinline measurePolicy: MeasureScope.(&List<Measurable>, Constraints) -> MeasureResult,
     modifier: Modifier,
     update: (NodeId) -> Unit,
     content: compose () -> Unit,
@@ -121,7 +121,7 @@ internal inline compose fun LayoutNode(
 @ExplicitGroupsComposable
 internal inline compose fun ToolkitLayoutNode(
     kind: Int,
-    measurePolicy: &(MeasureScope.(&List<NodeMeasurable>, Constraints) -> MeasureResult),
+    noinline measurePolicy: MeasureScope.(&List<NodeMeasurable>, Constraints) -> MeasureResult,
     modifier: Modifier,
     update: (NodeId) -> Unit,
     content: compose () -> Unit,
@@ -144,7 +144,7 @@ internal inline compose fun ToolkitLayoutNode(
 @ExplicitGroupsComposable
 internal inline compose fun ToolkitLeafLayoutNode(
     kind: Int,
-    measurePolicy: &(MeasureScope.(&List<NodeMeasurable>, Constraints) -> MeasureResult),
+    noinline measurePolicy: MeasureScope.(&List<NodeMeasurable>, Constraints) -> MeasureResult,
     modifier: Modifier,
     update: (NodeId) -> Unit,
 ) {

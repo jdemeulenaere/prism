@@ -1,5 +1,5 @@
-// expect: E5008
+// expect: ok
 import /prism/compose/foundation/clickable
 import /prism/compose/ui/modifier
-fun Modifier.selectable(onSelect: &() -> Unit): Modifier = clickable(onClick = onSelect)
-fun Modifier.wrapped(onSelect: &() -> Unit): Modifier = clickable { onSelect() }
+fun Modifier.selectable(onSelect: () -> Unit): Modifier = clickable(onClick = onSelect)
+fun Modifier.wrapped(onSelect: () -> Unit): Modifier = clickable { onSelect() }

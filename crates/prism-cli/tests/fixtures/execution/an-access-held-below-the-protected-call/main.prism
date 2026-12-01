@@ -21,7 +21,7 @@ fun count(a: &Bag): Int {
 }
 fun main() {
     runApp(width = 400, height = 300) {
-        val bag = remember { Bag(listOf("a")) }
+        val bag = remember { Rc(Bag(listOf("a"))) }
         Column {
             Button(onClick = { println(count(bag)) }) { Text("count") }
             Button(onClick = { bag.items = listOf("b", "c"); println(bag.items.size) }) { Text("set") }

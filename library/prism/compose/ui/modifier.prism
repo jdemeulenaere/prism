@@ -35,9 +35,9 @@ public struct ModifierElements : Copy {
 }
 
 // An ordered chain of at most 16 elements: each one applies to the layout of the elements after
-// it. Two chains are equal when they hold equal elements in the same order. A keeper: a chain
-// made from function references holds their borrows, as the handlers it names refer to them.
-@Keeper
+// it. Two chains are equal when they hold equal elements in the same order. Each handler an
+// element names owns a share of its callback, so a chain holds no borrow and may be stored,
+// remembered, or given to any number of nodes.
 public struct Modifier : Copy {
     private val count: Int
     private val first: ModifierElements

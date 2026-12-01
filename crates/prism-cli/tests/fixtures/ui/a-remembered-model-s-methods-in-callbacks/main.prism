@@ -10,7 +10,7 @@ import /prism/compose/ui/run_app
 
 // The user's counter sketch (C9 of docs/milestone-2-review-notes.md): a remembered model
 // object whose methods the buttons' callbacks call.
-struct CounterModel {
+class CounterModel {
     val count: MutableState<Int> = mutableStateOf(0)
 }
 

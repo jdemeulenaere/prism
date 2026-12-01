@@ -1,4 +1,4 @@
-// expect: E4037 E4037
+// expect: ok
 import /prism/compose/foundation/clickable
 import /prism/compose/layout/box
 import /prism/compose/ui/modifier

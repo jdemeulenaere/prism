@@ -805,7 +805,7 @@ fn signatures_of_the_compose_module() {
         "public fun <T> structuralEqualityPolicy(): SnapshotMutationPolicy<T>",
         "public fun <T> referentialEqualityPolicy(): SnapshotMutationPolicy<T>",
         "public fun <T> neverEqualPolicy(): SnapshotMutationPolicy<T>",
-        "public compose fun SideEffect(effect: &() -> Unit): Unit",
+        "public compose fun SideEffect(effect: () -> Unit): Unit",
         "public intrinsic fun <T> keepForReaders(value: T, record: Long): Unit",
     ] {
         assert!(
@@ -1242,27 +1242,63 @@ fn the_toolkit_s_handler_parameters_in_the_abi() {
             .unwrap_or_else(|| panic!("no declaration starting with {} in {:#?}", prefix, texts))
     };
     for (prefix, parameter) in [
-        ("public compose fun Button(", "onClick: &() -> Unit"),
-        ("public fun Modifier.clickable(", "onClick: &() -> Unit"),
+        ("public compose fun Button(", "onClick: () -> Unit"),
+        ("public fun Modifier.clickable(", "onClick: () -> Unit"),
         (
             "public compose fun Checkbox(",
-            "onCheckedChange: &(Boolean) -> Unit",
+            "onCheckedChange: ((Boolean) -> Unit)?",
         ),
         (
             "public fun Modifier.toggleable(",
-            "onValueChange: &(Boolean) -> Unit",
+            "onValueChange: (Boolean) -> Unit",
         ),
         (
             "public compose fun TextField(",
-            "onValueChange: &(String) -> Unit",
+            "onValueChange: (String) -> Unit",
         ),
         (
             "public compose fun BasicTextField(",
-            "onValueChange: &(String) -> Unit",
+            "onValueChange: (String) -> Unit",
         ),
     ] {
         let text = declaration(prefix);
         assert!(text.contains(parameter), "{} lacks {}", text, parameter);
+    }
+    // `ui`: "The toolkit's callback parameters in the ABI" — no parameter of material3 or
+    // foundation is a reference to a function type or `escaping`.
+    for text in &texts {
+        assert!(
+            !text.contains("escaping"),
+            "toolkit ABI still mentions escaping: {}",
+            text
+        );
+        assert!(
+            !text.contains("&("),
+            "toolkit ABI still has a function reference parameter: {}",
+            text
+        );
+    }
+    // Also check `/prism/compose/ui/layout` and `/prism/compose/ui/layout_modifier`.
+    let ui_abis = abis_of(&[
+        "prism/compose/ui/layout",
+        "prism/compose/ui/layout_modifier",
+    ]);
+    let ui_texts: Vec<String> = ui_abis
+        .iter()
+        .flat_map(|abi| abi.symbols.iter())
+        .filter_map(prism_abi::ExportedSymbol::declaration_text)
+        .collect();
+    for text in &ui_texts {
+        assert!(
+            !text.contains("escaping"),
+            "ui ABI mentions escaping: {}",
+            text
+        );
+        assert!(
+            !text.contains("&("),
+            "ui ABI has a function reference parameter: {}",
+            text
+        );
     }
 }
 

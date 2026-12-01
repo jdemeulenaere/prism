@@ -127,28 +127,26 @@ compose fun main::Counter(): Unit @15:1
                 argument style: default
             expression @19:9
               call compose prism/compose/material3/button::Button: Unit @19:9
-                argument onClick (moved): borrow (argument): &() -> Unit @19:26
-                  temporary: () -> Unit @19:26
-                    closure () captures [share %0 *c] (owning: kept by the composition here @19:26): () -> Unit @19:26
+                argument onClick: closure () captures [share %0 *c] (owning): () -> Unit @19:26
+                  block: Unit @19:28
+                    expression @19:28
                       block: Unit @19:28
-                        expression @19:28
-                          block: Unit @19:28
-                            let %2 receiver#1 @19:28
-                              borrow (written): &MutableState<Int> @19:28
-                                deref: MutableState<Int> @19:28
-                                  local %0 c: &MutableState<Int> @19:28
-                            tail: call operator = interface prism/compose/runtime/state::MutableState.value#set: Unit @19:28
-                              receiver: share: MutableState<Int> @19:28
-                                deref: MutableState<Int> @19:28
-                                  local %2 receiver#1: &MutableState<Int> @19:28
-                              argument value: coerce box: Any? @19:28
-                                binary +: Int @19:28
-                                  coerce unbox: Int @19:28
-                                    call interface prism/compose/runtime/state::MutableState.value: Any? @19:28
-                                      receiver: share: MutableState<Int> @19:28
-                                        deref: MutableState<Int> @19:28
-                                          local %2 receiver#1: &MutableState<Int> @19:28
-                                  literal 1: Int @19:39
+                        let %2 receiver#1 @19:28
+                          borrow (written): &MutableState<Int> @19:28
+                            deref: MutableState<Int> @19:28
+                              local %0 c: &MutableState<Int> @19:28
+                        tail: call operator = interface prism/compose/runtime/state::MutableState.value#set: Unit @19:28
+                          receiver: share: MutableState<Int> @19:28
+                            deref: MutableState<Int> @19:28
+                              local %2 receiver#1: &MutableState<Int> @19:28
+                          argument value: coerce box: Any? @19:28
+                            binary +: Int @19:28
+                              coerce unbox: Int @19:28
+                                call interface prism/compose/runtime/state::MutableState.value: Any? @19:28
+                                  receiver: share: MutableState<Int> @19:28
+                                    deref: MutableState<Int> @19:28
+                                      local %2 receiver#1: &MutableState<Int> @19:28
+                              literal 1: Int @19:39
                 argument modifier: default
                 argument enabled: default
                 argument shape: default

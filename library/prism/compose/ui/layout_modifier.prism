@@ -12,7 +12,7 @@ import {constraints, handler_id, measurable, measure_scope, modifier, placeable}
 // keeps `measure` as it keeps a click handler, so a chain with a step of the same code and equal
 // captures is equal. Compose's `Modifier.layout`.
 public fun Modifier.layout(
-    measure: &(MeasureScope.(Measurable, Constraints) -> MeasureResult),
+    measure: MeasureScope.(Measurable, Constraints) -> MeasureResult,
 ): Modifier = append(
     ModifierElement.LayoutModifier(HandlerId(prism_ui_register_layout_modifier(measure))),
 )
@@ -189,7 +189,7 @@ private external fun prism_ui_layout_rest(
     y: Int,
 )
 
-// Registers a `Modifier.layout`'s step and gives its id; it moves nothing.
+// Registers a `Modifier.layout`'s step and gives its id.
 private external fun prism_ui_register_layout_modifier(
-    measure: &(MeasureScope.(Measurable, Constraints) -> MeasureResult),
+    measure: MeasureScope.(Measurable, Constraints) -> MeasureResult,
 ): Long

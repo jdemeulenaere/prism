@@ -2653,14 +2653,29 @@ fn the_examples_models() {
                         .and_then(|found| found.default.as_ref())
                         .map(|value| value.span),
                 ),
-                prism_ast::Declaration::Class(class) if class.name == model => {
-                    Some(class.members.iter().find_map(|member| match member {
-                        prism_ast::ClassMember::Property(property) if property.name == field => {
-                            property.initializer.as_ref().map(|value| value.span)
-                        }
-                        _ => None,
-                    }))
-                }
+                prism_ast::Declaration::Class(class) if class.name == model => Some(
+                    class
+                        .constructor
+                        .as_ref()
+                        .and_then(|constructor| {
+                            constructor
+                                .params
+                                .iter()
+                                .find(|param| param.property.is_some() && param.param.name == field)
+                                .and_then(|param| param.param.default_value.as_ref())
+                                .map(|value| value.span)
+                        })
+                        .or_else(|| {
+                            class.members.iter().find_map(|member| match member {
+                                prism_ast::ClassMember::Property(property)
+                                    if property.name == field =>
+                                {
+                                    property.initializer.as_ref().map(|value| value.span)
+                                }
+                                _ => None,
+                            })
+                        }),
+                ),
                 _ => None,
             })
             .unwrap_or_else(|| panic!("{} declares no model {}", path.display(), model))

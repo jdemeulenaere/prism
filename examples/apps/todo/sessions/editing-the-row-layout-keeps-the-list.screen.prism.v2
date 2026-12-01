@@ -32,7 +32,7 @@ package compose fun TodoApp() {
 
 // The whole screen of `list`'s items. The draft and the selected filter are the
 // screen's own element state, remembered here.
-package compose fun TodoScreen(list: &TodoList) {
+package compose fun TodoScreen(list: TodoList) {
     val draft = remember { mutableStateOf("") }
     val filter = remember { mutableStateOf(Filter.All) }
     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -68,14 +68,14 @@ package compose fun TodoScreen(list: &TodoList) {
 
 // The number of items left: a restart scope of its own, which reads each item's state, so a
 // toggle recomposes it alone with the toggled row.
-package compose fun LeftCount(list: &TodoList) {
+package compose fun LeftCount(list: TodoList) {
     Text("${activeCount(list.items)} left")
 }
 
 // The filters, `selected` disabled, each button calling `onSelect` with its filter: one
 // callback shared by every button (Compose's stateless `value` plus event shape). It skips
 // while `selected` and `onSelect` are the same.
-package compose fun FilterRow(selected: Filter, onSelect: &(Filter) -> Unit) {
+package compose fun FilterRow(selected: Filter, onSelect: (Filter) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for (filter in Filter.entries) {
             Button(onClick = { onSelect(filter) }, enabled = filter != selected) {
@@ -87,7 +87,7 @@ package compose fun FilterRow(selected: Filter, onSelect: &(Filter) -> Unit) {
 
 // One item: its title, grey once it is done, a checkbox showing whether it is done, which
 // toggles the item in place, and a button calling `onRemove`.
-package compose fun TodoRow(todo: Todo, onRemove: &() -> Unit) {
+package compose fun TodoRow(todo: Todo, onRemove: () -> Unit) {
     Row(
         modifier = Modifier.padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,

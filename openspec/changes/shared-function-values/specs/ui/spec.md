@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Callback Parameters Are Compose's
-The toolkit's callback parameters MUST be function types in Compose's positions with Compose's names: `onClick: () -> Unit` of `Button` and `clickable`, `onCheckedChange: ((Boolean) -> Unit)?` of `Checkbox`, `onValueChange` of `toggleable`, `TextField` and `BasicTextField`, the measure policy of `Layout` and the step of `Modifier.layout`. A deviation from Compose's signature MUST be listed here with its reason.
+Toolkit callback parameters MUST match Compose: `onClick: () -> Unit` (`Button`, `clickable`), `onCheckedChange: ((Boolean) -> Unit)?` (`Checkbox`), `onValueChange` (`toggleable`, `TextField`, `BasicTextField`), `Layout`'s `measurePolicy`, and `Modifier.layout`'s `measure`. Deviations: `Layout` takes a function over `&List<Measurable>` (lent reused list) not `MeasurePolicy`; `TextField`/`BasicTextField` take `value: &String` (like `Text`); unimplemented optional params are omitted.
 
 #### Scenario: The toolkit's callback parameters in the ABI
 - **WHEN** `prism abi` prints the ABIs of `/prism/compose/material3` and `/prism/compose/foundation`

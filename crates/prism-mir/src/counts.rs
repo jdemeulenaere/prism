@@ -450,24 +450,33 @@ pub fn follows_conventions(callee: &Callee) -> bool {
     )
 }
 
-/// Whether external `name`'s argument at `index` is a Group-2 `@Keeper` / `@DrivesComposition`
-/// composable-content parameter lent to the runtime entry (`prism_compose_start_composable`,
-/// `prism_compose_set_composable`, `prism_ui_run_app`): the entry itself takes ownership via
-/// `FunctionValue::share_for_keeper`, promoting non-borrowing frame closures, retaining heap
-/// closures, and leaving Group-2 borrowing closures in place.
+/// Whether external `name`'s argument at `index` is a function value lent to the runtime entry:
+/// the Group-2 `@Keeper` / `@DrivesComposition` composable-content entries
+/// (`prism_compose_start_composable`, `prism_compose_set_composable`, `prism_ui_run_app`'s
+/// `content`), which take ownership via `FunctionValue::share_for_keeper`, and the Group-5
+/// handler/effect/toolkit registration entries (`prism_compose_side_effect`,
+/// `prism_ui_register_*`, `prism_ui_run_app`'s `elementMeasurer` and `listMaker`), which take
+/// ownership via a promoting `FunctionValue::share` (or match an existing handler by word).
 #[inline]
 pub fn external_lent_argument(name: &str, index: usize) -> bool {
     matches!(
         (name, index),
         ("prism_compose_start_composable", 0)
             | ("prism_compose_set_composable", 1)
-            | ("prism_ui_run_app", 3)
+            | ("prism_compose_side_effect", 1)
+            | ("prism_ui_register_click", 0)
+            | ("prism_ui_register_toggle", 0)
+            | ("prism_ui_register_text", 0)
+            | ("prism_ui_register_measure_policy", 0)
+            | ("prism_ui_register_node_measure_policy", 0)
+            | ("prism_ui_register_layout_modifier", 0)
+            | ("prism_ui_run_app", 3 | 4 | 5)
     )
 }
 
 /// Whether a call of `callee` may lend any of its arguments: Prism bodies (D3), the array
 /// built-ins whose element parameter is lent (`WordArray.set` and `WordArray.fill`, D6), and
-/// the Group-2 composable-content keeper externals ([`external_lent_argument`]).
+/// the runtime externals that take function values lent ([`external_lent_argument`]).
 pub fn may_lend_arguments(callee: &Callee) -> bool {
     follows_conventions(callee)
         || matches!(
@@ -481,6 +490,13 @@ pub fn may_lend_arguments(callee: &Callee) -> bool {
                     path.name.as_str(),
                     "prism_compose_start_composable"
                         | "prism_compose_set_composable"
+                        | "prism_compose_side_effect"
+                        | "prism_ui_register_click"
+                        | "prism_ui_register_toggle"
+                        | "prism_ui_register_text"
+                        | "prism_ui_register_measure_policy"
+                        | "prism_ui_register_node_measure_policy"
+                        | "prism_ui_register_layout_modifier"
                         | "prism_ui_run_app"
                 )
         )

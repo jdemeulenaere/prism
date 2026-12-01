@@ -14,7 +14,7 @@ import /prism/compose/ui/{dp, modifier, run_app}
 
 // The counter's model: its count, a state that the button's label reads, and the methods
 // that change it.
-struct CounterModel {
+class CounterModel {
     val count: MutableState<Int> = mutableStateOf(0)
 }
 

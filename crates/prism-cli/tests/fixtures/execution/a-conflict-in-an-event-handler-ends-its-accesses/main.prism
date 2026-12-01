@@ -14,7 +14,7 @@ struct Bag { var item: Heap<Int> }
 fun replace(a: &Bag, b: &Bag): Int { val r = &a.item; b.item = Heap(2); return r }
 fun main() {
     runApp(width = 400, height = 300) {
-        val bag = remember { Bag(Heap(1)) }
+        val bag = remember { Rc(Bag(Heap(1))) }
         Column {
             Button(onClick = { replace(bag, bag) }) { Text("clear") }
             Button(onClick = { bag.item = Heap(2); println(bag.item) }) { Text("set") }

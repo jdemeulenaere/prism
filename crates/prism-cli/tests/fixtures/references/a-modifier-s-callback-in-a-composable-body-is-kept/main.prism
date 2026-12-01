@@ -4,8 +4,8 @@ import /prism/compose/layout/box
 import /prism/compose/layout/size
 import /prism/compose/ui/dp
 import /prism/compose/ui/modifier
-struct Model { var n: Int }
+class Model(var n: Int = 0)
 fun Model.inc() { n += 1 }
-compose fun Card(model: &Model) {
+compose fun Card(model: Model) {
     Box(modifier = Modifier.size(20.dp).clickable { model.inc() }) { }
 }

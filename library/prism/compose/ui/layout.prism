@@ -11,7 +11,7 @@ import {constraints, measurable, measure_scope, modifier, node}
 public compose fun Layout(
     content: compose () -> Unit,
     modifier: Modifier = Modifier,
-    measurePolicy: &(MeasureScope.(&List<Measurable>, Constraints) -> MeasureResult),
+    measurePolicy: MeasureScope.(&List<Measurable>, Constraints) -> MeasureResult,
 ) {
     LayoutNode(layoutKind, measurePolicy, modifier, { node -> }, content)
 }

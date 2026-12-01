@@ -1,8 +1,7 @@
 // The todo app's screen: a field and a button that add items, a row of filters, one row per
 // shown item, keyed by its identifier, and the number of items left. The screen takes the
 // model's list and calls its methods; each row takes its item, an object shared with the
-// list, and toggles it in place, and callbacks are function references, as Compose passes
-// lambdas.
+// list, and toggles it in place, and callbacks are function values, as Compose passes lambdas.
 package apps.todo
 
 import /prism/compose/layout/{arrangement, column, padding, row, size, spacer}
@@ -19,7 +18,7 @@ package compose fun TodoApp() {
 
 // The whole screen of `list`'s items. The draft and the selected filter are the
 // screen's own element state, remembered here.
-package compose fun TodoScreen(list: &TodoList) {
+package compose fun TodoScreen(list: TodoList) {
     val draft = remember { mutableStateOf("") }
     val filter = remember { mutableStateOf(Filter.All) }
     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -55,14 +54,14 @@ package compose fun TodoScreen(list: &TodoList) {
 
 // The number of items left: a restart scope of its own, which reads each item's state, so a
 // toggle recomposes it alone with the toggled row.
-package compose fun LeftCount(list: &TodoList) {
+package compose fun LeftCount(list: TodoList) {
     Text("${activeCount(list.items)} left")
 }
 
 // The filters, `selected` disabled, each button calling `onSelect` with its filter: one
 // callback shared by every button (Compose's stateless `value` plus event shape). It skips
 // while `selected` and `onSelect` are the same.
-package compose fun FilterRow(selected: Filter, onSelect: &(Filter) -> Unit) {
+package compose fun FilterRow(selected: Filter, onSelect: (Filter) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for (filter in Filter.entries) {
             Button(onClick = { onSelect(filter) }, enabled = filter != selected) {
@@ -77,7 +76,7 @@ package compose fun FilterRow(selected: Filter, onSelect: &(Filter) -> Unit) {
 // its own, kept by its item, compared by identity as Compose compares an object, and its
 // callback, which the screen rebuilds equal on every pass: a toggle recomposes this row alone,
 // and typing into the field skips it.
-package compose fun TodoRow(todo: Todo, onRemove: &() -> Unit) {
+package compose fun TodoRow(todo: Todo, onRemove: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Checkbox(checked = todo.done.value, onCheckedChange = { todo.toggle() })
         Spacer(Modifier.width(8.dp))

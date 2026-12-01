@@ -5,10 +5,7 @@ import /prism/compose/runtime/effects
 import /prism/compose/runtime/remember
 import /prism/core
 
-struct Data {
-    var tag: String
-    var n: Int
-}
+class Data(var tag: String, var n: Int)
 
 @Composable
 fun LocalCloneAndSideEffect(c: @Composable () -> Unit) {

@@ -33,6 +33,6 @@ private external fun prism_ui_run_app(
     width: Int,
     height: Int,
     content: compose () -> Unit,
-    elementMeasurer: &(MeasureScope.(&ModifierElement, &Measurable, Constraints) -> MeasureResult),
-    listMaker: &() -> MutableList<Measurable>,
+    elementMeasurer: MeasureScope.(&ModifierElement, &Measurable, Constraints) -> MeasureResult,
+    listMaker: () -> MutableList<Measurable>,
 )

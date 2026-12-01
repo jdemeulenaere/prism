@@ -7,7 +7,7 @@ import /prism/compose/ui/{color, modifier, node, text_style, text_unit}
 // `onValueChange` with the new text, which the field shows once the program passes it back.
 public compose fun BasicTextField(
     value: &String,
-    onValueChange: &(String) -> Unit,
+    onValueChange: (String) -> Unit,
     modifier: Modifier = Modifier,
     enabled: Bool = true,
     textStyle: TextStyle = TextStyle.Default,
@@ -28,5 +28,5 @@ private external fun prism_ui_set_enabled(node: Long, enabled: Bool): Unit
 // Gives a text field the handler its edits call.
 private external fun prism_ui_set_on_value_change(node: Long, handler: Long): Unit
 
-// Registers a text field's edit handler and gives its id; it moves nothing.
-private external fun prism_ui_register_text(handler: &(String) -> Unit): Long
+// Registers a text field's edit handler and gives its id.
+private external fun prism_ui_register_text(handler: (String) -> Unit): Long

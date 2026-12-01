@@ -41,7 +41,7 @@ public fun ButtonDefaultsValues.buttonColors(
 // A filled button calling `onClick`, its content in a row centred in at least 58 × 40 pixels
 // with 24 pixels of padding on the sides and 8 above and below.
 public compose fun Button(
-    onClick: &() -> Unit,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Bool = true,
     shape: Shape = ButtonDefaults.shape,

@@ -8,11 +8,11 @@ import /prism/compose/ui/{handler_id, modifier, role}
 public fun Modifier.clickable(
     enabled: Bool = true,
     role: Role? = null,
-    onClick: &() -> Unit,
+    onClick: () -> Unit,
 ): Modifier = append(
     ModifierElement.Clickable(HandlerId(prism_ui_register_click(onClick)), enabled, roleCode(role)),
 )
 
-// Registers a click handler with the group open at the call and gives its id, the word of its
-// handle; it moves nothing.
-private external fun prism_ui_register_click(handler: &() -> Unit): Long
+// Registers a click handler with the group open at the call (or the running app outside a pass)
+// and gives its id, the word of its handle.
+private external fun prism_ui_register_click(handler: () -> Unit): Long
