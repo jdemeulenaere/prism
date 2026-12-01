@@ -227,7 +227,7 @@ impl Composer {
             match (old, record.equals) {
                 (Some(old), Some(_)) => Ok(Some(old)),
                 _ => {
-                    let _ = store(state, slot_type, value);
+                    let _ = store_kept(state, slot_type, value);
                     Ok(None)
                 }
             }
@@ -247,7 +247,7 @@ impl Composer {
                 advance(state);
                 Ok(false)
             } else {
-                let _ = store(state, slot_type, value);
+                let _ = store_kept(state, slot_type, value);
                 Ok(true)
             }
         })?;
@@ -285,7 +285,11 @@ impl Composer {
                 SAME
             }),
             DIFFERENT => {
-                self.set_slot(slot_type, value)?;
+                with_state(|state| {
+                    slot_position(state, self)?;
+                    let _ = store_kept(state, slot_type, value);
+                    Ok(())
+                })?;
                 Ok(DIFFERENT | KEEP_CHANGED)
             }
             known => {
@@ -304,7 +308,7 @@ impl Composer {
                     if present {
                         advance(state);
                     } else {
-                        let _ = store(state, slot_type, value);
+                        let _ = store_kept(state, slot_type, value);
                     }
                     Ok(Some(present))
                 })?;
@@ -708,6 +712,47 @@ pub(crate) unsafe fn assert_slot_value_not_in_frame(slot_type: *const SlotType, 
             function.assert_not_in_frame();
         }
     }
+}
+
+/// Stores a kept composable parameter (`Composer::keep` / `Composer::changed`): never hands
+/// out a pointer to the slot block, so an existing 8-byte drop-bearing slot (a class, `String`,
+/// function value, or `Any` word) is overwritten in place with zero heap allocation and its
+/// previous word is queued in [`Release::ReplacedWord`] for deferred release at end of pass.
+///
+/// # Safety
+///
+/// As for [`store`].
+unsafe fn store_kept(state: &mut State, slot_type: *const SlotType, value: *mut u8) -> *mut u8 {
+    let record = &*slot_type;
+    if record.size == 8 && record.alignment <= 8 && record.drop.is_some() {
+        assert_slot_value_not_in_frame(slot_type, value);
+        let frame = *state.frames.last().unwrap();
+        let cursor = frame.slot_cursor as usize;
+        let slots = &mut state.groups.get_mut(frame.group).unwrap().slots;
+        if let Some(Slot::Typed {
+            slot_type: own,
+            value: old,
+            handlers: None,
+        }) = slots.get_mut(cursor)
+        {
+            if (**own).matches(record) {
+                let old_ptr = *old;
+                let old_word = old_ptr.cast::<u64>().read();
+                let new_word = value.cast::<u64>().read();
+                old_ptr.cast::<u64>().write(new_word);
+                state
+                    .replaced_slots
+                    .push((frame.group, state.releases.len()));
+                state.releases.push_back(Release::ReplacedWord {
+                    slot_type: *own,
+                    word: old_word,
+                });
+                advance(state);
+                return old_ptr;
+            }
+        }
+    }
+    store(state, slot_type, value)
 }
 
 /// Puts a value of `slot_type` at the cursor of the innermost open group and moves past it.

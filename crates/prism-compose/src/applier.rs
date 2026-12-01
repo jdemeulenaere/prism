@@ -36,6 +36,13 @@ pub trait Applier {
     fn number(&self, node: NodeHandle) -> u64;
     /// Appends the applier's own dump.
     fn dump(&self, out: &mut String);
+    /// An optional callback that drops program values deferred by node releases and property
+    /// updates (e.g. UI callbacks / modifiers) once `prism-compose` has dropped its state borrow,
+    /// while the pass's `releasing_pass` tag is still active so states dropped by released nodes
+    /// do not spuriously re-invalidate scopes that already ran in the pass.
+    fn release_flush(&self) -> Option<fn()> {
+        None
+    }
 }
 
 #[derive(Debug)]

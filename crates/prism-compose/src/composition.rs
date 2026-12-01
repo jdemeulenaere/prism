@@ -133,16 +133,20 @@ impl Composition {
     /// Removes every group of the composition and releases them as the end of a pass does,
     /// then releases its root content and its applier, and makes its handle stale.
     pub fn dispose(composition: Handle) -> ComposeResult<()> {
-        with_state(|state| {
+        let flush = with_state(|state| {
             let record = live_record(state, composition)?;
             record.disposed = true;
             let root = record.root;
+            let flush = record.applier.release_flush();
             state.groups.get_mut(root).unwrap().removed = true;
             state.releases.push_back(Release::Group(root));
             state.live_compositions -= 1;
-            Ok(())
+            Ok(flush)
         })?;
         process_releases();
+        if let Some(flush) = flush {
+            flush();
+        }
         // Release any queued side effects whose pass never ran, outside the state borrow.
         let dropped_effects = with_state(|state| {
             std::mem::take(&mut state.compositions.get_mut(composition).unwrap().effects)
@@ -278,8 +282,17 @@ fn run_pass(composition: Handle) -> ComposeResult<bool> {
         })?;
     }
     with_state(end_pass);
-    with_state(|state| state.releasing_pass = identifier);
+    let flush = with_state(|state| {
+        state.releasing_pass = identifier;
+        state
+            .compositions
+            .get(composition)
+            .and_then(|record| record.applier.release_flush())
+    });
     process_releases();
+    if let Some(flush) = flush {
+        flush();
+    }
     with_state(|state| state.releasing_pass = 0);
     // The values kept for its readers before the pass started were passed again or removed
     // by it (D13 of `library-state`).
@@ -361,6 +374,19 @@ fn abort_scope(state: &mut State, index: usize, windows: (u32, usize)) {
                     },
                     false => state.releases.push_back(Release::Slot(slot)),
                 },
+                (Some(group), Release::ReplacedWord { slot_type, word }) => {
+                    // Only on an error-abort path: box the overwritten word so it stays parked
+                    // with the open group until that group leaves.
+                    let slot =
+                        unsafe { Slot::typed(slot_type, (&word as *const u64).cast::<u8>()) };
+                    match state.groups.contains(*group) {
+                        true => match state.parked.iter_mut().find(|(owner, _)| owner == group) {
+                            Some((_, slots)) => slots.push(slot),
+                            None => state.parked.push((*group, vec![slot])),
+                        },
+                        false => state.releases.push_back(Release::Slot(slot)),
+                    }
+                }
                 (Some(group), Release::Handler(handler)) => match state.groups.contains(*group) {
                     true => match state
                         .parked_handlers
@@ -605,6 +631,10 @@ enum ReleaseStep {
     Done,
     Continue,
     Slot(Slot),
+    Word {
+        slot_type: *const crate::SlotType,
+        word: u64,
+    },
     Function(FunctionValue),
 }
 
@@ -622,6 +652,14 @@ pub(crate) fn process_releases() {
                     drop(value);
                 }
                 slot.free_block();
+            },
+            ReleaseStep::Word {
+                slot_type,
+                mut word,
+            } => unsafe {
+                if let Some(drop) = (*slot_type).drop {
+                    drop((&mut word as *mut u64).cast::<u8>());
+                }
             },
             ReleaseStep::Function(function) => unsafe { function.release() },
         }
@@ -759,6 +797,7 @@ fn next_release(state: &mut State) -> ReleaseStep {
             released.map_or(ReleaseStep::Continue, ReleaseStep::Function)
         }
         Some(Release::Slot(slot)) => ReleaseStep::Slot(slot),
+        Some(Release::ReplacedWord { slot_type, word }) => ReleaseStep::Word { slot_type, word },
         Some(Release::Handler(handler)) => state
             .handlers
             .remove(handler)

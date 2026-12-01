@@ -135,6 +135,12 @@ pub struct KeyMap {
 pub enum Release {
     Group(Handle),
     Slot(Slot),
+    /// An 8-byte kept parameter value overwritten in place in its existing slot block (no new
+    /// block allocated), whose `slot_type.drop` runs at the end of the pass.
+    ReplacedWord {
+        slot_type: *const crate::SlotType,
+        word: u64,
+    },
     Function(FunctionValue),
     /// A handler replaced, left unmatched or given up in the pass (D6 of `shareable-handlers`).
     Handler(Handle),
