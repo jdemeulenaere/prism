@@ -1,0 +1,14 @@
+import base
+
+public class Sub : Base() {
+    public override var secret: Int by Box(20)
+        private set
+    public override var storedSecret: Int = 20
+        private set
+    public override var ifaceSecret: Int by Box(30)
+}
+
+public class DirectImpl : IBase {
+    public override var ifaceSecret: Int by Box(40)
+        private set
+}

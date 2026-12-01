@@ -1,0 +1,5 @@
+import sub
+
+public fun makeSub(): Sub = Sub()
+
+public fun makeDirectImpl(): DirectImpl = DirectImpl()

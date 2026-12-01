@@ -10,4 +10,5 @@ public class Box<T>(private var held: T) {
 public open class Base {
     public var del: Int by Box(1)
     public open var ov: Int by Box(10)
+    public open var storedOpen: Int = 100
 }

@@ -11,5 +11,7 @@ fun main() {
     val before = s.del++
     s.ov = 30
     s.ov += 4
-    println("del=${s.del},before=$before,ov=${s.ov}")
+    s.storedOpen = 50
+    s.storedOpen += 6
+    println("del=${s.del},before=$before,ov=${s.ov},so=${s.storedOpen}")
 }

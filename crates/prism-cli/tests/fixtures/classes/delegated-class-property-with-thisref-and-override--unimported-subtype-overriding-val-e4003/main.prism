@@ -1,0 +1,17 @@
+// expect: E4003, E4003, E4003, E4003, E4003, E4003, E4003, E4003, E4003
+import base
+import factory
+
+fun main() {
+    val s = makeSub()
+    s.secret = 999
+    s.secret += 1
+    s.secret++
+    val k = s.secret++
+    s.storedSecret = 888
+    s.storedSecret += 1
+    s.ifaceSecret = 777
+    val d = makeDirectImpl()
+    d.ifaceSecret = 666
+    d.ifaceSecret += 1
+}

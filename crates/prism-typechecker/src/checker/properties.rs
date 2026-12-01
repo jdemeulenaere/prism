@@ -81,9 +81,12 @@ impl TypeChecker {
         let (base_id, setter) = match self.receiver_through_imports(base_id, member, span) {
             Ok(Some(upcast)) => {
                 let upcast_reached = peel_indirection(&self.ty(upcast)).clone();
-                let upcast_setter = self
-                    .property_setter(&upcast_reached, member, span)
-                    .unwrap_or(setter);
+                let Some(upcast_setter) = self.property_setter(&upcast_reached, member, span)
+                else {
+                    self.preinferred_places
+                        .insert(base as *const Expr as usize, (upcast, true, writable));
+                    return None;
+                };
                 (upcast, upcast_setter)
             }
             Ok(None) => (base_id, setter),
