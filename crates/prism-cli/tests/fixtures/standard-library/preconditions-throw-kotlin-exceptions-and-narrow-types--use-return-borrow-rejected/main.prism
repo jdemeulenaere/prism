@@ -1,0 +1,18 @@
+// expect: E4017
+import /prism/core/preconditions
+
+struct NonCopy {
+    val x: Int
+}
+
+class Res(val n: Int) : Closeable {
+    override fun close() {}
+}
+
+fun borrowNC(v: &NonCopy): &NonCopy = v
+
+fun main() {
+    val nc = NonCopy(1)
+    val out = Res(1).use { return@use borrowNC(&nc) }
+    val _ = out
+}

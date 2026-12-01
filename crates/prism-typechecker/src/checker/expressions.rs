@@ -735,6 +735,7 @@ impl TypeChecker {
                     });
                 }
                 let expected = self.current_expected_return.clone();
+                let mut inferred_referent_ty = None;
                 let value = if let Some(e) = opt_expr {
                     Some(if let Some(exp) = &expected {
                         if self.unit_without_return_type && !self.builder.in_closure() {
@@ -748,7 +749,9 @@ impl TypeChecker {
                             && self.inferred_closure_referent
                             && matches!(self.ty(id), Type::Reference { .. })
                         {
-                            self.copy_result_out_of_borrow(id, e)
+                            let (fitted, referent) = self.copy_value_out_of_borrow(id, e);
+                            inferred_referent_ty = Some(referent);
+                            fitted
                         } else {
                             id
                         }
@@ -776,7 +779,8 @@ impl TypeChecker {
                 };
                 let ret_id = self.add(ExpressionKind::Return { value }, Type::Nothing, expr.span);
                 if targets_innermost_lambda && expected.is_none() {
-                    self.inferred_closure_returns.push((ret_id, expr.span));
+                    self.inferred_closure_returns
+                        .push((ret_id, expr.span, inferred_referent_ty));
                 }
                 ret_id
             }

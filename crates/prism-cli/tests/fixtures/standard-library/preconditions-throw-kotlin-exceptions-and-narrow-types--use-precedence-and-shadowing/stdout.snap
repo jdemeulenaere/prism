@@ -6,3 +6,9 @@ close:a
 local-value:b
 close:b
 pair=1:local-to
+own=60
+close-custom:5
+r1=5 safe1=60
+r2=-1 safe2=null
+close-custom:5
+sub=11 safe3=60

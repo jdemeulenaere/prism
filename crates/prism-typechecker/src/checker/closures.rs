@@ -29,7 +29,7 @@ pub(super) struct EnclosingClosureContext {
     in_function: bool,
     loops: Vec<StatementId>,
     expected_return: Option<Type>,
-    inferred_returns: Vec<(ExpressionId, Span)>,
+    inferred_returns: Vec<(ExpressionId, Span, Option<Type>)>,
     inferred_referent: bool,
     missing_implicit_parameter: Option<MissingImplicitParameter>,
 }
@@ -242,11 +242,18 @@ impl TypeChecker {
         }
         let returns = std::mem::take(&mut self.inferred_closure_returns);
         let mut joined: Option<Type> = None;
-        for &(ret_id, ret_span) in &returns {
-            let val_ty = match self.builder.body().expressions[ret_id].kind {
+        for (ret_id, ret_span, override_ty) in &returns {
+            let ret_id = *ret_id;
+            let ret_span = *ret_span;
+            let raw_ty = match self.builder.body().expressions[ret_id].kind {
                 ExpressionKind::Return { value: Some(val) } => self.ty(val),
                 ExpressionKind::Return { value: None } => Type::Unit,
                 _ => continue,
+            };
+            let val_ty = if raw_ty == Type::Error {
+                override_ty.clone().unwrap_or(Type::Error)
+            } else {
+                raw_ty
             };
             if val_ty == Type::Nothing {
                 continue;
@@ -305,18 +312,41 @@ impl TypeChecker {
         }
         let ret_ty = joined.unwrap_or(Type::Nothing);
         if ret_ty != Type::Error && ret_ty != Type::Nothing {
-            for &(ret_id, _) in &returns {
+            for (ret_id, ret_span, _) in &returns {
+                let ret_id = *ret_id;
+                let ret_span = *ret_span;
                 let value = match self.builder.body().expressions[ret_id].kind {
                     ExpressionKind::Return { value } => value,
                     _ => continue,
                 };
-                if let Some(val_id) = value {
-                    if self.ty(val_id) != Type::Error && self.ty(val_id) != ret_ty {
-                        let coerced = self.coerce_to(val_id, &ret_ty);
+                match value {
+                    Some(val_id) => {
+                        if self.ty(val_id) != Type::Error && self.ty(val_id) != ret_ty {
+                            let coerced = self.coerce_to(val_id, &ret_ty);
+                            self.builder.body_mut().expressions[ret_id].kind =
+                                ExpressionKind::Return {
+                                    value: Some(coerced),
+                                };
+                        }
+                    }
+                    None if ret_ty != Type::Unit
+                        && Type::Unit.is_assignable_in(&ret_ty, &self.types) =>
+                    {
+                        let unit_id = self.add(
+                            ExpressionKind::Block {
+                                statements: Vec::new(),
+                                tail: None,
+                                close_brace: ret_span,
+                            },
+                            Type::Unit,
+                            ret_span,
+                        );
+                        let coerced = self.coerce_to(unit_id, &ret_ty);
                         self.builder.body_mut().expressions[ret_id].kind = ExpressionKind::Return {
                             value: Some(coerced),
                         };
                     }
+                    None => {}
                 }
             }
             if self.ty(body_id) != Type::Error && self.ty(body_id) != ret_ty {

@@ -22,6 +22,8 @@ class SubB : Base("subB")
 
 fun <R> runIt(block: () -> R): R = block()
 
+fun borrowInt(x: &Int): &Int = x
+
 fun main() {
     val a: Int = Res(7).use { r -> return@use r.n + 1 }
     println("a=$a")
@@ -77,4 +79,28 @@ fun main() {
     val safeRet = maybeRes?.use { r -> return@use r.n + 1 }
     val safeList: List<Int>? = maybeRes?.use { emptyList() }
     println("safeRet=$safeRet safeList=${safeList?.size}")
+
+    // Bare `return@use` joined with `null` (`Unit?`), directly and inside `try`/`finally`.
+    val u1 = Res(7).use { r ->
+        if (r.n == 7) return@use
+        null
+    }
+    val u2 = Res(7).use { r ->
+        try {
+            if (r.n == 7) return@use
+        } finally {
+            println("fin")
+        }
+        null
+    }
+    val u3 = Res(8).use { r ->
+        if (r.n == 7) return@use
+        null
+    }
+    println("u1Null=${u1 == null} u2Null=${u2 == null} u3Null=${u3 == null}")
+
+    // Returning a Copy borrow via `return@use` under `ClosureReturn::InferredReferent`.
+    val n = 99
+    val borrowed = Res(1).use { return@use borrowInt(&n) }
+    println("borrowed=$borrowed")
 }

@@ -23,3 +23,10 @@ xs=0
 close:6
 close:6
 safeRet=7 safeList=0
+close:7
+fin
+close:7
+close:8
+u1Null=false u2Null=false u3Null=true
+close:1
+borrowed=99

@@ -224,7 +224,14 @@ impl TypeChecker {
         // supertype that declares it (D6 of `interfaces-and-inheritance`). When an extension
         // of the receiver's own type has the name too, the call chooses among the members and
         // it first, and the receiver is upcast to the chosen member's owner after (D3 of
-        // `class-constructors-and-overloads`).
+        // `class-constructors-and-overloads`). Skip upcasting a nullable receiver without `?.`
+        // when `/prism/core/pair::to` or `/prism/core/preconditions::use` can accept the nullable
+        // receiver directly, preserving its exact subclass type for `T`.
+        let nullable_library_fallback = !is_safe_nav
+            && matches!(peel_references(&receiver_ty), Type::Nullable(_))
+            && args.len() == 1
+            && ((member == "to" && type_arguments.is_empty()) || member == "use")
+            && self.library_call_as_function(member).is_some();
         let own_extension = matches!(
             peel_indirection(&receiver_ty),
             Type::Class { .. } | Type::Interface { .. }
@@ -232,7 +239,7 @@ impl TypeChecker {
             self.find_extension(peel_indirection(&receiver_ty), member),
             ExtensionLookup::None
         );
-        if let Some(upcast) = (!own_extension)
+        if let Some(upcast) = (!own_extension && !nullable_library_fallback)
             .then(|| self.receiver_for_inherited(receiver, member))
             .flatten()
         {
@@ -792,6 +799,28 @@ impl TypeChecker {
                 call
             }
             ExtensionLookup::Found { .. } if through_nullable && !is_safe_nav => {
+                // Before rejecting a non-null member/extension on a nullable receiver without
+                // `?.`, try `/prism/core/pair::to` (`a to b` on `T?`) and
+                // `/prism/core/preconditions::use` (`r.use { ... }` on `Closeable?`), which
+                // accept nullable receivers directly (D16 of `kotlin-collections`, D7 of
+                // `exceptions-surface`).
+                if args.len() == 1
+                    && ((member == "to" && type_arguments.is_empty()) || member == "use")
+                {
+                    if let Some(id) = self.call_as_function(
+                        member,
+                        callee,
+                        target,
+                        receiver,
+                        is_place,
+                        type_arguments,
+                        args,
+                        expected,
+                        span,
+                    ) {
+                        return id;
+                    }
+                }
                 // The safe call first, then why no test narrowed the receiver (D12 of
                 // `smart-casts`).
                 let narrowing = self.unnarrowed_help(receiver);

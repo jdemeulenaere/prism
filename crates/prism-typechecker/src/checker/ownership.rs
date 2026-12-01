@@ -394,6 +394,24 @@ impl TypeChecker {
         result
     }
 
+    /// Fits a borrowed value `value_id` (written `expr`) to its referent, copying it out of its
+    /// borrows when the referent is `Copy` and reporting a move out of a borrow (`E4017`)
+    /// otherwise (`generics`, "Type Arguments Are Borrow-Free"). Returns `(fitted_id, referent)`.
+    pub(super) fn copy_value_out_of_borrow(
+        &mut self,
+        value_id: ExpressionId,
+        expr: &Expr,
+    ) -> (ExpressionId, Type) {
+        let mut referent = self.ty(value_id);
+        while let Type::Reference { inner, .. } = referent {
+            referent = *inner;
+        }
+        let fitted = self.with_origin(Origin::Return, |c| {
+            c.fit(expr, value_id, &referent, Site::Value, false)
+        });
+        (fitted, referent)
+    }
+
     /// Fits the borrowed tail `tail` of the closure body `block_id` to its referent, copying it
     /// out of its borrows when the referent is `Copy` and reporting a move out of a borrow
     /// (`E4017`) otherwise, as a borrowed argument of a by-value type parameter is (`generics`,
@@ -413,13 +431,7 @@ impl TypeChecker {
         else {
             return block_id;
         };
-        let mut referent = self.ty(tail_id);
-        while let Type::Reference { inner, .. } = referent {
-            referent = *inner;
-        }
-        let fitted = self.with_origin(Origin::Return, |c| {
-            c.fit(tail, tail_id, &referent, Site::Value, false)
-        });
+        let (fitted, referent) = self.copy_value_out_of_borrow(tail_id, tail);
         let kind = ExpressionKind::Block {
             statements,
             tail: Some(fitted),

@@ -306,9 +306,10 @@ pub struct TypeChecker {
     /// Expected return type of the currently enclosing function.
     pub current_expected_return: Option<Type>,
     /// `ExpressionKind::Return` nodes targeting the innermost closure while its return type is
-    /// being inferred (`current_expected_return` is `None`), joined with the body's tail type
-    /// when leaving the closure so `return@label expr` determines the closure's return type.
-    inferred_closure_returns: Vec<(ExpressionId, Span)>,
+    /// being inferred (`current_expected_return` is `None`), with an optional referent type
+    /// override when `copy_value_out_of_borrow` rejected a non-`Copy` borrow (`E4017`) so the
+    /// enclosing generic call still solves `R` without cascading `E4013`.
+    inferred_closure_returns: Vec<(ExpressionId, Span, Option<Type>)>,
     /// Whether the innermost closure with an inferred return type solves a by-value type
     /// parameter (`ClosureReturn::InferredReferent`), so `return@label` values of reference type
     /// must copy out of their borrow.
