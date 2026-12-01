@@ -521,6 +521,7 @@ impl Printer<'_> {
             }
             ExpressionKind::Return { .. } => "return".to_string(),
             ExpressionKind::Throw { .. } => "throw".to_string(),
+            ExpressionKind::Try { .. } => "try".to_string(),
             ExpressionKind::Break { target } => format!("break {}", target_text(*target)),
             ExpressionKind::Continue { target } => format!("continue {}", target_text(*target)),
             ExpressionKind::Closure {
@@ -725,6 +726,29 @@ impl Printer<'_> {
                 }
             }
             ExpressionKind::Throw { value } => self.expression(*value, depth, ""),
+            ExpressionKind::Try {
+                body,
+                catches,
+                finally,
+            } => {
+                self.expression(*body, depth, "body");
+                for clause in catches {
+                    self.line(
+                        depth,
+                        "",
+                        &format!(
+                            "catch ({}: {}) {}",
+                            self.local_name(clause.local),
+                            clause.ty,
+                            position(clause.span)
+                        ),
+                    );
+                    self.expression(clause.body, depth + 1, "body");
+                }
+                if let Some(finally) = finally {
+                    self.expression(*finally, depth, "finally");
+                }
+            }
             ExpressionKind::Closure { body, .. } => self.expression(*body, depth, ""),
             ExpressionKind::Error { children } => {
                 for child in children {

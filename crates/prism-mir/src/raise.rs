@@ -79,7 +79,12 @@ pub fn rvalue_raises(body: &Body, types: &TypeTable, rvalue: &Rvalue) -> bool {
         Rvalue::Borrow { .. }
         | Rvalue::Discriminant(_)
         | Rvalue::Share(_)
-        | Rvalue::Closure { .. } => false,
+        | Rvalue::Closure { .. }
+        | Rvalue::TryResult
+        | Rvalue::CaughtError
+        | Rvalue::ErrorMatches(_, _)
+        | Rvalue::ErrorIsFatal(_)
+        | Rvalue::TakeNullable(_) => false,
         Rvalue::Aggregate(_, operands) => operands.iter().any(operand_raises),
         Rvalue::Template(parts) => parts.iter().any(|part| match part {
             TemplatePart::Value(operand) => operand_raises(operand),
@@ -93,6 +98,7 @@ pub fn statement_raises(body: &Body, types: &TypeTable, statement: &Statement) -
     match &statement.kind {
         StatementKind::Assign(_, rvalue) => rvalue_raises(body, types, rvalue),
         StatementKind::BeginAccess { .. } | StatementKind::CheckInitialized { .. } => true,
+        StatementKind::WriteOut { value, .. } => operand_raises(value),
         StatementKind::Read(_)
         | StatementKind::KeepShare(_)
         | StatementKind::StorageLive(_)
@@ -121,6 +127,7 @@ pub fn builtin_raises(builtin: BuiltinFunction) -> bool {
             | BuiltinFunction::EnumValueOf
             | BuiltinFunction::VarargList
             | BuiltinFunction::VarargSpread
+            | BuiltinFunction::MaterializeError
     )
 }
 
@@ -142,6 +149,7 @@ pub fn call_raises(callee: &Callee) -> bool {
                     | BuiltinFunction::Key
                     | BuiltinFunction::IterationList
                     | BuiltinFunction::Throw
+                    | BuiltinFunction::ReRaise
             )
     )
 }
@@ -161,7 +169,10 @@ pub fn terminator_raises(terminator: &Terminator) -> bool {
         // The fall-through of an exhaustive `when` raises `NoWhenBranchMatchedException`
         // (D12 of `data-enum-sealed`).
         TerminatorKind::Unreachable => true,
-        TerminatorKind::Drop { .. } | TerminatorKind::Goto(_) | TerminatorKind::Return => false,
+        TerminatorKind::Drop { .. }
+        | TerminatorKind::Goto(_)
+        | TerminatorKind::Return
+        | TerminatorKind::ProtectedCall { .. } => false,
     }
 }
 

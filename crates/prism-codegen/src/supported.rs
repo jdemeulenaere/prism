@@ -333,6 +333,7 @@ impl BodyChecker<'_> {
             | StatementKind::AccessDepth { .. }
             | StatementKind::EndAccesses { .. } => None,
             StatementKind::BeginAccess { place, .. } => self.place(place),
+            StatementKind::WriteOut { value, .. } => self.operand(value),
         }
     }
 
@@ -350,9 +351,13 @@ impl BodyChecker<'_> {
             Rvalue::Binary(_, left, right) | Rvalue::Bits(_, left, right) => {
                 self.operand(left).or_else(|| self.operand(right))
             }
-            Rvalue::Borrow { place, .. } | Rvalue::Discriminant(place) | Rvalue::Share(place) => {
-                self.place(place)
-            }
+            Rvalue::Borrow { place, .. }
+            | Rvalue::Discriminant(place)
+            | Rvalue::Share(place)
+            | Rvalue::ErrorMatches(place, _)
+            | Rvalue::ErrorIsFatal(place)
+            | Rvalue::TakeNullable(place) => self.place(place),
+            Rvalue::TryResult | Rvalue::CaughtError => None,
             Rvalue::Aggregate(kind, operands) => self
                 .classify(&kind.ty())
                 .or_else(|| operands.iter().find_map(|operand| self.operand(operand))),
@@ -386,6 +391,16 @@ impl BodyChecker<'_> {
             // `runtime-strings-and-drops`).
             TerminatorKind::Drop { place, .. } => self.place(place),
             TerminatorKind::Remembered { destination, .. } => self.place(destination),
+            TerminatorKind::ProtectedCall {
+                captures,
+                result_slot,
+                return_slot,
+                ..
+            } => captures
+                .iter()
+                .find_map(|place| self.place(place))
+                .or_else(|| result_slot.and_then(|slot| self.place(&Place::local(slot))))
+                .or_else(|| return_slot.and_then(|slot| self.place(&Place::local(slot)))),
             TerminatorKind::Call {
                 callee,
                 arguments,

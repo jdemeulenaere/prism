@@ -137,4 +137,33 @@ class Runner {
             "formatting inline modifiers is idempotent"
         );
     }
+
+    #[test]
+    fn try_catch_finally_formatting_is_idempotent() {
+        let input = "fun f(): Int {\n\
+            val x = try {\n\
+                parse()\n\
+            }\n\
+            catch (e: IllegalArgumentException) {\n\
+                -1\n\
+            } catch (e: Exception) {\n\
+                // fallback\n\
+                0\n\
+            }\n\
+            // always clean up\n\
+            finally {\n\
+                done()\n\
+            }\n\
+            try { work() } finally { close() }\n\
+            return x\n\
+        }\n";
+        let once = format_source(input).expect("formats try/catch/finally");
+        let twice = format_source(&once).expect("formatting try/catch/finally is idempotent");
+        assert_eq!(once, twice);
+        assert!(once.contains("val x = try {\n"));
+        assert!(once.contains("} catch (e: IllegalArgumentException) {\n"));
+        assert!(once.contains("} catch (e: Exception) {\n"));
+        assert!(once.contains("// always clean up\n    finally {\n"));
+        assert!(once.contains("try {\n        work()\n    } finally {\n        close()\n    }"));
+    }
 }

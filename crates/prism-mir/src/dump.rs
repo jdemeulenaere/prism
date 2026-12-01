@@ -11,7 +11,7 @@
 use crate::mir::{
     AggregateKind, Body, BodyId, BodyOwner, Callee, Capture, CaptureMode, Constant, LocalKind,
     MirFile, MirPhase, Operand, Place, Projection, Rvalue, StatementKind, TemplatePart,
-    TerminatorKind,
+    TerminatorKind, TryOutSlot,
 };
 use crate::types::projection_type;
 use prism_ast::Span;
@@ -72,6 +72,9 @@ impl MirFile {
             BodyOwner::Closure { parent, index } => {
                 format!("{}#closure{}", self.body_name(*parent), index)
             }
+            BodyOwner::Try { parent, index } => {
+                format!("{}#try{}", self.body_name(*parent), index)
+            }
             BodyOwner::Restart { function } => format!("{}#restart", self.body_name(*function)),
         }
     }
@@ -104,10 +107,12 @@ impl MirFile {
             BodyOwner::Function(_)
             | BodyOwner::Default { .. }
             | BodyOwner::Closure { .. }
+            | BodyOwner::Try { .. }
             | BodyOwner::Restart { .. } => {
                 let keyword = match body.owner {
                     BodyOwner::Function(_) => "fun",
                     BodyOwner::Default { .. } => "default",
+                    BodyOwner::Try { .. } => "try",
                     _ => "closure",
                 };
                 // A generic body shows its type parameters, as its function declares them.
@@ -265,6 +270,13 @@ impl Printer<'_> {
             }
             StatementKind::KeepShare(place) => {
                 format!("keep share {}", self.place(place))
+            }
+            StatementKind::WriteOut { slot, value } => {
+                let name = match slot {
+                    TryOutSlot::Result => "result",
+                    TryOutSlot::Return => "return",
+                };
+                format!("write_out {} = {}", name, self.operand(value))
             }
         }
     }
@@ -482,6 +494,18 @@ impl Printer<'_> {
                 format!("is {} {}", self.operand(operand), ty.qualified())
             }
             Rvalue::Keep(operand) => format!("keep {}", self.operand(operand)),
+            Rvalue::TryResult => "try_result".to_string(),
+            Rvalue::CaughtError => "caught_error".to_string(),
+            Rvalue::ErrorMatches(place, class) => {
+                format!(
+                    "error_matches {} {}::{}",
+                    self.place(place),
+                    class.module,
+                    class.name
+                )
+            }
+            Rvalue::ErrorIsFatal(place) => format!("error_is_fatal {}", self.place(place)),
+            Rvalue::TakeNullable(place) => format!("take {}", self.place(place)),
             Rvalue::Closure { body, captures } => {
                 // An owned capture is an operand, `move _1` or `copy _2`; elaborated MIR prints
                 // how the closure borrows each other capture (D10 of `borrowck-exclusivity`).
@@ -624,6 +648,61 @@ impl Printer<'_> {
                 found.0,
                 missing.0
             ),
+            TerminatorKind::ProtectedCall {
+                body,
+                captures,
+                result_slot,
+                return_slot,
+                normal,
+                exits,
+                on_error,
+            } => {
+                let modes = match self.file.phase {
+                    MirPhase::Elaborated | MirPhase::Composed | MirPhase::Counted => self
+                        .file
+                        .bodies
+                        .get(*body)
+                        .map(|b| b.capture_modes.as_slice())
+                        .unwrap_or_default(),
+                    MirPhase::Built => &[],
+                };
+                let caps: Vec<String> = captures
+                    .iter()
+                    .enumerate()
+                    .map(|(i, place)| match modes.get(i) {
+                        Some(CaptureMode::Shared) => format!("&{}", self.place(place)),
+                        Some(CaptureMode::Mutable) => format!("&mut {}", self.place(place)),
+                        _ => self.place(place),
+                    })
+                    .collect();
+                let mut slots = Vec::new();
+                if let Some(rs) = result_slot {
+                    slots.push(format!("result: _{}", rs.0));
+                }
+                if let Some(rets) = return_slot {
+                    slots.push(format!("return: _{}", rets.0));
+                }
+                let slots_text = if slots.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({})", slots.join(", "))
+                };
+                let mut targets = Vec::new();
+                if let Some(n) = normal {
+                    targets.push(format!("normal: bb{}", n.0));
+                }
+                for (tag, block) in exits {
+                    targets.push(format!("exit {}: bb{}", tag, block.0));
+                }
+                targets.push(format!("error: bb{}", on_error.0));
+                format!(
+                    "protected_call {} [{}]{} -> [{}]",
+                    self.file.body_name(*body),
+                    caps.join(", "),
+                    slots_text,
+                    targets.join(", ")
+                )
+            }
         }
     }
 }
@@ -799,6 +878,8 @@ pub(crate) mod tests {
             owned_arguments: crate::OwnedParameters::None,
             caller_location: false,
             written_signature: None,
+            try_result_type: None,
+            try_return_type: None,
             span: span(1, 1),
         };
         let mut bodies = Arena::new();

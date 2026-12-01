@@ -532,6 +532,13 @@ impl<'a> Graph<'a> {
                     self.tops(branch.body, out);
                 }
             }
+            ExpressionKind::Try { body, catches, .. } => {
+                let body = *body;
+                self.tops(body, out);
+                for clause in catches {
+                    self.tops(clause.body, out);
+                }
+            }
             ExpressionKind::Block {
                 tail: Some(tail), ..
             } => {
@@ -661,8 +668,9 @@ impl<'a> Graph<'a> {
                 ..
             } => {
                 let node = self.closure_node(id);
+                let closure_index = node - self.local_count;
                 // The closure declares its parameters: they are none of its captures.
-                self.closure_stack.push(node - self.local_count);
+                self.closure_stack.push(closure_index);
                 for parameter in parameters {
                     self.declare(*parameter);
                 }
@@ -698,6 +706,31 @@ impl<'a> Graph<'a> {
                         self.expression(guard);
                     }
                     self.expression(branch.body);
+                }
+            }
+            ExpressionKind::Try {
+                body: try_body,
+                catches,
+                finally,
+            } => {
+                // Outlined `try` bodies (and `catch` bodies when `finally` is present) run in
+                // their own stack frames (D3 of `exceptions-surface`): a closure returned as the
+                // `try` value is an ordinary escaping closure (never kept with `CaptureMode::Pointer`).
+                let produces_value =
+                    !matches!(body.expressions[id].ty, Type::Unit | Type::Nothing);
+                if produces_value {
+                    self.own_escaping(*try_body);
+                }
+                self.expression(*try_body);
+                for clause in catches {
+                    if finally.is_some() && produces_value {
+                        self.own_escaping(clause.body);
+                    }
+                    self.declare(clause.local);
+                    self.expression(clause.body);
+                }
+                if let Some(finally) = finally {
+                    self.expression(*finally);
                 }
             }
             ExpressionKind::Call(call) => {

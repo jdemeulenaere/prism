@@ -34,6 +34,12 @@ pub fn instantiate(body: &Body, type_arguments: &[Type], types: &TypeTable) -> B
     for (_, local) in result.locals.iter_mut() {
         local.ty = local.ty.substitute(type_arguments);
     }
+    if let Some(ty) = &mut result.try_result_type {
+        *ty = ty.substitute(type_arguments);
+    }
+    if let Some(ty) = &mut result.try_return_type {
+        *ty = ty.substitute(type_arguments);
+    }
     if let Some(written) = &mut result.written_signature {
         let is_closure = result.owner.is_closure();
         for (index, ty) in written.iter_mut().enumerate() {
@@ -242,6 +248,13 @@ impl Instance<'_> {
                     })
                     .collect(),
             ),
+            Rvalue::TryResult => Rvalue::TryResult,
+            Rvalue::CaughtError => Rvalue::CaughtError,
+            Rvalue::ErrorMatches(place, class) => {
+                Rvalue::ErrorMatches(self.place(place), class.clone())
+            }
+            Rvalue::ErrorIsFatal(place) => Rvalue::ErrorIsFatal(self.place(place)),
+            Rvalue::TakeNullable(place) => Rvalue::TakeNullable(self.place(place)),
         }
     }
 
@@ -250,6 +263,10 @@ impl Instance<'_> {
             StatementKind::Assign(place, rvalue) => {
                 StatementKind::assign(self.place(place), self.rvalue(rvalue))
             }
+            StatementKind::WriteOut { slot, value } => StatementKind::WriteOut {
+                slot: *slot,
+                value: self.operand(value),
+            },
             StatementKind::Read(place) => StatementKind::Read(self.place(place)),
             StatementKind::KeepShare(place) => StatementKind::KeepShare(self.place(place)),
             StatementKind::CheckInitialized {
@@ -382,6 +399,23 @@ impl Instance<'_> {
                 destination: self.place(destination),
                 found: *found,
                 missing: *missing,
+            },
+            TerminatorKind::ProtectedCall {
+                body,
+                captures,
+                result_slot,
+                return_slot,
+                normal,
+                exits,
+                on_error,
+            } => TerminatorKind::ProtectedCall {
+                body: *body,
+                captures: captures.iter().map(|place| self.place(place)).collect(),
+                result_slot: *result_slot,
+                return_slot: *return_slot,
+                normal: *normal,
+                exits: exits.clone(),
+                on_error: *on_error,
             },
             TerminatorKind::Goto(_) | TerminatorKind::Return | TerminatorKind::Unreachable => {
                 terminator.clone()
@@ -651,6 +685,10 @@ fn rvalue_uses_nothing(rvalue: &Rvalue, body: &Body, types: &TypeTable) -> bool 
         Rvalue::Template(parts) => parts.iter().any(
             |part| matches!(part, TemplatePart::Value(op) if operand_is_nothing(op, body, types)),
         ),
+        Rvalue::TryResult | Rvalue::CaughtError => false,
+        Rvalue::ErrorMatches(place, _)
+        | Rvalue::ErrorIsFatal(place)
+        | Rvalue::TakeNullable(place) => place_is_nothing(place, body, types),
     }
 }
 
@@ -659,6 +697,7 @@ fn statement_uses_nothing(statement: &StatementKind, body: &Body, types: &TypeTa
         StatementKind::Assign(place, rvalue) => {
             place_is_nothing(place, body, types) || rvalue_uses_nothing(rvalue, body, types)
         }
+        StatementKind::WriteOut { value, .. } => operand_is_nothing(value, body, types),
         StatementKind::Read(place)
         | StatementKind::KeepShare(place)
         | StatementKind::CheckInitialized { place, .. }

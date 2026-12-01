@@ -346,6 +346,16 @@ pub struct WhenBranch {
     pub span: Span,
 }
 
+/// A single `catch (name: Type) { ... }` clause of a `try` expression.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct CatchClause {
+    pub name: String,
+    pub name_span: Span,
+    pub ty: Type,
+    pub body: Block,
+    pub span: Span,
+}
+
 /// The specific kind of an expression.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ExprKind {
@@ -404,6 +414,12 @@ pub enum ExprKind {
     Return(Option<Box<ReturnLabel>>, Option<Box<Expr>>),
     /// `throw value`: raises an exception object of a class under `Throwable`. Has type `Nothing`.
     Throw(Box<Expr>),
+    /// `try { ... } catch (e: T) { ... }* [finally { ... }]` or `try { ... } finally { ... }`.
+    Try {
+        body: Box<Block>,
+        catches: Vec<CatchClause>,
+        finally: Option<Box<Block>>,
+    },
     /// `break`: leaves the innermost enclosing loop. It has type `Nothing`.
     Break,
     /// `continue`: starts the next iteration of the innermost enclosing loop. It has type
@@ -688,6 +704,20 @@ impl fmt::Display for Expr {
                 }
             }
             ExprKind::Throw(value) => write!(f, "throw {}", value),
+            ExprKind::Try {
+                body,
+                catches,
+                finally,
+            } => {
+                write!(f, "try {}", body)?;
+                for clause in catches {
+                    write!(f, " catch ({}: {}) {}", clause.name, clause.ty, clause.body)?;
+                }
+                if let Some(finally_block) = finally {
+                    write!(f, " finally {}", finally_block)?;
+                }
+                Ok(())
+            }
             ExprKind::Break => write!(f, "break"),
             ExprKind::Continue => write!(f, "continue"),
             ExprKind::Closure {

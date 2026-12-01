@@ -132,6 +132,8 @@ impl CodeUnit {
             // `compose-transform`).
             let signature = if body.owner.is_closure() {
                 closure_signature(body, context.call_conv, context.pointer)
+            } else if body.owner.is_try() {
+                crate::representation::try_signature(body, context.call_conv, context.pointer)
             } else {
                 body_signature(body, context.call_conv, context.pointer)
             };

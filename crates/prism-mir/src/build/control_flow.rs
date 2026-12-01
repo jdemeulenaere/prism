@@ -1057,6 +1057,13 @@ impl Builder<'_> {
     }
 
     pub(super) fn lower_break(&mut self, target: Option<StatementId>, span: Span) {
+        if let Some(target_stmt) = target {
+            if !self.loops.iter().any(|l| l.statement == target_stmt) && self.try_context.is_some()
+            {
+                self.lower_try_loop_exit(super::try_expr::TryExit::Break(target_stmt), span);
+                return;
+            }
+        }
         let index = self.loop_index(target);
         self.exit_scopes_to(self.loops[index].break_depth, Some(span));
         if self.current.is_some() {
@@ -1071,6 +1078,13 @@ impl Builder<'_> {
     /// live without a value once the body is lowered (see `lower_do_while`), so the borrow
     /// checker's initialization analysis can reject the condition's read of one of them.
     pub(super) fn lower_continue(&mut self, target: Option<StatementId>, span: Span) {
+        if let Some(target_stmt) = target {
+            if !self.loops.iter().any(|l| l.statement == target_stmt) && self.try_context.is_some()
+            {
+                self.lower_try_loop_exit(super::try_expr::TryExit::Continue(target_stmt), span);
+                return;
+            }
+        }
         let index = self.loop_index(target);
         // The loop's direct composable calls get call-site groups (D26 of `compose-transform`).
         self.mark_continued(self.loops[index].statement);

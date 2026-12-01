@@ -1341,3 +1341,127 @@ fn throw_fake_throwable_headline_is_qualified() {
         "cannot throw value of type 'app::Throwable': expected a subtype of '/prism/core/exceptions::Throwable'"
     );
 }
+
+#[test]
+fn try_catch_finally_typing_validation_and_flow_facts() {
+    let exceptions_stub = "\
+public open class Throwable(public val message: String? = null)
+public open class Exception(message: String? = null) : Throwable(message)
+public open class RuntimeException(message: String? = null) : Exception(message)
+public open class IllegalStateException(message: String? = null) : RuntimeException(message)
+";
+    let check_exc =
+        |src: &str| check_with_modules(&[("prism/core/exceptions", exceptions_stub)], src);
+
+    // Valid join, statement position, immutable val catch binding, smart casts across try/catch/finally.
+    let ok = "\
+import /prism/core/exceptions
+
+fun join_types(): Int? = try { 1 } catch (e: Exception) { null }
+
+fun statement_no_common_type() {
+    try { 1 } catch (e: Exception) { \"s\" } finally { 3.14 }
+}
+
+fun flow_facts_agree(a: String?, b: String?): Int {
+    var x: String? = a
+    val r = try {
+        if (x == null) return 0
+        x.length
+    } catch (e: Exception) {
+        if (x == null) return 1
+        x.length
+    } finally {
+        if (b == null) return 2
+    }
+    return r + x.length + b.length
+}
+
+fun flow_facts_try_write_kills_in_catch_and_finally(s0: String?): Int {
+    var s: String? = s0
+    if (s != null) {
+        try {
+            s = null
+            throw IllegalStateException(\"x\")
+        } catch (e: Exception) {
+            return s?.length ?: 0
+        } finally {
+            val _n = s?.length ?: 0
+        }
+    }
+    return 0
+}
+";
+    let errors = check_exc(ok);
+    assert!(errors.is_empty(), "{:?}", errors);
+
+    // Writing inside try invalidates pre-try smart cast inside catch (even if try exited).
+    let bad_catch_fact = "\
+import /prism/core/exceptions
+fun f(s0: String?): Int {
+    var s: String? = s0
+    if (s != null) {
+        try {
+            s = null
+            throw IllegalStateException(\"x\")
+        } catch (e: Exception) {
+            return s.length
+        }
+    }
+    return 0
+}
+";
+    let errors = check_exc(bad_catch_fact);
+    assert_eq!(errors.len(), 1, "{:?}", errors);
+    assert_eq!(errors[0].code(), "E4006");
+
+    // Catch parameter validation: non-Throwable, nullable, type parameter, erased generic arg, reassigning catch val.
+    let bad_catches = "\
+import /prism/core/exceptions
+class GenericErr<T> : Exception()
+fun <T : Exception> f() {
+    try { } catch (e: String) { }
+    try { } catch (e: Exception?) { }
+    try { } catch (e: T) { }
+    try { } catch (e: GenericErr<Int>) { }
+    try { } catch (e: Exception) { e = Exception() }
+}
+";
+    let errors = check_exc(bad_catches);
+    let codes: Vec<&str> = errors.iter().map(|e| e.code()).collect();
+    assert_eq!(
+        codes,
+        vec!["E4050", "E4050", "E4050", "E4050", "E4003"],
+        "{:?}",
+        errors
+    );
+
+    // Composable call and composable getter inside try are E4008 with in_try = true.
+    let bad_compose = "\
+import /prism/core/exceptions
+@Composable fun Label(s: String) {}
+class Theme {
+    val title: String
+        @Composable get() = \"hi\"
+}
+@Composable fun Screen(t: Theme) {
+    try {
+        Label(\"a\")
+    } catch (e: Exception) { }
+    try {
+        val x = t.title
+    } catch (e: Exception) { }
+}
+";
+    let errors = check_exc(bad_compose);
+    assert_eq!(errors.len(), 2, "{:?}", errors);
+    for err in &errors {
+        assert_eq!(err.code(), "E4008", "{:?}", err);
+        assert!(
+            err.message()
+                .contains("cannot be invoked inside a 'try' block"),
+            "{}",
+            err.message()
+        );
+    }
+}

@@ -106,6 +106,9 @@ pub(crate) fn shared_variables(
                         note(*end, false);
                     }
                 }
+                StatementKind::WriteOut { value, .. } => {
+                    operand_reads(value, &mut |local| note(local, false))
+                }
             }
         }
         match &data.terminator.kind {
@@ -125,6 +128,22 @@ pub(crate) fn shared_variables(
                     operand_reads(argument, &mut |local| note(local, false));
                 }
                 write(destination, &mut note);
+            }
+            TerminatorKind::ProtectedCall {
+                captures,
+                result_slot,
+                return_slot,
+                ..
+            } => {
+                for capture in captures {
+                    place_reads(capture, &mut |local| note(local, false));
+                }
+                if let Some(slot) = result_slot {
+                    note(*slot, true);
+                }
+                if let Some(slot) = return_slot {
+                    note(*slot, true);
+                }
             }
             TerminatorKind::Drop { place, .. } => {
                 if !skipped_drops.get(index).copied().unwrap_or(false) {
@@ -280,9 +299,13 @@ fn rvalue_reads(rvalue: &Rvalue, read: &mut impl FnMut(LocalId)) {
                 operand_reads(operand, read);
             }
         }
-        Rvalue::Borrow { place, .. } | Rvalue::Discriminant(place) | Rvalue::Share(place) => {
-            place_reads(place, read)
-        }
+        Rvalue::Borrow { place, .. }
+        | Rvalue::Discriminant(place)
+        | Rvalue::Share(place)
+        | Rvalue::ErrorMatches(place, _)
+        | Rvalue::ErrorIsFatal(place)
+        | Rvalue::TakeNullable(place) => place_reads(place, read),
+        Rvalue::TryResult | Rvalue::CaughtError => {}
         Rvalue::Closure { captures, .. } => {
             for place in captures.iter().filter_map(Capture::place) {
                 place_reads(place, read);

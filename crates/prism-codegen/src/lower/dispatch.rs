@@ -245,7 +245,7 @@ impl<M: Module> BodyLowering<'_, '_, M> {
     /// Ends the current block with the test of the descriptor `descriptor` of the object
     /// `word`, which has tables, for the class `target`: entry `k` of the display for a class
     /// at depth `k` below 8, the runtime for a deeper one.
-    fn display_check(
+    pub(super) fn display_check(
         &mut self,
         word: Value,
         descriptor: Value,

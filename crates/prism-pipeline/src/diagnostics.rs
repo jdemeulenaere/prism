@@ -740,6 +740,12 @@ pub fn format_type_error(path: &Path, source: Option<&str>, err: &TypeError) -> 
                 "   = help: give the value at each call or construction, or compute it in the composable's body\n",
             );
         }
+        TypeError::InvalidComposeContext { in_try: true, .. } => {
+            out.push_str("   = note: a 'try' block runs behind a protected call, outside the composition's groups\n");
+            out.push_str(
+                "   = help: compute the value outside the 'try' block, or catch exceptions in a non-composable function\n",
+            );
+        }
         TypeError::InvalidComposeContext { .. } => {
             out.push_str("   = help: mark the caller '@Composable', or invoke within a composable function or lambda\n");
         }

@@ -269,6 +269,9 @@ pub(crate) fn reject_unimported_library_types(
         TypeError::UnknownField { target_type, .. } => {
             !opaque_name(target_type).is_some_and(|name| rejected.contains(name))
         }
+        TypeError::NotAThrowable { found, .. } => {
+            !opaque_name(found).is_some_and(|name| rejected.contains(name))
+        }
         _ => true,
     });
     errors.sort_by_key(|error| {

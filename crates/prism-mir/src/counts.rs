@@ -304,6 +304,11 @@ pub fn classify_closure_locals(file: &MirFile, body: &Body) -> Vec<FrameClosureK
                         record_write(&mut flags, *target);
                     }
                 }
+                StatementKind::WriteOut { value, .. } => {
+                    visit_operand_move(value, &mut |local| {
+                        flags[local.0 as usize] |= MOVED_NON_LENDING;
+                    });
+                }
                 _ => {}
             }
         }
@@ -322,6 +327,35 @@ pub fn classify_closure_locals(file: &MirFile, body: &Body) -> Vec<FrameClosureK
                             flags[local.0 as usize] |= MOVED_NON_LENDING;
                         });
                     }
+                }
+            }
+            TerminatorKind::ProtectedCall {
+                body: callee_id,
+                captures,
+                result_slot,
+                return_slot,
+                ..
+            } => {
+                let callee_modes = file
+                    .bodies
+                    .get(*callee_id)
+                    .map(|b| b.capture_modes.as_slice())
+                    .unwrap_or(&[]);
+                for (i, capture) in captures.iter().enumerate() {
+                    let bit = if callee_modes.get(i) == Some(&CaptureMode::Mutable) {
+                        BORROWED | MUTABLY_BORROWED
+                    } else {
+                        BORROWED
+                    };
+                    flags[capture.local.0 as usize] |= bit;
+                }
+                if let Some(slot) = result_slot {
+                    record_write(&mut flags, *slot);
+                    flags[slot.0 as usize] |= BORROWED | MUTABLY_BORROWED;
+                }
+                if let Some(slot) = return_slot {
+                    record_write(&mut flags, *slot);
+                    flags[slot.0 as usize] |= BORROWED | MUTABLY_BORROWED;
                 }
             }
             TerminatorKind::Remembered { destination, .. } => {
@@ -814,7 +848,10 @@ pub fn builtin_effect(builtin: BuiltinFunction) -> BuiltinEffect {
         | BuiltinFunction::ArrayListLength
         | BuiltinFunction::ArrayListNext => RunsNoCode,
         // The member of the class the descriptor names, which registers the class's reads.
-        BuiltinFunction::IterationList | BuiltinFunction::Throw => RunsCode,
+        BuiltinFunction::IterationList
+        | BuiltinFunction::Throw
+        | BuiltinFunction::MaterializeError
+        | BuiltinFunction::ReRaise => RunsCode,
         BuiltinFunction::EnumName
         | BuiltinFunction::EnumOrdinal
         | BuiltinFunction::EnumHash
@@ -851,7 +888,9 @@ pub fn rvalue_releases(rvalue: &Rvalue) -> bool {
 /// runs no code, or a composition's `Remembered` test.
 pub fn is_code_point(terminator: &TerminatorKind) -> bool {
     match terminator {
-        TerminatorKind::Drop { .. } | TerminatorKind::Remembered { .. } => true,
+        TerminatorKind::Drop { .. }
+        | TerminatorKind::Remembered { .. }
+        | TerminatorKind::ProtectedCall { .. } => true,
         TerminatorKind::Call { callee, .. } => callee_effect(callee) != BuiltinEffect::RunsNoCode,
         TerminatorKind::Goto(_)
         | TerminatorKind::SwitchInt { .. }
@@ -931,6 +970,20 @@ fn for_each_successor(terminator: &TerminatorKind, mut visit: impl FnMut(BlockId
         TerminatorKind::Remembered { found, missing, .. } => {
             visit(*found);
             visit(*missing);
+        }
+        TerminatorKind::ProtectedCall {
+            normal,
+            exits,
+            on_error,
+            ..
+        } => {
+            if let Some(normal) = normal {
+                visit(*normal);
+            }
+            for (_, target) in exits {
+                visit(*target);
+            }
+            visit(*on_error);
         }
         TerminatorKind::Return | TerminatorKind::Unreachable => {}
     }
@@ -1737,6 +1790,9 @@ fn scan_into(
                         part_info.add_write();
                     }
                 }
+                StatementKind::WriteOut { value, .. } => {
+                    tally_operand(locals, value);
+                }
                 StatementKind::Assign(place, rvalue) => match &**rvalue {
                     Rvalue::Share(of) => {
                         locals[of.local.0 as usize].total += 1;
@@ -1917,6 +1973,31 @@ fn scan_into(
             } => {
                 tally_operand(locals, composer);
                 tally_destination(locals, destination);
+            }
+            TerminatorKind::ProtectedCall {
+                captures,
+                result_slot,
+                return_slot,
+                ..
+            } => {
+                for capture in captures {
+                    let info = &mut locals[capture.local.0 as usize];
+                    info.total += 1;
+                    info.flags |= FLAG_EXPOSED | FLAG_BORROWED;
+                    has_any_borrow = true;
+                }
+                if let Some(slot) = result_slot {
+                    let info = &mut locals[slot.0 as usize];
+                    info.total += 1;
+                    info.flags |= FLAG_EXPOSED | FLAG_BORROWED;
+                    has_any_borrow = true;
+                }
+                if let Some(slot) = return_slot {
+                    let info = &mut locals[slot.0 as usize];
+                    info.total += 1;
+                    info.flags |= FLAG_EXPOSED | FLAG_BORROWED;
+                    has_any_borrow = true;
+                }
             }
             call @ TerminatorKind::Call {
                 callee,
@@ -2533,6 +2614,17 @@ fn lend(
                             changed[part.0 as usize] = now;
                         }
                     }
+                    StatementKind::WriteOut { value, .. } if open_shares > 0 => {
+                        now += 1;
+                        visit_operand_move(value, &mut |moved| {
+                            changed[moved.0 as usize] = now;
+                            let state = temp_state[moved.0 as usize];
+                            if state != 0 && entries[(state - 1) as usize].at >= run_start {
+                                temp_state[moved.0 as usize] = 0;
+                                open_shares -= 1;
+                            }
+                        });
+                    }
                     _ => {}
                 }
             }
@@ -2921,13 +3013,32 @@ fn apply_conventions(body: &mut Body, types: &TypeTable, closure_locals: &[Frame
                         moved_owning_frame.push(place.clone());
                     }
                 }
+            } else if let StatementKind::WriteOut {
+                value: Operand::Move(place, _),
+                ..
+            } = &body.blocks[block].statements[statement].kind
+            {
+                if is_lent_share_place(body, closure_locals, place) {
+                    moved_lent.push(place.clone());
+                } else if is_owning_frame_closure_place(closure_locals, place) {
+                    moved_owning_frame.push(place.clone());
+                }
             }
             for place in moved_lent {
                 let share = share_of(body, types, &place, span);
-                if let StatementKind::Assign(_, rvalue) =
-                    &mut body.blocks[block].statements[statement].kind
-                {
-                    replace_move(rvalue, &place, share);
+                match &mut body.blocks[block].statements[statement].kind {
+                    StatementKind::Assign(_, rvalue) => replace_move(rvalue, &place, share),
+                    StatementKind::WriteOut {
+                        value: operand @ Operand::Move(..),
+                        ..
+                    } => {
+                        if let Operand::Move(moved, read) = operand {
+                            if moved == &place {
+                                *operand = Operand::Move(Place::local(share), *read);
+                            }
+                        }
+                    }
+                    _ => {}
                 }
                 let statements = &mut body.blocks[block].statements;
                 statements.insert(
@@ -2959,10 +3070,19 @@ fn apply_conventions(body: &mut Body, types: &TypeTable, closure_locals: &[Frame
             if !moved_owning_frame.is_empty() {
                 for place in &moved_owning_frame {
                     let share = share_of(body, types, place, span);
-                    if let StatementKind::Assign(_, rvalue) =
-                        &mut body.blocks[block].statements[statement].kind
-                    {
-                        replace_move(rvalue, place, share);
+                    match &mut body.blocks[block].statements[statement].kind {
+                        StatementKind::Assign(_, rvalue) => replace_move(rvalue, place, share),
+                        StatementKind::WriteOut {
+                            value: operand @ Operand::Move(..),
+                            ..
+                        } => {
+                            if let Operand::Move(moved, read) = operand {
+                                if moved == place {
+                                    *operand = Operand::Move(Place::local(share), *read);
+                                }
+                            }
+                        }
+                        _ => {}
                     }
                     let statements = &mut body.blocks[block].statements;
                     statements.insert(
@@ -3268,7 +3388,14 @@ fn rvalue_moves(rvalue: &Rvalue) -> Vec<&Place> {
                 }
             }
         }
-        Rvalue::Borrow { .. } | Rvalue::Discriminant(_) | Rvalue::Share(_) => {}
+        Rvalue::TakeNullable(place) => return vec![place],
+        Rvalue::Borrow { .. }
+        | Rvalue::Discriminant(_)
+        | Rvalue::Share(_)
+        | Rvalue::TryResult
+        | Rvalue::CaughtError
+        | Rvalue::ErrorMatches(..)
+        | Rvalue::ErrorIsFatal(_) => {}
     }
     operands
         .into_iter()
@@ -3338,7 +3465,14 @@ fn replace_move(rvalue: &mut Rvalue, place: &Place, share: LocalId) {
                 }
             }
         }
-        Rvalue::Borrow { .. } | Rvalue::Discriminant(_) | Rvalue::Share(_) => {}
+        Rvalue::Borrow { .. }
+        | Rvalue::Discriminant(_)
+        | Rvalue::Share(_)
+        | Rvalue::TryResult
+        | Rvalue::CaughtError
+        | Rvalue::ErrorMatches(..)
+        | Rvalue::ErrorIsFatal(_)
+        | Rvalue::TakeNullable(_) => {}
     }
 }
 
@@ -3633,7 +3767,9 @@ fn fuse(
                         }
                     }
                 }
-                TerminatorKind::Remembered { .. } | TerminatorKind::Drop { .. } => {
+                TerminatorKind::Remembered { .. }
+                | TerminatorKind::Drop { .. }
+                | TerminatorKind::ProtectedCall { .. } => {
                     if table.open_count > 0 {
                         visit_all_terminator_touches(terminator, |local, touch| {
                             table.use_one(local, touch, |_| false);
@@ -3797,6 +3933,22 @@ fn alias_roots(body: &Body, lent: &[bool], known_exposed: &[bool]) -> (Vec<u32>,
                 if shares_out_an_element(*builtin) && is_lent(result) && list.local != result {
                     roots[result.0 as usize] = list.local.0 + 1;
                 }
+            }
+        } else if let TerminatorKind::ProtectedCall {
+            captures,
+            result_slot,
+            return_slot,
+            ..
+        } = &data.terminator.kind
+        {
+            for capture in captures {
+                blocked[capture.local.0 as usize] = true;
+            }
+            if let Some(slot) = result_slot {
+                blocked[slot.0 as usize] = true;
+            }
+            if let Some(slot) = return_slot {
+                blocked[slot.0 as usize] = true;
             }
         }
     }
@@ -4630,9 +4782,18 @@ fn visit_rvalue(rvalue: &Rvalue, mut visit: impl FnMut(LocalId, Touch)) {
                 }
             }
         }
-        Rvalue::Borrow { place, .. } | Rvalue::Discriminant(place) | Rvalue::Share(place) => {
+        Rvalue::Borrow { place, .. }
+        | Rvalue::Discriminant(place)
+        | Rvalue::Share(place)
+        | Rvalue::ErrorMatches(place, _)
+        | Rvalue::ErrorIsFatal(place) => {
             visit(place.local, Touch::Use);
         }
+        Rvalue::TakeNullable(place) => {
+            visit(place.local, Touch::Use);
+            visit(place.local, Touch::Write);
+        }
+        Rvalue::TryResult | Rvalue::CaughtError => {}
     }
 }
 
@@ -4674,7 +4835,14 @@ fn visit_rvalue_moves(rvalue: &Rvalue, mut visit: impl FnMut(LocalId)) {
                 }
             }
         }
-        Rvalue::Borrow { .. } | Rvalue::Discriminant(_) | Rvalue::Share(_) => {}
+        Rvalue::TakeNullable(place) => visit(place.local),
+        Rvalue::Borrow { .. }
+        | Rvalue::Discriminant(_)
+        | Rvalue::Share(_)
+        | Rvalue::TryResult
+        | Rvalue::CaughtError
+        | Rvalue::ErrorMatches(..)
+        | Rvalue::ErrorIsFatal(_) => {}
     }
 }
 
@@ -4715,6 +4883,7 @@ fn visit_statement_touches(statement: &Statement, mut visit: impl FnMut(LocalId,
                 visit(*part, Touch::Write);
             }
         }
+        StatementKind::WriteOut { value, .. } => visit_operand(value, &mut visit),
         StatementKind::StorageLive(_)
         | StatementKind::StorageDead(_)
         | StatementKind::GroupStart(_)
@@ -4751,6 +4920,11 @@ fn visit_terminator_touches(terminator: &TerminatorKind, mut visit: impl FnMut(L
         } => {
             visit_operand(composer, &mut visit);
             visit_destination(destination, &mut visit);
+        }
+        TerminatorKind::ProtectedCall { captures, .. } => {
+            for capture in captures {
+                visit(capture.local, Touch::Use);
+            }
         }
         TerminatorKind::Drop { place, .. } if !place.projections.is_empty() => {
             visit(place.local, Touch::Use);
@@ -5202,6 +5376,31 @@ impl Checker<'_> {
                     state.aliases[dest.0 as usize] = result_aliases;
                 }
             }
+            TerminatorKind::ProtectedCall {
+                body: callee_id,
+                captures,
+                ..
+            } => {
+                let touches = terminator_touches(&terminator.kind);
+                self.apply(state, &touches, &at, &mut report);
+                let callee_modes = self
+                    .file
+                    .bodies
+                    .get(*callee_id)
+                    .map(|b| b.capture_modes.as_slice())
+                    .unwrap_or(&[]);
+                for (i, capture) in captures.iter().enumerate() {
+                    if callee_modes.get(i) == Some(&CaptureMode::Mutable)
+                        && !capture.projections.contains(&Projection::Deref)
+                    {
+                        let idx = capture.local.0 as usize;
+                        if self.tracked[idx] && state.holdings[idx] & !MAY_BE_EMPTY != 0 {
+                            state.holdings[idx] |= filled(state.holdings[idx]);
+                        }
+                        kill_aliases(&mut state.aliases, capture.local);
+                    }
+                }
+            }
             TerminatorKind::Return => {
                 if let Some(report) = report.as_deref_mut() {
                     for (index, holding) in state.holdings.iter().enumerate() {
@@ -5457,6 +5656,9 @@ fn statement_changes(statement: &Statement, local: LocalId) -> bool {
         StatementKind::Destructure { source, parts, .. } => {
             *source == local || parts.iter().any(|(_, part)| *part == local)
         }
+        StatementKind::WriteOut { value, .. } => {
+            matches!(value, Operand::Move(place, _) if rooted(place))
+        }
         _ => false,
     }
 }
@@ -5476,6 +5678,16 @@ fn terminator_changes(terminator: &TerminatorKind, local: LocalId) -> bool {
                 || arguments
                     .iter()
                     .any(|argument| matches!(argument, Operand::Move(place, _) if rooted(place)))
+        }
+        TerminatorKind::ProtectedCall {
+            captures,
+            result_slot,
+            return_slot,
+            ..
+        } => {
+            captures.iter().any(rooted)
+                || *result_slot == Some(local)
+                || *return_slot == Some(local)
         }
         TerminatorKind::Drop { place, .. } => rooted(place),
         TerminatorKind::Remembered { destination, .. } => rooted(destination),
@@ -5656,7 +5868,18 @@ fn simply_stable(
         return false;
     }
     let exposed = body.blocks.iter().any(|(_, data)| {
-        data.statements
+        matches!(
+            &data.terminator.kind,
+            TerminatorKind::ProtectedCall {
+                captures,
+                result_slot,
+                return_slot,
+                ..
+            } if captures.iter().any(|place| place.local == root)
+                || *result_slot == Some(root)
+                || *return_slot == Some(root)
+        ) || data
+            .statements
             .iter()
             .any(|statement| match &statement.kind {
                 StatementKind::Assign(_, rvalue) => match &**rvalue {
@@ -6235,6 +6458,11 @@ pub fn callee_hold_function_locals(body: &Body) -> Vec<bool> {
                         states[holder.0 as usize] |= BIT_INELIGIBLE;
                     }
                 }
+                StatementKind::WriteOut { value, .. } => {
+                    visit_operand(value, &mut |local, _| {
+                        states[local.0 as usize] |= BIT_INELIGIBLE;
+                    });
+                }
                 StatementKind::StorageLive(_)
                 | StatementKind::StorageDead(_)
                 | StatementKind::GroupStart(_)
@@ -6267,6 +6495,22 @@ pub fn callee_hold_function_locals(body: &Body) -> Vec<bool> {
                     } else {
                         states[place.local.0 as usize] |= BIT_INELIGIBLE;
                     }
+                }
+            }
+            TerminatorKind::ProtectedCall {
+                captures,
+                result_slot,
+                return_slot,
+                ..
+            } => {
+                for capture in captures {
+                    states[capture.local.0 as usize] |= BIT_INELIGIBLE;
+                }
+                if let Some(slot) = result_slot {
+                    states[slot.0 as usize] |= BIT_INELIGIBLE;
+                }
+                if let Some(slot) = return_slot {
+                    states[slot.0 as usize] |= BIT_INELIGIBLE;
                 }
             }
             TerminatorKind::Drop { place, .. } => {
@@ -6339,6 +6583,17 @@ pub(crate) fn check_function_values(file: &MirFile, body: &Body) -> Vec<String> 
     let mut violations = Vec::new();
     for (block, data) in body.blocks.iter() {
         for (index, statement) in data.statements.iter().enumerate() {
+            if let StatementKind::WriteOut { value, .. } = &statement.kind {
+                if let Some(local) = value.place().and_then(direct_local) {
+                    if is_unpromoted_fn(local) {
+                        violations.push(format!(
+                            "bb{}[{}]: writes the lent, frame, or borrowing function value _{} to a try out-slot without a promoting share",
+                            block.0, index, local.0
+                        ));
+                    }
+                }
+                continue;
+            }
             let StatementKind::Assign(place, rvalue) = &statement.kind else {
                 continue;
             };
@@ -7092,6 +7347,8 @@ mod tests {
             owned_arguments: OwnedParameters::None,
             caller_location: false,
             written_signature: None,
+            try_result_type: None,
+            try_return_type: None,
             span: Span::default(),
         });
         (file, fn_ty, closure_id)

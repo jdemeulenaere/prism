@@ -210,6 +210,20 @@ impl Builder<'_> {
                         MirCapture::Owned(Operand::Copy(place, capture.span))
                     }
                     TreeCaptureMode::Moved => {
+                        if capture.projections.is_empty() {
+                            if let Some(&cap) = self.move_captures.get(&capture.local) {
+                                let ty = self.place_type(&place);
+                                let tmp = self.new_temporary(ty, capture.span);
+                                self.assign(
+                                    Place::local(tmp),
+                                    Rvalue::TakeNullable(Place::local(cap)),
+                                    capture.span,
+                                );
+                                let operand = Operand::Move(Place::local(tmp), capture.span);
+                                self.record_operand_moved(&operand);
+                                return MirCapture::Owned(operand);
+                            }
+                        }
                         let operand = Operand::Move(place, capture.span);
                         self.record_operand_moved(&operand);
                         MirCapture::Owned(operand)

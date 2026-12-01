@@ -539,6 +539,22 @@ fn erase_expression(expression: &mut Expr) {
             }
         }
         ExprKind::Throw(value) => erase_expression(value),
+        ExprKind::Try {
+            body,
+            catches,
+            finally,
+        } => {
+            erase_block(body);
+            for clause in catches {
+                erase(&mut clause.name_span);
+                erase_type(&mut clause.ty);
+                erase_block(&mut clause.body);
+                erase(&mut clause.span);
+            }
+            if let Some(finally_block) = finally {
+                erase_block(finally_block);
+            }
+        }
         ExprKind::Closure {
             params,
             arrow,

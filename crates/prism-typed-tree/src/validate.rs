@@ -1212,6 +1212,58 @@ impl Validator<'_> {
                     }
                 }
             }
+            ExpressionKind::Try {
+                body,
+                catches,
+                finally,
+            } => {
+                if self.error_free && catches.is_empty() && finally.is_none() {
+                    self.report(format!("try {} has neither catch nor finally", id.0));
+                }
+                self.expression(*body);
+                if ty != Type::Unit {
+                    self.expect_type(*body, &ty, "try body");
+                } else {
+                    self.expect_discarded(*body, "try body");
+                }
+                for clause in catches.clone() {
+                    self.check_local(clause.local);
+                    if self.error_free {
+                        if let Some(local) = self.body.locals.get(clause.local) {
+                            if local.mutable {
+                                self.report(format!(
+                                    "try {} catch parameter {} is mutable",
+                                    id.0, clause.local
+                                ));
+                            }
+                            if local.ty != clause.ty {
+                                self.report(format!(
+                                    "try {} catch parameter {} has type {}, expected {}",
+                                    id.0, clause.local, local.ty, clause.ty
+                                ));
+                            }
+                        }
+                        if matches!(clause.ty, Type::Parameter(_))
+                            || !self.types.is_throwable_type(&clause.ty)
+                        {
+                            self.report(format!(
+                                "try {} catch parameter {} has non-Throwable type {}",
+                                id.0, clause.local, clause.ty
+                            ));
+                        }
+                    }
+                    self.expression(clause.body);
+                    if ty != Type::Unit {
+                        self.expect_type(clause.body, &ty, "catch body");
+                    } else {
+                        self.expect_discarded(clause.body, "catch body");
+                    }
+                }
+                if let Some(finally) = *finally {
+                    self.expression(finally);
+                    self.expect_discarded(finally, "finally body");
+                }
+            }
             ExpressionKind::Break { target } | ExpressionKind::Continue { target } => {
                 match target {
                     Some(target) if !self.loops.contains(target) => {
@@ -1725,6 +1777,11 @@ impl Validator<'_> {
                 for pattern in &branch.patterns {
                     declared.extend(pattern.bindings().into_iter().map(|(local, _)| local));
                 }
+            }
+        }
+        if let ExpressionKind::Try { catches, .. } = &expression.kind {
+            for clause in catches {
+                declared.insert(clause.local);
             }
         }
         let mut statements = Vec::new();

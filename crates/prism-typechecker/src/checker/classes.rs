@@ -3445,7 +3445,8 @@ impl TypeChecker {
             }
             ExprKind::Unary { expr, .. }
             | ExprKind::TypeTest { expr, .. }
-            | ExprKind::Cast { expr, .. } => self.reject_object_reads(expr, id, parameters),
+            | ExprKind::Cast { expr, .. }
+            | ExprKind::Throw(expr) => self.reject_object_reads(expr, id, parameters),
             ExprKind::MemberAccess { target, .. } => {
                 self.reject_object_reads(target, id, parameters)
             }
@@ -3471,6 +3472,29 @@ impl TypeChecker {
                     if let prism_ast::TemplatePart::Expression(part) = part {
                         self.reject_object_reads(part, id, parameters);
                     }
+                }
+            }
+            ExprKind::Try {
+                body,
+                catches,
+                finally,
+            } => {
+                let mut check_block = |block: &prism_ast::Block| {
+                    for stmt in &block.statements {
+                        if let prism_ast::StatementKind::Expression(e) = &stmt.kind {
+                            self.reject_object_reads(e, id, parameters);
+                        }
+                    }
+                    if let Some(tail) = &block.tail {
+                        self.reject_object_reads(tail, id, parameters);
+                    }
+                };
+                check_block(body);
+                for clause in catches {
+                    check_block(&clause.body);
+                }
+                if let Some(finally) = finally {
+                    check_block(finally);
                 }
             }
             _ => {}

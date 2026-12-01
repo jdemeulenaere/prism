@@ -119,6 +119,7 @@ pub(super) enum RegionKind {
     Elvis,
     SafeCall,
     Loop,
+    Try,
 }
 
 /// What a builder of a composable body knows of its regions: the marks of its typed body, the

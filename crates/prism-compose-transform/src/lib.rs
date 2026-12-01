@@ -132,7 +132,9 @@ impl BodyKeys {
                     }
                     None => keys.bodies[parent.index()].clone(),
                 },
-                BodyOwner::Restart { function: parent } => keys.bodies[parent.index()].clone(),
+                BodyOwner::Restart { function: parent } | BodyOwner::Try { parent, .. } => {
+                    keys.bodies[parent.index()].clone()
+                }
             };
             let mut regions = Vec::with_capacity(body.groups.len());
             for (_, region) in body.groups.iter() {

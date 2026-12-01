@@ -456,6 +456,8 @@ pub enum BodyKind {
     /// A restart function, whose contract also covers its composable's (D8 of
     /// `compose-hot-reload`, adopted by `compose-transform`).
     Restart,
+    /// An outlined `try` body (`exceptions-surface`, D3).
+    Try,
 }
 
 impl BodyKind {
@@ -467,6 +469,7 @@ impl BodyKind {
             BodyOwner::Default { .. } => BodyKind::Default,
             BodyOwner::Closure { .. } => BodyKind::Closure,
             BodyOwner::Restart { .. } => BodyKind::Restart,
+            BodyOwner::Try { .. } => BodyKind::Try,
         }
     }
 
@@ -479,6 +482,7 @@ impl BodyKind {
             BodyKind::Closure => 5,
             BodyKind::Restart => 6,
             // 7 was the retired root content adapter (D13 of `compose-library-in-prism`).
+            BodyKind::Try => 8,
         }
     }
 }
@@ -545,6 +549,30 @@ pub fn slot_contract(
             Some(EnvironmentKind::Frame) => 2,
             Some(EnvironmentKind::Allocated) => 4,
         });
+    } else if body.owner.is_try() {
+        hasher.write_u8(u8::from(body.caller_location));
+        hasher.write_u64(body.capture_count as u64);
+        for index in 0..body.capture_count {
+            let local = LocalId((body.argument_count + 1 + index) as u32);
+            hasher.write_u8(match body.capture_modes.get(index) {
+                Some(CaptureMode::Shared) => 1,
+                Some(CaptureMode::Mutable) => 2,
+                Some(CaptureMode::Owned) => 3,
+                Some(CaptureMode::Pointer) => 4,
+                None => 0,
+            });
+            hasher.write_hash(&fingerprints.fingerprint(&body.locals[local].ty));
+            hasher.write_str(body.locals[local].name.as_deref().unwrap_or(""));
+        }
+        for slot in [&body.try_result_type, &body.try_return_type] {
+            match slot {
+                Some(ty) => {
+                    hasher.write_u8(1);
+                    hasher.write_hash(&fingerprints.fingerprint(ty));
+                }
+                None => hasher.write_u8(0),
+            }
+        }
     }
     hasher.finish()
 }

@@ -143,6 +143,9 @@ pub(crate) fn location_events(
                         });
                     }
                 }
+                StatementKind::WriteOut { value, .. } => {
+                    operand_events(file, body, value, &mut events);
+                }
             }
         }
         None => {
@@ -226,6 +229,20 @@ pub(crate) fn location_events(
                 // Composed MIR is never borrow-checked; a slot read writes its destination.
                 TerminatorKind::Remembered { destination, .. } => {
                     destination_events(destination, span, &mut events)
+                }
+                TerminatorKind::ProtectedCall {
+                    body: callee,
+                    captures,
+                    ..
+                } => {
+                    let modes = &file.bodies[*callee].capture_modes;
+                    for (index, place) in captures.iter().enumerate() {
+                        let kind = match modes.get(index) {
+                            Some(prism_mir::CaptureMode::Mutable) => AccessKind::MutableBorrow,
+                            _ => AccessKind::SharedBorrow,
+                        };
+                        access(&mut events, place, kind, span);
+                    }
                 }
                 TerminatorKind::Goto(_) | TerminatorKind::Unreachable => {}
             }
@@ -355,6 +372,13 @@ fn rvalue_events(
                 };
                 access(events, place, kind, span);
             }
+        }
+        Rvalue::TryResult | Rvalue::CaughtError => {}
+        Rvalue::ErrorMatches(place, _) | Rvalue::ErrorIsFatal(place) => {
+            access(events, place, AccessKind::Read, span);
+        }
+        Rvalue::TakeNullable(place) => {
+            access(events, place, AccessKind::Write, span);
         }
     }
 }

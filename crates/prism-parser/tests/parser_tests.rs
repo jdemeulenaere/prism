@@ -2077,4 +2077,81 @@ mod tests {
         assert!(parse_source("fun f() { throw }").is_err());
         assert!(parse_source("fun f() { throw\nval x = 1 }").is_err());
     }
+
+    /// syntax: "Try expression assignment", "Try, catch and finally take blocks",
+    /// "Try with catch and finally", "Bare try rejected".
+    #[test]
+    fn try_catch_finally_parsing() {
+        let stmts = block_stmts(
+            "fun f(): Int {\n\
+                val a = try { a() } catch (e: IllegalStateException) { b() } catch (e: Exception) { c() } finally { d() }\n\
+                try { work() } finally { cleanup() }\n\
+                try {\n\
+                    1\n\
+                }\n\
+                catch (_: Exception) {\n\
+                    2\n\
+                }\n\
+            }",
+        );
+        assert_eq!(stmts.len(), 3);
+        let StatementKind::Local { initializer, .. } = &stmts[0].kind else {
+            panic!("Expected local decl");
+        };
+        let ExprKind::Try {
+            body,
+            catches,
+            finally,
+        } = &initializer.kind
+        else {
+            panic!("Expected Try expression, got {:?}", initializer.kind);
+        };
+        assert!(body.tail.is_some());
+        assert_eq!(catches.len(), 2);
+        assert_eq!(catches[0].name, "e");
+        assert_eq!(catches[1].name, "e");
+        assert!(finally.is_some());
+
+        // `try { work() } finally { cleanup() }` has zero catches and a finally block.
+        let ExprKind::Try {
+            catches, finally, ..
+        } = &expr_of(&stmts[1]).kind
+        else {
+            panic!("Expected Try statement");
+        };
+        assert!(catches.is_empty());
+        assert!(finally.is_some());
+
+        // Braces parse as blocks (with tail `1` and `2`), not closures.
+        let ExprKind::Try {
+            body,
+            catches,
+            finally,
+        } = &expr_of(&stmts[2]).kind
+        else {
+            panic!("Expected Try expression");
+        };
+        assert!(matches!(
+            body.tail.as_deref().map(|e| &e.kind),
+            Some(ExprKind::Literal(Literal::Int(1)))
+        ));
+        assert_eq!(catches[0].name, "_");
+        assert!(matches!(
+            catches[0].body.tail.as_deref().map(|e| &e.kind),
+            Some(ExprKind::Literal(Literal::Int(2)))
+        ));
+        assert!(finally.is_none());
+
+        // Bare `try { 1 }` with neither `catch` nor `finally` is rejected (`E2001`).
+        let err = parse_source("fun main() { try { 1 } }").unwrap_err();
+        assert!(
+            err.message.contains("catch") && err.message.contains("finally"),
+            "unexpected error: {}",
+            err.message
+        );
+        // Untyped catch parameter is rejected.
+        assert!(parse_source("fun main() { try { 1 } catch (e) { 2 } }").is_err());
+        // Catch without braces is rejected.
+        assert!(parse_source("fun main() { try { 1 } catch (e: Exception) 2 }").is_err());
+    }
 }

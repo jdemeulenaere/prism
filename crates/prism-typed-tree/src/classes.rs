@@ -190,6 +190,11 @@ fn lower_body(body: &mut Body) {
                     }
                 }
             }
+            ExpressionKind::Try { catches, .. } => {
+                for clause in catches {
+                    lower(&mut clause.ty);
+                }
+            }
             _ => {}
         }
     }

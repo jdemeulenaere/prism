@@ -559,6 +559,55 @@ impl<'a> Pass<'a> {
                 self.raise_site();
                 self.state.reachable = false;
             }
+            ExpressionKind::Try {
+                body: try_body,
+                catches,
+                finally,
+            } => {
+                self.raise_site();
+                let before = self.state.clone();
+                self.expression(*try_body);
+                let try_state = self.state.clone();
+                let mut all_maybe = try_state.maybe.clone();
+                let mut all_escaped = try_state.escaped;
+                let mut joined = try_state.clone();
+                for clause in catches {
+                    self.state = State {
+                        reachable: before.reachable,
+                        definite: before.definite.clone(),
+                        maybe: before.maybe.clone(),
+                        escaped: before.escaped | try_state.escaped,
+                    };
+                    self.state.maybe.union(&try_state.maybe);
+                    self.expression(clause.body);
+                    all_maybe.union(&self.state.maybe);
+                    all_escaped |= self.state.escaped;
+                    self.join(joined, span);
+                    joined = self.state.clone();
+                }
+                self.state = joined;
+                if let Some(finally) = finally {
+                    let tc_state = self.state.clone();
+                    self.state = State {
+                        reachable: before.reachable,
+                        definite: before.definite.clone(),
+                        maybe: before.maybe.clone(),
+                        escaped: before.escaped | all_escaped,
+                    };
+                    self.state.maybe.union(&all_maybe);
+                    self.expression(*finally);
+                    let mut definite = tc_state.definite;
+                    definite.union(&self.state.definite);
+                    let mut maybe = tc_state.maybe;
+                    maybe.union(&self.state.maybe);
+                    self.state = State {
+                        reachable: tc_state.reachable && self.state.reachable,
+                        definite,
+                        maybe,
+                        escaped: tc_state.escaped | self.state.escaped,
+                    };
+                }
+            }
             ExpressionKind::Block {
                 statements, tail, ..
             } => {

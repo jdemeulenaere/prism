@@ -52,7 +52,12 @@ pub fn infer_capture_modes(file: &MirFile) -> CaptureModes {
     let mut closures: Vec<BodyId> = file
         .bodies
         .iter()
-        .filter(|(_, body)| matches!(body.owner, BodyOwner::Closure { .. }))
+        .filter(|(_, body)| {
+            matches!(
+                body.owner,
+                BodyOwner::Closure { .. } | BodyOwner::Try { .. }
+            )
+        })
         .map(|(id, _)| id)
         .collect();
     closures.reverse();
@@ -155,7 +160,8 @@ fn first_mutable_uses(file: &MirFile, known: &CaptureModes, id: BodyId) -> Vec<O
                     mutable: true,
                     place,
                     ..
-                } => record(place.local, statement.span),
+                }
+                | Rvalue::TakeNullable(place) => record(place.local, statement.span),
                 Rvalue::Closure {
                     body: nested,
                     captures,
@@ -171,8 +177,22 @@ fn first_mutable_uses(file: &MirFile, known: &CaptureModes, id: BodyId) -> Vec<O
                 _ => {}
             }
         }
-        if let TerminatorKind::Call { destination, .. } = &block.terminator.kind {
-            record(destination.local, block.terminator.span);
+        match &block.terminator.kind {
+            TerminatorKind::Call { destination, .. } => {
+                record(destination.local, block.terminator.span);
+            }
+            TerminatorKind::ProtectedCall {
+                body: nested,
+                captures,
+                ..
+            } => {
+                for (index, place) in captures.iter().enumerate() {
+                    if known.mode(*nested, index) == CaptureMode::Mutable {
+                        record(place.local, block.terminator.span);
+                    }
+                }
+            }
+            _ => {}
         }
     }
     uses

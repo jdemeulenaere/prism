@@ -20,6 +20,7 @@ mod iteration;
 mod pattern;
 mod place;
 mod scope;
+mod try_expr;
 
 use crate::mir::{
     BasicBlock, BlockId, Body, BodyId, BodyOwner, ClosureOrigin, ExternalDeclaration, GroupId,
@@ -411,6 +412,14 @@ pub(crate) struct Builder<'a> {
     return_block: Option<BlockId>,
     /// The number of closures lowered in this body, which names the next one (D3).
     closure_count: usize,
+    /// The number of outlined `try` bodies lowered in this body, which names the next one.
+    try_count: usize,
+    /// Active `try` outlining context when building a [`BodyOwner::Try`] body.
+    try_context: Option<try_expr::TryContext>,
+    /// In a [`BodyOwner::Try`] body, outer locals moved inside the body are passed via nullable
+    /// caller slots (`T?`) and taken atomically via [`Rvalue::TakeNullable`] (D3 of
+    /// `exceptions-surface`). Maps the typed-tree local to its `T?` capture local in this body.
+    move_captures: HashMap<prism_typed_tree::LocalId, LocalId>,
     /// The type parameters of the body's function.
     type_parameters: Vec<prism_typed_tree::TypeParameter>,
     /// The regions of a composable body (D6 of `compose-transform`).
@@ -473,6 +482,9 @@ impl<'a> Builder<'a> {
             preallocated: HashMap::new(),
             return_block: None,
             closure_count: 0,
+            try_count: 0,
+            try_context: None,
+            move_captures: HashMap::new(),
             type_parameters: Vec::new(),
             groups: Arena::new(),
             origin: None,
@@ -650,6 +662,8 @@ impl<'a> Builder<'a> {
             requests_instances: false,
             lent_locals: Vec::new(),
             owned_arguments,
+            try_result_type: None,
+            try_return_type: None,
             caller_location: self.caller_location,
             written_signature: None,
             span: self.span,

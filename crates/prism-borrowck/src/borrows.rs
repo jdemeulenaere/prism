@@ -240,6 +240,45 @@ impl BorrowSet {
                     _ => {}
                 }
             }
+            if !carriers.is_empty() {
+                if let prism_mir::TerminatorKind::ProtectedCall {
+                    body: callee,
+                    captures,
+                    result_slot,
+                    return_slot,
+                    ..
+                } = &data.terminator.kind
+                {
+                    let modes = &file.bodies[*callee].capture_modes;
+                    let may_export_loans = result_slot
+                        .is_some_and(|s| carrier_index[s.index()].is_some())
+                        || return_slot.is_some_and(|s| carrier_index[s.index()].is_some())
+                        || captures.iter().enumerate().any(|(i, place)| {
+                            modes.get(i) == Some(&CaptureMode::Mutable)
+                                && carrier_index[place.local.index()].is_some()
+                        });
+                    if may_export_loans {
+                        let location = Location::terminator(body, block);
+                        for (capture, place) in captures.iter().enumerate() {
+                            let mutable = modes.get(capture) == Some(&CaptureMode::Mutable);
+                            let (restricted, mutable) = restricted(place, mutable);
+                            let id = loans.alloc(Loan {
+                                place: restricted,
+                                mutable,
+                                location,
+                                span: data.terminator.span,
+                                kind: LoanKind::Capture {
+                                    closure: *callee,
+                                    index: capture,
+                                    pointer: false,
+                                },
+                                of_reference: is_reference(place),
+                            });
+                            by_location.entry(location).or_default().push(id);
+                        }
+                    }
+                }
+            }
         }
         let mut by_root = vec![Vec::new(); body.locals.len()];
         let mut mutable_by_root = vec![Vec::new(); body.locals.len()];

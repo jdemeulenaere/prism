@@ -147,7 +147,14 @@ pub(crate) fn moved_places(rvalue: &Rvalue) -> Vec<&Place> {
                 }
             }
         }
-        Rvalue::Borrow { .. } | Rvalue::Discriminant(_) | Rvalue::Share(_) => {}
+        Rvalue::Borrow { .. }
+        | Rvalue::Discriminant(_)
+        | Rvalue::Share(_)
+        | Rvalue::TryResult
+        | Rvalue::CaughtError
+        | Rvalue::ErrorMatches(..)
+        | Rvalue::ErrorIsFatal(_)
+        | Rvalue::TakeNullable(_) => {}
     }
     operands
         .into_iter()
@@ -210,6 +217,13 @@ pub(crate) fn crossing_locals(
                             pending.push(*target);
                         }
                     }
+                    StatementKind::WriteOut {
+                        value: Operand::Move(place, _),
+                        ..
+                    } => {
+                        pending.settle(place);
+                    }
+                    StatementKind::WriteOut { .. } => {}
                     _ => {}
                 }
             }
@@ -227,14 +241,21 @@ pub(crate) fn crossing_locals(
                     ..
                 } => {
                     // The callee owns what the call moves from the call on, but what it is
-                    // lent (a Prism parameter or the element of `WordArray.set`/`fill`): the
-                    // caller holds that across the call and releases it after (D4, D6 of
+                    // lent (a Prism parameter or the element of `WordArray.set`/`fill`) or
+                    // kept across an internal library call (`MaterializeError`, which keeps
+                    // the `RuntimeError` recorded while calling `materializeRuntimeError`):
+                    // the caller holds that across the call and releases it after (D4, D6 of
                     // `count-optimizer`).
                     let lends = prism_mir::counts::may_lend_arguments(callee);
+                    let keeps_across = matches!(
+                        callee,
+                        Callee::Builtin(prism_typed_tree::BuiltinFunction::MaterializeError)
+                    );
                     for (index, argument) in arguments.iter().enumerate() {
                         if let Operand::Move(place, _) = argument {
-                            if !(lends
-                                && prism_mir::counts::lends_argument(&terminator.kind, index))
+                            if !keeps_across
+                                && !(lends
+                                    && prism_mir::counts::lends_argument(&terminator.kind, index))
                             {
                                 pending.settle(place);
                             }
@@ -247,7 +268,7 @@ pub(crate) fn crossing_locals(
                     if raises {
                         pending.mark(&mut crossing);
                     }
-                    if lends {
+                    if lends || keeps_across {
                         for argument in arguments {
                             if let Operand::Move(place, _) = argument {
                                 pending.settle(place);

@@ -217,6 +217,30 @@ pub(crate) fn check_escapes(
             }
             continue;
         };
+        if let StatementKind::WriteOut { slot, value } = &statement.kind {
+            if let Some(place) = value.place() {
+                let ty = place.ty(body, &file.types);
+                if places::contains_function(&ty) {
+                    let state = cursor.seek(location);
+                    let items = flow.analysis.holds(state, place.local);
+                    let position = match slot {
+                        prism_mir::TryOutSlot::Result => "returned from a try block here",
+                        prism_mir::TryOutSlot::Return => "returned here",
+                    };
+                    escaped.extend(checker.loans(&items));
+                    let escaping = Value::Local(place.local);
+                    errors.extend(checker.escape(
+                        state,
+                        &items,
+                        &escaping,
+                        &ty,
+                        position,
+                        operand_span(value, statement.span),
+                    ));
+                }
+            }
+            continue;
+        }
         let StatementKind::Assign(destination, rvalue) = &statement.kind else {
             continue;
         };
@@ -441,9 +465,10 @@ impl Escapes<'_> {
     fn position(&self, destination: &Place) -> Option<&'static str> {
         if *destination == Place::return_place() {
             return Some(match self.body.owner {
-                BodyOwner::Function(_) | BodyOwner::Closure { .. } | BodyOwner::Restart { .. } => {
-                    "returned here"
-                }
+                BodyOwner::Function(_)
+                | BodyOwner::Closure { .. }
+                | BodyOwner::Restart { .. }
+                | BodyOwner::Try { .. } => "returned here",
                 BodyOwner::Value(_) => "assigned to a top-level value here",
                 BodyOwner::Default { .. } => "returned as a default value here",
             });

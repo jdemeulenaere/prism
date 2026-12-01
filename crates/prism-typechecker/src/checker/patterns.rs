@@ -1219,7 +1219,7 @@ impl TypeChecker {
     pub(super) fn check_take_apart_source(&mut self, expr: &Expr, what: &str) {
         let is_branch = matches!(
             expr.kind,
-            ExprKind::If { .. } | ExprKind::When { .. } | ExprKind::Block(_)
+            ExprKind::If { .. } | ExprKind::When { .. } | ExprKind::Try { .. } | ExprKind::Block(_)
         ) || matches!(
             expr.kind,
             ExprKind::Binary {

@@ -88,9 +88,12 @@ impl GenericRecord {
                     }
                     record
                 }
-                // A restart function belongs to the record of the body it belongs to, like its
-                // closures (D19 of `compose-transform`).
-                BodyOwner::Closure { parent, .. } | BodyOwner::Restart { function: parent } => {
+                // A restart function or outlined try body belongs to the record of the body it
+                // belongs to, like its closures (D19 of `compose-transform`, D3 of
+                // `exceptions-surface`).
+                BodyOwner::Closure { parent, .. }
+                | BodyOwner::Try { parent, .. }
+                | BodyOwner::Restart { function: parent } => {
                     let record = owners.get(parent.index()).copied().flatten();
                     if let Some(record) = record {
                         records[record].closures.push(body.clone());
@@ -173,8 +176,9 @@ impl GenericRecord {
 /// Renames the bodies `body` names, its closure parent and the closures it builds, by
 /// `numbers`.
 fn renumber_bodies(body: &mut Body, numbers: &HashMap<BodyId, BodyId>) {
-    if let BodyOwner::Closure { parent, .. } | BodyOwner::Restart { function: parent } =
-        &mut body.owner
+    if let BodyOwner::Closure { parent, .. }
+    | BodyOwner::Try { parent, .. }
+    | BodyOwner::Restart { function: parent } = &mut body.owner
     {
         *parent = numbers[parent];
     }
@@ -186,15 +190,18 @@ fn renumber_bodies(body: &mut Body, numbers: &HashMap<BodyId, BodyId>) {
                 }
             }
         }
+        if let TerminatorKind::ProtectedCall { body, .. } = &mut block.terminator.kind {
+            *body = numbers[body];
+        }
     }
 }
 
-/// The body a closure or restart function belongs to.
+/// The body a closure, outlined try body, or restart function belongs to.
 pub fn parent_of(owner: &BodyOwner) -> Option<BodyId> {
     match owner {
-        BodyOwner::Closure { parent, .. } | BodyOwner::Restart { function: parent } => {
-            Some(*parent)
-        }
+        BodyOwner::Closure { parent, .. }
+        | BodyOwner::Try { parent, .. }
+        | BodyOwner::Restart { function: parent } => Some(*parent),
         BodyOwner::Function(_) | BodyOwner::Value(_) | BodyOwner::Default { .. } => None,
     }
 }
@@ -205,6 +212,12 @@ pub fn mentioned_ids(body: &Body, ids: &mut Vec<NominalId>) {
     for (_, local) in body.locals.iter() {
         local.ty.collect_nominal_ids(ids);
     }
+    if let Some(ty) = &body.try_result_type {
+        ty.collect_nominal_ids(ids);
+    }
+    if let Some(ty) = &body.try_return_type {
+        ty.collect_nominal_ids(ids);
+    }
     let operand = |operand: &Operand, ids: &mut Vec<NominalId>| {
         if let Operand::Constant(Constant::Null(ty)) = operand {
             ty.collect_nominal_ids(ids);
@@ -212,6 +225,10 @@ pub fn mentioned_ids(body: &Body, ids: &mut Vec<NominalId>) {
     };
     for (_, block) in body.blocks.iter() {
         for statement in &block.statements {
+            if let StatementKind::WriteOut { value, .. } = &statement.kind {
+                operand(value, ids);
+                continue;
+            }
             let StatementKind::Assign(_, rvalue) = &statement.kind else {
                 continue;
             };
@@ -228,6 +245,9 @@ pub fn mentioned_ids(body: &Body, ids: &mut Vec<NominalId>) {
                 Rvalue::IsType(o, ty) => {
                     operand(o, ids);
                     ty.collect_nominal_ids(ids);
+                }
+                Rvalue::ErrorMatches(_, class) => {
+                    ids.push(class.clone());
                 }
                 Rvalue::Binary(_, left, right) | Rvalue::Bits(_, left, right) => {
                     operand(left, ids);
@@ -252,7 +272,11 @@ pub fn mentioned_ids(body: &Body, ids: &mut Vec<NominalId>) {
                 | Rvalue::Discriminant(_)
                 | Rvalue::Share(_)
                 | Rvalue::Closure { .. }
-                | Rvalue::Template(_) => {}
+                | Rvalue::Template(_)
+                | Rvalue::TryResult
+                | Rvalue::CaughtError
+                | Rvalue::ErrorIsFatal(_)
+                | Rvalue::TakeNullable(_) => {}
             }
         }
         if let TerminatorKind::Call {

@@ -267,6 +267,11 @@ impl Builder<'_> {
                 branches,
                 exhaustive,
             } => self.lower_when(destination, *subject, branches, *exhaustive, &ty, span),
+            ExpressionKind::Try {
+                body,
+                catches,
+                finally,
+            } => self.lower_try(destination, *body, catches, *finally, &ty, span),
             ExpressionKind::Break { target } => self.lower_break(*target, span),
             ExpressionKind::Continue { target } => self.lower_continue(*target, span),
             ExpressionKind::Closure { .. } => {
@@ -460,7 +465,18 @@ impl Builder<'_> {
         let ty = expression.ty.clone();
         match &expression.kind {
             ExpressionKind::Literal(literal) => Operand::Constant(Self::constant(literal, &ty)),
-            ExpressionKind::Move { place } => Operand::Move(self.place(*place), span),
+            ExpressionKind::Move { place } => {
+                if let Some(cap) = self.move_capture_for(*place) {
+                    let tmp = self.new_temporary(ty, span);
+                    self.assign(
+                        Place::local(tmp),
+                        Rvalue::TakeNullable(Place::local(cap)),
+                        span,
+                    );
+                    return Operand::Move(Place::local(tmp), span);
+                }
+                Operand::Move(self.place(*place), span)
+            }
             ExpressionKind::Copy { place } => {
                 let place = *place;
                 if let Some(operand) = self.borrowed_cast_read(place, &ty, span) {
@@ -734,6 +750,15 @@ impl Builder<'_> {
             }
             ExpressionKind::Return { value } => value.is_some_and(|value| self.may_write(value)),
             ExpressionKind::Throw { value } => self.may_write(*value),
+            ExpressionKind::Try {
+                body,
+                catches,
+                finally,
+            } => {
+                self.may_write(*body)
+                    || catches.iter().any(|c| self.may_write(c.body))
+                    || finally.is_some_and(|f| self.may_write(f))
+            }
         }
     }
 
@@ -1071,6 +1096,10 @@ impl Builder<'_> {
     /// `return`: the value into the return place, then the exit of every scope but the
     /// arguments', then a jump to the return block.
     fn lower_return(&mut self, value: Option<ExpressionId>, span: Span) {
+        if self.try_context.is_some() {
+            self.lower_try_return(value, span);
+            return;
+        }
         match value {
             Some(value) => self.expression_into(Some(&Place::return_place()), value),
             None => self.assign_unit(&Place::return_place(), span),
@@ -1247,7 +1276,17 @@ impl Builder<'_> {
         );
         let locals = self.declare_branch_locals(&[pattern], &ty, whole);
         self.mark_branch_locals(&locals, true, span);
-        let place = self.place(value);
+        let place = if let Some(cap) = self.move_capture_for(value) {
+            let tmp = self.new_temporary(ty.clone(), span);
+            self.assign(
+                Place::local(tmp),
+                Rvalue::TakeNullable(Place::local(cap)),
+                span,
+            );
+            Place::local(tmp)
+        } else {
+            self.place(value)
+        };
         self.bind_copies_and_borrows(&place, &ty, pattern, span);
         let move_span = self.first_move_span(pattern).unwrap_or(span);
         let temporaries = locals.temporaries[0].clone();
@@ -1378,6 +1417,34 @@ impl Builder<'_> {
     /// or operator, that write is at the target's span too, so a write while borrowed points at
     /// the variable (D6 of `borrowck-exclusivity`).
     fn lower_assign(&mut self, target: ExpressionId, value: ExpressionId, span: Span) {
+        if let Some(cap) = self.move_capture_for(target) {
+            let target_ty = self.expression(target).ty.clone();
+            let value_span = self.expression(value).span;
+            let tmp = self.new_temporary(target_ty.clone(), value_span);
+            self.expression_into(Some(&Place::local(tmp)), value);
+            if self.current.is_none() {
+                return;
+            }
+            let cap_ty = self.local_type(cap).clone();
+            if self.needs_drop(&cap_ty) {
+                self.emit_drop(Place::local(cap), span);
+            }
+            if self.current.is_none() {
+                return;
+            }
+            let op = if self.is_copy(&target_ty) {
+                Operand::Copy(Place::local(tmp), value_span)
+            } else {
+                Operand::Move(Place::local(tmp), value_span)
+            };
+            let rv = if cap_ty == target_ty {
+                Rvalue::Use(op)
+            } else {
+                Rvalue::WrapNullable(op)
+            };
+            self.assign(Place::local(cap), rv, span);
+            return;
+        }
         let target_expression = self.expression(target);
         let (target_ty, target_span) = (target_expression.ty.clone(), target_expression.span);
         if !self.needs_drop(&target_ty) && self.is_binding(target) {

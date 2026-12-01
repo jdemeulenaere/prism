@@ -54,6 +54,8 @@ pub fn region_key(parent: u64, step: &GroupStep) -> u64 {
         GroupStep::SafeCall { ordinal } => ("safe call", ordinal, 0),
         GroupStep::Loop { ordinal } => ("loop", ordinal, 0),
         GroupStep::WhenTests { ordinal } => ("when tests", ordinal, 0),
+        GroupStep::Catch { ordinal, clause } => ("catch", ordinal, clause),
+        GroupStep::Finally { ordinal } => ("finally", ordinal, 0),
     };
     hasher.text(kind);
     hasher.word(u64::from(ordinal));

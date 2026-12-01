@@ -27,10 +27,6 @@ const SKIPPED_SAMPLES: &[(&str, &str)] = &[
         "Kotlin's imports, which name declarations where a Prism import names a file (D-013)",
     ),
     (
-        "calc.prism",
-        "`sealed interface` (interfaces-and-inheritance)",
-    ),
-    (
         "chat.kt",
         "Kotlin's imports, which name declarations where a Prism import names a file (D-013)",
     ),

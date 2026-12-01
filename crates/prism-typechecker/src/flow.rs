@@ -1077,6 +1077,181 @@ impl Scoped {
         self.absorb(branch);
         self.lambda_depth -= 1;
     }
+
+    /// Finds the newest non-dead write of `root` in `target_scope`, returning its index plus one.
+    fn newest_write_in(&mut self, root: u32, target_scope: u32) -> u32 {
+        let mut current = self.root_state(root).top;
+        while current != 0 {
+            let write = &self.writes[current as usize - 1];
+            let (scope, below) = (write.scope, write.below);
+            let scope = self.find(scope);
+            if scope == target_scope {
+                return current;
+            }
+            if self.state[scope as usize] != State::Dead && scope != target_scope {
+                // Keep scanning past other `Aside` scopes only until we pass `target_scope`,
+                // stopping at an open scope below all aside scopes.
+                if self.state[scope as usize] == State::Open {
+                    break;
+                }
+            }
+            current = below;
+        }
+        0
+    }
+
+    /// Finds the newest non-dead entry of `path` in `target_scope`, returning its index plus one.
+    fn newest_entry_in(&mut self, path: PathId, target_scope: u32) -> u32 {
+        let mut current = self.top[path.0 as usize];
+        while current != 0 {
+            let entry = &self.entries[current as usize - 1];
+            let (scope, below) = (entry.scope, entry.below);
+            let scope = self.find(scope);
+            if scope == target_scope {
+                return current;
+            }
+            if self.state[scope as usize] == State::Open {
+                break;
+            }
+            current = below;
+        }
+        0
+    }
+
+    fn apply_fact(&mut self, paths: &Paths, path: PathId, fact: Fact, depth: u32) {
+        let usable = self.usable_entry(paths, path);
+        let fixed = paths.is_fixed(paths.root_of(path));
+        let base = match usable {
+            0 => None,
+            usable => {
+                let entry = &self.entries[usable as usize - 1];
+                (fixed || entry.loop_depth >= depth)
+                    .then_some((entry.fact.clone(), entry.loop_depth))
+            }
+        };
+        let (fact, depth) = match base {
+            Some((base, _)) if base.implies(&fact) => return,
+            Some((base, base_depth)) => (base.and(&fact), base_depth.min(depth)),
+            None => (fact, depth),
+        };
+        self.write(paths, path, fact, depth);
+    }
+
+    /// Combines the joined `try`+`catch` branch `tc` with a `finally` block `fin` checked inside
+    /// `env` (the pre-`try` state with `try`+`catch` writes invalidated), applying the sequential
+    /// result into the enclosing scope.
+    fn finish_finally(
+        &mut self,
+        paths: &Paths,
+        tc: Option<ScopedBranch>,
+        tc_exits: bool,
+        env: ScopedBranch,
+        fin: ScopedBranch,
+    ) {
+        let (facts_env, writes_env) = (self.find(env.facts), self.find(env.writes));
+        let (facts_fin, writes_fin) = (self.find(fin.facts), self.find(fin.writes));
+        if tc_exits || fin.exits {
+            let lambda_depth = self.lambda_depth;
+            if let Some(tc) = tc {
+                if !tc.exits {
+                    let (facts_tc, writes_tc) = (self.find(tc.facts), self.find(tc.writes));
+                    self.state[facts_tc as usize] = State::Dead;
+                    self.state[writes_tc as usize] = State::Dead;
+                    let list = std::mem::take(&mut self.first[writes_tc as usize]);
+                    if let Some(innermost) = self.loops.last_mut() {
+                        if innermost.lambda_depth == lambda_depth {
+                            innermost.kept = Self::concat(&mut self.cells, innermost.kept, list);
+                        }
+                    }
+                }
+            }
+            self.state[facts_env as usize] = State::Dead;
+            self.state[writes_env as usize] = State::Dead;
+            if !fin.exits {
+                self.state[facts_fin as usize] = State::Dead;
+                self.state[writes_fin as usize] = State::Dead;
+                let list = std::mem::take(&mut self.first[writes_fin as usize]);
+                if let Some(innermost) = self.loops.last_mut() {
+                    if innermost.lambda_depth == lambda_depth {
+                        innermost.kept = Self::concat(&mut self.cells, innermost.kept, list);
+                    }
+                }
+            }
+            self.mark_exit();
+            return;
+        }
+
+        // Collect `fin`'s own writes and surviving facts before killing `fin` and `env`.
+        self.joins += 1;
+        let listing = self.joins;
+        let mut fin_writes = Vec::new();
+        let mut cell = self.first[writes_fin as usize].head;
+        while cell != 0 {
+            let (write, next) = self.cells[cell as usize - 1];
+            cell = next;
+            let root = self.writes[write as usize].root;
+            if self.roots[root as usize].listed == listing {
+                continue;
+            }
+            self.roots[root as usize].listed = listing;
+            let newest = self.newest_write_in(root, writes_fin);
+            if newest != 0 {
+                let w = &self.writes[newest as usize - 1];
+                fin_writes.push((root, w.span, w.epoch));
+            }
+        }
+        let mut fin_facts = Vec::new();
+        for list in [
+            self.first[facts_fin as usize],
+            self.second[facts_fin as usize],
+        ] {
+            let mut cell = list.head;
+            while cell != 0 {
+                let (entry, next) = self.cells[cell as usize - 1];
+                cell = next;
+                let path = self.entries[entry as usize].path;
+                if self.examined[path.0 as usize] == listing {
+                    continue;
+                }
+                self.examined[path.0 as usize] = listing;
+                let newest = self.newest_entry_in(path, facts_fin);
+                if newest == 0 {
+                    continue;
+                }
+                let root = paths.root_of(path);
+                let end_epoch =
+                    if let Some(&(_, _, epoch)) = fin_writes.iter().find(|&&(r, _, _)| r == root) {
+                        epoch
+                    } else {
+                        let env_w = self.newest_write_in(root, writes_env);
+                        if env_w != 0 {
+                            self.writes[env_w as usize - 1].epoch
+                        } else {
+                            self.epoch(root)
+                        }
+                    };
+                let e = &self.entries[newest as usize - 1];
+                if e.epoch == end_epoch {
+                    fin_facts.push((path, e.fact.clone(), e.loop_depth));
+                }
+            }
+        }
+
+        self.state[facts_fin as usize] = State::Dead;
+        self.state[writes_fin as usize] = State::Dead;
+        self.state[facts_env as usize] = State::Dead;
+        self.state[writes_env as usize] = State::Dead;
+
+        if let Some(tc) = tc {
+            self.keep(tc);
+        }
+        for &(root, span, _) in &fin_writes {
+            self.new_epoch(root, span);
+        }
+        for (path, fact, depth) in fin_facts {
+            self.apply_fact(paths, path, fact, depth);
+        }
+    }
 }
 
 // --- The reference implementation
@@ -1329,6 +1504,84 @@ impl Reference {
         self.absorb(paths, frame);
         self.lambda_depth -= 1;
     }
+
+    fn apply_fact(&mut self, paths: &Paths, path: PathId, fact: Fact, depth: u32) {
+        let fixed = paths.is_fixed(paths.root_of(path));
+        let origin = self.fresh();
+        let top = self.top();
+        let base = top
+            .facts
+            .get(&path)
+            .filter(|known| fixed || known.loop_depth >= depth);
+        let (fact, depth) = match base {
+            Some(base) if base.fact.implies(&fact) => return,
+            Some(base) => (base.fact.and(&fact), base.loop_depth.min(depth)),
+            None => (fact, depth),
+        };
+        top.facts.insert(
+            path,
+            ReferenceFact {
+                fact,
+                loop_depth: depth,
+                origin,
+            },
+        );
+    }
+
+    fn finish_finally(
+        &mut self,
+        paths: &Paths,
+        tc: Option<Frame>,
+        tc_exits: bool,
+        env: Frame,
+        fin: Frame,
+    ) {
+        if tc_exits || fin.exits {
+            let lambda_depth = self.lambda_depth;
+            if let Some(tc) = tc {
+                if !tc.exits {
+                    if let Some(innermost) = self.loops.last_mut() {
+                        if innermost.lambda_depth == lambda_depth {
+                            innermost.kept.extend(&tc.assigned);
+                        }
+                    }
+                }
+            }
+            if !fin.exits {
+                if let Some(innermost) = self.loops.last_mut() {
+                    if innermost.lambda_depth == lambda_depth {
+                        innermost.kept.extend(&fin.assigned);
+                    }
+                }
+            }
+            self.mark_exit();
+            return;
+        }
+
+        let mut fin_writes = fin.assigned;
+        fin_writes.sort_unstable();
+        fin_writes.dedup();
+
+        let fin_facts: Vec<(PathId, ReferenceFact)> = fin
+            .facts
+            .into_iter()
+            .filter(|(path, rf)| env.facts.get(path).map(|e| e.origin) != Some(rf.origin))
+            .collect();
+
+        if let Some(tc) = tc {
+            self.keep(tc);
+        }
+        for root in fin_writes {
+            let version = self.fresh();
+            let top = self.top();
+            top.facts.retain(|path, _| paths.root_of(*path) != root);
+            top.versions.insert(root, version);
+            top.assigned.push(root);
+        }
+        for (path, rf) in fin_facts {
+            self.apply_fact(paths, path, rf.fact, rf.loop_depth);
+        }
+    }
 }
 
 // --- What the checker holds
@@ -1409,6 +1662,9 @@ pub(crate) struct FlowFacts {
     /// a body that tests nothing never opens it, so the pass allocates nothing for it (D23).
     /// `None` once the first path has its id.
     unopened: Option<bool>,
+    /// Active write logs for enclosing `try` (and `try`+`catch` before `finally`) regions:
+    /// empty when outside any `try`, so bodies without `try` pay nothing.
+    write_logs: Vec<Vec<(LocalId, Span)>>,
 }
 
 impl Default for FlowFacts {
@@ -1436,6 +1692,7 @@ impl FlowFacts {
             lambda_assigned: HashMap::new(),
             pending: Vec::new(),
             unopened: Some(false),
+            write_logs: Vec::new(),
         }
     }
 
@@ -2060,10 +2317,79 @@ impl FlowFacts {
         }
     }
 
+    /// Starts recording all local assignments (including inside exiting branches) until the
+    /// matching [`Self::pop_write_log`]. Used by `try`/`catch`/`finally`.
+    pub(crate) fn push_write_log(&mut self) {
+        self.write_logs.push(Vec::new());
+    }
+
+    /// Stops recording local assignments and returns the writes recorded since the matching
+    /// [`Self::push_write_log`].
+    pub(crate) fn pop_write_log(&mut self) -> Vec<(LocalId, Span)> {
+        self.write_logs
+            .pop()
+            .expect("internal error: pop_write_log without matching push_write_log")
+    }
+
+    /// Invalidates pre-existing facts for every binding in `writes` in the current scope
+    /// without re-recording into outer write logs or `lambda_assigned`.
+    pub(crate) fn replay_writes(&mut self, writes: &[(LocalId, Span)]) {
+        if self.is_idle() || writes.is_empty() {
+            return;
+        }
+        let mut seen = Vec::new();
+        for &(local, span) in writes {
+            if seen.contains(&local) {
+                continue;
+            }
+            seen.push(local);
+            let Some(path) = self.paths.local(local) else {
+                continue;
+            };
+            let root = self.paths.root_of(path);
+            self.scoped.assigned(root, span);
+            if let Some(reference) = &mut self.reference {
+                reference.assigned(&self.paths, root);
+            }
+        }
+    }
+
+    /// Combines `tc` (joined `try`+`catch` branch) with `fin` (`finally` checked inside `env`),
+    /// leaving the enclosing scope with the post-`finally` facts and writes.
+    pub(crate) fn finish_finally(&mut self, tc: Branch, env: Branch, fin: Branch) {
+        if self.is_idle() {
+            if tc.exits || fin.exits {
+                self.mark_exit();
+            }
+            return;
+        }
+        let tc_exits = tc.exits;
+        let env = self.realized(env);
+        let fin = self.realized(fin);
+        if let (Some(env_s), Some(fin_s)) = (env.scoped, fin.scoped) {
+            self.scoped
+                .finish_finally(&self.paths, tc.scoped, tc_exits, env_s, fin_s);
+        }
+        if let (Some(reference), Some(env_r), Some(fin_r)) =
+            (&mut self.reference, env.reference, fin.reference)
+        {
+            reference.finish_finally(
+                &self.paths,
+                tc.reference.map(|b| *b),
+                tc_exits,
+                *env_r,
+                *fin_r,
+            );
+        }
+    }
+
     /// Says that the binding `local` is assigned, or that what it holds may be replaced through
     /// it, at `span` (D5, D17): every fact of a path that starts at it ends. `in_lambda` says
     /// that a lambda the binding is declared outside of does it (D7).
     pub(crate) fn assigned(&mut self, local: LocalId, span: Span, in_lambda: bool) {
+        for log in &mut self.write_logs {
+            log.push((local, span));
+        }
         if in_lambda {
             self.lambda_assigned.entry(local).or_insert(span);
         }
@@ -2105,6 +2431,7 @@ impl FlowFacts {
             && (self.unopened.is_some() || self.scoped.open.len() == 1)
             && self.scoped.loops.is_empty()
             && self.scoped.lambda_depth == 0
+            && self.write_logs.is_empty()
     }
 
     /// The differential test (D13): the two implementations agree, or this is a bug in one of

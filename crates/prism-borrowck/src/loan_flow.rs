@@ -444,7 +444,12 @@ impl<'a> LoanFlow<'a> {
             | Rvalue::IsType(..)
             | Rvalue::Discriminant(_)
             | Rvalue::Aggregate(..)
-            | Rvalue::Template(_) => Vec::new(),
+            | Rvalue::Template(_)
+            | Rvalue::TryResult
+            | Rvalue::CaughtError
+            | Rvalue::ErrorMatches(..)
+            | Rvalue::ErrorIsFatal(_)
+            | Rvalue::TakeNullable(_) => Vec::new(),
         };
         if matches!(
             rvalue,
@@ -676,7 +681,14 @@ fn rvalue_operands(rvalue: &Rvalue) -> Vec<&Operand> {
                 Capture::Borrowed(_) | Capture::Pointer(_) => None,
             })
             .collect(),
-        Rvalue::Borrow { .. } | Rvalue::Discriminant(_) | Rvalue::Share(_) => Vec::new(),
+        Rvalue::Borrow { .. }
+        | Rvalue::Discriminant(_)
+        | Rvalue::Share(_)
+        | Rvalue::TryResult
+        | Rvalue::CaughtError
+        | Rvalue::ErrorMatches(..)
+        | Rvalue::ErrorIsFatal(_)
+        | Rvalue::TakeNullable(_) => Vec::new(),
     }
 }
 
@@ -696,6 +708,7 @@ impl Analysis for LoanFlow<'_> {
 
     fn apply_statement(&self, state: &mut Holdings, statement: &Statement, location: Location) {
         match &statement.kind {
+            StatementKind::Assign(_, rvalue) if matches!(rvalue.as_ref(), Rvalue::TryResult) => {}
             StatementKind::Assign(destination, rvalue) => {
                 let items = self.rvalue_items(state, rvalue, location);
                 let writes = match rvalue.as_ref() {
@@ -768,19 +781,82 @@ impl Analysis for LoanFlow<'_> {
                     self.write(state, &Place::local(*target), &items);
                 }
             }
+            StatementKind::WriteOut { value, .. } => {
+                for local in self.moved_locals(std::iter::once(value)) {
+                    self.clear(state, local);
+                }
+            }
         }
         self.prune(state, location);
     }
 
     fn apply_terminator(&self, state: &mut Holdings, terminator: &Terminator, location: Location) {
-        self.apply_call(state, terminator);
+        self.apply_call(state, terminator, location);
         self.prune(state, location);
     }
 }
 
 impl LoanFlow<'_> {
-    /// The effect of a call terminator.
-    fn apply_call(&self, state: &mut Holdings, terminator: &Terminator) {
+    /// The effect of a call or protected-call terminator.
+    fn apply_call(&self, state: &mut Holdings, terminator: &Terminator, location: Location) {
+        if let TerminatorKind::ProtectedCall {
+            body: callee,
+            captures,
+            result_slot,
+            return_slot,
+            ..
+        } = &terminator.kind
+        {
+            let loans = self.borrows.loans_at(location);
+            let per_capture: Vec<Vec<usize>> = captures
+                .iter()
+                .enumerate()
+                .map(|(index, place)| {
+                    let mut items = self.held(state, place.local);
+                    if let Some(loan) = loans.get(index) {
+                        items.push(loan.index());
+                    }
+                    items
+                })
+                .collect();
+            let modes = &self.file.bodies[*callee].capture_modes;
+            for (index, place) in captures.iter().enumerate() {
+                if modes.get(index) != Some(&prism_mir::CaptureMode::Mutable) {
+                    continue;
+                }
+                let mut others: Vec<usize> = per_capture
+                    .iter()
+                    .enumerate()
+                    .filter(|(other, _)| *other != index)
+                    .flat_map(|(_, items)| items.iter().copied())
+                    .collect();
+                others.sort_unstable();
+                others.dedup();
+                let others = self.fitting(others, &self.written_type(place));
+                let mut receivers = vec![place.local];
+                receivers.extend(self.referents(&self.held(state, place.local), true));
+                for receiver in receivers {
+                    self.give(state, receiver, &others);
+                }
+            }
+            let wants_result = result_slot.is_some_and(|s| self.borrows.carrier(s).is_some());
+            let wants_return = return_slot.is_some_and(|s| self.borrows.carrier(s).is_some());
+            if wants_result || wants_return {
+                let mut all_items: Vec<usize> = per_capture
+                    .iter()
+                    .flat_map(|items| items.iter().copied())
+                    .collect();
+                all_items.sort_unstable();
+                all_items.dedup();
+                if let Some(slot) = result_slot.filter(|_| wants_result) {
+                    self.write(state, &Place::local(slot), &all_items);
+                }
+                if let Some(slot) = return_slot.filter(|_| wants_return) {
+                    self.write(state, &Place::local(slot), &all_items);
+                }
+            }
+            return;
+        }
         if let TerminatorKind::Call {
             callee,
             arguments,

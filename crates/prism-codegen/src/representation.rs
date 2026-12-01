@@ -172,6 +172,15 @@ pub fn function_value_signature(
     signature
 }
 
+/// The machine signature of an outlined [`prism_mir::BodyOwner::Try`] body (`exceptions-surface`,
+/// D3): the flat pointer environment first, optional `@TrackCaller` location second, returning
+/// the `Int` exit tag.
+pub fn try_signature(body: &Body, call_conv: CallConv, pointer: MachineType) -> Signature {
+    let mut signature = body_signature(body, call_conv, pointer);
+    signature.params.insert(0, AbiParam::new(pointer));
+    signature
+}
+
 /// Whether a kept value of `ty` is a reference, or a nullable of one, kept as its address and
 /// compared by it (D8 of `composable-arguments-outlive`).
 pub fn is_identity_type(ty: &Type) -> bool {

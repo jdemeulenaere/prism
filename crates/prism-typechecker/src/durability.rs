@@ -555,6 +555,13 @@ impl Walk<'_> {
                 }
                 Ok(())
             }
+            ExpressionKind::Try { body, catches, .. } => {
+                self.value_origin(*body)?;
+                for clause in catches {
+                    self.value_origin(clause.body)?;
+                }
+                Ok(())
+            }
             ExpressionKind::Block { tail, .. } => match tail {
                 Some(tail) => self.value_origin(*tail),
                 None => Ok(()),
@@ -780,6 +787,13 @@ impl Walk<'_> {
             ExpressionKind::When { branches, .. } => {
                 for branch in branches {
                     self.held(branch.body)?;
+                }
+                Ok(())
+            }
+            ExpressionKind::Try { body, catches, .. } => {
+                self.held(*body)?;
+                for clause in catches {
+                    self.held(clause.body)?;
                 }
                 Ok(())
             }
@@ -1160,6 +1174,20 @@ impl Walk<'_> {
                         self.expression(guard);
                     }
                     self.expression(branch.body);
+                }
+            }
+            ExpressionKind::Try {
+                body: try_body,
+                catches,
+                finally,
+            } => {
+                self.expression(*try_body);
+                for clause in catches {
+                    self.declared_in[clause.local.0 as usize] = self.context().id;
+                    self.expression(clause.body);
+                }
+                if let Some(finally) = finally {
+                    self.expression(*finally);
                 }
             }
             kind => {

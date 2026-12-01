@@ -448,6 +448,23 @@ impl FreeNames<'_> {
                 }
             }
             ExprKind::Throw(value) => self.expression(value),
+            ExprKind::Try {
+                body,
+                catches,
+                finally,
+            } => {
+                self.block(body);
+                for clause in catches {
+                    let name = clause.name.clone();
+                    self.scoped(|walk| {
+                        walk.bind(&name);
+                        walk.block(&mut clause.body);
+                    });
+                }
+                if let Some(finally) = finally {
+                    self.block(finally);
+                }
+            }
             ExprKind::Closure {
                 params,
                 arrow,

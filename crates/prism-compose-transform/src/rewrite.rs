@@ -794,10 +794,29 @@ impl<'a> Rewriter<'a> {
                 }
             }
             kind => {
-                if let TerminatorKind::Call { destination, .. } = &kind {
-                    if let Some(local) = destination.as_local() {
-                        self.sources.remove(&local);
+                match &kind {
+                    TerminatorKind::Call { destination, .. } => {
+                        if let Some(local) = destination.as_local() {
+                            self.sources.remove(&local);
+                        }
                     }
+                    TerminatorKind::ProtectedCall {
+                        captures,
+                        result_slot,
+                        return_slot,
+                        ..
+                    } => {
+                        for capture in captures {
+                            self.sources.remove(&capture.local);
+                        }
+                        if let Some(slot) = result_slot {
+                            self.sources.remove(slot);
+                        }
+                        if let Some(slot) = return_slot {
+                            self.sources.remove(slot);
+                        }
+                    }
+                    _ => {}
                 }
                 self.terminate(kind, span)
             }
@@ -1569,7 +1588,11 @@ pub(crate) fn renumber_locals(body: &mut Body, first: usize, by: usize) {
                         }
                         Rvalue::Borrow { place: p, .. }
                         | Rvalue::Discriminant(p)
-                        | Rvalue::Share(p) => place(p, &shift),
+                        | Rvalue::Share(p)
+                        | Rvalue::ErrorMatches(p, _)
+                        | Rvalue::ErrorIsFatal(p)
+                        | Rvalue::TakeNullable(p) => place(p, &shift),
+                        Rvalue::TryResult | Rvalue::CaughtError => {}
                         Rvalue::Aggregate(_, operands) => {
                             operands.iter_mut().for_each(|o| operand(o, &shift))
                         }
@@ -1627,6 +1650,7 @@ pub(crate) fn renumber_locals(body: &mut Body, first: usize, by: usize) {
                         shift(end);
                     }
                 }
+                StatementKind::WriteOut { value, .. } => operand(value, &shift),
             }
         }
         match &mut block.terminator.kind {
@@ -1642,6 +1666,22 @@ pub(crate) fn renumber_locals(body: &mut Body, first: usize, by: usize) {
                 }
                 arguments.iter_mut().for_each(|o| operand(o, &shift));
                 place(destination, &shift);
+            }
+            TerminatorKind::ProtectedCall {
+                captures,
+                result_slot,
+                return_slot,
+                ..
+            } => {
+                for capture in captures {
+                    place(capture, &shift);
+                }
+                if let Some(slot) = result_slot {
+                    shift(slot);
+                }
+                if let Some(slot) = return_slot {
+                    shift(slot);
+                }
             }
             TerminatorKind::Drop { place: p, .. } => place(p, &shift),
             TerminatorKind::Remembered {

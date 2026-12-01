@@ -206,6 +206,8 @@ mod tests {
             owned_arguments: crate::OwnedParameters::None,
             caller_location: false,
             written_signature: None,
+            try_result_type: None,
+            try_return_type: None,
             span: Span::dummy(),
         }
     }

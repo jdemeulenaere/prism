@@ -141,9 +141,15 @@ impl Builder<'_> {
     /// Emits the drops and storage markers of the scope at `index`, in reverse creation order,
     /// at the span of the jump `jump` that leaves it, or at its exit span without one.
     pub(super) fn exit_scope(&mut self, index: usize, jump: Option<Span>) {
-        let span = jump.unwrap_or(self.scopes[index].exit);
-        let locals = self.scopes[index].locals.clone();
-        for scoped in locals.iter().rev() {
+        let scope = self.scopes[index].clone();
+        self.exit_scope_data(&scope, jump);
+    }
+
+    /// Emits the drops and storage markers of `scope`, in reverse creation order, at `jump` or
+    /// `scope.exit`.
+    pub(super) fn exit_scope_data(&mut self, scope: &Scope, jump: Option<Span>) {
+        let span = jump.unwrap_or(scope.exit);
+        for scoped in scope.locals.iter().rev() {
             if let Some(access) = scoped.access {
                 self.end_access_record(access, span);
             }
@@ -158,7 +164,7 @@ impl Builder<'_> {
             }
         }
         // A region ends after what was created in it is dropped.
-        if let Some(group) = self.scopes[index].region {
+        if let Some(group) = scope.region {
             self.push_statement(StatementKind::GroupEnd(group), span);
         }
     }
@@ -431,7 +437,13 @@ impl Builder<'_> {
                     }
                 }
             }
-            Rvalue::Borrow { .. } | Rvalue::Discriminant(_) => {}
+            Rvalue::Borrow { .. }
+            | Rvalue::Discriminant(_)
+            | Rvalue::TryResult
+            | Rvalue::CaughtError
+            | Rvalue::ErrorMatches(..)
+            | Rvalue::ErrorIsFatal(_)
+            | Rvalue::TakeNullable(_) => {}
         }
     }
 

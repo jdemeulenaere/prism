@@ -2316,5 +2316,25 @@ fn hash_expr_span_free(expr: &Expr, hasher: &mut DeterministicHasher) {
             hasher.write_u8(38);
             hash_expr_span_free(value, hasher);
         }
+        ExprKind::Try {
+            body,
+            catches,
+            finally,
+        } => {
+            hasher.write_u8(39);
+            hash_block_span_free(body, hasher);
+            hasher.write_u64(catches.len() as u64);
+            for clause in catches {
+                hasher.write_str(&clause.name);
+                hasher.write_str(&clause.ty.to_string());
+                hash_block_span_free(&clause.body, hasher);
+            }
+            if let Some(finally) = finally {
+                hasher.write_u8(1);
+                hash_block_span_free(finally, hasher);
+            } else {
+                hasher.write_u8(0);
+            }
+        }
     }
 }

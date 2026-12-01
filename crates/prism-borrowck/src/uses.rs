@@ -74,6 +74,7 @@ pub fn statement_effects(statement: &Statement) -> Vec<PlaceEffect> {
                 effects.push(PlaceEffect::Use(Place::local(*record), UseKind::Used, span));
             }
         }
+        StatementKind::WriteOut { value, .. } => operand_effects(value, &mut effects),
     }
     effects
 }
@@ -98,6 +99,11 @@ pub fn terminator_effects(terminator: &Terminator) -> Vec<PlaceEffect> {
                 operand_effects(argument, &mut effects);
             }
             destination_effects(destination, span, &mut effects);
+        }
+        TerminatorKind::ProtectedCall { captures, .. } => {
+            for capture in captures {
+                use_place(capture, UseKind::Captured, span, &mut effects);
+            }
         }
         TerminatorKind::Remembered {
             composer,
@@ -191,6 +197,14 @@ fn rvalue_effects(rvalue: &Rvalue, span: Span, effects: &mut Vec<PlaceEffect>) {
                     Capture::Owned(Operand::Constant(_)) => {}
                 }
             }
+        }
+        Rvalue::TryResult | Rvalue::CaughtError => {}
+        Rvalue::ErrorMatches(place, _) | Rvalue::ErrorIsFatal(place) => {
+            use_place(place, UseKind::Used, span, effects)
+        }
+        Rvalue::TakeNullable(place) => {
+            use_place(place, UseKind::Used, span, effects);
+            effects.push(PlaceEffect::Move(place.clone(), span));
         }
     }
 }

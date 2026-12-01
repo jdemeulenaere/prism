@@ -4,7 +4,7 @@
 use crate::mir::{
     AggregateKind, BasicBlock, BitOperator, BlockId, Body, BodyId, Callee, Capture, CaptureMode,
     Constant, LocalId, LocalKind, MirFile, MirPhase, Operand, Place, Projection, Rvalue,
-    StatementKind, TemplatePart, TerminatorKind,
+    StatementKind, TemplatePart, TerminatorKind, TryOutSlot,
 };
 use crate::types::{needs_drop, projection_type};
 use prism_typed_tree::{
@@ -128,9 +128,46 @@ impl Validator<'_> {
         if first.kind != LocalKind::Return {
             self.report("_0 is not the return place".to_string());
         }
-        let is_closure = body.owner.is_closure();
-        if body.capture_count > 0 && !is_closure {
+        let has_captures = body.owner.is_closure() || body.owner.is_try();
+        if body.capture_count > 0 && !has_captures {
             self.report(format!("{} captures outside a closure", body.capture_count));
+        }
+        if body.owner.is_try() {
+            if body.return_type() != &Type::Int {
+                self.report(format!(
+                    "try body returns {}, expected Int exit tag",
+                    body.return_type()
+                ));
+            }
+            let expected_args = usize::from(body.caller_location);
+            if body.argument_count != expected_args {
+                self.report(format!(
+                    "try body has {} arguments, expected {}",
+                    body.argument_count, expected_args
+                ));
+            }
+            for (slot_name, ty) in [
+                ("try_result_type", &body.try_result_type),
+                ("try_return_type", &body.try_return_type),
+            ] {
+                if let Some(ty) = ty {
+                    for parameter in foreign_parameters(ty, &body.type_parameters) {
+                        self.report(format!(
+                            "{} mentions type parameter {}, which the body does not declare",
+                            slot_name, parameter
+                        ));
+                    }
+                }
+            }
+            if body
+                .capture_modes
+                .iter()
+                .any(|m| matches!(m, CaptureMode::Owned | CaptureMode::Pointer))
+            {
+                self.report("a try body owns or pointer-captures a local".to_string());
+            }
+        } else if body.try_result_type.is_some() || body.try_return_type.is_some() {
+            self.report("try_result_type or try_return_type outside a try body".to_string());
         }
         if let Some(parent) = crate::record::parent_of(&body.owner) {
             if parent >= id {
@@ -610,6 +647,26 @@ impl Validator<'_> {
                         self.access_record(*end, &at);
                     }
                 }
+                StatementKind::WriteOut { slot, value } => {
+                    if !self.body.owner.is_try() {
+                        self.report(format!("{} writes an out-slot outside a try body", at));
+                    } else {
+                        let expected = match slot {
+                            TryOutSlot::Result => self.body.try_result_type.clone(),
+                            TryOutSlot::Return => self.body.try_return_type.clone(),
+                        };
+                        let found = self.operand_type(value, &at);
+                        match expected {
+                            Some(expected) => {
+                                self.expect(found, &expected, &format!("{} write_out", at));
+                            }
+                            None => self.report(format!(
+                                "{} writes {:?} out-slot, which the try body does not have",
+                                at, slot
+                            )),
+                        }
+                    }
+                }
             }
         }
         let at = format!("bb{}[terminator]", block.0);
@@ -834,8 +891,116 @@ impl Validator<'_> {
                                     at, ty
                                 ));
                             }
+                        } else if *builtin == BuiltinFunction::MaterializeError {
+                            if arguments.len() != 1 || !type_arguments.is_empty() {
+                                self.report(format!(
+                                    "{} calls builtin materializeError with a wrong shape",
+                                    at
+                                ));
+                            }
+                            if !matches!(ty, Type::Rc(_)) || !self.types.is_object_reference(&ty) {
+                                self.report(format!(
+                                    "{} materializeError destination has type {}, expected a class object",
+                                    at, ty
+                                ));
+                            }
+                        } else if *builtin == BuiltinFunction::ReRaise {
+                            if arguments.len() != 1 || !type_arguments.is_empty() {
+                                self.report(format!(
+                                    "{} calls builtin reRaise with a wrong shape",
+                                    at
+                                ));
+                            }
+                            if ty != Type::Nothing {
+                                self.report(format!(
+                                    "{} reRaise destination has type {}, expected Nothing",
+                                    at, ty
+                                ));
+                            }
                         }
                     }
+                }
+            }
+            TerminatorKind::ProtectedCall {
+                body,
+                captures,
+                result_slot,
+                return_slot,
+                exits,
+                ..
+            } => {
+                let found_captures: Vec<Option<Type>> = captures
+                    .iter()
+                    .map(|place| self.place_type(place, &at))
+                    .collect();
+                let found_result = result_slot.and_then(|s| self.place_type(&Place::local(s), &at));
+                let found_return = return_slot.and_then(|s| self.place_type(&Place::local(s), &at));
+                for (i, (tag, _)) in exits.iter().enumerate() {
+                    if *tag == 0 {
+                        self.report(format!("{} has exit tag 0", at));
+                    }
+                    if exits[..i].iter().any(|(prev, _)| prev == tag) {
+                        self.report(format!("{} has duplicate exit tag {}", at, tag));
+                    }
+                }
+                match self.file.bodies.get(*body) {
+                    Some(callee) if callee.owner.is_try() => {
+                        if callee.capture_count != captures.len() {
+                            self.report(format!(
+                                "{} captures {} places for a try body with {} captures",
+                                at,
+                                captures.len(),
+                                callee.capture_count
+                            ));
+                        }
+                        for (index, found) in found_captures.iter().enumerate() {
+                            let local = LocalId((callee.argument_count + 1 + index) as u32);
+                            if let (Some(found), Some(declared)) = (found, callee.locals.get(local))
+                            {
+                                if found != &declared.ty {
+                                    self.report(format!(
+                                        "{} captures a {} for try capture _{} of type {}",
+                                        at, found, local.0, declared.ty
+                                    ));
+                                }
+                            }
+                        }
+                        match (&found_result, &callee.try_result_type) {
+                            (Some(found), Some(expected)) => {
+                                self.expect(
+                                    Some(found.clone()),
+                                    expected,
+                                    &format!("{} result_slot", at),
+                                );
+                            }
+                            (None, None) => {}
+                            _ if result_slot.is_some() != callee.try_result_type.is_some() => {
+                                self.report(format!(
+                                    "{} result_slot presence does not match try body",
+                                    at
+                                ));
+                            }
+                            _ => {}
+                        }
+                        match (&found_return, &callee.try_return_type) {
+                            (Some(found), Some(expected)) => {
+                                self.expect(
+                                    Some(found.clone()),
+                                    expected,
+                                    &format!("{} return_slot", at),
+                                );
+                            }
+                            (None, None) => {}
+                            _ if return_slot.is_some() != callee.try_return_type.is_some() => {
+                                self.report(format!(
+                                    "{} return_slot presence does not match try body",
+                                    at
+                                ));
+                            }
+                            _ => {}
+                        }
+                    }
+                    _ => self.report(format!("{} calls non-try body {}", at, body.0)),
                 }
             }
             TerminatorKind::Drop { place, target } => {
@@ -1018,6 +1183,7 @@ impl Validator<'_> {
                 | StatementKind::StorageDead(_)
                 | StatementKind::GroupStart(_)
                 | StatementKind::GroupEnd(_) => {}
+                StatementKind::WriteOut { value, .. } => used_by_operand(value, &mut used),
                 access => used_by_access(access, &mut used),
             }
             self.check_no_drop_flag(&used, &at);
@@ -1042,6 +1208,22 @@ impl Validator<'_> {
                     used_by_operand(argument, &mut used);
                 }
                 used_by_place(destination, &mut used);
+            }
+            TerminatorKind::ProtectedCall {
+                captures,
+                result_slot,
+                return_slot,
+                ..
+            } => {
+                for capture in captures {
+                    used_by_place(capture, &mut used);
+                }
+                if let Some(slot) = result_slot {
+                    used.push(*slot);
+                }
+                if let Some(slot) = return_slot {
+                    used.push(*slot);
+                }
             }
             TerminatorKind::Drop { place, .. } => used_by_place(place, &mut used),
             TerminatorKind::Remembered {
@@ -1470,6 +1652,26 @@ impl Validator<'_> {
                     _ => self.report(format!("{} builds a closure of body {}", at, body.0)),
                 }
             }
+            Rvalue::TryResult => {}
+            Rvalue::CaughtError => {
+                self.expect(Some(Type::Any), ty, &what);
+            }
+            Rvalue::ErrorMatches(place, _) | Rvalue::ErrorIsFatal(place) => {
+                let found = self.place_type(place, at);
+                self.expect(found, &Type::Any, &format!("{} error", at));
+                self.expect(Some(Type::Bool), ty, &what);
+            }
+            Rvalue::TakeNullable(place) => {
+                if let Some(found) = self.place_type(place, at) {
+                    if let Type::Nullable(inner) = &found {
+                        if &found != ty {
+                            self.expect(Some(inner.as_ref().clone()), ty, &what);
+                        }
+                    } else {
+                        self.report(format!("{} takes from non-nullable {}", at, found));
+                    }
+                }
+            }
         }
     }
 
@@ -1563,6 +1765,7 @@ impl Validator<'_> {
                         used.extend(parts.iter().map(|(_, target)| *target));
                     }
                     StatementKind::GroupStart(_) | StatementKind::GroupEnd(_) => {}
+                    StatementKind::WriteOut { value, .. } => used_by_operand(value, &mut used),
                     access => used_by_access(access, &mut used),
                 }
                 self.check_live(&used, &must, &at);
@@ -1584,6 +1787,22 @@ impl Validator<'_> {
                         used_by_operand(argument, &mut used);
                     }
                     used_by_place(destination, &mut used);
+                }
+                TerminatorKind::ProtectedCall {
+                    captures,
+                    result_slot,
+                    return_slot,
+                    ..
+                } => {
+                    for capture in captures {
+                        used_by_place(capture, &mut used);
+                    }
+                    if let Some(slot) = result_slot {
+                        used.push(*slot);
+                    }
+                    if let Some(slot) = return_slot {
+                        used.push(*slot);
+                    }
                 }
                 TerminatorKind::Drop { place, .. } => used_by_place(place, &mut used),
                 TerminatorKind::Remembered {
@@ -1691,6 +1910,10 @@ fn used_by_rvalue(rvalue: &Rvalue, used: &mut Vec<LocalId>) {
                 used_by_operand(operand, used);
             }
         }
+        Rvalue::TryResult | Rvalue::CaughtError => {}
+        Rvalue::ErrorMatches(place, _)
+        | Rvalue::ErrorIsFatal(place)
+        | Rvalue::TakeNullable(place) => used_by_place(place, used),
     }
 }
 

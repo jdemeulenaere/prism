@@ -1065,6 +1065,8 @@ impl Codec for BuiltinFunction {
             BuiltinFunction::FunctionHash => 89,
             BuiltinFunction::FunctionEquals => 90,
             BuiltinFunction::Throw => 91,
+            BuiltinFunction::MaterializeError => 92,
+            BuiltinFunction::ReRaise => 93,
         });
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -1118,6 +1120,8 @@ impl Codec for BuiltinFunction {
             89 => BuiltinFunction::FunctionHash,
             90 => BuiltinFunction::FunctionEquals,
             91 => BuiltinFunction::Throw,
+            92 => BuiltinFunction::MaterializeError,
+            93 => BuiltinFunction::ReRaise,
             _ => return None,
         })
     }
@@ -1261,6 +1265,11 @@ impl Codec for BodyOwner {
                 encoder.u8(4);
                 function.encode(encoder);
             }
+            BodyOwner::Try { parent, index } => {
+                encoder.u8(6);
+                parent.encode(encoder);
+                index.encode(encoder);
+            }
         }
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -1279,6 +1288,26 @@ impl Codec for BodyOwner {
             4 => BodyOwner::Restart {
                 function: decoder.decode()?,
             },
+            6 => BodyOwner::Try {
+                parent: decoder.decode()?,
+                index: decoder.decode()?,
+            },
+            _ => return None,
+        })
+    }
+}
+
+impl Codec for crate::mir::TryOutSlot {
+    fn encode(&self, encoder: &mut Encoder) {
+        encoder.u8(match self {
+            crate::mir::TryOutSlot::Result => 0,
+            crate::mir::TryOutSlot::Return => 1,
+        });
+    }
+    fn decode(decoder: &mut Decoder) -> Option<Self> {
+        Some(match decoder.u8()? {
+            0 => crate::mir::TryOutSlot::Result,
+            1 => crate::mir::TryOutSlot::Return,
             _ => return None,
         })
     }
@@ -1778,6 +1807,21 @@ impl Codec for Rvalue {
                 encoder.u8(16);
                 place.encode(encoder);
             }
+            Rvalue::TryResult => encoder.u8(18),
+            Rvalue::CaughtError => encoder.u8(19),
+            Rvalue::ErrorMatches(place, class) => {
+                encoder.u8(20);
+                place.encode(encoder);
+                class.encode(encoder);
+            }
+            Rvalue::ErrorIsFatal(place) => {
+                encoder.u8(21);
+                place.encode(encoder);
+            }
+            Rvalue::TakeNullable(place) => {
+                encoder.u8(22);
+                place.encode(encoder);
+            }
         }
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -1807,6 +1851,11 @@ impl Codec for Rvalue {
             15 => Rvalue::IsType(decoder.decode()?, decoder.decode()?),
             16 => Rvalue::Share(decoder.decode()?),
             17 => Rvalue::Convert(decoder.decode()?),
+            18 => Rvalue::TryResult,
+            19 => Rvalue::CaughtError,
+            20 => Rvalue::ErrorMatches(decoder.decode()?, decoder.decode()?),
+            21 => Rvalue::ErrorIsFatal(decoder.decode()?),
+            22 => Rvalue::TakeNullable(decoder.decode()?),
             _ => return None,
         })
     }
@@ -2015,6 +2064,11 @@ impl Codec for StatementKind {
                 property.encode(encoder);
                 class.encode(encoder);
             }
+            StatementKind::WriteOut { slot, value } => {
+                encoder.u8(12);
+                slot.encode(encoder);
+                value.encode(encoder);
+            }
         }
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -2051,6 +2105,10 @@ impl Codec for StatementKind {
                 property: decoder.decode()?,
                 class: decoder.decode()?,
             },
+            12 => StatementKind::WriteOut {
+                slot: decoder.decode()?,
+                value: decoder.decode()?,
+            },
             _ => return None,
         })
     }
@@ -2068,6 +2126,8 @@ impl Codec for crate::mir::GroupStep {
             GroupStep::SafeCall { ordinal } => (5, ordinal, 0),
             GroupStep::Loop { ordinal } => (6, ordinal, 0),
             GroupStep::WhenTests { ordinal } => (7, ordinal, 0),
+            GroupStep::Catch { ordinal, clause } => (8, ordinal, clause),
+            GroupStep::Finally { ordinal } => (9, ordinal, 0),
         };
         encoder.u8(tag);
         encoder.u32(ordinal);
@@ -2087,6 +2147,11 @@ impl Codec for crate::mir::GroupStep {
             5 => GroupStep::SafeCall { ordinal },
             6 => GroupStep::Loop { ordinal },
             7 => GroupStep::WhenTests { ordinal },
+            8 => GroupStep::Catch {
+                ordinal,
+                clause: branch,
+            },
+            9 => GroupStep::Finally { ordinal },
             _ => return None,
         })
     }
@@ -2324,6 +2389,24 @@ impl Codec for TerminatorKind {
                 found.encode(encoder);
                 missing.encode(encoder);
             }
+            TerminatorKind::ProtectedCall {
+                body,
+                captures,
+                result_slot,
+                return_slot,
+                normal,
+                exits,
+                on_error,
+            } => {
+                encoder.u8(7);
+                body.encode(encoder);
+                captures.encode(encoder);
+                result_slot.encode(encoder);
+                return_slot.encode(encoder);
+                normal.encode(encoder);
+                exits.encode(encoder);
+                on_error.encode(encoder);
+            }
         }
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -2358,6 +2441,15 @@ impl Codec for TerminatorKind {
                 destination: decoder.decode()?,
                 found: decoder.decode()?,
                 missing: decoder.decode()?,
+            },
+            7 => TerminatorKind::ProtectedCall {
+                body: decoder.decode()?,
+                captures: decoder.decode()?,
+                result_slot: decoder.decode()?,
+                return_slot: decoder.decode()?,
+                normal: decoder.decode()?,
+                exits: decoder.decode()?,
+                on_error: decoder.decode()?,
             },
             _ => return None,
         })
@@ -2418,11 +2510,17 @@ impl Codec for Body {
             requests_instances: _,
             lent_locals: _,
             owned_arguments,
+            try_result_type,
+            try_return_type,
             caller_location,
             written_signature,
             span,
         } = self;
         owner.encode(encoder);
+        if owner.is_try() {
+            try_result_type.encode(encoder);
+            try_return_type.encode(encoder);
+        }
         is_compose.encode(encoder);
         type_parameters.encode(encoder);
         type_arguments.encode(encoder);
@@ -2443,8 +2541,14 @@ impl Codec for Body {
         span.encode(encoder);
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
+        let owner: BodyOwner = decoder.decode()?;
+        let (try_result_type, try_return_type) = if owner.is_try() {
+            (decoder.decode()?, decoder.decode()?)
+        } else {
+            (None, None)
+        };
         let mut body = Body {
-            owner: decoder.decode()?,
+            owner,
             is_compose: decoder.decode()?,
             type_parameters: decoder.decode()?,
             type_arguments: decoder.decode()?,
@@ -2463,6 +2567,8 @@ impl Codec for Body {
             lent_locals: Vec::new(),
             caller_location: decoder.decode()?,
             owned_arguments: decoder.decode()?,
+            try_result_type,
+            try_return_type,
             written_signature: decoder.decode()?,
             span: decoder.decode()?,
         };

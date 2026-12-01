@@ -3323,6 +3323,7 @@ impl Parser {
             TokenKind::When => self.parse_when(),
             TokenKind::Return => self.parse_return(),
             TokenKind::Throw => self.parse_throw(),
+            TokenKind::Try => self.parse_try(),
             TokenKind::Break | TokenKind::Continue => Ok(self.parse_jump()),
 
             TokenKind::While | TokenKind::Do | TokenKind::For => Err(ParseError::new(
@@ -3617,6 +3618,7 @@ impl Parser {
                 | TokenKind::When
                 | TokenKind::Return
                 | TokenKind::Throw
+                | TokenKind::Try
                 | TokenKind::Break
                 | TokenKind::Continue
                 | TokenKind::Annotation { .. }
@@ -4929,6 +4931,63 @@ impl Parser {
         let value = self.parse_expr(Precedence::Lowest)?;
         let span = start.merge(value.span);
         Ok(Expr::new(ExprKind::Throw(Box::new(value)), span))
+    }
+
+    fn parse_try(&mut self) -> Result<Expr, ParseError> {
+        let start = self.expect(TokenKind::Try)?.span;
+        let body = self.parse_block_expr()?;
+        let mut catches = Vec::new();
+        let mut end_span = body.span;
+
+        while self.peek_kind() == &TokenKind::Catch {
+            let catch_start = self.bump().span;
+            self.expect(TokenKind::LParen)?;
+            let (name, name_span, ty) = self.with_newlines(false, |p| {
+                let (name, name_span) = p.expect_ident()?;
+                p.expect(TokenKind::Colon)?;
+                let ty = p.parse_type()?;
+                if p.peek_kind() == &TokenKind::Comma {
+                    p.bump();
+                }
+                Ok((name, name_span, ty))
+            })?;
+            self.expect(TokenKind::RParen)?;
+            let catch_body = self.parse_block_expr()?;
+            let clause_span = catch_start.merge(catch_body.span);
+            end_span = catch_body.span;
+            catches.push(CatchClause {
+                name,
+                name_span,
+                ty,
+                body: catch_body,
+                span: clause_span,
+            });
+        }
+
+        let finally = if self.peek_kind() == &TokenKind::Finally {
+            self.bump();
+            let finally_body = self.parse_block_expr()?;
+            end_span = finally_body.span;
+            Some(Box::new(finally_body))
+        } else {
+            None
+        };
+
+        if catches.is_empty() && finally.is_none() {
+            return Err(ParseError::new(
+                "A 'try' expression must have at least one 'catch' or 'finally' clause",
+                start.merge(end_span),
+            ));
+        }
+
+        Ok(Expr::new(
+            ExprKind::Try {
+                body: Box::new(body),
+                catches,
+                finally,
+            },
+            start.merge(end_span),
+        ))
     }
 
     fn parse_local_var(&mut self) -> Result<Statement, ParseError> {

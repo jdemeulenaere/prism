@@ -53,16 +53,39 @@ impl<'a> Liveness<'a> {
             block_starts.push(effect_starts.len());
             for statement in &data.statements {
                 effect_starts.push(effects.len() as u32);
+                if let prism_mir::StatementKind::Assign(dest, rvalue) = &statement.kind {
+                    if matches!(rvalue.as_ref(), prism_mir::Rvalue::TryResult) {
+                        if let Some(bit) = dest.as_local().and_then(carrier) {
+                            effects.push((bit, true));
+                        }
+                        continue;
+                    }
+                }
                 effects.extend(carrier_effects(statement_effects(statement), &carrier));
             }
             effect_starts.push(effects.len() as u32);
-            match data.terminator.kind {
+            match &data.terminator.kind {
                 TerminatorKind::Return => effects.extend(
                     returned
                         .iter()
                         .filter_map(|local| carrier(*local))
                         .map(|bit| (bit, true)),
                 ),
+                TerminatorKind::ProtectedCall {
+                    result_slot,
+                    return_slot,
+                    ..
+                } => {
+                    effects.extend(carrier_effects(
+                        terminator_effects(&data.terminator),
+                        &carrier,
+                    ));
+                    for slot in result_slot.iter().chain(return_slot) {
+                        if let Some(bit) = carrier(*slot) {
+                            effects.push((bit, false));
+                        }
+                    }
+                }
                 _ => effects.extend(carrier_effects(
                     terminator_effects(&data.terminator),
                     &carrier,

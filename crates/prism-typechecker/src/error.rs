@@ -342,11 +342,13 @@ pub enum TypeError {
 
     /// E4008: Invoking a composable function (`@Composable fun`) outside a composable context.
     /// `in_default` when the call is in a parameter's default value, which is never a
-    /// composable context (D17 of `compose-transform`).
+    /// composable context (D17 of `compose-transform`); `in_try` when the call is inside a
+    /// `try` block of a composable (D8 of `exceptions-surface`).
     InvalidComposeContext {
         callee: String,
         span: Span,
         in_default: bool,
+        in_try: bool,
     },
 
     /// E4030: Starting, recomposing or setting the content of a composition in a composable
@@ -555,10 +557,13 @@ pub enum TypeError {
     },
 
     /// E4050: A `throw` operand or `catch` parameter type is not a non-null subtype of
-    /// `/prism/core/exceptions::Throwable` (D2 of `exceptions-surface`).
+    /// `/prism/core/exceptions::Throwable`, or a `catch` names an erased type parameter or
+    /// generic exception type argument (D2, D3 of `exceptions-surface`).
     NotAThrowable {
         found: Type,
         nullable_throwable: bool,
+        is_catch: bool,
+        erased: bool,
         help: Option<String>,
         span: Span,
     },
@@ -1454,6 +1459,16 @@ impl TypeError {
                     }
                 }
             }
+            TypeError::InvalidComposeContext {
+                callee,
+                in_try: true,
+                ..
+            } => {
+                format!(
+                    "composable function '{}' cannot be invoked inside a 'try' block",
+                    callee
+                )
+            }
             TypeError::InvalidComposeContext { callee, .. } => {
                 format!(
                     "composable function '{}' can only be invoked within a composable context (inside a '@Composable' function, getter or lambda)",
@@ -1726,13 +1741,34 @@ impl TypeError {
             }
             TypeError::NotAThrowable {
                 found,
-                nullable_throwable: true,
+                is_catch: true,
+                erased: true,
                 ..
             } => format!(
-                "cannot throw value of nullable type '{}': expected a non-null subtype of 'Throwable'",
+                "cannot catch '{}': type parameters and generic type arguments are erased at runtime",
                 found
             ),
-            TypeError::NotAThrowable { found, .. } => {
+            TypeError::NotAThrowable {
+                found,
+                nullable_throwable: true,
+                is_catch,
+                ..
+            } => {
+                if *is_catch {
+                    format!(
+                        "cannot catch nullable type '{}': expected a non-null subtype of 'Throwable'",
+                        found
+                    )
+                } else {
+                    format!(
+                        "cannot throw value of nullable type '{}': expected a non-null subtype of 'Throwable'",
+                        found
+                    )
+                }
+            }
+            TypeError::NotAThrowable {
+                found, is_catch, ..
+            } => {
                 // If the user declared their own `Throwable` outside `/prism/core/exceptions`,
                 // qualify both sides so the message does not read like `Throwable` vs `Throwable`.
                 let fake_throwable = match found {
@@ -1747,15 +1783,20 @@ impl TypeError {
                     }
                     _ => None,
                 };
+                let action = if *is_catch {
+                    "cannot catch type"
+                } else {
+                    "cannot throw value of type"
+                };
                 if let Some(qualified) = fake_throwable {
                     format!(
-                        "cannot throw value of type '{}': expected a subtype of '/prism/core/exceptions::Throwable'",
-                        qualified
+                        "{} '{}': expected a subtype of '/prism/core/exceptions::Throwable'",
+                        action, qualified
                     )
                 } else {
                     format!(
-                        "cannot throw value of type '{}': expected a subtype of 'Throwable'",
-                        found
+                        "{} '{}': expected a subtype of 'Throwable'",
+                        action, found
                     )
                 }
             }

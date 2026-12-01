@@ -141,6 +141,9 @@ pub fn symbol_of(body: &Body, file: &MirFile) -> String {
         BodyOwner::Restart { function } => {
             format!("{}#restart", symbol_of(&file.bodies[*function], file))
         }
+        BodyOwner::Try { parent, index } => {
+            format!("{}#try{}", symbol_of(&file.bodies[*parent], file), index)
+        }
     }
 }
 
@@ -178,6 +181,9 @@ pub fn symbols_of(file: &MirFile) -> Vec<String> {
                     format!("{}#closure{}", parent_symbol(parent), index)
                 }
                 BodyOwner::Restart { function } => format!("{}#restart", parent_symbol(function)),
+                BodyOwner::Try { parent, index } => {
+                    format!("{}#try{}", parent_symbol(parent), index)
+                }
                 _ => symbol_of(body, file),
             };
             symbols[body_id.index()] = Some(symbol);

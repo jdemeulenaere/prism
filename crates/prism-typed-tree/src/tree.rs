@@ -646,6 +646,13 @@ pub enum ExpressionKind {
     Return { value: Option<ExpressionId> },
     /// `throw value`, of type `Nothing`: raises a `Throwable` object (`exceptions-surface`, D2).
     Throw { value: ExpressionId },
+    /// `try { ... } catch (e: T) { ... }* [finally { ... }]` or `try { ... } finally { ... }`
+    /// (`exceptions-surface`, D3).
+    Try {
+        body: ExpressionId,
+        catches: Vec<CatchClause>,
+        finally: Option<ExpressionId>,
+    },
     /// `break`, naming the loop it leaves; `None` only in a tree with type errors.
     Break { target: Option<StatementId> },
     /// `continue`, naming the loop it continues; `None` only in a tree with type errors.
@@ -779,10 +786,42 @@ impl ExpressionKind {
             }
             ExpressionKind::Return { value } => value.iter().copied().collect(),
             ExpressionKind::Throw { value } => vec![*value],
+            ExpressionKind::Try {
+                body,
+                catches,
+                finally,
+            } => {
+                let mut children =
+                    Vec::with_capacity(1 + catches.len() + usize::from(finally.is_some()));
+                children.push(*body);
+                for clause in catches {
+                    children.push(clause.body);
+                }
+                if let Some(finally) = finally {
+                    children.push(*finally);
+                }
+                children
+            }
             ExpressionKind::Closure { body, .. } => vec![*body],
             ExpressionKind::Error { children } => children.clone(),
         }
     }
+}
+
+/// A single `catch (local: ty) { body }` clause of an [`ExpressionKind::Try`] node.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CatchClause {
+    /// The immutable local bound to the caught exception (of type `ty`).
+    pub local: LocalId,
+    /// The caught class type (`Type::Class` before class lowering, `Type::Rc(Struct)` after).
+    pub ty: Type,
+    /// The nominal id of the caught class, preserved across class lowering for MIR and codegen.
+    pub class: NominalId,
+    /// Whether `local` is referenced anywhere inside `body`: when `false`, a caught
+    /// `prism::RuntimeError` is released directly without materializing an exception object (D9).
+    pub binding_used: bool,
+    pub body: ExpressionId,
+    pub span: Span,
 }
 
 /// A part of a [`ExpressionKind::Template`].
@@ -1252,6 +1291,14 @@ pub enum BuiltinFunction {
     /// `throw e` (`exceptions-surface`, D2): takes an owned `Throwable` object and unwinds to
     /// the nearest protected call without returning.
     Throw,
+    /// Materializes an owned error word (`Any`, either a thrown `Throwable` or a compact
+    /// `prism::RuntimeError`) into an owned `Throwable` subclass object for a `catch` binding
+    /// (`exceptions-surface`, D4). Consumes the error word.
+    MaterializeError,
+    /// Re-raises an owned error word (`Any`) unchanged (`prism_rt_unwind`) without returning:
+    /// used when no `catch` clause matches or when `finally` completes normally after an error
+    /// (`exceptions-surface`, D3).
+    ReRaise,
 }
 
 impl BuiltinFunction {
@@ -1306,6 +1353,8 @@ impl BuiltinFunction {
             BuiltinFunction::FunctionHash => "hashCode",
             BuiltinFunction::FunctionEquals => "equals",
             BuiltinFunction::Throw => "throw",
+            BuiltinFunction::MaterializeError => "materializeError",
+            BuiltinFunction::ReRaise => "reraise",
         }
     }
 
@@ -1341,6 +1390,8 @@ impl BuiltinFunction {
                 | BuiltinFunction::CurrentComposer
                 | BuiltinFunction::ObjectAllocate { .. }
                 | BuiltinFunction::Throw
+                | BuiltinFunction::MaterializeError
+                | BuiltinFunction::ReRaise
         )
     }
 

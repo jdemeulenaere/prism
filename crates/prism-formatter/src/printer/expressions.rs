@@ -267,6 +267,11 @@ impl<'a> Printer<'a> {
                 }
             }
             ExprKind::Throw(value) => concat(vec![text("throw "), self.expression(value)]),
+            ExprKind::Try {
+                body,
+                catches,
+                finally,
+            } => self.try_expression(body, catches, finally.as_deref()),
             ExprKind::Closure {
                 params,
                 arrow,
@@ -980,6 +985,50 @@ impl<'a> Printer<'a> {
             parts.push(self.unbraced_branch(else_branch));
         }
         loose_group(concat(parts))
+    }
+
+    /// `try { ... } catch (e: T) { ... } finally { ... }` in Kotlin's style, keeping any comments
+    /// written before `catch` or `finally`.
+    fn try_expression(
+        &mut self,
+        body: &prism_ast::Block,
+        catches: &[prism_ast::CatchClause],
+        finally: Option<&prism_ast::Block>,
+    ) -> Document {
+        let mut parts = vec![text("try "), self.block(body)];
+        let mut previous_end = body.span.end;
+        for clause in catches {
+            let before = clause.span.start;
+            if self.comment_before(before).is_some() {
+                let inline = self.inline_comments_at_end(before);
+                parts.push(inline);
+                parts.push(hard_line());
+                parts.push(self.comments_before(before));
+            } else {
+                parts.push(text(" "));
+            }
+            parts.push(text(format!("catch ({}: ", clause.name)));
+            parts.push(self.ty(&clause.ty));
+            parts.push(text(") "));
+            parts.push(self.block(&clause.body));
+            previous_end = clause.body.span.end;
+        }
+        if let Some(finally_block) = finally {
+            let finally_start = self
+                .find_token(previous_end, &TokenKind::Finally)
+                .map_or(finally_block.span.start, |token| token.span.start);
+            if self.comment_before(finally_start).is_some() {
+                let inline = self.inline_comments_at_end(finally_start);
+                parts.push(inline);
+                parts.push(hard_line());
+                parts.push(self.comments_before(finally_start));
+            } else {
+                parts.push(text(" "));
+            }
+            parts.push(text("finally "));
+            parts.push(self.block(finally_block));
+        }
+        concat(parts)
     }
 
     /// `keyword (condition)`, the header of an `if`, a `while` or a `do`/`while`, as Android

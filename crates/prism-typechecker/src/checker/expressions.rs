@@ -6,7 +6,7 @@
 
 use super::closures::ClosureReturn;
 use super::ownership::{is_move_leaf, nullable_view, peel_indirection, Site};
-use super::statements::WhenUse;
+use super::statements::{TryUse, WhenUse};
 use super::{Origin, TypeChecker, THIS};
 use crate::error::{MissingImplicitParameter, TypeError};
 use crate::flow::{FactList, Implications};
@@ -446,6 +446,22 @@ impl TypeChecker {
             );
         }
 
+        // Special handling for try in check mode: try and each catch produce the checked value
+        if let ExprKind::Try {
+            body,
+            catches,
+            finally,
+        } = &expr.kind
+        {
+            return self.infer_try_expr(
+                body,
+                catches,
+                finally.as_deref(),
+                TryUse::Check(expected),
+                expr.span,
+            );
+        }
+
         // A payload-free variant of a generic enum takes its type arguments from the expected
         // type (D8 of `generics`).
         if let Some((id, member)) = self.generic_unit_variant(expr) {
@@ -677,6 +693,12 @@ impl TypeChecker {
                 WhenUse::Infer,
                 expr.span,
             ),
+
+            ExprKind::Try {
+                body,
+                catches,
+                finally,
+            } => self.infer_try_expr(body, catches, finally.as_deref(), TryUse::Infer, expr.span),
 
             ExprKind::Call {
                 callee,
@@ -1978,6 +2000,8 @@ impl TypeChecker {
                 self.errors.push(TypeError::NotAThrowable {
                     found,
                     nullable_throwable: true,
+                    is_catch: false,
+                    erased: false,
                     help: Some(
                         "check for 'null' or provide a non-null fallback with '?:' before throwing"
                             .to_string(),
@@ -1994,6 +2018,8 @@ impl TypeChecker {
                 self.errors.push(TypeError::NotAThrowable {
                     found,
                     nullable_throwable: false,
+                    is_catch: false,
+                    erased: false,
                     help: Some(
                         "only instances of 'Throwable' (from '/prism/core/exceptions') or its subclasses can be thrown"
                             .to_string(),

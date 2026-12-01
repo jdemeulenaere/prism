@@ -126,6 +126,10 @@ pub enum BodyOwner {
     },
     /// The `index`-th closure lowered in the body `parent` (D13).
     Closure { parent: BodyId, index: usize },
+    /// The `index`-th outlined `try` body lowered in the body `parent` (D3 of `exceptions-surface`).
+    /// Never escapes and has no closure object: called through `prism_rt_protected_call` with a
+    /// stack-allocated environment of pointers to captured places and optional out-slots.
+    Try { parent: BodyId, index: usize },
     /// The restart function of the skippable composable `function`, a closure capturing
     /// nothing of type `(Int) -> Unit` that reads the kept arguments and calls the composable
     /// with the force bit (D10 of `compose-transform`).
@@ -137,6 +141,11 @@ impl BodyOwner {
     /// environment: a closure or a restart function.
     pub fn is_closure(&self) -> bool {
         matches!(self, BodyOwner::Closure { .. } | BodyOwner::Restart { .. })
+    }
+
+    /// Whether the body's code is an outlined `try` body, called through a protected call.
+    pub fn is_try(&self) -> bool {
+        matches!(self, BodyOwner::Try { .. })
     }
 
     /// Whether the body's first argument is a receiver: exactly for the body of an extension,
@@ -272,7 +281,25 @@ pub struct Body {
     /// Which of its arguments the body owns (D3 of `count-optimizer`): those of a constructor
     /// or an initializer of a class, from its declaration's kind.
     pub owned_arguments: OwnedParameters,
+    /// For a [`BodyOwner::Try`] body, the type of the normal-completion out-slot written by
+    /// [`StatementKind::WriteOut`] with [`TryOutSlot::Result`], when the `try` produces a
+    /// non-`Unit`, non-`Nothing` value. `None` for all other bodies.
+    pub try_result_type: Option<Type>,
+    /// For a [`BodyOwner::Try`] body, the type of the enclosing function's return out-slot
+    /// written by [`StatementKind::WriteOut`] with [`TryOutSlot::Return`], when a `return` inside
+    /// the `try` returns a non-`Unit`, non-`Nothing` value. `None` for all other bodies.
+    pub try_return_type: Option<Type>,
     pub span: Span,
+}
+
+/// Which out-slot of an outlined [`BodyOwner::Try`] body's environment [`StatementKind::WriteOut`]
+/// writes to (D3 of `exceptions-surface`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TryOutSlot {
+    /// The `try` expression's normal-completion value slot in the enclosing frame.
+    Result,
+    /// The enclosing function's `return` value slot in the enclosing frame.
+    Return,
 }
 
 /// A region of a composable body that runs in a replaceable group of its own: a branch, a
@@ -314,6 +341,10 @@ pub enum GroupStep {
     SafeCall { ordinal: u32 },
     /// A loop, around all its iterations.
     Loop { ordinal: u32 },
+    /// Clause `clause` of a `try`'s `catch` chain in a composable body.
+    Catch { ordinal: u32, clause: u32 },
+    /// The `finally` block of a `try` in a composable body.
+    Finally { ordinal: u32 },
 }
 
 impl GroupStep {
@@ -334,6 +365,8 @@ impl GroupStep {
             GroupStep::Elvis { ordinal } => format!("elvis {}", ordinal),
             GroupStep::SafeCall { ordinal } => format!("safe call {}", ordinal),
             GroupStep::Loop { ordinal } => format!("loop {}", ordinal),
+            GroupStep::Catch { ordinal, clause } => format!("try {} catch {}", ordinal, clause),
+            GroupStep::Finally { ordinal } => format!("try {} finally", ordinal),
         }
     }
 }
@@ -575,6 +608,10 @@ pub enum StatementKind {
         end: Option<LocalId>,
         handed_over: bool,
     },
+    /// Inside a [`BodyOwner::Try`] body, writes an owned/copied value into the parent frame's
+    /// out-slot (`Result` or `Return`) without dropping old contents, right before returning the
+    /// exit tag (D3 of `exceptions-surface`).
+    WriteOut { slot: TryOutSlot, value: Operand },
 }
 
 impl StatementKind {
@@ -652,6 +689,22 @@ pub enum TerminatorKind {
         found: BlockId,
         missing: BlockId,
     },
+    /// Calls the outlined [`BodyOwner::Try`] body `body` through `prism_rt_protected_call`
+    /// (D3 of `exceptions-surface`). `captures` are borrowed places in the enclosing body;
+    /// `result_slot` and `return_slot` are uninitialized stack locals in the enclosing body whose
+    /// addresses are passed in the environment so `body` can initialize them via
+    /// [`StatementKind::WriteOut`]. Return tag `0` jumps to `normal` (when reachable), tag
+    /// `tag` in `exits` jumps to its exit block, and a non-zero raised `ErrorWord` jumps to
+    /// `on_error`.
+    ProtectedCall {
+        body: BodyId,
+        captures: Vec<Place>,
+        result_slot: Option<LocalId>,
+        return_slot: Option<LocalId>,
+        normal: Option<BlockId>,
+        exits: Vec<(u32, BlockId)>,
+        on_error: BlockId,
+    },
 }
 
 impl TerminatorKind {
@@ -684,6 +737,17 @@ impl TerminatorKind {
             TerminatorKind::Call { target, .. } => target.iter().copied().collect(),
             TerminatorKind::Drop { target, .. } => vec![*target],
             TerminatorKind::Remembered { found, missing, .. } => vec![*found, *missing],
+            TerminatorKind::ProtectedCall {
+                normal,
+                exits,
+                on_error,
+                ..
+            } => normal
+                .iter()
+                .copied()
+                .chain(exits.iter().map(|(_, target)| *target))
+                .chain(std::iter::once(*on_error))
+                .collect(),
             TerminatorKind::Return | TerminatorKind::Unreachable => Vec::new(),
         }
     }
@@ -702,6 +766,16 @@ impl TerminatorKind {
             TerminatorKind::Call { target, .. } => target.iter_mut().collect(),
             TerminatorKind::Drop { target, .. } => vec![target],
             TerminatorKind::Remembered { found, missing, .. } => vec![found, missing],
+            TerminatorKind::ProtectedCall {
+                normal,
+                exits,
+                on_error,
+                ..
+            } => normal
+                .iter_mut()
+                .chain(exits.iter_mut().map(|(_, target)| target))
+                .chain(std::iter::once(on_error))
+                .collect(),
             TerminatorKind::Return | TerminatorKind::Unreachable => Vec::new(),
         }
     }
@@ -870,6 +944,24 @@ pub enum Rvalue {
     /// held by the result that lasts the whole body; only composable bodies make one, which the
     /// compose transform turns into a `keep value` operation.
     Keep(Operand),
+    /// Marks a `ProtectedCall` out-slot (`result_slot` or `return_slot`) as initialized on the
+    /// edge where the outlined `try` body wrote it via [`StatementKind::WriteOut`] (D3 of
+    /// `exceptions-surface`). Emits no copy in codegen; sets the slot's shadow record.
+    TryResult,
+    /// Receives the owned `ErrorWord` (`Any`) on the `on_error` successor of a
+    /// [`TerminatorKind::ProtectedCall`] (D3 of `exceptions-surface`).
+    CaughtError,
+    /// Tests whether the `ErrorWord` in `Place` (type `Any`, read in place) matches exception
+    /// class `NominalId` — either a thrown object whose display contains the class or a catchable
+    /// `RuntimeError` whose `PanicKind` maps to it or a subclass (D4 of `exceptions-surface`).
+    ErrorMatches(Place, NominalId),
+    /// Tests whether the `ErrorWord` in `Place` (type `Any`, read in place) is a fatal
+    /// `RuntimeError` (`StackOverflow`, `OutOfMemory`, `MemoryLimit`, etc.) that must bypass
+    /// `finally` as well as `catch` (D6 of `exceptions-surface`).
+    ErrorIsFatal(Place),
+    /// Atomically moves the value out of a captured nullable `try` move-slot (`Place` of type
+    /// `T?`), clearing the slot to `null` without dropping the moved value (`exceptions-surface`, D3).
+    TakeNullable(Place),
 }
 
 /// A bitwise operator of [`Rvalue::Bits`].

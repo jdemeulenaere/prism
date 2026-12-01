@@ -225,6 +225,9 @@ pub(crate) struct BodyLowering<'a, 'm, M: Module> {
     /// Whether the frame is being linked, the one place a frame linked only on the entry
     /// check's failing path is written.
     linking: bool,
+    /// For each `ProtectedCall`'s `on_error` MIR block, the Cranelift block parameter holding
+    /// the caught `ErrorWord` (`exceptions-surface`, D3).
+    caught_errors: HashMap<prism_mir::BlockId, Value>,
 }
 
 /// The most records a frame clears with a store each when it links; more are cleared by a loop
@@ -325,6 +328,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             pending_destination: None,
             current_block: prism_mir::BlockId(0),
             linking: false,
+            caught_errors: HashMap::new(),
         };
         lowering.lower_body()?;
         let config = lowering.context.module.target_config();
@@ -391,6 +395,9 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             // The closure object's reference: the address of its captures.
             self.environment = Some(next()?);
             self.environment_layout = Some(self.context.environment_layout(self.body_id)?);
+        } else if self.body.owner.is_try() {
+            // Flat stack-allocated pointer array `[&cap_0, ..., (&result_slot), (&return_slot)]`.
+            self.environment = Some(next()?);
         }
         let mut scalars = Vec::new();
         for local in self.body.arguments() {
@@ -429,6 +436,15 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             .iter()
             .map(|_| self.builder.create_block())
             .collect();
+        let pointer = self.pointer();
+        for (_, block) in self.body.blocks.iter() {
+            if let TerminatorKind::ProtectedCall { on_error, .. } = &block.terminator.kind {
+                let param = self
+                    .builder
+                    .append_block_param(self.blocks[on_error.0 as usize], pointer);
+                self.caught_errors.insert(*on_error, param);
+            }
+        }
         // Each block's Cranelift block is sealed once the blocks that jump to it are lowered:
         // a variable read in a block left unsealed gets a parameter there until the end of
         // the body, and Cranelift removes those one at a time, each in time proportional to
@@ -610,6 +626,13 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         for statement in &block.statements[skipped..] {
             self.span = statement.span;
             match &statement.kind {
+                // `TryResult`: the outlined `try` body already wrote the value directly into this
+                // frame slot via `WriteOut`; only record ownership in our shadow frame (zero copy).
+                StatementKind::Assign(place, rvalue) if matches!(**rvalue, Rvalue::TryResult) => {
+                    if self.shadow.is_some() && crate::shadow::owned_local(place).is_some() {
+                        self.set_record(place)?;
+                    }
+                }
                 // A share or move into a lent local is an uncounted copy (D2 of `count-optimizer`).
                 StatementKind::Assign(place, rvalue)
                     if place.as_local().is_some_and(|local| self.is_lent(local)) =>
@@ -746,6 +769,32 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     }
                     // The parts are the targets' now.
                     self.clear_record(*source)?;
+                }
+                StatementKind::WriteOut { slot, value } => {
+                    let environment = self
+                        .environment
+                        .ok_or_else(|| BackendError::new("write_out outside a try body"))?;
+                    let pointer = self.pointer();
+                    let word_index = match slot {
+                        prism_mir::TryOutSlot::Result => self.body.capture_count,
+                        prism_mir::TryOutSlot::Return => {
+                            self.body.capture_count
+                                + usize::from(self.body.try_result_type.is_some())
+                        }
+                    };
+                    let offset = (word_index * pointer.bytes() as usize) as i32;
+                    let out_ptr = self
+                        .builder
+                        .ins()
+                        .load(pointer, aligned(), environment, offset);
+                    let ty = match slot {
+                        prism_mir::TryOutSlot::Result => self.body.try_result_type.clone(),
+                        prism_mir::TryOutSlot::Return => self.body.try_return_type.clone(),
+                    }
+                    .ok_or_else(|| BackendError::new("write_out to absent slot"))?;
+                    let lowered = self.operand(value, statement.span)?;
+                    self.write_location(Location::Memory(out_ptr), &ty, lowered, false)?;
+                    self.clear_moved_operands(std::slice::from_ref(value))?;
                 }
             }
         }
@@ -1253,21 +1302,31 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 let environment = self
                     .environment
                     .ok_or_else(|| BackendError::new("a capture outside a closure"))?;
-                let field = self
-                    .environment_layout
-                    .as_ref()
-                    .and_then(|layout| layout.captures.get(index))
-                    .ok_or_else(|| BackendError::new("a capture outside the environment"))?;
-                let (offset, owned) = (field.offset, field.owned);
-                if owned {
-                    Location::Memory(self.add(environment, offset))
-                } else {
+                if self.body.owner.is_try() {
+                    let offset = (index * pointer.bytes() as usize) as i32;
                     Location::Memory(self.builder.ins().load(
                         pointer,
                         aligned(),
                         environment,
-                        offset as i32,
+                        offset,
                     ))
+                } else {
+                    let field = self
+                        .environment_layout
+                        .as_ref()
+                        .and_then(|layout| layout.captures.get(index))
+                        .ok_or_else(|| BackendError::new("a capture outside the environment"))?;
+                    let (offset, owned) = (field.offset, field.owned);
+                    if owned {
+                        Location::Memory(self.add(environment, offset))
+                    } else {
+                        Location::Memory(self.builder.ins().load(
+                            pointer,
+                            aligned(),
+                            environment,
+                            offset as i32,
+                        ))
+                    }
                 }
             }
         };
@@ -1994,6 +2053,19 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             // the path where the word holds a value of the type (D7 of `uniform-words`).
             Rvalue::Unbox(operand) => self.lower_unbox(place, operand, false, span),
             Rvalue::UnboxOrNull(operand) => self.lower_unbox(place, operand, true, span),
+            Rvalue::TakeNullable(src_place) => {
+                let slot_ty = src_place.ty(self.body, self.types());
+                let dst_ty = place.ty(self.body, self.types());
+                let value_place = if slot_ty == dst_ty {
+                    src_place.clone()
+                } else {
+                    src_place.clone().project(Projection::Payload)
+                };
+                let lowered = self.read_place(&value_place)?;
+                self.write_place(place, lowered, false)?;
+                let slot_loc = self.location(src_place)?;
+                self.write_null(slot_loc, &slot_ty)
+            }
             other => {
                 let value = self.rvalue(place, other, span)?;
                 self.write_place(place, value, false)
@@ -2694,6 +2766,15 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 let value = self.operand(operand, span)?.scalar()?;
                 Ok(Lowered::Scalar(self.convert(value, &from, &to)?))
             }
+            Rvalue::CaughtError => {
+                let err = *self.caught_errors.get(&self.current_block).ok_or_else(|| {
+                    BackendError::new("caught_error outside a ProtectedCall on_error block")
+                })?;
+                Ok(Lowered::Scalar(err))
+            }
+            Rvalue::ErrorMatches(place, class) => self.lower_error_matches(place, class),
+            Rvalue::ErrorIsFatal(place) => self.lower_error_is_fatal(place),
+            Rvalue::TakeNullable(_) => Err(BackendError::new("take_nullable lowered in assign")),
             other => Err(BackendError::new(format!(
                 "unsupported rvalue {:?} for {:?}",
                 other, destination
@@ -3991,6 +4072,18 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 self.call_runtime("prism_rt_throw", &[object])?;
                 return self.finish_call(target);
             }
+            Callee::Builtin(BuiltinFunction::MaterializeError) => {
+                return self.lower_materialize_error(arguments, destination, target, span);
+            }
+            Callee::Builtin(BuiltinFunction::ReRaise) => {
+                let argument = arguments
+                    .first()
+                    .ok_or_else(|| BackendError::new("reRaise without an operand"))?;
+                let word = self.operand(argument, span)?.scalar()?;
+                self.clear_moved_operands(arguments)?;
+                crate::errors::unwind(&mut self.builder, self.context, word)?;
+                return Ok(());
+            }
             Callee::Builtin(other) => {
                 return Err(BackendError::new(format!(
                     "built-in '{}' is not handled in call lowering",
@@ -4653,6 +4746,26 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 )?;
                 self.pending_destination = None;
             }
+            TerminatorKind::ProtectedCall {
+                body,
+                captures,
+                result_slot,
+                return_slot,
+                normal,
+                exits,
+                on_error,
+            } => {
+                self.lower_protected_call(
+                    *body,
+                    captures,
+                    *result_slot,
+                    *return_slot,
+                    *normal,
+                    exits,
+                    *on_error,
+                    span,
+                )?;
+            }
             TerminatorKind::Return => {
                 // A result in memory is already in the caller's memory.
                 let mut values = Vec::new();
@@ -4734,6 +4847,279 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 }
                 self.drop_value(place, &ty)?;
                 self.go_to(*target);
+            }
+        }
+        Ok(())
+    }
+
+    /// Lowers `Rvalue::ErrorMatches(place, class)` (`exceptions-surface`, D4): tests whether the
+    /// caught `ErrorWord` matches `class` without allocating an exception object.
+    fn lower_error_matches(
+        &mut self,
+        place: &Place,
+        class: &prism_typed_tree::NominalId,
+    ) -> Result<Lowered, BackendError> {
+        let err = self.read_place(place)?.scalar()?;
+        let pointer = self.pointer();
+        let descriptor = crate::word::descriptor_word(&mut self.builder, pointer, err);
+        let rt_desc_id = self
+            .context
+            .runtime_data(prism_runtime::ERROR_DESCRIPTOR_SYMBOL)?;
+        let rt_desc = self.data(rt_desc_id);
+        let is_rt_err = self.builder.ins().icmp(IntCC::Equal, descriptor, rt_desc);
+
+        let rt_block = self.builder.create_block();
+        let obj_block = self.builder.create_block();
+        let pass_block = self.builder.create_block();
+        let fail_block = self.builder.create_block();
+        let join_block = self.builder.create_block();
+        self.builder.append_block_param(join_block, types::I8);
+        self.builder
+            .ins()
+            .brif(is_rt_err, rt_block, &[], obj_block, &[]);
+
+        // RuntimeError record: match by deterministic class id in the runtime table.
+        self.builder.switch_to_block(rt_block);
+        let class_id = self.context.claimed_type_id(class);
+        let id_val = self.builder.ins().iconst(types::I64, class_id as i64);
+        let matched = self.call_runtime("prism_rt_error_matches_class", &[err, id_val])?[0];
+        self.builder
+            .ins()
+            .jump(join_block, &[ir::BlockArg::Value(matched)]);
+
+        // Thrown Throwable object: inline class display check (or runtime fallback for depth >= 8).
+        self.builder.switch_to_block(obj_block);
+        self.display_check(err, descriptor, class, pass_block, fail_block)?;
+
+        self.builder.switch_to_block(pass_block);
+        let one = self.builder.ins().iconst(types::I8, 1);
+        self.builder
+            .ins()
+            .jump(join_block, &[ir::BlockArg::Value(one)]);
+
+        self.builder.switch_to_block(fail_block);
+        let zero = self.builder.ins().iconst(types::I8, 0);
+        self.builder
+            .ins()
+            .jump(join_block, &[ir::BlockArg::Value(zero)]);
+
+        self.builder.switch_to_block(join_block);
+        Ok(Lowered::Scalar(self.builder.block_params(join_block)[0]))
+    }
+
+    /// Lowers `Rvalue::ErrorIsFatal(place)` (`exceptions-surface`, D6): true only for fatal
+    /// `RuntimeError` kinds (stack overflow, out of memory, etc.), which bypass `catch` and
+    /// `finally`.
+    fn lower_error_is_fatal(&mut self, place: &Place) -> Result<Lowered, BackendError> {
+        let err = self.read_place(place)?.scalar()?;
+        let pointer = self.pointer();
+        let descriptor = crate::word::descriptor_word(&mut self.builder, pointer, err);
+        let rt_desc_id = self
+            .context
+            .runtime_data(prism_runtime::ERROR_DESCRIPTOR_SYMBOL)?;
+        let rt_desc = self.data(rt_desc_id);
+        let is_rt_err = self.builder.ins().icmp(IntCC::Equal, descriptor, rt_desc);
+
+        let rt_block = self.builder.create_block();
+        let obj_block = self.builder.create_block();
+        let join_block = self.builder.create_block();
+        self.builder.append_block_param(join_block, types::I8);
+        self.builder
+            .ins()
+            .brif(is_rt_err, rt_block, &[], obj_block, &[]);
+
+        self.builder.switch_to_block(rt_block);
+        let fatal = self.call_runtime("prism_rt_error_is_fatal", &[err])?[0];
+        self.builder
+            .ins()
+            .jump(join_block, &[ir::BlockArg::Value(fatal)]);
+
+        self.builder.switch_to_block(obj_block);
+        let zero = self.builder.ins().iconst(types::I8, 0);
+        self.builder
+            .ins()
+            .jump(join_block, &[ir::BlockArg::Value(zero)]);
+
+        self.builder.switch_to_block(join_block);
+        Ok(Lowered::Scalar(self.builder.block_params(join_block)[0]))
+    }
+
+    /// Lowers `BuiltinFunction::MaterializeError` (`exceptions-surface`, D4): moves a thrown
+    /// `Throwable` directly, or constructs the exact Kotlin exception class for a `RuntimeError`
+    /// via `/prism/core/exceptions::materializeRuntimeError` while keeping `err` recorded across
+    /// the call, then releases `err`.
+    fn lower_materialize_error(
+        &mut self,
+        arguments: &[Operand],
+        destination: &Place,
+        target: Option<prism_mir::BlockId>,
+        span: Span,
+    ) -> Result<(), BackendError> {
+        let argument = arguments
+            .first()
+            .ok_or_else(|| BackendError::new("materializeError without an operand"))?;
+        let err = self.operand(argument, span)?.scalar()?;
+        let pointer = self.pointer();
+        let descriptor = crate::word::descriptor_word(&mut self.builder, pointer, err);
+        let rt_desc_id = self
+            .context
+            .runtime_data(prism_runtime::ERROR_DESCRIPTOR_SYMBOL)?;
+        let rt_desc = self.data(rt_desc_id);
+        let is_rt_err = self.builder.ins().icmp(IntCC::Equal, descriptor, rt_desc);
+
+        let slow = self.builder.create_block();
+        let fast = self.builder.create_block();
+        let done = self.builder.create_block();
+        self.builder.append_block_param(done, pointer);
+        self.builder.ins().brif(is_rt_err, slow, &[], fast, &[]);
+
+        // Fast path: already a thrown `Throwable` object; transfer ownership directly.
+        self.builder.switch_to_block(fast);
+        self.clear_moved_operands(arguments)?;
+        self.builder.ins().jump(done, &[ir::BlockArg::Value(err)]);
+
+        // Slow path: `RuntimeError` record; build the Kotlin exception object while `err` stays
+        // recorded in our shadow frame, then clear `err`'s record and release it.
+        self.builder.switch_to_block(slow);
+        let path = DeclarationPath {
+            module: prism_object::THROWABLE_MODULE.to_string(),
+            receiver: None,
+            name: "materializeRuntimeError".to_string(),
+            context: None,
+            signature: None,
+        };
+        let symbol = callee_symbol(&Callee::Function(path), &[])
+            .ok_or_else(|| BackendError::new("no symbol for materializeRuntimeError"))?;
+        let target_fn = self.slot_target(&symbol)?;
+        let ret_ty = Type::Rc(Box::new(Type::Unit));
+        let sig = signature(&[Type::Any], &ret_ty, self.context.call_conv, pointer);
+        let sig = self.builder.import_signature(sig);
+        let call = self.builder.ins().call_indirect(sig, target_fn, &[err]);
+        let exc = self.builder.inst_results(call)[0];
+        self.clear_moved_operands(arguments)?;
+        self.call_runtime("prism_rt_object_release", &[err])?;
+        self.builder.ins().jump(done, &[ir::BlockArg::Value(exc)]);
+
+        self.builder.switch_to_block(done);
+        let object = self.builder.block_params(done)[0];
+        self.write_place(destination, Lowered::Scalar(object), false)?;
+        self.finish_call(target)
+    }
+
+    /// Lowers `TerminatorKind::ProtectedCall` (`exceptions-surface`, D3): packs capture and
+    /// out-slot addresses into a flat stack array (zero heap allocation), calls the outlined
+    /// `BodyOwner::Try` function through its reloadable slot and `prism_rt_protected_call`, and
+    /// dispatches on error vs normal/exit tag.
+    #[allow(clippy::too_many_arguments)]
+    fn lower_protected_call(
+        &mut self,
+        body: BodyId,
+        captures: &[Place],
+        result_slot: Option<LocalId>,
+        return_slot: Option<LocalId>,
+        normal: Option<prism_mir::BlockId>,
+        exits: &[(u32, prism_mir::BlockId)],
+        on_error: prism_mir::BlockId,
+        _span: Span,
+    ) -> Result<(), BackendError> {
+        let pointer = self.pointer();
+        let word_bytes = pointer.bytes();
+        let word_count = captures.len()
+            + usize::from(result_slot.is_some())
+            + usize::from(return_slot.is_some());
+        let env = if word_count == 0 {
+            self.builder.ins().iconst(pointer, 0)
+        } else {
+            let env_slot = self.builder.create_sized_stack_slot(StackSlotData::new(
+                StackSlotKind::ExplicitSlot,
+                word_count as u32 * word_bytes,
+                word_bytes.trailing_zeros() as u8,
+            ));
+            let mut idx = 0usize;
+            for capture in captures {
+                let addr = self.address(capture)?;
+                self.builder.ins().stack_store(
+                    pointer,
+                    addr,
+                    env_slot,
+                    (idx as u32 * word_bytes) as i32,
+                );
+                idx += 1;
+            }
+            if let Some(slot) = result_slot {
+                let addr = self.address(&Place::local(slot))?;
+                self.builder.ins().stack_store(
+                    pointer,
+                    addr,
+                    env_slot,
+                    (idx as u32 * word_bytes) as i32,
+                );
+                idx += 1;
+            }
+            if let Some(slot) = return_slot {
+                let addr = self.address(&Place::local(slot))?;
+                self.builder.ins().stack_store(
+                    pointer,
+                    addr,
+                    env_slot,
+                    (idx as u32 * word_bytes) as i32,
+                );
+            }
+            self.builder.ins().stack_addr(pointer, env_slot, 0)
+        };
+
+        let symbol = self.context.symbol(body).to_string();
+        let target = self.slot_target(&symbol)?;
+        let callee_needs_location = self.context.file.bodies[body].caller_location;
+        let args = if callee_needs_location {
+            let loc = self
+                .caller_location()?
+                .ok_or_else(|| BackendError::new("try body expects caller_location"))?;
+            vec![env, loc]
+        } else {
+            vec![env]
+        };
+        let (error, result) =
+            crate::errors::protected_call(&mut self.builder, self.context, target, &args)?;
+        let error_block = self.blocks[on_error.0 as usize];
+        let error_arg = [ir::BlockArg::Value(error)];
+
+        if normal.is_none() && exits.is_empty() {
+            let impossible = self.builder.create_block();
+            self.builder
+                .ins()
+                .brif(error, error_block, &error_arg, impossible, &[]);
+            self.builder.switch_to_block(impossible);
+            self.builder.ins().trap(UNREACHABLE);
+        } else if exits.is_empty() {
+            let normal_block = self.blocks[normal.unwrap().0 as usize];
+            self.builder
+                .ins()
+                .brif(error, error_block, &error_arg, normal_block, &[]);
+        } else if normal.is_none() && exits.len() == 1 {
+            let exit_block = self.blocks[exits[0].1 .0 as usize];
+            self.builder
+                .ins()
+                .brif(error, error_block, &error_arg, exit_block, &[]);
+        } else {
+            let ok_block = self.builder.create_block();
+            self.builder
+                .ins()
+                .brif(error, error_block, &error_arg, ok_block, &[]);
+            self.builder.switch_to_block(ok_block);
+            let tag = self.builder.ins().ireduce(INT, result);
+            let mut switch = Switch::new();
+            if let Some(normal) = normal {
+                for (exit_tag, target_block) in exits {
+                    switch.set_entry(u128::from(*exit_tag), self.blocks[target_block.0 as usize]);
+                }
+                switch.emit(&mut self.builder, tag, self.blocks[normal.0 as usize]);
+            } else {
+                for (exit_tag, target_block) in &exits[..exits.len() - 1] {
+                    switch.set_entry(u128::from(*exit_tag), self.blocks[target_block.0 as usize]);
+                }
+                let otherwise = self.blocks[exits.last().unwrap().1 .0 as usize];
+                switch.emit(&mut self.builder, tag, otherwise);
             }
         }
         Ok(())
@@ -4983,7 +5369,11 @@ fn scan_runs(
                             }
                             Rvalue::Borrow { place, .. }
                             | Rvalue::Discriminant(place)
-                            | Rvalue::Share(place) => scan.mention_place(place, run, step),
+                            | Rvalue::Share(place)
+                            | Rvalue::ErrorMatches(place, _)
+                            | Rvalue::ErrorIsFatal(place)
+                            | Rvalue::TakeNullable(place) => scan.mention_place(place, run, step),
+                            Rvalue::TryResult | Rvalue::CaughtError => {}
                             Rvalue::Closure { captures, .. } => {
                                 for place in captures.iter().filter_map(Capture::place) {
                                     scan.mention_place(place, run, step);
@@ -5029,6 +5419,9 @@ fn scan_runs(
                             scan.mention(*end, run, step, false);
                         }
                     }
+                    StatementKind::WriteOut { value, .. } => {
+                        scan.mention_operand(value, run, step);
+                    }
                 }
             }
             match &data.terminator.kind {
@@ -5053,6 +5446,23 @@ fn scan_runs(
                     } else {
                         scan.mention_place(destination, run, step);
                         scan.seen[destination.local.0 as usize] = Seen::Disqualified;
+                    }
+                }
+                TerminatorKind::ProtectedCall {
+                    captures,
+                    result_slot,
+                    return_slot,
+                    ..
+                } => {
+                    for capture in captures {
+                        scan.mention_place(capture, run, step);
+                        scan.seen[capture.local.0 as usize] = Seen::Disqualified;
+                    }
+                    if let Some(slot) = result_slot {
+                        scan.seen[slot.0 as usize] = Seen::Disqualified;
+                    }
+                    if let Some(slot) = return_slot {
+                        scan.seen[slot.0 as usize] = Seen::Disqualified;
                     }
                 }
                 TerminatorKind::Drop { place, .. } => {
@@ -5127,6 +5537,23 @@ fn borrowed_locals(body: &Body) -> Vec<bool> {
                     }
                     _ => {}
                 }
+            }
+        }
+        if let TerminatorKind::ProtectedCall {
+            captures,
+            result_slot,
+            return_slot,
+            ..
+        } = &block.terminator.kind
+        {
+            for capture in captures {
+                take_address(capture);
+            }
+            if let Some(slot) = result_slot {
+                take_address(&Place::local(*slot));
+            }
+            if let Some(slot) = return_slot {
+                take_address(&Place::local(*slot));
             }
         }
     }

@@ -80,6 +80,66 @@ pub(crate) fn check_returns(
     flow: &Results<LoanFlow>,
     remembered: bool,
 ) -> Vec<BorrowError> {
+    if body.owner.is_try() {
+        let checks_slot = |ty: &Option<Type>| {
+            ty.as_ref().is_some_and(|ty| {
+                places::is_input_borrow(ty) || places::contains_keeper(ty, &file.types)
+            })
+        };
+        if !checks_slot(&body.try_result_type) && !checks_slot(&body.try_return_type) {
+            return Vec::new();
+        }
+        let checker = Returns {
+            file,
+            body,
+            borrows,
+            rule: Rule::FunctionValue,
+            tied: Vec::new(),
+        };
+        let mut cursor = flow.cursor(body);
+        let mut errors = Vec::new();
+        for location in locations(body) {
+            let Some(statement) = body.blocks[location.block]
+                .statements
+                .get(location.statement)
+            else {
+                continue;
+            };
+            let StatementKind::WriteOut { slot, value } = &statement.kind else {
+                continue;
+            };
+            let slot_ty = match slot {
+                prism_mir::TryOutSlot::Result => body.try_result_type.as_ref(),
+                prism_mir::TryOutSlot::Return => body.try_return_type.as_ref(),
+            };
+            let Some(slot_ty) = slot_ty else {
+                continue;
+            };
+            if !places::is_input_borrow(slot_ty) && !places::contains_keeper(slot_ty, &file.types) {
+                continue;
+            }
+            let Some(place) = value.place() else {
+                continue;
+            };
+            let state = cursor.seek(location);
+            let items: Vec<Item> = flow
+                .analysis
+                .holds(state, place.local)
+                .into_iter()
+                .filter(|item| match item {
+                    Item::Loan(loan) => {
+                        let loan = &borrows.loans[*loan];
+                        loan.kind != LoanKind::Access
+                            && (places::can_borrow_reference(slot_ty) || !loan.of_reference)
+                    }
+                    Item::Input(_) => true,
+                })
+                .collect();
+            let span = operand_span(value, statement.span);
+            errors.extend(checker.check_write(&items, span));
+        }
+        return errors;
+    }
     let keeper = places::contains_keeper(body.return_type(), &file.types);
     let remembered = remembered && places::carries_loans(body.return_type(), &file.types);
     if !places::is_input_borrow(body.return_type()) && !keeper && !remembered {
@@ -304,6 +364,9 @@ impl Returns<'_> {
                 if kind == LocalKind::Capture && self.is_owned_capture(place.local) {
                     return Some(Verdict::Dangling(loan));
                 }
+                if kind == LocalKind::Capture && self.body.owner.is_try() {
+                    return None;
+                }
                 if kind == LocalKind::Capture && self.is_closure() {
                     return (self.rule != Rule::FunctionValue).then_some(Verdict::Untied {
                         local: place.local,
@@ -316,6 +379,9 @@ impl Returns<'_> {
             Item::Input(local) => {
                 let kind = self.body.locals[local].kind;
                 if kind == LocalKind::Capture {
+                    if self.body.owner.is_try() {
+                        return None;
+                    }
                     return (self.rule != Rule::FunctionValue).then_some(Verdict::Untied {
                         local,
                         reason: UntiedReason::Capture,
@@ -394,9 +460,10 @@ impl Returns<'_> {
     /// The primary label of a returned value at `span`, by the body's owner.
     fn primary(&self, span: Span) -> Label {
         let message = match self.body.owner {
-            BodyOwner::Function(_) | BodyOwner::Closure { .. } | BodyOwner::Restart { .. } => {
-                "returned here"
-            }
+            BodyOwner::Function(_)
+            | BodyOwner::Closure { .. }
+            | BodyOwner::Restart { .. }
+            | BodyOwner::Try { .. } => "returned here",
             BodyOwner::Value(_) => "assigned to a top-level value here",
             BodyOwner::Default { .. } => "returned as a default value here",
         };

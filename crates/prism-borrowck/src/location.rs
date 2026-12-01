@@ -54,6 +54,27 @@ pub fn successor(kind: &TerminatorKind, index: usize) -> Option<BlockId> {
             1 => Some(*missing),
             _ => None,
         },
+        TerminatorKind::ProtectedCall {
+            normal,
+            exits,
+            on_error,
+            ..
+        } => {
+            let mut offset = index;
+            if let Some(normal) = normal {
+                if offset == 0 {
+                    return Some(*normal);
+                }
+                offset -= 1;
+            }
+            if let Some((_, target)) = exits.get(offset) {
+                Some(*target)
+            } else if offset == exits.len() {
+                Some(*on_error)
+            } else {
+                None
+            }
+        }
         TerminatorKind::Return | TerminatorKind::Unreachable => None,
     }
 }

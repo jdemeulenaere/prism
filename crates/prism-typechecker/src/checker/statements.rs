@@ -32,6 +32,17 @@ pub(super) enum WhenUse<'a> {
     Check(&'a Type),
 }
 
+/// How the value of a `try` is used.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum TryUse<'a> {
+    /// The value is discarded: branches need no common type and the result is `Unit`.
+    Statement,
+    /// The value is used, and its type is the join of the `try` and `catch` bodies.
+    Infer,
+    /// The value is used, and the `try` and `catch` bodies are checked against `expected`.
+    Check(&'a Type),
+}
+
 impl TypeChecker {
     // Also ownership: an initializer is consumed, and a `Copy` property read is copied out.
     /// Typechecks a local declaration and binds it in the current scope.
@@ -406,6 +417,17 @@ impl TypeChecker {
                 };
                 self.add(kind, Type::Unit, expr.span)
             }
+            ExprKind::Try {
+                body,
+                catches,
+                finally,
+            } => self.infer_try_expr(
+                body,
+                catches,
+                finally.as_deref(),
+                TryUse::Statement,
+                expr.span,
+            ),
             _ => self.infer_expr(expr),
         }
     }
@@ -903,6 +925,291 @@ impl TypeChecker {
                 build(self, tree_branches, ty)
             }
         }
+    }
+
+    /// Typechecks a `try { ... } catch (e: T) { ... }* [finally { ... }]` expression
+    /// (`exceptions-surface`, D3, D8).
+    ///
+    /// - Each `catch` parameter type must be a concrete non-null subtype of
+    ///   `/prism/core/exceptions::Throwable` (`E4050`, rejecting nullable types, type parameters,
+    ///   and erased non-star generic type arguments).
+    /// - The `try` block (and `catch` blocks when `finally` is present, because `try` + `catch`
+    ///   are outlined together for `finally`) are checked outside composable context so any
+    ///   `@Composable` call or getter reports `E4008` with `try`-specific help (D8).
+    /// - Flow facts: facts learned inside `try` do not hold in `catch` or `finally`, while
+    ///   writes in `try` (even before a `throw`/`return`) invalidate pre-`try` facts in `catch`
+    ///   and `finally`; post-`try` facts hold where every non-exiting branch agrees, followed by
+    ///   `finally`'s own writes and learned facts.
+    pub(super) fn infer_try_expr(
+        &mut self,
+        body: &Block,
+        catches: &[prism_ast::CatchClause],
+        finally: Option<&Block>,
+        use_: TryUse<'_>,
+        span: Span,
+    ) -> ExpressionId {
+        let value_position = !matches!(use_, TryUse::Statement);
+        let branch_consuming = value_position && self.parent_consuming;
+        let branch_origin = self.origin;
+
+        let check_branch = |checker: &mut Self, block: &Block| -> ExpressionId {
+            match use_ {
+                TryUse::Statement => checker.with_origin(Origin::Value, |c| {
+                    c.with_consuming(false, |c| c.check_block(block, Some(&Type::Unit)))
+                }),
+                TryUse::Check(expected) => {
+                    let mut id = checker.with_origin(branch_origin, |c| {
+                        c.with_consuming(branch_consuming, |c| c.check_block(block, Some(expected)))
+                    });
+                    let found = checker.ty(id);
+                    if found != Type::Error && !found.is_assignable_in(expected, &checker.types) {
+                        checker.with_origin(branch_origin, |c| {
+                            c.report_mismatch(expected, found, block.span);
+                        });
+                        id = checker.wrap_error(id);
+                    } else if found != Type::Error && found != *expected {
+                        id = checker.coerce_to(id, expected);
+                    }
+                    id
+                }
+                TryUse::Infer => checker.with_origin(Origin::Value, |c| {
+                    c.with_consuming(branch_consuming, |c| c.check_block(block, None))
+                }),
+            }
+        };
+
+        if finally.is_some() {
+            self.builder.flow.push_write_log();
+            self.builder.flow.open();
+        }
+        self.builder.flow.push_write_log();
+        self.builder.flow.open();
+        self.push_try_context();
+        let mut body_id = check_branch(self, body);
+        self.pop_try_context();
+        let try_writes = self.builder.flow.pop_write_log();
+        let mut ended = vec![self.builder.flow.close()];
+        self.builder.flow.open();
+
+        let mut unified_ty: Option<Type> = None;
+        if matches!(use_, TryUse::Infer) {
+            let body_ty = self.ty(body_id);
+            if body_ty != Type::Nothing {
+                unified_ty = Some(body_ty);
+            }
+        }
+
+        let mut tree_catches = Vec::with_capacity(catches.len());
+        for clause in catches {
+            self.check_annotation_names(&clause.ty);
+            let resolved = self.lower_type(&clause.ty);
+            let (catch_ty, catch_class) = match &resolved {
+                Type::Error => (
+                    Type::Error,
+                    NominalId {
+                        module: String::new(),
+                        name: String::new(),
+                    },
+                ),
+                Type::Class { id, arguments } if self.types.is_throwable_class(id) => {
+                    if arguments.iter().any(|arg| !arg.is_star()) {
+                        let stars = vec!["*"; arguments.len()].join(", ");
+                        self.errors.push(TypeError::NotAThrowable {
+                            found: resolved.clone(),
+                            nullable_throwable: false,
+                            is_catch: true,
+                            erased: true,
+                            help: Some(format!(
+                                "catch '{}<{}>' instead, or catch a non-generic exception class",
+                                id.name, stars
+                            )),
+                            span: clause.ty.span,
+                        });
+                        (
+                            Type::Error,
+                            NominalId {
+                                module: String::new(),
+                                name: String::new(),
+                            },
+                        )
+                    } else {
+                        (resolved.clone(), id.clone())
+                    }
+                }
+                Type::Parameter(_) => {
+                    self.errors.push(TypeError::NotAThrowable {
+                        found: resolved.clone(),
+                        nullable_throwable: false,
+                        is_catch: true,
+                        erased: true,
+                        help: Some(
+                            "catch a concrete subtype of 'Throwable' (from '/prism/core/exceptions') instead of a type parameter"
+                                .to_string(),
+                        ),
+                        span: clause.ty.span,
+                    });
+                    (
+                        Type::Error,
+                        NominalId {
+                            module: String::new(),
+                            name: String::new(),
+                        },
+                    )
+                }
+                Type::Nullable(inner) if self.types.is_throwable_type(inner) => {
+                    self.errors.push(TypeError::NotAThrowable {
+                        found: resolved.clone(),
+                        nullable_throwable: true,
+                        is_catch: true,
+                        erased: false,
+                        help: Some(format!("remove '?' and catch '{}' instead", inner)),
+                        span: clause.ty.span,
+                    });
+                    (
+                        Type::Error,
+                        NominalId {
+                            module: String::new(),
+                            name: String::new(),
+                        },
+                    )
+                }
+                _ => {
+                    self.errors.push(TypeError::NotAThrowable {
+                        found: resolved.clone(),
+                        nullable_throwable: false,
+                        is_catch: true,
+                        erased: false,
+                        help: Some(
+                            "catch parameters must be 'Throwable' (from '/prism/core/exceptions') or a concrete subclass of it"
+                                .to_string(),
+                        ),
+                        span: clause.ty.span,
+                    });
+                    (
+                        Type::Error,
+                        NominalId {
+                            module: String::new(),
+                            name: String::new(),
+                        },
+                    )
+                }
+            };
+
+            self.builder.flow.open();
+            self.builder.flow.replay_writes(&try_writes);
+            self.env.enter_scope();
+            let sym = self.bind_local(
+                &clause.name,
+                catch_ty.clone(),
+                Mutability::Val,
+                LocalKind::Let,
+                clause.name_span,
+            );
+            let catch_local = Self::local_of(&sym).expect("a bound local");
+            if clause.name != "_" {
+                self.define_local(sym);
+            }
+            if finally.is_some() {
+                self.push_try_context();
+            }
+            let expr_start = self.builder.body().expressions.len();
+            let mut catch_body = check_branch(self, &clause.body);
+            if finally.is_some() {
+                self.pop_try_context();
+            }
+            let binding_used = clause.name != "_"
+                && (expr_start..self.builder.body().expressions.len()).any(|i| {
+                    matches!(
+                        self.builder.body().expressions[ExpressionId(i as u32)].kind,
+                        ExpressionKind::Local(l) if l == catch_local
+                    )
+                });
+            if matches!(use_, TryUse::Infer) {
+                let branch_ty = self.ty(catch_body);
+                if branch_ty != Type::Nothing {
+                    if let Some(current) = &unified_ty {
+                        if let Some(joined) = current.join_in(&branch_ty, &self.types) {
+                            unified_ty = Some(joined);
+                        } else {
+                            self.errors.push(TypeError::TypeMismatch {
+                                expected: current.clone(),
+                                found: branch_ty,
+                                span: clause.body.span,
+                                help: None,
+                            });
+                            catch_body = self.wrap_error(catch_body);
+                        }
+                    } else {
+                        unified_ty = Some(branch_ty);
+                    }
+                }
+            }
+            self.env.exit_scope();
+            ended.push(self.builder.flow.close());
+            self.builder.flow.open();
+            tree_catches.push(prism_typed_tree::CatchClause {
+                local: catch_local,
+                ty: catch_ty,
+                class: catch_class,
+                binding_used,
+                body: catch_body,
+                span: clause.span,
+            });
+        }
+
+        self.builder.flow.mark_exit();
+        while let Some(branch) = ended.pop() {
+            let rest = self.builder.flow.close();
+            self.builder.flow.join(branch, rest);
+        }
+
+        let finally_id = if let Some(finally_block) = finally {
+            let tc_branch = self.builder.flow.close();
+            let all_writes = self.builder.flow.pop_write_log();
+            self.builder.flow.open();
+            self.builder.flow.replay_writes(&all_writes);
+            self.builder.flow.open();
+            let id = self.with_origin(Origin::Value, |c| {
+                c.with_consuming(false, |c| c.check_block(finally_block, Some(&Type::Unit)))
+            });
+            let fin_branch = self.builder.flow.close();
+            let env_branch = self.builder.flow.close();
+            self.builder
+                .flow
+                .finish_finally(tc_branch, env_branch, fin_branch);
+            Some(id)
+        } else {
+            None
+        };
+
+        let result_ty = match use_ {
+            TryUse::Statement => Type::Unit,
+            TryUse::Check(expected) => expected.clone(),
+            TryUse::Infer => {
+                let ty = unified_ty.unwrap_or(Type::Nothing);
+                if ty != Type::Error && ty != Type::Nothing {
+                    if self.ty(body_id) != Type::Error {
+                        body_id = self.coerce_to(body_id, &ty);
+                    }
+                    for clause in &mut tree_catches {
+                        if self.ty(clause.body) != Type::Error {
+                            clause.body = self.coerce_to(clause.body, &ty);
+                        }
+                    }
+                }
+                ty
+            }
+        };
+
+        self.add(
+            ExpressionKind::Try {
+                body: body_id,
+                catches: tree_catches,
+                finally: finally_id,
+            },
+            result_ty,
+            span,
+        )
     }
 
     /// Whether a branch of `branches` tests the subject with Kotlin's `is`, `!is`, `in` or

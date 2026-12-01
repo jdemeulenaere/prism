@@ -419,3 +419,22 @@ fn throw_keyword_tokenizes() {
         ]
     );
 }
+
+/// syntax: "Try, Catch and Finally Expressions".
+#[test]
+fn try_catch_finally_keywords_tokenize() {
+    let tokens: Vec<TokenKind> = Lexer::new("try catch finally")
+        .tokenize_all()
+        .into_iter()
+        .map(|t| t.kind)
+        .collect();
+    assert_eq!(
+        tokens,
+        vec![
+            TokenKind::Try,
+            TokenKind::Catch,
+            TokenKind::Finally,
+            TokenKind::Eof,
+        ]
+    );
+}
