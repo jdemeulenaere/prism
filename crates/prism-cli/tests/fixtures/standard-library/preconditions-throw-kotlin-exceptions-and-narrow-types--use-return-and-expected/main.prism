@@ -1,0 +1,80 @@
+// expect: ok
+// run: 0
+import /prism/collections/list_of
+import /prism/core
+import /prism/core/preconditions
+
+class Res(val n: Int) : Closeable {
+    override fun close() {
+        println("close:$n")
+    }
+}
+
+class NamedRes(val name: String) : Closeable {
+    override fun close() {
+        println("close:$name")
+    }
+}
+
+open class Base(val tag: String)
+class SubA : Base("subA")
+class SubB : Base("subB")
+
+fun <R> runIt(block: () -> R): R = block()
+
+fun main() {
+    val a: Int = Res(7).use { r -> return@use r.n + 1 }
+    println("a=$a")
+
+    val b = Res(7).use { r -> return@use r.n + 1 }
+    println("b=$b")
+
+    val s1: String = NamedRes("a").use { r -> return@use "hi:" + r.name }
+    val s2 = NamedRes("b").use { r -> return@use "hi:" + r.name }
+    println("s1=$s1 s2=$s2")
+
+    val anyVal: Any = Res(7).use { r ->
+        if (r.n == 7) return@use "hello"
+        42
+    }
+    println("any=$anyVal")
+
+    val opt1 = Res(7).use { r ->
+        if (r.n == 7) return@use null
+        "fallback"
+    }
+    val opt2 = Res(8).use { r ->
+        if (r.n == 7) return@use null
+        "fallback"
+    }
+    println("opt1=$opt1 opt2=$opt2")
+
+    val joined = Res(7).use { r ->
+        if (r.n == 7) return@use SubA()
+        SubB()
+    }
+    println("joined=${joined.tag}")
+
+    Res(9).use { r ->
+        if (r.n == 9) return@use
+        println("unreachable")
+    }
+
+    val nested = Res(7).use { outer ->
+        val inner = Res(3).use { innerRes -> return@use innerRes.n * 2 }
+        return@use outer.n + inner
+    }
+    println("nested=$nested")
+
+    val direct = use(Res(4)) { r -> return@use r.n + 10 }
+    val hof = runIt { return@runIt 42 }
+    println("direct=$direct hof=$hof")
+
+    val xs: List<Int> = Res(5).use { emptyList() }
+    println("xs=${xs.size}")
+
+    val maybeRes: Res? = Res(6)
+    val safeRet = maybeRes?.use { r -> return@use r.n + 1 }
+    val safeList: List<Int>? = maybeRes?.use { emptyList() }
+    println("safeRet=$safeRet safeList=${safeList?.size}")
+}

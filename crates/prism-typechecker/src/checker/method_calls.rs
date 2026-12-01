@@ -15,7 +15,7 @@ use super::ownership::{
 use super::{operator_declarations, operators, Origin, TypeChecker, THIS};
 use crate::error::TypeError;
 use crate::inference::Unknowns;
-use crate::scope::SymbolKind;
+use crate::scope::{Symbol, SymbolKind};
 use crate::types::{Type, TypeRelations};
 use prism_ast::decl::ReceiverMode;
 use prism_ast::expr::{CallArg, Expr, ExprKind};
@@ -197,25 +197,6 @@ impl TypeChecker {
                 return call;
             }
         }
-        // `a to b` / `a.to(b)` and `r.use { ... }` are calls of the module functions `to(a, b)`
-        // and `use(r, block)` when the receiver's type has no member or extension of that name
-        // (D16 of `kotlin-collections`, D7 of `exceptions-surface`): Kotlin declares both as
-        // extensions of a bare type parameter, which Prism does not have yet.
-        if (member == "to" && args.len() == 1 && !is_safe_nav && type_arguments.is_empty())
-            || (member == "use" && args.len() == 1 && !is_safe_nav)
-        {
-            if let Some(id) = self.call_as_function(
-                member,
-                target,
-                receiver,
-                is_place,
-                type_arguments,
-                args,
-                span,
-            ) {
-                return id;
-            }
-        }
 
         // A synthesized interface thunk forwarding to an inherited implementation calls the
         // implementing supertype directly so supertype declaration order cannot cycle back into
@@ -311,7 +292,19 @@ impl TypeChecker {
         if is_safe_nav {
             if let Type::Nullable(inner) = peel_references(&receiver_ty) {
                 let through_chain = (member == "use"
-                    && self.env.lookup_module_function("use").is_some())
+                    && args.len() == 1
+                    && self.library_call_as_function("use").is_some()
+                    && !self.has_field(inner, "use")
+                    && self.receiver_value("use", inner).is_none()
+                    && matches!(
+                        self.find_extension_through_indirection(
+                            inner.as_ref().clone(),
+                            "use",
+                            &mut Vec::new()
+                        )
+                        .0,
+                        ExtensionLookup::None
+                    ))
                     || match peel_indirection(inner) {
                         Type::Class { id, .. } | Type::Interface { id, .. } => {
                             self.class_member(id, member).is_none()
@@ -843,6 +836,28 @@ impl TypeChecker {
                 self.infer_clone_call(receiver, is_safe_nav, args, span)
             }
             ExtensionLookup::None => {
+                // `a to b` / `a.to(b)` and `r.use { ... }` call `/prism/core/pair::to` and
+                // `/prism/core/preconditions::use` only after fields, members, receiver values,
+                // and extensions have all been checked (D16 of `kotlin-collections`, D7 of
+                // `exceptions-surface`).
+                if !is_safe_nav
+                    && args.len() == 1
+                    && ((member == "to" && type_arguments.is_empty()) || member == "use")
+                {
+                    if let Some(id) = self.call_as_function(
+                        member,
+                        callee,
+                        target,
+                        receiver,
+                        is_place,
+                        type_arguments,
+                        args,
+                        expected,
+                        span,
+                    ) {
+                        return id;
+                    }
+                }
                 let errors_before = self.errors.len();
                 let (member_node, _) =
                     self.build_member_access(receiver, member, is_safe_nav, callee.span);
@@ -1841,39 +1856,43 @@ impl TypeChecker {
 }
 
 impl TypeChecker {
-    /// `target.to(argument)` as the call `to(target, argument)` (D16 of `kotlin-collections`),
-    /// with `receiver`, the target's node, passed on as the first argument; `None` when the
-    /// receiver's type has a function `to` of its own, or no function `to` is in scope.
-    /// Types `target.name(arg)` as `name(target, arg)` when the receiver's type has no member or
-    /// extension of that name and the file has a module function of that name in scope (D16 of
-    /// `kotlin-collections` for `to`, D7 of `exceptions-surface` for `use`).
+    /// Returns the bundled library function symbol eligible for method-syntax dispatch
+    /// (`/prism/core/pair::to` for `a to b` / `a.to(b)` and `/prism/core/preconditions::use` for
+    /// `r.use { ... }`), or `None` when that library module is not imported or `name` is another
+    /// identifier. Never matches user-declared top-level functions.
+    fn library_call_as_function(&self, name: &str) -> Option<Symbol> {
+        let expected_module = match name {
+            "to" => "prism/core/pair",
+            "use" => "prism/core/preconditions",
+            _ => return None,
+        };
+        self.env
+            .lookup_library_function(&self.module_path, expected_module, name)
+            .cloned()
+    }
+
+    /// Types `target.name(arg)` as `name(target, arg)` for `/prism/core/pair::to` (D16 of
+    /// `kotlin-collections`) and `/prism/core/preconditions::use` (D7 of `exceptions-surface`)
+    /// after fields, members, receiver values, and extensions have been ruled out. Resolves the
+    /// library symbol directly without shadowing locals named `to` or `use`, and forwards
+    /// `expected` into generic type-argument inference.
     #[allow(clippy::too_many_arguments)]
     fn call_as_function(
         &mut self,
         name: &str,
+        callee: &Expr,
         target: &Expr,
         receiver: ExpressionId,
         is_place: bool,
         type_arguments: &[prism_ast::Type],
         args: &[CallArg],
+        expected: Option<&Type>,
         span: Span,
     ) -> Option<ExpressionId> {
-        let receiver_ty = self.ty(receiver);
-        let mut layers = Vec::new();
-        let (own, _) = self.find_extension_through_indirection(receiver_ty, name, &mut layers);
-        if !matches!(own, ExtensionLookup::None) {
-            return None;
+        let function = self.library_call_as_function(name)?;
+        if !self.check_visibility(&function, callee.span) {
+            return Some(self.give_up_call(receiver, args, span));
         }
-        if self.receiver_for_inherited(receiver, name).is_some() {
-            return None;
-        }
-        let function = self.env.lookup_module_function(name)?.clone();
-        // A local named `name` does not hide the function: the call is checked in a scope
-        // where the name is the function.
-        let shadowed = !matches!(
-            self.env.lookup(name).map(|symbol| &symbol.kind),
-            Some(SymbolKind::Function { .. })
-        );
         let first = CallArg {
             name: None,
             value: target.clone(),
@@ -1881,44 +1900,27 @@ impl TypeChecker {
             is_trailing_lambda: false,
             is_spread: false,
         };
-        let callee = Expr::new(ExprKind::Ident(name.to_string()), span);
-        let call = Expr::new(
-            ExprKind::Call {
-                callee: Box::new(callee),
-                type_arguments: type_arguments.to_vec(),
-                args: vec![first, args[0].clone()],
-            },
-            span,
-        );
-        let ExprKind::Call {
-            args: arguments, ..
-        } = &call.kind
-        else {
-            unreachable!("the call just built");
-        };
-        let key = &arguments[0].value as *const Expr as usize;
+        let all_args = [first, args[0].clone()];
+        let key = &all_args[0].value as *const Expr as usize;
         self.preinferred_arguments.insert(key, (receiver, is_place));
-        // The second operand sees the names where it is written (skip pre-inferring closures,
-        // which need the callee's expected parameter type for their parameter / `it` types).
-        let second_key = (shadowed && !matches!(arguments[1].value.kind, ExprKind::Closure { .. }))
-            .then(|| {
-                let second = self.infer_operator_operand(&arguments[1].value);
-                let second_key = &arguments[1].value as *const Expr as usize;
-                self.preinferred_arguments.insert(second_key, second);
-                second_key
-            });
-        if shadowed {
-            self.env.enter_scope();
-            self.define_local(function);
-        }
-        let id = self.infer_expr(&call);
-        if shadowed {
-            self.env.exit_scope();
-        }
+        let ident_callee = Expr::new(ExprKind::Ident(name.to_string()), callee.span);
+        self.generic_callee = true;
+        let declared = function.name.clone();
+        let callee_node = self.symbol_node(&function, &declared, callee.span);
+        self.generic_callee = false;
+        let callee_ty = self.ty(callee_node);
+        let id = self.call_with_type(
+            &ident_callee,
+            Some(callee_node),
+            callee_ty,
+            false,
+            type_arguments,
+            &all_args,
+            expected,
+            span,
+            Some(&function),
+        );
         self.preinferred_arguments.remove(&key);
-        if let Some(second_key) = second_key {
-            self.preinferred_arguments.remove(&second_key);
-        }
         Some(id)
     }
 }

@@ -1,0 +1,14 @@
+// expect: E4005
+import /prism/core/preconditions
+
+class Res(val n: Int) : Closeable {
+    override fun close() {}
+}
+
+fun main() {
+    val x = Res(7).use { r ->
+        if (r.n == 7) return@use "hello"
+        42
+    }
+    val _ = x
+}

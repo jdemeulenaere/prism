@@ -10,6 +10,7 @@ Import `/prism/core/exceptions` for the standard exception classes and `/prism/c
 import /prism/core
 import /prism/core/exceptions
 import /prism/core/preconditions
+import /prism/text/to_number
 
 class ConfigError(message: String, cause: Throwable? = null) :
     IllegalStateException(message, cause)
@@ -41,7 +42,7 @@ fun main() {
 
 ## The exception hierarchy (`/prism/core/exceptions`)
 
-`/prism/core/exceptions` defines `open class Throwable(open val message: String? = null, open val cause: Throwable? = null)` with Kotlin's `toString()` (`<SimpleName>: <message>`, or `<SimpleName>` when `message == null`) and construction-site tracking, together with Kotlin's standard hierarchy:
+`/prism/core/exceptions` defines `open class Throwable(open val message: String?, open val cause: Throwable?)` with secondary constructors `()`, `(message: String?)`, and `(cause: Throwable?)`, Kotlin's `toString()` (`<SimpleName>: <message>`, or `<SimpleName>` when `message == null`), and construction-site tracking, together with Kotlin's standard hierarchy:
 
 ```text
 Throwable
@@ -116,7 +117,7 @@ When a catch clause reads its parameter (`e.message`, `e.toString()`, passing or
 - `TODO(): Nothing` / `TODO(reason: String): Nothing` — throws `NotImplementedError`.
 - `interface Closeable { fun close() }` and `resource.use { r -> ... }` — runs the block and calls `close()` in `finally` (a `null` receiver closes nothing and passes `null` to the block). If both the block and `close()` throw, the block's exception propagates.
 
-All precondition helpers are `inline` (lazy-message lambdas do not run or allocate when the check passes), carry `@TrackCaller` so reports point to the call site, and carry `@Asserts` so `require(x != null)`, `check(x is Sub)`, and `require(a != null && b != null)` smart-cast subsequent code.
+`require`, `requireNotNull`, `check`, and `checkNotNull` are `inline` (lazy-message lambdas do not run or allocate when the check passes), carry `@TrackCaller` so reports point to the call site, and carry `@Asserts` so `require(x != null)`, `check(x is Sub)`, and `require(a != null && b != null)` smart-cast subsequent code. `error` and `TODO` are `@TrackCaller` functions returning `Nothing` (non-inline, with no `@Asserts`).
 
 ## Uncaught reports and app boundaries
 

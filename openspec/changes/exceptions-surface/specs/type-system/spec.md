@@ -99,7 +99,7 @@ After an `if`, a fact MUST hold only if it holds at the end of every branch that
 - **THEN** the file typechecks, with `s` narrowed to `String` after the guard
 
 ### Requirement: Operands That Exit Give Facts
-`p ?: e` MUST make the stable path `p`, and each stable receiver of a chain `p`, non-null after the expression when `e` exits (`return`, `throw`, `break`, `continue`, or `Nothing`). `c || e` MUST leave what `c` gives when true, and `c && e` what it gives when false, when `e` exits.
+`p ?: e` MUST make the stable path `p`, and each stable receiver of a chain `p`, non-null after the expression when `e` exits (`return`, `throw`, `break`, `continue`, or `Nothing`). `c || e` MUST leave what `c` gives when true, and `c && e` what it gives when false, when `e` exits. The right operand of `&&`, `||` and `?:` and the arguments of a `?.` call MUST be checked under the facts their evaluation implies, and what they learn MUST NOT hold after them otherwise.
 
 #### Scenario: Elvis with a return
 - **WHEN** `struct User { val nick: String? }` and `fun f(u: User?): Int { val n = u?.nick?.length ?: return 0; return n + u.nick.length }` are checked

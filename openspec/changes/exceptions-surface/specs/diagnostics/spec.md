@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Unresolved Library Names Suggest Their Import
-When a bare name, type name (`E4001`), or member/extension (`E4006`) is not found, and a public declaration in a library file matches, the diagnostic MUST carry one help line per such file naming its import (`import /prism/core/exceptions` for standard exception classes). A name no library file declares MUST get no such help.
+When a bare name, type name (`E4001`), or member/extension (`E4006`) is not found, and a public library declaration matches, the diagnostic MUST carry one help line per file naming its import (`import /prism/core/exceptions`, `import /prism/core/preconditions`). An extension MUST match only when its receiver type constructor is the receiver's, a library type, or a type parameter. A name no library file declares MUST get no such help.
 
 #### Scenario: An unimported library function
 - **WHEN** a file without imports declares `fun main() { println(1) }`
@@ -26,6 +26,10 @@ When a bare name, type name (`E4001`), or member/extension (`E4006`) is not foun
 #### Scenario: An unimported exception class
 - **WHEN** a file without imports declares `fun main() { throw IllegalStateException("boom") }`
 - **THEN** `prism check` reports `E4001` for `IllegalStateException` with help naming `import /prism/core/exceptions`
+
+#### Scenario: An unimported precondition or use
+- **WHEN** a file without importing `/prism/core/preconditions` calls `require(true)` or `res.use { it }`
+- **THEN** `prism check` reports `E4001` for `require` and `E4006` for `use`, each with help naming `import /prism/core/preconditions`
 
 ## ADDED Requirements
 

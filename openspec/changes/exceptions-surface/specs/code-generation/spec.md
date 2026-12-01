@@ -9,7 +9,7 @@ An error word MUST refer either to a `prism::RuntimeError` object allocated by t
 
 #### Scenario: An error reported at a boundary is freed
 - **WHEN** the same test hands the error to the function that reports an uncaught error
-- **THEN** stderr holds `panic: division by zero` and `  at main.prism:3:9`, and the run reports no leak
+- **THEN** stderr holds `ArithmeticException: / by zero` and `  at main.prism:3:9`, and the run reports no leak
 
 #### Scenario: A thrown error reported at a boundary is freed
 - **WHEN** `import /prism/core/exceptions` and `fun main() { val s = "a" + "b"; throw IllegalStateException(s) }` run with `--check-allocations`

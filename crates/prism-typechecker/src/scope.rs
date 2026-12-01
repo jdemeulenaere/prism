@@ -947,6 +947,31 @@ impl ScopeStack {
         }
     }
 
+    /// The function `name` declared by `expected_module` when the current file is
+    /// `expected_module` itself or imports `expected_module` (D16 of `kotlin-collections` for
+    /// `/prism/core/pair::to`, D7 of `exceptions-surface` for `/prism/core/preconditions::use`).
+    pub fn lookup_library_function(
+        &self,
+        current_module: &str,
+        expected_module: &str,
+        name: &str,
+    ) -> Option<&Symbol> {
+        let is_function = |symbol: &Symbol| matches!(symbol.kind, SymbolKind::Function { .. });
+        if current_module == expected_module {
+            if let Some((_, symbol)) = self
+                .visible(name)
+                .find(|(level, symbol)| *level == 0 && is_function(symbol))
+            {
+                return Some(symbol);
+            }
+        }
+        self.imports
+            .get(name)?
+            .iter()
+            .find(|(module, symbol)| module == expected_module && is_function(symbol))
+            .map(|(_, symbol)| symbol)
+    }
+
     /// The innermost visible binding of `name` that is a local: declared in a scope nested
     /// inside the module scope.
     fn local(&self, name: &str) -> Option<&Symbol> {

@@ -305,6 +305,14 @@ pub struct TypeChecker {
     intrinsic_call: bool,
     /// Expected return type of the currently enclosing function.
     pub current_expected_return: Option<Type>,
+    /// `ExpressionKind::Return` nodes targeting the innermost closure while its return type is
+    /// being inferred (`current_expected_return` is `None`), joined with the body's tail type
+    /// when leaving the closure so `return@label expr` determines the closure's return type.
+    inferred_closure_returns: Vec<(ExpressionId, Span)>,
+    /// Whether the innermost closure with an inferred return type solves a by-value type
+    /// parameter (`ClosureReturn::InferredReferent`), so `return@label` values of reference type
+    /// must copy out of their borrow.
+    inferred_closure_referent: bool,
     /// Whether the function whose body is being checked returns `Unit` because it has a block
     /// body without a return type, for the help of a value returned from it outside closures
     /// (D3 of `unit-return-inference`).
@@ -507,6 +515,8 @@ impl TypeChecker {
             in_default: false,
             intrinsic_call: false,
             current_expected_return: None,
+            inferred_closure_returns: Vec::new(),
+            inferred_closure_referent: false,
             unit_without_return_type: false,
             missing_implicit_parameter: Some(MissingImplicitParameter::OutsideClosures),
             unannotated_private_fns: Vec::new(),

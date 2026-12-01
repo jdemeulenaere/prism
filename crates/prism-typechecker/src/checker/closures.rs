@@ -5,7 +5,7 @@ use super::extensions::ContextSource;
 use super::{Origin, TypeChecker, IMPLICIT_PARAMETER, THIS};
 use crate::error::{MissingImplicitParameter, TypeError};
 use crate::scope::Mutability;
-use crate::types::Type;
+use crate::types::{Type, TypeRelations};
 use prism_ast::statement::Block;
 use prism_ast::Span;
 use prism_typed_tree::{ExpressionId, ExpressionKind, LocalKind, ParameterKind, StatementId};
@@ -29,6 +29,8 @@ pub(super) struct EnclosingClosureContext {
     in_function: bool,
     loops: Vec<StatementId>,
     expected_return: Option<Type>,
+    inferred_returns: Vec<(ExpressionId, Span)>,
+    inferred_referent: bool,
     missing_implicit_parameter: Option<MissingImplicitParameter>,
 }
 
@@ -146,7 +148,14 @@ impl TypeChecker {
             ClosureReturn::Expected(ret) => Some(ret),
             ClosureReturn::Inferred | ClosureReturn::InferredReferent => None,
         };
-        let prev = self.enter_closure(is_compose, expected_return.cloned(), missing, span);
+        let inferred_referent = matches!(exp_ret, ClosureReturn::InferredReferent);
+        let prev = self.enter_closure(
+            is_compose,
+            expected_return.cloned(),
+            inferred_referent,
+            missing,
+            span,
+        );
         let mut parameters = Vec::new();
         let mut receiver_context = None;
         for (index, ((name, parameter_span, kind), param_ty)) in
@@ -189,6 +198,12 @@ impl TypeChecker {
             }
             _ => body_id,
         };
+        let (body_id, ret_ty) = if expected_return.is_none() {
+            self.finish_inferred_closure_return(body_id, body.span)
+        } else {
+            let ret_ty = self.ty(body_id);
+            (body_id, ret_ty)
+        };
         let captures = self.exit_closure(prev);
         if let Some(outer) = outer_candidates {
             self.context_candidates = outer;
@@ -200,7 +215,7 @@ impl TypeChecker {
             kinds: (0..exp_params.len())
                 .map(|index| exp_kinds.get(index).copied().unwrap_or_default())
                 .collect(),
-            ret: Box::new(self.ty(body_id)),
+            ret: Box::new(ret_ty),
         };
         let kind = ExpressionKind::Closure {
             parameters,
@@ -213,6 +228,104 @@ impl TypeChecker {
         self.add(kind, ty, span)
     }
 
+    /// Joins any `return@label` statements recorded inside an inferred-return closure with the
+    /// closure body's tail type, coercing every returning expression (and a diverging body block)
+    /// to the unified return type so typed-tree validation, MIR, and Cranelift always agree.
+    pub(super) fn finish_inferred_closure_return(
+        &mut self,
+        mut body_id: ExpressionId,
+        body_span: Span,
+    ) -> (ExpressionId, Type) {
+        if self.inferred_closure_returns.is_empty() {
+            let ret_ty = self.ty(body_id);
+            return (body_id, ret_ty);
+        }
+        let returns = std::mem::take(&mut self.inferred_closure_returns);
+        let mut joined: Option<Type> = None;
+        for &(ret_id, ret_span) in &returns {
+            let val_ty = match self.builder.body().expressions[ret_id].kind {
+                ExpressionKind::Return { value: Some(val) } => self.ty(val),
+                ExpressionKind::Return { value: None } => Type::Unit,
+                _ => continue,
+            };
+            if val_ty == Type::Nothing {
+                continue;
+            }
+            if val_ty == Type::Error {
+                joined = Some(Type::Error);
+                continue;
+            }
+            match &joined {
+                None => joined = Some(val_ty),
+                Some(current) if *current == Type::Error => {}
+                Some(current) => match current.join_in(&val_ty, &self.types) {
+                    Some(next) => joined = Some(next),
+                    None => {
+                        self.errors.push(TypeError::ReturnTypeMismatch {
+                            expected: current.clone(),
+                            found: val_ty,
+                            span: ret_span,
+                            help: None,
+                        });
+                        if let ExpressionKind::Return { value: Some(val) } =
+                            self.builder.body().expressions[ret_id].kind
+                        {
+                            let wrapped = self.wrap_error(val);
+                            self.builder.body_mut().expressions[ret_id].kind =
+                                ExpressionKind::Return {
+                                    value: Some(wrapped),
+                                };
+                        }
+                    }
+                },
+            }
+        }
+        let body_ty = self.ty(body_id);
+        if body_ty != Type::Nothing {
+            if body_ty == Type::Error {
+                joined = Some(Type::Error);
+            } else {
+                match &joined {
+                    None => joined = Some(body_ty),
+                    Some(current) if *current == Type::Error => {}
+                    Some(current) => match current.join_in(&body_ty, &self.types) {
+                        Some(next) => joined = Some(next),
+                        None => {
+                            self.errors.push(TypeError::ReturnTypeMismatch {
+                                expected: current.clone(),
+                                found: body_ty,
+                                span: body_span,
+                                help: None,
+                            });
+                            body_id = self.wrap_error(body_id);
+                        }
+                    },
+                }
+            }
+        }
+        let ret_ty = joined.unwrap_or(Type::Nothing);
+        if ret_ty != Type::Error && ret_ty != Type::Nothing {
+            for &(ret_id, _) in &returns {
+                let value = match self.builder.body().expressions[ret_id].kind {
+                    ExpressionKind::Return { value } => value,
+                    _ => continue,
+                };
+                if let Some(val_id) = value {
+                    if self.ty(val_id) != Type::Error && self.ty(val_id) != ret_ty {
+                        let coerced = self.coerce_to(val_id, &ret_ty);
+                        self.builder.body_mut().expressions[ret_id].kind = ExpressionKind::Return {
+                            value: Some(coerced),
+                        };
+                    }
+                }
+            }
+            if self.ty(body_id) != Type::Error && self.ty(body_id) != ret_ty {
+                body_id = self.coerce_to(body_id, &ret_ty);
+            }
+        }
+        (body_id, ret_ty)
+    }
+
     /// Enters the body of a closure: a scope, a compose context, a fresh set of open loops (a
     /// jump cannot leave the closure for a loop around it), the expected return type, and why
     /// the closure has no implicit `it` (`None` when it has one). The builder records the
@@ -221,6 +334,7 @@ impl TypeChecker {
         &mut self,
         is_compose: bool,
         expected_return: Option<Type>,
+        inferred_referent: bool,
         missing_implicit_parameter: Option<MissingImplicitParameter>,
         span: Span,
     ) -> EnclosingClosureContext {
@@ -230,6 +344,11 @@ impl TypeChecker {
             in_function: std::mem::replace(&mut self.in_function, true),
             loops: std::mem::take(&mut self.builder.loops),
             expected_return: std::mem::replace(&mut self.current_expected_return, expected_return),
+            inferred_returns: std::mem::take(&mut self.inferred_closure_returns),
+            inferred_referent: std::mem::replace(
+                &mut self.inferred_closure_referent,
+                inferred_referent,
+            ),
             missing_implicit_parameter: std::mem::replace(
                 &mut self.missing_implicit_parameter,
                 missing_implicit_parameter,
@@ -253,6 +372,8 @@ impl TypeChecker {
         let captures = self.builder.close_closure();
         self.builder.loops = saved.loops;
         self.current_expected_return = saved.expected_return;
+        self.inferred_closure_returns = saved.inferred_returns;
+        self.inferred_closure_referent = saved.inferred_referent;
         self.missing_implicit_parameter = saved.missing_implicit_parameter;
         self.in_function = saved.in_function;
         self.pop_compose_context();

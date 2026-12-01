@@ -1,0 +1,46 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/pair
+import /prism/core/preconditions
+
+class Holder(val use: (Int) -> Int)
+
+class MyRes(val n: Int)
+
+class NamedRes(val name: String) : Closeable {
+    override fun close() {
+        println("close:$name")
+    }
+}
+
+fun main() {
+    val h = Holder { it + 1 }
+    println("field=${h.use(41)}")
+
+    val useFn: MyRes.(Int) -> Int = { it + this.n }
+    val r = MyRes(5)
+    println("recv=${r.useFn(10)}")
+
+    runReceiverUse()
+    runShadowedLocalUse()
+    runShadowedLocalTo()
+}
+
+fun runReceiverUse() {
+    val use: MyRes.(Int) -> Int = { it + this.n }
+    println("recv-use=${MyRes(5).use(10)}")
+}
+
+fun runShadowedLocalUse() {
+    val use = "local-value"
+    NamedRes("a").use { println(use + ":" + it.name) }
+    val nr: NamedRes? = NamedRes("b")
+    nr?.use { println(use + ":" + it.name) }
+}
+
+fun runShadowedLocalTo() {
+    val to = "local-to"
+    val p = 1 to to
+    println("pair=${p.first}:${p.second}")
+}

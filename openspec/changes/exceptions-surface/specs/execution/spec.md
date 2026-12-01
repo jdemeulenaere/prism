@@ -16,11 +16,11 @@ Fatal errors MUST end the program immediately with no cleanup and no allocation 
 
 #### Scenario: An equals operator that raises inside a list search
 - **WHEN** `fun zero(): Int = 0`, `struct Key { val k: Int }` and `operator fun Key.equals(other: &Key): Bool = k / zero() == other.k` are declared and `fun main() { val s = "a" + "b"; val xs = listOf(Key(1)); val key = Key(1); println(xs.contains(key)); println("lost") }` runs with `--check-allocations`
-- **THEN** stdout is empty, stderr holds only the division's error and the location of `k / zero()`, and the exit status is 101: `s` and `xs` are never freed and no leak is reported
+- **THEN** stdout is empty, stderr holds only `ArithmeticException: / by zero` and the location of `k / zero()`, and the exit status is 101: `s` and `xs` are never freed and no leak is reported
 
 #### Scenario: A clone hook that raises
 - **WHEN** `fun zero(): Int = 0`, `struct Tag : Clone { val n: Int }` and `operator fun Tag.clone(): Tag = Tag(n / zero())` are declared and `fun main() { val t = Tag(1); val u = t.clone(); println("lost") }` runs
-- **THEN** stderr holds the division's error located in the hook, and the exit status is 101
+- **THEN** stderr holds `ArithmeticException: / by zero` located in the hook, and the exit status is 101
 
 #### Scenario: Reporting error recursion stays fatal
 - **WHEN** an error is raised while the runtime is already reporting an uncaught error

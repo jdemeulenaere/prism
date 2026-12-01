@@ -742,7 +742,15 @@ impl TypeChecker {
                             self.check_expr_at(e, exp, Origin::Return)
                         }
                     } else {
-                        self.with_consuming(true, |c| c.infer_expr(e))
+                        let id = self.with_consuming(true, |c| c.infer_expr(e));
+                        if in_lambda
+                            && self.inferred_closure_referent
+                            && matches!(self.ty(id), Type::Reference { .. })
+                        {
+                            self.copy_result_out_of_borrow(id, e)
+                        } else {
+                            id
+                        }
                     })
                 } else {
                     if let Some(exp) = &expected {
@@ -765,7 +773,11 @@ impl TypeChecker {
                     }
                     other => other,
                 };
-                self.add(ExpressionKind::Return { value }, Type::Nothing, expr.span)
+                let ret_id = self.add(ExpressionKind::Return { value }, Type::Nothing, expr.span);
+                if in_lambda && expected.is_none() {
+                    self.inferred_closure_returns.push((ret_id, expr.span));
+                }
+                ret_id
             }
 
             ExprKind::Throw(operand) => self.infer_throw(operand, expr.span),
@@ -836,7 +848,7 @@ impl TypeChecker {
                 // A lambda is composable by its expected type, and without one only when it is
                 // marked `@Composable` (D6 of `kotlin-spellings`).
                 let is_compose = expr.is_composable_lambda();
-                let prev = self.enter_closure(is_compose, None, Some(missing), expr.span);
+                let prev = self.enter_closure(is_compose, None, false, Some(missing), expr.span);
 
                 // Without an expected function type, only a parameter that writes its type has
                 // one (D11 of `overloads`); nothing gives the others a type (D6 of
@@ -874,9 +886,10 @@ impl TypeChecker {
                 }
                 // The body's value is what the closure returns.
                 let body_id = self.with_consuming(true, |c| c.check_block(body, None));
+                let (body_id, ret_ty) = self.finish_inferred_closure_return(body_id, body.span);
                 let captures = self.exit_closure(prev);
 
-                let ty = Type::function(is_compose, param_types, self.ty(body_id));
+                let ty = Type::function(is_compose, param_types, ret_ty);
                 let kind = ExpressionKind::Closure {
                     parameters,
                     body: body_id,

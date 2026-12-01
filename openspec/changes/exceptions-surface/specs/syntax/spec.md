@@ -20,7 +20,7 @@ Control flow constructs (`if`, `when`, `try`, and `throw`) MUST function as firs
 - **THEN** it parses as a `Try` expression whose value is assigned to `result`
 
 ### Requirement: Braces Are Closures in Expression Position
-A `{` in expression position MUST start a closure, with or without a parameter header. A `{` MUST start a block only in block position: a function body, an `if`/`else` branch, a `when` branch, a `try`, `catch`, or `finally` body, or a statement in a block or closure body. Every closure body MUST be a block.
+A `{` in expression position MUST start a closure, with or without a parameter header. A `{` MUST start a block only in block position: a function body, an `if`/`else` or `when` branch, a `try`, `catch`, or `finally` body, or a statement in a block or closure. A closure without a `->` header MUST declare no parameters, and the syntax tree MUST record whether a closure has a header, so that the empty header `{ -> body }` stays distinct from no header. Every closure body MUST be a block.
 
 #### Scenario: Trailing lambda without parameters is a closure
 - **WHEN** parsing `Column { Item() }` and `Button(onClick = handler) { Text("Click") }`

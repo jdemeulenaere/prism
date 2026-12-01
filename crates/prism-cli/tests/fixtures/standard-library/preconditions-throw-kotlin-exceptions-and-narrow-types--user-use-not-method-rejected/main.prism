@@ -1,0 +1,7 @@
+// expect: E4006
+fun use(a: Int, b: Int): Int = a + b
+
+fun main() {
+    val x = 1.use(2)
+    val _ = x
+}
