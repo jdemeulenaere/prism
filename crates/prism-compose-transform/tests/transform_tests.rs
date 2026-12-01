@@ -221,8 +221,12 @@ fn which_composables_are_skippable() {
         let skippable = header.contains("skippable");
         assert_eq!(
             skippable,
-            // `K` takes a state, an interface value kept by a share since `state-objects`.
-            matches!(name, "A" | "B" | "C" | "F" | "I" | "J" | "K" | "L"),
+            // `D` and `G` take function values, keepable by a share (`shared-function-values`
+            // D10); `K` takes a state, an interface value kept by a share since `state-objects`.
+            matches!(
+                name,
+                "A" | "B" | "C" | "D" | "F" | "G" | "I" | "J" | "K" | "L"
+            ),
             "{}: {}",
             name,
             header

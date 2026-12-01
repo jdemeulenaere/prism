@@ -4218,7 +4218,10 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     // A kept word, which an interface value is: retained when it holds an
                     // object.
                     self.retain_word(value.scalar()?);
-                } else if ty.is_string_value() || matches!(peeled_nullable(ty), Type::Rc(_)) {
+                } else if ty.is_string_value()
+                    || ty.is_function_value()
+                    || matches!(peeled_nullable(ty), Type::Rc(_))
+                {
                     let shared = value.scalar()?;
                     if matches!(ty, Type::Nullable(_)) {
                         let retain = self.builder.create_block();

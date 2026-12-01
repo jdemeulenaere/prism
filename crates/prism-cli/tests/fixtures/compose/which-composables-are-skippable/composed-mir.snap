@@ -204,21 +204,72 @@ compose composed skippable fun main::C(_1: &Int, _2: Long, _3: Long): Unit @7:1
     storage_dead _5 @7:1
     storage_dead _4 @7:1
     return @7:1
-compose composed fun main::D(_1: @Composable () -> Unit, _2: Long, _3: Long): Unit @8:1
+compose composed skippable fun main::D(_1: @Composable () -> Unit, _2: Long, _3: Long): Unit @8:1
   local _0: Unit (return)
   local _1 content: @Composable () -> Unit (argument)
   local _2 $composer: Long (argument)
   local _3 $changed: Long (argument)
-  local _4: Unit (temporary)
+  local _4: Long (temporary)
+  local _5: Unit (temporary)
+  local _6: Long (temporary)
+  local _7: Long (temporary)
+  local _8: Long (temporary)
+  local _9: @Composable () -> Unit (temporary)
+  local _10: Long (temporary)
+  local _11: Boolean (temporary)
+  local _12: (Long) -> Unit (temporary)
   bb0:
     storage_live _4 @8:1
-    _4 = call composer start_group key 0x79e1d25335bad282 /* body main::D */(copy _2) -> bb2 @8:1
+    storage_live _5 @8:1
+    storage_live _6 @8:1
+    storage_live _7 @8:1
+    storage_live _8 @8:1
+    storage_live _9 @8:1
+    storage_live _10 @8:1
+    storage_live _11 @8:1
+    storage_live _12 @8:1
+    _5 = call composer start_restart_group key 0x79e1d25335bad282 /* body main::D */(copy _2) -> bb3 @8:1
   bb1:
-    _4 = call composer end_group(copy _2) -> bb3 @8:1
+    goto -> bb2 @8:1
   bb2:
+    _12 = closure main::D#restart [] @8:1
+    _5 = call composer end_restart_group(copy _2, move _12) -> bb12 @8:1
+  bb3:
+    _6 = const 0L @8:1
+    _7 = bits copy _3 >>> const 1 @8:1
+    _7 = bits copy _7 & const 3L @8:1
+    _9 = share _1 @8:1
+    _8 = call composer keep<@Composable () -> Unit>(copy _2, move _9, copy _7) -> bb4 @8:1
+  bb4:
+    _4 = bits copy _8 & const 3L @8:1
+    _6 = bits copy _6 | copy _8 @8:1
+    _6 = bits copy _6 & const 4L @8:1
+    _10 = bits copy _3 & const 1L @8:1
+    switch copy _10 [0 -> bb6, otherwise -> bb5] @8:1
+  bb5:
     _0 = const () @8:44
     drop _1 -> bb1 @8:1
-  bb3:
+  bb6:
+    switch copy _6 [0 -> bb7, otherwise -> bb5] @8:1
+  bb7:
+    _11 = call composer skipping(copy _2) -> bb9 @8:1
+  bb8:
+    _5 = call composer skip_to_group_end(copy _2) -> bb10 @8:1
+  bb9:
+    switch copy _11 [0 -> bb5, otherwise -> bb8] @8:1
+  bb10:
+    drop _1 -> bb11 @8:1
+  bb11:
+    goto -> bb2 @8:1
+  bb12:
+    storage_dead _12 @8:1
+    storage_dead _11 @8:1
+    storage_dead _10 @8:1
+    storage_dead _9 @8:1
+    storage_dead _8 @8:1
+    storage_dead _7 @8:1
+    storage_dead _6 @8:1
+    storage_dead _5 @8:1
     storage_dead _4 @8:1
     return @8:1
 compose composed fun <T> main::E(_1: T, _2: Long, _3: Long): Unit @9:1
@@ -298,21 +349,72 @@ compose composed skippable fun <T : Copy> main::F(_1: T, _2: Long, _3: Long): Un
     storage_dead _5 @10:1
     storage_dead _4 @10:1
     return @10:1
-compose composed fun main::G(_1: () -> Unit, _2: Long, _3: Long): Unit @11:1
+compose composed skippable fun main::G(_1: () -> Unit, _2: Long, _3: Long): Unit @11:1
   local _0: Unit (return)
   local _1 onClick: () -> Unit (argument)
   local _2 $composer: Long (argument)
   local _3 $changed: Long (argument)
-  local _4: Unit (temporary)
+  local _4: Long (temporary)
+  local _5: Unit (temporary)
+  local _6: Long (temporary)
+  local _7: Long (temporary)
+  local _8: Long (temporary)
+  local _9: () -> Unit (temporary)
+  local _10: Long (temporary)
+  local _11: Boolean (temporary)
+  local _12: (Long) -> Unit (temporary)
   bb0:
     storage_live _4 @11:1
-    _4 = call composer start_group key 0x6c881c2753f0ce62 /* body main::G */(copy _2) -> bb2 @11:1
+    storage_live _5 @11:1
+    storage_live _6 @11:1
+    storage_live _7 @11:1
+    storage_live _8 @11:1
+    storage_live _9 @11:1
+    storage_live _10 @11:1
+    storage_live _11 @11:1
+    storage_live _12 @11:1
+    _5 = call composer start_restart_group key 0x6c881c2753f0ce62 /* body main::G */(copy _2) -> bb3 @11:1
   bb1:
-    _4 = call composer end_group(copy _2) -> bb3 @11:1
+    goto -> bb2 @11:1
   bb2:
+    _12 = closure main::G#restart [] @11:1
+    _5 = call composer end_restart_group(copy _2, move _12) -> bb12 @11:1
+  bb3:
+    _6 = const 0L @11:1
+    _7 = bits copy _3 >>> const 1 @11:1
+    _7 = bits copy _7 & const 3L @11:1
+    _9 = share _1 @11:1
+    _8 = call composer keep<() -> Unit>(copy _2, move _9, copy _7) -> bb4 @11:1
+  bb4:
+    _4 = bits copy _8 & const 3L @11:1
+    _6 = bits copy _6 | copy _8 @11:1
+    _6 = bits copy _6 & const 4L @11:1
+    _10 = bits copy _3 & const 1L @11:1
+    switch copy _10 [0 -> bb6, otherwise -> bb5] @11:1
+  bb5:
     _0 = const () @11:45
     drop _1 -> bb1 @11:1
-  bb3:
+  bb6:
+    switch copy _6 [0 -> bb7, otherwise -> bb5] @11:1
+  bb7:
+    _11 = call composer skipping(copy _2) -> bb9 @11:1
+  bb8:
+    _5 = call composer skip_to_group_end(copy _2) -> bb10 @11:1
+  bb9:
+    switch copy _11 [0 -> bb5, otherwise -> bb8] @11:1
+  bb10:
+    drop _1 -> bb11 @11:1
+  bb11:
+    goto -> bb2 @11:1
+  bb12:
+    storage_dead _12 @11:1
+    storage_dead _11 @11:1
+    storage_dead _10 @11:1
+    storage_dead _9 @11:1
+    storage_dead _8 @11:1
+    storage_dead _7 @11:1
+    storage_dead _6 @11:1
+    storage_dead _5 @11:1
     storage_dead _4 @11:1
     return @11:1
 compose composed fun main::H(_1: Long, _2: Long): Int @12:1
@@ -681,6 +783,18 @@ closure main::C#restart(_1: Long): Unit @7:1
   bb2:
     storage_dead _2 @7:1
     return @7:1
+closure main::D#restart(_1: Long): Unit @8:1
+  local _0: Unit (return)
+  local _1 $composer: Long (argument)
+  local _2 content: @Composable () -> Unit (temporary)
+  bb0:
+    storage_live _2 @8:1
+    _2 = call composer kept_parameter 0<@Composable () -> Unit>(copy _1) -> bb1 @8:1
+  bb1:
+    _0 = call compose main::D(move _2, copy _1, const 3L) -> bb2 @8:1
+  bb2:
+    storage_dead _2 @8:1
+    return @8:1
 closure <T : Copy> main::F#restart(_1: Long): Unit @10:1
   local _0: Unit (return)
   local _1 $composer: Long (argument)
@@ -693,6 +807,18 @@ closure <T : Copy> main::F#restart(_1: Long): Unit @10:1
   bb2:
     storage_dead _2 @10:1
     return @10:1
+closure main::G#restart(_1: Long): Unit @11:1
+  local _0: Unit (return)
+  local _1 $composer: Long (argument)
+  local _2 onClick: () -> Unit (temporary)
+  bb0:
+    storage_live _2 @11:1
+    _2 = call composer kept_parameter 0<() -> Unit>(copy _1) -> bb1 @11:1
+  bb1:
+    _0 = call compose main::G(move _2, copy _1, const 3L) -> bb2 @11:1
+  bb2:
+    storage_dead _2 @11:1
+    return @11:1
 closure main::I#restart(_1: Long): Unit @13:1
   local _0: Unit (return)
   local _1 $composer: Long (argument)

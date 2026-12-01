@@ -511,7 +511,7 @@ impl<M: Module> UnitContext<'_, M> {
         if let Some(function) = scalar_equality(ty) {
             return Ok(Glue::Runtime(function));
         }
-        if matches!(ty, Type::Fn { .. }) {
+        if ty.is_function_value() {
             return Ok(Glue::Runtime(FUNCTION_VALUE_EQUALS));
         }
         Ok(match self.glue(GlueKind::Equals, ty)? {
