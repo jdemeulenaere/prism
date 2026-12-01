@@ -91,6 +91,10 @@ As Compose hoists state, every public composable of the toolkit modules MUST tak
 - **WHEN** `compose fun Counter() { val c = remember { mutableStateOf(0) }; Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { Text("Count: ${c.value}"); Button(onClick = { c.value += 1 }) { Text("+") } } }` is checked
 - **THEN** the file typechecks, and the `Button` closure captures `c` by copy
 
+#### Scenario: Counter screen with delegated state
+- **WHEN** a headless app composes `@Composable fun Counter() { var count by remember { mutableStateOf(0) }; Column { Text("Count: $count"); Button(onClick = { count += 1 }) { Text("+") } } }` and its script clicks `"+"` twice and dumps under `--check-allocations`
+- **THEN** the dump shows `"Count: 2"` and the exit status is 0
+
 ### Requirement: Text Takes Borrowed Text
 `Text(text: &String, modifier = Modifier, color = Color.Unspecified, fontSize = TextUnit.Unspecified, style = MaterialTheme.typography.bodyLarge)` MUST show its text in one text node, through `BasicText`. The text MUST be borrowed, so literals, templates and a state's contents in a composable context pass without a clone. A specified `color` or `fontSize` MUST take precedence over the style's, and an unspecified font size MUST be 16.
 

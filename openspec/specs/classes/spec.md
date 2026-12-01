@@ -62,14 +62,14 @@ A function declared in a class body MUST be a member of the class, called as `va
 - **THEN** stdout is `3`, and the exit status is 0
 
 ### Requirement: Properties Are Stored or Computed
-A property MUST have a backing field when it is a constructor property, when one of its accessors is the default one (a `val` without a written getter, a `var` without a written getter or without a written setter), or when a written accessor uses `field`; otherwise it MUST be computed, and take no room in the object. In an accessor, `field` MUST name the backing field.
+A property MUST have a backing field when it is a constructor property, when an accessor is default (without `by`), or when a written accessor uses `field`. A delegated property (`by`) MUST have no backing field of its own, storing its delegate in a hidden stored property in declaration order instead. Any other property MUST be computed, taking no room in the object. In a written accessor, `field` MUST name the backing field.
 
 #### Scenario: A getter that reads other properties
 - **WHEN** `class Todos { var done: Int = 0; var total: Int = 0; val left: Int get() = total - done; val isEmpty: Boolean get() { return total == 0 } }` is declared and `fun main() { val t = Todos(); println(t.isEmpty); t.total = 3; t.done = 1; println(t.left) }` runs with `--check-allocations`
 - **THEN** stdout is `true` and `2`, one per line, and the exit status is 0
 
 ### Requirement: Property Reads and Writes Call Written Accessors
-A read of a property MUST call its getter when one is written and read the backing field otherwise; an assignment to a `var` MUST call its setter when one is written and write the backing field otherwise. A compound assignment MUST read then write, with the object evaluated once.
+A read of a property MUST call its getter when one is written or synthesized for `by`, and read the backing field otherwise; an assignment to a `var` MUST call its setter when one is written or synthesized for `by`, and write the backing field otherwise. A compound assignment MUST read then write, with the object evaluated once.
 
 #### Scenario: A computed property and a setter with a backing field
 - **WHEN** a class `Temperature` declares `var celsius: Int = 0` followed on the next line by `set(value) { field = if (value < -273) -273 else value }`, and `val fahrenheit: Int get() = celsius * 9 / 5 + 32`, and `fun main() { val t = Temperature(); t.celsius = 100; println(t.fahrenheit); t.celsius = -500; println(t.celsius); t.celsius += 273; println(t.celsius) }` runs with `--check-allocations`
@@ -105,7 +105,7 @@ Two properties of one name, two member functions of one name and equal parameter
 - **THEN** the type checker emits `E4010` for the second `id`
 
 ### Requirement: Construction Follows Kotlin's Order
-Constructing an object MUST, in this order: evaluate the arguments and the defaults of omitted parameters; make the object; initialize the constructor properties from their parameters, in parameter order; run the property initializers and `init` blocks in the order they are written in the class body; then give the object to the caller. `this` MUST be usable in every initializer and `init` block: they MAY call members, pass `this` and capture it.
+Constructing an object MUST, in this order: evaluate the arguments and omitted defaults; make the object; initialize constructor properties in parameter order; run property initializers, delegate expressions and `init` blocks in the order written in the class body; then return the object. `this` MUST be usable in every initializer, delegate expression and `init` block: they MAY call members, pass `this` and capture it.
 
 #### Scenario: Initializers and init blocks run as written
 - **WHEN** `class Trace(val name: String) { val a: Int = step("a"); init { println("init 1 " + name) }; val b: Int = step("b"); init { println("init 2") }; fun step(s: String): Int { println(s); return 1 } }` is declared and `fun main() { val t = Trace("x"); println(t.a + t.b) }` runs with `--check-allocations`
@@ -114,6 +114,10 @@ Constructing an object MUST, in this order: evaluate the arguments and the defau
 #### Scenario: An object registers itself while it is constructed
 - **WHEN** `class Registry { var last: Node? = null }`, `class Node(val id: Int, registry: Registry) { init { registry.last = this } }` are declared and `fun main() { val r = Registry(); val n = Node(4, r); println(r.last == n); println(r.last?.id ?: 0) }` runs with `--check-allocations`
 - **THEN** stdout is `true` and `4`, one per line, and the exit status is 0
+
+#### Scenario: Delegate expressions run in declaration order
+- **WHEN** `class Order { init { println("init1") }; val a by make("a"); init { println("init2") }; val b by make("b") }` runs
+- **THEN** `init1`, `make a`, `init2` and `make b` run in that exact order, matching Kotlin
 
 ### Requirement: Every Stored Property Is Initialized by Construction
 A stored property without an initializer MUST be assigned in an `init` block, or in the body of every constructor that does not delegate, on every path through construction, else `E4042` at the property. A `val` property MUST be assigned at most once, during its class's construction, and never in a delegating constructor's body, where every property is initialized: any other assignment is `E4003`. Deciding this MUST take one pass over the class body and one over each constructor body.
@@ -150,7 +154,7 @@ A read of a property by its name or through `this`, in an initializer, an `init`
 - **THEN** the type checker emits `E4042` at the read of `w`
 
 ### Requirement: A Property Read Before Its Initialization
-A read of a property that construction has not yet initialized, reached through a member call, a lambda or another reference to the object, MUST give zero for a number or a `Char`, `false` for a `Boolean`, `null` for a nullable type and the null word for a type parameter of the class. For any other type it MUST be the run-time error `uninitialized property: '<name>' of <class> was read before it was initialized`, located at the read, with exit status 101.
+A read of an uninitialized stored property reached through a member call, lambda or other reference MUST give zero for a number or `Char`, `false` for `Boolean`, `null` for a nullable and the null word for a type parameter. For any other type, and for a delegated property whose hidden delegate is not yet initialized, it MUST raise `UninitializedPropertyAccessException: '<name>' of <class> was read before it was initialized`, located at the read, with status 101.
 
 #### Scenario: A number and a nullable read early
 - **WHEN** `class Early(other: Early?) { val seen: Int = peek(); val gap: Boolean = peekNext() == null; val n: Int = 5; val next: Early? = other; fun peek(): Int = n; fun peekNext(): Early? = next }` is declared and `fun main() { val first = Early(null); val e = Early(first); println(e.seen); println(e.gap); println(e.n); println(e.next == first) }` runs with `--check-allocations`
@@ -167,6 +171,10 @@ A read of a property that construction has not yet initialized, reached through 
 #### Scenario: A property of a type parameter read early
 - **WHEN** `class Early<T>(v: T) { val wasNull: Boolean = peek() == null; val value: T = v; fun peek(): T = value }` and `class Late<T>(v: T) { val first: T = peek(); val value: T = v; fun peek(): T = value }` are declared and `fun main() { println(Early(5).wasNull); println(Early(5).value); val n: Int = Late(5).first; println(n) }` runs
 - **THEN** stdout is `true` and `5`, one per line, stderr is `NullPointerException: null cannot be cast to non-null type Int`, located at `Late(5).first`, and the exit status is 101: the null word met a type that is not nullable
+
+#### Scenario: A delegated property read early
+- **WHEN** `class Early { val first: Int = readLate(); val late: Int by lazy { 5 }; fun readLate(): Int = late }` runs
+- **THEN** stderr is `UninitializedPropertyAccessException: 'late' of main::Early was read before it was initialized`, and the exit status is 101
 
 ### Requirement: Members Are Visible Where Their Modifier Allows
 A member and a constructor MUST take the visibility modifiers of declarations. An unmarked member MUST be visible wherever its class is. A `private` member MUST be visible only in the body of its class, the classes nested in it and the lambdas written there. A use of a member or constructor where it is not visible MUST be rejected with `E4007`, naming the member and its visibility, and a member that is not visible MUST NOT take part in resolving a name.
@@ -536,3 +544,18 @@ A read of a `var` property of class or interface type that shares its value out 
 #### Scenario: No access in the MIR of a read
 - **WHEN** `class Child(val id: Int)` and `class Holder(var child: Child)` are declared and `prism dump-mir` runs on `fun f(h: Holder): Int = h.child.id`
 - **THEN** the body shares `child` into a temporary with no `access begin` or `access end` statement
+
+### Requirement: Delegated Class Properties
+A delegated property in a class body MUST keep its delegate in a hidden stored property (affecting layout and hot-reload layout fingerprints), pass `this` as `thisRef` to `getValue`/`setValue`, support visibility, `private set`, `open`/`override` and `E4043` when exported without a written type, and reject direct reads before its declaration with `E4042`.
+
+#### Scenario: Delegated class property with thisRef and override
+- **WHEN** `open class Base(val factor: Int) { open val scaled: Int by Scale() }` and `class Sub : Base(3) { override val scaled: Int by lazy { 99 } }` run where `Scale.getValue` multiplies `thisRef.factor` by 10
+- **THEN** `Base(3).scaled` is `30` and `(Sub() as Base).scaled` is `99`
+
+#### Scenario: Direct early read of delegated property rejected
+- **WHEN** `class Bad { val first: Int = late; val late: Int by lazy { 5 } }` is checked
+- **THEN** the type checker emits `E4042` at `late` in the initializer of `first`, with `late` as a related location
+
+#### Scenario: Hot reload when a class gains a delegated property
+- **WHEN** `prism run --watch` runs a program holding a class instance and an edit adds a delegated property to that class
+- **THEN** the layout fingerprint changes and `watch` restarts `main` cleanly

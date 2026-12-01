@@ -830,7 +830,7 @@ Finding the scopes a reload invalidates MUST take time linear in the live groups
 - **THEN** stdout is `ab`, `true` and a dump with no group for `Child`, and the exit status is 0
 
 ### Requirement: The Compose Runtime Module
-The bundled module `/prism/compose/runtime` MUST declare `Composition`, `composition`, `setContent`, `recompose` and `dump`, `remember`, `key`, `currentComposer`, `RecomposeScope`, `currentRecomposeScope`, `invalidate`, the state library `State`, `MutableState`, `SnapshotMutableState`, `mutableStateOf`, `SnapshotMutationPolicy` and its three policies, `SnapshotStateList` and `mutableStateListOf`, and `SideEffect`. A file MUST use them only after importing their files, and a file that does not MAY declare any of those names as its own.
+`/prism/compose/runtime` MUST declare `Composition`, `composition`, `setContent`, `recompose`, `dump`, `remember`, `key`, `currentComposer`, `RecomposeScope`, `currentRecomposeScope`, `invalidate`, `State`, `MutableState`, `SnapshotMutableState`, `mutableStateOf`, `State.getValue`, `MutableState.setValue`, `SnapshotMutationPolicy` (3 policies), `SnapshotStateList`, `mutableStateListOf`, `SideEffect`. A file MUST use them only after importing their files, and a file that does not MAY declare any of those names as its own.
 
 #### Scenario: Compose primitives are imported
 - **WHEN** a file declaring `import /prism/compose/runtime` declares `compose fun Counter() { val id = remember { 7 }; val s = currentRecomposeScope() }` and `fun main() { val c = composition { Counter() } }`, and the same declarations are checked without the import
@@ -1252,3 +1252,10 @@ A call to a `@Composable` function or read of a `@Composable` getter inside the 
 #### Scenario: Composable call in try block rejected
 - **WHEN** `@Composable fun Screen() { try { Text("x") } catch (e: Exception) { } }` is checked
 - **THEN** the type checker emits `E4008` at the call of `Text` with help advising to catch outside composable code
+
+### Requirement: State Properties Delegate With by
+`/prism/compose/runtime/state` MUST declare Compose's two delegate extensions verbatim: `public inline operator fun <T> State<T>.getValue(thisObj: Any?, property: KProperty<*>): T = value` and `@TrackCaller public inline operator fun <T> MutableState<T>.setValue(thisObj: Any?, property: KProperty<*>, value: T) { this.value = value }`.
+
+#### Scenario: Composable counter with delegated remembered state
+- **WHEN** `@Composable fun Counter() { var count by remember { mutableStateOf(0) }; println("count $count") }` runs with a callback incrementing `count += 1` under `--check-allocations`
+- **THEN** updating `count` invalidates and recomposes `Counter`, showing the updated value with zero leaks

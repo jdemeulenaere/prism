@@ -4,6 +4,20 @@ Major decisions by the owner (see [`north-star.md`](north-star.md)): those that 
 
 Newest first.
 
+## D-031 (2026-12-01): Kotlin property delegation (`by`), static `KProperty`, Compose state delegates, and `lazy`
+
+Decided, built, adversarially reviewed across 4 rounds, and archived by `property-delegation` (`8dcaf144`); recorded because `by` changes how users declare state and lazy properties across every Compose screen and model class (Gate 1).
+
+- **Locals and class/`enum class` properties with single resolution at `by` (D1, D2)**: `val`/`var name: T by expression` (optional type on locals and non-exported class properties; visibility-only `private set` supported; `by` kept as a soft keyword) evaluates the delegate once into a hidden local or hidden stored `val` property `<name>#delegate` in declaration order, synthesizing normal getter/setter bodies (`getValue(this, prop)`/`setValue(this, prop, value)`) so cross-file access, `open`/`override`, `E4042`/`UninitializedPropertyAccessException` early reads, `E4043`, and hot reload work without ABI format changes. `getValue`/`setValue` resolve once at `by` (member first, then file extensions, then imports); unsupported `by` forms (class delegation, top-level, extension, constructor, interface, custom `get()`/`set()`) stay `E2001`.
+- **No smart casts; closures & objects capture the hidden delegate (D3)**: delegated locals and properties never narrow (`E4006`/`E4002`), and lambdas, object expressions, and SAM conversions capture the hidden delegate rather than allocating a cell (`E4028` never fires for shareable/`Copy` delegates).
+- **Zero-allocation static `KProperty<*>` (D4)**: `/prism/core/k_property` declares `public interface KProperty<out V> { public val name: String }`, backed by `prism_rt_kproperty_descriptor` (`KPROPERTY_INTERFACE_ID`) and one 24-byte static object per delegated declaration (`STATIC_COUNT_WORD`, descriptor, static name string) passed by address with zero heap allocation even without importing `/prism/core/k_property`.
+- **Compose state delegates & `/prism/core/lazy` (D5)**: `library/prism/compose/runtime/state.prism` defines Compose's `State<T>.getValue` and `@TrackCaller MutableState<T>.setValue` verbatim; `/prism/core/lazy.prism` provides single-threaded `Lazy<out T>`, `lazy { }` (caches `null`, clears `initializer` on first read so captures release immediately, retries on throw), and `Lazy<T>.getValue`. `examples/apps/{counter,todo}` and `examples/demo/ui` moved to `by`.
+- **Verified**: Gate 1 line divergence on the 6 Kotlin/Compose study pairs dropped from **74/940 (7.9%) → 19/940 (2.0%)** (−55 lines, −5.9 pp; every pair under 5%); +0 allocations on delegated declarations & static `KProperty`; `app_frame_timing` within +0.00%..+1.59% of pre-`by` with 8/8 allocation records equal and 14/14 latency targets met; 0 `compile_timing` instruction misses. Tight delegated `State<Int>` reads measure +41.0 insns/iter (+1.09 ns, +0 allocs, 0 RC ops) vs D6's ≤ 4.0 insns bound (bound kept intact per D-022; purely unexpanded `inline` wrapper + per-call shadow frame, disappearing once `inline-functions` expands `inline` functions).
+
+Rejected: class delegation (`class A : B by b`) and `provideDelegate` (not needed by any study app); heap-allocating `KProperty` descriptors; changing the class ABI format for delegated properties; loosening D6's +4.0 insns bound before `inline` expansion lands.
+
+Would reverse the non-goals: real AndroidX Compose ports requiring `provideDelegate` or `class : Interface by delegate` (additive follow-ups).
+
 ## D-030 (2026-12-01): Kotlin's exception surface over outlined protected calls and lazy materialization
 
 Decided, built, verified against Kotlin 2.1.10 offline, reviewed, and archived by `exceptions-surface` (`29522f3e`); recorded because it defines Prism's exception hierarchy, control-flow semantics, error report format, and fatal boundaries (Gate 2).
