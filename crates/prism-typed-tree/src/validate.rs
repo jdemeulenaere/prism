@@ -1221,10 +1221,14 @@ impl Validator<'_> {
                     self.report(format!("try {} has neither catch nor finally", id.0));
                 }
                 self.expression(*body);
-                if ty != Type::Unit {
-                    self.expect_type(*body, &ty, "try body");
-                } else {
+                if ty == Type::Unit
+                    || (ty == Type::Nothing
+                        && finally.is_some()
+                        && self.type_of(*body) == Some(&Type::Unit))
+                {
                     self.expect_discarded(*body, "try body");
+                } else {
+                    self.expect_type(*body, &ty, "try body");
                 }
                 for clause in catches.clone() {
                     self.check_local(clause.local);
@@ -1253,10 +1257,14 @@ impl Validator<'_> {
                         }
                     }
                     self.expression(clause.body);
-                    if ty != Type::Unit {
-                        self.expect_type(clause.body, &ty, "catch body");
-                    } else {
+                    if ty == Type::Unit
+                        || (ty == Type::Nothing
+                            && finally.is_some()
+                            && self.type_of(clause.body) == Some(&Type::Unit))
+                    {
                         self.expect_discarded(clause.body, "catch body");
+                    } else {
+                        self.expect_type(clause.body, &ty, "catch body");
                     }
                 }
                 if let Some(finally) = *finally {

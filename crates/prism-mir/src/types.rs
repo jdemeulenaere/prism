@@ -208,6 +208,7 @@ mod tests {
             written_signature: None,
             try_result_type: None,
             try_return_type: None,
+            try_exits: None,
             span: Span::dummy(),
         }
     }

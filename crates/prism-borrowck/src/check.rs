@@ -155,7 +155,7 @@ impl Checker<'_> {
     ) -> BorrowError {
         let place = &self.data.paths[path].place;
         let name = self.name(place);
-        let ty = place.ty(self.body, &self.file.types);
+        let ty = self.reported_type(place);
         let moves: Vec<Event> = events
             .iter()
             .copied()
@@ -355,6 +355,36 @@ impl Checker<'_> {
     }
 
     /// The source name of a path's place: its local's name, then its field names.
+    /// The type of `place` as written in source: unwraps the internal `T?` move-slot wrapper on a
+    /// capture of an outlined `BodyOwner::Try` body by looking up the original binding in the
+    /// enclosing non-`Try` body so `E5001` diagnostics never leak `'Box?'` for a `'Box'` local.
+    fn reported_type(&self, place: &Place) -> Type {
+        if self.body.owner.is_try()
+            && place.projections.is_empty()
+            && self.body.locals[place.local].kind == prism_mir::LocalKind::Capture
+        {
+            if let Some(binding) = self.body.locals[place.local].binding {
+                let mut current = self.body;
+                while let prism_mir::BodyOwner::Try { parent, .. } = current.owner {
+                    current = &self.file.bodies[parent];
+                    if let Some((_, decl)) = current.locals.iter().find(|(_, decl)| {
+                        decl.binding == Some(binding) && decl.kind != prism_mir::LocalKind::Capture
+                    }) {
+                        return decl.ty.clone();
+                    }
+                }
+                if let Some((_, decl)) = current
+                    .locals
+                    .iter()
+                    .find(|(_, decl)| decl.binding == Some(binding))
+                {
+                    return decl.ty.clone();
+                }
+            }
+        }
+        place.ty(self.body, &self.file.types)
+    }
+
     fn name(&self, place: &Place) -> String {
         let declaration = &self.body.locals[place.local];
         let mut name = declaration.name.clone().unwrap_or_else(|| {

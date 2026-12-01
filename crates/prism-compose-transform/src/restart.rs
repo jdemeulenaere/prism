@@ -200,6 +200,7 @@ pub(crate) fn restart_body(
         written_signature: None,
         try_result_type: None,
         try_return_type: None,
+        try_exits: None,
         span,
     };
     // The call of a generic composable names its type parameters.

@@ -99,10 +99,50 @@ pub struct BorrowSet {
     mutable_by_root: Vec<Vec<LoanId>>,
 }
 
+/// Interprocedural loan-export summary of an outlined [`BodyOwner::Try`] body, computed from its
+/// own [`crate::loan_flow::LoanFlow`] before checking its enclosing body (`exceptions-surface`, D3).
+#[derive(Debug, Default, Clone)]
+pub(crate) struct TryLoanSummary {
+    /// For each capture index `i` of the `try` body, whether a new borrow of that capture itself
+    /// (`&cap_i` / `&mut cap_i`, without `Deref`) escapes via `WriteOut` or a mutable capture write.
+    pub(crate) borrowed_captures: Vec<bool>,
+    /// Capture indices whose new borrow escapes to `WriteOut(Result)`.
+    pub(crate) result_borrows: Vec<usize>,
+    /// Capture indices whose existing held items escape to `WriteOut(Result)`.
+    pub(crate) result_inputs: Vec<usize>,
+    /// Capture indices whose new borrow escapes to `WriteOut(Return)`.
+    pub(crate) return_borrows: Vec<usize>,
+    /// Capture indices whose existing held items escape to `WriteOut(Return)`.
+    pub(crate) return_inputs: Vec<usize>,
+    /// Writes into mutable capture `target_index`: `(target_index, borrow_sources, input_sources)`.
+    pub(crate) capture_writes: Vec<(usize, Vec<usize>, Vec<usize>)>,
+}
+
+/// Whether a value of type `ty` can export loans out of an outlined `BodyOwner::Try` body.
+/// Function values (`Type::Fn`, nullables/boxes thereof) are excluded because `escapes.rs`
+/// rejects any function value holding a loan from leaving a `try` body via `WriteOut` or via
+/// assignment to a captured variable.
+pub(crate) fn try_exports_loans(
+    ty: &prism_typed_tree::Type,
+    types: &prism_typed_tree::TypeTable,
+) -> bool {
+    places::carries_loans(ty, types) && !places::contains_function(ty)
+}
+
 impl BorrowSet {
     /// Gathers the loans of `body`, a body of the elaborated `file` whose closure bodies record
     /// their capture modes.
     pub fn gather(file: &MirFile, body: &prism_mir::Body) -> Self {
+        Self::gather_with_tries(file, body, &HashMap::new())
+    }
+
+    /// Gathers the loans of `body`, using `try_summaries` to allocate `ProtectedCall` capture
+    /// loans only for captures actually borrowed and exported by each outlined `try` body.
+    pub(crate) fn gather_with_tries(
+        file: &MirFile,
+        body: &prism_mir::Body,
+        try_summaries: &HashMap<BodyId, TryLoanSummary>,
+    ) -> Self {
         let mut carriers = Vec::new();
         let mut carrier_index = vec![None; body.locals.len()];
         let mut inputs = Vec::new();
@@ -244,22 +284,16 @@ impl BorrowSet {
                 if let prism_mir::TerminatorKind::ProtectedCall {
                     body: callee,
                     captures,
-                    result_slot,
-                    return_slot,
                     ..
                 } = &data.terminator.kind
                 {
-                    let modes = &file.bodies[*callee].capture_modes;
-                    let may_export_loans = result_slot
-                        .is_some_and(|s| carrier_index[s.index()].is_some())
-                        || return_slot.is_some_and(|s| carrier_index[s.index()].is_some())
-                        || captures.iter().enumerate().any(|(i, place)| {
-                            modes.get(i) == Some(&CaptureMode::Mutable)
-                                && carrier_index[place.local.index()].is_some()
-                        });
-                    if may_export_loans {
+                    if let Some(summary) = try_summaries.get(callee) {
+                        let modes = &file.bodies[*callee].capture_modes;
                         let location = Location::terminator(body, block);
                         for (capture, place) in captures.iter().enumerate() {
+                            if summary.borrowed_captures.get(capture) != Some(&true) {
+                                continue;
+                            }
                             let mutable = modes.get(capture) == Some(&CaptureMode::Mutable);
                             let (restricted, mutable) = restricted(place, mutable);
                             let id = loans.alloc(Loan {

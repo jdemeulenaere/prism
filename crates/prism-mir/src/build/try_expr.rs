@@ -19,7 +19,8 @@ use super::scope::Scope;
 use super::Builder;
 use crate::mir::{
     BlockId, BodyId, BodyOwner, Callee, Constant, GroupStep, LocalDeclaration, LocalId, LocalKind,
-    Operand, Place, Projection, Rvalue, StatementKind, TerminatorKind, TryOutSlot,
+    Operand, Place, Projection, Rvalue, StatementKind, TerminatorKind, TryExitKind,
+    TryExitProtocol, TryOutSlot,
 };
 use prism_ast::Span;
 use prism_typed_tree::{
@@ -108,16 +109,27 @@ impl Builder<'_> {
         }
     }
 
-    /// Returns the `T?` capture local if `expr` is a direct reference to a binding in
-    /// `self.move_captures` (an outer local moved inside this `BodyOwner::Try` body).
+    /// Peels smart-cast and non-null narrowing wrappers down to an underlying `ExpressionKind::Local`.
+    fn root_local_peeling_casts(&self, mut expr: ExpressionId) -> Option<TreeLocalId> {
+        loop {
+            match &self.tree.expressions[expr].kind {
+                ExpressionKind::Local(local) => return Some(*local),
+                ExpressionKind::SmartCast { place }
+                | ExpressionKind::NonNullPayload { nullable: place } => expr = *place,
+                _ => return None,
+            }
+        }
+    }
+
+    /// Returns the `T?` capture local if `expr` refers (directly or through smart-cast / non-null
+    /// narrowing) to a binding in `self.move_captures` (an outer local moved inside this
+    /// `BodyOwner::Try` body).
     pub(super) fn move_capture_for(&self, expr: ExpressionId) -> Option<LocalId> {
         if self.move_captures.is_empty() {
             return None;
         }
-        match &self.tree.expressions[expr].kind {
-            ExpressionKind::Local(local) => self.move_captures.get(local).copied(),
-            _ => None,
-        }
+        let local = self.root_local_peeling_casts(expr)?;
+        self.move_captures.get(&local).copied()
     }
 
     /// Lowers `try { body } catch ...` without `finally` (single outlining).
@@ -135,9 +147,7 @@ impl Builder<'_> {
         self.collect_outer_locals_expr(body, &mut seen, &mut outer);
         let mut moved = HashSet::new();
         self.collect_moved_outer_locals_expr(body, &mut moved);
-        let needs_move_scope = moved
-            .iter()
-            .any(|local| !self.move_captures.contains_key(local));
+        let needs_move_scope = !moved.is_empty();
         if needs_move_scope {
             self.push_scope(span);
         }
@@ -618,9 +628,11 @@ impl Builder<'_> {
         self.current = normal_end;
     }
 
-    /// Moves each outer local in `moved` into an initialized nullable slot in the current scope
-    /// (or reuses an existing `T?` move-capture slot when already inside an outer `BodyOwner::Try`)
-    /// so the outlined body can take ownership atomically via `Rvalue::TakeNullable`.
+    /// Moves each outer local in `moved` into a fresh initialized nullable slot in the current
+    /// scope so the outlined body can take ownership atomically via `Rvalue::TakeNullable`.
+    /// When `binding` is already a `MoveSlot` capture in an enclosing `BodyOwner::Try`, this
+    /// atomically takes it via `TakeNullable(existing_cap)` so the outer body's borrow checker
+    /// records the move and rejects any subsequent read/move in `catch`, `finally`, or later code.
     fn prepare_move_slots(
         &mut self,
         outer_locals: &[TreeLocalId],
@@ -629,12 +641,19 @@ impl Builder<'_> {
     ) -> HashMap<TreeLocalId, (LocalId, Type)> {
         let mut slots = HashMap::new();
         for &binding in outer_locals {
-            if let Some(&existing_cap) = self.move_captures.get(&binding) {
-                let orig_ty = self.tree.locals[binding].ty.clone();
-                slots.insert(binding, (existing_cap, orig_ty));
+            if !moved.contains(&binding) {
                 continue;
             }
-            if !moved.contains(&binding) {
+            if let Some(&existing_cap) = self.move_captures.get(&binding) {
+                let orig_ty = self.tree.locals[binding].ty.clone();
+                let slot_ty = self.local_type(existing_cap).clone();
+                let slot_local = self.new_temporary(slot_ty, span);
+                self.assign(
+                    Place::local(slot_local),
+                    Rvalue::TakeNullable(Place::local(existing_cap)),
+                    span,
+                );
+                slots.insert(binding, (slot_local, orig_ty));
                 continue;
             }
             let Some(parent_place) = self.bindings.get(&binding).cloned() else {
@@ -748,6 +767,7 @@ impl Builder<'_> {
                 } else {
                     let ty = self.place_type(parent_place);
                     let mutable = self.locals[parent_place.local].mutable;
+                    let parameter_kind = self.locals[parent_place.local].parameter_kind;
                     let shared = self.shared_captures.contains(&parent_place.local);
                     capture_specs.push(CaptureSpec::Whole {
                         binding,
@@ -758,7 +778,7 @@ impl Builder<'_> {
                             is_cell: false,
                             name: Some(tree_local.name.clone()),
                             binding: Some(binding),
-                            parameter_kind: ParameterKind::Plain,
+                            parameter_kind,
                             span: tree_local.span,
                             scope_rank: 0,
                         },
@@ -787,7 +807,7 @@ impl Builder<'_> {
                             is_cell: false,
                             name: decl.name.clone(),
                             binding: Some(binding),
-                            parameter_kind: ParameterKind::Plain,
+                            parameter_kind: decl.parameter_kind,
                             span: decl.span,
                             scope_rank: 0,
                         },
@@ -853,6 +873,7 @@ impl Builder<'_> {
                     let cap_local = inner.add_local(decl);
                     inner.capture_count += 1;
                     inner.move_captures.insert(binding, cap_local);
+                    inner.move_capture_locals.insert(cap_local);
                     let place = if slot_ty == orig_ty {
                         Place::local(cap_local)
                     } else {
@@ -944,6 +965,28 @@ impl Builder<'_> {
 
         let ctx = inner.try_context.take().expect("try_context is set");
         let exits = ctx.exits;
+        let exit_kinds: Vec<TryExitKind> = exits
+            .iter()
+            .map(|exit| match *exit {
+                TryExit::Return => TryExitKind::Return,
+                TryExit::Break(loop_stmt) => {
+                    let depth = ctx
+                        .outer_loops
+                        .iter()
+                        .position(|l| *l == loop_stmt)
+                        .unwrap_or(0) as u32;
+                    TryExitKind::Break(depth)
+                }
+                TryExit::Continue(loop_stmt) => {
+                    let depth = ctx
+                        .outer_loops
+                        .iter()
+                        .position(|l| *l == loop_stmt)
+                        .unwrap_or(0) as u32;
+                    TryExitKind::Continue(depth)
+                }
+            })
+            .collect();
         let has_return_slot = ctx.needs_return_slot;
 
         let mut body = inner.finish();
@@ -953,6 +996,10 @@ impl Builder<'_> {
         if has_return_slot {
             body.try_return_type = Some(enclosing_ret);
         }
+        body.try_exits = Some(TryExitProtocol {
+            has_normal,
+            exits: exit_kinds,
+        });
         self.bodies.fill(try_id, body);
 
         OutlinedTry {
@@ -1226,7 +1273,8 @@ impl Builder<'_> {
         }
     }
 
-    /// Collects outer non-cell locals directly moved anywhere inside `expr`.
+    /// Collects outer non-cell locals moved anywhere inside `expr` (including through smart-cast /
+    /// non-null narrowing, `when` pattern moves, destructuring moves, and owning closure captures).
     fn collect_moved_outer_locals_expr(
         &self,
         expr: ExpressionId,
@@ -1235,12 +1283,44 @@ impl Builder<'_> {
         let node = &self.tree.expressions[expr];
         match &node.kind {
             ExpressionKind::Move { place } => {
-                if let ExpressionKind::Local(local) = &self.tree.expressions[*place].kind {
-                    if self.bindings.contains_key(local) && !self.tree.locals[*local].is_cell {
-                        moved.insert(*local);
+                if let Some(local) = self.root_local_peeling_casts(*place) {
+                    if self.bindings.contains_key(&local) && !self.tree.locals[local].is_cell {
+                        moved.insert(local);
                     }
                 } else {
                     self.collect_moved_outer_locals_expr(*place, moved);
+                }
+            }
+            ExpressionKind::When {
+                subject, branches, ..
+            } => {
+                if let Some(subj) = subject {
+                    if branches
+                        .iter()
+                        .any(|b| b.patterns.iter().any(prism_typed_tree::Pattern::moves))
+                    {
+                        if let Some(local) = self.root_local_peeling_casts(*subj) {
+                            if self.bindings.contains_key(&local)
+                                && !self.tree.locals[local].is_cell
+                            {
+                                moved.insert(local);
+                            }
+                        }
+                    }
+                    self.collect_moved_outer_locals_expr(*subj, moved);
+                }
+                for branch in branches {
+                    let mut exprs = Vec::new();
+                    for pat in &branch.patterns {
+                        pat.expressions(&mut exprs);
+                    }
+                    for e in exprs {
+                        self.collect_moved_outer_locals_expr(e, moved);
+                    }
+                    if let Some(guard) = branch.guard {
+                        self.collect_moved_outer_locals_expr(guard, moved);
+                    }
+                    self.collect_moved_outer_locals_expr(branch.body, moved);
                 }
             }
             ExpressionKind::Closure { captures, .. } => {
@@ -1268,10 +1348,12 @@ impl Builder<'_> {
 
     fn collect_moved_outer_locals_stmt(&self, stmt: StatementId, moved: &mut HashSet<TreeLocalId>) {
         let kind = &self.tree.statements[stmt].kind;
-        if let TreeStatementKind::Destructure { value, .. } = kind {
-            if let ExpressionKind::Local(local) = &self.tree.expressions[*value].kind {
-                if self.bindings.contains_key(local) && !self.tree.locals[*local].is_cell {
-                    moved.insert(*local);
+        if let TreeStatementKind::Destructure { pattern, value } = kind {
+            if pattern.moves() {
+                if let Some(local) = self.root_local_peeling_casts(*value) {
+                    if self.bindings.contains_key(&local) && !self.tree.locals[local].is_cell {
+                        moved.insert(local);
+                    }
                 }
             }
         }

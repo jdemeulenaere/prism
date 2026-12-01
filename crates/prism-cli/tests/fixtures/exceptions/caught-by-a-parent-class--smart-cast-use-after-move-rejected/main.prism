@@ -1,0 +1,19 @@
+// expect: E5001
+import /prism/core
+import /prism/core/exceptions
+
+struct Box {
+    val label: String,
+}
+
+fun consumeBox(b: Box) {}
+
+fun main() {
+    val b: Box? = Box(label = "sc")
+    if (b != null) {
+        try {
+            consumeBox(b)
+        } catch (e: Exception) {}
+        println(b.label)
+    }
+}

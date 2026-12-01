@@ -1,0 +1,21 @@
+// expect: E5001
+import /prism/core
+import /prism/core/exceptions
+
+struct Box {
+    val label: String,
+}
+
+fun consume(b: Box) {}
+
+fun main() {
+    val b = Box(label = "seq-" + "uaf")
+    try {
+        try {
+            consume(b)
+        } catch (e: Exception) {}
+        println("after-inner-try:" + b.label)
+    } finally {
+        println("fin")
+    }
+}

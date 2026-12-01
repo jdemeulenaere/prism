@@ -523,6 +523,27 @@ impl Builder<'_> {
         if !pattern.moves() || self.current.is_none() {
             return;
         }
+        // A `MoveSlot` capture in a `BodyOwner::Try` body must be taken atomically via
+        // `Rvalue::TakeNullable` so the enclosing caller's nullable slot is cleared to `null`
+        // (D3 of `exceptions-surface`).
+        if self.move_capture_locals.contains(&place.local)
+            && (place.projections.is_empty()
+                || place.projections.as_slice() == [Projection::Payload])
+        {
+            let tmp = if place.as_local().is_none() && Self::constructor_parts(pattern).is_some() {
+                *temporaries
+                    .next()
+                    .expect("a planned temporary for non-local constructor take_apart")
+            } else {
+                self.new_temporary(ty.clone(), span)
+            };
+            self.assign(
+                Place::local(tmp),
+                Rvalue::TakeNullable(Place::local(place.local)),
+                span,
+            );
+            return self.take_apart(Place::local(tmp), ty, pattern, temporaries, span);
+        }
         if let Pattern::Binding {
             local,
             mode: BindingMode::Move,

@@ -1,0 +1,88 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/exceptions
+
+fun mutateOuterAndFnVar(): Int {
+    var outer = 0
+    var fn: () -> Int = { 1 }
+    try {
+        outer += 1
+        fn = { 42 }
+    } catch (e: Exception) {}
+    outer += 2
+    return outer + fn()
+}
+
+fun passThroughEscaping(fail: Bool, f: escaping () -> Int): () -> Int {
+    try {
+        if (fail) {
+            throw IllegalStateException("esc")
+        }
+        return f
+    } catch (e: IllegalStateException) {
+        return f
+    } finally {
+        println("esc-fin")
+    }
+}
+
+fun pickEscapingExpr(fail: Bool, a: escaping () -> Int, b: escaping () -> Int): () -> Int = try {
+    if (fail) {
+        throw IllegalStateException("pick-esc")
+    }
+    a
+} catch (e: Exception) {
+    b
+}
+
+fun pick(x: &Int, y: &Int, fail: Bool): &Int = try {
+    if (fail) {
+        throw IllegalStateException("pick")
+    }
+    x
+} catch (e: Exception) {
+    y
+}
+
+fun pickWithLocalBorrow(x: &Int, y: &Int, fail: Bool): &Int = try {
+    val msg = "log:" + (if (fail) "fail" else "ok")
+    println(msg)
+    if (fail) {
+        throw IllegalStateException("pick-log")
+    }
+    x
+} catch (e: Exception) {
+    y
+}
+
+fun pickNested(x: &Int, y: &Int, fail: Bool): &Int = try {
+    try {
+        if (fail) {
+            throw IllegalStateException("nested")
+        }
+        x
+    } catch (e: IllegalArgumentException) {
+        y
+    }
+} catch (e: Exception) {
+    y
+}
+
+fun main() {
+    println(mutateOuterAndFnVar())
+    val g1 = passThroughEscaping(false, { 10 })
+    val g2 = passThroughEscaping(true, { 20 })
+    println(g1() + g2())
+    val h1 = pickEscapingExpr(false, { 3 }, { 4 })
+    val h2 = pickEscapingExpr(true, { 3 }, { 4 })
+    println(h1() + h2())
+    val a = 7
+    val b = 9
+    println(pick(&a, &b, false))
+    println(pick(&a, &b, true))
+    println(pickWithLocalBorrow(&a, &b, false))
+    println(pickWithLocalBorrow(&a, &b, true))
+    println(pickNested(&a, &b, false))
+    println(pickNested(&a, &b, true))
+}

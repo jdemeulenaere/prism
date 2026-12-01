@@ -293,9 +293,10 @@ pub struct TypeChecker {
     generic_callee: bool,
     /// Ambient composable calling context stack (tracks `is_compose` across functions and closures).
     pub in_compose_stack: Vec<bool>,
-    /// Tracks whether the checker is inside a `try` block of a composable context (D8 of
-    /// `exceptions-surface`), kept in lockstep with `in_compose_stack`.
-    pub in_try_stack: Vec<bool>,
+    /// Tracks whether the checker is inside an outlined `try` or `catch`-under-`finally`
+    /// region of a composable context (D8 of `exceptions-surface`), kept in lockstep with
+    /// `in_compose_stack`.
+    pub in_try_stack: Vec<crate::error::TryComposeContext>,
     /// Whether a parameter's default value is being checked, for `E4008`'s note (D17 of
     /// `compose-transform`).
     in_default: bool,
@@ -502,7 +503,7 @@ impl TypeChecker {
             errors: Vec::new(),
             unknown_type_names: Vec::new(),
             in_compose_stack: vec![false],
-            in_try_stack: vec![false],
+            in_try_stack: vec![crate::error::TryComposeContext::None],
             in_default: false,
             intrinsic_call: false,
             current_expected_return: None,

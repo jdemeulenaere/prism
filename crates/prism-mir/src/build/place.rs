@@ -1273,20 +1273,12 @@ impl Builder<'_> {
         let whole = !matches!(
             self.expression(value).kind,
             ExpressionKind::SmartCast { .. }
-        );
+        ) && self
+            .move_capture_for(value)
+            .is_none_or(|cap| self.local_type(cap) == &ty);
         let locals = self.declare_branch_locals(&[pattern], &ty, whole);
         self.mark_branch_locals(&locals, true, span);
-        let place = if let Some(cap) = self.move_capture_for(value) {
-            let tmp = self.new_temporary(ty.clone(), span);
-            self.assign(
-                Place::local(tmp),
-                Rvalue::TakeNullable(Place::local(cap)),
-                span,
-            );
-            Place::local(tmp)
-        } else {
-            self.place(value)
-        };
+        let place = self.place(value);
         self.bind_copies_and_borrows(&place, &ty, pattern, span);
         let move_span = self.first_move_span(pattern).unwrap_or(span);
         let temporaries = locals.temporaries[0].clone();

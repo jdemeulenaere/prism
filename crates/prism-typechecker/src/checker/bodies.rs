@@ -67,7 +67,7 @@ pub(super) enum PendingDecl {
 struct BodyContext {
     locals: DetachedLocals,
     in_compose_stack: Vec<bool>,
-    in_try_stack: Vec<bool>,
+    in_try_stack: Vec<crate::error::TryComposeContext>,
     current_expected_return: Option<Type>,
     missing_implicit_parameter: Option<MissingImplicitParameter>,
     in_function: bool,
@@ -575,7 +575,10 @@ impl TypeChecker {
         let saved = BodyContext {
             locals: self.env.take_locals(),
             in_compose_stack: std::mem::replace(&mut self.in_compose_stack, vec![false]),
-            in_try_stack: std::mem::replace(&mut self.in_try_stack, vec![false]),
+            in_try_stack: std::mem::replace(
+                &mut self.in_try_stack,
+                vec![crate::error::TryComposeContext::None],
+            ),
             current_expected_return: self.current_expected_return.take(),
             missing_implicit_parameter: self
                 .missing_implicit_parameter

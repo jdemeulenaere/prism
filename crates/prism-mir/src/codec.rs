@@ -1313,6 +1313,43 @@ impl Codec for crate::mir::TryOutSlot {
     }
 }
 
+impl Codec for crate::mir::TryExitKind {
+    fn encode(&self, encoder: &mut Encoder) {
+        match self {
+            crate::mir::TryExitKind::Return => encoder.u8(0),
+            crate::mir::TryExitKind::Break(depth) => {
+                encoder.u8(1);
+                depth.encode(encoder);
+            }
+            crate::mir::TryExitKind::Continue(depth) => {
+                encoder.u8(2);
+                depth.encode(encoder);
+            }
+        }
+    }
+    fn decode(decoder: &mut Decoder) -> Option<Self> {
+        Some(match decoder.u8()? {
+            0 => crate::mir::TryExitKind::Return,
+            1 => crate::mir::TryExitKind::Break(decoder.decode()?),
+            2 => crate::mir::TryExitKind::Continue(decoder.decode()?),
+            _ => return None,
+        })
+    }
+}
+
+impl Codec for crate::mir::TryExitProtocol {
+    fn encode(&self, encoder: &mut Encoder) {
+        self.has_normal.encode(encoder);
+        self.exits.encode(encoder);
+    }
+    fn decode(decoder: &mut Decoder) -> Option<Self> {
+        Some(Self {
+            has_normal: decoder.decode()?,
+            exits: decoder.decode()?,
+        })
+    }
+}
+
 impl Codec for crate::OwnedParameters {
     fn encode(&self, encoder: &mut Encoder) {
         encoder.u8(match self {
@@ -2512,6 +2549,7 @@ impl Codec for Body {
             owned_arguments,
             try_result_type,
             try_return_type,
+            try_exits,
             caller_location,
             written_signature,
             span,
@@ -2520,6 +2558,7 @@ impl Codec for Body {
         if owner.is_try() {
             try_result_type.encode(encoder);
             try_return_type.encode(encoder);
+            try_exits.encode(encoder);
         }
         is_compose.encode(encoder);
         type_parameters.encode(encoder);
@@ -2542,10 +2581,10 @@ impl Codec for Body {
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
         let owner: BodyOwner = decoder.decode()?;
-        let (try_result_type, try_return_type) = if owner.is_try() {
-            (decoder.decode()?, decoder.decode()?)
+        let (try_result_type, try_return_type, try_exits) = if owner.is_try() {
+            (decoder.decode()?, decoder.decode()?, decoder.decode()?)
         } else {
-            (None, None)
+            (None, None, None)
         };
         let mut body = Body {
             owner,
@@ -2569,6 +2608,7 @@ impl Codec for Body {
             owned_arguments: decoder.decode()?,
             try_result_type,
             try_return_type,
+            try_exits,
             written_signature: decoder.decode()?,
             span: decoder.decode()?,
         };

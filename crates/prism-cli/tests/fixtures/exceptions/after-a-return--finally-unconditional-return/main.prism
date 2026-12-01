@@ -1,0 +1,31 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/exceptions
+
+fun f(): Int {
+    try {
+        println("hi")
+    } finally {
+        return 2
+    }
+}
+
+fun g(fail: Bool): Int {
+    try {
+        if (fail) {
+            throw IllegalStateException("boom")
+        }
+        println("ok")
+    } catch (e: IllegalStateException) {
+        println("caught:" + (e.message ?: ""))
+    } finally {
+        return 9
+    }
+}
+
+fun main() {
+    println(f())
+    println(g(false))
+    println(g(true))
+}

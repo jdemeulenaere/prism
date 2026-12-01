@@ -1,0 +1,28 @@
+// expect: E5001
+import /prism/core
+import /prism/core/exceptions
+
+struct Box {
+    val label: String,
+}
+
+enum Holder {
+    One(Box),
+    Empty,
+}
+
+fun consumeBox(b: Box) {}
+
+fun main() {
+    val h = Holder.One(Box(label = "a"))
+    try {
+        when (h) {
+            Holder.One(val b) -> consumeBox(b)
+            Holder.Empty -> {}
+        }
+    } catch (e: Exception) {}
+    when (h) {
+        Holder.One(val b) -> println(b.label)
+        Holder.Empty -> {}
+    }
+}

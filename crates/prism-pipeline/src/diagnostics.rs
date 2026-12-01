@@ -740,10 +740,22 @@ pub fn format_type_error(path: &Path, source: Option<&str>, err: &TypeError) -> 
                 "   = help: give the value at each call or construction, or compute it in the composable's body\n",
             );
         }
-        TypeError::InvalidComposeContext { in_try: true, .. } => {
+        TypeError::InvalidComposeContext {
+            try_context: prism_typechecker::TryComposeContext::TryBlock,
+            ..
+        } => {
             out.push_str("   = note: a 'try' block runs behind a protected call, outside the composition's groups\n");
             out.push_str(
                 "   = help: compute the value outside the 'try' block, or catch exceptions in a non-composable function\n",
+            );
+        }
+        TypeError::InvalidComposeContext {
+            try_context: prism_typechecker::TryComposeContext::CatchUnderFinally,
+            ..
+        } => {
+            out.push_str("   = note: a 'catch' block with a 'finally' runs behind a protected call, outside the composition's groups\n");
+            out.push_str(
+                "   = help: move the composable call after the 'try'/'finally', or omit 'finally' when composing in 'catch'\n",
             );
         }
         TypeError::InvalidComposeContext { .. } => {

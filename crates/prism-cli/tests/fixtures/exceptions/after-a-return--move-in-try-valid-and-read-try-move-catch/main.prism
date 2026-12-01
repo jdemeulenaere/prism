@@ -1,0 +1,69 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/exceptions
+
+struct Box {
+    val label: String,
+}
+
+fun consume(b: Box) {
+    println("consumed:" + b.label)
+}
+
+fun moveInTry(throwBefore: Bool, throwAfter: Bool) {
+    val b = Box(label = "mv-" + (if (throwBefore) "before" else if (throwAfter) "after" else "ok"))
+    try {
+        if (throwBefore) {
+            throw IllegalStateException("before")
+        }
+        consume(b)
+        if (throwAfter) {
+            throw IllegalStateException("after")
+        }
+    } catch (e: IllegalStateException) {
+        println("caught:" + (e.message ?: ""))
+    } finally {
+        println("fin")
+    }
+}
+
+fun readInTryMoveInCatch(shouldThrow: Bool) {
+    val b = Box(label = "rc-" + (if (shouldThrow) "throw" else "ok"))
+    try {
+        println("read:" + b.label)
+        if (shouldThrow) {
+            throw IllegalStateException("go")
+        }
+    } catch (e: IllegalStateException) {
+        consume(b)
+    } finally {
+        println("fin-rc")
+    }
+}
+
+fun moveInSequentialNestedTry(shouldThrow: Bool) {
+    val b = Box(label = "seq-" + (if (shouldThrow) "throw" else "ok"))
+    try {
+        try {
+            if (shouldThrow) {
+                throw IllegalStateException("inner")
+            }
+            consume(b)
+        } catch (e: IllegalStateException) {
+            println("inner-caught:" + (e.message ?: ""))
+        }
+    } finally {
+        println("fin-seq")
+    }
+}
+
+fun main() {
+    moveInTry(false, false)
+    moveInTry(false, true)
+    moveInTry(true, false)
+    readInTryMoveInCatch(false)
+    readInTryMoveInCatch(true)
+    moveInSequentialNestedTry(false)
+    moveInSequentialNestedTry(true)
+}

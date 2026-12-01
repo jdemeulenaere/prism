@@ -4,7 +4,7 @@
 
 use super::arguments::{parameter_list, CheckedArguments, GenericSignature, NormalizedArguments};
 use super::{Origin, TypeChecker};
-use crate::error::TypeError;
+use crate::error::{TryComposeContext, TypeError};
 use crate::types::{Type, TypeParameter};
 use prism_ast::expr::CallArg;
 use prism_ast::Span;
@@ -18,15 +18,15 @@ impl TypeChecker {
         *self.in_compose_stack.last().unwrap_or(&false)
     }
 
-    /// Returns `true` if the current evaluation context is inside a `try` block of a composable.
-    pub fn is_in_try(&self) -> bool {
-        *self.in_try_stack.last().unwrap_or(&false)
+    /// Returns which outlined `try` region of a composable context the checker is inside, if any.
+    pub fn try_compose_context(&self) -> TryComposeContext {
+        *self.in_try_stack.last().unwrap_or(&TryComposeContext::None)
     }
 
     /// Pushes a composable context flag when entering a function or closure.
     pub fn push_compose_context(&mut self, is_compose: bool) {
         self.in_compose_stack.push(is_compose);
-        self.in_try_stack.push(false);
+        self.in_try_stack.push(TryComposeContext::None);
     }
 
     /// Pops the composable context flag when exiting a function or closure.
@@ -37,12 +37,18 @@ impl TypeChecker {
         }
     }
 
-    /// Enters an outlined `try` region: not composable, remembering if it sits inside a
-    /// composable context so `E4008` gives `try`-specific help (D8 of `exceptions-surface`).
-    pub(super) fn push_try_context(&mut self) {
-        let was_composable_or_try = self.is_in_compose() || self.is_in_try();
+    /// Enters an outlined `try` or `catch`-under-`finally` region: not composable, remembering
+    /// if it sits inside a composable context so `E4008` gives region-specific help (D8 of
+    /// `exceptions-surface`).
+    pub(super) fn push_try_context(&mut self, place: TryComposeContext) {
+        let active =
+            if self.is_in_compose() || self.try_compose_context() != TryComposeContext::None {
+                place
+            } else {
+                TryComposeContext::None
+            };
         self.in_compose_stack.push(false);
-        self.in_try_stack.push(was_composable_or_try);
+        self.in_try_stack.push(active);
     }
 
     /// Leaves an outlined `try` region.
@@ -54,14 +60,14 @@ impl TypeChecker {
     }
 
     /// Reports `E4008` for a call of the composable `callee` outside a composable context,
-    /// noting when the call is in a default value (D17 of `compose-transform`) or inside a
-    /// `try` block (D8 of `exceptions-surface`).
+    /// noting when the call is in a default value (D17 of `compose-transform`) or inside an
+    /// outlined `try` / `catch`-under-`finally` region (D8 of `exceptions-surface`).
     pub(super) fn report_compose_context(&mut self, callee: String, span: Span) {
         self.errors.push(TypeError::InvalidComposeContext {
             callee,
             span,
             in_default: self.in_default,
-            in_try: self.is_in_try(),
+            try_context: self.try_compose_context(),
         });
     }
 

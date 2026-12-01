@@ -26,17 +26,18 @@
 //! read through a `&&Int`, or returned by a closure that captures a reference, holds what that
 //! reference holds, not the borrow of the reference.
 
-use crate::borrows::{BorrowSet, Item, LoanId, LoanKind};
+use crate::borrows::{try_exports_loans, BorrowSet, Item, LoanId, LoanKind, TryLoanSummary};
 use crate::dataflow::{Analysis, Domain, PairSet, Results};
 use crate::elision::{self, Rule, Signature};
 use crate::liveness::Liveness;
-use crate::location::Location;
+use crate::location::{locations, Location};
 use crate::places;
 use prism_mir::{
     Body, BorrowOrigin, Callee, Capture, LocalId, MirFile, Operand, Place, Projection, Rvalue,
     Statement, StatementKind, Terminator, TerminatorKind,
 };
 use prism_typed_tree::{ArenaId, Type, TypeTable};
+use std::collections::HashMap;
 
 /// The state of the loan flow: the items each loan-carrying local may hold, as pairs of a
 /// carrier (its position among [`BorrowSet::carriers`]) and an item, sorted, and the same pairs
@@ -143,6 +144,8 @@ pub struct LoanFlow<'a> {
     /// The items of the loans of places through a dereference of each local, which no longer
     /// name what they borrowed once the local is re-pointed, sorted.
     through_dereference: Vec<Vec<usize>>,
+    /// Per `BodyOwner::Try` callee already checked, its exact interprocedural loan-export summary.
+    try_summaries: Option<&'a HashMap<prism_mir::BodyId, TryLoanSummary>>,
     /// When pruned, the carriers that each location, per block, uses or defines last: dead
     /// after it, they hold nothing afterwards.
     dying: Option<Vec<Vec<Vec<u32>>>>,
@@ -166,7 +169,18 @@ impl<'a> LoanFlow<'a> {
         borrows: &'a BorrowSet,
         liveness: &Results<Liveness>,
     ) -> Self {
-        let mut flow = Self::new(file, body, borrows);
+        Self::pruned_with_tries(file, body, borrows, liveness, None)
+    }
+
+    /// The pruned loan flow of `body`, using `try_summaries` for nested `ProtectedCall`s.
+    pub(crate) fn pruned_with_tries(
+        file: &'a MirFile,
+        body: &'a Body,
+        borrows: &'a BorrowSet,
+        liveness: &Results<Liveness>,
+        try_summaries: Option<&'a HashMap<prism_mir::BodyId, TryLoanSummary>>,
+    ) -> Self {
+        let mut flow = Self::new_with_tries(file, body, borrows, try_summaries);
         let mut dying = vec![Vec::new(); body.blocks.len()];
         // Backward through each block, from the state after its terminator, which the visit
         // carries along chains of blocks.
@@ -213,6 +227,16 @@ impl<'a> LoanFlow<'a> {
 
     /// The full loan flow of `body`, whose loans are `borrows`.
     pub fn new(file: &'a MirFile, body: &'a Body, borrows: &'a BorrowSet) -> Self {
+        Self::new_with_tries(file, body, borrows, None)
+    }
+
+    /// The full loan flow of `body`, using `try_summaries` for nested `ProtectedCall`s.
+    pub(crate) fn new_with_tries(
+        file: &'a MirFile,
+        body: &'a Body,
+        borrows: &'a BorrowSet,
+        try_summaries: Option<&'a HashMap<prism_mir::BodyId, TryLoanSummary>>,
+    ) -> Self {
         let through_dereference = body
             .locals
             .iter()
@@ -232,6 +256,7 @@ impl<'a> LoanFlow<'a> {
             body,
             borrows,
             through_dereference,
+            try_summaries,
             dying: None,
         }
     }
@@ -807,53 +832,83 @@ impl LoanFlow<'_> {
             ..
         } = &terminator.kind
         {
-            let loans = self.borrows.loans_at(location);
-            let per_capture: Vec<Vec<usize>> = captures
-                .iter()
-                .enumerate()
-                .map(|(index, place)| {
-                    let mut items = self.held(state, place.local);
-                    if let Some(loan) = loans.get(index) {
-                        items.push(loan.index());
+            let Some(summary) = self.try_summaries.and_then(|map| map.get(callee)) else {
+                return;
+            };
+            let mut loan_for_capture: Vec<Option<usize>> = vec![None; captures.len()];
+            for &loan_id in self.borrows.loans_at(location) {
+                if let LoanKind::Capture { index, .. } = self.borrows.loans[loan_id].kind {
+                    if let Some(slot) = loan_for_capture.get_mut(index) {
+                        *slot = Some(loan_id.index());
                     }
-                    items
-                })
-                .collect();
-            let modes = &self.file.bodies[*callee].capture_modes;
-            for (index, place) in captures.iter().enumerate() {
-                if modes.get(index) != Some(&prism_mir::CaptureMode::Mutable) {
-                    continue;
-                }
-                let mut others: Vec<usize> = per_capture
-                    .iter()
-                    .enumerate()
-                    .filter(|(other, _)| *other != index)
-                    .flat_map(|(_, items)| items.iter().copied())
-                    .collect();
-                others.sort_unstable();
-                others.dedup();
-                let others = self.fitting(others, &self.written_type(place));
-                let mut receivers = vec![place.local];
-                receivers.extend(self.referents(&self.held(state, place.local), true));
-                for receiver in receivers {
-                    self.give(state, receiver, &others);
                 }
             }
-            let wants_result = result_slot.is_some_and(|s| self.borrows.carrier(s).is_some());
-            let wants_return = return_slot.is_some_and(|s| self.borrows.carrier(s).is_some());
-            if wants_result || wants_return {
-                let mut all_items: Vec<usize> = per_capture
-                    .iter()
-                    .flat_map(|items| items.iter().copied())
-                    .collect();
-                all_items.sort_unstable();
-                all_items.dedup();
-                if let Some(slot) = result_slot.filter(|_| wants_result) {
-                    self.write(state, &Place::local(slot), &all_items);
+            let gather =
+                |state: &Holdings, borrow_srcs: &[usize], input_srcs: &[usize]| -> Vec<usize> {
+                    let mut items = Vec::new();
+                    for &src in borrow_srcs {
+                        if let Some(loan) = loan_for_capture.get(src).copied().flatten() {
+                            items.push(loan);
+                        }
+                    }
+                    for &src in input_srcs {
+                        if let Some(place) = captures.get(src) {
+                            items.extend(self.held(state, place.local));
+                        }
+                    }
+                    items.sort_unstable();
+                    items.dedup();
+                    items
+                };
+            let pending_writes: Vec<(LocalId, Vec<usize>)> = summary
+                .capture_writes
+                .iter()
+                .filter_map(|(target_idx, borrow_srcs, input_srcs)| {
+                    let place = captures.get(*target_idx)?;
+                    let written_ty = self.written_type(place);
+                    if !try_exports_loans(&written_ty, &self.file.types) {
+                        return None;
+                    }
+                    let items = self.fitting(gather(state, borrow_srcs, input_srcs), &written_ty);
+                    (!items.is_empty()).then_some((place.local, items))
+                })
+                .collect();
+            let result_items = result_slot.and_then(|slot| {
+                let slot_ty = self.body.locals[slot].ty.clone();
+                try_exports_loans(&slot_ty, &self.file.types).then(|| {
+                    (
+                        slot,
+                        self.fitting(
+                            gather(state, &summary.result_borrows, &summary.result_inputs),
+                            &slot_ty,
+                        ),
+                    )
+                })
+            });
+            let return_items = return_slot.and_then(|slot| {
+                let slot_ty = self.body.locals[slot].ty.clone();
+                try_exports_loans(&slot_ty, &self.file.types).then(|| {
+                    (
+                        slot,
+                        self.fitting(
+                            gather(state, &summary.return_borrows, &summary.return_inputs),
+                            &slot_ty,
+                        ),
+                    )
+                })
+            });
+            for (target_local, items) in pending_writes {
+                let mut receivers = vec![target_local];
+                receivers.extend(self.referents(&self.held(state, target_local), true));
+                for receiver in receivers {
+                    self.give(state, receiver, &items);
                 }
-                if let Some(slot) = return_slot.filter(|_| wants_return) {
-                    self.write(state, &Place::local(slot), &all_items);
-                }
+            }
+            if let Some((slot, items)) = result_items {
+                self.write(state, &Place::local(slot), &items);
+            }
+            if let Some((slot, items)) = return_items {
+                self.write(state, &Place::local(slot), &items);
             }
             return;
         }
@@ -943,6 +998,198 @@ impl LoanFlow<'_> {
             }
         }
         items
+    }
+
+    /// Summarizes which capture loans and capture inputs of a `BodyOwner::Try` body actually
+    /// escape via `WriteOut(Result)`, `WriteOut(Return)`, or writes into mutable captures
+    /// (`exceptions-surface`, D3). Called right after `flow` is solved for `body`, before its
+    /// enclosing body is analyzed.
+    pub(crate) fn summarize_try_body(
+        file: &MirFile,
+        body: &Body,
+        borrows: &BorrowSet,
+        flow: &Results<LoanFlow<'_>>,
+        try_summaries: &HashMap<prism_mir::BodyId, TryLoanSummary>,
+    ) -> TryLoanSummary {
+        let mut summary = TryLoanSummary {
+            borrowed_captures: vec![false; body.capture_count],
+            ..TryLoanSummary::default()
+        };
+        let capture_index = |local: LocalId| -> Option<usize> {
+            if body.locals[local].kind == prism_mir::LocalKind::Capture {
+                local.index().checked_sub(body.argument_count + 1)
+            } else {
+                None
+            }
+        };
+        let classify = |items: &[usize],
+                        borrow_out: &mut Vec<usize>,
+                        input_out: &mut Vec<usize>,
+                        borrowed_captures: &mut [bool]| {
+            for &item_idx in items {
+                match borrows.item(item_idx) {
+                    Item::Input(local) => {
+                        if let Some(cap_idx) = capture_index(local) {
+                            input_out.push(cap_idx);
+                        }
+                    }
+                    Item::Loan(loan_id) => {
+                        let loan = &borrows.loans[loan_id];
+                        if let Some(cap_idx) = capture_index(loan.place.local) {
+                            if loan.place.projections.first() == Some(&Projection::Deref) {
+                                input_out.push(cap_idx);
+                            } else {
+                                borrow_out.push(cap_idx);
+                                if let Some(flag) = borrowed_captures.get_mut(cap_idx) {
+                                    *flag = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+
+        let mut writes_by_target: Vec<(Vec<usize>, Vec<usize>)> =
+            vec![(Vec::new(), Vec::new()); body.capture_count];
+        let mut cursor = flow.cursor(body);
+
+        for location in locations(body) {
+            if let Some(statement) = body.blocks[location.block]
+                .statements
+                .get(location.statement)
+            {
+                match &statement.kind {
+                    StatementKind::WriteOut { slot, value } => {
+                        let slot_ty = match slot {
+                            prism_mir::TryOutSlot::Result => body.try_result_type.as_ref(),
+                            prism_mir::TryOutSlot::Return => body.try_return_type.as_ref(),
+                        };
+                        if slot_ty.is_some_and(|ty| try_exports_loans(ty, &file.types)) {
+                            let state = cursor.seek(location);
+                            let items = flow.analysis.operand_items(state, value);
+                            match slot {
+                                prism_mir::TryOutSlot::Result => classify(
+                                    &items,
+                                    &mut summary.result_borrows,
+                                    &mut summary.result_inputs,
+                                    &mut summary.borrowed_captures,
+                                ),
+                                prism_mir::TryOutSlot::Return => classify(
+                                    &items,
+                                    &mut summary.return_borrows,
+                                    &mut summary.return_inputs,
+                                    &mut summary.borrowed_captures,
+                                ),
+                            }
+                        }
+                    }
+                    StatementKind::Assign(dest, rvalue) => {
+                        if let Some(target_idx) = capture_index(dest.local) {
+                            let written_ty = flow.analysis.written_type(dest);
+                            if try_exports_loans(&written_ty, &file.types) {
+                                let state = cursor.seek(location);
+                                let items = flow.analysis.rvalue_items(state, rvalue, location);
+                                let (ref mut b_out, ref mut i_out) = writes_by_target[target_idx];
+                                classify(&items, b_out, i_out, &mut summary.borrowed_captures);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                continue;
+            }
+            let terminator = &body.blocks[location.block].terminator;
+            match &terminator.kind {
+                TerminatorKind::Call {
+                    callee,
+                    arguments,
+                    parameters,
+                    destination,
+                    ..
+                } => {
+                    if let Some(target_idx) = capture_index(destination.local) {
+                        let written_ty = flow.analysis.written_type(destination);
+                        if try_exports_loans(&written_ty, &file.types) {
+                            let state = cursor.seek(location);
+                            let dest_ty = destination.ty(body, &file.types);
+                            let items = if places::contains_keeper(&dest_ty, &file.types) {
+                                flow.analysis.keeper_items(state, arguments, parameters)
+                            } else {
+                                flow.analysis
+                                    .call_items(state, callee, arguments, parameters)
+                            };
+                            let (ref mut b_out, ref mut i_out) = writes_by_target[target_idx];
+                            classify(&items, b_out, i_out, &mut summary.borrowed_captures);
+                        }
+                    }
+                }
+                TerminatorKind::ProtectedCall {
+                    body: nested,
+                    captures,
+                    ..
+                } => {
+                    if let Some(nested_summary) = try_summaries.get(nested) {
+                        let state = cursor.seek(location);
+                        let mut loan_for_nested: Vec<Option<usize>> = vec![None; captures.len()];
+                        for &loan_id in borrows.loans_at(location) {
+                            if let LoanKind::Capture { index, .. } = borrows.loans[loan_id].kind {
+                                if let Some(slot) = loan_for_nested.get_mut(index) {
+                                    *slot = Some(loan_id.index());
+                                }
+                            }
+                        }
+                        for (nested_target, nested_borrows, nested_inputs) in
+                            &nested_summary.capture_writes
+                        {
+                            let Some(dest_place) = captures.get(*nested_target) else {
+                                continue;
+                            };
+                            let Some(target_idx) = capture_index(dest_place.local) else {
+                                continue;
+                            };
+                            let written_ty = flow.analysis.written_type(dest_place);
+                            if !try_exports_loans(&written_ty, &file.types) {
+                                continue;
+                            }
+                            let mut items = Vec::new();
+                            for &src in nested_borrows {
+                                if let Some(loan) = loan_for_nested.get(src).copied().flatten() {
+                                    items.push(loan);
+                                }
+                            }
+                            for &src in nested_inputs {
+                                if let Some(place) = captures.get(src) {
+                                    items.extend(flow.analysis.held(state, place.local));
+                                }
+                            }
+                            let (ref mut b_out, ref mut i_out) = writes_by_target[target_idx];
+                            classify(&items, b_out, i_out, &mut summary.borrowed_captures);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        summary.result_borrows.sort_unstable();
+        summary.result_borrows.dedup();
+        summary.result_inputs.sort_unstable();
+        summary.result_inputs.dedup();
+        summary.return_borrows.sort_unstable();
+        summary.return_borrows.dedup();
+        summary.return_inputs.sort_unstable();
+        summary.return_inputs.dedup();
+        for (target_idx, (mut b_out, mut i_out)) in writes_by_target.into_iter().enumerate() {
+            b_out.sort_unstable();
+            b_out.dedup();
+            i_out.sort_unstable();
+            i_out.dedup();
+            if !b_out.is_empty() || !i_out.is_empty() {
+                summary.capture_writes.push((target_idx, b_out, i_out));
+            }
+        }
+        summary
     }
 }
 

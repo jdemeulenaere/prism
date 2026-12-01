@@ -25,7 +25,7 @@ pub mod types;
 pub use checker::TypeChecker;
 pub use error::{
     closure_parameter_count_help, CaptureRefusal, HiddenFieldUse, InvalidTypeTestReason,
-    MissingImplicitParameter, NoTextFormReason, SmartCastObstacle, TypeError,
+    MissingImplicitParameter, NoTextFormReason, SmartCastObstacle, TryComposeContext, TypeError,
 };
 pub use members::MemberScope;
 #[cfg(any(test, feature = "test-support"))]

@@ -221,9 +221,12 @@ impl Validator<'_> {
                     local.0, parameter
                 ));
             }
-            // Only an argument of function type is `escaping` (D4 of `escaping-closures`).
+            // Only an argument of function type (or a `BodyOwner::Try` capture forwarding one)
+            // is `escaping` (D4 of `escaping-closures`).
+            let allowed_kind = declaration.kind == LocalKind::Argument
+                || (body.owner.is_try() && declaration.kind == LocalKind::Capture);
             if declaration.parameter_kind.keeps()
-                && (declaration.kind != LocalKind::Argument
+                && (!allowed_kind
                     || !(declaration.ty.is_function_value() || declaration.ty == Type::Error))
             {
                 self.report(format!(

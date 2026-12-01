@@ -880,6 +880,7 @@ pub(crate) mod tests {
             written_signature: None,
             try_result_type: None,
             try_return_type: None,
+            try_exits: None,
             span: span(1, 1),
         };
         let mut bodies = Arena::new();

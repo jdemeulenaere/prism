@@ -420,6 +420,8 @@ pub(crate) struct Builder<'a> {
     /// caller slots (`T?`) and taken atomically via [`Rvalue::TakeNullable`] (D3 of
     /// `exceptions-surface`). Maps the typed-tree local to its `T?` capture local in this body.
     move_captures: HashMap<prism_typed_tree::LocalId, LocalId>,
+    /// The set of MIR `LocalId`s of `T?` move-capture locals in this [`BodyOwner::Try`] body.
+    move_capture_locals: HashSet<LocalId>,
     /// The type parameters of the body's function.
     type_parameters: Vec<prism_typed_tree::TypeParameter>,
     /// The regions of a composable body (D6 of `compose-transform`).
@@ -485,6 +487,7 @@ impl<'a> Builder<'a> {
             try_count: 0,
             try_context: None,
             move_captures: HashMap::new(),
+            move_capture_locals: HashSet::new(),
             type_parameters: Vec::new(),
             groups: Arena::new(),
             origin: None,
@@ -664,6 +667,7 @@ impl<'a> Builder<'a> {
             owned_arguments,
             try_result_type: None,
             try_return_type: None,
+            try_exits: None,
             caller_location: self.caller_location,
             written_signature: None,
             span: self.span,

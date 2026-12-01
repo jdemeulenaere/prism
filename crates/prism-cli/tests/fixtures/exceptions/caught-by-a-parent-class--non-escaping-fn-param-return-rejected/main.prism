@@ -1,0 +1,10 @@
+// expect: E5007
+import /prism/core/exceptions
+
+fun badFn(f: () -> Int, g: escaping () -> Int): () -> Int {
+    return try {
+        f
+    } catch (e: Exception) {
+        g
+    }
+}

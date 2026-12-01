@@ -1436,7 +1436,8 @@ fun <T : Exception> f() {
         errors
     );
 
-    // Composable call and composable getter inside try are E4008 with in_try = true.
+    // Composable call and composable getter inside try are E4008 with TryBlock context, and
+    // inside catch under finally are E4008 with CatchUnderFinally context.
     let bad_compose = "\
 import /prism/core/exceptions
 @Composable fun Label(s: String) {}
@@ -1451,11 +1452,16 @@ class Theme {
     try {
         val x = t.title
     } catch (e: Exception) { }
+    try {
+        val y = 1
+    } catch (e: Exception) {
+        Label(\"in-catch-with-finally\")
+    } finally { }
 }
 ";
     let errors = check_exc(bad_compose);
-    assert_eq!(errors.len(), 2, "{:?}", errors);
-    for err in &errors {
+    assert_eq!(errors.len(), 3, "{:?}", errors);
+    for err in &errors[..2] {
         assert_eq!(err.code(), "E4008", "{:?}", err);
         assert!(
             err.message()
@@ -1464,4 +1470,26 @@ class Theme {
             err.message()
         );
     }
+    assert_eq!(errors[2].code(), "E4008", "{:?}", errors[2]);
+    assert!(
+        errors[2]
+            .message()
+            .contains("cannot be invoked inside a 'catch' block of a 'try'/'finally'"),
+        "{}",
+        errors[2].message()
+    );
+
+    // Block body ending with `try { ... } finally { return 2 }` typechecks cleanly even when
+    // the `try` body produces `Unit`.
+    let finally_return = "\
+fun f(): Int {
+    try {
+        val x = 1
+    } finally {
+        return 2
+    }
+}
+";
+    let errors = check_exc(finally_return);
+    assert!(errors.is_empty(), "{:?}", errors);
 }

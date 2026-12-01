@@ -70,14 +70,26 @@ use prism_typed_tree::Arena;
 pub fn check_file(file: &MirFile) -> Result<MirFile, Vec<BorrowError>> {
     let (elaborated, captures) = check_moves_and_elaborate(file)?;
     let remembered = returns::remembered_calculations(&elaborated);
+    let mut try_summaries: std::collections::HashMap<prism_mir::BodyId, borrows::TryLoanSummary> =
+        std::collections::HashMap::new();
     let mut errors = Vec::new();
-    for (id, body) in elaborated.bodies.iter() {
-        errors.extend(check_exclusivity(
+    // Iterate in reverse `BodyId` order so every outlined `BodyOwner::Try` body (always reserved
+    // after its enclosing body) is checked and summarized before its caller's `ProtectedCall`.
+    let mut body_ids: Vec<prism_mir::BodyId> = elaborated.bodies.ids().collect();
+    body_ids.reverse();
+    for id in body_ids {
+        let body = &elaborated.bodies[id];
+        let (body_errors, summary) = check_exclusivity(
             &elaborated,
             body,
             &captures,
             remembered.contains(&id),
-        ));
+            &try_summaries,
+        );
+        errors.extend(body_errors);
+        if let Some(summary) = summary {
+            try_summaries.insert(id, summary);
+        }
     }
     if !errors.is_empty() {
         sort_errors(&mut errors);
@@ -88,29 +100,43 @@ pub fn check_file(file: &MirFile) -> Result<MirFile, Vec<BorrowError>> {
 
 /// The conflicts, escapes and returned borrows of the elaborated `body` of `file`, whose
 /// closures borrow their captures by `captures`; `remembered` says whether the body is a
-/// `remember` calculation, whose result the composition keeps.
+/// `remember` calculation, whose result the composition keeps. Returns an optional
+/// [`borrows::TryLoanSummary`] when `body` is a `BodyOwner::Try` that may export loans.
 fn check_exclusivity(
     file: &MirFile,
     body: &prism_mir::Body,
     captures: &captures::CaptureModes,
     remembered: bool,
-) -> Vec<BorrowError> {
-    let borrows = borrows::BorrowSet::gather(file, body);
+    try_summaries: &std::collections::HashMap<prism_mir::BodyId, borrows::TryLoanSummary>,
+) -> (Vec<BorrowError>, Option<borrows::TryLoanSummary>) {
+    let borrows = borrows::BorrowSet::gather_with_tries(file, body, try_summaries);
     // A body that makes no loan and has no local that could hold one, as most bodies of plain
     // values, has nothing in scope to conflict with, escape or return.
     if borrows.carriers.is_empty() && borrows.loans.is_empty() {
-        return Vec::new();
+        return (Vec::new(), None);
     }
     let liveness = solve(body, liveness::Liveness::new(body, &borrows));
     let flow = solve(
         body,
-        loan_flow::LoanFlow::pruned(file, body, &borrows, &liveness),
+        loan_flow::LoanFlow::pruned_with_tries(
+            file,
+            body,
+            &borrows,
+            &liveness,
+            Some(try_summaries),
+        ),
     );
+    let summary = body.owner.is_try().then(|| {
+        loan_flow::LoanFlow::summarize_try_body(file, body, &borrows, &flow, try_summaries)
+    });
     let (mut escapes, escaped) = escapes::check_escapes(file, body, &borrows, &flow);
     // An escape's diagnostic may name what an owned capture's operand holds after the operand
     // is dead, which only the full flow keeps.
     if !escapes.is_empty() {
-        let full = solve(body, loan_flow::LoanFlow::new(file, body, &borrows));
+        let full = solve(
+            body,
+            loan_flow::LoanFlow::new_with_tries(file, body, &borrows, Some(try_summaries)),
+        );
         escapes = escapes::check_escapes(file, body, &borrows, &full).0;
     }
     let mut errors =
@@ -119,7 +145,7 @@ fn check_exclusivity(
     errors.extend(returns::check_returns(
         file, body, &borrows, &flow, remembered,
     ));
-    errors
+    (errors, summary)
 }
 
 /// The move check of every body of `file`, as lowered; when no body has an error, the file

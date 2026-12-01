@@ -1,0 +1,11 @@
+// expect: E5008
+import /prism/core/exceptions
+
+fun badAssignOut(x: &Int): &Int {
+    val local = 42
+    var r: &Int = x
+    try {
+        r = &local
+    } catch (e: Exception) {}
+    return r
+}

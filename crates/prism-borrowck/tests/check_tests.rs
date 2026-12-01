@@ -326,3 +326,34 @@ fun next(): Int = 0
         assert_eq!(&label_texts(&source), expected, "{}", body);
     }
 }
+
+/// Move-slot wrappers (`T?`) on `BodyOwner::Try` captures are internal and must not leak into
+/// `E5001` diagnostics (the note names `'Box'`, not `'Box?'`).
+#[test]
+fn try_move_slot_e5001_reports_source_type_not_nullable_wrapper() {
+    let source = "\
+struct Box { val id: Int }
+fun consume(b: Box) {}
+fun f() {
+    val b = Box(1)
+    try {
+        consume(b)
+        consume(b)
+    } finally {}
+}
+";
+    let errs = errors(source);
+    assert_eq!(errs.len(), 1, "{:?}", errs);
+    assert_eq!(errs[0].code(), "E5001");
+    let rendered = format!("{:?}", errs[0]);
+    assert!(
+        rendered.contains("'b' has type 'Box', which is not 'Copy'"),
+        "expected un-wrapped source type 'Box' in E5001 note, got: {}",
+        rendered
+    );
+    assert!(
+        !rendered.contains("Box?"),
+        "internal MoveSlot wrapper 'Box?' leaked into E5001: {}",
+        rendered
+    );
+}

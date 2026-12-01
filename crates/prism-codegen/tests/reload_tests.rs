@@ -499,3 +499,132 @@ fn a_function_with_try_reloads_cleanly() {
 
     prism_runtime::clear_stack_limit();
 }
+
+/// Changing a `try` body's exit-tag protocol (swapping `break`/`continue` tag order, or toggling
+/// `has_normal`) splits its slot even when captures and out-slot types stay identical.
+#[test]
+fn try_exit_protocol_change_splits_slot() {
+    let _lock = prism_runtime::test_lock();
+    let _role = prism_runtime::unwind::take_role();
+    const INITIAL: &str = concat!(
+        "fun run(n: Int): Int {\n",
+        "    var sum = 0\n",
+        "    var i = 0\n",
+        "    while (i < n) {\n",
+        "        i = i + 1\n",
+        "        try {\n",
+        "            if (i == 2) { continue }\n",
+        "            if (i == 4) { break }\n",
+        "            sum = sum + i\n",
+        "        } finally {\n",
+        "            sum = sum + 100\n",
+        "        }\n",
+        "    }\n",
+        "    return sum\n",
+        "}\n",
+        "fun main() {}\n",
+    );
+    let mut program = compile(INITIAL);
+    let call = |prog: &Program| -> i32 {
+        let addr = prog.function_address("main::run").expect("main::run");
+        let f: extern "C" fn(i32) -> i32 = unsafe { std::mem::transmute(addr) };
+        f(5)
+    };
+    // i=1: +1+100=101; i=2: continue +100=201; i=3: +3+100=304; i=4: break +100=404.
+    assert_eq!(call(&program), 404);
+
+    // 1. Swap `break`/`continue` order: identical captures (`i`, `sum`), identical out-slots
+    // (none), identical `has_normal = true`, ONLY exit-tag order flips `[Continue(0), Break(0)]`
+    // -> `[Break(0), Continue(0)]`. Slot must split so old callers do not misinterpret tags.
+    const SWAPPED_EXITS: &str = concat!(
+        "fun run(n: Int): Int {\n",
+        "    var sum = 0\n",
+        "    var i = 0\n",
+        "    while (i < n) {\n",
+        "        i = i + 1\n",
+        "        try {\n",
+        "            if (i == 2) { break }\n",
+        "            if (i == 4) { continue }\n",
+        "            sum = sum + i\n",
+        "        } finally {\n",
+        "            sum = sum + 100\n",
+        "        }\n",
+        "    }\n",
+        "    return sum\n",
+        "}\n",
+        "fun main() {}\n",
+    );
+    let swapped = lowered(SWAPPED_EXITS);
+    let mut linker = program.live().linker().expect("a linker");
+    linker.add_file(&swapped).expect("swapped exits compile");
+    let prepared = linker.prepare().expect("swapped exits prepare");
+    assert!(
+        prepared
+            .splits
+            .iter()
+            .any(|(sym, _)| sym == "main::run#try0"),
+        "expected main::run#try0 slot split on exit-tag order change, got {:?}",
+        prepared.splits
+    );
+    let writes = program.live_mut().hold(prepared);
+    reload::request(PendingReload::new(move || {
+        writes.apply();
+        AppliedReload {
+            units: vec!["main".to_string()],
+            ..AppliedReload::default()
+        }
+    }));
+    assert!(reload::apply_now().is_some());
+    program.live_mut().settle(true);
+    // i=1: +1+100=101; i=2: break +100=201.
+    assert_eq!(call(&program), 201);
+
+    // 2. Toggle `has_normal` from `true` to `false` with identical captures (`i`, `sum`),
+    // identical out-slots (none), and identical exit list `[Break(0), Continue(0)]`.
+    const NO_NORMAL: &str = concat!(
+        "fun run(n: Int): Int {\n",
+        "    var sum = 0\n",
+        "    var i = 0\n",
+        "    while (i < n) {\n",
+        "        i = i + 1\n",
+        "        try {\n",
+        "            if (i == 2) { break }\n",
+        "            sum = sum + i\n",
+        "            continue\n",
+        "        } finally {\n",
+        "            sum = sum + 100\n",
+        "        }\n",
+        "    }\n",
+        "    return sum\n",
+        "}\n",
+        "fun main() {}\n",
+    );
+    let no_normal = lowered(NO_NORMAL);
+    let mut linker = program.live().linker().expect("a linker");
+    linker
+        .add_file(&no_normal)
+        .expect("no-normal edit compiles");
+    let prepared = linker.prepare().expect("no-normal edit prepares");
+    assert!(
+        prepared
+            .splits
+            .iter()
+            .any(|(sym, _)| sym == "main::run#try0"),
+        "expected main::run#try0 slot split on has_normal toggle, got {:?}",
+        prepared.splits
+    );
+    let writes = program.live_mut().hold(prepared);
+    reload::request(PendingReload::new(move || {
+        writes.apply();
+        AppliedReload {
+            units: vec!["main".to_string()],
+            ..AppliedReload::default()
+        }
+    }));
+    assert!(reload::apply_now().is_some());
+    program.live_mut().settle(true);
+    // i=1: +1 + continue +100=101; i=2: break +100=201.
+    assert_eq!(call(&program), 201);
+
+    prism_runtime::clear_stack_limit();
+}

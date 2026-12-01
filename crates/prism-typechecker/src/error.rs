@@ -16,6 +16,19 @@ pub enum SmartCastObstacle {
     Evaluation,
 }
 
+/// Which outlined `try` region of a composable context rejected a `@Composable` call (`E4008`,
+/// D8 of `exceptions-surface`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TryComposeContext {
+    /// Not inside an outlined `try` region of a composable context.
+    None,
+    /// Inside a `try` block.
+    TryBlock,
+    /// Inside a `catch` block of a `try`/`finally` (outlined alongside `try` so `finally` runs
+    /// if the `catch` raises).
+    CatchUnderFinally,
+}
+
 /// Semantic and type checking error categories (`E4001` - `E4025`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TypeError {
@@ -342,13 +355,14 @@ pub enum TypeError {
 
     /// E4008: Invoking a composable function (`@Composable fun`) outside a composable context.
     /// `in_default` when the call is in a parameter's default value, which is never a
-    /// composable context (D17 of `compose-transform`); `in_try` when the call is inside a
-    /// `try` block of a composable (D8 of `exceptions-surface`).
+    /// composable context (D17 of `compose-transform`); `try_context` when the call is inside
+    /// an outlined `try` or `catch`-under-`finally` region of a composable (D8 of
+    /// `exceptions-surface`).
     InvalidComposeContext {
         callee: String,
         span: Span,
         in_default: bool,
-        in_try: bool,
+        try_context: TryComposeContext,
     },
 
     /// E4030: Starting, recomposing or setting the content of a composition in a composable
@@ -1461,11 +1475,21 @@ impl TypeError {
             }
             TypeError::InvalidComposeContext {
                 callee,
-                in_try: true,
+                try_context: TryComposeContext::TryBlock,
                 ..
             } => {
                 format!(
                     "composable function '{}' cannot be invoked inside a 'try' block",
+                    callee
+                )
+            }
+            TypeError::InvalidComposeContext {
+                callee,
+                try_context: TryComposeContext::CatchUnderFinally,
+                ..
+            } => {
+                format!(
+                    "composable function '{}' cannot be invoked inside a 'catch' block of a 'try'/'finally'",
                     callee
                 )
             }

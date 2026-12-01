@@ -289,7 +289,30 @@ pub struct Body {
     /// written by [`StatementKind::WriteOut`] with [`TryOutSlot::Return`], when a `return` inside
     /// the `try` returns a non-`Unit`, non-`Nothing` value. `None` for all other bodies.
     pub try_return_type: Option<Type>,
+    /// For a [`BodyOwner::Try`] body, the exit-tag protocol shared with its caller's
+    /// [`TerminatorKind::ProtectedCall`] (`has_normal` and the ordered 1-based exit tags), hashed
+    /// into the hot-reload slot contract so exit-tag changes split the slot cleanly.
+    pub try_exits: Option<TryExitProtocol>,
     pub span: Span,
+}
+
+/// The exit-tag protocol of an outlined [`BodyOwner::Try`] body (`exceptions-surface`, D3):
+/// whether tag `0` (normal completion) is reachable and what each 1-based exit tag means.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct TryExitProtocol {
+    pub has_normal: bool,
+    pub exits: Vec<TryExitKind>,
+}
+
+/// The meaning of a 1-based exit tag returned by a [`BodyOwner::Try`] body.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TryExitKind {
+    /// Return from the enclosing Prism function/closure.
+    Return,
+    /// `break` targeting the enclosing loop at the given depth (`0` = outermost enclosing loop).
+    Break(u32),
+    /// `continue` targeting the enclosing loop at the given depth (`0` = outermost enclosing loop).
+    Continue(u32),
 }
 
 /// Which out-slot of an outlined [`BodyOwner::Try`] body's environment [`StatementKind::WriteOut`]

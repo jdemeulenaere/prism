@@ -1,0 +1,141 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/exceptions
+
+struct Box {
+    val label: String,
+}
+
+enum Holder {
+    One(Box),
+    Empty,
+}
+
+fun consumeBox(b: Box) {
+    println("box:" + b.label)
+}
+
+fun consumeHolder(h: Holder) {
+    when (h) {
+        Holder.One(val b) -> println("holder:" + b.label)
+        Holder.Empty -> println("holder:empty")
+    }
+}
+
+fun whenEnumPayloadMove(throwBefore: Bool, throwAfter: Bool) {
+    val h = Holder.One(Box(label = "enum-" + (if (throwBefore) "before" else if (throwAfter) "after" else "ok")))
+    try {
+        if (throwBefore) {
+            throw IllegalStateException("before")
+        }
+        when (h) {
+            Holder.One(val b) -> consumeBox(b)
+            Holder.Empty -> println("empty")
+        }
+        if (throwAfter) {
+            throw IllegalStateException("after")
+        }
+    } catch (e: IllegalStateException) {
+        println("caught:" + (e.message ?: ""))
+    }
+}
+
+fun whenNullableEnumPayloadMove(isNull: Bool) {
+    val h: Holder? = if (isNull) null else Holder.One(Box(label = "opt-" + "enum"))
+    try {
+        when (h) {
+            null -> println("null-holder")
+            Holder.One(val b) -> consumeBox(b)
+            Holder.Empty -> println("empty")
+        }
+    } catch (e: Exception) {}
+}
+
+fun whenWholeBindingMove(throwBefore: Bool) {
+    val h = Holder.One(Box(label = "whole-" + (if (throwBefore) "before" else "ok")))
+    try {
+        if (throwBefore) {
+            throw IllegalStateException("before-whole")
+        }
+        when (h) {
+            val all -> consumeHolder(all)
+        }
+    } catch (e: IllegalStateException) {
+        println("caught:" + (e.message ?: ""))
+    }
+}
+
+fun smartCastMoveOutsideIf(throwBefore: Bool) {
+    val b: Box? = Box(label = "sc-out-" + (if (throwBefore) "before" else "ok"))
+    if (b != null) {
+        try {
+            if (throwBefore) {
+                throw IllegalStateException("sc-out")
+            }
+            consumeBox(b)
+        } catch (e: IllegalStateException) {
+            println("caught:" + (e.message ?: ""))
+        }
+    }
+}
+
+fun smartCastMoveInsideIf(throwBefore: Bool) {
+    val b: Box? = Box(label = "sc-in-" + (if (throwBefore) "before" else "ok"))
+    try {
+        if (throwBefore) {
+            throw IllegalStateException("sc-in")
+        }
+        if (b != null) {
+            consumeBox(b)
+        }
+    } catch (e: IllegalStateException) {
+        println("caught:" + (e.message ?: ""))
+    }
+}
+
+fun smartCastDestructure(throwBefore: Bool) {
+    val b: Box? = Box(label = "sc-dest-" + (if (throwBefore) "before" else "ok"))
+    if (b != null) {
+        try {
+            if (throwBefore) {
+                throw IllegalStateException("sc-dest")
+            }
+            val (label) = b
+            println("dest:" + label)
+        } catch (e: IllegalStateException) {
+            println("caught:" + (e.message ?: ""))
+        }
+    }
+}
+
+fun plainStructDestructure(throwBefore: Bool) {
+    val b = Box(label = "plain-dest-" + (if (throwBefore) "before" else "ok"))
+    try {
+        if (throwBefore) {
+            throw IllegalStateException("plain-dest")
+        }
+        val (label) = b
+        println("plain:" + label)
+    } catch (e: IllegalStateException) {
+        println("caught:" + (e.message ?: ""))
+    }
+}
+
+fun main() {
+    whenEnumPayloadMove(false, false)
+    whenEnumPayloadMove(false, true)
+    whenEnumPayloadMove(true, false)
+    whenNullableEnumPayloadMove(false)
+    whenNullableEnumPayloadMove(true)
+    whenWholeBindingMove(false)
+    whenWholeBindingMove(true)
+    smartCastMoveOutsideIf(false)
+    smartCastMoveOutsideIf(true)
+    smartCastMoveInsideIf(false)
+    smartCastMoveInsideIf(true)
+    smartCastDestructure(false)
+    smartCastDestructure(true)
+    plainStructDestructure(false)
+    plainStructDestructure(true)
+}

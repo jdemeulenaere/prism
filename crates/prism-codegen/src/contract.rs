@@ -573,6 +573,26 @@ pub fn slot_contract(
                 None => hasher.write_u8(0),
             }
         }
+        if let Some(protocol) = &body.try_exits {
+            hasher.write_u8(u8::from(protocol.has_normal));
+            hasher.write_u64(protocol.exits.len() as u64);
+            for exit in &protocol.exits {
+                match exit {
+                    prism_mir::TryExitKind::Return => hasher.write_u8(1),
+                    prism_mir::TryExitKind::Break(depth) => {
+                        hasher.write_u8(2);
+                        hasher.write_u64(u64::from(*depth));
+                    }
+                    prism_mir::TryExitKind::Continue(depth) => {
+                        hasher.write_u8(3);
+                        hasher.write_u64(u64::from(*depth));
+                    }
+                }
+            }
+        } else {
+            hasher.write_u8(0);
+            hasher.write_u64(0);
+        }
     }
     hasher.finish()
 }

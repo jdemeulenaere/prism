@@ -1,0 +1,21 @@
+// expect: E5001
+import /prism/core
+import /prism/core/exceptions
+
+struct Box {
+    val label: String,
+}
+
+fun consume(b: Box) {}
+
+fun main() {
+    val b = Box(label = "uaf-" + "read")
+    try {
+        consume(b)
+        throw IllegalStateException("after")
+    } catch (e: IllegalStateException) {
+        println("catch-read:" + b.label)
+    } finally {
+        println("fin")
+    }
+}

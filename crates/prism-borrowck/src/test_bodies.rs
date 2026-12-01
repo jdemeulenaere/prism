@@ -69,6 +69,7 @@ pub(crate) fn body_with_edges(successors: &[&[u32]]) -> Body {
         written_signature: None,
         try_result_type: None,
         try_return_type: None,
+        try_exits: None,
         span: Span::dummy(),
     }
 }

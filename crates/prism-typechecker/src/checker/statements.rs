@@ -948,12 +948,18 @@ impl TypeChecker {
         use_: TryUse<'_>,
         span: Span,
     ) -> ExpressionId {
-        let value_position = !matches!(use_, TryUse::Statement);
+        let finally_exits = finally.is_some_and(Self::block_always_exits);
+        let branch_use = if finally_exits {
+            TryUse::Statement
+        } else {
+            use_
+        };
+        let value_position = !matches!(branch_use, TryUse::Statement);
         let branch_consuming = value_position && self.parent_consuming;
         let branch_origin = self.origin;
 
         let check_branch = |checker: &mut Self, block: &Block| -> ExpressionId {
-            match use_ {
+            match branch_use {
                 TryUse::Statement => checker.with_origin(Origin::Value, |c| {
                     c.with_consuming(false, |c| c.check_block(block, Some(&Type::Unit)))
                 }),
@@ -984,7 +990,7 @@ impl TypeChecker {
         }
         self.builder.flow.push_write_log();
         self.builder.flow.open();
-        self.push_try_context();
+        self.push_try_context(crate::error::TryComposeContext::TryBlock);
         let mut body_id = check_branch(self, body);
         self.pop_try_context();
         let try_writes = self.builder.flow.pop_write_log();
@@ -992,7 +998,7 @@ impl TypeChecker {
         self.builder.flow.open();
 
         let mut unified_ty: Option<Type> = None;
-        if matches!(use_, TryUse::Infer) {
+        if matches!(branch_use, TryUse::Infer) {
             let body_ty = self.ty(body_id);
             if body_ty != Type::Nothing {
                 unified_ty = Some(body_ty);
@@ -1110,7 +1116,7 @@ impl TypeChecker {
                 self.define_local(sym);
             }
             if finally.is_some() {
-                self.push_try_context();
+                self.push_try_context(crate::error::TryComposeContext::CatchUnderFinally);
             }
             let expr_start = self.builder.body().expressions.len();
             let mut catch_body = check_branch(self, &clause.body);
@@ -1124,7 +1130,7 @@ impl TypeChecker {
                         ExpressionKind::Local(l) if l == catch_local
                     )
                 });
-            if matches!(use_, TryUse::Infer) {
+            if matches!(branch_use, TryUse::Infer) {
                 let branch_ty = self.ty(catch_body);
                 if branch_ty != Type::Nothing {
                     if let Some(current) = &unified_ty {
@@ -1182,6 +1188,29 @@ impl TypeChecker {
             None
         };
 
+        if finally_exits {
+            let node_ty = if matches!(use_, TryUse::Statement) {
+                Type::Unit
+            } else {
+                Type::Nothing
+            };
+            let try_id = self.add(
+                ExpressionKind::Try {
+                    body: body_id,
+                    catches: tree_catches,
+                    finally: finally_id,
+                },
+                node_ty,
+                span,
+            );
+            return match use_ {
+                TryUse::Check(expected) if expected != &Type::Nothing => {
+                    self.coerce_to(try_id, expected)
+                }
+                _ => try_id,
+            };
+        }
+
         let result_ty = match use_ {
             TryUse::Statement => Type::Unit,
             TryUse::Check(expected) => expected.clone(),
@@ -1210,6 +1239,69 @@ impl TypeChecker {
             result_ty,
             span,
         )
+    }
+
+    /// Whether `block` unconditionally exits its enclosing scope via `return`, `throw`,
+    /// `break`, or `continue` (excluding `break`/`continue` inside an inner loop or exits
+    /// inside a closure). Used so `fun f(): Int { try { println("hi") } finally { return 2 } }`
+    /// recognizes that `try` never completes normally.
+    fn block_always_exits(block: &Block) -> bool {
+        block.statements.iter().any(Self::stmt_always_exits)
+            || block.tail.as_deref().is_some_and(Self::expr_always_exits)
+    }
+
+    fn stmt_always_exits(stmt: &Statement) -> bool {
+        match &stmt.kind {
+            StatementKind::Expression(expr) => Self::expr_always_exits(expr),
+            StatementKind::Local { initializer, .. }
+            | StatementKind::Destructure { initializer, .. } => {
+                Self::expr_always_exits(initializer)
+            }
+            StatementKind::Assign { target, value }
+            | StatementKind::CompoundAssign { target, value, .. } => {
+                Self::expr_always_exits(target) || Self::expr_always_exits(value)
+            }
+            StatementKind::While { condition, .. } => Self::expr_always_exits(condition),
+            StatementKind::DoWhile { .. } => false,
+            StatementKind::For { iterable, .. } => Self::expr_always_exits(iterable),
+        }
+    }
+
+    fn expr_always_exits(expr: &Expr) -> bool {
+        match &expr.kind {
+            ExprKind::Return(_, _) | ExprKind::Throw(_) | ExprKind::Break | ExprKind::Continue => {
+                true
+            }
+            ExprKind::Block(block) => Self::block_always_exits(block),
+            ExprKind::If {
+                cond,
+                then_branch,
+                else_branch,
+            } => {
+                Self::expr_always_exits(cond)
+                    || (Self::expr_always_exits(then_branch)
+                        && else_branch.as_deref().is_some_and(Self::expr_always_exits))
+            }
+            ExprKind::When {
+                target, branches, ..
+            } => {
+                target.as_deref().is_some_and(Self::expr_always_exits)
+                    || (branches.iter().any(|b| {
+                        b.guard.is_none()
+                            && b.patterns.iter().any(|p| matches!(p, WhenPattern::Else))
+                    }) && branches.iter().all(|b| Self::expr_always_exits(&b.body)))
+            }
+            ExprKind::Try {
+                body,
+                catches,
+                finally,
+            } => {
+                finally.as_deref().is_some_and(Self::block_always_exits)
+                    || (Self::block_always_exits(body)
+                        && catches.iter().all(|c| Self::block_always_exits(&c.body)))
+            }
+            _ => false,
+        }
     }
 
     /// Whether a branch of `branches` tests the subject with Kotlin's `is`, `!is`, `in` or
