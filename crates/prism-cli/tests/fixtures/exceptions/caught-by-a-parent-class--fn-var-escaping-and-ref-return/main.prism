@@ -14,6 +14,19 @@ fun mutateOuterAndFnVar(): Int {
     return outer + fn()
 }
 
+fun passThroughUnmarked(fail: Bool, f: () -> String): () -> String {
+    try {
+        if (fail) {
+            throw IllegalStateException("unmarked")
+        }
+        return f
+    } catch (e: IllegalStateException) {
+        return f
+    } finally {
+        println("unmarked-fin")
+    }
+}
+
 fun passThroughEscaping(fail: Bool, f: escaping () -> Int): () -> Int {
     try {
         if (fail) {
@@ -34,6 +47,28 @@ fun pickEscapingExpr(fail: Bool, a: escaping () -> Int, b: escaping () -> Int): 
     a
 } catch (e: Exception) {
     b
+}
+
+inline fun runSafe(f: () -> Int): Int = try {
+    f()
+} catch (e: Exception) {
+    -1
+}
+
+inline fun passSafe(f: () -> Int): Int = try {
+    runSafe(f)
+} catch (e: Exception) {
+    -2
+}
+
+inline fun nullableSafe(f: (() -> Int)?): Int = try {
+    if (f != null) {
+        f()
+    } else {
+        0
+    }
+} catch (e: Exception) {
+    -3
 }
 
 fun pick(x: &Int, y: &Int, fail: Bool): &Int = try {
@@ -71,12 +106,33 @@ fun pickNested(x: &Int, y: &Int, fail: Bool): &Int = try {
 
 fun main() {
     println(mutateOuterAndFnVar())
+    val u1 = passThroughUnmarked(false, { "ok-" + "str" })
+    val u2 = passThroughUnmarked(true, { "catch-" + "str" })
+    println(u1() + ":" + u2())
     val g1 = passThroughEscaping(false, { 10 })
     val g2 = passThroughEscaping(true, { 20 })
     println(g1() + g2())
     val h1 = pickEscapingExpr(false, { 3 }, { 4 })
     val h2 = pickEscapingExpr(true, { 3 }, { 4 })
     println(h1() + h2())
+    var count = 10
+    println(runSafe {
+        count += 5
+        count
+    })
+    println(passSafe {
+        count += 7
+        count
+    })
+    println(runSafe {
+        throw IllegalStateException("boom")
+    })
+    println(nullableSafe {
+        count += 1
+        count
+    })
+    println(nullableSafe(null))
+    println(count)
     val a = 7
     val b = 9
     println(pick(&a, &b, false))

@@ -26,7 +26,9 @@
 //! read through a `&&Int`, or returned by a closure that captures a reference, holds what that
 //! reference holds, not the borrow of the reference.
 
-use crate::borrows::{try_exports_loans, BorrowSet, Item, LoanId, LoanKind, TryLoanSummary};
+use crate::borrows::{
+    try_out_slot_exports_loans, BorrowSet, Item, LoanId, LoanKind, TryLoanSummary,
+};
 use crate::dataflow::{Analysis, Domain, PairSet, Results};
 use crate::elision::{self, Rule, Signature};
 use crate::liveness::Liveness;
@@ -866,7 +868,7 @@ impl LoanFlow<'_> {
                 .filter_map(|(target_idx, borrow_srcs, input_srcs)| {
                     let place = captures.get(*target_idx)?;
                     let written_ty = self.written_type(place);
-                    if !try_exports_loans(&written_ty, &self.file.types) {
+                    if !places::receives_written_loans(&written_ty, &self.file.types) {
                         return None;
                     }
                     let items = self.fitting(gather(state, borrow_srcs, input_srcs), &written_ty);
@@ -875,7 +877,7 @@ impl LoanFlow<'_> {
                 .collect();
             let result_items = result_slot.and_then(|slot| {
                 let slot_ty = self.body.locals[slot].ty.clone();
-                try_exports_loans(&slot_ty, &self.file.types).then(|| {
+                try_out_slot_exports_loans(self.file, self.body, &slot_ty).then(|| {
                     (
                         slot,
                         self.fitting(
@@ -887,7 +889,7 @@ impl LoanFlow<'_> {
             });
             let return_items = return_slot.and_then(|slot| {
                 let slot_ty = self.body.locals[slot].ty.clone();
-                try_exports_loans(&slot_ty, &self.file.types).then(|| {
+                try_out_slot_exports_loans(self.file, self.body, &slot_ty).then(|| {
                     (
                         slot,
                         self.fitting(
@@ -1065,7 +1067,7 @@ impl LoanFlow<'_> {
                             prism_mir::TryOutSlot::Result => body.try_result_type.as_ref(),
                             prism_mir::TryOutSlot::Return => body.try_return_type.as_ref(),
                         };
-                        if slot_ty.is_some_and(|ty| try_exports_loans(ty, &file.types)) {
+                        if slot_ty.is_some_and(|ty| try_out_slot_exports_loans(file, body, ty)) {
                             let state = cursor.seek(location);
                             let items = flow.analysis.operand_items(state, value);
                             match slot {
@@ -1087,7 +1089,7 @@ impl LoanFlow<'_> {
                     StatementKind::Assign(dest, rvalue) => {
                         if let Some(target_idx) = capture_index(dest.local) {
                             let written_ty = flow.analysis.written_type(dest);
-                            if try_exports_loans(&written_ty, &file.types) {
+                            if places::receives_written_loans(&written_ty, &file.types) {
                                 let state = cursor.seek(location);
                                 let items = flow.analysis.rvalue_items(state, rvalue, location);
                                 let (ref mut b_out, ref mut i_out) = writes_by_target[target_idx];
@@ -1105,22 +1107,38 @@ impl LoanFlow<'_> {
                     callee,
                     arguments,
                     parameters,
+                    parameter_kinds,
                     destination,
                     ..
                 } => {
-                    if let Some(target_idx) = capture_index(destination.local) {
+                    let dest_target = capture_index(destination.local).filter(|_| {
                         let written_ty = flow.analysis.written_type(destination);
-                        if try_exports_loans(&written_ty, &file.types) {
-                            let state = cursor.seek(location);
-                            let dest_ty = destination.ty(body, &file.types);
-                            let items = if places::contains_keeper(&dest_ty, &file.types) {
-                                flow.analysis.keeper_items(state, arguments, parameters)
-                            } else {
-                                flow.analysis
-                                    .call_items(state, callee, arguments, parameters)
-                            };
-                            let (ref mut b_out, ref mut i_out) = writes_by_target[target_idx];
-                            classify(&items, b_out, i_out, &mut summary.borrowed_captures);
+                        places::receives_written_loans(&written_ty, &file.types)
+                    });
+                    let state = cursor.seek(location);
+                    if let Some(target_idx) = dest_target {
+                        let dest_ty = destination.ty(body, &file.types);
+                        let items = if places::contains_keeper(&dest_ty, &file.types) {
+                            flow.analysis.keeper_items(state, arguments, parameters)
+                        } else {
+                            flow.analysis
+                                .call_items(state, callee, arguments, parameters)
+                        };
+                        let (ref mut b_out, ref mut i_out) = writes_by_target[target_idx];
+                        classify(&items, b_out, i_out, &mut summary.borrowed_captures);
+                    }
+                    for (local, written) in flow.analysis.call_writes(
+                        state,
+                        callee,
+                        arguments,
+                        parameters,
+                        parameter_kinds,
+                    ) {
+                        if let Some(target_idx) = capture_index(local) {
+                            if places::receives_written_loans(&body.locals[local].ty, &file.types) {
+                                let (ref mut b_out, ref mut i_out) = writes_by_target[target_idx];
+                                classify(&written, b_out, i_out, &mut summary.borrowed_captures);
+                            }
                         }
                     }
                 }
@@ -1149,7 +1167,7 @@ impl LoanFlow<'_> {
                                 continue;
                             };
                             let written_ty = flow.analysis.written_type(dest_place);
-                            if !try_exports_loans(&written_ty, &file.types) {
+                            if !places::receives_written_loans(&written_ty, &file.types) {
                                 continue;
                             }
                             let mut items = Vec::new();

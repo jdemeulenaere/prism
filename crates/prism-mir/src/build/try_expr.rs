@@ -736,6 +736,7 @@ impl Builder<'_> {
                         name: Some(tree_local.name.clone()),
                         binding: Some(binding),
                         parameter_kind: ParameterKind::Plain,
+                        is_inline_parameter: false,
                         span: tree_local.span,
                         scope_rank: 0,
                     },
@@ -759,6 +760,7 @@ impl Builder<'_> {
                             name: Some(tree_local.name.clone()),
                             binding: Some(binding),
                             parameter_kind: ParameterKind::Plain,
+                            is_inline_parameter: false,
                             span: tree_local.span,
                             scope_rank: 0,
                         },
@@ -768,6 +770,7 @@ impl Builder<'_> {
                     let ty = self.place_type(parent_place);
                     let mutable = self.locals[parent_place.local].mutable;
                     let parameter_kind = self.locals[parent_place.local].parameter_kind;
+                    let is_inline_parameter = self.locals[parent_place.local].is_inline_parameter;
                     let shared = self.shared_captures.contains(&parent_place.local);
                     capture_specs.push(CaptureSpec::Whole {
                         binding,
@@ -779,6 +782,7 @@ impl Builder<'_> {
                             name: Some(tree_local.name.clone()),
                             binding: Some(binding),
                             parameter_kind,
+                            is_inline_parameter,
                             span: tree_local.span,
                             scope_rank: 0,
                         },
@@ -808,6 +812,7 @@ impl Builder<'_> {
                             name: decl.name.clone(),
                             binding: Some(binding),
                             parameter_kind: decl.parameter_kind,
+                            is_inline_parameter: decl.is_inline_parameter,
                             span: decl.span,
                             scope_rank: 0,
                         },
@@ -1147,6 +1152,7 @@ impl Builder<'_> {
             name: None,
             binding: None,
             parameter_kind: ParameterKind::Plain,
+            is_inline_parameter: false,
             span,
             scope_rank: 0,
         });

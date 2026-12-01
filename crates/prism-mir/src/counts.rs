@@ -6325,7 +6325,10 @@ pub fn borrowing_function_locals(
     let mut borrowing: Vec<bool> = Vec::new();
     let mut seed_queue: Vec<LocalId> = Vec::new();
     for (local, decl) in body.locals.iter() {
-        if decl.kind == LocalKind::Argument && decl.is_inline_parameter {
+        if (decl.kind == LocalKind::Argument
+            || (body.owner.is_try() && decl.kind == LocalKind::Capture))
+            && decl.is_inline_parameter
+        {
             if borrowing.is_empty() {
                 borrowing.resize(body.locals.len(), false);
             }

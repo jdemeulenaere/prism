@@ -1,0 +1,21 @@
+// expect: E5007
+import /prism/core/exceptions
+
+class Sink(var cb: @Composable () -> Unit)
+
+@Composable
+fun BadResultEscape(content: @Composable () -> Unit, sink: Sink) {
+    val leaked = try {
+        content
+    } catch (e: Exception) {
+        content
+    }
+    sink.cb = leaked
+}
+
+@Composable
+fun BadDirectStore(content: @Composable () -> Unit, sink: Sink) {
+    try {
+        sink.cb = content
+    } catch (e: Exception) {}
+}

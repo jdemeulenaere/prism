@@ -118,15 +118,17 @@ pub(crate) struct TryLoanSummary {
     pub(crate) capture_writes: Vec<(usize, Vec<usize>, Vec<usize>)>,
 }
 
-/// Whether a value of type `ty` can export loans out of an outlined `BodyOwner::Try` body.
-/// Function values (`Type::Fn`, nullables/boxes thereof) are excluded because `escapes.rs`
-/// rejects any function value holding a loan from leaving a `try` body via `WriteOut` or via
-/// assignment to a captured variable.
-pub(crate) fn try_exports_loans(
+/// Whether an out-slot (`WriteOut` / `result_slot` / `return_slot`) of type `ty` can export loans
+/// out of an outlined `BodyOwner::Try` body: any loan-receiving type (`&T`, `&mut T`, `&F`,
+/// `@Keeper`, nullables/boxes thereof) plus `@Composable` function values inside a `@Composable`
+/// context (whose caller-passed inputs must still be tracked by `escapes.rs`).
+pub(crate) fn try_out_slot_exports_loans(
+    file: &MirFile,
+    body: &prism_mir::Body,
     ty: &prism_typed_tree::Type,
-    types: &prism_typed_tree::TypeTable,
 ) -> bool {
-    places::carries_loans(ty, types) && !places::contains_function(ty)
+    places::receives_written_loans(ty, &file.types)
+        || (places::in_composable_context(file, body) && places::contains_composable_function(ty))
 }
 
 impl BorrowSet {

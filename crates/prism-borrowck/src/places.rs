@@ -59,7 +59,9 @@ pub fn in_composable_context(file: &MirFile, body: &Body) -> bool {
             return true;
         }
         match &current.owner {
-            BodyOwner::Closure { parent, .. } | BodyOwner::Restart { function: parent } => {
+            BodyOwner::Closure { parent, .. }
+            | BodyOwner::Restart { function: parent }
+            | BodyOwner::Try { parent, .. } => {
                 current = &file.bodies[*parent];
             }
             BodyOwner::Default { function, .. } => {

@@ -219,24 +219,45 @@ pub(crate) fn check_escapes(
         };
         if let StatementKind::WriteOut { slot, value } = &statement.kind {
             if let Some(place) = value.place() {
-                let ty = place.ty(body, &file.types);
-                if places::contains_function(&ty) {
-                    let state = cursor.seek(location);
-                    let items = flow.analysis.holds(state, place.local);
-                    let position = match slot {
-                        prism_mir::TryOutSlot::Result => "returned from a try block here",
-                        prism_mir::TryOutSlot::Return => "returned here",
-                    };
-                    escaped.extend(checker.loans(&items));
-                    let escaping = Value::Local(place.local);
-                    errors.extend(checker.escape(
-                        state,
-                        &items,
-                        &escaping,
-                        &ty,
-                        position,
-                        operand_span(value, statement.span),
-                    ));
+                if let Some(ty) =
+                    escape_candidate_type(body, file, place, check_composition_functions)
+                {
+                    // A keeper's result/return flows to the caller's out-slot via `TryLoanSummary`
+                    // and is checked at its final destination (`returns` or storage escape).
+                    if !places::contains_keeper(&ty, &file.types) {
+                        let state = cursor.seek(location);
+                        let mut items = filter_escape_items(
+                            body,
+                            file,
+                            borrows,
+                            &ty,
+                            flow.analysis.holds(state, place.local),
+                            false,
+                        );
+                        // A `Result` out-slot stays inside the enclosing body: caller-passed
+                        // composable inputs propagate to `result_slot` via `TryLoanSummary` so
+                        // `val f = try { content } catch ...; f()` works while escaping `f` is
+                        // still rejected in the enclosing body.
+                        if *slot == prism_mir::TryOutSlot::Result {
+                            items.retain(|item| matches!(item, Item::Loan(_)));
+                        }
+                        if !items.is_empty() {
+                            let position = match slot {
+                                prism_mir::TryOutSlot::Result => "returned from a try block here",
+                                prism_mir::TryOutSlot::Return => "returned here",
+                            };
+                            escaped.extend(checker.loans(&items));
+                            let escaping = Value::Local(place.local);
+                            errors.extend(checker.escape(
+                                state,
+                                &items,
+                                &escaping,
+                                &ty,
+                                position,
+                                operand_span(value, statement.span),
+                            ));
+                        }
+                    }
                 }
             }
             continue;
@@ -1109,9 +1130,13 @@ fn visit_rvalue_reads(rvalue: &Rvalue, fallback: Span, mut visit: impl FnMut(&Pl
             op(left);
             op(right);
         }
-        Rvalue::Borrow { place, .. } | Rvalue::Discriminant(place) | Rvalue::Share(place) => {
-            visit(place, fallback)
-        }
+        Rvalue::Borrow { place, .. }
+        | Rvalue::Discriminant(place)
+        | Rvalue::Share(place)
+        | Rvalue::ErrorMatches(place, _)
+        | Rvalue::ErrorIsFatal(place)
+        | Rvalue::TakeNullable(place) => visit(place, fallback),
+        Rvalue::TryResult | Rvalue::CaughtError => {}
         Rvalue::Aggregate(_, operands) => {
             for operand in operands {
                 op(operand);
@@ -1150,7 +1175,10 @@ fn check_inline_parameters(body: &Body) -> Vec<BorrowError> {
     let mut origin: Vec<Option<LocalId>> = vec![None; n];
     let mut any_inline = false;
     for (local, decl) in body.locals.iter() {
-        if decl.kind == LocalKind::Argument && decl.is_inline_parameter {
+        if (decl.kind == LocalKind::Argument
+            || (body.owner.is_try() && decl.kind == LocalKind::Capture))
+            && decl.is_inline_parameter
+        {
             origin[local.index()] = Some(local);
             any_inline = true;
         }
@@ -1198,6 +1226,12 @@ fn check_inline_parameters(body: &Body) -> Vec<BorrowError> {
                     for (_, target) in parts {
                         let t = target.index();
                         writes[t] = writes[t].saturating_add(1);
+                    }
+                }
+                StatementKind::WriteOut { value, .. } => {
+                    if let Some(place) = value.place() {
+                        let p = place.local.index();
+                        uses[p] = uses[p].saturating_add(1);
                     }
                 }
                 StatementKind::Read(place)
@@ -1261,6 +1295,25 @@ fn check_inline_parameters(body: &Body) -> Vec<BorrowError> {
                 } else {
                     let d = destination.local.index();
                     uses[d] = uses[d].saturating_add(1);
+                }
+            }
+            TerminatorKind::ProtectedCall {
+                captures,
+                result_slot,
+                return_slot,
+                ..
+            } => {
+                for place in captures {
+                    let p = place.local.index();
+                    uses[p] = uses[p].saturating_add(1);
+                }
+                if let Some(slot) = result_slot {
+                    let d = slot.index();
+                    writes[d] = writes[d].saturating_add(1);
+                }
+                if let Some(slot) = return_slot {
+                    let d = slot.index();
+                    writes[d] = writes[d].saturating_add(1);
                 }
             }
             TerminatorKind::Goto(_)
@@ -1372,6 +1425,13 @@ fn check_inline_parameters(body: &Body) -> Vec<BorrowError> {
                         report(&mut errors, param, statement.span);
                     }
                 }
+                StatementKind::WriteOut { value, .. } => {
+                    if let Some(place) = value.place() {
+                        if let Some(param) = origin[place.local.index()] {
+                            report(&mut errors, param, operand_span(value, statement.span));
+                        }
+                    }
+                }
                 StatementKind::Read(place)
                 | StatementKind::KeepShare(place)
                 | StatementKind::CheckInitialized { place, .. } => {
@@ -1442,6 +1502,17 @@ fn check_inline_parameters(body: &Body) -> Vec<BorrowError> {
                 if !destination.projections.is_empty() {
                     if let Some(param) = origin[destination.local.index()] {
                         report(&mut errors, param, terminator.span);
+                    }
+                }
+            }
+            TerminatorKind::ProtectedCall { captures, .. } => {
+                // Passing an inline parameter directly into an outlined `try` body is allowed;
+                // the `BodyOwner::Try` body runs `check_inline_parameters` on its captures.
+                for place in captures {
+                    if let Some(param) = origin[place.local.index()] {
+                        if !is_direct_inline_place(place) {
+                            report(&mut errors, param, terminator.span);
+                        }
                     }
                 }
             }
@@ -1606,6 +1677,40 @@ mod inline_parameter_tests {
                  val cb = { f() + r.run() }\n\
                  return cb()\n\
              }\n",
+        );
+    }
+
+    #[test]
+    fn inline_parameters_inside_try_blocks() {
+        // Calling, forwarding to another inline parameter, and null-checking an inline parameter
+        // inside a `try` / `finally` block are all accepted.
+        assert_ok(
+            "inline fun inner(g: () -> Int): Int = g()\n\
+             inline fun runSafe(f: () -> Int): Int = try { f() } finally {}\n\
+             inline fun forwardSafe(f: () -> Int): Int = try { inner(f) } finally {}\n\
+             inline fun nullableSafe(f: (() -> Int)?): Int = try { if (f != null) f() else 0 } finally {}\n",
+        );
+        // Unmarked function parameters may be returned from `try`/`finally` cleanly.
+        assert_ok("fun keep(f: () -> Int): () -> Int = try { f } finally {}\n");
+        // Returning an inline parameter as the `try` result is `E5007`.
+        assert_illegal(
+            "f",
+            "inline fun badResult(f: () -> Int): () -> Int = try { f } finally {}\n",
+        );
+        // Returning an inline parameter via `return f` inside `try` is `E5007`.
+        assert_illegal(
+            "f",
+            "inline fun badReturn(f: () -> Int): () -> Int { try { return f } finally {} }\n",
+        );
+        // Storing an inline parameter into an outer `var` inside `try` is `E5007`.
+        assert_illegal(
+            "f",
+            "inline fun badStore(f: () -> Int) { var saved: () -> Int = { 0 }; try { saved = f } finally {} }\n",
+        );
+        // Capturing an inline parameter in a closure inside `try` is `E5007`.
+        assert_illegal(
+            "f",
+            "inline fun badCapture(f: () -> Int): () -> Int = try { val g: () -> Int = { f() }; g } finally {}\n",
         );
     }
 }

@@ -1,0 +1,9 @@
+// expect: E5007
+import /prism/core/exceptions
+
+inline fun badStore(f: () -> Int) {
+    var saved: () -> Int = { 0 }
+    try {
+        saved = f
+    } catch (e: Exception) {}
+}
