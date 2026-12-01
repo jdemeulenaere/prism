@@ -1,0 +1,20 @@
+// expect: ok
+// run: 102
+class Holder {
+    var cb: (() -> Unit)? = null
+}
+
+class Model {
+    var n: Int = 0
+    val bump: () -> Unit = { n += 1 }
+    val holder: Holder = Holder()
+
+    fun wire() {
+        holder.cb = bump
+    }
+}
+
+fun main() {
+    val m = Model()
+    m.wire()
+}

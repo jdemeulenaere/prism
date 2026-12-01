@@ -1,0 +1,7 @@
+allocation check: allocations still live at exit: 3 (88 bytes)
+allocation check: objects still live at exit: 3
+  () -> Unit, created at main.prism:9:28: 1
+  main::Holder, created at main.prism:10:26: 1
+  main::Model, created at main.prism:18:13: 1
+allocation check: reference cycles: 1
+  main::Model (main.prism:18:13) .holder -> main::Holder (main.prism:10:26) .cb -> () -> Unit (main.prism:9:28) .this -> main::Model (main.prism:18:13)

@@ -38,7 +38,7 @@ Rejected: recording candidates where a count falls without reaching zero (Bacon 
 
 ### D2. When it runs
 
-At exit of a checked run, as today. In a `--watch` session and in a checked run of an app: when the program has been idle for half a second after any allocation or release since the last pass; never twice without activity between, so an idle app stays idle. In a program without frames: at exit only, and when the live objects have doubled since the last pass. On demand: a line on the session's input.
+At exit of a checked run, as today. In a `--watch` session and in a checked run of an app: when the program has been idle for half a second after any allocation, release, UI event, composition pass, or reload since the last pass; never twice without activity between, so an idle app stays idle. `object_activity()` increments on tracked allocations, destructions, and runtime reference releases (`prism_rt_object_release`, including non-freeing `rc: 2 -> 1` decrements); because generated code inlines non-zero count decrements on hot paths without calling `prism_rt_object_release`, Wave 2's session driver also calls `record_object_activity()` after any UI event, composition pass, or reload so dropping the last outside reference to an existing cycle always schedules an idle pass. In a program without frames: at exit only, and when the live objects have doubled since the last pass. On demand: a line on the session's input.
 
 ### D3. What it prints
 
@@ -50,7 +50,7 @@ cycle: 2 objects that only each other keep alive (120 bytes with what they hold)
   = help: mark one reference of the cycle '@Weak', for example 'parent' of 'main::Comment', or clear it when the owner is done
 ```
 
-The path is the shortest, as in the exit report, with the property each step goes through. The help names the property on the path whose type is a nullable class or interface, the last such one in path order (a back link is usually written after the forward one); when the step is a lambda's capture of `this`, it writes `@Weak { … }` instead. An object reported is remembered until it is freed, so a cycle is not printed again. The exit report keeps its form and gains the property names.
+The path is the shortest expanded path, as in the exit report, with the property each step goes through; a part closure held through an outside holder (`List`, `MutableState`, `Holder`, `Any?`, struct) expands into `holder .prop -> () -> T (<site>) .this -> owner` and is counted in the cycle's objects and bytes. The help names the property on the path whose type is a nullable class or interface, choosing the last such step visible within the first 8 steps (`REPORTED_PATH`) before falling back past `...` (a back link is usually written after the forward one); when the step is a lambda's capture of `this` (including a bypassed part closure), it writes `'@Weak { ... }'` instead. Retained bytes sum the unreachable traced objects reachable from the cycle (`NO_CYCLE_FLAG` leaf fields such as `String` or `IntArray` are not visited by class trace entries). An object reported is remembered until it is freed, so a cycle is not printed again. The exit report keeps its form and gains the property names.
 
 ### D4. Property names beside descriptors
 
@@ -64,8 +64,8 @@ In a run with the report on, the backend emits for each class and closure descri
 |---|---|---|
 | A run without `--watch` or `--check-allocations` | no instruction added; frame records and cold start equal | **Met** (Groups 1–3 release runs below): `app_frame_timing` 8/8 allocation records equal, 14/14 latency & stability targets met, steady-state instructions unchanged (`todo toggle` 3,732,336 vs 3,732,349; `counter click` 46,003; `todo typing` 1,888,311); `cold_start_timing` `println` 43.1 M (unchanged vs 43.1 M at `1fac9cae`), `todo` 228.1 M (+0.57% vs 226.8 M at `e8d20406`, within process-start variance); `compile_timing` 0 instruction-growth misses across 133 shapes, `class-objects` +0.13% |
 | The registry of live objects in a `--watch` session | measured first; at most 10% of a frame's instructions, or the report becomes a switch of the session that is off by default | **Met — enabled by default in `--watch`.** See Task 1.2 measurements below: steady-state frames `+0.012%` to `+0.243%`; even the 1,000-item initial composition frame (~111k objects) `+9.848%` |
-| One pass | 50 ns an object (about 6 ms for the todo app's 111,000), at idle | measured in Group 5 |
-| A session with no activity | no pass | enforced via `object_activity()` |
+| One pass | 50 ns an object (about 6 ms for the todo app's 111,000), at idle | **Met** (`cycle_report_timing::d1_pass_speed_on_111k_objects`, release median of 11): **41.9 ns/object** (`4.655 ms`) clean on 111,000 live objects; **35.3 ns/object** (`3.920 ms`) with a 2-object cycle |
+| A session with no activity | no pass | enforced via `object_activity()` + `record_object_activity()` (covers allocations, destructions, runtime releases, UI events, composition passes, and reloads) |
 
 #### Task 1.2 Measurement: Live-object registry in `--watch` (`cycle_report_timing::watch_registry_overhead`)
 
@@ -90,7 +90,7 @@ Measured in release mode (5 interleaved runs per session, fresh subprocess per r
 - **`cold_start_timing` (5 runs, `PRISM_CACHE=off`):** `println` 43.1 M (bound 45.0 M; exact match to `1fac9cae`), `todo` 228.1 M (18.82 ms; pre-existing over 207.0 M bound since `property-delegation` added 6 `State.getValue`/`MutableState.setValue` instances at `e8d20406` -> 226.8 M; +0.57% within 1–3% process-start variance), `todo-warm` 93.4 M (5.83 ms), `list` 230.0 M (18.62 ms), `map-set` 252.9 M (20.17 ms vs 250.0 M bound, same `property-delegation` instances).
 - **`compile_timing`:** 0 instruction-growth misses across all 133 shapes in `every_stage_compiles_in_linear_time` and `instances_are_collected_in_linear_time`; `library_imports_cost_per_file`, `member_files_cost_per_file` (80,590 insns vs 300,000 bound), `programs_of_many_files_compile_in_linear_time`, and `the_precompiled_library_loads_in_linear_time` all pass. 9/10 construct records within +0.13%..+1.64% (`class-objects` +0.13%); only pre-existing `many-closures` 616,536 vs 509,670 (+20.97% from `shared-function-values`) over record. (Wall-clock time misses occurred only because the 7 tests ran across parallel threads.)
 
-*Lifetime invariant for Wave 2 (`D2`):* `prism_runtime::report_new_cycles()` dereferences live objects' `TypeDescriptor` and `TraceFieldTable` pointers in JIT memory, so a caller MUST run it while the owning `Program` / `CompiledProgram` is still alive (and never after `Program` has been dropped and its JIT modules unmapped).
+*Safety contract for Wave 2 (`D2`):* `prism_runtime::report_new_cycles()` dereferences raw object headers, fields, `TypeDescriptor`s, and `TraceFieldTable`s without holding `OBJECTS`, and checks thread-local `DESTRUCTION.active`. Callers MUST therefore invoke it only (1) on the active program thread at an idle safe point between frames (outside destruction), or after `finish()` completes and the run is quiescent — enforced at runtime by an assertion against `ObjectTable::owner_thread` / `run_active` — and (2) while the owning `Program` / `CompiledProgram` is still alive so its JIT modules have not been unmapped.
 
 ### D6. Staging
 

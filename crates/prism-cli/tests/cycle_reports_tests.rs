@@ -381,6 +381,232 @@ fun main() {
     );
 }
 
+/// Finding 2 (`cycle-reports`): Part closures leaked through outside holders (`List`,
+/// `MutableState`, `Holder.fn`, and `Any?`) must appear in the cycle path as
+/// `() -> T (<site>) .this -> owner`, be included in the cycle's object count and retained bytes,
+/// and suggest `'@Weak { ... }'`. Conversely, a live `Model` whose part closure is held by an
+/// unrelated dead cycle `X <-> Y` must NOT be falsely reported.
+#[test]
+fn d3_part_closures_leaked_through_outside_holders() {
+    let _lock = prism_runtime::test_lock();
+
+    // 1. Model -> MutableList -> WordArray -> part closure -> Model (4 objects).
+    let (first, second) = run_and_report_cycles(
+        r#"
+import /prism/collections/mutable_list_of
+
+class Model {
+    var n: Int = 0
+    val bump: () -> Unit = { n += 1 }
+    val list: MutableList<() -> Unit> = mutableListOf()
+    fun wire() {
+        list.add(bump)
+    }
+}
+
+fun main() {
+    val m = Model()
+    m.wire()
+}
+"#,
+    );
+    let report = first.expect("part closure in List must report a cycle");
+    assert_eq!(second, None);
+    assert!(
+        report.starts_with("cycle: 4 objects that only each other keep alive ("),
+        "List cycle must count Model + ArrayList + WordArray + part closure = 4 objects:\n{}",
+        report
+    );
+    assert!(
+        report.contains(".list -> prism/collections/array_list::ArrayList (")
+            && report.contains(") -> WordArray (the runtime) -> () -> Unit (")
+            && report.contains(") .this -> main::Model ("),
+        "List cycle path must include bypassed part closure:\n{}",
+        report
+    );
+    assert!(
+        report.ends_with(
+            "  = help: mark one reference of the cycle '@Weak', for example '@Weak { ... }', or clear it when the owner is done"
+        ),
+        "List part-closure cycle must suggest @Weak {{ ... }}:\n{}",
+        report
+    );
+
+    // 2. Model -> MutableState -> part closure -> Model (3 objects).
+    let (first, second) = run_and_report_cycles(
+        r#"
+import /prism/compose/runtime/state
+
+class Model {
+    var n: Int = 0
+    val bump: () -> Unit = { n += 1 }
+    val onDone: MutableState<(() -> Unit)?> = mutableStateOf(null)
+    fun wire() {
+        onDone.value = bump
+    }
+}
+
+fun main() {
+    val m = Model()
+    m.wire()
+}
+"#,
+    );
+    let report = first.expect("part closure in MutableState must report a cycle");
+    assert_eq!(second, None);
+    assert!(
+        report.starts_with("cycle: 3 objects that only each other keep alive ("),
+        "MutableState cycle must count Model + SnapshotMutableStateImpl + part closure = 3 objects:\n{}",
+        report
+    );
+    assert!(
+        report.contains(".onDone -> prism/compose/runtime/state::SnapshotMutableStateImpl (")
+            && report.contains(") -> () -> Unit (")
+            && report.contains(") .this -> main::Model ("),
+        "MutableState cycle path must include bypassed part closure:\n{}",
+        report
+    );
+    assert!(
+        report.ends_with(
+            "  = help: mark one reference of the cycle '@Weak', for example '@Weak { ... }', or clear it when the owner is done"
+        ),
+        "MutableState part-closure cycle must suggest @Weak {{ ... }}:\n{}",
+        report
+    );
+
+    // 3. Model -> Holder.fn -> part closure -> Model (3 objects).
+    let (first, second) = run_and_report_cycles(
+        r#"
+class Holder {
+    var fn: (() -> Unit)? = null
+}
+
+class Model {
+    var n: Int = 0
+    val bump: () -> Unit = { n += 1 }
+    var holder: Holder? = Holder()
+    fun wire() {
+        val h = holder
+        if (h != null) {
+            h.fn = bump
+        }
+    }
+}
+
+fun main() {
+    val m = Model()
+    m.wire()
+}
+"#,
+    );
+    let report = first.expect("part closure in Holder.fn must report a cycle");
+    assert_eq!(second, None);
+    assert!(
+        report.starts_with("cycle: 3 objects that only each other keep alive ("),
+        "Holder cycle must count Model + Holder + part closure = 3 objects:\n{}",
+        report
+    );
+    assert!(
+        report.contains(".holder -> main::Holder (")
+            && report.contains(") .fn -> () -> Unit (")
+            && report.contains(") .this -> main::Model ("),
+        "Holder cycle path must include bypassed part closure:\n{}",
+        report
+    );
+    assert!(
+        report.ends_with(
+            "  = help: mark one reference of the cycle '@Weak', for example '@Weak { ... }', or clear it when the owner is done"
+        ),
+        "Holder part-closure cycle must suggest @Weak {{ ... }} (last candidate in path):\n{}",
+        report
+    );
+
+    // 4. SelfAny -> Any? -> part closure -> SelfAny (2 objects, 64 bytes).
+    let (first, second) = run_and_report_cycles(
+        r#"
+class SelfAny {
+    var n: Int = 0
+    val bump: () -> Unit = { n += 1 }
+    var any: Any? = null
+    init {
+        any = bump
+    }
+}
+
+fun main() {
+    val s = SelfAny()
+    s.bump()
+}
+"#,
+    );
+    let report = first.expect("part closure in Any? must report a cycle");
+    assert_eq!(second, None);
+    assert!(
+        report.starts_with(
+            "cycle: 2 objects that only each other keep alive (64 bytes with what it holds)"
+        ),
+        "Any? cycle must count SelfAny + part closure = 2 objects (64 bytes):\n{}",
+        report
+    );
+    assert!(
+        report.contains("main::SelfAny (")
+            && report.contains(") .any -> () -> Unit (")
+            && report.contains(") .this -> main::SelfAny ("),
+        "Any? cycle path must include bypassed part closure:\n{}",
+        report
+    );
+    assert!(
+        report.ends_with(
+            "  = help: mark one reference of the cycle '@Weak', for example '@Weak { ... }', or clear it when the owner is done"
+        ),
+        "Any? part-closure cycle must suggest @Weak {{ ... }}:\n{}",
+        report
+    );
+
+    // 5. Soundness negative: a LIVE Model (kept alive by a top-level binding, which is NOT
+    // dropped when check_allocations == false) whose part closure is held by an unrelated dead
+    // cycle `X <-> Y` must NOT be reported as part of any cycle!
+    let (first, second) = run_and_report_cycles(
+        r#"
+class LiveModel {
+    var n: Int = 0
+    val bump: () -> Unit = { n += 1 }
+}
+
+class DeadX {
+    var y: DeadY? = null
+    var cb: (() -> Unit)? = null
+}
+
+class DeadY {
+    var x: DeadX? = null
+}
+
+val KEEP_ALIVE: LiveModel = LiveModel()
+
+fun main() {
+    val x = DeadX()
+    val y = DeadY()
+    x.y = y
+    y.x = x
+    x.cb = KEEP_ALIVE.bump
+}
+"#,
+    );
+    let report = first.expect("unrelated dead cycle X <-> Y must still report");
+    assert_eq!(second, None);
+    assert!(
+        report.starts_with("cycle: 2 objects that only each other keep alive ("),
+        "only X and Y (2 objects) must be in the cycle, NOT LiveModel or its part closure:\n{}",
+        report
+    );
+    assert!(
+        !report.contains("LiveModel") && !report.contains("() -> Unit"),
+        "live Model and its part closure must NEVER be falsely reported:\n{}",
+        report
+    );
+}
+
 /// Task 3.1 (D4): Unit code cache keys include the cycle-report metadata switch, so a plain run
 /// and a `--check-allocations` run reuse check entries while keeping their unit code entries
 /// separate.

@@ -119,6 +119,7 @@ pub fn finish() -> i32 {
     // Dropping the top-level values under the check runs their hooks, which may print (D13 of
     // `drop-and-clone-hooks`): their output is flushed before the report.
     let report = finish_tracking();
+    crate::object::end_object_run();
     flush();
     match report {
         None if crate::errors::reported_uncaught() => crate::PANIC_EXIT_STATUS,

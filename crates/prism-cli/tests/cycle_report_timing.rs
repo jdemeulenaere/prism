@@ -183,3 +183,206 @@ fn watch_registry_overhead() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Finding 3 / D5: Measures D1's side-table reachability pass (`report_new_cycles()`) on a
+/// 111,000-object live heap (matching the 1,000-item todo app) — both clean (0 cycles) and with
+/// a 2-object unreachable cycle — against D5's 50 ns/object bound.
+#[test]
+#[ignore = "a benchmark: run it on a release build with --ignored --nocapture"]
+fn d1_pass_speed_on_111k_objects() {
+    use prism_object::{
+        TraceField, TraceFieldTable, FIELD_NAMES_FLAG, TRACE_FIELD_NULLABLE_REF, TRACE_SLOT_POINTER,
+    };
+    use prism_runtime::{
+        prism_rt_object_allocate_zeroed, prism_rt_object_release, Location, TypeDescriptor,
+    };
+    use std::time::Instant;
+
+    #[repr(C)]
+    struct TwoFieldTable {
+        header: TraceFieldTable,
+        fields: [TraceField; 2],
+    }
+    unsafe impl Sync for TwoFieldTable {}
+
+    #[repr(C)]
+    struct NamedDesc {
+        descriptor: TypeDescriptor,
+        fields_ptr: *const TraceFieldTable,
+    }
+    unsafe impl Sync for NamedDesc {}
+
+    unsafe extern "C" fn trace_two(
+        value: *const u8,
+        visit: prism_runtime::VisitFunction,
+        context: *mut u8,
+    ) {
+        let slots = value as *const *mut u8;
+        let a = *slots;
+        if !a.is_null() {
+            visit(context, a);
+        }
+        let b = *slots.add(1);
+        if !b.is_null() {
+            visit(context, b);
+        }
+    }
+    unsafe extern "C" fn drop_two(value: *mut u8) {
+        let slots = value as *const *mut u8;
+        let a = *slots;
+        if !a.is_null() {
+            prism_rt_object_release(a);
+        }
+        let b = *slots.add(1);
+        if !b.is_null() {
+            prism_rt_object_release(b);
+        }
+    }
+
+    static SITE: Location = Location::new("bench.prism", 10, 5);
+    static TABLE: TwoFieldTable = TwoFieldTable {
+        header: TraceFieldTable {
+            super_table: std::ptr::null(),
+            super_trace_slot: std::ptr::null(),
+            base_offset: 0,
+            field_count: 2,
+        },
+        fields: [
+            TraceField {
+                name: b"left".as_ptr(),
+                name_length: 4,
+                offset: 0,
+                flags: TRACE_SLOT_POINTER | TRACE_FIELD_NULLABLE_REF,
+                sub_trace: None,
+            },
+            TraceField {
+                name: b"right".as_ptr(),
+                name_length: 5,
+                offset: 8,
+                flags: TRACE_SLOT_POINTER | TRACE_FIELD_NULLABLE_REF,
+                sub_trace: None,
+            },
+        ],
+    };
+    static NODE_DESC: NamedDesc = NamedDesc {
+        descriptor: TypeDescriptor {
+            flags: FIELD_NAMES_FLAG,
+            drop: Some(drop_two),
+            trace: Some(trace_two),
+            ..TypeDescriptor::new("bench::Node", 16, 8, [99; 32])
+        },
+        fields_ptr: &TABLE.header,
+    };
+    static LEAF_DESC: TypeDescriptor = TypeDescriptor::new("bench::Leaf", 16, 8, [98; 32]);
+
+    const TOTAL_LIVE: usize = 111_000;
+    const ROOTS: usize = 1_000;
+    const RUNS: usize = 11;
+    let assert = std::env::var("PRISM_ASSERT_TIMING").is_ok_and(|v| v == "1");
+
+    let _lock = prism_runtime::test_lock();
+    prism_runtime::start_with_tracking(Vec::new(), false, true);
+
+    unsafe {
+        // Build 1,000 rooted binary trees totaling 111,000 live objects (~55.5k internal nodes
+        // with 2 traced fields + ~55.5k leaves), matching the 1,000-item todo app's heap scale.
+        let mut all: Vec<*mut u8> = Vec::with_capacity(TOTAL_LIVE);
+        let mut roots: Vec<*mut u8> = Vec::with_capacity(ROOTS);
+        let per_tree = TOTAL_LIVE / ROOTS; // 111 objects per tree
+        for _ in 0..ROOTS {
+            let base = all.len();
+            for i in 0..per_tree {
+                let is_internal = 2 * i + 1 < per_tree;
+                let desc = if is_internal {
+                    &NODE_DESC.descriptor
+                } else {
+                    &LEAF_DESC
+                };
+                all.push(prism_rt_object_allocate_zeroed(desc, &SITE));
+            }
+            for i in 0..per_tree {
+                let left = 2 * i + 1;
+                let right = 2 * i + 2;
+                if left < per_tree {
+                    *(all[base + i] as *mut *mut u8).add(0) = all[base + left];
+                }
+                if right < per_tree {
+                    *(all[base + i] as *mut *mut u8).add(1) = all[base + right];
+                }
+            }
+            roots.push(all[base]);
+        }
+        assert_eq!(all.len(), TOTAL_LIVE);
+
+        // Warm once.
+        assert_eq!(prism_runtime::report_new_cycles(), None);
+
+        // 1. Clean 111,000-object heap (0 cycles).
+        let mut clean_ns = Vec::with_capacity(RUNS);
+        for _ in 0..RUNS {
+            let start = Instant::now();
+            let result = prism_runtime::report_new_cycles();
+            let elapsed = start.elapsed().as_nanos() as u64;
+            assert_eq!(result, None);
+            clean_ns.push(elapsed);
+        }
+        let clean_med = median_u64(clean_ns);
+        let clean_per_obj = clean_med as f64 / TOTAL_LIVE as f64;
+
+        // 2. 111,000 live objects + 1 fresh 2-object cycle per run.
+        let mut cycle_ns = Vec::with_capacity(RUNS);
+        for _ in 0..RUNS {
+            let a = prism_rt_object_allocate_zeroed(&NODE_DESC.descriptor, &SITE);
+            let b = prism_rt_object_allocate_zeroed(&NODE_DESC.descriptor, &SITE);
+            *(a as *mut *mut u8).add(0) = b;
+            *(b as *mut *mut u8).add(0) = a;
+
+            let start = Instant::now();
+            let result = prism_runtime::report_new_cycles();
+            let elapsed = start.elapsed().as_nanos() as u64;
+            let report = result.expect("must detect 2-object cycle");
+            assert!(report.contains("cycle: 2 objects"), "{}", report);
+            cycle_ns.push(elapsed);
+
+            // Break and free the cycle before the next iteration.
+            *(a as *mut *mut u8).add(0) = std::ptr::null_mut();
+            prism_rt_object_release(b);
+        }
+        let cycle_med = median_u64(cycle_ns);
+        let cycle_per_obj = cycle_med as f64 / (TOTAL_LIVE + 2) as f64;
+
+        println!(
+            "\n=== Finding 3 / D5: D1 pass speed on {} live objects (release, median of {}) ===",
+            TOTAL_LIVE, RUNS
+        );
+        println!(
+            "  clean (0 cycles):    {:>7.3} ms ({:>5.1} ns/object, bound 50.0 ns/object)",
+            clean_med as f64 / 1e6,
+            clean_per_obj
+        );
+        println!(
+            "  with 2-object cycle: {:>7.3} ms ({:>5.1} ns/object, bound 50.0 ns/object)",
+            cycle_med as f64 / 1e6,
+            cycle_per_obj
+        );
+
+        // Release all 1,000 live trees cleanly.
+        for root in roots {
+            prism_rt_object_release(root);
+        }
+        prism_runtime::start(Vec::new(), false);
+
+        if assert {
+            assert!(
+                clean_per_obj <= 50.0,
+                "clean D1 pass {:.1} ns/obj exceeds 50.0 ns/obj bound",
+                clean_per_obj
+            );
+            assert!(
+                cycle_per_obj <= 50.0,
+                "cycle D1 pass {:.1} ns/obj exceeds 50.0 ns/obj bound",
+                cycle_per_obj
+            );
+        }
+    }
+}

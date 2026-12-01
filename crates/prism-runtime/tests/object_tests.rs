@@ -1802,3 +1802,246 @@ fn d3_live_cycle_report_formatting_and_deduplication() {
     }
     prism_runtime::start(Vec::new(), false);
 }
+
+/// Finding 1 (`cycle-reports`): Dropping the last outside reference to an existing cycle
+/// (`rc: 2 -> 1`) frees zero objects, yet `object_activity()` must still advance via
+/// `prism_rt_object_release` (and explicit `record_object_activity()`), and `report_new_cycles()`
+/// must transition from `None` to `Some(...)`.
+#[test]
+fn object_activity_advances_on_non_freeing_release_exposing_cycle() {
+    unsafe extern "C" fn trace_one(
+        value: *const u8,
+        visit: prism_runtime::VisitFunction,
+        context: *mut u8,
+    ) {
+        let ptr = *(value as *const *mut u8);
+        if !ptr.is_null() {
+            visit(context, ptr);
+        }
+    }
+    unsafe extern "C" fn drop_one(value: *mut u8) {
+        let ptr = *(value as *const *mut u8);
+        if !ptr.is_null() {
+            prism_rt_object_release(ptr);
+        }
+    }
+    static SITE: prism_runtime::Location = prism_runtime::Location::new("activity.prism", 5, 5);
+    static NODE_DESC: TypeDescriptor = TypeDescriptor {
+        drop: Some(drop_one),
+        trace: Some(trace_one),
+        ..TypeDescriptor::new("main::Node", 8, 8, [91; 32])
+    };
+    let _lock = prism_runtime::test_lock();
+    prism_runtime::start_with_tracking(Vec::new(), false, true);
+    unsafe {
+        let a = prism_rt_object_allocate_zeroed(&NODE_DESC, &SITE);
+        let b = prism_rt_object_allocate_zeroed(&NODE_DESC, &SITE);
+        // Form cycle A <-> B while keeping an outside reference to A (A.rc = 2, B.rc = 1).
+        *(a as *mut *mut u8) = b;
+        prism_rt_object_retain(a);
+        *(b as *mut *mut u8) = a;
+
+        // While the outside reference keeps A alive, no cycle is reported.
+        assert_eq!(prism_runtime::report_new_cycles(), None);
+
+        let before_release = prism_runtime::object_activity();
+        // Drop the outside reference: A.rc goes 2 -> 1, freeing ZERO objects.
+        prism_rt_object_release(a);
+        let after_release = prism_runtime::object_activity();
+        assert!(
+            after_release > before_release,
+            "non-freeing release (2 -> 1) must advance object_activity ({} -> {})",
+            before_release,
+            after_release
+        );
+
+        let report = prism_runtime::report_new_cycles().expect("cycle must now be reported");
+        assert!(
+            report.starts_with("cycle: 2 objects that only each other keep alive ("),
+            "unexpected report:\n{}",
+            report
+        );
+
+        // Explicit session activity notification also advances object_activity().
+        prism_runtime::record_object_activity();
+        assert!(prism_runtime::object_activity() > after_release);
+
+        // Clean up cycle.
+        *(a as *mut *mut u8) = std::ptr::null_mut();
+        prism_rt_object_release(b);
+    }
+    prism_runtime::start(Vec::new(), false);
+}
+
+/// Finding 4 (`cycle-reports`): Calling `report_new_cycles()` from a non-owner thread while a
+/// run is active must fail cleanly before dereferencing any raw object pointer.
+#[test]
+fn report_new_cycles_rejects_off_thread_call_while_run_active() {
+    let _lock = prism_runtime::test_lock();
+    prism_runtime::start_with_tracking(Vec::new(), false, true);
+    let result = std::thread::spawn(prism_runtime::report_new_cycles).join();
+    // Reset runtime state before asserting so later tests stay clean even on failure.
+    prism_runtime::start(Vec::new(), false);
+    let panic = result.expect_err("off-thread report_new_cycles while active must panic");
+    let message = panic
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| panic.downcast_ref::<String>().map(|s| s.as_str()))
+        .unwrap_or("");
+    assert!(
+        message.contains("report_new_cycles must run on the program thread"),
+        "unexpected panic message: {:?}",
+        message
+    );
+}
+
+/// Minor polish (`cycle-reports` D3): On a cycle longer than `REPORTED_PATH` (8 steps, truncated
+/// with `-> ...`), `format_help_line` must prefer a nullable class/interface property visible in
+/// the first 8 steps over one hidden past `...`.
+#[test]
+fn d3_help_prefers_visible_step_within_reported_path() {
+    use prism_object::{
+        TraceField, TraceFieldTable, FIELD_NAMES_FLAG, TRACE_FIELD_NULLABLE_REF, TRACE_SLOT_POINTER,
+    };
+
+    #[repr(C)]
+    struct OneFieldTable {
+        header: TraceFieldTable,
+        field: TraceField,
+    }
+    unsafe impl Sync for OneFieldTable {}
+
+    #[repr(C)]
+    struct OneFieldDesc {
+        descriptor: TypeDescriptor,
+        fields_ptr: *const TraceFieldTable,
+    }
+    unsafe impl Sync for OneFieldDesc {}
+
+    unsafe extern "C" fn trace_one(
+        value: *const u8,
+        visit: prism_runtime::VisitFunction,
+        context: *mut u8,
+    ) {
+        let ptr = *(value as *const *mut u8);
+        if !ptr.is_null() {
+            visit(context, ptr);
+        }
+    }
+    unsafe extern "C" fn drop_one(value: *mut u8) {
+        let ptr = *(value as *const *mut u8);
+        if !ptr.is_null() {
+            prism_rt_object_release(ptr);
+        }
+    }
+
+    static SITE: prism_runtime::Location = prism_runtime::Location::new("long.prism", 1, 1);
+    static PLAIN_TABLE: OneFieldTable = OneFieldTable {
+        header: TraceFieldTable {
+            super_table: std::ptr::null(),
+            super_trace_slot: std::ptr::null(),
+            base_offset: 0,
+            field_count: 1,
+        },
+        field: TraceField {
+            name: b"next".as_ptr(),
+            name_length: 4,
+            offset: 0,
+            flags: TRACE_SLOT_POINTER,
+            sub_trace: None,
+        },
+    };
+    static VISIBLE_TABLE: OneFieldTable = OneFieldTable {
+        header: TraceFieldTable {
+            super_table: std::ptr::null(),
+            super_trace_slot: std::ptr::null(),
+            base_offset: 0,
+            field_count: 1,
+        },
+        field: TraceField {
+            name: b"visible".as_ptr(),
+            name_length: 7,
+            offset: 0,
+            flags: TRACE_SLOT_POINTER | TRACE_FIELD_NULLABLE_REF,
+            sub_trace: None,
+        },
+    };
+    static HIDDEN_TABLE: OneFieldTable = OneFieldTable {
+        header: TraceFieldTable {
+            super_table: std::ptr::null(),
+            super_trace_slot: std::ptr::null(),
+            base_offset: 0,
+            field_count: 1,
+        },
+        field: TraceField {
+            name: b"hidden".as_ptr(),
+            name_length: 6,
+            offset: 0,
+            flags: TRACE_SLOT_POINTER | TRACE_FIELD_NULLABLE_REF,
+            sub_trace: None,
+        },
+    };
+    static PLAIN_DESC: OneFieldDesc = OneFieldDesc {
+        descriptor: TypeDescriptor {
+            flags: FIELD_NAMES_FLAG,
+            drop: Some(drop_one),
+            trace: Some(trace_one),
+            ..TypeDescriptor::new("main::Step", 8, 8, [92; 32])
+        },
+        fields_ptr: &PLAIN_TABLE.header,
+    };
+    static VISIBLE_DESC: OneFieldDesc = OneFieldDesc {
+        descriptor: TypeDescriptor {
+            flags: FIELD_NAMES_FLAG,
+            drop: Some(drop_one),
+            trace: Some(trace_one),
+            ..TypeDescriptor::new("main::VisibleNode", 8, 8, [93; 32])
+        },
+        fields_ptr: &VISIBLE_TABLE.header,
+    };
+    static HIDDEN_DESC: OneFieldDesc = OneFieldDesc {
+        descriptor: TypeDescriptor {
+            flags: FIELD_NAMES_FLAG,
+            drop: Some(drop_one),
+            trace: Some(trace_one),
+            ..TypeDescriptor::new("main::HiddenNode", 8, 8, [94; 32])
+        },
+        fields_ptr: &HIDDEN_TABLE.header,
+    };
+
+    let _lock = prism_runtime::test_lock();
+    prism_runtime::start_with_tracking(Vec::new(), false, true);
+    unsafe {
+        // 10-node cycle: node 2 has `.visible` (within first 8), node 9 has `.hidden` (past `...`).
+        let mut nodes = Vec::with_capacity(10);
+        for i in 0..10 {
+            let desc = match i {
+                2 => &VISIBLE_DESC.descriptor,
+                9 => &HIDDEN_DESC.descriptor,
+                _ => &PLAIN_DESC.descriptor,
+            };
+            nodes.push(prism_rt_object_allocate_zeroed(desc, &SITE));
+        }
+        for i in 0..10 {
+            *(nodes[i] as *mut *mut u8) = nodes[(i + 1) % 10];
+        }
+
+        let report = prism_runtime::report_new_cycles().expect("10-node cycle must report");
+        assert!(
+            report.contains("-> ..."),
+            "path should truncate:\n{}",
+            report
+        );
+        assert!(
+            report.ends_with(
+                "  = help: mark one reference of the cycle '@Weak', for example 'visible' of 'main::VisibleNode', or clear it when the owner is done"
+            ),
+            "help must prefer visible candidate within REPORTED_PATH over hidden past '...':\n{}",
+            report
+        );
+
+        *(nodes[0] as *mut *mut u8) = std::ptr::null_mut();
+        prism_rt_object_release(nodes[1]);
+    }
+    prism_runtime::start(Vec::new(), false);
+}
