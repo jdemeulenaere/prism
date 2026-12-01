@@ -134,21 +134,27 @@ pub(crate) fn check_escapes(
                     callee,
                     Callee::Composer(_)
                         | Callee::Builtin(
-                            BuiltinFunction::FunctionEquals
+                            BuiltinFunction::Clone
+                                | BuiltinFunction::StructurallyEqual
+                                | BuiltinFunction::FunctionEquals
                                 | BuiltinFunction::FunctionHash
                                 | BuiltinFunction::FunctionText
                         )
                 );
             // The arguments that may escape: those of keeper or composition-function type at an
-            // escaping position. The loan flow's state is sought only when there is one, or a
-            // keeper given by reference, so a body without such calls replays nothing.
+            // escaping position. References to function types (`&F`, `(&F)?`) are included here
+            // so a fresh borrow `&c` or kept reference passed to a generic `&T` or non-composable
+            // call cannot escape composition pointers. The loan flow's state is sought only when
+            // there is one, or a keeper given by reference, so a body without such calls replays
+            // nothing.
             let candidates: Vec<(usize, &'static str, &Place, Type, bool)> = arguments
                 .iter()
                 .zip(parameters)
                 .enumerate()
                 .filter_map(|(index, (operand, parameter))| {
                     let place = operand.place()?;
-                    let ty = escape_candidate_type(body, file, place, check_composition_functions)?;
+                    let ty =
+                        call_escape_candidate_type(body, file, place, check_composition_functions)?;
                     let is_keeper = places::contains_keeper(&ty, &file.types);
                     if let Some(position) = keeper_position(index, parameter) {
                         return Some((index, position, place, ty, false));
@@ -975,6 +981,41 @@ fn escape_candidate_type(
     let escapes = |ty: &Type| {
         places::contains_keeper(ty, &file.types)
             || (check_composition_functions && places::contains_function(ty))
+    };
+    if place.projections.is_empty() {
+        let ty = &body.locals[place.local].ty;
+        return escapes(ty).then(|| ty.clone());
+    }
+    let ty = place.ty(body, &file.types);
+    escapes(&ty).then_some(ty)
+}
+
+/// Whether `ty` is a function type, or a reference, nullable, `Heap<T>`, or `Rc<T>` of one.
+/// Used for call arguments in `escapes.rs` so `&F` / `&(@Composable F)` / `(&F)?` passed to a
+/// generic `&T` or non-composable function is checked, without altering
+/// [`places::contains_function`] (which `returns.rs` and `loan_flow.rs` rely on).
+fn peel_ref_contains_fn(ty: &Type) -> bool {
+    match ty {
+        Type::Fn { .. } => true,
+        Type::Reference { inner, .. }
+        | Type::Nullable(inner)
+        | Type::Heap(inner)
+        | Type::Rc(inner) => peel_ref_contains_fn(inner),
+        _ => false,
+    }
+}
+
+/// Like [`escape_candidate_type`], but for call arguments also includes references to function
+/// types (`&F`, `(&F)?`, `&((F)?)`) when `check_composition_functions` is set.
+fn call_escape_candidate_type(
+    body: &Body,
+    file: &MirFile,
+    place: &Place,
+    check_composition_functions: bool,
+) -> Option<Type> {
+    let escapes = |ty: &Type| {
+        places::contains_keeper(ty, &file.types)
+            || (check_composition_functions && peel_ref_contains_fn(ty))
     };
     if place.projections.is_empty() {
         let ty = &body.locals[place.local].ty;

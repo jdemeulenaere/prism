@@ -723,8 +723,16 @@ impl<'a> Graph<'a> {
                     }
                     if self.durability.is_some() {
                         // A function value the composition keeps (D4 and D12 of
-                        // `composable-arguments-outlive`), lent from its temporary.
-                        if call.keep(index) == Some(ArgumentKeep::Moved) {
+                        // `composable-arguments-outlive`), lent from its temporary. Only a
+                        // declared function-reference parameter (`&F` / `(&F)?`) may keep a
+                        // closure with `CaptureMode::Pointer` — never a generic `&T`, whose
+                        // body can clone and escape it.
+                        if call.keep(index) == Some(ArgumentKeep::Moved)
+                            && call
+                                .parameters
+                                .get(index)
+                                .is_some_and(|(_, declared)| is_function_reference(declared))
+                        {
                             let kept = self.kept_value(*value);
                             self.own_kept(kept, OwnershipReasonKind::KeptByComposition);
                             self.expression(*value);
@@ -742,22 +750,35 @@ impl<'a> Graph<'a> {
                             continue;
                         }
                         // Group 4 bridge (until Groups 5/7 remove `&T`/`&F` composable params and
-                        // `CaptureMode::Pointer`): a `@Composable` argument passed to a
-                        // `@Composable` call (`Column`, `Row`, `Box`, `Layout`, `Button`) stays
-                        // inside the composition (enforced by `escapes.rs`) and participates in
-                        // durability-based capture checking unless it also escapes outside kept
-                        // positions.
+                        // `CaptureMode::Pointer`): a `@Composable` argument passed to a concrete
+                        // `@Composable` parameter of a `@Composable` call (`Column`, `Row`, `Box`,
+                        // `Layout`, `Button`) stays inside the composition (enforced by
+                        // `escapes.rs`) and participates in durability-based capture checking
+                        // unless it also escapes outside kept positions. Generic `T` parameters
+                        // never qualify.
                         if call.is_compose
                             && !matches!(call.callee, Callee::Builtin(_))
                             && call
-                                .parameter_type(index)
-                                .is_some_and(|ty| is_composable_function_type(&ty))
+                                .parameters
+                                .get(index)
+                                .is_some_and(|(_, declared)| is_composable_function_type(declared))
                         {
                             self.own_kept(*value, OwnershipReasonKind::KeptByComposition);
                             self.expression(*value);
                             continue;
                         }
-                        self.own_escaping(*value);
+                        if !matches!(
+                            call.callee,
+                            Callee::Builtin(
+                                prism_typed_tree::BuiltinFunction::FunctionEquals
+                                    | prism_typed_tree::BuiltinFunction::FunctionHash
+                                    | prism_typed_tree::BuiltinFunction::FunctionText
+                                    | prism_typed_tree::BuiltinFunction::StructurallyEqual
+                            )
+                        ) {
+                            let target = self.kept_value(*value);
+                            self.own_escaping(target);
+                        }
                     }
                     self.expression(*value);
                 }
@@ -1636,6 +1657,18 @@ impl<'a> Graph<'a> {
                 }
             }
         }
+    }
+}
+
+/// Whether `ty` is a shared function reference (`&F` or `(&F)?`), not a generic `&T`.
+fn is_function_reference(ty: &Type) -> bool {
+    match ty {
+        Type::Reference {
+            mutable: false,
+            inner,
+        } => matches!(**inner, Type::Fn { .. }),
+        Type::Nullable(inner) => is_function_reference(inner),
+        _ => false,
     }
 }
 

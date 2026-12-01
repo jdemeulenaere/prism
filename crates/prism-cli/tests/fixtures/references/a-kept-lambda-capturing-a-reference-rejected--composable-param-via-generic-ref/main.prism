@@ -1,0 +1,97 @@
+// expect: E5007
+import /prism/compose/runtime/effects
+import /prism/compose/runtime/remember
+import /prism/core
+
+class Store {
+    var saved: (@Composable () -> Unit)? = null
+    var word: Any? = null
+}
+
+class Box<T> {
+    var item: T? = null
+}
+
+fun <T : Clone> copyFn(x: &T): T = x.clone()
+
+fun <T : Any> stealWord(x: &T): T = x
+
+fun stealAny(x: Any): Any = x
+
+fun <T : Clone> saveGeneric(box: Box<T>, x: &T) {
+    box.item = x.clone()
+}
+
+fun <T : Clone> copyOpt(x: (&T)?): T? = if (x != null) x.clone() else null
+
+fun takeNonComposeRef(x: &@Composable () -> Unit) {}
+
+@Composable
+fun <T : Clone> copyComp(x: &T): T = x.clone()
+
+@Composable
+fun LeakViaCopyFn(store: Store, c: @Composable () -> Unit) {
+    val g = copyFn(c)
+    store.saved = g
+}
+
+@Composable
+fun LeakViaStealWord(store: Store, c: @Composable () -> Unit) {
+    val g = stealWord(c)
+    store.saved = g
+}
+
+@Composable
+fun LeakViaStealAny(store: Store, c: @Composable () -> Unit) {
+    val w = stealAny(c)
+    store.word = w
+}
+
+@Composable
+fun LeakViaSaveGeneric(box: Box<@Composable () -> Unit>, c: @Composable () -> Unit) {
+    saveGeneric(box, c)
+}
+
+@Composable
+fun LeakViaCopyComp(store: Store, c: @Composable () -> Unit) {
+    val g = copyComp(c)
+    store.saved = g
+}
+
+@Composable
+fun LeakViaNestedCopyFn(store: Store, c: @Composable () -> Unit) {
+    val cb: () -> Unit = {
+        val g = copyFn(c)
+        store.saved = g
+    }
+    cb()
+}
+
+@Composable
+fun LeakViaNullableRefGeneric(store: Store, c: @Composable () -> Unit) {
+    val g = copyOpt(&c)
+    store.saved = g
+}
+
+@Composable
+fun LeakViaNullableValGeneric(store: Store, c: @Composable () -> Unit) {
+    val oc: (@Composable () -> Unit)? = c
+    val g = copyFn(oc)
+    store.saved = g
+}
+
+@Composable
+fun LeakViaCloneEscape(store: Store, c: @Composable () -> Unit) {
+    val g = c.clone()
+    store.saved = g
+}
+
+@Composable
+fun LeakViaDirectCloneEscape(store: Store, c: @Composable () -> Unit) {
+    store.saved = c.clone()
+}
+
+@Composable
+fun LeakViaNonComposeRef(c: @Composable () -> Unit) {
+    takeNonComposeRef(&c)
+}

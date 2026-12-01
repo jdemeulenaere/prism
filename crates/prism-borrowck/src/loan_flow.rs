@@ -792,6 +792,8 @@ impl LoanFlow<'_> {
         {
             let ty = destination.ty(self.body, &self.file.types);
             let keeper = places::contains_keeper(&ty, &self.file.types);
+            let cloned_fn = *callee == Callee::Builtin(prism_typed_tree::BuiltinFunction::Clone)
+                && places::contains_function(&ty);
             // A keeper's result, a struct that holds no reference, holds what it keeps: the
             // borrows of every argument that is or holds a reference (D12 of
             // `composable-arguments-outlive`, Rule B), and no returned borrow.
@@ -799,6 +801,17 @@ impl LoanFlow<'_> {
                 let mut items = self.keeper_items(state, arguments, parameters);
                 items.sort_unstable();
                 items.dedup();
+                items
+            } else if cloned_fn {
+                // Cloning a function value preserves its underlying inputs and capture loans, not
+                // the temporary shared borrow of the receiver passed to `clone()`.
+                let mut items = self.call_items(state, callee, arguments, parameters);
+                items.retain(|&item| match self.borrows.item(item) {
+                    Item::Loan(loan) => {
+                        !matches!(self.borrows.loans[loan].kind, LoanKind::Borrow(_))
+                    }
+                    Item::Input(_) => true,
+                });
                 items
             } else {
                 self.call_items(state, callee, arguments, parameters)
@@ -812,7 +825,7 @@ impl LoanFlow<'_> {
             for local in self.moved_locals(arguments.iter()) {
                 self.clear(state, local);
             }
-            let result = if places::is_input_borrow(&ty) || keeper {
+            let result = if places::is_input_borrow(&ty) || keeper || cloned_fn {
                 items
             } else {
                 Vec::new()

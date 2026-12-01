@@ -1,0 +1,86 @@
+// expect: E4037
+import /prism/compose/runtime/effects
+import /prism/compose/runtime/remember
+import /prism/core
+
+struct Data {
+    var tag: String
+    var n: Int
+}
+
+class Store {
+    var cb: (() -> Unit)? = null
+    var saved: (@Composable () -> Unit)? = null
+}
+
+fun <T : Clone> copyFn(x: &T): T = x.clone()
+
+@Composable
+fun <T : Clone> copyComp(x: &T): T = x.clone()
+
+@Composable
+fun <T> idComp(x: T): T = x
+
+@Composable
+fun DirectFnToCopyComp(store: Store) {
+    val d = remember { Data("slot-" + "fn", 1) }
+    val g: () -> Unit = copyComp {
+        println(d.tag)
+        println(d.n)
+    }
+    store.cb = g
+}
+
+@Composable
+fun DirectComposableToCopyComp(store: Store) {
+    val d = remember { Data("slot-" + "comp", 2) }
+    val g: @Composable () -> Unit = copyComp {
+        println(d.tag)
+        println(d.n)
+    }
+    store.saved = g
+}
+
+@Composable
+fun DirectFnToIdComp(store: Store) {
+    val d = remember { Data("slot-" + "id-fn", 3) }
+    val g: () -> Unit = idComp {
+        println(d.tag)
+        println(d.n)
+    }
+    store.cb = g
+}
+
+@Composable
+fun DirectComposableToIdComp(store: Store) {
+    val d = remember { Data("slot-" + "id-comp", 4) }
+    val g: @Composable () -> Unit = idComp {
+        println(d.tag)
+        println(d.n)
+    }
+    store.saved = g
+}
+
+@Composable
+fun SideEffectThenCopyFn(store: Store) {
+    val d = remember { Data("slot-" + "se-fn", 5) }
+    val f = {
+        println(d.tag)
+        println(d.n)
+    }
+    SideEffect(f)
+    val g = copyFn(f)
+    store.cb = g
+}
+
+@Composable
+fun SideEffectThenCopyComp(store: Store) {
+    val d = remember { Data("slot-" + "se-comp", 6) }
+    val f = {
+        println(d.tag)
+        println(d.n)
+    }
+    SideEffect(f)
+    val g = copyComp(f)
+    store.cb = g
+}

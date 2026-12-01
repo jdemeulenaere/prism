@@ -1,0 +1,31 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/effects
+import /prism/compose/runtime/remember
+import /prism/core
+
+struct Data {
+    var tag: String
+    var n: Int
+}
+
+@Composable
+fun LocalCloneAndSideEffect(c: @Composable () -> Unit) {
+    val d = remember { Data("local-" + "clone", 7) }
+    val g = c.clone()
+    g()
+    SideEffect { println("${d.tag}:${d.n}") }
+}
+
+@Composable
+fun Root() {
+    val outer = remember { Data("outer-" + "slot", 42) }
+    LocalCloneAndSideEffect {
+        println("${outer.tag}:${outer.n}")
+    }
+}
+
+fun main() {
+    val c = composition { Root() }
+}
