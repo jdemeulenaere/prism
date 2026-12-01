@@ -470,7 +470,7 @@ pub fn external_lent_argument(name: &str, index: usize) -> bool {
             | ("prism_ui_register_measure_policy", 0)
             | ("prism_ui_register_node_measure_policy", 0)
             | ("prism_ui_register_layout_modifier", 0)
-            | ("prism_ui_run_app", 3 | 4 | 5)
+            | ("prism_ui_run_app", 3..=5)
     )
 }
 

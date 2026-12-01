@@ -404,7 +404,6 @@ mod tests {
     use crate::test_support::{inline_handler, run_in_child};
     use crate::text::FixedAdvanceMetrics;
     use prism_compose::test_support::content;
-    use prism_runtime::FunctionValue;
     use std::cell::Cell;
     use std::rc::Rc;
 
