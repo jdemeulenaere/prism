@@ -998,6 +998,7 @@ impl<'a> Rewriter<'a> {
                     arguments: Vec::new(),
                     parameters: calculation_parameters,
                     parameter_kinds: Vec::new(),
+                    inline_parameters: prism_mir::InlineParameters::NONE,
                     type_arguments: Vec::new(),
                     destination,
                     target: None,
