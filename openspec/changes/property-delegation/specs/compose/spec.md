@@ -18,7 +18,7 @@
 ## ADDED Requirements
 
 ### Requirement: State Properties Delegate With by
-`/prism/compose/runtime/state` MUST declare Compose's two delegate extensions verbatim: `public inline operator fun <T> State<T>.getValue(thisObj: Any?, property: KProperty<*>): T = value` and `public inline operator fun <T> MutableState<T>.setValue(thisObj: Any?, property: KProperty<*>, value: T) { this.value = value }`.
+`/prism/compose/runtime/state` MUST declare Compose's two delegate extensions verbatim: `public inline operator fun <T> State<T>.getValue(thisObj: Any?, property: KProperty<*>): T = value` and `@TrackCaller public inline operator fun <T> MutableState<T>.setValue(thisObj: Any?, property: KProperty<*>, value: T) { this.value = value }`.
 
 #### Scenario: Composable counter with delegated remembered state
 - **WHEN** `@Composable fun Counter() { var count by remember { mutableStateOf(0) }; println("count $count") }` runs with a callback incrementing `count += 1` under `--check-allocations`

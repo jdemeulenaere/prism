@@ -20,7 +20,7 @@ The bundled library MUST be `core`, `system` and `composer` of `library/prism/` 
 
 #### Scenario: Signatures of the state library
 - **WHEN** `prism abi` prints the ABI of `/prism/compose/runtime/state` and of `/prism/compose/runtime/snapshot_state_list`
-- **THEN** they hold `public interface State<out T>` with `val value: T`, `public interface MutableState<T> : State<T>` with `var value: T`, `@TrackCaller public fun <T> mutableStateOf(value: T): MutableState<T>`, its overload taking a `SnapshotMutationPolicy<T>`, `public inline operator fun <T> State<T>.getValue`, `public inline operator fun <T> MutableState<T>.setValue`, `public class SnapshotStateList<T> : MutableList<T>` and `@TrackCaller public fun <T> mutableStateListOf(vararg elements: T): SnapshotStateList<T>`, no struct, no `@ObservableRead`, no `@Embedded` and no `intrinsic` state declaration
+- **THEN** they hold `public interface State<out T>` with `val value: T`, `public interface MutableState<T> : State<T>` with `var value: T`, `@TrackCaller public fun <T> mutableStateOf(value: T): MutableState<T>`, its overload taking a `SnapshotMutationPolicy<T>`, `public inline operator fun <T> State<T>.getValue`, `@TrackCaller public inline operator fun <T> MutableState<T>.setValue`, `public class SnapshotStateList<T> : MutableList<T>` and `@TrackCaller public fun <T> mutableStateListOf(vararg elements: T): SnapshotStateList<T>`, no struct, no `@ObservableRead`, no `@Embedded` and no `intrinsic` state declaration
 
 #### Scenario: A program's own state type beside the library's
 - **WHEN** a file that does not import `/prism/compose/runtime` declares `class MutableState<T>(var v: T)` and `fun main() { val s = MutableState(1); s.v = 2; println(s.v) }`

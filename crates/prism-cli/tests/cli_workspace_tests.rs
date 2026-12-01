@@ -1821,8 +1821,8 @@ fn no_state_member_is_compiled_for_a_program() {
             let instance = line.trim_start().trim_start_matches("instantiate ");
             assert!(
                 instance.starts_with("prism/compose/runtime/state::mutableStateOf")
-                    || instance.starts_with("prism/compose/runtime/state::State.getValue")
-                    || instance.starts_with("prism/compose/runtime/state::MutableState.setValue")
+                    || instance.starts_with("prism/compose/runtime/state::State.getValue<")
+                    || instance.starts_with("prism/compose/runtime/state::MutableState.setValue<")
                     || instance.starts_with(
                         "prism/compose/runtime/snapshot_state_list::mutableStateListOf"
                     ),
