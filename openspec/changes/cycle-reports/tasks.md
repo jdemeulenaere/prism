@@ -3,8 +3,8 @@
 Each group is one commit or a few, green on its own, and ends with `app_frame_timing` and `cold_start_timing` run with `PRISM_ASSERT_TIMING=1` without the flag (D5's first row).
 
 ## 1. Reconciliation and the measurement
-- [ ] 1.1 Reread `design.md` against `main`; write the MODIFIED deltas the proposal lists; verify `openspec validate cycle-reports --strict`
-- [ ] 1.2 Measure the registry of live objects in a `--watch` session of the todo app (instructions per frame with and without); record it and D5's decision in `design.md`
+- [x] 1.1 Reread `design.md` against `main`; write the MODIFIED deltas the proposal lists; verify `openspec validate cycle-reports --strict`
+- [x] 1.2 Measure the registry of live objects in a `--watch` session of the todo app (instructions per frame with and without); record it and D5's decision in `design.md`
 
 ## 2. The pass
 - [ ] 2.1 The side-table analysis of D1 in `prism-runtime/src/object.rs`, replacing the exit report's cycle search; the existing `execution` scenarios pass unchanged

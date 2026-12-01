@@ -478,10 +478,11 @@ impl WatchSession {
         self.pending_plan = None;
         self.failed = false;
         let sender = Mutex::new(self.sender.clone());
-        let started = program.start(
+        let started = program.start_with_tracking(
             &main,
             self.options.arguments.clone(),
             self.options.check_allocations,
+            self.options.check_allocations || self.options.track_objects,
             move |status, raised| {
                 if let Ok(sender) = sender.lock() {
                     // A run whose `main` returned an error stopped with a runtime error,

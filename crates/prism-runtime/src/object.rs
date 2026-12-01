@@ -70,8 +70,42 @@ use prism_object::{
 };
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
+use std::hash::{BuildHasherDefault, Hasher};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::thread::ThreadId;
+
+/// A fast non-cryptographic hasher for object addresses (`usize`, 16-byte aligned).
+/// Keeps live-object registration and D1 cycle-analysis lookups free of SipHash overhead without
+/// adding a crate dependency.
+#[derive(Default)]
+pub(crate) struct PointerHasher(u64);
+
+impl Hasher for PointerHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        let mut h = self.0;
+        for &b in bytes {
+            h = (h ^ u64::from(b)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        }
+        self.0 = h;
+    }
+
+    #[inline]
+    fn write_usize(&mut self, value: usize) {
+        // Object references are 16-byte aligned; shifting off the low 4 zero bits before
+        // Fibonacci mixing distributes adjacent pool blocks evenly across hash buckets.
+        let mixed = ((value as u64) >> 4).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        self.0 = mixed ^ (mixed >> 32);
+    }
+}
+
+pub(crate) type PointerMap<V> = HashMap<usize, V, BuildHasherDefault<PointerHasher>>;
 
 /// The destruction state of a thread: whether an object is being destroyed on it, and the
 /// objects waiting to be, first in, first out, linked through their count words.
@@ -219,9 +253,19 @@ pub(crate) unsafe extern "C" fn allocate_slowly(
     let alignment = record.object_alignment();
     // A size that cannot be added to is one no allocation can have: "out of memory".
     let size = alignment.saturating_add(record.size);
-    let allocation = prism_rt_allocate(size, alignment);
+    let allocation = if !checking() && !crate::allocation_counter::is_enabled() && is_small(record)
+    {
+        let block = crate::pool::pop_program_block(HEADER_SIZE + record.size);
+        if !block.is_null() {
+            block
+        } else {
+            prism_rt_allocate(size, alignment)
+        }
+    } else {
+        prism_rt_allocate(size, alignment)
+    };
     let reference = write_header(allocation.add(alignment), descriptor);
-    if checking() {
+    if tracking_objects() {
         record_object(reference, descriptor, site);
     }
     // Boxes are counted per descriptor while allocations are instrumented (D16 of
@@ -502,9 +546,21 @@ pub(crate) unsafe fn allocate_variable(descriptor: *const TypeDescriptor, size: 
             return write_header(allocation.add(HEADER_SIZE), descriptor);
         }
     }
-    let allocation = prism_rt_allocate(HEADER_SIZE + size, OBJECT_ALIGNMENT);
+    let allocation = if !checking()
+        && !crate::allocation_counter::is_enabled()
+        && size <= crate::pool::SMALL_LIMIT - HEADER_SIZE
+    {
+        let block = crate::pool::pop_program_block(HEADER_SIZE + size);
+        if !block.is_null() {
+            block
+        } else {
+            prism_rt_allocate(HEADER_SIZE + size, OBJECT_ALIGNMENT)
+        }
+    } else {
+        prism_rt_allocate(HEADER_SIZE + size, OBJECT_ALIGNMENT)
+    };
     let reference = write_header(allocation.add(HEADER_SIZE), descriptor);
-    if checking() {
+    if tracking_objects() {
         record_object(reference, descriptor, &RUNTIME_SITE);
     }
     reference
@@ -590,11 +646,19 @@ unsafe fn destroy_now(reference: *mut u8) {
 #[inline(never)]
 unsafe extern "C" fn free_slowly(reference: *mut u8) {
     let descriptor = &*(*ObjectHeader::of(reference)).descriptor;
-    if checking() {
+    if tracking_objects() {
         forget_object(reference);
     }
     let alignment = descriptor.object_alignment();
     let size = contents_size(reference, descriptor);
+    if !checking()
+        && !crate::allocation_counter::is_enabled()
+        && alignment <= OBJECT_ALIGNMENT
+        && size <= crate::pool::SMALL_LIMIT - HEADER_SIZE
+        && crate::pool::push_program_block(reference.sub(HEADER_SIZE), HEADER_SIZE + size)
+    {
+        return;
+    }
     prism_rt_free(reference.sub(alignment), alignment + size, alignment);
 }
 
@@ -674,11 +738,26 @@ unsafe fn label_text<'a>(label: *const u8, length: usize) -> &'a str {
 
 // The objects of the allocation check (D9 and D12 of `object-headers`).
 
-/// Whether the allocation check is on, and so objects are recorded: one relaxed load of its
-/// flag per object made and per object destroyed.
+/// Whether the allocation check is on.
 #[inline(always)]
 fn checking() -> bool {
     crate::allocation::is_checking()
+}
+
+/// Whether live objects are registered (`--check-allocations` or cycle reporting in `--watch`):
+/// one relaxed load on the slow path per object made and per object destroyed.
+#[inline(always)]
+fn tracking_objects() -> bool {
+    crate::allocation::is_tracking_objects()
+}
+
+/// Incremented on every tracked object allocation or destruction so a session knows whether
+/// anything changed since the last cycle pass (D2 of `cycle-reports`).
+static ACTIVITY: AtomicU64 = AtomicU64::new(0);
+
+/// How many tracked object allocations and destructions have happened in this run.
+pub fn object_activity() -> u64 {
+    ACTIVITY.load(Ordering::Relaxed)
 }
 
 /// What the check knows about a live object.
@@ -688,26 +767,29 @@ struct ObjectRecord {
     site: *const Location,
     /// How many objects the run made before it.
     ordinal: u64,
-    /// The thread that allocated it, the only one that may count its references.
-    thread: ThreadId,
+    /// The thread that allocated it (recorded only under `--check-allocations`, which enforces
+    /// single-thread foreign calls).
+    thread: Option<ThreadId>,
 }
 
 // SAFETY: the pointers are to static data; the table is the only owner of a record.
 unsafe impl Send for ObjectRecord {}
 
-/// The live objects of a checked run, by reference, and the references foreign code holds.
+/// The live objects of a tracked run, by reference, and the references foreign code holds.
 struct ObjectTable {
     /// `None` until the first object, so that the table can be a `static`.
-    live: Option<HashMap<usize, ObjectRecord>>,
+    live: Option<PointerMap<ObjectRecord>>,
     made: u64,
+    activity: u64,
     /// For each object foreign code holds through the table's `hold`, each holder's label and
     /// how many references it holds.
-    held: Option<HashMap<usize, Vec<(String, usize)>>>,
+    held: Option<PointerMap<Vec<(String, usize)>>>,
 }
 
 static OBJECTS: Mutex<ObjectTable> = Mutex::new(ObjectTable {
     live: None,
     made: 0,
+    activity: 0,
     held: None,
 });
 
@@ -721,6 +803,7 @@ fn with_objects<T>(f: impl FnOnce(&mut ObjectTable) -> T) -> T {
 
 /// Forgets the objects an earlier run recorded: a new run starts with none.
 pub(crate) fn clear_objects() {
+    ACTIVITY.store(0, Ordering::Relaxed);
     with_objects(|objects| {
         if let Some(live) = &mut objects.live {
             live.clear();
@@ -729,6 +812,7 @@ pub(crate) fn clear_objects() {
             held.clear();
         }
         objects.made = 0;
+        objects.activity = 0;
     })
 }
 
@@ -751,7 +835,7 @@ fn check_thread(reference: *mut u8) {
             .live
             .as_ref()
             .and_then(|live| live.get(&(reference as usize)))
-            .map(|record| record.thread)
+            .and_then(|record| record.thread)
     });
     if owner.is_some_and(|owner| owner != std::thread::current().id()) {
         crate::allocation::report_check_failure(OBJECT_THREAD_MESSAGE)
@@ -763,16 +847,19 @@ fn check_thread(reference: *mut u8) {
 #[cold]
 #[inline(never)]
 fn record_object(reference: *mut u8, descriptor: *const TypeDescriptor, site: *const Location) {
+    let thread = checking().then(|| std::thread::current().id());
     with_objects(|objects| {
         let ordinal = objects.made;
         objects.made += 1;
-        objects.live.get_or_insert_with(HashMap::new).insert(
+        objects.activity += 1;
+        ACTIVITY.store(objects.activity, Ordering::Relaxed);
+        objects.live.get_or_insert_with(PointerMap::default).insert(
             reference as usize,
             ObjectRecord {
                 descriptor,
                 site,
                 ordinal,
-                thread: std::thread::current().id(),
+                thread,
             },
         );
     })
@@ -784,6 +871,8 @@ fn record_object(reference: *mut u8, descriptor: *const TypeDescriptor, site: *c
 #[inline(never)]
 fn forget_object(reference: *mut u8) {
     with_objects(|objects| {
+        objects.activity += 1;
+        ACTIVITY.store(objects.activity, Ordering::Relaxed);
         if let Some(live) = &mut objects.live {
             live.remove(&(reference as usize));
         }
@@ -799,7 +888,7 @@ fn record_hold(reference: *mut u8, label: &str) {
     with_objects(|objects| {
         let holders = objects
             .held
-            .get_or_insert_with(HashMap::new)
+            .get_or_insert_with(PointerMap::default)
             .entry(reference as usize)
             .or_default();
         match holders.iter_mut().find(|(held, _)| held == label) {
@@ -931,7 +1020,7 @@ pub fn object_report() -> Option<String> {
                 }
             })
             .collect();
-        let held: HashMap<usize, Vec<(String, usize)>> =
+        let held: PointerMap<Vec<(String, usize)>> =
             objects.held.as_ref().cloned().unwrap_or_default();
         (leaked, held)
     });

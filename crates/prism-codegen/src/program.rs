@@ -106,6 +106,25 @@ impl Program {
         check_allocations: bool,
         on_return: impl FnOnce(i32, bool) + Send + 'static,
     ) -> Result<RunningProgram, BackendError> {
+        self.start_with_tracking(
+            main,
+            arguments,
+            check_allocations,
+            check_allocations,
+            on_return,
+        )
+    }
+
+    /// [`Program::start`] with an explicit live-object registry switch (`track_objects`), for
+    /// watch sessions that report unreachable cycles without enabling the allocation check.
+    pub fn start_with_tracking(
+        &self,
+        main: &DeclarationPath,
+        arguments: Vec<String>,
+        check_allocations: bool,
+        track_objects: bool,
+        on_return: impl FnOnce(i32, bool) + Send + 'static,
+    ) -> Result<RunningProgram, BackendError> {
         let symbol = function_symbol(main);
         let address = self
             .function_address(&symbol)
@@ -132,7 +151,7 @@ impl Program {
                 // thread runs generated code until it gives the role back (D12 and D23 of
                 // `error-unwinding`).
                 let role = prism_runtime::unwind::take_role();
-                prism_runtime::start(arguments, check_allocations);
+                prism_runtime::start_with_tracking(arguments, check_allocations, track_objects);
                 // No shadow frame and no protected call yet; checked runs verify what a raise
                 // leaves (D11).
                 prism_runtime::unwind::reset();

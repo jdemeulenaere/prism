@@ -48,6 +48,9 @@ pub struct RunOptions {
     /// still live and none was freed invalidly (`--check-allocations`, D13 of
     /// `runtime-strings-and-drops`).
     pub check_allocations: bool,
+    /// Whether the runtime registers live objects without enabling the full allocation check
+    /// (for cycle reporting in `--watch` sessions, D5 of `cycle-reports`).
+    pub track_objects: bool,
     /// The arguments after `--`, passed to the program.
     pub arguments: Vec<String>,
     /// When the `prism` process started, from which the total time to `main` counts.
@@ -135,6 +138,7 @@ impl Default for RunOptions {
         Self {
             timings: false,
             check_allocations: false,
+            track_objects: false,
             arguments: Vec::new(),
             started: Instant::now(),
             cache: None,
@@ -1253,10 +1257,11 @@ pub fn start_run(
     let instructions = options.timings && std::env::var_os("PRISM_INSTRUCTION_STATS").is_some();
     compiled
         .program
-        .start(
+        .start_with_tracking(
             &compiled.main,
             options.arguments.clone(),
             options.check_allocations,
+            options.check_allocations || options.track_objects,
             move |status, reported| {
                 if instructions {
                     let clock = prism_ui::thread_clock::ThreadClock::new();

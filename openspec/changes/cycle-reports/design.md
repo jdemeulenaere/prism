@@ -2,7 +2,21 @@
 
 ## Context
 
-**Baseline.** `main` at `bb32efc7` (2026-11-19). Under `--check-allocations` the runtime records each live object with its creation site, and at exit lists what is live and the cycles among it, found by calling each object's trace entry (`execution`, "Reference Cycles Are Reported": a shortest path per cycle, cut after 8 objects, 10 cycles). A path names types and creation sites, not properties. References held by the composition runtime, by handler entries and by frames are not traced, and function environments are not traced until `shared-function-values`. D-024: the report is the tracer of today's exit report, run in development, freeing nothing.
+**Baseline.** Originally drafted against `main` at `bb32efc7` (2026-11-19). Under `--check-allocations` the runtime records each live object with its creation site, and at exit lists what is live and the cycles among it, found by calling each object's trace entry (`execution`, "Reference Cycles Are Reported": a shortest path per cycle, cut after 8 objects, 10 cycles). A path names types and creation sites, not properties. References held by the composition runtime, by handler entries and by frames are not traced. D-024: the report is the tracer of today's exit report, run in development, freeing nothing.
+
+### Reconciliation with `main` (`1fac9cae`)
+
+Between `bb32efc7` and `1fac9cae`, `shared-function-values` (Groups 1–6), `property-delegation`, `kotlin-collections`, and `state-objects` landed:
+
+- **Closures are traced objects.** Function values are now single-word references to closure objects (`CLOSURE_FLAG = 1 << 7`, `ClosureTable`, `prism_rt_closure_trace`, `OBJECT_LAYOUT_VERSION = 7`). Closures live statically (`STATIC_BIT`), in a frame (`FRAME_BIT = 1 << 8`), or on the heap. Cycles through heap closures are therefore visible today — not deferred.
+- **Part closures (`PART_FLAG = 1 << 9`, `PART_BIT = 1 << 63`).** A closure written inside a class that captures `this` can be stored in its own owner without retaining the owner (`owner` lives uncounted at capture offset 0). Every *outside* holder of a part closure retains both the part closure and its owner (`prism_rt_function_value_retain` / `release`). D1's inside-count calculation MUST therefore match the exact refcount accounting:
+  - Always extract reference counts with `prism_object::reference_count(word)` so `PART_BIT` (bit 63) and flag bits 0–15 are stripped.
+  - Count `owner` as referenced by holder `X` when `X != owner` holds part closure `P` (or when `X == owner` holds `P` through a word `Any?` or struct field where promotion/conversion took an outside share), and never double-count `owner` when both `prism_rt_word_trace`/`prism_rt_trace_function_outside` and `Graph::of` observe `P`.
+  - Treat `STATIC_BIT`, `FRAME_BIT`, and `DESTROYING_BIT` live objects as outside roots, and skip any analysis pass while `DESTRUCTION.active` is set (dead objects queued for iterative destruction overwrite their count words with link pointers).
+- **Precompiled library descriptors (`ArrayList`, `SnapshotMutableStateImpl`, etc.).** The bundled library is compiled with default codegen settings (cycle reporting off), so precompiled descriptors carry no property-name metadata (`FIELD_NAMES_FLAG == 0`). Paths through precompiled objects print without a property suffix (matching D3's `ArrayList -> ...` example), and user subclasses of precompiled classes (such as `Exception`) fall back to the superclass trace slot when the superclass has no field-name table.
+- **Delegated properties and object expressions.** Delegated properties store their delegate in `<prop>#delegate` and object-expression captures in `<name>@capture` / `<name>@outer`; D4 strips those synthetic suffixes for display and does not suggest them as `@Weak` properties.
+- **`weak-references` has not landed yet.** `WEAK_BIT` (bit 1) remains reserved and `@Weak` is not parsed yet; D3's help text still recommends `@Weak` per `proposal.md`, and Wave 2's `@Weak` negative assertions wait on `weak-references`.
+- **Count-word bits 4–7 (`COLLECTOR_MASK = 0xF0`).** Still documented in `prism-object` as collector marks; updated to reserved with no collector.
 
 ## Goals / Non-Goals
 
@@ -16,7 +30,7 @@
 
 For each live object, count the references to it that the trace entries of all live objects show: its **inside** count. An object whose count is above its inside count is held from outside (a frame, the composition, a handler, a static): a root. Everything a root reaches through trace entries is alive. What is left is garbage that only counting keeps: it is made of cycles and what they hold. The pass is linear in the objects and their references, keeps its numbers in a table of its own, and writes no count word, so a program cannot observe it and an error in it cannot free anything.
 
-It is conservative by construction: a reference the tracer cannot see (a function environment today) looks like an outside holder and hides a cycle rather than inventing one.
+It is conservative by construction: a reference the tracer cannot see (for example, a foreign holder or an untraced legacy environment) looks like an outside holder and hides a cycle rather than inventing one.
 
 Rejected: recording candidates where a count falls without reaching zero (Bacon and Rajan), which is what a collector needs to be incremental and would put a branch on every release in development code; trial deletion in place, which writes counts.
 
@@ -46,12 +60,29 @@ In a run with the report on, the backend emits for each class and closure descri
 
 ### D5. Bounds
 
-| What | Bound |
-|---|---|
-| A run without `--watch` or `--check-allocations` | no instruction added; frame records and cold start equal |
-| The registry of live objects in a `--watch` session | measured first; at most 10% of a frame's instructions, or the report becomes a switch of the session that is off by default |
-| One pass | 50 ns an object (about 6 ms for the todo app's 111,000), at idle |
-| A session with no activity | no pass |
+| What | Bound | Measured (release, Apple Silicon) |
+|---|---|---|
+| A run without `--watch` or `--check-allocations` | no instruction added; frame records and cold start equal | verified via `app_frame_timing` and `cold_start_timing` (`INSTRUMENTED` stays false; zero fast-path instructions added) |
+| The registry of live objects in a `--watch` session | measured first; at most 10% of a frame's instructions, or the report becomes a switch of the session that is off by default | **Met — enabled by default in `--watch`.** See Task 1.2 measurements below: steady-state frames `+0.012%` to `+0.243%`; even the 1,000-item initial composition frame (~111k objects) `+9.848%` |
+| One pass | 50 ns an object (about 6 ms for the todo app's 111,000), at idle | measured in Group 5 |
+| A session with no activity | no pass | enforced via `object_activity()` |
+
+#### Task 1.2 Measurement: Live-object registry in `--watch` (`cycle_report_timing::watch_registry_overhead`)
+
+Measured in release mode (5 interleaved runs per session, fresh subprocess per run, `allocation_counter` off so the baseline runs on the real uninstrumented `INSTRUMENTED = false` pool fast path, and the tracked run uses `TRACKING_OBJECTS = true, CHECKING = false` with `PointerHasher`, `ThreadId` skipped outside `--check-allocations`, and direct program-thread pool reuse):
+
+| Session | Median off (insns) | Median on (insns) | Median delta | Max off (insns) | Max on (insns) | Max delta |
+|---|---:|---:|---:|---:|---:|---:|
+| `todo/large` — first frame (~111k objs) | 131,303,214 | 144,233,644 | **+9.848%** | 131,303,214 | 144,233,644 | **+9.848%** |
+| `todo/large` — toggle (100 frames) | 3,732,349 | 3,732,814 | **+0.012%** | 132,986,111 | 146,029,365 | +9.808% |
+| `todo/large` — typing (100 frames) | 1,881,028 | 1,881,478 | **+0.024%** | 132,840,408 | 145,342,003 | +9.411% |
+| `todo/large` — resize (40 frames) | 19,218,546 | 19,222,650 | **+0.021%** | 131,205,185 | 143,599,568 | +9.447% |
+| `todo/large` — empty click (50 frames) | 1,493,200 | 1,493,566 | **+0.025%** | 131,057,189 | 143,731,570 | +9.671% |
+| `todo/main` — add 20 items | 136,327 | 136,658 | **+0.243%** | 724,111 | 767,955 | +6.055% |
+
+*(Before replacing SipHash with `PointerHasher`, skipping `ThreadId` outside `--check-allocations`, and keeping direct program-thread pool reuse when `!checking()`, the 111k-object initial frame was `+19.700%` and `todo/main` was `+1.466%`.)*
+
+**D5 decision:** Every session — including the worst-case 111,000-object first frame — is below the 10% threshold (steady-state frames are `< 0.25%`). Live-object tracking and cycle reporting are therefore **on by default in `prism run --watch`**.
 
 ### D6. Staging
 
@@ -60,7 +91,7 @@ In a run with the report on, the backend emits for each class and closure descri
 ## Risks / Trade-offs
 
 - **The registry may cost too much to be on by default in a session.** D5 decides by measurement; sampling creation sites is the fallback.
-- **A cycle through a lambda is invisible until closures are traced.** Stated in the guide until `shared-function-values` lands.
+- **A cycle through a lambda is now visible** because `shared-function-values` Groups 1–6 landed (`prism_rt_closure_trace`, part closures); only untraced foreign/legacy holders remain invisible by design.
 - **The suggested property may be the wrong end.** It is a suggestion; the path is printed whole.
 
 ## What a reviewer should attack

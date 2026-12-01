@@ -5,7 +5,7 @@
 //! and after each newline when stdout is a terminal, so an interactive program shows each line as
 //! it is written while output to a pipe or file costs one write per buffer.
 
-use crate::allocation::{finish_tracking, start_tracking, ALLOCATION_CHECK_EXIT_STATUS};
+use crate::allocation::{finish_tracking, start_tracking_with, ALLOCATION_CHECK_EXIT_STATUS};
 use crate::double::format_double;
 use std::io::{IsTerminal, Write};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -88,6 +88,13 @@ fn with_state<T>(f: impl FnOnce(&mut State) -> T) -> T {
 /// that runs the program, so it is the one whose allocations skip the thread-local access
 /// ([`crate::pool::adopt_program_thread`]).
 pub fn start(arguments: Vec<String>, check_allocations: bool) {
+    start_with_tracking(arguments, check_allocations, check_allocations);
+}
+
+/// [`start`] with an explicit live-object registry switch (`track_objects`), so a `--watch`
+/// session can register live objects for cycle reporting without the allocation check's
+/// quarantine, fills and allocation map.
+pub fn start_with_tracking(arguments: Vec<String>, check_allocations: bool, track_objects: bool) {
     crate::pool::adopt_program_thread();
     with_state(|state| {
         state.output.clear();
@@ -96,7 +103,7 @@ pub fn start(arguments: Vec<String>, check_allocations: bool) {
         state.arguments = arguments;
     });
     LINES.store(0, Ordering::SeqCst);
-    start_tracking(check_allocations);
+    start_tracking_with(check_allocations, track_objects);
     crate::access::clear_accesses();
     crate::object::clear_destruction();
     crate::errors::reset_reports();

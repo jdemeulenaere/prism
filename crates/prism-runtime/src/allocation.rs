@@ -62,15 +62,25 @@ pub const QUARANTINE_BYTES: usize = 1024 * 1024;
 /// Whether allocations are tracked.
 static CHECKING: AtomicBool = AtomicBool::new(false);
 
-/// Whether an allocation or a free has more to do than reach the pool: allocations are tracked
-/// or counted (`--check-allocations`, `--frame-stats`). Read by every allocation and free.
+/// Whether live objects are registered (`--check-allocations` or cycle reporting in `--watch`).
+static TRACKING_OBJECTS: AtomicBool = AtomicBool::new(false);
+
+/// Whether an allocation or a free has more to do than reach the pool: allocations are tracked,
+/// live objects are registered, or allocations are counted (`--check-allocations`, `--watch`
+/// cycle reporting, `--frame-stats`). Read by every allocation and free.
 static INSTRUMENTED: AtomicBool = AtomicBool::new(false);
 
-/// Whether the allocation check is on: what [`crate::object`] reads to know whether it records
-/// the objects it makes and destroys (D9 of `object-headers`).
+/// Whether the allocation check is on (`--check-allocations`).
 #[inline(always)]
 pub(crate) fn is_checking() -> bool {
     CHECKING.load(Ordering::Relaxed)
+}
+
+/// Whether live objects are recorded by [`crate::object`]: true under `--check-allocations` and
+/// in sessions with cycle reporting active.
+#[inline(always)]
+pub(crate) fn is_tracking_objects() -> bool {
+    TRACKING_OBJECTS.load(Ordering::Relaxed)
 }
 
 /// Whether allocations are instrumented: tracked by the allocation check or counted for frame
@@ -334,26 +344,34 @@ pub fn allocation_layout(size: usize, alignment: usize) -> Option<Layout> {
     Layout::from_size_align(size, alignment).ok()
 }
 
-/// Starts a run with the allocation check on or off, forgetting what an earlier run tracked:
-/// the allocations an earlier run freed and the quarantine still holds are given back to the
-/// allocator.
-pub(crate) fn start_tracking(check_allocations: bool) {
+/// Starts a run with the allocation check and live-object registry on or off, forgetting what an
+/// earlier run tracked: the allocations an earlier run freed and the quarantine still holds are
+/// given back to the allocator.
+pub(crate) fn start_tracking_with(check_allocations: bool, track_objects: bool) {
     with_tracking(|tracking| {
         tracking.allocations.clear();
         tracking.top_level_values.clear();
     });
     crate::object::clear_objects();
     empty_quarantine();
-    // The check is never on without the instrumented flag, in either order of the two stores:
-    // what takes a plain pooled path knows by that one flag that nothing is recorded
-    // ([`allocate_plain`], [`free_plain`]).
-    if check_allocations {
+    // Neither flag is ever on without `INSTRUMENTED`, so what takes a plain pooled path knows by
+    // that one flag that nothing is recorded ([`allocate_plain`], [`free_plain`]).
+    let track = check_allocations || track_objects;
+    if track {
         INSTRUMENTED.store(true, Ordering::Relaxed);
-        CHECKING.store(true, Ordering::Relaxed);
+        CHECKING.store(check_allocations, Ordering::Relaxed);
+        TRACKING_OBJECTS.store(true, Ordering::Relaxed);
     } else {
         CHECKING.store(false, Ordering::Relaxed);
+        TRACKING_OBJECTS.store(false, Ordering::Relaxed);
         INSTRUMENTED.store(crate::allocation_counter::is_enabled(), Ordering::Relaxed);
     }
+}
+
+/// Starts a run with the allocation check on or off.
+#[allow(dead_code)]
+pub(crate) fn start_tracking(check_allocations: bool) {
+    start_tracking_with(check_allocations, check_allocations);
 }
 
 /// A report of something else still live when `main` returns, which the check writes before
