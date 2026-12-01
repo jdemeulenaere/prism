@@ -1,0 +1,28 @@
+import /prism/core
+import /prism/core/k_property
+
+// D6 of `property-delegation`: declares 10,000 delegated locals against one shared delegate
+// whose `getValue` reads `property.name` and passes `property` through `Any`. Must make zero
+// allocations per delegated declaration or `KProperty` pass.
+class Cell(var raw: Int) {
+    operator fun getValue(thisRef: Any?, property: KProperty<*>): Int {
+        val asAny: Any = property
+        val len = if (asAny is KProperty<*>) property.name.length else 0
+        return raw + len
+    }
+
+    operator fun setValue(thisRef: Any?, property: KProperty<*>, v: Int) {
+        raw = v
+    }
+}
+
+fun main() {
+    val cell = Cell(0)
+    var total = 0
+    for (i in 0..<10000) {
+        var count by cell
+        count = 1
+        total += count - 5
+    }
+    println(total)
+}

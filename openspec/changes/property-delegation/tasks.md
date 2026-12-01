@@ -23,4 +23,4 @@ Each group is one commit or a few, green on its own, and ends with `compile_timi
 - [x] 6.1 `/prism/core/lazy.prism`; cases against Kotlin twins
 
 ## 7. Measurements
-- [ ] 7.1 D6's table in `design.md`
+- [x] 7.1 D6's table in `design.md`

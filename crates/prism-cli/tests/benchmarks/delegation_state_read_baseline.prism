@@ -1,0 +1,17 @@
+import /prism/compose/runtime/state
+import /prism/core
+
+// Baseline for delegation_state_read.prism (D6 of `property-delegation`):
+// reads a `State<Int>` directly via `s.value` in a tight loop, 10 million times.
+fun drive(s: State<Int>, n: Int): Int {
+    var total = 0
+    for (i in 0..<n) {
+        total += s.value
+    }
+    return total
+}
+
+fun main() {
+    val s = mutableStateOf(1)
+    println(drive(s, 10000000))
+}

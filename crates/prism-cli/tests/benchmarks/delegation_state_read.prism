@@ -1,0 +1,18 @@
+import /prism/compose/runtime/state
+import /prism/core
+
+// D6 of `property-delegation`: reads a local delegated to a `State<Int>` (`val x by s`)
+// in a tight loop, 10 million times.
+fun drive(s: State<Int>, n: Int): Int {
+    val x by s
+    var total = 0
+    for (i in 0..<n) {
+        total += x
+    }
+    return total
+}
+
+fun main() {
+    val s = mutableStateOf(1)
+    println(drive(s, 10000000))
+}

@@ -1,0 +1,21 @@
+import /prism/core
+
+// Baseline for delegation_allocs_custom.prism (D6 of `property-delegation`):
+// reuses one shared delegate object across 10,000 iterations without `by`.
+class Cell(var raw: Int) {
+    fun read(name: String): Int = raw + name.length
+
+    fun write(v: Int) {
+        raw = v
+    }
+}
+
+fun main() {
+    val cell = Cell(0)
+    var total = 0
+    for (i in 0..<10000) {
+        cell.write(1)
+        total += cell.read("count") - 5
+    }
+    println(total)
+}
