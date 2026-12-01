@@ -1786,9 +1786,10 @@ fn an_element_of_a_read_only_list_written_names_mutable_list() {
     assert!(!stderr.contains("characters of a string"), "{}", stderr);
 }
 
-/// standard-library: "No state member is compiled for a program" (`state-objects`). The example
-/// apps instantiate the state library's factories once per type argument and no member of a
-/// state or a state list: those are compiled once, in the precompiled library.
+/// standard-library: "No state member is compiled for a program" (`state-objects`,
+/// `property-delegation`). The example apps instantiate only the state library's generic
+/// factories and delegate extensions once per type argument, and no member of a state or a state
+/// list: those are compiled once, in the precompiled library.
 #[test]
 fn no_state_member_is_compiled_for_a_program() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -1820,6 +1821,8 @@ fn no_state_member_is_compiled_for_a_program() {
             let instance = line.trim_start().trim_start_matches("instantiate ");
             assert!(
                 instance.starts_with("prism/compose/runtime/state::mutableStateOf")
+                    || instance.starts_with("prism/compose/runtime/state::State.getValue")
+                    || instance.starts_with("prism/compose/runtime/state::MutableState.setValue")
                     || instance.starts_with(
                         "prism/compose/runtime/snapshot_state_list::mutableStateListOf"
                     ),

@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Member Properties and Their Accessors
-A member property MUST be `val` or `var`, a name, an optional `:` and type, then either `by` and a delegate expression (with no initializer or custom accessor body, and an optional visibility-only `set` on a `var`), or an optional `=` and initializer and optional accessors: `get()` with a body and, for a `var`, `set(name)` with a body or a visibility-only `set`, in either order. Accessors after an initializer or delegate MUST start on a following line.
+A member property MUST be `val` or `var`, a name, an optional `:` and type, then either `by` and a delegate expression (with no initializer or custom accessor body, and an optional visibility-only `set` on a `var`), or an optional `=` and initializer and optional accessors: `get()` with an expression or block body and, for a `var`, `set(` a parameter name `)` with a body or `set` alone after a visibility, in either order. An accessor MAY follow the property's type on the same line, and MUST start on a following line after an initializer or delegate.
 
 #### Scenario: Accessors parse
 - **WHEN** parsing a class body holding, each on its own line, `var filter: Int = 0`, `private set`, `val left: Int get() = total - done`, `var name: String = ""`, `get() = field` and `set(value) { field = value }`

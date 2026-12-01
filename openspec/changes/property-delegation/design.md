@@ -36,6 +36,20 @@ In `library/prism/compose/runtime/state.prism`, Compose's two extensions as `Sna
 
 The example apps and the guide move to `by` where their Kotlin originals have it; the line-difference script of gate 1 is run before and after.
 
+**Gate 1 line-difference measurement (`docs/design/studies/user-code-samples/line-diff.py`, excluding `package`, `import`, blank and comment lines).** Comparing the six paired Kotlin originals (`940` body lines) against their Kotlin-aligned Prism ports (`with all` five surface alignments) **before `by`** (every delegated state written as `val x = ...` with `.value` reads/writes, as Prism required prior to this packet) vs **after `by`**:
+
+| Pair | Kotlin body lines | Before `by` | After `by` | Saved by `by` |
+|---|---:|---:|---:|---:|
+| `calc` | 167 | 0 (0.0%) | 0 (0.0%) | 0 (0.0 pp) |
+| `chat` | 195 | 17 (8.7%) | 7 (3.6%) | −10 (−5.1 pp) |
+| `counter` | 41 | 6 (14.6%) | 2 (4.9%) | −4 (−9.8 pp) |
+| `feed` | 212 | 8 (3.8%) | 6 (2.8%) | −2 (−0.9 pp) |
+| `settings` | 189 | 22 (11.6%) | 2 (1.1%) | −20 (−10.6 pp) |
+| `todo` | 136 | 21 (15.4%) | 2 (1.5%) | −19 (−14.0 pp) |
+| **All** | **940** | **74 (7.9%)** | **19 (2.0%)** | **−55 (−5.9 pp)** |
+
+Without `by`, three of the five UI samples exceed Gate 1's 10% ceiling (`counter` 14.6%, `todo` 15.4%, `settings` 11.6%); with `by`, every pair is under 5% and overall divergence drops from 7.9% to 2.0%. In the compiling example apps under `examples/`, moving to `by` rewrote 5 of 23 body lines (21.7%) in `apps/counter/main.prism`, 13 of 91 body lines (14.3%) in `apps/todo/{model,screen}.prism`, and 17 of 228 body lines (7.5%) in `demo/ui/ui.prism` (along with both hot-reload `.v2` copies). (Comparing the compiling `examples/apps/{counter,todo}` directly against the Phase-3 study originals `counter.kt`/`todo.kt` remains 109.8% / 93.4% both before and after because those study originals also depend on Phase-3 toolkit widgets such as `ViewModel`, `LazyColumn`, `OutlinedTextField`, `FilterChip`, and `MaterialTheme`.)
+
 ### D6. Bounds
 
 | What | Bound |

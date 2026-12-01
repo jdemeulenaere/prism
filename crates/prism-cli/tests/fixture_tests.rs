@@ -2706,7 +2706,16 @@ fn the_examples_models() {
                                 prism_ast::ClassMember::Property(property)
                                     if property.name == field =>
                                 {
-                                    property.initializer.as_ref().map(|value| value.span)
+                                    property
+                                        .initializer
+                                        .as_ref()
+                                        .or_else(|| {
+                                            property
+                                                .delegate
+                                                .as_ref()
+                                                .map(|delegate| &delegate.expr)
+                                        })
+                                        .map(|value| value.span)
                                 }
                                 _ => None,
                             })

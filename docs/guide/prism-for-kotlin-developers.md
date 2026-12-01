@@ -88,9 +88,45 @@ All your code runs on the UI thread. `Dispatchers.Default`, `IO` and `Main` are 
 - **An alternative is an `enum class`.** `enum class TodoFilter(val label: String) { All("All"), Active("Active"), Done("Done"); fun shows(item: TodoItem): Boolean = when (this) { All -> true; Active -> !item.done; Done -> item.done } }` has Kotlin's `name`, `ordinal`, `toString()`, `compareTo` and `<`, `entries`, `valueOf` (an unknown name reports Kotlin's `IllegalArgumentException: No enum constant ...`), `==` and `===`, and a `when` over it must name every entry, as a statement too. An entry is its ordinal, and in an `Any`, a list, a map key or a type parameter it takes no allocation; the entries' properties are made together on the first read of one. One difference: an entry's `hashCode()` is the hash of its qualified name (`"app.TodoFilter.All".hashCode()`), the same in every run, where the JVM's is its identity, different in each, so no Kotlin program can depend on its value. Not yet: entries with bodies, an enum class implementing an interface, a nested enum class, a property of the class's body without a written type, and a body property's initializer reading `name`, `ordinal` or a member; each is an error that says what to write instead.
 - **Objects are Kotlin's.** `object Registry { ... }`, `data object Loading : UiState` (its text is `Loading`, its hash that of `"app.UiState.Loading"`), and `companion object` (`Todo.create(1)`, `Todo.MAX`, and `Modifier` as a value for `modifier: Modifier = Modifier`). An object is made on its first use; its members are read in place. Two differences: a plain object prints as every class does (`main::Registry@1f2e`), and one whose initializer threw is made again at its next use, where the JVM fails with `NoClassDefFoundError`; reading an object during its own initialization (two objects whose initializers read each other) is an error that names it, where the JVM reads a field not set yet.
 - **Sealed types and `when` are Kotlin's.** `sealed interface FeedUiState { data object Loading : FeedUiState; data class Success(...) : FeedUiState }`, and a `when` with `is`, `!is`, `in` and `!in` conditions, objects and values, several per branch, guards (`is Success if state.isRefreshing ->`), smart casts in the branch, `when (val s = ...)`, and Kotlin's exhaustiveness: a `when` over a sealed type or an enum class must cover it, as a statement too, and the error names what is missing (`is Expr.Call`, `Color.Blue`). Declare a sealed type's subtypes in its file. A `when` over a `Boolean` used as a statement need not cover both values.
-- **Not yet.** `by`, `typealias` (write the type it stands for), and a destructuring lambda parameter with a written type (`{ (a, b): Pair<Int, Int> -> }`: write the entries' types, `{ (a: Int, b: Int) -> }`). A data class that holds itself through a `var` and is printed, hashed or compared ends the program with `stack overflow`, as an overflow inside glue does, where the JVM throws a `StackOverflowError` a handler could catch. Under `--watch`, adding or removing an override, a supertype or an open member, or changing an enum class's entries, runs `main` again; editing a body or an entry's arguments does not.
+- **Property delegation (`by`) works for locals and class properties.** Write `val`/`var x by e` (with an optional type, `private set`, `open`/`override`; a class property read from another file writes its type, section 1). Importing `/prism/compose/runtime/state` brings `State<T>.getValue` and `MutableState<T>.setValue`, so `var count by remember { mutableStateOf(0) }` and `var done: Boolean by mutableStateOf(false)` work with no extra imports. Importing `/prism/core/lazy` provides single-threaded `Lazy<out T>` and `lazy { ... }` (caches `null`, clears the initializer once computed so captures are released, and retries if the initializer throws). Custom delegates implement `operator fun getValue(thisRef: Any?, property: KProperty<*>): T` (and `setValue(..., value: T)` for `var`) as members or extensions with `import /prism/core/k_property`; `property.name` is passed as a static zero-allocation object, and no other reflection exists. A lambda reading or writing a delegated local captures the delegate directly (no mutable cell), and a delegated local or property is not smart cast (bind it to a `val` first).
+
+```kotlin
+import /prism/compose/layout/column
+import /prism/compose/material3/{button, text}
+import /prism/compose/runtime/{remember, state}
+import /prism/core/{k_property, lazy}
+
+class CounterModel {
+    var count: Int by mutableStateOf(0)
+        private set
+
+    val summary: String by lazy { "started" }
+
+    fun inc() {
+        count += 1
+    }
+}
+
+class NamedInt(var raw: Int) {
+    operator fun getValue(thisRef: Any?, property: KProperty<*>): Int = raw + property.name.length
+    operator fun setValue(thisRef: Any?, property: KProperty<*>, value: Int) {
+        raw = value
+    }
+}
+
+@Composable
+fun Counter() {
+    var count by remember { mutableStateOf(0) }
+    Column {
+        Text("Count: $count")
+        Button(onClick = { count += 1 }) { Text("+") }
+    }
+}
+```
+
+- **Not yet.** `typealias` (write the type it stands for), and a destructuring lambda parameter with a written type (`{ (a, b): Pair<Int, Int> -> }`: write the entries' types, `{ (a: Int, b: Int) -> }`). A data class that holds itself through a `var` and is printed, hashed or compared ends the program with `stack overflow`, as an overflow inside glue does, where the JVM throws a `StackOverflowError` a handler could catch. Under `--watch`, adding or removing an override, a supertype or an open member, adding or removing a delegated property, or changing an enum class's entries, runs `main` again; editing a body or an entry's arguments does not.
 - **Overloads and secondary constructors** are Kotlin's: members of one name chosen by their arguments (a member that accepts the call before any extension), `constructor(...) : this(...)` and, without a primary constructor, `: super(...)`. Not yet: a class inheriting `f(Int)` from one supertype and `f(String)` from another that each declare `f` once, or `f(Int)` from one that overloads `f` and from one that does not (`E4046`, "not supported yet": declare the same overloads in both, or rename one), and `return` in a constructor body. Inherited members and overrides come with the import of the subtype's file; naming a supertype itself still needs its file imported (`E4014`).
-- **Not supported.** Class delegation (`class A(b: B) : I by b`): write the forwarding methods. A named class inside a function: declare it `private` in the file. Also `contract { }`, `provideDelegate` and `expect`/`actual`.
+- **Not supported.** Class delegation (`class A(b: B) : I by b`): write the forwarding methods. Delegated top-level and extension properties, `provideDelegate`, `Delegates.observable`/`vetoable`/`notNull`, and map delegates. A named class inside a function: declare it `private` in the file. Also `contract { }` and `expect`/`actual`.
 
 ## 6. Generics and collections
 
@@ -165,7 +201,7 @@ Fatal errors stay fatal (reported as `panic: <message>` with status 101, no clea
 - `==` compares contents and `===` identity, except that `===` is an error on a value typed `String` or a data class whose properties are all `val`: write `==`.
 - Errors are Kotlin's exceptions. One that nothing catches in an event handler or a composable is reported, and the app keeps running (section 9).
 - There are no finalizers: close resources with `use { }`, `onDispose` and `onCleared`.
-- State is Compose's: `State<T>`, `MutableState<T>` and `mutableStateOf` with its three mutation policies, and `SnapshotStateList<T>` as a `MutableList<T>`. A state is an object: `remember`, a lambda and a class share it, and a composable takes `State<Int>`. Without snapshots, a write or a change of a state list during composition is an error (`state written during composition`), a policy passed as an argument names its type (`neverEqualPolicy<Int>()`), and `derivedStateOf`, the primitive states and `SnapshotStateMap` are not there yet.
+- State is Compose's: `State<T>`, `MutableState<T>`, `mutableStateOf` with its three mutation policies, Compose's `by` delegates (`State<T>.getValue`, `MutableState<T>.setValue`, so `var count by remember { mutableStateOf(0) }` works directly), and `SnapshotStateList<T>` as a `MutableList<T>`. A state is an object: `remember`, a lambda and a class share it, and a composable takes `State<Int>`. Without snapshots, a write or a change of a state list during composition is an error (`state written during composition`), a policy passed as an argument names its type (`neverEqualPolicy<Int>()`), and `derivedStateOf`, the primitive states and `SnapshotStateMap` are not there yet.
 
 ## Porting a Kotlin file
 

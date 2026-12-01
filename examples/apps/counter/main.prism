@@ -15,17 +15,17 @@ import /prism/compose/ui/{dp, modifier, run_app}
 // The counter's model: its count, a state that the button's label reads, and the methods
 // that change it.
 class CounterModel {
-    val count: MutableState<Int> = mutableStateOf(0)
+    var count by mutableStateOf(0)
 }
 
 // Adds one to the count.
 fun CounterModel.inc() {
-    count.value += 1
+    count += 1
 }
 
 // Sets the count back to zero.
 fun CounterModel.reset() {
-    count.value = 0
+    count = 0
 }
 
 // The screen: it remembers its model, and its buttons call the model's methods.
@@ -33,9 +33,9 @@ compose fun Counter() {
     val counter = remember { CounterModel() }
     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(onClick = { counter.inc() }) {
-            Text("Count: ${counter.count.value}")
+            Text("Count: ${counter.count}")
         }
-        Button(onClick = { counter.reset() }, enabled = counter.count.value > 0) {
+        Button(onClick = { counter.reset() }, enabled = counter.count > 0) {
             Text("Reset")
         }
     }

@@ -20,17 +20,17 @@ import /prism/compose/ui/{alignment, color, constraints, dp, layout, layout_modi
 
 // A counter: a button counting its clicks and a reset button disabled at zero.
 public compose fun CounterView(initialCount: Int = 0) {
-    val count = remember { mutableStateOf(initialCount) }
+    var count by remember { mutableStateOf(initialCount) }
     Row(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Button(onClick = { count.value += 1 }) {
-            Text("Clicked ${count.value} times")
+        Button(onClick = { count += 1 }) {
+            Text("Clicked $count times")
         }
         Button(
-            onClick = { count.value = 0 },
-            enabled = count.value > 0,
+            onClick = { count = 0 },
+            enabled = count > 0,
             shape = RoundedCornerShape(4.dp),
             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF336699)),
         ) {
@@ -41,33 +41,33 @@ public compose fun CounterView(initialCount: Int = 0) {
 
 // A checkbox, a text field and a toggleable text, each showing its own remembered state.
 compose fun Inputs() {
-    val checked = remember { mutableStateOf(false) }
-    val name = remember { mutableStateOf("") }
-    val bold = remember { mutableStateOf(true) }
+    var checked by remember { mutableStateOf(false) }
+    var name by remember { mutableStateOf("") }
+    var bold by remember { mutableStateOf(true) }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(checked = checked.value, onCheckedChange = { checked.value = it })
+            Checkbox(checked = checked, onCheckedChange = { checked = it })
             Spacer(Modifier.width(8.dp))
-            Text(if (checked.value) "Checked" else "Not checked")
+            Text(if (checked) "Checked" else "Not checked")
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextField(
-                value = name.value,
-                onValueChange = { name.value = it },
+                value = name,
+                onValueChange = { name = it },
                 modifier = Modifier.weight(1.0),
             )
             Spacer(Modifier.width(8.dp))
-            BasicText("Hello ${name.value}", style = TextStyle(Color.DarkGray, 14.sp))
+            BasicText("Hello $name", style = TextStyle(Color.DarkGray, 14.sp))
         }
         BasicTextField(
-            value = name.value,
-            onValueChange = { name.value = it },
+            value = name,
+            onValueChange = { name = it },
             modifier = Modifier.border(1.dp, Color.LightGray).padding(4.dp).fillMaxWidth(0.5),
         )
         Text(
             "Toggle me",
-            modifier = Modifier.toggleable(value = bold.value, onValueChange = { bold.value = it }),
-            color = if (bold.value) Color.Blue else Color.Gray,
+            modifier = Modifier.toggleable(value = bold, onValueChange = { bold = it }),
+            color = if (bold) Color.Blue else Color.Gray,
             fontSize = 18.sp,
         )
     }

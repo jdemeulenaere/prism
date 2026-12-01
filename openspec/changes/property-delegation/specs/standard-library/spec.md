@@ -40,7 +40,7 @@ The bundled library MUST be `core`, `system` and `composer` of `library/prism/` 
 
 #### Scenario: No state member is compiled for a program
 - **WHEN** `prism check --explain-cache` runs on `examples/apps/counter/main.prism` and `examples/apps/todo/main.prism`
-- **THEN** no `instantiate` line names a member of `State`, `MutableState` or `SnapshotStateList`; the lines that name the state library are `mutableStateOf` and `mutableStateListOf`, one per type argument
+- **THEN** no `instantiate` line names a member of `State`, `MutableState` or `SnapshotStateList`; the lines that name the state library are `mutableStateOf`, `mutableStateListOf`, `State.getValue` and `MutableState.setValue`, one per type argument
 
 ## ADDED Requirements
 

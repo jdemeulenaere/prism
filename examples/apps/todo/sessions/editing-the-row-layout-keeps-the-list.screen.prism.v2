@@ -36,32 +36,32 @@ package compose fun TodoApp() {
 // The whole screen of `list`'s items. The draft and the selected filter are the
 // screen's own element state, remembered here.
 package compose fun TodoScreen(list: TodoList) {
-    val draft = remember { mutableStateOf("") }
-    val filter = remember { mutableStateOf(Filter.All) }
+    var draft by remember { mutableStateOf("") }
+    var filter by remember { mutableStateOf(Filter.All) }
     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             val fillWidth = remember { Modifier.weight(1.0) }
             TextField(
-                value = draft.value,
-                onValueChange = { draft.value = it },
+                value = draft,
+                onValueChange = { draft = it },
                 modifier = fillWidth,
             )
             Spacer(itemGap)
             Button(
                 onClick = {
-                    list.add(draft.value)
-                    draft.value = ""
+                    list.add(draft)
+                    draft = ""
                 },
             ) {
                 Text("Add")
             }
         }
-        FilterRow(selected = filter.value, onSelect = { filter.value = it })
+        FilterRow(selected = filter, onSelect = { filter = it })
         for (todo in list.items) {
             // The key is outermost in the loop's body, so an item's row keeps its groups and
             // nodes when the items before it are removed or filtered out.
             key(todo.id) {
-                if (filter.value.shows(todo)) {
+                if (filter.shows(todo)) {
                     TodoRow(todo, onRemove = { list.remove(todo.id) })
                 }
             }
@@ -100,9 +100,9 @@ package compose fun TodoRow(todo: Todo, onRemove: () -> Unit) {
         Text(
             todo.title,
             modifier = fillWidth,
-            color = if (todo.done.value) Color.Gray else Color.Unspecified,
+            color = if (todo.done) Color.Gray else Color.Unspecified,
         )
-        Checkbox(checked = todo.done.value, onCheckedChange = { todo.toggle() })
+        Checkbox(checked = todo.done, onCheckedChange = { todo.toggle() })
         Spacer(itemGap)
         Button(onClick = onRemove) {
             Text("Remove")
