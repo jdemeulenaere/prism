@@ -1,0 +1,6 @@
+window 400x300
+  column #1 0,0 72x60
+    box #2 0,0 72x40 contentColor #FFFFFFFF background(#FF6750A4 RoundedCorner(50%)) clickable(Button)
+      row #3 0,0 72x40 arrangement Center alignment CenterVertically defaultMinSize(58x40) padding(24,8,24,8)
+        text #4 24,10 24x20 "add"
+    text #5 0,40 8x20 "1"

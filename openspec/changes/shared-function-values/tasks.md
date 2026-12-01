@@ -36,11 +36,11 @@ Each group is one commit or a few, green on its own (`cargo fmt --all -- --check
 
 ## 5. Compose
 
-- [ ] 5.1 Memoized lambdas (D10) in `prism-compose-transform` and `keep_value`: compared in the frame, promoted on a change
-- [ ] 5.2 Function-typed parameters keepable (`stability.rs`); a composable with a callback parameter skips; recomposition counts of the example apps before and after in `design.md`
-- [ ] 5.3 Handler entries own a share and are matched by word (`handlers.rs`, `prism-ui/src/setters.rs`, `entry.rs`)
-- [ ] 5.4 The toolkit's signatures are Compose's (`onClick: () -> Unit`, `onValueChange: (String) -> Unit`, ...), read from the Compose sources file by file
-- [ ] 5.5 The fifteen `references/a-callback-parameter-kept-by-the-composition-rejected*` fixtures and the generator `callback_parameter_programs.rs` expect running programs; verify each against its expected output and under error injection
+- [x] 5.1 Memoized lambdas (D10) in `prism-compose-transform` and `keep_value`: compared in the frame, promoted on a change
+- [x] 5.2 Function-typed parameters keepable (`stability.rs`); a composable with a callback parameter skips; recomposition counts of the example apps before and after in `design.md`
+- [x] 5.3 Handler entries own a share and are matched by word (`handlers.rs`, `prism-ui/src/setters.rs`, `entry.rs`)
+- [x] 5.4 The toolkit's signatures are Compose's (`onClick: () -> Unit`, `onValueChange: (String) -> Unit`, ...), read from the Compose sources file by file
+- [x] 5.5 The fifteen `references/a-callback-parameter-kept-by-the-composition-rejected*` fixtures and the generator `callback_parameter_programs.rs` expect running programs; verify each against its expected output and under error injection
 
 ## 6. Part closures
 

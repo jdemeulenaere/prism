@@ -1,0 +1,11 @@
+pass 0
+ran nan
+ran zero
+ran cell
+cell 1
+ran rem-cell
+rem 1
+pass 1
+ran zero
+true
+hits 1

@@ -1,0 +1,40 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/core
+
+compose fun Sink(tag: String, onRun: () -> Unit) {
+    println("ran $tag")
+    onRun()
+}
+
+compose fun Screen(tick: State<Int>, bump: () -> Unit) {
+    val t = tick.value
+    println("pass $t")
+    // NaN == NaN under D8 boxed float equality -> Sink("nan") skips on pass 1.
+    val nan = 0.0 / 0.0
+    Sink("nan") { val _ = nan }
+    // +0.0 != -0.0 under D8 boxed float equality -> Sink("zero") runs again on pass 1.
+    val zero = if (t == 0) 0.0 else -0.0
+    Sink("zero") { val _ = zero }
+    // Captured `var` cell inside `bump` compares by identity -> Sink("cell") skips on pass 1.
+    Sink("cell") { bump() }
+    // Remembered closure capturing a `var` cell -> Sink("rem-cell") skips on pass 1.
+    val step = remember {
+        var n = 0
+        val f: () -> Unit = { n += 1; println("rem $n") }
+        f
+    }
+    Sink("rem-cell") { step() }
+}
+
+fun main() {
+    val tick = mutableStateOf(0)
+    var hits = 0
+    val c = composition { Screen(tick) { hits += 1; println("cell $hits") } }
+    tick.value = 1
+    println(c.recompose())
+    println("hits $hits")
+}

@@ -1,0 +1,41 @@
+// expect: ok
+// run: 0
+// events: events.txt
+import /prism/compose/foundation/clickable
+import /prism/compose/layout/box
+import /prism/compose/layout/column
+import /prism/compose/layout/size
+import /prism/compose/material3/button
+import /prism/compose/material3/checkbox
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/compose/ui/dp
+import /prism/compose/ui/modifier
+import /prism/compose/ui/run_app
+import /prism/core
+
+compose fun Screen() {
+    val active = remember { mutableStateOf(true) }
+    val checked = remember { mutableStateOf(false) }
+    val clicks = remember { mutableStateOf(0) }
+    Column {
+        val m =
+            if (active.value)
+                Modifier.size(40.dp).clickable { clicks.value += 1; println("box ${clicks.value}") }
+            else
+                Modifier.size(40.dp)
+        Box(modifier = m) {}
+        Checkbox(
+            checked = checked.value,
+            onCheckedChange = if (active.value) ({ v -> checked.value = v; println("check $v") }) else null,
+        )
+        Button(onClick = { active.value = !active.value; println("active ${active.value}") }) {
+            Text("toggle")
+        }
+    }
+}
+
+fun main() {
+    runApp(width = 400, height = 300) { Screen() }
+}

@@ -11,13 +11,11 @@
 //! object) and where the callee is called (plainly, in a branch, a `key` and a loop, under a
 //! composable that restarts alone or is skipped).
 //!
-//! Before the fix, a callee that let the composition keep the parameter crashed at the click
-//! or read freed memory: the caller's closure, given to an unmarked parameter, keeps its
-//! environment in the caller's frame. Now each such program is rejected. What must hold, and
-//! what `shared-function-values` must keep when it makes those programs run, is soundness:
-//! neither form ends by a signal or fails the allocation check, and a callback form that runs
-//! prints what the reference form prints, except where only the callback form's callee runs
-//! again (it is not skippable) and so calls the callback again.
+//! Before `shared-function-values`, a callee that let the composition keep an unmarked callback
+//! parameter was rejected (`E5007`). With `shared-function-values` Group 5 (D10), every `() ->
+//! Unit` callback parameter is a shared, keepable function value: every `() -> Unit` form in
+//! this family MUST compile and run to exit status 0 under `--check-allocations` and print its
+//! exact expected output, while the legacy `&() -> Unit` form stays sound (no crash or leak).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -310,7 +308,40 @@ fn sound(outcome: &Outcome) -> bool {
     }
 }
 
-/// The failure of `case`, if its two forms say the program is unsound.
+/// The exact expected stdout of the `() -> Unit` callback form of `case` under [`EVENTS`].
+fn expected_callback_stdout(case: &Case) -> String {
+    let calls_while_composing = SHAPES[case.shape].2;
+    let capture = CAPTURES[case.capture].0;
+    let pick_line = |call_number: usize| -> String {
+        match capture {
+            "nothing" => "pick".to_string(),
+            "state" | "class-remembered" | "class-local" => format!("pick {call_number}"),
+            "copy-local" => "pick 7".to_string(),
+            "var-local" => format!("pick {}", 3 + call_number),
+            "string-local" => "pick ab".to_string(),
+            other => panic!("unknown capture {other}"),
+        }
+    };
+    let mut lines = Vec::new();
+    if calls_while_composing {
+        // `Row(onPick)` runs once on the initial pass, then skips on subsequent ticks because
+        // `onPick` is memoized and keepable (D10); the 3 clicks press `Button`.
+        lines.push(pick_line(1));
+        lines.push("pressed".to_string());
+        lines.push("pressed".to_string());
+        lines.push("pressed".to_string());
+    } else {
+        // Three clicks of `"pick"` in `EVENTS`.
+        for n in 1..=3 {
+            lines.push(pick_line(n));
+        }
+    }
+    lines.push(String::new());
+    lines.join("\n")
+}
+
+/// The failure of `case`, if its callback form fails to run or prints unexpected lines, or if
+/// its reference form ends unsoundly.
 fn check(case: &Case, root: &Path, cache: &Path) -> Option<String> {
     let directory = root.join(case.name());
     let callback = run(&directory.join("callback"), cache, &case.program(false));
@@ -321,25 +352,43 @@ fn check(case: &Case, root: &Path, cache: &Path) -> Option<String> {
             form, outcome.status, outcome.stdout, outcome.stderr
         )
     };
-    if !sound(&callback) || !sound(&reference) {
-        return Some(format!(
-            "{} ended unsoundly\n{}\n{}",
-            directory.display(),
-            describe("callback", &callback),
-            describe("reference", &reference)
-        ));
+    // `called-in-body` with `state` writes `count.value += 1` synchronously during composition,
+    // which raises `state written during composition` cleanly with zero leaks (status 101).
+    let writes_state_in_composition =
+        SHAPES[case.shape].0 == "called-in-body" && CAPTURES[case.capture].0 == "state";
+    if writes_state_in_composition {
+        if callback.status != Some(101)
+            || !callback.stderr.contains("state written during composition")
+        {
+            return Some(format!(
+                "{} callback form did not raise 'state written during composition'\n{}",
+                directory.display(),
+                describe("callback", &callback),
+            ));
+        }
+    } else {
+        if callback.status != Some(0) || !callback.stderr.is_empty() {
+            return Some(format!(
+                "{} callback form did not run cleanly\n{}",
+                directory.display(),
+                describe("callback", &callback),
+            ));
+        }
+        let expected = expected_callback_stdout(case);
+        if callback.stdout != expected {
+            return Some(format!(
+                "{} callback form printed unexpected lines\nexpected:\n{}\n{}",
+                directory.display(),
+                expected,
+                describe("callback", &callback),
+            ));
+        }
     }
-    let calls_while_composing = SHAPES[case.shape].2;
-    if callback.status == Some(0)
-        && reference.status == Some(0)
-        && !calls_while_composing
-        && callback.stdout != reference.stdout
-    {
+    if !sound(&reference) {
         return Some(format!(
-            "{} printed other lines than its reference form\n{}\n{}",
+            "{} reference form ended unsoundly\n{}",
             directory.display(),
-            describe("callback", &callback),
-            describe("reference", &reference)
+            describe("reference", &reference),
         ));
     }
     None

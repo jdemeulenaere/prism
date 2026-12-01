@@ -30,8 +30,8 @@ A composable whose content parameter the composition keeps to restart it MUST NO
 `clickable`, `toggleable` and `Modifier.layout` MUST stay plain functions, as in Compose. A modifier MUST own a share of each callback it names, so it MAY be stored, remembered and given to any number of nodes, and MUST hold no borrow: `Modifier` is not a keeper.
 
 #### Scenario: A modifier stored past its callbacks rejected
-- **WHEN** a headless app's screen declares `val saved = remember { mutableStateOf(Modifier) }`, composes `Button(onClick = { saved.value = Modifier.clickable { println("x") } }) { Text("make") }` and a `Box(modifier = saved.value.size(20.dp)) { }`, under `--check-allocations`, and its script clicks the button and then the box
-- **THEN** the program is accepted, where it was `E5007`: stdout is `x`, nothing is live at exit, and the exit status is 0
+- **WHEN** a headless app's screen declares `class SavedModifier(val value: Modifier)` and `val saved = remember { mutableStateOf(SavedModifier(Modifier)) }`, composes `Button(onClick = { saved.value = SavedModifier(Modifier.clickable { println("x") }) }) { Text("make") }` and a `Box(modifier = saved.value.value.size(20.dp)) { }`, under `--check-allocations`, and its script clicks the button and then the box
+- **THEN** the program is accepted, where storing a clickable modifier was `E5007`: stdout is `x`, nothing is live at exit, and the exit status is 0
 
 ## REMOVED Requirements
 

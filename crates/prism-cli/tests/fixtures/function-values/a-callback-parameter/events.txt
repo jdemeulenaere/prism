@@ -1,0 +1,4 @@
+click "tick"
+click "x"
+click "tick"
+click "x"

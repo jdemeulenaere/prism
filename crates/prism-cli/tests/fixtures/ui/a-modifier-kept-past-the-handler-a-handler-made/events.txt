@@ -1,0 +1,4 @@
+click "make"
+click 10 10
+click "make"
+click 10 10

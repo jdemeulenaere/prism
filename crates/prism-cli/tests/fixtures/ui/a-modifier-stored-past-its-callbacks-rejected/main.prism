@@ -1,19 +1,33 @@
-// expect: E4048
-// A `Modifier`, a struct, as a state's value is E4048: a state holds an object (`state-objects`
-// D8); before, the stores were E5007.
+// expect: ok
+// run: 0
+// events: events.txt
+// Modifiers own shares of their callbacks and hold no borrow (`Modifier` is not a keeper):
+// storing a clickable modifier made inside an event handler runs cleanly with zero leaks.
 import /prism/compose/foundation/clickable
+import /prism/compose/layout/box
+import /prism/compose/layout/column
+import /prism/compose/layout/size
 import /prism/compose/material3/button
 import /prism/compose/material3/text
-import /prism/compose/runtime/effects
 import /prism/compose/runtime/remember
 import /prism/compose/runtime/state
+import /prism/compose/ui/dp
 import /prism/compose/ui/modifier
+import /prism/compose/ui/run_app
 import /prism/core
+
+class SavedModifier(val value: Modifier)
+
 compose fun Screen() {
-    val saved = remember { mutableStateOf(Modifier) }
-    Button(onClick = { saved.value = Modifier.clickable { println("x") } }) { Text("make") }
+    val saved = remember { mutableStateOf(SavedModifier(Modifier)) }
+    Column {
+        Box(modifier = saved.value.value.size(20.dp)) {}
+        Button(onClick = { saved.value = SavedModifier(Modifier.clickable { println("x") }) }) {
+            Text("make")
+        }
+    }
 }
-compose fun Keep(saved: MutableState<Modifier>) {
-    val m = Modifier.clickable { println("x") }
-    SideEffect { saved.value = m }
+
+fun main() {
+    runApp(width = 400, height = 300) { Screen() }
 }
