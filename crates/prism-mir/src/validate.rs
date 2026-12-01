@@ -162,9 +162,9 @@ impl Validator<'_> {
             if body
                 .capture_modes
                 .iter()
-                .any(|m| matches!(m, CaptureMode::Owned | CaptureMode::Pointer))
+                .any(|m| matches!(m, CaptureMode::Owned))
             {
-                self.report("a try body owns or pointer-captures a local".to_string());
+                self.report("a try body owns a local".to_string());
             }
         } else if body.try_result_type.is_some() || body.try_return_type.is_some() {
             self.report("try_result_type or try_return_type outside a try body".to_string());
@@ -1559,9 +1559,7 @@ impl Validator<'_> {
                 let found: Vec<Option<Type>> = captures
                     .iter()
                     .map(|capture| match capture {
-                        Capture::Borrowed(place) | Capture::Pointer(place) => {
-                            self.place_type(place, at)
-                        }
+                        Capture::Borrowed(place) => self.place_type(place, at),
                         Capture::Owned(operand) => self.operand_type(operand, at),
                     })
                     .collect();
@@ -1582,20 +1580,9 @@ impl Validator<'_> {
                                 }
                             }
                             if self.file.phase == MirPhase::Elaborated {
-                                // A pointer capture's mode is `Pointer` (D7 of
-                                // `composable-arguments-outlive`).
-                                let expected = match capture {
-                                    Capture::Pointer(_) => CaptureMode::Pointer,
-                                    _ if capture.is_owned() => CaptureMode::Owned,
-                                    _ => CaptureMode::Shared,
-                                };
-                                let owned = closure.capture_modes.get(index).is_some_and(|mode| {
-                                    matches!(mode, CaptureMode::Owned | CaptureMode::Pointer)
-                                });
-                                let matches = match expected {
-                                    CaptureMode::Shared => !owned,
-                                    mode => closure.capture_modes.get(index) == Some(&mode),
-                                };
+                                let owned =
+                                    closure.capture_modes.get(index) == Some(&CaptureMode::Owned);
+                                let matches = owned == capture.is_owned();
                                 if !matches {
                                     self.report(format!(
                                         "{} capture {} is {} but its mode says otherwise",
@@ -1895,9 +1882,7 @@ fn used_by_rvalue(rvalue: &Rvalue, used: &mut Vec<LocalId>) {
         Rvalue::Closure { captures, .. } => {
             for capture in captures {
                 match capture {
-                    Capture::Borrowed(place) | Capture::Pointer(place) => {
-                        used_by_place(place, used)
-                    }
+                    Capture::Borrowed(place) => used_by_place(place, used),
                     Capture::Owned(operand) => used_by_operand(operand, used),
                 }
             }

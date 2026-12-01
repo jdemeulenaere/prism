@@ -532,7 +532,6 @@ impl Printer<'_> {
                                 CaptureMode::Borrowed => "borrow",
                                 CaptureMode::Moved => "move",
                                 CaptureMode::Copied => "copy",
-                                CaptureMode::Pointer => "pointer",
                                 CaptureMode::Share => "share",
                                 CaptureMode::Cell => "cell",
                             };

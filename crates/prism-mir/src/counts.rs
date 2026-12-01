@@ -62,9 +62,9 @@ pub enum ClosurePlace {
     /// Part closure (D11 of `shared-function-values`, D-024): allocated directly on the heap
     /// with `PART_BIT` and `PART_FLAG` set, capture 0 being its uncounted owner reference.
     Part,
-    /// At least one `Owned` or `Pointer` capture, and every capture is describable by the
-    /// closure table's records: built in the frame, promoted on share. `counts` is `true`
-    /// when at least one capture owns a counted value that must be released on discard.
+    /// At least one `Owned` capture, and every capture is describable by the closure table's
+    /// records: built in the frame, promoted on share. `counts` is `true` when at least one
+    /// capture owns a counted value that must be released on discard.
     Described { counts: bool },
     /// At least one capture cannot be described by the closure table's records (a single-owner
     /// value, an enum, a tagged nullable, etc.): allocated directly on the heap at construction.
@@ -126,12 +126,8 @@ pub fn closure_place(file: &MirFile, id: BodyId) -> ClosurePlace {
     if closure.capture_count == 0 {
         return ClosurePlace::Static;
     }
-    let held = (0..closure.capture_count).any(|index| {
-        matches!(
-            closure.capture_modes.get(index),
-            Some(CaptureMode::Owned | CaptureMode::Pointer)
-        )
-    });
+    let held = (0..closure.capture_count)
+        .any(|index| matches!(closure.capture_modes.get(index), Some(CaptureMode::Owned)));
     if !held {
         return ClosurePlace::Borrowing;
     }
@@ -298,9 +294,6 @@ pub fn classify_closure_locals(file: &MirFile, body: &Body) -> Vec<FrameClosureK
                                         };
                                         flags[of.local.0 as usize] |= bit;
                                     }
-                                    Capture::Pointer(of) => {
-                                        flags[of.local.0 as usize] |= BORROWED;
-                                    }
                                 }
                             }
                         }
@@ -456,15 +449,13 @@ pub fn follows_conventions(callee: &Callee) -> bool {
     )
 }
 
-/// Whether external `name`'s argument at `index` is a function value lent to the runtime entry:
-/// the Group-2 `@Keeper` / `@DrivesComposition` composable-content entries
-/// (`prism_compose_start_composable`, `prism_compose_set_composable`, `prism_ui_run_app`'s
-/// `content`), which take ownership via `FunctionValue::share_for_keeper`, the Group-5
-/// handler/effect/toolkit registration entries (`prism_compose_side_effect`,
-/// `prism_ui_register_*`, `prism_ui_run_app`'s `elementMeasurer` and `listMaker`), which take
-/// ownership via a promoting `FunctionValue::share` (or match an existing handler by word),
-/// and `prism_ui_set_modifier`, which borrows the `Modifier` object and retains a share only
-/// when the node's modifier changes.
+/// Whether external `name`'s argument at `index` is a function value or modifier lent to the
+/// runtime entry: the composable-content entries (`prism_compose_start_composable`,
+/// `prism_compose_set_composable`, `prism_ui_run_app`'s `content`), handler/effect/toolkit
+/// registration entries (`prism_compose_side_effect`, `prism_ui_register_*`, `prism_ui_run_app`'s
+/// `elementMeasurer` and `listMaker`), which take ownership via a promoting `FunctionValue::share`
+/// (or match an existing handler by word), and `prism_ui_set_modifier`, which borrows the
+/// `Modifier` object and retains a share only when the node's modifier changes.
 #[inline]
 pub fn external_lent_argument(name: &str, index: usize) -> bool {
     matches!(
@@ -1932,7 +1923,7 @@ fn scan_into(
                         for capture in captures {
                             match capture {
                                 Capture::Owned(operand) => tally_operand(locals, operand),
-                                Capture::Borrowed(of) | Capture::Pointer(of) => {
+                                Capture::Borrowed(of) => {
                                     let of_info = &mut locals[of.local.0 as usize];
                                     of_info.total += 1;
                                     of_info.flags |= FLAG_EXPOSED | FLAG_BORROWED;
@@ -3940,7 +3931,7 @@ fn alias_roots(body: &Body, lent: &[bool], known_exposed: &[bool]) -> (Vec<u32>,
                 }
                 Rvalue::Closure { captures, .. } => {
                     for capture in captures {
-                        if let Capture::Borrowed(of) | Capture::Pointer(of) = capture {
+                        if let Capture::Borrowed(of) = capture {
                             blocked[of.local.0 as usize] = true;
                         }
                     }
@@ -4821,7 +4812,7 @@ fn visit_rvalue(rvalue: &Rvalue, mut visit: impl FnMut(LocalId, Touch)) {
             for capture in captures {
                 match capture {
                     Capture::Owned(operand) => visit_operand(operand, &mut visit),
-                    Capture::Borrowed(place) | Capture::Pointer(place) => {
+                    Capture::Borrowed(place) => {
                         visit(place.local, Touch::Use);
                     }
                 }
@@ -5145,7 +5136,7 @@ impl Checker<'_> {
             Rvalue::Closure { captures, .. } => {
                 for capture in captures {
                     match capture {
-                        Capture::Borrowed(place) | Capture::Pointer(place) => {
+                        Capture::Borrowed(place) => {
                             self.collect_place_aliases(state, place, true, &mut result);
                         }
                         Capture::Owned(operand) => {
@@ -5939,21 +5930,20 @@ fn simply_stable(
     ) {
         return false;
     }
-    let exposed = body.blocks.iter().any(|(_, data)| {
-        matches!(
-            &data.terminator.kind,
-            TerminatorKind::ProtectedCall {
-                captures,
-                result_slot,
-                return_slot,
-                ..
-            } if captures.iter().any(|place| place.local == root)
-                || *result_slot == Some(root)
-                || *return_slot == Some(root)
-        ) || data
-            .statements
-            .iter()
-            .any(|statement| match &statement.kind {
+    let exposed =
+        body.blocks.iter().any(|(_, data)| {
+            matches!(
+                &data.terminator.kind,
+                TerminatorKind::ProtectedCall {
+                    captures,
+                    result_slot,
+                    return_slot,
+                    ..
+                } if captures.iter().any(|place| place.local == root)
+                    || *result_slot == Some(root)
+                    || *return_slot == Some(root)
+            ) || data.statements.iter().any(|statement| {
+                match &statement.kind {
                 StatementKind::Assign(_, rvalue) => match &**rvalue {
                     Rvalue::Borrow {
                         mutable: true,
@@ -5961,14 +5951,14 @@ fn simply_stable(
                         ..
                     } => place.local == root,
                     Rvalue::Closure { captures, .. } => captures.iter().any(|capture| {
-                        matches!(capture, Capture::Borrowed(place) | Capture::Pointer(place)
-                        if place.local == root)
+                        matches!(capture, Capture::Borrowed(place) if place.local == root)
                     }),
                     _ => false,
                 },
                 _ => false,
+            }
             })
-    });
+        });
     if exposed {
         return false;
     }

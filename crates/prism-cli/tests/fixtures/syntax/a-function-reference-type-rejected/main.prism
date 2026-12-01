@@ -1,0 +1,7 @@
+// expect: E2001
+class Scope
+
+fun f(onClick: &() -> Unit) {}
+fun g(p: &(Scope.(Int) -> Int)) {}
+fun h(m: &mut () -> Unit) {}
+fun k(c: &@Composable () -> Unit) {}

@@ -99,7 +99,7 @@ compose fun main::Counter(): Unit @15:1
               temporary: Int @17:91
                 literal 8: Int @17:91
         argument horizontalAlignment: default
-        argument content: closure compose (%1 this) captures [share %0 *c] (owning: kept by the composition here @17:98): @Composable ColumnScope.() -> Unit @17:98
+        argument content: closure compose (%1 this) captures [share %0 *c] (owning): @Composable ColumnScope.() -> Unit @17:98
           block: Unit @18:9
             expression @18:9
               call compose prism/compose/material3/text::Text: Unit @18:9

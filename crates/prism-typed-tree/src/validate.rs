@@ -1294,25 +1294,6 @@ impl Validator<'_> {
                             format!("closure {} moves the path '{}' out alone", id.0, path);
                         self.report(message);
                     }
-                    // A pointer is taken only by a closure the composition keeps, or owns as
-                    // its content (D7 and D13 of `composable-arguments-outlive`).
-                    if capture.mode == CaptureMode::Pointer {
-                        let kept = matches!(
-                            ownership_reason,
-                            Some(crate::tree::OwnershipReason {
-                                kind: crate::tree::OwnershipReasonKind::KeptByComposition
-                                    | crate::tree::OwnershipReasonKind::ContentOfComposition,
-                                ..
-                            })
-                        );
-                        if !kept {
-                            let message = format!(
-                                "closure {} captures '{}' as a pointer, but the composition does not keep it",
-                                id.0, path
-                            );
-                            self.report(message);
-                        }
-                    }
                     // A share is of an `Rc` (D4 of `shared-references`) or of a class value (D4
                     // of `classes`).
                     if capture.mode == CaptureMode::Share
@@ -1340,10 +1321,7 @@ impl Validator<'_> {
                         }
                     }
                     let widens = capture.mode.is_owned()
-                        && !matches!(
-                            capture.mode,
-                            CaptureMode::Pointer | CaptureMode::Share | CaptureMode::Cell
-                        )
+                        && !matches!(capture.mode, CaptureMode::Share | CaptureMode::Cell)
                         && capture.projections.is_empty();
                     if capture.widened.is_some() && !widens {
                         let message = format!(

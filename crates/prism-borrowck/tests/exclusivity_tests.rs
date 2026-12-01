@@ -301,37 +301,34 @@ E5003 cannot borrow 's' as mutable because it is also borrowed as shared @2:43 m
     passes("fun f(s: String): String { val t = \"$s$s\"; return s + t }\n");
 }
 
-/// D13 of `composable-arguments-outlive`: a composition keeps what its content borrows borrowed
-/// while it is used, through `setContent` too, and storing it is `E5007`; a keeper returned
-/// from a function is tied to the arguments that hold borrows.
+/// D7 of `shared-function-values`: `CaptureMode::Pointer` is gone, so a composition's content
+/// is an owning closure like any other: capturing a single-owner struct moves it into the
+/// closure (`E5001` on a later use), capturing a shared state shares it, and storing the
+/// composition holds no borrows of the caller.
 #[test]
 fn compositions_keep_what_their_content_borrows() {
-    // The borrowed value is a single-owner struct: a state is a shared object, which the
-    // content captures by sharing (`state-objects` D8).
     let moved = rendered(
         "struct Counter(val n: Int, val name: String)\n\
          fun consume(s: Counter) {}\n\
          fun show(s: &Counter) { println(s.name) }\n\
          fun main() { val s = Counter(0, \"c\"); val c = composition { show(s) }; consume(s); println(c.recompose()) }\n",
     );
-    assert!(moved.starts_with("E5005 "), "{}", moved);
-    assert!(moved.contains("the closure captures 's' here"), "{}", moved);
+    assert!(moved.starts_with("E5001 "), "{}", moved);
+    assert!(moved.contains("value moved into closure here"), "{}", moved);
     let replaced = rendered(
         "struct Counter(val n: Int, val name: String)\n\
          fun consume(s: Counter) {}\n\
          fun show(s: &Counter) { println(s.name) }\n\
          fun main() { val c = composition { }; val s = Counter(0, \"c\"); c.setContent { show(s) }; consume(s); println(c.recompose()) }\n",
     );
-    assert!(replaced.starts_with("E5005 "), "{}", replaced);
-    let stored = rendered(
+    assert!(replaced.starts_with("E5001 "), "{}", replaced);
+    // The composition owns `s` inside its content closure, so storing it holds no borrows.
+    passes(
         "struct Counter(val n: Int, val name: String)\n\
          struct App { val c: Composition }\n\
          fun show(s: &Counter) { println(s.name) }\n\
          fun main() { val s = Counter(0, \"c\"); val app = App(composition { show(s) }) }\n",
     );
-    assert!(stored.starts_with("E5007 "), "{}", stored);
-    // A state is a shared object, captured by share (Reconciliation Finding 1 of
-    // `shared-function-values`), so storing a composition over it holds no borrow.
     passes(
         "struct App { val c: Composition }\n\
          fun main() { val s = mutableStateOf(0); val app = App(composition { println(s.value) }) }\n",
@@ -340,7 +337,6 @@ fn compositions_keep_what_their_content_borrows() {
         "fun wrap(content: compose () -> Unit): Composition = composition(content)\n\
          fun main() { val s = mutableStateOf(1); val c = wrap { println(s.value) }; s.value = 2; println(c.recompose()) }\n",
     );
-    // Without a later use of the composition, the state is free to move.
     passes(
         "fun consume(s: MutableState<Int>) {}\n\
          fun main() { val s = mutableStateOf(0); val c = composition { println(s.value) }; consume(s) }\n",

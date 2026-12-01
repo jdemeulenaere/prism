@@ -9,7 +9,7 @@
 use crate::flow::FlowFacts;
 use prism_ast::Span;
 use prism_typed_tree::{
-    Arena, Body, BodyId, Capture, CaptureMode, DeclarationPath, Expression, ExpressionId,
+    Arena, Body, BodyId, Callee, Capture, CaptureMode, DeclarationPath, Expression, ExpressionId,
     ExpressionKind, Item, Local, LocalId, Statement, StatementId, StatementKind, Type,
 };
 use std::collections::{HashMap, HashSet};
@@ -40,6 +40,9 @@ pub(crate) struct BodyBuilder {
     /// The number of closures opened in the body, so that a body without any skips deciding
     /// captures.
     opened_closures: usize,
+    /// Whether the body contains a non-builtin composable call, so that a body without any skips
+    /// deciding argument durability (`durability.rs`).
+    has_composable_calls: bool,
     /// The element places reached through a shared `get` returning a borrow, by their
     /// dereference node, which a write switches to the `mut` `get` (D9 of
     /// `operator-conventions`).
@@ -107,6 +110,7 @@ impl BodyBuilder {
             loops: Vec::new(),
             loop_jumps: Vec::new(),
             opened_closures: 0,
+            has_composable_calls: false,
             accessor_places: HashMap::new(),
             accessor_index_spans: HashSet::new(),
             property_read_spans: HashSet::new(),
@@ -119,12 +123,22 @@ impl BodyBuilder {
 
     /// Adds an expression node.
     pub(crate) fn add(&mut self, kind: ExpressionKind, ty: Type, span: Span) -> ExpressionId {
+        if let ExpressionKind::Call(call) = &kind {
+            if call.is_compose && !matches!(call.callee, Callee::Builtin(_)) {
+                self.has_composable_calls = true;
+            }
+        }
         self.body.expressions.alloc(Expression { kind, ty, span })
     }
 
     /// Replaces node `id`, keeping its id: a node that a parent wraps or joins becomes the
     /// parent (D3).
     pub(crate) fn replace(&mut self, id: ExpressionId, kind: ExpressionKind, ty: Type, span: Span) {
+        if let ExpressionKind::Call(call) = &kind {
+            if call.is_compose && !matches!(call.callee, Callee::Builtin(_)) {
+                self.has_composable_calls = true;
+            }
+        }
         self.body.expressions[id] = Expression { kind, ty, span };
     }
 
@@ -193,6 +207,11 @@ impl BodyBuilder {
     /// Whether the body has a closure.
     pub(crate) fn has_closures(&self) -> bool {
         self.opened_closures > 0
+    }
+
+    /// Whether the body contains a non-builtin composable call.
+    pub(crate) fn has_composable_calls(&self) -> bool {
+        self.has_composable_calls
     }
 
     /// Whether the current point is inside a closure of the body.

@@ -28,14 +28,8 @@ define_id!(
 pub enum LoanKind {
     /// An `Rvalue::Borrow`, with its origin.
     Borrow(BorrowOrigin),
-    /// Capture `index` of a value of the closure `closure`: a borrowed capture, or, when
-    /// `pointer`, a pointer capture, a shared borrow the closure value holds (D7 of
-    /// `composable-arguments-outlive`).
-    Capture {
-        closure: BodyId,
-        index: usize,
-        pointer: bool,
-    },
+    /// Capture `index` of a value of the borrowing closure `closure`.
+    Capture { closure: BodyId, index: usize },
     /// A value the composition keeps for a call, which the reference [`Rvalue::Keep`] gives
     /// borrows for the rest of the body (D4 and D12 of `composable-arguments-outlive`): never
     /// ended by a storage end, so only returning or storing a value that holds it is an error.
@@ -119,16 +113,14 @@ pub(crate) struct TryLoanSummary {
 }
 
 /// Whether an out-slot (`WriteOut` / `result_slot` / `return_slot`) of type `ty` can export loans
-/// out of an outlined `BodyOwner::Try` body: any loan-receiving type (`&T`, `&mut T`, `&F`,
-/// `@Keeper`, nullables/boxes thereof) plus `@Composable` function values inside a `@Composable`
-/// context (whose caller-passed inputs must still be tracked by `escapes.rs`).
+/// out of an outlined `BodyOwner::Try` body: any loan-receiving type (`&T`, `&mut T`, `@Keeper`,
+/// and nullables/boxes thereof).
 pub(crate) fn try_out_slot_exports_loans(
     file: &MirFile,
-    body: &prism_mir::Body,
+    _body: &prism_mir::Body,
     ty: &prism_typed_tree::Type,
 ) -> bool {
     places::receives_written_loans(ty, &file.types)
-        || (places::in_composable_context(file, body) && places::contains_composable_function(ty))
 }
 
 impl BorrowSet {
@@ -155,18 +147,14 @@ impl BorrowSet {
                 carriers.push(local);
             }
             // An argument or capture holds a borrow input only when it is a reference, a keeper
-            // (`@Keeper`), an inline parameter of an `inline fun` (`shared-function-values` D4),
-            // a `@Composable` function parameter/capture in a `@Composable` context (including
-            // nested non-composable closures and default-argument generators, until Group 7
-            // removes `CaptureMode::Pointer` and durable `&T` captures in composable lambdas), or
+            // (`@Keeper`), an inline parameter of an `inline fun` (`shared-function-values` D4), or
             // a function parameter whose return type contains a reference (for `returns.rs`
             // `E5009`). Every other function parameter is an owning closure with no caller borrow.
             if matches!(declaration.kind, LocalKind::Argument | LocalKind::Capture)
                 && (places::is_input_borrow(&declaration.ty)
                     || places::contains_keeper(&declaration.ty, &file.types)
                     || declaration.is_inline_parameter
-                    || function_returns_reference(&declaration.ty)
-                    || places::is_composable_fn_input(file, body, declaration))
+                    || function_returns_reference(&declaration.ty))
             {
                 input_index[local.index()] = Some(inputs.len());
                 inputs.push(local);
@@ -258,17 +246,13 @@ impl BorrowSet {
                         body: closure,
                         captures,
                     } => {
-                        // Only borrowed and pointer captures are loans; an owned one is an operand
-                        // (D2 of `escaping-closures`).
+                        // Only borrowed captures are loans; an owned one is an operand.
                         let modes = &file.bodies[*closure].capture_modes;
                         for (capture, place) in captures.iter().enumerate() {
-                            let (place, pointer) = match place {
-                                prism_mir::Capture::Borrowed(place) => (place, false),
-                                prism_mir::Capture::Pointer(place) => (place, true),
-                                prism_mir::Capture::Owned(_) => continue,
+                            let prism_mir::Capture::Borrowed(place) = place else {
+                                continue;
                             };
-                            let mutable =
-                                !pointer && modes.get(capture) == Some(&CaptureMode::Mutable);
+                            let mutable = modes.get(capture) == Some(&CaptureMode::Mutable);
                             let (restricted, mutable) = restricted(place, mutable);
                             let id = loans.alloc(Loan {
                                 place: restricted,
@@ -278,7 +262,6 @@ impl BorrowSet {
                                 kind: LoanKind::Capture {
                                     closure: *closure,
                                     index: capture,
-                                    pointer,
                                 },
                                 of_reference: is_reference(place),
                             });
@@ -312,7 +295,6 @@ impl BorrowSet {
                                 kind: LoanKind::Capture {
                                     closure: *callee,
                                     index: capture,
-                                    pointer: false,
                                 },
                                 of_reference: is_reference(place),
                             });
@@ -515,17 +497,7 @@ inline fun run(f: () -> Int): Int = f()
             } => closure,
             other => panic!("not a capture: {:?}", other),
         };
-        assert_eq!(
-            found,
-            vec![(
-                LoanKind::Capture {
-                    closure,
-                    index: 0,
-                    pointer: false
-                },
-                true
-            )]
-        );
+        assert_eq!(found, vec![(LoanKind::Capture { closure, index: 0 }, true)]);
         // The capture of the guarded field `u.inner` is tied to its access by a second loan.
         assert_eq!(set.inputs, vec![LocalId(1)]);
         assert_eq!(set.item_count(), 3);

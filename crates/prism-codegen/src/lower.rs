@@ -2508,11 +2508,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                         self.operand(operand, span)?
                     }
                 }
-                // A pointer capture is the address of its durable place (D7 of
-                // `composable-arguments-outlive`), as a borrowed capture's is.
-                Capture::Borrowed(captured) | Capture::Pointer(captured) => {
-                    Lowered::Scalar(self.address(captured)?)
-                }
+                Capture::Borrowed(captured) => Lowered::Scalar(self.address(captured)?),
             });
         }
         for (index, local) in frame_moves {
@@ -5767,16 +5763,14 @@ fn borrowed_locals(body: &Body) -> Vec<bool> {
             if let StatementKind::Assign(_, rvalue) = &statement.kind {
                 match rvalue.as_ref() {
                     Rvalue::Borrow { place, .. } => take_address(place),
-                    // A borrowed or pointer capture's address is taken. A copied one is read
-                    // from memory too: a closure copying many locals defined along a long chain
-                    // of blocks would otherwise make Cranelift's SSA construction walk the
-                    // chain once per local, quadratic in the body (`lambda-captures` of
-                    // `compile_timing`).
+                    // A borrowed capture's address is taken. A copied one is read from memory too:
+                    // a closure copying many locals defined along a long chain of blocks would
+                    // otherwise make Cranelift's SSA construction walk the chain once per local,
+                    // quadratic in the body (`lambda-captures` of `compile_timing`).
                     Rvalue::Closure { captures, .. } => {
                         for capture in captures {
                             match capture {
                                 Capture::Borrowed(place)
-                                | Capture::Pointer(place)
                                 | Capture::Owned(Operand::Copy(place, _)) => take_address(place),
                                 Capture::Owned(_) => {}
                             }

@@ -359,12 +359,6 @@ fn rvalue_events(
                         continue;
                     }
                     prism_mir::Capture::Borrowed(place) => place,
-                    // A pointer capture is a shared borrow of its place held by the closure (D7
-                    // of `composable-arguments-outlive`).
-                    prism_mir::Capture::Pointer(place) => {
-                        access(events, place, AccessKind::SharedBorrow, span);
-                        continue;
-                    }
                 };
                 let kind = match modes.get(index) {
                     Some(prism_mir::CaptureMode::Mutable) => AccessKind::MutableBorrow,
@@ -584,28 +578,6 @@ impl Checker<'_, '_> {
         let mut related = Vec::new();
         let mut helps = Vec::new();
         let mut notes = Vec::new();
-        // A pointer capture keeps its place borrowed while what keeps the closure, such as a
-        // composition, is used (D13 of `composable-arguments-outlive`).
-        if let LoanKind::Capture {
-            closure,
-            index,
-            pointer: true,
-        } = loan.kind
-        {
-            let captured = places::quoted(
-                &self.file.bodies[closure].locals
-                    [LocalId((self.file.bodies[closure].argument_count + 1 + index) as u32)]
-                .name,
-            );
-            notes.push(format!(
-                "a composition holds what its content borrows: the content's capture of {} keeps {} borrowed while the composition is used",
-                captured, captured
-            ));
-            helps.push(format!(
-                "declare {} before the composition, so that it outlives the composition's last use, or remember it in the composition's content",
-                captured
-            ));
-        }
         let (kind_of_error, primary) = match kind {
             // The end of a field access, with a borrow through it still in use (D7 of
             // `mutable-fields-through-references`).
@@ -773,11 +745,7 @@ impl Checker<'_, '_> {
         );
         let both_mutable = kind == AccessKind::MutableBorrow && loan.mutable;
         match loan.kind {
-            LoanKind::Capture {
-                closure,
-                index,
-                pointer,
-            } => {
+            LoanKind::Capture { closure, index } => {
                 let captured = self.file.bodies[closure].locals
                     [LocalId((self.file.bodies[closure].argument_count + 1 + index) as u32)]
                 .name
@@ -785,9 +753,7 @@ impl Checker<'_, '_> {
                 let captured = places::quoted(&captured);
                 related.push(Label {
                     span: loan.span,
-                    message: if pointer {
-                        format!("the closure captures {} here", captured)
-                    } else if loan.mutable {
+                    message: if loan.mutable {
                         format!("closure borrows {} mutably here", captured)
                     } else {
                         format!("closure borrows {} here", captured)

@@ -314,8 +314,8 @@ pub unsafe extern "C" fn prism_ui_parent_data(result: *mut ParentDataMirror, nod
 /// # Safety
 ///
 /// `title` must be the address of a place holding a live string, `content` a live
-/// `compose () -> Unit` function value lent to this call (taken via
-/// [`FunctionValue::share_for_keeper`]), and `element_measurer` a function value that outlives
+/// `compose () -> Unit` function value lent to this call (taken as an owned share via
+/// [`FunctionValue::share`]), and `element_measurer` a function value that outlives
 /// the call.
 #[no_mangle]
 pub unsafe extern "C" fn prism_ui_run_app(
@@ -328,7 +328,7 @@ pub unsafe extern "C" fn prism_ui_run_app(
 ) {
     let width = i64::from(width);
     let height = i64::from(height);
-    let content = prism_runtime::FunctionValue::share_for_keeper(content);
+    let content = prism_runtime::FunctionValue::from_reference(content).share();
     let content = prism_compose::RootContent::Composable(content);
     // Held for the call, owning a share: the app releases the registration when it ends.
     let element_measurer_fn =

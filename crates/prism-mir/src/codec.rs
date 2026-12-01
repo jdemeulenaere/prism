@@ -1159,51 +1159,17 @@ impl Codec for OwnershipReason {
     fn encode(&self, encoder: &mut Encoder) {
         let OwnershipReason { span, kind } = self;
         span.encode(encoder);
+        // Tags 0..=14 were retired by `shared-function-values`.
         match kind {
-            OwnershipReasonKind::Returned => encoder.u8(0),
-            OwnershipReasonKind::TopLevelValue => encoder.u8(1),
-            OwnershipReasonKind::StoredInField => encoder.u8(2),
-            OwnershipReasonKind::StoredInPayload => encoder.u8(3),
-            OwnershipReasonKind::StoredInBox => encoder.u8(4),
-            OwnershipReasonKind::WrittenThroughReference => encoder.u8(5),
-            OwnershipReasonKind::AssignedToCapturedVariable => encoder.u8(6),
-            OwnershipReasonKind::PassedToGenericParameter => encoder.u8(7),
-            // Tag 8 was `PassedToEscapingParameter`, retired by `shared-function-values`.
-            OwnershipReasonKind::CapturedByOwningClosure => encoder.u8(9),
-            OwnershipReasonKind::StoredOutsideBlock { name } => {
-                encoder.u8(10);
-                name.encode(encoder);
-            }
-            OwnershipReasonKind::StoredInState => encoder.u8(11),
             OwnershipReasonKind::ObjectExpression => encoder.u8(15),
             OwnershipReasonKind::NotInlineArgument => encoder.u8(16),
-            OwnershipReasonKind::KeptByComposition => encoder.u8(12),
-            OwnershipReasonKind::ContentOfComposition => encoder.u8(14),
-            OwnershipReasonKind::StoredInShare => encoder.u8(13),
         }
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
         let span = decoder.decode()?;
         let kind = match decoder.u8()? {
-            0 => OwnershipReasonKind::Returned,
-            1 => OwnershipReasonKind::TopLevelValue,
-            2 => OwnershipReasonKind::StoredInField,
-            3 => OwnershipReasonKind::StoredInPayload,
-            4 => OwnershipReasonKind::StoredInBox,
-            5 => OwnershipReasonKind::WrittenThroughReference,
-            6 => OwnershipReasonKind::AssignedToCapturedVariable,
-            7 => OwnershipReasonKind::PassedToGenericParameter,
-            // Tag 8 was `PassedToEscapingParameter`, retired by `shared-function-values`.
-            9 => OwnershipReasonKind::CapturedByOwningClosure,
-            10 => OwnershipReasonKind::StoredOutsideBlock {
-                name: decoder.decode()?,
-            },
-            11 => OwnershipReasonKind::StoredInState,
             15 => OwnershipReasonKind::ObjectExpression,
             16 => OwnershipReasonKind::NotInlineArgument,
-            12 => OwnershipReasonKind::KeptByComposition,
-            14 => OwnershipReasonKind::ContentOfComposition,
-            13 => OwnershipReasonKind::StoredInShare,
             _ => return None,
         };
         Some(OwnershipReason { span, kind })
@@ -1353,7 +1319,7 @@ impl Codec for CaptureMode {
             CaptureMode::Shared => 0,
             CaptureMode::Mutable => 1,
             CaptureMode::Owned => 2,
-            CaptureMode::Pointer => 3,
+            // Tag 3 was `CaptureMode::Pointer`, retired by `shared-function-values`.
         });
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -1361,7 +1327,6 @@ impl Codec for CaptureMode {
             0 => CaptureMode::Shared,
             1 => CaptureMode::Mutable,
             2 => CaptureMode::Owned,
-            3 => CaptureMode::Pointer,
             _ => return None,
         })
     }
@@ -1703,18 +1668,13 @@ impl Codec for Capture {
             Capture::Owned(operand) => {
                 encoder.u8(1);
                 operand.encode(encoder);
-            }
-            Capture::Pointer(place) => {
-                encoder.u8(2);
-                place.encode(encoder);
-            }
+            } // Tag 2 was `Capture::Pointer`, retired by `shared-function-values`.
         }
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
         Some(match decoder.u8()? {
             0 => Capture::Borrowed(decoder.decode()?),
             1 => Capture::Owned(decoder.decode()?),
-            2 => Capture::Pointer(decoder.decode()?),
             _ => return None,
         })
     }

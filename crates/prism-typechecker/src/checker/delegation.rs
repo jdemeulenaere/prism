@@ -1821,26 +1821,21 @@ impl TypeChecker {
         self.in_function = prev_in_func;
 
         let default_inputs = vec![prism_ast::DefaultInputs::ALL; parameters.len()];
-        self.finish_body_item(
-            previous,
-            crate::captures::BodyKind::Function,
-            false,
-            |body| {
-                Item::Function(FunctionItem {
-                    path,
-                    visibility,
-                    is_compose: false,
-                    explicit_groups: false,
-                    type_parameters: Vec::new(),
-                    receiver: Some((ReceiverMode::Consuming, this_ty)),
-                    context: None,
-                    parameters,
-                    default_inputs,
-                    return_type,
-                    body,
-                    span: item_span,
-                })
-            },
-        )
+        self.finish_body_item(previous, false, |body| {
+            Item::Function(FunctionItem {
+                path,
+                visibility,
+                is_compose: false,
+                explicit_groups: false,
+                type_parameters: Vec::new(),
+                receiver: Some((ReceiverMode::Consuming, this_ty)),
+                context: None,
+                parameters,
+                default_inputs,
+                return_type,
+                body,
+                span: item_span,
+            })
+        })
     }
 }

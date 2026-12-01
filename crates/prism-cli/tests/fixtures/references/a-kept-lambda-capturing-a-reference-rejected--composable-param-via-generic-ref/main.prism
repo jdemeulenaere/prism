@@ -1,4 +1,6 @@
-// expect: E5007
+// expect: ok
+// After `shared-function-values` deleted `CaptureMode::Pointer`, `@Composable () -> Unit`
+// parameters are shared owning closures holding no borrows and may be cloned, boxed, and stored.
 import /prism/compose/runtime/effects
 import /prism/compose/runtime/remember
 import /prism/core

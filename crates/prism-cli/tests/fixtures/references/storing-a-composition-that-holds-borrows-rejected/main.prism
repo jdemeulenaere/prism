@@ -1,4 +1,8 @@
-// expect: E5007
+// expect: ok
+// run: 0
+// After `shared-function-values` deleted `CaptureMode::Pointer`, a composition's content is an
+// owning closure that moves `s` into itself rather than holding a borrow of `main`, so storing
+// the composition in `App` is safe and frees everything cleanly.
 import /prism/compose/runtime/composition
 import /prism/core
 

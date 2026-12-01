@@ -9,7 +9,7 @@ use super::declarations::declared_default_inputs;
 use super::extensions::{ContextSource, ReceiverKey};
 use super::{operator_declarations, Origin, TypeChecker, THIS};
 use crate::builder::BodyBuilder;
-use crate::captures::{decide_captures, BodyKind};
+use crate::captures::decide_captures;
 use crate::error::{MissingImplicitParameter, TypeError};
 use crate::scope::{DetachedLocals, Mutability, SymbolKind};
 use crate::types::{NominalId, Type, TypeRelations};
@@ -317,35 +317,32 @@ impl TypeChecker {
 
     /// Finishes the body being built, restoring `previous`, and records it with `item`, which
     /// gets the body's id.
-    /// Before that, it decides which captures each of its closures owns (D2 of
-    /// `escaping-closures`).
+    /// Before that, it decides argument durability for composable calls and capture modes for
+    /// closures (`shared-function-values` D5).
     pub(super) fn finish_body(
         &mut self,
         previous: BodyBuilder,
-        kind: BodyKind,
         composable: bool,
         span: Span,
         item: impl FnOnce(prism_typed_tree::BodyId) -> Item,
     ) {
-        let built = self.finish_body_item(previous, kind, composable, item);
+        let built = self.finish_body_item(previous, composable, item);
         self.file.items.entry(span).or_insert(built);
     }
 
     pub(super) fn finish_body_item(
         &mut self,
         previous: BodyBuilder,
-        kind: BodyKind,
         composable: bool,
         item: impl FnOnce(prism_typed_tree::BodyId) -> Item,
     ) -> Item {
         self.report_impossible_smart_casts();
         let built = std::mem::replace(&mut self.builder, previous);
         let has_closures = built.has_closures();
+        let has_composable_calls = built.has_composable_calls();
         let mut built = built.finish();
-        // How the arguments of composables outlive them, which the captures of the closures
-        // the composition keeps follow (D6 of `composable-arguments-outlive`).
-        let durability = (composable || has_closures).then(|| {
-            let (durability, errors) = crate::durability::decide_durability(
+        if has_composable_calls {
+            let errors = crate::durability::decide_durability(
                 &mut built,
                 &self.types,
                 composable,
@@ -353,10 +350,9 @@ impl TypeChecker {
                 &self.observable_read,
             );
             self.errors.extend(errors);
-            durability
-        });
+        }
         if has_closures {
-            let errors = decide_captures(&mut built, &self.types, kind, durability.as_ref());
+            let errors = decide_captures(&mut built, &self.types);
             self.errors.extend(errors);
         }
         let body = self.file.bodies.alloc(built);
@@ -438,7 +434,7 @@ impl TypeChecker {
         let has_closures = built.has_closures();
         let mut built = built.finish();
         if has_closures {
-            let errors = decide_captures(&mut built, &self.types, BodyKind::Function, None);
+            let errors = decide_captures(&mut built, &self.types);
             self.errors.extend(errors);
         }
         let body = self.file.bodies.alloc(built);
@@ -474,7 +470,7 @@ impl TypeChecker {
         }
         self.builder.body_mut().value = Some(value);
         let path = DeclarationPath::new(self.module_path.clone(), &v.name);
-        self.finish_body(previous, BodyKind::TopLevelValue, false, v.span, |body| {
+        self.finish_body(previous, false, v.span, |body| {
             Item::Value(ValueItem {
                 path,
                 visibility: v.visibility,
@@ -1161,7 +1157,7 @@ impl TypeChecker {
             .zip(receiver_ty)
             .map(|(receiver, ty)| (receiver.mode, ty));
         let type_parameters = self.type_parameter_scope.clone();
-        self.finish_body(previous, BodyKind::Function, f.is_compose, f.span, |body| {
+        self.finish_body(previous, f.is_compose, f.span, |body| {
             Item::Function(FunctionItem {
                 path,
                 visibility: f.visibility,

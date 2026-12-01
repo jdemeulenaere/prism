@@ -57,8 +57,8 @@ pub enum BorrowErrorKind {
     /// A borrow of a guarded field, or of a place reached through one, used after the scope
     /// of its access ended (D7 of `mutable-fields-through-references`), naming the field.
     FieldAccessEnded { field: Option<String> },
-    /// `E5007`: a function value that may hold a borrow escapes; `holder` says what holds it
-    /// (D6 of `escaping-closures`).
+    /// `E5007`: a keeper or remembered value that holds a borrow escapes; `holder` says what holds
+    /// it.
     EscapingClosure { holder: EscapingHolder },
     /// `E5007`: an inline parameter of an `inline fun` used otherwise than by calling it
     /// directly or passing it directly to an inline parameter of another `inline fun`
@@ -75,35 +75,16 @@ pub enum BorrowErrorKind {
     },
 }
 
-/// What makes an escaping function value hold a borrow (D6 of `escaping-closures`).
+/// What makes an escaping keeper or remembered value hold a borrow.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EscapingHolder {
-    /// The value is the unmarked function-typed parameter itself.
-    Parameter(Option<String>),
-    /// A closure that owns the unmarked function-typed parameter.
-    ClosureOwningParameter(Option<String>),
-    /// A closure that owns a reference, or a value holding a borrow, named `name`.
-    ClosureOwningReference(Option<String>),
-    /// A closure that borrows `capture`.
-    ClosureBorrowing(Option<String>),
-    /// A closure that owns `holder`, a function value that borrows `capture`.
-    ClosureOwningBorrower {
-        holder: Option<String>,
-        capture: Option<String>,
-    },
-    /// A function value holding a borrow of `borrowed`.
-    Borrow(Option<String>),
-    /// A value holding a borrow of a value the composition keeps for a call (D12 of
-    /// `composable-arguments-outlive`).
-    Kept,
-    /// A keeper (a `Composition`, a `Modifier`) holding a borrow of `borrowed`, which made it
-    /// (D12 and D13 of `composable-arguments-outlive`).
+    /// A `@Keeper` struct holding a borrow of `borrowed`, which made it.
     Keeper {
         keeper: String,
         borrowed: Option<String>,
     },
     /// A `remember` calculation's result holding a borrow of what the calculation captures,
-    /// which the remembered slot would keep past it (D12 of `composable-arguments-outlive`).
+    /// which the remembered slot would keep past it.
     Remembered,
 }
 
@@ -213,33 +194,6 @@ impl BorrowError {
             }
             BorrowErrorKind::EscapingClosure { holder } => {
                 return match holder {
-                    EscapingHolder::Parameter(name) => {
-                        format!("the parameter {} cannot escape", quoted(name))
-                    }
-                    EscapingHolder::ClosureOwningParameter(name) => format!(
-                        "a closure that captures the parameter {} cannot escape",
-                        quoted(name)
-                    ),
-                    EscapingHolder::ClosureOwningReference(name) => format!(
-                        "a closure that captures the reference {} cannot escape",
-                        quoted(name)
-                    ),
-                    EscapingHolder::ClosureBorrowing(name) => {
-                        format!("a closure that captures {} cannot escape", quoted(name))
-                    }
-                    EscapingHolder::ClosureOwningBorrower { holder, capture } => format!(
-                        "a closure that captures {}, which borrows {}, cannot escape",
-                        quoted(holder),
-                        quoted(capture)
-                    ),
-                    EscapingHolder::Borrow(name) => format!(
-                        "a function value that holds a borrow of {} cannot escape",
-                        quoted(name)
-                    ),
-                    EscapingHolder::Kept => {
-                        "a value holding what the composition keeps for a call cannot escape"
-                            .to_string()
-                    }
                     EscapingHolder::Keeper {
                         keeper,
                         borrowed: Some(borrowed),

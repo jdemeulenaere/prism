@@ -13,6 +13,10 @@ Toolkit callback parameters MUST match Compose: `onClick: () -> Unit` (`Button`,
 - **WHEN** a headless app composes `compose fun Row(label: String, onPick: () -> Unit) { Button(onClick = onPick) { Text(label) } }` and `compose fun Screen() { val n = remember { mutableStateOf(0) }; Column { Row("add") { n.value += 1 }; Text("${n.value}") } }` under `--check-allocations`, and its script is `click button 1` and `dump`
 - **THEN** the dump holds a text node reading `1`, and the exit status is 0
 
+#### Scenario: A row's checkbox writes its item's own state
+- **WHEN** a headless app composes `struct Item { val id: Int, val title: String, val done: MutableState<Bool> }`, `compose fun ItemRow(item: &Item) { Row { Checkbox(checked = item.done.value, onCheckedChange = { item.done.value = it }); Text(item.title) } }`, and `compose fun Screen() { val items = remember { mutableStateOf(listOf(Rc(Item(1, "a", mutableStateOf(false))), Rc(Item(2, "b", mutableStateOf(false))))) }; Column { for (item in items.value) { key(item.id) { ItemRow(item) } } } }` under `--check-allocations`, and its script is `click checkbox 2` then `dump`
+- **THEN** the dump shows the second checkbox checked and the first one not, and the exit status is 0
+
 ### Requirement: Content Parameters the Composition Keeps Are Not Inline
 A composable whose content parameter the composition keeps to restart it MUST NOT be `inline fun`, since nothing is expanded at calls and a kept lambda cannot borrow its caller's frame. The Compose-`inline` composables in `/prism/compose` kept non-inline for this reason are: `Column`, `Row`, `Box`, and `Layout` (each starts a restart scope keeping `content`; `Button`, `Surface`, `runApp`, `composition`, and `setContent` are non-inline in Compose too, while `remember` and `key` are `inline`).
 
@@ -43,6 +47,18 @@ The constructor and properties of `Modifier` (`count`, `element`, `callback`, `p
 #### Scenario: A modifier stored past its callbacks rejected
 - **WHEN** a headless app's screen declares `val saved = remember { mutableStateOf(Modifier) }`, composes `Button(onClick = { saved.value = Modifier.clickable { println("x") } }) { Text("make") }` and a `Box(modifier = saved.value.size(20.dp)) { }`, under `--check-allocations`, and its script clicks the button and then the box
 - **THEN** the program is accepted, where storing a clickable modifier was `E5007`: stdout is `x`, nothing is live at exit, and the exit status is 0
+
+#### Scenario: A Copy handler shared by two nodes
+- **WHEN** a headless app composes `compose fun Two() { val c = remember { mutableStateOf(0) }; val m = Modifier.size(10.dp).clickable { c.value += 1 }; Column { Box(modifier = m) { }; Box(modifier = m) { }; Text("${c.value}") } }` and its script is `click 5 5`, `click 5 15` and `dump`
+- **THEN** the dump holds `text #4 0,20 8x20 "2"`, and the exit status is 0
+
+#### Scenario: A handler owning a String shared by two nodes
+- **WHEN** a headless app composes `compose fun Two() { val label = "x" + "y"; val m = Modifier.size(10.dp).clickable { println(label) }; Column { Box(modifier = m) { }; Box(modifier = m) { } } }` under `--check-allocations`, and its script is `click 5 5` and `click 5 15`
+- **THEN** stdout is `xy` twice, one per line, and the exit status is 0
+
+#### Scenario: A remembered clickable modifier keeps its handler
+- **WHEN** a headless app composes `compose fun Screen() { val c = remember { mutableStateOf(0) }; val m = Modifier.size(20.dp).clickable { c.value += 1 }; Column { Box(modifier = m) { }; Text("${c.value}") } }` under `--check-allocations`, and its script is `click 5 5`, `click 5 5` and `dump`
+- **THEN** the dump holds a text node reading `2`, and the exit status is 0
 
 ### Requirement: Toolkit Handler Misuse
 Constructing a `Modifier` with `clickable`, `toggleable`, or `Modifier.layout` MUST NOT require a running app or composition pass, and storing or remembering a `Modifier` past its creating group or handler MUST keep its callbacks alive until the last `Modifier` and node holding them drop, releasing replaced callbacks immediately when overwritten. Registering a text field or measure policy handler outside an active pass of the running app, or naming a released registration in a node, MUST still end the program with the corresponding `ui misuse:` diagnostic.

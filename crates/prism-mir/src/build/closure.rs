@@ -112,9 +112,6 @@ impl Builder<'_> {
             // A captured path of reference type (`*slot` for `slot: &mut &T`) may be re-pointed
             // as the place it stands for, as a `var` holding a reference is.
             let mutable = binding.mutable || (!whole && matches!(ty, Type::Reference { .. }));
-            // A pointer capture's local is the durable place it points at, which others may
-            // reach too (D7 of `composable-arguments-outlive`).
-            let pointer = capture.mode == TreeCaptureMode::Pointer;
             let local = closure.add_local(LocalDeclaration {
                 ty,
                 kind: LocalKind::Capture,
@@ -131,7 +128,7 @@ impl Builder<'_> {
             // A path through a shared reference or a share reaches memory others may reach too:
             // a write through it is a write through a shared layer (D4 of
             // `mutable-fields-through-references`, D2 of `shared-references`).
-            if pointer || crosses_shared_layer(&binding.ty, &capture.projections, self.types) {
+            if crosses_shared_layer(&binding.ty, &capture.projections, self.types) {
                 closure.shared_captures.insert(local);
             }
             if whole {
@@ -204,7 +201,6 @@ impl Builder<'_> {
                         self.record_operand_moved(&operand);
                         MirCapture::Owned(operand)
                     }
-                    TreeCaptureMode::Pointer => MirCapture::Pointer(place),
                     TreeCaptureMode::Copied => {
                         MirCapture::Owned(Operand::Copy(place, capture.span))
                     }

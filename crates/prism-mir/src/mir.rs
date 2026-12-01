@@ -485,13 +485,8 @@ pub enum CaptureMode {
     /// A mutable borrow: the closure writes the binding, writes through it, borrows it
     /// mutably, or holds a nested closure that captures it mutably.
     Mutable,
-    /// The closure owns the binding's value, moved or copied into it when it was built (D2 of
-    /// `escaping-closures`).
+    /// The closure owns the binding's value, moved, copied, or shared into it when it was built.
     Owned,
-    /// The closure holds the address of a durable place, a `Copy` word it owns, through which
-    /// its body reads and writes the place like a shared borrow's (D7 of
-    /// `composable-arguments-outlive`). Only a closure the composition keeps takes one.
-    Pointer,
 }
 
 /// A local of a body.
@@ -1019,33 +1014,29 @@ impl BitOperator {
     }
 }
 
-/// How a closure value takes one captured binding (D2 of `escaping-closures`).
+/// How a closure value takes one captured binding (D5 of `shared-function-values`).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Capture {
     /// The place of a binding the closure borrows, shared or mutably as the borrow checker
     /// infers.
     Borrowed(Place),
-    /// A move or a copy of a binding the closure owns.
+    /// A move, copy, or share of a binding the closure owns.
     Owned(Operand),
-    /// A durable place the closure holds the address of, taken where the closure is built (D7
-    /// of `composable-arguments-outlive`): the closure owns the address, a `Copy` word, and the
-    /// borrow checker sees a shared borrow of the place held by the closure value.
-    Pointer(Place),
 }
 
 impl Capture {
     /// The captured binding's place.
     pub fn place(&self) -> Option<&Place> {
         match self {
-            Capture::Borrowed(place) | Capture::Pointer(place) => Some(place),
+            Capture::Borrowed(place) => Some(place),
             Capture::Owned(Operand::Copy(place, _) | Operand::Move(place, _)) => Some(place),
             Capture::Owned(Operand::Constant(_)) => None,
         }
     }
 
-    /// Whether the closure owns the captured value: a value moved or copied in, or a pointer.
+    /// Whether the closure owns the captured value.
     pub fn is_owned(&self) -> bool {
-        matches!(self, Capture::Owned(_) | Capture::Pointer(_))
+        matches!(self, Capture::Owned(_))
     }
 }
 

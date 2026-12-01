@@ -525,7 +525,6 @@ impl Printer<'_> {
                     .enumerate()
                     .map(|(index, capture)| match (capture, modes.get(index)) {
                         (Capture::Owned(operand), _) => self.operand(operand),
-                        (Capture::Pointer(place), _) => format!("pointer {}", self.place(place)),
                         (Capture::Borrowed(place), Some(CaptureMode::Shared)) => {
                             format!("&{}", self.place(place))
                         }

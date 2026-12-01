@@ -287,14 +287,8 @@ impl<'t> LayoutTable<'t> {
                 records: Some(Vec::new()),
             });
         }
-        // A pointer capture is an address the closure owns, so its environment is never the
-        // frame's (D7 of `composable-arguments-outlive`).
-        let held = (0..closure.capture_count).any(|index| {
-            matches!(
-                closure.capture_modes.get(index),
-                Some(CaptureMode::Owned | CaptureMode::Pointer)
-            )
-        });
+        let held = (0..closure.capture_count)
+            .any(|index| matches!(closure.capture_modes.get(index), Some(CaptureMode::Owned)));
         // A borrowing closure holds one pointer per capture, in capture order: no type
         // layout lookups or sorting needed.
         if !held {

@@ -17,7 +17,6 @@ use super::bodies::{Inference, InferenceKey, PendingDecl};
 use super::extensions::{Extension, ReceiverKey};
 use super::ownership::peel_indirection;
 use super::{Origin, TypeChecker, THIS};
-use crate::captures::BodyKind;
 use crate::error::TypeError;
 use crate::scope::{Mutability, Symbol, SymbolKind};
 use crate::types::{type_from_abi, NominalId, Type, TypeDef, TypeParameter};
@@ -3205,7 +3204,7 @@ impl TypeChecker {
         } else {
             class.name_span
         };
-        self.finish_body(previous, BodyKind::Function, false, key, |body| {
+        self.finish_body(previous, false, key, |body| {
             Item::Function(FunctionItem {
                 path,
                 visibility,

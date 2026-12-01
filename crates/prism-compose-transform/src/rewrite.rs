@@ -1599,7 +1599,7 @@ pub(crate) fn renumber_locals(body: &mut Body, first: usize, by: usize) {
                         Rvalue::Closure { captures, .. } => {
                             for capture in captures {
                                 match capture {
-                                    Capture::Borrowed(p) | Capture::Pointer(p) => place(p, &shift),
+                                    Capture::Borrowed(p) => place(p, &shift),
                                     Capture::Owned(o) => operand(o, &shift),
                                 }
                             }

@@ -1926,11 +1926,6 @@ pub enum CaptureMode {
     Moved,
     /// The closure owns a copy of the binding, whose type is `Copy`.
     Copied,
-    /// The closure holds the address of the durable place at the path, taken where the closure
-    /// is built: one `Copy` word that owns nothing, through which the closure reaches the place
-    /// each time it runs (D7 of `composable-arguments-outlive`). Only a closure the composition
-    /// keeps takes one.
-    Pointer,
     /// The closure owns a share of the `Rc` at the path, taken where the closure is built: a
     /// clone of the share, one increment of its count (D4 of `shared-references`). Only a
     /// closure that owns its captures takes one, of the first `Rc` on a path it reads; the
@@ -1942,57 +1937,23 @@ pub enum CaptureMode {
 }
 
 impl CaptureMode {
-    /// Whether the closure owns what it captures: a value moved or copied in, a share, or a
-    /// pointer, a copied word.
+    /// Whether the closure owns what it captures: a value moved or copied in, a share, or a cell.
     pub fn is_owned(self) -> bool {
         !matches!(self, CaptureMode::Borrowed)
     }
 }
 
-/// Why a closure owns some of its captures (D1 of `escaping-closures`).
+/// Why a closure or object expression owns its captures.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OwnershipReason {
-    /// Where the closure's value escapes, or is stored outside a captured binding's block.
+    /// Where the closure or object expression is made.
     pub span: Span,
     pub kind: OwnershipReasonKind,
 }
 
-/// The position that makes a closure own its captures.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The form that makes a closure or object expression own its captures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OwnershipReasonKind {
-    /// The result of a function, closure or default value, or the operand of a `return`.
-    Returned,
-    /// The initializer of a top-level `val`.
-    TopLevelValue,
-    /// A field argument of a struct construction, or the value assigned to a field.
-    StoredInField,
-    /// A payload argument of an enum variant.
-    StoredInPayload,
-    /// The argument of `Heap(...)`.
-    StoredInBox,
-    /// The argument of `Rc(...)` (D1 of `shared-references`).
-    StoredInShare,
-    /// The value written through a reference or a box.
-    WrittenThroughReference,
-    /// The value assigned to a variable that the enclosing closure captures.
-    AssignedToCapturedVariable,
-    /// An argument for a parameter whose type has a type parameter outside a function type.
-    PassedToGenericParameter,
-    /// An argument the composition keeps (D4 and D12 of `composable-arguments-outlive`): a
-    /// function value given to a function-reference parameter of a composable, or a closure
-    /// written in a composable body for one of any callee. Its captures outlive it (D7).
-    KeptByComposition,
-    /// A closure given by value to a function annotated `@DrivesComposition` (D13 of
-    /// `composable-arguments-outlive`): the composition owns it as its content, and its
-    /// captures are taken as a kept closure's.
-    ContentOfComposition,
-    /// A capture of a closure that owns its captures.
-    CapturedByOwningClosure,
-    /// A store into a binding declared outside the block of the captured binding `name`; the
-    /// closure owns only the captures it outlives this way.
-    StoredOutsideBlock { name: String },
-    /// The value assigned to a state's `value` (D18 of `state-handles`), which the cell keeps.
-    StoredInState,
     /// A capture of an object expression, which owns what it captures (D18 of
     /// `interfaces-and-inheritance`).
     ObjectExpression,
@@ -2002,54 +1963,22 @@ pub enum OwnershipReasonKind {
 }
 
 impl OwnershipReason {
-    /// The label of the reason in a diagnostic: "the closure owns its captures because it is
-    /// returned here", or "the closure is stored here, in a variable that outlives 's'".
+    /// The label of the reason in a diagnostic.
     pub fn label(&self) -> String {
-        let position = match &self.kind {
-            OwnershipReasonKind::StoredOutsideBlock { name } => {
-                return format!(
-                    "the closure is stored here, in a variable that outlives '{}'",
-                    name
-                )
-            }
+        match self.kind {
             OwnershipReasonKind::ObjectExpression => {
-                return "an object expression owns what it captures: it is made here".to_string()
+                "an object expression owns what it captures: it is made here".to_string()
             }
             OwnershipReasonKind::NotInlineArgument => {
-                return "this lambda owns its captures (it is not the argument of an inline parameter)".to_string()
+                "this lambda owns its captures (it is not the argument of an inline parameter)"
+                    .to_string()
             }
-            OwnershipReasonKind::Returned => "returned here",
-            OwnershipReasonKind::TopLevelValue => "stored in a top-level value here",
-            OwnershipReasonKind::StoredInField => "stored in a field here",
-            OwnershipReasonKind::StoredInPayload => "stored in an enum payload here",
-            OwnershipReasonKind::StoredInBox => "stored in a box here",
-            OwnershipReasonKind::StoredInShare => "stored in a share here",
-            OwnershipReasonKind::StoredInState => "stored in a state here",
-            OwnershipReasonKind::WrittenThroughReference => "written through a reference here",
-            OwnershipReasonKind::AssignedToCapturedVariable => {
-                "assigned to a captured variable here"
-            }
-            OwnershipReasonKind::PassedToGenericParameter => "passed to a generic parameter here",
-            OwnershipReasonKind::KeptByComposition => "kept by the composition here",
-            OwnershipReasonKind::ContentOfComposition => "the content of a composition here",
-            OwnershipReasonKind::CapturedByOwningClosure => {
-                "captured here by a closure that owns its captures"
-            }
-        };
-        format!("the closure owns its captures because it is {}", position)
+        }
     }
 
-    /// The short form the typed-tree dump prints: "returned here", "stored outside 's'".
+    /// The short form the typed-tree dump prints.
     pub fn short(&self) -> String {
-        match &self.kind {
-            OwnershipReasonKind::StoredOutsideBlock { name } => {
-                format!("stored outside the block of '{}'", name)
-            }
-            _ => self
-                .label()
-                .trim_start_matches("the closure owns its captures because it is ")
-                .to_string(),
-        }
+        self.label()
     }
 }
 

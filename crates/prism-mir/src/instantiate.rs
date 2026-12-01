@@ -235,7 +235,6 @@ impl Instance<'_> {
                     .map(|capture| match capture {
                         Capture::Borrowed(place) => Capture::Borrowed(self.place(place)),
                         Capture::Owned(operand) => Capture::Owned(self.operand(operand)),
-                        Capture::Pointer(place) => Capture::Pointer(self.place(place)),
                     })
                     .collect(),
             },
@@ -675,9 +674,7 @@ fn rvalue_uses_nothing(rvalue: &Rvalue, body: &Body, types: &TypeTable) -> bool 
             .iter()
             .any(|op| operand_is_nothing(op, body, types)),
         Rvalue::Closure { captures, .. } => captures.iter().any(|capture| match capture {
-            Capture::Borrowed(place) | Capture::Pointer(place) => {
-                place_is_nothing(place, body, types)
-            }
+            Capture::Borrowed(place) => place_is_nothing(place, body, types),
             Capture::Owned(op) => operand_is_nothing(op, body, types),
         }),
         Rvalue::Template(parts) => parts.iter().any(

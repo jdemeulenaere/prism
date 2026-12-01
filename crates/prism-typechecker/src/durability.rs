@@ -1,8 +1,8 @@
-//! Which arguments of composables outlive them, and how (D1 to D6 and D12 of
+//! Which arguments of composables outlive them, and how (D1 to D6 of
 //! `composable-arguments-outlive`).
 //!
-//! Whatever is passed to a composable outlives it: the callee may keep, capture and pass on its
-//! reference parameters. The caller guarantees it at each reference argument, by where the
+//! Whatever is passed to a composable by reference outlives it: the callee may keep and pass on
+//! its reference parameters. The caller guarantees it at each reference argument, by where the
 //! argument comes from, recorded on the call as the argument's keep kind:
 //!
 //! - a **durable** place, passed as a plain pointer: its root is a value `remember` lends, a
@@ -14,14 +14,12 @@
 //! - a temporary or a whole owned local of the caller, moved into the composition (D4);
 //! - anything else is `E4037` (D5).
 //!
-//! A closure written in a composable body for a function-reference parameter of any callee is
-//! a temporary the composition keeps too (D12, Rule A), and a keeper given by value to a
-//! composable holds only durable borrows (D12, Rule B).
+//! A keeper (`@Keeper`) given to a composable holds only durable borrows.
 //!
 //! One walk of the body records a durability per local where it is declared (one test of its
 //! initializer) and classifies each argument by one walk of its place's steps: linear in the
-//! body. The closures the composition keeps take their captures by the same durability
-//! (`captures`, D7).
+//! body. Function values are shared objects (`shared-function-values`) and need no durability
+//! analysis.
 
 use crate::error::TypeError;
 use prism_ast::Span;
@@ -34,13 +32,13 @@ use std::collections::{HashMap, HashSet};
 
 /// Where a local's value comes from, for the places it roots (D2).
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Origin {
+enum Origin {
     /// A reference local whose referent is durable, or an owned local a composition's content
     /// captures, inside that content.
     Durable,
-    /// An owned keeper local (a `Modifier`) whose borrows are durable: what it holds outlives
-    /// the composable, but the local itself is in the frame, so a composable given it by
-    /// reference is given a value moved into the composition, not a pointer to it.
+    /// An owned keeper local whose borrows are durable: what it holds outlives the composable,
+    /// but the local itself is in the frame, so a composable given it by reference is given a
+    /// value moved into the composition, not a pointer to it.
     HoldsDurable,
     /// Not durable, with the step that is not.
     NotDurable(Step),
@@ -48,13 +46,13 @@ pub(crate) enum Origin {
 
 /// A step of a place that is not durable, which `E4037` labels.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Step {
-    pub span: Span,
-    pub kind: StepKind,
+struct Step {
+    span: Span,
+    kind: StepKind,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum StepKind {
+enum StepKind {
     /// A `var` field, which any reference may replace.
     VariableField(String),
     /// A borrow a call returns.
@@ -79,7 +77,7 @@ impl Step {
     }
 
     /// The label of `E4037`.
-    pub(crate) fn label(&self) -> String {
+    fn label(&self) -> String {
         match &self.kind {
             StepKind::VariableField(name) => {
                 format!(
@@ -111,7 +109,7 @@ impl Step {
     /// The help of `E4037`, naming the fixes that apply (D5): `clone` is the argument as
     /// written when a clone of it would do (its type is `Clone` and it is an argument, not a
     /// capture or a keeper's borrow), empty when its text is unknown.
-    pub(crate) fn help(&self, clone: Option<&str>) -> String {
+    fn help(&self, clone: Option<&str>) -> String {
         let clone = clone.map(|text| match text {
             "" => "a clone".to_string(),
             text => format!("a clone ('{}.clone()')", text.trim_start_matches('*')),
@@ -149,8 +147,8 @@ impl Step {
 }
 
 /// The help of `E4037` for a keeper given to a composable that holds a borrow that is not
-/// durable (D12, Rule B).
-pub(crate) const KEEPER_HELP: &str = "write the callback in the call that makes the value, where the composition keeps it, or take it as a function reference parameter ('onClick: &() -> Unit')";
+/// durable.
+const KEEPER_HELP: &str = "'remember' the value, or share it in an 'Rc' or a 'class'";
 
 /// How an argument outlives the composable it is given to.
 #[derive(Debug, Clone, PartialEq)]
@@ -161,49 +159,10 @@ enum Outlives {
     Rejected(Step),
 }
 
-/// The durability of a body's locals, which the closures the composition keeps capture by
-/// (D7).
-pub(crate) struct Durability {
-    pub origins: Vec<Origin>,
-    /// The closures given by value to a function annotated `@DrivesComposition`: the content
-    /// a composition owns (D13).
-    pub content: HashSet<ExpressionId>,
-}
-
-impl Durability {
-    /// Whether `local`'s origin is durable.
-    pub(crate) fn is_durable(&self, local: LocalId) -> bool {
-        matches!(self.origins.get(local.0 as usize), Some(Origin::Durable))
-    }
-
-    /// Whether the closure `id` is the content of a composition.
-    pub(crate) fn is_content(&self, id: ExpressionId) -> bool {
-        self.content.contains(&id)
-    }
-
-    /// Whether the borrows `local` holds are durable: a durable local, or a keeper local whose
-    /// borrows are (D12, Rule B).
-    pub(crate) fn holds_durable(&self, local: LocalId) -> bool {
-        matches!(
-            self.origins.get(local.0 as usize),
-            Some(Origin::Durable | Origin::HoldsDurable)
-        )
-    }
-
-    /// Why `local` is not durable, when it is not.
-    pub(crate) fn reason(&self, local: LocalId) -> Option<&Step> {
-        match self.origins.get(local.0 as usize) {
-            Some(Origin::NotDurable(step)) => Some(step),
-            _ => None,
-        }
-    }
-}
-
 /// One closure context of the walk: the body or a closure.
 #[derive(Clone, Copy)]
 struct Context {
     id: u32,
-    composable: bool,
 }
 
 struct Walk<'a> {
@@ -222,8 +181,6 @@ struct Walk<'a> {
     keeps: Vec<(ExpressionId, Vec<Option<ArgumentKeep>>)>,
     /// The index in `keeps` of each call recorded there, for the calls an argument is made of.
     kept_calls: HashMap<ExpressionId, usize>,
-    /// The content closures of compositions.
-    content: HashSet<ExpressionId>,
     /// The locals each content closure captures, durable inside it only (D13).
     content_captures: HashMap<ExpressionId, Vec<LocalId>>,
     /// The borrows of whole owned locals moved into the composition, with the local's node.
@@ -232,19 +189,18 @@ struct Walk<'a> {
 }
 
 /// Decides how each argument of `body`'s composable calls outlives its callee, recording the
-/// keep kinds on the calls and moving whole owned locals into temporaries, and gives the
-/// durability of its locals and the `E4037` errors. `composable` says whether the body is a
-/// composable function's; `drives` names the functions annotated `@DrivesComposition`, whose
-/// content closures capture durable roots, and `observable` the getters annotated
-/// `@ObservableRead`, whose results are durable roots.
+/// keep kinds on the calls and moving whole owned locals into temporaries, and gives the `E4037`
+/// errors. `composable` says whether the body is a composable function's; `drives` names the
+/// functions annotated `@DrivesComposition`, whose content closures capture durable roots, and
+/// `observable` the getters annotated `@ObservableRead`, whose results are durable roots.
 pub(crate) fn decide_durability(
     body: &mut Body,
     types: &TypeTable,
     composable: bool,
     drives: &HashSet<DeclarationPath>,
     observable: &HashSet<DeclarationPath>,
-) -> (Durability, Vec<TypeError>) {
-    let (origins, content, keeps, moved, errors) = {
+) -> Vec<TypeError> {
+    let (keeps, moved, errors) = {
         let mut walk = Walk {
             body,
             types,
@@ -261,11 +217,10 @@ pub(crate) fn decide_durability(
                 })
                 .collect(),
             declared_in: vec![0; body.locals.len()],
-            contexts: vec![Context { id: 0, composable }],
+            contexts: vec![Context { id: 0 }],
             next_context: 1,
             keeps: Vec::new(),
             kept_calls: HashMap::new(),
-            content: HashSet::new(),
             content_captures: HashMap::new(),
             moved: Vec::new(),
             errors: Vec::new(),
@@ -277,13 +232,7 @@ pub(crate) fn decide_durability(
         if let Some(value) = body.value {
             walk.expression(value);
         }
-        (
-            walk.origins,
-            walk.content,
-            walk.keeps,
-            walk.moved,
-            walk.errors,
-        )
+        (walk.keeps, walk.moved, walk.errors)
     };
     for (call, call_keeps) in keeps {
         if let ExpressionKind::Call(call) = &mut body.expressions[call].kind {
@@ -315,7 +264,7 @@ pub(crate) fn decide_durability(
             *place = temporary;
         }
     }
-    (Durability { origins, content }, errors)
+    errors
 }
 
 /// Whether `ty` is a reference, shared or mutable, or a nullable of one.
@@ -332,18 +281,6 @@ fn is_shared_reference(ty: &Type) -> bool {
     match ty {
         Type::Reference { mutable, .. } => !mutable,
         Type::Nullable(inner) => is_shared_reference(inner),
-        _ => false,
-    }
-}
-
-/// Whether `ty` is a shared reference to a function type, or a nullable of one.
-fn is_function_reference(ty: &Type) -> bool {
-    match ty {
-        Type::Reference {
-            mutable: false,
-            inner,
-        } => matches!(**inner, Type::Fn { .. }),
-        Type::Nullable(inner) => is_function_reference(inner),
         _ => false,
     }
 }
@@ -418,7 +355,6 @@ impl Walk<'_> {
                                 value,
                                 captures.iter().map(|capture| capture.local).collect(),
                             );
-                            self.content.insert(value);
                             break;
                         }
                         _ => break,
@@ -735,10 +671,6 @@ impl Walk<'_> {
                 }
                 // An argument the composition keeps, decided when the call was walked, holds no
                 // borrow of the statement.
-                // A function value called for a keeper may give it what it borrows.
-                if let Callee::Value(callee) = call.callee {
-                    self.held_function(callee)?;
-                }
                 let kept = self.kept_calls.get(&id).map(|&at| &self.keeps[at].1);
                 for (index, argument) in call.arguments.iter().enumerate() {
                     if kept.is_some_and(|kept| kept.get(index).is_some_and(Option::is_some)) {
@@ -767,8 +699,6 @@ impl Walk<'_> {
                         }
                     } else if parameter.contains_keeper(self.types) {
                         self.held(*value)?;
-                    } else if parameter.is_function_value() {
-                        self.held_function(*value)?;
                     }
                 }
                 Ok(())
@@ -831,47 +761,6 @@ impl Walk<'_> {
         }
     }
 
-    /// Whether what the function value `id` borrows is durable, for a keeper it may give it to:
-    /// a closure's captures, or the function value's own origin.
-    fn held_function(&self, id: ExpressionId) -> Result<(), Step> {
-        match self.kind(id) {
-            ExpressionKind::Coerce { value, .. } | ExpressionKind::Temporary { value } => {
-                self.held_function(*value)
-            }
-            ExpressionKind::Copy { place }
-            | ExpressionKind::Move { place }
-            | ExpressionKind::Share { place }
-            | ExpressionKind::SmartCast { place } => self.held_function(*place),
-            ExpressionKind::Closure { captures, .. } => {
-                for capture in captures {
-                    if let Origin::NotDurable(_) = &self.origins[capture.local.0 as usize] {
-                        let name = self.local_name(capture.local);
-                        let kind =
-                            if self.declared_in[capture.local.0 as usize] == self.context().id {
-                                StepKind::OwnedLocal(name)
-                            } else {
-                                StepKind::Capture(name)
-                            };
-                        return Err(Step::new(capture.span, kind));
-                    }
-                }
-                Ok(())
-            }
-            ExpressionKind::FunctionReference(_) | ExpressionKind::VariantConstructor { .. } => {
-                Ok(())
-            }
-            // A function reference with a durable referent: a closure the composition keeps,
-            // whose captures outlive it (D7).
-            ExpressionKind::Deref { pointer } => self.value_origin(*pointer),
-            ExpressionKind::Local(local) => match &self.origins[local.0 as usize] {
-                Origin::Durable | Origin::HoldsDurable => Ok(()),
-                Origin::NotDurable(step) => Err(step.clone()),
-            },
-            _ if is_reference(self.ty(id)) => self.value_origin(id),
-            _ => Err(Step::new(self.span(id), StepKind::Other)),
-        }
-    }
-
     fn keeper_referent(&self, id: ExpressionId, parameter: &Type) -> Option<ExpressionId> {
         let mut parameter = parameter;
         while let Type::Nullable(inner) = parameter {
@@ -880,7 +769,7 @@ impl Walk<'_> {
         let Type::Reference { inner, .. } = parameter else {
             return None;
         };
-        if matches!(**inner, Type::Fn { .. }) || !inner.contains_keeper(self.types) {
+        if !inner.contains_keeper(self.types) {
             return None;
         }
         let mut id = id;
@@ -890,30 +779,6 @@ impl Walk<'_> {
                 ExpressionKind::Borrow { place, .. } => return Some(*place),
                 _ => return None,
             }
-        }
-    }
-
-    /// Whether `id`, an argument for a function-reference parameter, is a closure, function
-    /// name or variant constructor written there, borrowed from its temporary (D12, Rule A).
-    fn is_written_function(&self, id: ExpressionId) -> bool {
-        match self.kind(id) {
-            ExpressionKind::Coerce { value, .. } => self.is_written_function(*value),
-            ExpressionKind::Borrow { place, .. } => match self.kind(*place) {
-                ExpressionKind::Temporary { value } => {
-                    let mut value = *value;
-                    loop {
-                        match self.kind(value) {
-                            ExpressionKind::Coerce { value: inner, .. } => value = *inner,
-                            ExpressionKind::Closure { .. }
-                            | ExpressionKind::FunctionReference(_)
-                            | ExpressionKind::VariantConstructor { .. } => return true,
-                            _ => return false,
-                        }
-                    }
-                }
-                _ => false,
-            },
-            _ => false,
         }
     }
 
@@ -937,9 +802,7 @@ impl Walk<'_> {
 
     /// Records how the arguments of the call `id` outlive it.
     fn call(&mut self, id: ExpressionId, call: &prism_typed_tree::Call) {
-        let in_composable = self.context().composable;
-        let composable_call = call.is_compose && !matches!(call.callee, Callee::Builtin(_));
-        if !composable_call && !in_composable {
+        if !call.is_compose || matches!(call.callee, Callee::Builtin(_)) {
             return;
         }
         let mut keeps = vec![None; call.arguments.len()];
@@ -950,14 +813,14 @@ impl Walk<'_> {
             };
             let Argument::Written(value) = argument else {
                 // The default of a reference parameter is a temporary of the call (D4).
-                if composable_call && is_shared_reference(&parameter) {
+                if is_shared_reference(&parameter) {
                     keeps[index] = Some(ArgumentKeep::Moved);
                     any = true;
                 }
                 continue;
             };
             let value = *value;
-            if composable_call && is_shared_reference(&parameter) {
+            if is_shared_reference(&parameter) {
                 // A reference to a place that holds a class value is never rejected: when the
                 // place is not durable, the composition keeps another reference to the
                 // object read through it (D22 of `classes`).
@@ -976,8 +839,8 @@ impl Walk<'_> {
                     Outlives::Durable => ArgumentKeep::Durable,
                     Outlives::Share(at) => ArgumentKeep::Share { at },
                     Outlives::Moved => {
-                        // A keeper moved into the composition holds only durable borrows (D12,
-                        // Rule B), as one given by value does.
+                        // A keeper moved into the composition holds only durable borrows, as one
+                        // given by value does.
                         if let Some(referent) = self.keeper_referent(value, &parameter) {
                             if let Err(step) = self.held(referent) {
                                 let name = call
@@ -1013,10 +876,7 @@ impl Walk<'_> {
                             .unwrap_or_else(|| format!("parameter {}", index + 1));
                         // A clone is suggested only for an argument whose type has one.
                         let clone = match self.ty(value) {
-                            Type::Reference { inner, .. }
-                                if !matches!(**inner, Type::Fn { .. })
-                                    && self.types.is_clone(inner) =>
-                            {
+                            Type::Reference { inner, .. } if self.types.is_clone(inner) => {
                                 Some(self.text(value).unwrap_or_default())
                             }
                             _ => None,
@@ -1034,11 +894,10 @@ impl Walk<'_> {
                 };
                 keeps[index] = Some(keep);
                 any = true;
-            } else if composable_call
-                && !matches!(parameter, Type::Reference { .. })
+            } else if !matches!(parameter, Type::Reference { .. })
                 && parameter.contains_keeper(self.types)
             {
-                // A keeper given to a composable holds durable borrows only (D12, Rule B).
+                // A keeper given to a composable holds durable borrows only.
                 if let Err(step) = self.held(value) {
                     let name = call
                         .parameters
@@ -1053,18 +912,6 @@ impl Walk<'_> {
                         self.span(value),
                     );
                 }
-            } else if in_composable
-                && is_function_reference(&parameter)
-                && call
-                    .parameters
-                    .get(index)
-                    .is_some_and(|(_, declared)| is_function_reference(declared))
-                && self.is_written_function(value)
-            {
-                // A closure written in a composable body for a function reference is a
-                // temporary the composition keeps (D12, Rule A).
-                keeps[index] = Some(ArgumentKeep::Moved);
-                any = true;
             }
         }
         if any {
@@ -1113,7 +960,6 @@ impl Walk<'_> {
             } => {
                 let context = Context {
                     id: self.next_context,
-                    composable: *is_compose,
                 };
                 self.next_context += 1;
                 self.contexts.push(context);

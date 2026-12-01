@@ -93,8 +93,7 @@ pub fn infer_capture_modes(file: &MirFile) -> CaptureModes {
     result
 }
 
-/// The captures, by closure body and index, that the closure values of `file` move or copy
-/// (`Owned`) or hold pointers to (`Pointer`).
+/// The captures, by closure body and index, that the closure values of `file` own (`Owned`).
 fn owned_captures(file: &MirFile) -> HashMap<(BodyId, usize), CaptureMode> {
     let mut owned = HashMap::new();
     for (_, body) in file.bodies.iter() {
@@ -107,14 +106,8 @@ fn owned_captures(file: &MirFile) -> HashMap<(BodyId, usize), CaptureMode> {
                     } = rvalue.as_ref()
                     {
                         for (index, capture) in captures.iter().enumerate() {
-                            match capture {
-                                prism_mir::Capture::Pointer(_) => {
-                                    owned.insert((*closure, index), CaptureMode::Pointer);
-                                }
-                                prism_mir::Capture::Owned(_) => {
-                                    owned.insert((*closure, index), CaptureMode::Owned);
-                                }
-                                prism_mir::Capture::Borrowed(_) => {}
+                            if matches!(capture, prism_mir::Capture::Owned(_)) {
+                                owned.insert((*closure, index), CaptureMode::Owned);
                             }
                         }
                     }

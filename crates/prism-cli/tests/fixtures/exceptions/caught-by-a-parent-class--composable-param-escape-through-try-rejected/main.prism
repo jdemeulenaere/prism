@@ -1,21 +1,39 @@
-// expect: E5007
+// expect: ok
+// run: 0
+// After `shared-function-values` deleted `CaptureMode::Pointer`, `@Composable () -> Unit` is an
+// ordinary shared owning closure holding no composition pointers, so returning or storing it
+// across `try`/`catch` is safe and runs cleanly.
+import /prism/compose/runtime/composition
+import /prism/core
 import /prism/core/exceptions
 
 class Sink(var cb: @Composable () -> Unit)
 
 @Composable
-fun BadResultEscape(content: @Composable () -> Unit, sink: Sink) {
-    val leaked = try {
+fun StoreViaResult(content: @Composable () -> Unit, sink: Sink) {
+    val saved = try {
         content
     } catch (e: Exception) {
         content
     }
-    sink.cb = leaked
+    sink.cb = saved
 }
 
 @Composable
-fun BadDirectStore(content: @Composable () -> Unit, sink: Sink) {
+fun StoreDirectly(content: @Composable () -> Unit, sink: Sink) {
     try {
         sink.cb = content
     } catch (e: Exception) {}
+}
+
+fun main() {
+    val sink = Sink({})
+    val c1 = composition {
+        StoreViaResult({ println("via result") }, sink)
+    }
+    val c2 = composition { sink.cb() }
+    val c3 = composition {
+        StoreDirectly({ println("direct") }, sink)
+    }
+    val c4 = composition { sink.cb() }
 }

@@ -13,8 +13,8 @@ struct Item { val title: String, val extra: Int }
 compose fun Label(item: &Item, count: State<Int>) { Text("${item.title} ${item.extra} ${count.value}") }
 compose fun Counter() {
     val c = remember { mutableStateOf(0) }
-    val item = remember { Item("c" + "d", 7) }
     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val item = remember { Item("c" + "d", 7) }
         Label(item, c)
         Button(onClick = { c.value += 1 }) { Text("+") }
     }

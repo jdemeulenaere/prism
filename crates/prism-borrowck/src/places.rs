@@ -2,7 +2,7 @@
 //! types carry loans, when two places overlap, whether a place reaches into another through a
 //! reference, and how a place is named in a diagnostic.
 
-use prism_mir::{Body, BodyOwner, LocalDeclaration, LocalKind, MirFile, Place, Projection};
+use prism_mir::{Body, Place, Projection};
 use prism_typed_tree::{Type, TypeTable};
 
 /// Whether a value of type `ty` can hold loans: a reference or a function type outside a
@@ -34,74 +34,11 @@ pub fn contains_function(ty: &Type) -> bool {
     }
 }
 
-/// Whether `ty` is a `@Composable` function type, or a reference, nullable, `Heap<T>`, or `Rc<T>`
-/// of one. References are unwrapped because default-argument generators and borrowing closures
-/// receive earlier `@Composable` parameters as `&@Composable (...) -> ...`.
-pub fn contains_composable_function(ty: &Type) -> bool {
-    match ty {
-        Type::Fn {
-            is_compose: true, ..
-        } => true,
-        Type::Reference { inner, .. }
-        | Type::Nullable(inner)
-        | Type::Heap(inner)
-        | Type::Rc(inner) => contains_composable_function(inner),
-        _ => false,
-    }
-}
-
-/// Whether `body` is a `@Composable` function/lambda, a default-argument generator of one, or a
-/// closure nested at any depth inside one (including inside a `@Composable` default argument).
-pub fn in_composable_context(file: &MirFile, body: &Body) -> bool {
-    let mut current = body;
-    loop {
-        if current.is_compose {
-            return true;
-        }
-        match &current.owner {
-            BodyOwner::Closure { parent, .. }
-            | BodyOwner::Restart { function: parent }
-            | BodyOwner::Try { parent, .. } => {
-                current = &file.bodies[*parent];
-            }
-            BodyOwner::Default { function, .. } => {
-                return file.bodies.iter().any(|(_, candidate)| {
-                    candidate.is_compose
-                        && matches!(&candidate.owner, BodyOwner::Function(path) if path == function)
-                });
-            }
-            BodyOwner::Function(_) | BodyOwner::Value(_) => return false,
-        }
-    }
-}
-
-/// Whether `decl` (an argument or capture of `body`) may hold a `@Composable` function value
-/// passed from a `@Composable` caller with `CaptureMode::Pointer` or durable `&T` captures:
-/// - in a `@Composable` body (`body.is_compose`): any `Argument` or `Capture`;
-/// - in a default-argument generator of a `@Composable` function: any `Argument`;
-/// - in a non-composable closure nested inside a `@Composable` context: any `Capture` (excluding
-///   the non-composable closure's own `Argument`s, such as a function-reference wrapper for
-///   `composition` or `runApp`).
-pub fn is_composable_fn_input(file: &MirFile, body: &Body, decl: &LocalDeclaration) -> bool {
-    if !contains_composable_function(&decl.ty) {
-        return false;
-    }
-    match decl.kind {
-        LocalKind::Argument => {
-            body.is_compose
-                || (matches!(body.owner, BodyOwner::Default { .. })
-                    && in_composable_context(file, body))
-        }
-        LocalKind::Capture => in_composable_context(file, body),
-        _ => false,
-    }
-}
-
 /// Whether a mutable variable or `&mut` referent of type `ty` can receive loans written into it:
-/// references (`&T`, `&mut T`, `&F`) and `@Keeper` types (`Composition`, `Modifier`), or
-/// nullables, `Heap<T>`, or `Rc<T>` of them. Function values (`Type::Fn`) cannot receive loans
-/// (`shared-function-values` D4/D5): any storable lambda is an owning closure whose captures hold
-/// no borrows (`E4037`), and inline parameters cannot be stored (`E5007`).
+/// references (`&T`, `&mut T`) and `@Keeper` types (`Composition`), or nullables, `Heap<T>`, or
+/// `Rc<T>` of them. Function values (`Type::Fn`) cannot receive loans (`shared-function-values`
+/// D4/D5): any storable lambda is an owning closure whose captures hold no borrows (`E4037`), and
+/// inline parameters cannot be stored (`E5007`).
 pub fn receives_written_loans(ty: &Type, types: &TypeTable) -> bool {
     match ty {
         Type::Reference { .. } => true,

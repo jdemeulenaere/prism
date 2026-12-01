@@ -372,7 +372,7 @@ impl<'a> LoanFlow<'a> {
             .iter()
             .map(|capture| {
                 let mut items = self.capture_items(state, capture);
-                if let Capture::Borrowed(_) | Capture::Pointer(_) = capture {
+                if let Capture::Borrowed(_) = capture {
                     if let Some(loan) = loans.next() {
                         items.push(loan.index());
                     }
@@ -703,7 +703,7 @@ fn rvalue_operands(rvalue: &Rvalue) -> Vec<&Operand> {
             .iter()
             .filter_map(|capture| match capture {
                 Capture::Owned(operand) => Some(operand),
-                Capture::Borrowed(_) | Capture::Pointer(_) => None,
+                Capture::Borrowed(_) => None,
             })
             .collect(),
         Rvalue::Borrow { .. }

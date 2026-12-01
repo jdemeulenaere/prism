@@ -59,6 +59,25 @@ A `var` field of function type is a shared counted object (as for `String` and w
 - **WHEN** `struct H { var f: () -> Unit }` and `val G: H = H({ println("a") })` are declared and `fun main() { val s = "x" + "y"; G.f = { G.f = { println("b") }; println(s) }; G.f() }` runs with `--check-allocations`
 - **THEN** it prints `xy`, exits with status 0, and frees the replaced closure and `s` cleanly after the call returns
 
+### Requirement: Compositions Hold the Borrows of Their Content
+A closure given to a by-value function parameter of a `@DrivesComposition` function MUST be an owning closure like any other: it owns every capture (sharing objects, copying `Copy` values, moving single-owner values, and rejecting references with `E4037`), so the returned `Composition` holds no borrows of the caller's frame and MAY be stored in structs, classes, or returned freely.
+
+#### Scenario: A composition keeps its state borrowed
+- **WHEN** `compose fun Screen(s: MutableState<Int>) { println(s.value) }` and `fun consume(s: MutableState<Int>) { s.value += 1 }` are declared and `fun main() { val s = mutableStateOf(0); val c = composition { Screen(s) }; consume(s); println(c.recompose()) }` runs with `--check-allocations`
+- **THEN** it prints `0`, `1`, `true` and exits with status 0: a state is a shared object, so the composition and `consume` each hold a reference
+
+#### Scenario: A composition returned with the content it was given
+- **WHEN** `fun show(): Composition = composition { println("shown") }` is declared and `fun main() { val c = show(); println(c.recompose()) }` runs with `--check-allocations`
+- **THEN** stdout is `shown` and `false`, one per line, and the exit status is 0
+
+#### Scenario: New content holding borrows given to a composition in a local
+- **WHEN** `compose fun Show(s: &String) { println(s) }` is declared and `fun main() { val a = "x" + "y"; val b = "z" + "w"; val c = composition { Show(a) }; c.setContent { Show(b) }; println(c.recompose()) }` runs with `--check-allocations`
+- **THEN** stdout is `xy`, `zw` and `false`, one per line, and the exit status is 0: the composition's contents capture the strings by share
+
+#### Scenario: Storing a composition that holds borrows rejected
+- **WHEN** `struct Counter(val n: Int, val name: String)`, `struct App { val c: Composition }` and `fun show(s: &Counter) { println(s.name) }` are declared and `fun main() { val s = Counter(0, "c"); val app = App(composition { show(s) }) }` runs with `--check-allocations`
+- **THEN** the program is accepted, prints `c`, reports no live allocation, and exits with status 0: the content closure moves `s` into itself rather than holding a borrow of `main`
+
 ## REMOVED Requirements
 
 ### Requirement: Closures That Escape Own Their Captures

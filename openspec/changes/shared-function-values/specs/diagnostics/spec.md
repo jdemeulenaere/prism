@@ -25,7 +25,7 @@ Every error the compiler reports MUST carry a code from the catalog below. A cod
 
 #### Scenario: Runtime errors carry no code
 - **WHEN** a running program raises a runtime error (see `execution`)
-- **THEN** it is reported as `panic: <message>` with its location, and, where the program goes on after it, a line `  uncaught in <where>` naming what the runtime was running (`ui`), without an `error[<code>]` header, because it is not a compiler error
+- **THEN** it is reported as `<Class>: <message>` (or `panic: <message>` for fatal errors) with its location, and, where the program goes on after it, a line `  uncaught in <where>` naming what the runtime was running (`ui`), without an `error[<code>]` header, because it is not a compiler error
 
 ## Catalog rows this change edits
 
@@ -33,12 +33,15 @@ No code is added, retired or reassigned.
 
 | Code | Edit |
 |---|---|
-| `E2001` | `inline`, `noinline` and `crossinline` leave its list of unsupported modifiers; it gains `noinline` or `crossinline` outside an `inline fun`'s function parameters, `reified`, and `&` before a function type. `escaping` on a type that is not a function type leaves it with the modifier. |
+| `E2001` | `inline`, `noinline` and `crossinline` leave its list of unsupported modifiers; it gains `noinline` or `crossinline` outside an `inline fun`'s function parameters, `reified`, and `&`/`&mut` before a function type. `escaping` on a vararg or non-function type leaves it with the modifier. |
 | `E4002` | `IdentityOfValue` also names `===` and `!==` on operands of function type; the `Any` mismatch no longer names a function type. |
-| `E4018` | "a function value" leaves its list: `.clone()` on one gives the same value. |
-| `E4028` | Narrowed to a `var` captured by an owning lambda, assigned after its declaration, whose type has no word form; the help names a class. |
+| `E4018` | "a function value" leaves its list: `.clone()` on one gives a share of the same value. |
+| `E4026` | "a function value" leaves its list: function values have a text form (`toString()`). |
+| `E4028` | Narrowed to a `var` captured by an owning lambda, assigned after its declaration, whose type has no word form (or a non-`Copy`, non-shared binding not owned by its builder); the help names a class. |
 | `E4037` | Gains an owning lambda that captures a reference or a place a reference lends; loses the captures of closures the composition keeps, which are owning lambdas like the others. |
+| `E4039` | "a function type" leaves its list of types that cannot be tested (`is`/`as`/`as?`). |
 | `E4044` | A data class property of function type leaves its rules. |
 | `E4048` | "a function type" leaves its list. |
 | `E5001`, `E4017`, `E5005` | No longer name a function value. |
-| `E5007` | Reworded: an inline parameter (a function-typed parameter of an `inline fun` that is neither `noinline` nor `crossinline`) used otherwise than by calling it or passing it as the argument of an inline parameter. Kotlin's wording ("illegal usage of inline parameter"), and help naming `noinline`. Its former cases (a closure owning a reference, an unmarked parameter that escapes, a keeper stored) are gone or are `E4037`. |
+| `E5006`, `E5008` | `Modifier` leaves the keeper examples (now a shared `data class`). |
+| `E5007` | Reworded: an inline parameter (a function-typed parameter of an `inline fun` that is neither `noinline` nor `crossinline`) used otherwise than by calling it or passing it as the argument of an inline parameter. Kotlin's wording ("illegal usage of inline parameter"), and help naming `noinline`. Its former cases (a closure owning a reference, an unmarked parameter that escapes, a `Modifier` stored) are gone or are `E4037`. |
