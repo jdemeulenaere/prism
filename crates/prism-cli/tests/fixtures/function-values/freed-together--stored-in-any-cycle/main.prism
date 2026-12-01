@@ -1,0 +1,16 @@
+// expect: ok
+// run: 102
+class SelfAny {
+    var n: Int = 0
+    val bump: () -> Unit = { n += 1 }
+    var any: Any? = null
+
+    init {
+        any = bump
+    }
+}
+
+fun main() {
+    val s = SelfAny()
+    s.bump()
+}

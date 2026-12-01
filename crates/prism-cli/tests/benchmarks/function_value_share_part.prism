@@ -1,0 +1,23 @@
+import /prism/core
+
+// Sharing and releasing a part closure 10 million times, against
+// function_value_share_part_baseline.prism: taking one outside share of a part closure (which
+// counts both the closure and its owner) and releasing it per iteration, with zero allocations
+// inside the loop (D11 and D14 of `shared-function-values`).
+class Model {
+    var n: Int = 0
+    val bump: () -> Unit = { n += 1 }
+}
+
+fun main() {
+    var f = Model().bump
+    var total = 0
+    for (i in 0..<10000000) {
+        val g = f
+        total += 1
+    }
+    if (total < 0) {
+        f = Model().bump
+    }
+    println(total)
+}

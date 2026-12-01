@@ -1,0 +1,17 @@
+// expect: ok
+// run: 102
+import /prism/collections/mutable_list_of
+
+class Cyclic {
+    var n: Int = 0
+    val list = mutableListOf<() -> Unit>()
+
+    init {
+        list.add { n += 1 }
+    }
+}
+
+fun main() {
+    val c = Cyclic()
+    c.list[0]()
+}

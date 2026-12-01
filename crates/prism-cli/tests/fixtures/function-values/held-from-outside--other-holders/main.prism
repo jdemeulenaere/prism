@@ -1,0 +1,84 @@
+// expect: ok
+// run: 0
+import /prism/collections/mutable_list_of
+import /prism/compose/runtime/state
+import /prism/core
+
+class Model(val label: String) {
+    var n: Int = 0
+    val bump: () -> Int = {
+        n += 1
+        n
+    }
+}
+
+class Holder(val action: () -> Int)
+
+data class DataHolder(val action: () -> Int)
+
+fun makeHolder(): Holder {
+    val m = Model("held" + "-by-holder")
+    m.bump()
+    return Holder(m.bump)
+}
+
+fun makeList(): MutableList<() -> Int> {
+    val xs = mutableListOf<() -> Int>()
+    val m = Model("held" + "-by-list")
+    xs.add(m.bump)
+    xs.add(m.bump)
+    return xs
+}
+
+fun makeAny(): Any {
+    val m = Model("held" + "-by-any")
+    return m.bump
+}
+
+fun makeState(): MutableState<(() -> Int)?> {
+    val state = mutableStateOf<(() -> Int)?>(null)
+    val m = Model("held" + "-by-state")
+    state.value = m.bump
+    return state
+}
+
+fun makeDataHolder(): DataHolder {
+    val m = Model("held" + "-by-data")
+    val h = DataHolder(m.bump)
+    return h.copy()
+}
+
+fun makeCellRunner(): () -> Int {
+    var f: () -> Int = Model("held" + "-by-cell").bump
+    val runner: () -> Int = { f() }
+    val first = runner()
+    f = Model("second" + "-cell").bump
+    return { first + runner() }
+}
+
+fun main() {
+    val holder = makeHolder()
+    println(holder.action())
+    println(holder.action())
+
+    val list = makeList()
+    println(list[0]())
+    println(list[1]())
+
+    val boxed = makeAny()
+    val unboxed = boxed as () -> Int
+    println(unboxed())
+    println(unboxed())
+
+    val state = makeState()
+    println(state.value?.invoke())
+    println(state.value?.invoke())
+    state.value = null
+
+    val data = makeDataHolder()
+    println(data.action())
+
+    val cellRunner = makeCellRunner()
+    println(cellRunner())
+    println(cellRunner())
+}

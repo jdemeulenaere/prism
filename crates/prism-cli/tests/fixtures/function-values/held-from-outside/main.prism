@@ -1,0 +1,19 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Model {
+    var n: Int = 0
+    val bump: () -> Int = {
+        n += 1
+        n
+    }
+}
+
+fun make(): () -> Int = Model().bump
+
+fun main() {
+    val f = make()
+    println(f())
+    println(f())
+}

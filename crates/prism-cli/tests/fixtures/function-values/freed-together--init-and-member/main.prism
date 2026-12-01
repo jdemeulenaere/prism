@@ -1,0 +1,73 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+inline fun runOnce(f: () -> Unit) {
+    f()
+}
+
+class Helper(val weight: Int)
+
+struct Tag {
+    var label: String
+}
+
+class Model() {
+    var n: Int = 0
+    var bump: () -> Unit = {}
+    var cb: (() -> Unit)? = { n += 1 }
+    var withExtras: () -> Unit = {}
+    var withStruct: () -> Unit = {}
+
+    init {
+        bump = { n += 2 }
+    }
+
+    constructor(start: Int) : this() {
+        n = start
+        bump = { n += 5 }
+    }
+
+    fun reset() {
+        bump = { n += 10 }
+    }
+
+    fun attachExtras(prefix: String, helper: Helper) {
+        var step = helper.weight
+        withExtras = {
+            n += step + prefix.length
+            step += 1
+        }
+    }
+
+    fun attachStruct(label: String) {
+        val tag = Tag(label)
+        withStruct = { n += tag.label.length }
+    }
+
+    fun setInsideInline() {
+        runOnce {
+            bump = { n += 3 }
+        }
+    }
+}
+
+fun main() {
+    val m = Model()
+    m.bump()
+    m.cb?.invoke()
+    m.reset()
+    m.bump()
+    m.attachExtras("ab" + "cd", Helper(2))
+    m.withExtras()
+    m.withExtras()
+    m.attachStruct("xyz" + "!")
+    m.withStruct()
+    m.setInsideInline()
+    m.bump()
+    println(m.n)
+
+    val m2 = Model(100)
+    m2.bump()
+    println(m2.n)
+}

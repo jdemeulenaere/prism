@@ -1,0 +1,40 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class PairModel {
+    var n: Int = 0
+    var p1: () -> Unit = { n += 1 }
+    var p2: () -> Unit = {}
+
+    fun copyAndSelfAssign() {
+        p2 = p1
+        p1 = p1
+    }
+}
+
+fun makeCrossOwner(): PairModel {
+    val owner = PairModel()
+    val other = PairModel()
+    other.p1 = owner.p1
+    other.p2 = owner.p1
+    owner.p1()
+    return other
+}
+
+fun main() {
+    val m = PairModel()
+    m.copyAndSelfAssign()
+    m.p1 = m.p1
+    m.p2 = m.p1
+    m.p1()
+    m.p2()
+    println(m.n)
+
+    val other = makeCrossOwner()
+    other.p1()
+    other.p2()
+    println(other.n)
+    other.p1 = {}
+    other.p2 = {}
+}

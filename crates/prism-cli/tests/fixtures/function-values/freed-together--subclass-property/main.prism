@@ -1,0 +1,74 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+open class Base {
+    var n: Int = 0
+    var baseAction: () -> Unit = { n += 1 }
+    open var hooked: () -> Unit = { n += 2 }
+    var setterCount: Int = 0
+    var guarded: () -> Unit = { n += 3 }
+        set(value) {
+            setterCount += 1
+            field = value
+        }
+
+    fun resetBase() {
+        baseAction = { n += 10 }
+        guarded = { n += 30 }
+    }
+}
+
+class Derived : Base() {
+    var extra: Int = 0
+    override var hooked: () -> Unit = {
+        n += 100
+        extra += 1
+    }
+    var derivedGuarded: () -> Unit = {
+        n += 4
+        extra += 1
+    }
+        set(value) {
+            setterCount += 1
+            field = value
+        }
+
+    init {
+        baseAction = {
+            n += 5
+            extra += 1
+        }
+    }
+
+    fun updateAll() {
+        baseAction = {
+            n += 7
+            extra += 2
+        }
+        hooked = {
+            n += 20
+            extra += 3
+        }
+        derivedGuarded = {
+            n += 40
+            extra += 4
+        }
+    }
+}
+
+fun main() {
+    val d = Derived()
+    d.baseAction()
+    d.hooked()
+    d.guarded()
+    d.derivedGuarded()
+    d.resetBase()
+    d.baseAction()
+    d.guarded()
+    d.updateAll()
+    d.baseAction()
+    d.hooked()
+    d.derivedGuarded()
+    println("${d.n} ${d.extra} ${d.setterCount}")
+}

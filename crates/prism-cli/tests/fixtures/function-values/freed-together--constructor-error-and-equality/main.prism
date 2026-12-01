@@ -1,0 +1,58 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/exceptions
+
+class Failing(shouldFail: Bool) {
+    var n: Int = 0
+    val bump: () -> Unit = { n += 1 }
+    val tag: String = "tag" + "-value"
+    var second: () -> Unit = {}
+
+    init {
+        if (shouldFail) {
+            throw IllegalStateException("boom")
+        }
+        second = { n += tag.length }
+    }
+}
+
+class Model {
+    var n: Int = 0
+    val bump: () -> Unit = { n += 1 }
+}
+
+data class DataModel(var n: Int = 0) {
+    val bump: () -> Unit = { n += 1 }
+}
+
+fun main() {
+    val msg = try {
+        val f = Failing(true)
+        f.bump()
+        "unexpected"
+    } catch (e: IllegalStateException) {
+        e.message ?: "none"
+    }
+    println(msg)
+
+    val ok = Failing(false)
+    ok.bump()
+    ok.second()
+    println(ok.n)
+
+    val a = Model()
+    val b = Model()
+    println(a.bump == a.bump)
+    println(a.bump == b.bump)
+    val anyA: Any = a.bump
+    val anyB: Any = b.bump
+    println(anyA == a.bump)
+    println(anyA == anyB)
+    println(a.bump.hashCode() == b.bump.hashCode())
+    println(a.bump.toString())
+
+    val d = DataModel(3)
+    d.bump()
+    println(d.n)
+}

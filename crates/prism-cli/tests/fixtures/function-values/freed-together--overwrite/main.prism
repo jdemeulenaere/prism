@@ -1,0 +1,72 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+inline fun runOnce(f: () -> Unit) {
+    f()
+}
+
+class Model(val tag: String) {
+    var n: Int = 0
+    var bump: () -> Unit = { n += 1 }
+    var nullable: (() -> Unit)? = { n += 2 }
+    var selfReplace: () -> Unit = {
+        selfReplace = { n += 100 }
+        println(tag)
+        n += 1
+    }
+
+    fun swapToPart() {
+        bump = { n += 10 }
+    }
+
+    fun restoreNullable() {
+        nullable = { n += 20 }
+    }
+}
+
+fun makeSelfReplacing(): () -> Unit {
+    val m = Model("gone" + "-soon")
+    return m.selfReplace
+}
+
+fun main() {
+    val m = Model("alive" + "-tag")
+    m.bump()
+    m.swapToPart()
+    m.bump()
+
+    var extra = 0
+    m.bump = { extra += 7 }
+    m.bump()
+
+    m.bump = {}
+    m.bump()
+
+    val other = Model("other" + "-tag")
+    m.bump = { other.n += 3 }
+    m.bump()
+
+    m.nullable?.invoke()
+    m.nullable = null
+    m.nullable?.invoke()
+    m.restoreNullable()
+    m.nullable?.invoke()
+
+    // Overwrite from inside a running var part closure while reading captured String.
+    m.selfReplace()
+    m.selfReplace()
+
+    // Overwrite inside an inline borrowing closure.
+    runOnce {
+        m.bump = {}
+    }
+    m.bump()
+
+    println("${m.n} $extra ${other.n}")
+
+    // Self-replacing part closure held ONLY from outside (owner has no other reference).
+    val outside = makeSelfReplacing()
+    outside()
+    outside()
+}

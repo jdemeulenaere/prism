@@ -1,0 +1,36 @@
+// expect: ok
+// run: 0
+import base
+import /prism/core
+
+class Sub : Base() {
+    var own: () -> Unit = { n += 2 }
+
+    fun setBoth() {
+        action = { n += 5 }
+        own = { n += 20 }
+    }
+}
+
+fun makeSubAction(): () -> Unit {
+    val s = Sub()
+    s.setBoth()
+    return s.action
+}
+
+fun main() {
+    val s = Sub()
+    s.action()
+    s.own()
+    s.resetFromBase()
+    s.action()
+    s.setBoth()
+    s.action()
+    s.own()
+    println(s.n)
+
+    val outside = makeSubAction()
+    outside()
+    outside()
+    println("ok")
+}

@@ -44,8 +44,8 @@ Each group is one commit or a few, green on its own (`cargo fmt --all -- --check
 
 ## 6. Part closures
 
-- [ ] 6.1 The part closure (D11): recognized where it is written, its uncounted owner, its share and release, the property paths' check
-- [ ] 6.2 Cases under `--check-allocations`, each freeing everything: an initializer, an assignment in `init` and in a member, an overwrite, a copy between two properties, a subclass's property, the lambda held by another object that outlives the first reference to its owner; and one case that is not a part (a lambda in a list the object holds) whose cycle the exit report names
+- [x] 6.1 The part closure (D11): recognized where it is written, its uncounted owner, its share and release, the property paths' check
+- [x] 6.2 Cases under `--check-allocations`, each freeing everything: an initializer, an assignment in `init` and in a member, an overwrite, a copy between two properties, a subclass's property, the lambda held by another object that outlives the first reference to its owner; and one case that is not a part (a lambda in a list the object holds) whose cycle the exit report names
 
 ## 7. Deletion
 

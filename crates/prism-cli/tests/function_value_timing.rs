@@ -242,6 +242,14 @@ const ROWS: &[Row] = &[
         // 100 initial promotions on the first composition; zero during the 99,999 recompositions.
         allocations: Some(100),
     },
+    Row {
+        name: "sharing and releasing a part closure, over the loop without it",
+        program: "share_part",
+        baseline: "share_part_baseline",
+        bound: Bound::Nanoseconds(1.2),
+        // Model and its part closure are allocated once before the loop in both programs; zero per iteration.
+        allocations: Some(0),
+    },
 ];
 
 #[test]

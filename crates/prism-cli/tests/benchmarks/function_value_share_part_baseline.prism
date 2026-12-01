@@ -1,0 +1,20 @@
+import /prism/core
+
+// The baseline of function_value_share_part.prism: the same loop without sharing and
+// releasing the part closure per iteration (D11 and D14 of `shared-function-values`).
+class Model {
+    var n: Int = 0
+    val bump: () -> Unit = { n += 1 }
+}
+
+fun main() {
+    var f = Model().bump
+    var total = 0
+    for (i in 0..<10000000) {
+        total += 1
+    }
+    if (total < 0) {
+        f = Model().bump
+    }
+    println(total)
+}
