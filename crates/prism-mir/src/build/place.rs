@@ -448,9 +448,13 @@ impl Builder<'_> {
                     Type::Struct { id, .. } => format!("{}::{}", id.module, id.name),
                     other => other.to_string(),
                 };
-                // The backing field of a property with accessors is the member `<name>#field`
-                // (an open property's included); the error names the property as written.
-                let property = name.strip_suffix("#field").unwrap_or(name);
+                // The backing field of a property with accessors is `<name>#field` and the hidden
+                // delegate of a delegated property is `<name>#delegate`; the error names the
+                // property as written.
+                let property = name
+                    .strip_suffix("#field")
+                    .or_else(|| name.strip_suffix("#delegate"))
+                    .unwrap_or(name);
                 (property.to_string(), class)
             }
             _ => panic!("internal error: the storage of a property is a field of its object"),

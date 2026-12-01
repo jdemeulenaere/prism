@@ -10,20 +10,21 @@
 //! locals are never smart cast.
 
 use super::bodies::InferenceKey;
+use super::classes::Member;
 use super::extensions::{Extension, ReceiverKey};
 use super::method_calls::{FoundExtension, MethodCall};
 use super::ownership::{peel_indirection, peel_references, Coercion, Layer, Site};
-use super::TypeChecker;
+use super::{TypeChecker, THIS};
 use crate::error::TypeError;
 use crate::inference::Unknowns;
 use crate::scope::{Mutability, Symbol, SymbolKind};
-use crate::types::{NominalId, Type, TypeRelations};
-use prism_ast::decl::ReceiverMode;
+use crate::types::{NominalId, Type, TypeParameter, TypeRelations};
+use prism_ast::decl::{ReceiverMode, SETTER_SUFFIX};
 use prism_ast::expr::{BinaryOp, CallArg, Expr, ExprKind, Literal};
-use prism_ast::Span;
+use prism_ast::{ClassDecl, PropertyDecl, Span, Visibility};
 use prism_typed_tree::{
-    ExpressionId, ExpressionKind, Local, LocalId, LocalKind, ParameterKind, StatementId,
-    StatementKind as TreeStatementKind,
+    DeclarationPath, ExpressionId, ExpressionKind, FunctionItem, Item, Local, LocalId, LocalKind,
+    ParameterKind, StatementId, StatementKind as TreeStatementKind,
 };
 
 /// Which delegation operator is being resolved.
@@ -84,6 +85,22 @@ pub(crate) struct DelegatedLocal {
     pub(crate) setter: Option<ResolvedDelegateOperator>,
 }
 
+/// Resolved delegation metadata for a delegated class property (`val`/`var name[: T] by expr`).
+#[derive(Debug, Clone)]
+pub(crate) struct DelegatedPropertyInfo {
+    pub(crate) property_id: u32,
+    pub(crate) delegate_ty: Type,
+    pub(crate) property_ty: Type,
+    pub(crate) getter: Option<ResolvedDelegateOperator>,
+    pub(crate) setter: Option<ResolvedDelegateOperator>,
+}
+
+/// The name of the hidden stored field that holds the delegate of the delegated class property
+/// `name` (D2 of `property-delegation`). MIR strips `#delegate` when reporting an early read.
+pub(super) fn delegate_field_name(name: &str) -> String {
+    format!("{}#delegate", name)
+}
+
 /// A raw candidate operator discovered on the delegate type before argument/type-parameter
 /// checking.
 struct RawCandidate {
@@ -100,7 +117,7 @@ struct RawCandidate {
 /// Why a candidate failed to fit the delegation site, kept for clear diagnostics when no
 /// candidate succeeds.
 enum CandidateReject {
-    ReturnMismatch { found: Type, expected: Type },
+    ReturnMismatch(Box<(Type, Type)>),
     SignatureMismatch,
     Visibility,
 }
@@ -271,9 +288,9 @@ impl TypeChecker {
                 by_span,
             ) {
                 Ok(evaluated) => fitting.push(evaluated),
-                Err(CandidateReject::ReturnMismatch { found, expected }) => {
+                Err(CandidateReject::ReturnMismatch(pair)) => {
                     if return_mismatch.is_none() {
-                        return_mismatch = Some((found, expected));
+                        return_mismatch = Some(*pair);
                     }
                 }
                 Err(CandidateReject::SignatureMismatch) => {
@@ -471,9 +488,20 @@ impl TypeChecker {
         let mut saw_unmarked = false;
         let mut layers = Vec::new();
         let mut current = delegate_ty.clone();
+        let mut from_bound = false;
 
         loop {
             let mut found_at_layer = false;
+
+            if let Type::Parameter(parameter) = &current {
+                if let Some(bound) = parameter.upper_bound.as_deref() {
+                    if matches!(bound, Type::Class { .. } | Type::Interface { .. }) {
+                        current = bound.clone();
+                        layers.clear();
+                        from_bound = true;
+                    }
+                }
+            }
 
             // Level 0: Class or interface member functions (including inherited members).
             if let Type::Class { id, .. } | Type::Interface { id, .. } = &current {
@@ -513,7 +541,7 @@ impl TypeChecker {
                             None => (current.clone(), false),
                         }
                     };
-                    let cand_layers = if needs_upcast {
+                    let cand_layers = if needs_upcast || from_bound {
                         Vec::new()
                     } else {
                         layers.clone()
@@ -525,7 +553,7 @@ impl TypeChecker {
                         own: false,
                         reached,
                         layers: cand_layers,
-                        needs_upcast,
+                        needs_upcast: needs_upcast || from_bound,
                         member_owner: Some(owner),
                     });
                     found_at_layer = true;
@@ -559,8 +587,12 @@ impl TypeChecker {
                     extension: ext,
                     own,
                     reached: current.clone(),
-                    layers: layers.clone(),
-                    needs_upcast: false,
+                    layers: if from_bound {
+                        Vec::new()
+                    } else {
+                        layers.clone()
+                    },
+                    needs_upcast: from_bound,
                     member_owner: None,
                 });
                 found_at_layer = true;
@@ -750,10 +782,10 @@ impl TypeChecker {
                     self.coerce(&inst_ret, expected, Site::Value),
                     Coercion::Fits(_)
                 ) {
-                    return Err(CandidateReject::ReturnMismatch {
-                        found: inst_ret,
-                        expected: expected.clone(),
-                    });
+                    return Err(CandidateReject::ReturnMismatch(Box::new((
+                        inst_ret,
+                        expected.clone(),
+                    ))));
                 }
             }
         }
@@ -977,7 +1009,12 @@ impl TypeChecker {
     ) -> ExpressionId {
         let mut receiver_ty = self.ty(receiver);
         let mut reached = resolved.reached.clone();
-        if resolved.needs_upcast {
+        if let Some(bounded) = self.bound_receiver(receiver) {
+            receiver = bounded;
+            receiver_ty = self.ty(receiver);
+            is_place = false;
+        }
+        if resolved.needs_upcast && peel_references(&receiver_ty) != &resolved.reached {
             let value_type = peel_references(&receiver_ty).clone();
             if let Some((upcast, target)) =
                 self.upcast_to_owner(receiver, &value_type, &resolved.reached)
@@ -1080,5 +1117,601 @@ impl TypeChecker {
             self.preinferred_arguments.remove(&key);
         }
         call
+    }
+
+    /// The receiver type `this` has inside the class `id`: `Class<T, ...>` with the class's own
+    /// type parameters, or `Class` when non-generic.
+    pub(super) fn class_this_type(&self, id: &NominalId) -> Type {
+        let params = self.types.nominal_parameters(id);
+        if params.is_empty() {
+            Type::plain_class(id.clone())
+        } else {
+            Type::Class {
+                id: id.clone(),
+                arguments: params.iter().map(TypeParameter::as_type).collect(),
+            }
+        }
+    }
+
+    /// Resolves `getValue` (and `setValue` for `var`) once for a delegated class property,
+    /// updates its hidden delegate backing field (`<name>#delegate`, always checked for early
+    /// reads) and synthesizes its getter/setter extensions if the property had no written type.
+    /// Idempotent per `(id, property_name)` so `infer_property_type` and multiple constructors
+    /// never resolve or report errors twice (D2 of `property-delegation`).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn resolve_delegated_property(
+        &mut self,
+        id: &NominalId,
+        property_name: &str,
+        is_var: bool,
+        written_ty: Option<&Type>,
+        delegate_ty: &Type,
+        by_span: Span,
+    ) -> DelegatedPropertyInfo {
+        let key = (id.clone(), property_name.to_string());
+        if let Some(existing) = self.delegated_properties.get(&key) {
+            return existing.clone();
+        }
+        let property_id = self.alloc_property_id();
+        let this_ty = self.class_this_type(id);
+        let (getter, property_ty) = if *delegate_ty == Type::Error {
+            (None, written_ty.cloned().unwrap_or(Type::Error))
+        } else {
+            match self.resolve_delegate_operator(
+                DelegateOpKind::GetValue,
+                property_name,
+                delegate_ty,
+                &this_ty,
+                None,
+                written_ty,
+                by_span,
+            ) {
+                Some(resolved) => {
+                    let prop_ty = written_ty
+                        .cloned()
+                        .unwrap_or_else(|| resolved.return_type.clone());
+                    (Some(resolved), prop_ty)
+                }
+                None => (None, written_ty.cloned().unwrap_or(Type::Error)),
+            }
+        };
+
+        let setter = if is_var && *delegate_ty != Type::Error && property_ty != Type::Error {
+            self.resolve_delegate_operator(
+                DelegateOpKind::SetValue,
+                property_name,
+                delegate_ty,
+                &this_ty,
+                Some(&property_ty),
+                None,
+                by_span,
+            )
+        } else {
+            None
+        };
+
+        // Update the hidden delegate field storage to `delegate_ty?` (checked so an indirect early
+        // read raises `UninitializedPropertyAccessException` naming `property_name`), except when
+        // the delegate type is already a nullable/word class type parameter.
+        let field_index = self
+            .classes
+            .get(id)
+            .and_then(|info| info.members.get(property_name))
+            .and_then(|member| match member {
+                Member::Property(prop) => prop.field,
+                _ => None,
+            });
+        if let Some(index) = field_index {
+            let checked = !delegate_ty.is_class_parameter()
+                && !matches!(
+                    delegate_ty,
+                    Type::Nullable(_) | Type::Error | Type::Nothing | Type::Unit
+                );
+            let storage = if checked {
+                delegate_ty.clone().nullable()
+            } else {
+                delegate_ty.clone()
+            };
+            self.types.set_class_property(id, index, storage, checked);
+        }
+
+        // Update the property's type and install synthesized getter/setter extensions when the
+        // property was declared without an explicit type annotation.
+        let (visibility, setter_visibility, span, need_getter, need_setter) = match self
+            .classes
+            .get(id)
+            .and_then(|info| info.members.get(property_name))
+        {
+            Some(Member::Property(prop)) => (
+                prop.visibility,
+                prop.setter_visibility,
+                prop.span,
+                prop.getter.is_none(),
+                is_var && prop.setter.is_none(),
+            ),
+            _ => (
+                Visibility::Public,
+                Visibility::Public,
+                by_span,
+                false,
+                false,
+            ),
+        };
+        let new_getter = need_getter.then(|| {
+            let sym = Symbol::function_with_defaults(
+                property_name.to_string(),
+                Type::function(false, Vec::new(), property_ty.clone()),
+                Vec::new(),
+                Vec::new(),
+                visibility,
+                self.current_package.clone(),
+                span,
+            )
+            .with_module(self.module_path.clone());
+            Extension {
+                mode: ReceiverMode::Consuming,
+                receiver: this_ty.clone(),
+                module: self.module_path.clone(),
+                symbol: sym,
+                builtin: None,
+                property: true,
+                context: None,
+                is_operator: false,
+            }
+        });
+        let new_setter = need_setter.then(|| {
+            let sym = Symbol::function_with_defaults(
+                format!("{}{}", property_name, SETTER_SUFFIX),
+                Type::function(false, vec![property_ty.clone()], Type::Unit),
+                vec!["value".to_string()],
+                vec![None],
+                setter_visibility,
+                self.current_package.clone(),
+                by_span,
+            )
+            .with_module(self.module_path.clone());
+            Extension {
+                mode: ReceiverMode::Consuming,
+                receiver: this_ty.clone(),
+                module: self.module_path.clone(),
+                symbol: sym,
+                builtin: None,
+                property: false,
+                context: None,
+                is_operator: false,
+            }
+        });
+        if let Some(Member::Property(prop)) = self
+            .classes
+            .get_mut(id)
+            .and_then(|info| info.members.get_mut(property_name))
+        {
+            prop.ty = Some(property_ty.clone());
+            if let Some(g) = new_getter {
+                prop.getter = Some(g);
+            }
+            if let Some(s) = new_setter {
+                prop.setter = Some(s);
+            }
+        }
+        if is_var {
+            self.setter_names.insert(property_name.to_string());
+        }
+        self.inference.insert(
+            InferenceKey::Property(id.clone(), property_name.to_string()),
+            super::bodies::Inference::Done,
+        );
+
+        let info = DelegatedPropertyInfo {
+            property_id,
+            delegate_ty: delegate_ty.clone(),
+            property_ty,
+            getter,
+            setter,
+        };
+        self.delegated_properties.insert(key, info.clone());
+        info
+    }
+
+    /// Synthesizes the getter (and setter for `var`) bodies of the delegated class property
+    /// `property` on class `id` (D2 of `property-delegation`).
+    pub(super) fn check_delegated_property_accessors(
+        &mut self,
+        class: &ClassDecl,
+        id: &NominalId,
+        property: &PropertyDecl,
+    ) {
+        let Some(delegate) = &property.delegate else {
+            return;
+        };
+        if property.modifiers.is_abstract {
+            return;
+        }
+        // Ensure delegation metadata exists even if the class had no constructor body running
+        // initializers (e.g. an error or unusual constructor shape).
+        let key = (id.clone(), property.name.clone());
+        if !self.delegated_properties.contains_key(&key) {
+            self.ensure_property_inferred(id, &property.name, property.span);
+        }
+        let Some(info) = self.delegated_properties.get(&key).cloned() else {
+            return;
+        };
+        let Some((field_index, visibility, setter_visibility)) = self
+            .classes
+            .get(id)
+            .and_then(|c| c.members.get(&property.name))
+            .and_then(|m| match m {
+                Member::Property(p) => Some((p.field?, p.visibility, p.setter_visibility)),
+                _ => None,
+            })
+        else {
+            return;
+        };
+        self.check_delegated_property_accessor(
+            class,
+            id,
+            property,
+            field_index,
+            &info,
+            false,
+            visibility,
+            property.span,
+        );
+        if property.is_var {
+            self.check_delegated_property_accessor(
+                class,
+                id,
+                property,
+                field_index,
+                &info,
+                true,
+                setter_visibility,
+                delegate.by_span,
+            );
+        }
+    }
+
+    /// Synthesizes one accessor body (getter when `!is_setter`, setter when `is_setter`) for a
+    /// delegated class property: reads the checked hidden delegate field `this.<name>#delegate`,
+    /// passes `this` as `thisRef` and the static `KProperty<*>` descriptor, and invokes the
+    /// pre-resolved `getValue`/`setValue`.
+    #[allow(clippy::too_many_arguments)]
+    fn check_delegated_property_accessor(
+        &mut self,
+        _class: &ClassDecl,
+        id: &NominalId,
+        property: &PropertyDecl,
+        field_index: usize,
+        info: &DelegatedPropertyInfo,
+        is_setter: bool,
+        visibility: Visibility,
+        item_span: Span,
+    ) {
+        let accessor_name = if is_setter {
+            format!("{}{}", property.name, SETTER_SUFFIX)
+        } else {
+            property.name.clone()
+        };
+        let plain_class = Type::plain_class(id.clone());
+        let this_ty = self.class_this_type(id);
+        let path = DeclarationPath::extension(
+            self.module_path.clone(),
+            plain_class.clone(),
+            &accessor_name,
+        );
+        if self.member_tracks_caller(id, &accessor_name) {
+            self.track_caller.insert(path.clone());
+        }
+
+        let previous = self.start_body(path.clone());
+        let prev_in_func = std::mem::replace(&mut self.in_function, true);
+        let chain = self.class_chain(id);
+        let outer_class_scope = std::mem::replace(&mut self.class_scope, chain);
+        let outer_constructing = self.constructing.take();
+        let outer_accessor = self.accessor.take();
+        let outer_candidates = std::mem::take(&mut self.context_candidates);
+        self.env.enter_scope();
+        self.push_compose_context(false);
+
+        let this_sym = self.bind_local(
+            THIS,
+            this_ty.clone(),
+            Mutability::Val,
+            LocalKind::Receiver,
+            item_span,
+        );
+        let this_local = Self::local_of(&this_sym).expect("bound receiver");
+        self.builder.body_mut().parameters.push(this_local);
+        self.define_local(this_sym);
+
+        // Respect word-convention overrides on generic superclasses/interfaces (D9 of
+        // `generic-classes`), matching `check_function_body`.
+        let convention = self.written_views.get(&path).and_then(|_| {
+            self.classes
+                .get(id)
+                .and_then(|c| c.members.get(&property.name))
+                .and_then(|m| match m {
+                    Member::Property(p) => {
+                        if is_setter {
+                            p.setter.as_ref().map(|e| e.symbol.ty())
+                        } else {
+                            p.getter.as_ref().map(|e| e.symbol.ty())
+                        }
+                    }
+                    _ => None,
+                })
+        });
+        let (conventional_param, conventional_ret) = match convention {
+            Some(Type::Fn { params, ret, .. }) => (params.first().cloned(), Some(*ret)),
+            _ => (None, None),
+        };
+
+        let mut parameters = Vec::new();
+        let mut prologue_statements = Vec::new();
+        let mut value_local: Option<LocalId> = None;
+        if is_setter {
+            let word_param = conventional_param
+                .filter(|conv| super::generic_members::crosses_word(conv, &info.property_ty));
+            if let Some(word) = word_param {
+                let word_sym = self.bind_local(
+                    "value#word",
+                    word.clone(),
+                    Mutability::Val,
+                    LocalKind::Parameter,
+                    item_span,
+                );
+                let word_local = Self::local_of(&word_sym).expect("bound word parameter");
+                self.builder.body_mut().parameters.push(word_local);
+                self.builder.body_mut().defaults.push(None);
+                parameters.push(("value".to_string(), word));
+
+                self.builder.use_local(word_local, item_span);
+                let read = self.add(
+                    ExpressionKind::Local(word_local),
+                    super::generic_members::nullable_any(),
+                    item_span,
+                );
+                let unboxed = if super::generic_members::is_class_word(&info.property_ty) {
+                    let moved = self.add(
+                        ExpressionKind::Move { place: read },
+                        super::generic_members::nullable_any(),
+                        item_span,
+                    );
+                    self.add(
+                        ExpressionKind::Coerce {
+                            value: moved,
+                            kind: prism_typed_tree::CoercionKind::Upcast,
+                        },
+                        info.property_ty.clone(),
+                        item_span,
+                    )
+                } else {
+                    self.read_word(read, &info.property_ty, true, item_span)
+                };
+                let val_sym = self.bind_local(
+                    "value",
+                    info.property_ty.clone(),
+                    Mutability::Val,
+                    LocalKind::Let,
+                    item_span,
+                );
+                let val_local = Self::local_of(&val_sym).expect("bound value");
+                self.define_local(val_sym);
+                prologue_statements.push(self.builder.add_statement(
+                    TreeStatementKind::Let {
+                        local: val_local,
+                        initializer: unboxed,
+                    },
+                    item_span,
+                ));
+                value_local = Some(val_local);
+            } else {
+                let val_sym = self.bind_local(
+                    "value",
+                    info.property_ty.clone(),
+                    Mutability::Val,
+                    LocalKind::Parameter,
+                    item_span,
+                );
+                let val_local = Self::local_of(&val_sym).expect("bound value parameter");
+                self.builder.body_mut().parameters.push(val_local);
+                self.builder.body_mut().defaults.push(None);
+                self.define_local(val_sym);
+                parameters.push(("value".to_string(), info.property_ty.clone()));
+                value_local = Some(val_local);
+            }
+        }
+
+        let word_return = !is_setter
+            && conventional_ret
+                .as_ref()
+                .is_some_and(|conv| super::generic_members::crosses_word(conv, &info.property_ty));
+
+        // Build `this.<name>#delegate` (checked `PropertyPayload`, so any indirect early read or
+        // write raises `UninitializedPropertyAccessException: '<name>' of <class> ...`).
+        let body_value = if (is_setter && info.setter.is_none())
+            || (!is_setter && info.getter.is_none())
+            || info.delegate_ty == Type::Error
+        {
+            self.error_node(Vec::new(), item_span)
+        } else {
+            self.builder.use_local(this_local, item_span);
+            let obj = self.add(
+                ExpressionKind::Local(this_local),
+                this_ty.clone(),
+                item_span,
+            );
+            let contents_ty = match &this_ty {
+                Type::Class { arguments, .. } => Type::Struct {
+                    id: id.clone(),
+                    arguments: arguments.clone(),
+                },
+                _ => Type::Struct {
+                    id: id.clone(),
+                    arguments: Vec::new(),
+                },
+            };
+            let contents = self.add(
+                ExpressionKind::Deref { pointer: obj },
+                contents_ty,
+                item_span,
+            );
+            let storage_ty = self
+                .types
+                .instantiated_field(id, &[], field_index)
+                .unwrap_or(Type::Error);
+            let field = self.add(
+                ExpressionKind::Field {
+                    base: contents,
+                    index: field_index,
+                    name: delegate_field_name(&property.name),
+                },
+                storage_ty,
+                item_span,
+            );
+            let delegate_place = if self.types.is_checked_property(id, field_index) {
+                self.add(
+                    ExpressionKind::PropertyPayload {
+                        storage: field,
+                        checked: true,
+                    },
+                    info.delegate_ty.clone(),
+                    item_span,
+                )
+            } else {
+                field
+            };
+
+            self.builder.use_local(this_local, item_span);
+            let this_read = self.add(
+                ExpressionKind::Local(this_local),
+                this_ty.clone(),
+                item_span,
+            );
+            let this_ref = self.add(
+                ExpressionKind::Share { place: this_read },
+                this_ty.clone(),
+                item_span,
+            );
+
+            if is_setter {
+                let setter = info.setter.as_ref().expect("checked above");
+                let val_local = value_local.expect("setter value local");
+                self.builder.use_local(val_local, item_span);
+                let val_read = self.add(
+                    ExpressionKind::Local(val_local),
+                    info.property_ty.clone(),
+                    item_span,
+                );
+                let val_consumed = self.consume(val_read);
+                let call = self.emit_resolved_delegate_call(
+                    DelegateOpKind::SetValue,
+                    setter,
+                    delegate_place,
+                    true,
+                    Some(this_ref),
+                    info.property_id,
+                    &property.name,
+                    Some(val_consumed),
+                    None,
+                    item_span,
+                );
+                let call_stmt = self
+                    .builder
+                    .add_statement(TreeStatementKind::Expression { value: call }, item_span);
+                prologue_statements.push(call_stmt);
+                self.add(
+                    ExpressionKind::Block {
+                        statements: std::mem::take(&mut prologue_statements),
+                        tail: None,
+                        close_brace: item_span,
+                    },
+                    Type::Unit,
+                    item_span,
+                )
+            } else {
+                let getter = info.getter.as_ref().expect("checked above");
+                let call = self.emit_resolved_delegate_call(
+                    DelegateOpKind::GetValue,
+                    getter,
+                    delegate_place,
+                    true,
+                    Some(this_ref),
+                    info.property_id,
+                    &property.name,
+                    None,
+                    Some(&info.property_ty),
+                    item_span,
+                );
+                let mut result = if self.ty(call) != info.property_ty
+                    && info.property_ty != Type::Error
+                    && self.ty(call) != Type::Error
+                {
+                    self.coerce_to(call, &info.property_ty)
+                } else {
+                    call
+                };
+                if word_return {
+                    result = self.word_of(result);
+                }
+                result
+            }
+        };
+
+        let return_type = if is_setter {
+            Type::Unit
+        } else if word_return {
+            super::generic_members::nullable_any()
+        } else {
+            info.property_ty.clone()
+        };
+
+        let final_value = if prologue_statements.is_empty() {
+            body_value
+        } else {
+            let ty = self.ty(body_value);
+            self.add(
+                ExpressionKind::Block {
+                    statements: prologue_statements,
+                    tail: Some(body_value),
+                    close_brace: item_span,
+                },
+                ty,
+                item_span,
+            )
+        };
+        self.builder.body_mut().value = Some(final_value);
+
+        self.pop_compose_context();
+        self.env.exit_scope();
+        self.context_candidates = outer_candidates;
+        self.accessor = outer_accessor;
+        self.constructing = outer_constructing;
+        self.class_scope = outer_class_scope;
+        self.in_function = prev_in_func;
+
+        let default_inputs = vec![prism_ast::DefaultInputs::ALL; parameters.len()];
+        self.finish_body(
+            previous,
+            crate::captures::BodyKind::Function,
+            false,
+            item_span,
+            |body| {
+                Item::Function(FunctionItem {
+                    path,
+                    visibility,
+                    is_compose: false,
+                    explicit_groups: false,
+                    type_parameters: Vec::new(),
+                    receiver: Some((ReceiverMode::Consuming, this_ty)),
+                    context: None,
+                    parameters,
+                    default_inputs,
+                    return_type,
+                    body,
+                    span: item_span,
+                })
+            },
+        );
     }
 }

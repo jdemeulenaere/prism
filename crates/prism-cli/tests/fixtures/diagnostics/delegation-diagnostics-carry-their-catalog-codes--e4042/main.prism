@@ -1,0 +1,15 @@
+// expect: E4042
+import /prism/core/k_property
+
+class Box(private val v: Int) {
+    public operator fun getValue(thisRef: Any?, property: KProperty<*>): Int = v
+}
+
+class Early {
+    public val first: Int = late
+    public val late: Int by Box(1)
+}
+
+fun main() {
+    val e = Early()
+}

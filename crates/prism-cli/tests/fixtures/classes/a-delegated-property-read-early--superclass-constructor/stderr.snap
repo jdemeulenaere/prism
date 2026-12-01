@@ -1,0 +1,2 @@
+UninitializedPropertyAccessException: 'x' of main::Sub was read before it was initialized
+  at main.prism:16:5

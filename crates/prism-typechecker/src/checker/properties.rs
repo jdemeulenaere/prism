@@ -47,7 +47,7 @@ impl TypeChecker {
         }
         let (base_id, writable) = self.infer_place(base);
         let reached = peel_indirection(&self.ty(base_id)).clone();
-        let Some(setter) = self.property_setter(&reached, member) else {
+        let Some(setter) = self.property_setter(&reached, member, span) else {
             self.preinferred_places
                 .insert(base as *const Expr as usize, (base_id, true, writable));
             return None;
@@ -169,7 +169,7 @@ impl TypeChecker {
                 self.ensure_property_inferred(id, member, span);
                 let declared = self
                     .class_property(id, member)
-                    .filter(|property| property.field.is_some())
+                    .filter(|property| property.field.is_some() && !property.is_delegated)
                     .and_then(|property| property.ty.clone())
                     .filter(super::generic_members::is_word_position);
                 declared
@@ -260,10 +260,15 @@ impl TypeChecker {
         &mut self,
         reached: &Type,
         member: &str,
+        span: Span,
     ) -> Option<super::extensions::Extension> {
         // A property of a class with a written setter, whatever its getter (D11 of
         // `classes`).
         if let Type::Class { id, .. } = reached {
+            let owner = self
+                .inherited_owner(id, member)
+                .unwrap_or_else(|| id.clone());
+            self.ensure_property_inferred(&owner, member, span);
             return self.class_property(id, member)?.setter.clone();
         }
         let field_or_variant = match reached {

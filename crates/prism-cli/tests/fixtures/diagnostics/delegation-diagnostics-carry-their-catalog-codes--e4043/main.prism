@@ -1,0 +1,7 @@
+// expect: E4043
+import model
+
+fun main() {
+    val h = Host()
+    val x = h.unwritten
+}

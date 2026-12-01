@@ -182,6 +182,9 @@ pub struct TypeChecker {
     /// Per-file monotonically increasing counter for static `KProperty` objects emitted for
     /// delegated declarations (D4 of `property-delegation`).
     next_property_id: u32,
+    /// Resolved delegation metadata for delegated class properties (`val`/`var x by e`), keyed
+    /// by `(class id, property name)` so `getValue`/`setValue` are resolved once at `by` (D2).
+    delegated_properties: HashMap<(NominalId, String), delegation::DelegatedPropertyInfo>,
     /// Statements a statement's check made that its block puts before it: the locals of a
     /// destructuring through `componentN` but the last (D7 of `data-enum-sealed`).
     statements_before: Vec<StatementId>,
@@ -481,6 +484,7 @@ impl TypeChecker {
             preinferred_places: HashMap::new(),
             synthesized_names: 0,
             next_property_id: 0,
+            delegated_properties: HashMap::new(),
             statements_before: Vec::new(),
             setter_names: LayeredHashSet::new(),
             inference: HashMap::new(),

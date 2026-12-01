@@ -1,0 +1,26 @@
+// expect: E4006, E4006
+import /prism/core/k_property
+
+class Box(private val v: String?) {
+    public operator fun getValue(thisRef: Any?, property: KProperty<*>): String? = v
+}
+
+class Host {
+    public val s: String? by Box("hi")
+
+    public fun inside(): Int {
+        if (s != null) {
+            return s.length
+        }
+        return 0
+    }
+}
+
+fun outside(h: Host): Int {
+    if (h.s != null) {
+        return h.s.length
+    }
+    return 0
+}
+
+fun main() {}

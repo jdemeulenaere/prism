@@ -1,0 +1,21 @@
+// expect: ok
+// run: 101
+import /prism/core
+import /prism/core/k_property
+
+class Box(private val v: Int) {
+    public operator fun getValue(thisRef: Any?, property: KProperty<*>): Int = v
+}
+
+open class Base {
+    public open val x: Int = 1
+    public val seen: Int = x
+}
+
+class Sub : Base() {
+    public override val x: Int by Box(2)
+}
+
+fun main() {
+    println(Sub().seen)
+}

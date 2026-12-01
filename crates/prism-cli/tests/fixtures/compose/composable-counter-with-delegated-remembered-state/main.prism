@@ -1,0 +1,33 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/core
+
+class Slot {
+    public var trigger: (() -> Unit)? = null
+}
+
+@Composable
+fun Counter(slot: Slot) {
+    var count by remember { mutableStateOf(0) }
+    slot.trigger = { count += 1 }
+    println("count $count")
+}
+
+fun main() {
+    val slot = Slot()
+    val c = composition { Counter(slot) }
+    val inc = slot.trigger
+    if (inc != null) {
+        inc()
+    }
+    println(c.recompose())
+    val inc2 = slot.trigger
+    if (inc2 != null) {
+        inc2()
+    }
+    println(c.recompose())
+    println(c.recompose())
+}

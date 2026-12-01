@@ -1,0 +1,32 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/k_property
+
+class Box(private val v: Int) {
+    public operator fun getValue(thisRef: Any?, property: KProperty<*>): Int = v
+}
+
+fun make(tag: String, v: Int): Box {
+    println("make " + tag)
+    return Box(v)
+}
+
+class Order {
+    init {
+        println("init1")
+    }
+
+    public val a: Int by make("a", 1)
+
+    init {
+        println("init2 " + a.toString())
+    }
+
+    public val b: Int by make("b", 2)
+}
+
+fun main() {
+    val o = Order()
+    println(o.a + o.b)
+}

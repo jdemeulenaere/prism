@@ -1,0 +1,4 @@
+// expect: E2001
+val top by 1
+
+fun main() {}

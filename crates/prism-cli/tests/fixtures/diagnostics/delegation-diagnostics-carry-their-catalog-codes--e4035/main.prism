@@ -1,0 +1,8 @@
+// expect: E4035
+import /prism/core/k_property
+
+class Box(private val v: Int) {
+    public operator fun getValue(thisRef: Any?): Int = v
+}
+
+fun main() {}

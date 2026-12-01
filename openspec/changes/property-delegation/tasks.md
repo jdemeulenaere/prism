@@ -14,7 +14,7 @@ Each group is one commit or a few, green on its own, and ends with `compile_timi
 - [x] 3.3 No smart cast; a lambda captures the delegate (D3); cases against Kotlin twins
 
 ## 4. Class properties
-- [ ] 4.1 The hidden stored property, the initialization pass, the early read, hot reload of a class that gains a delegated property
+- [x] 4.1 The hidden stored property, the initialization pass, the early read, hot reload of a class that gains a delegated property
 
 ## 5. State
 - [ ] 5.1 Compose's two extensions in the state library; the example apps and the guide moved to `by`; gate 1's line-difference script before and after

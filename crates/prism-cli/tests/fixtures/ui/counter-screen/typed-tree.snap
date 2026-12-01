@@ -63,6 +63,7 @@ import struct prism/compose/ui/text_style::TextStyle : Copy
   field 1 val fontSize: TextUnit
 import struct prism/compose/ui/text_unit::TextUnit : Copy
   field 0 val value: Int
+import type prism/core/k_property::KProperty
 compose fun main::Counter(): Unit @15:1
   local %0 c: &MutableState<Int> (val)
   local %1 this: &ColumnScope (closure receiver)

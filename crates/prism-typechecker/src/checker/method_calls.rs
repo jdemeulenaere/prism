@@ -1742,8 +1742,21 @@ impl TypeChecker {
             other => (other, false),
         };
         // Borrowed until a property is found, so a field read pays no clone.
-        let reached = peel_indirection(base_ty);
-        let field_or_variant = match reached {
+        let reached = peel_indirection(base_ty).clone();
+        if let Type::Class { id, .. } = &reached {
+            let owner = self
+                .inherited_owner(id, member)
+                .unwrap_or_else(|| id.clone());
+            self.ensure_property_inferred(&owner, member, span);
+        }
+        let is_delegated_property = matches!(
+            &reached,
+            Type::Class { id, .. }
+                if self
+                    .class_property(id, member)
+                    .is_some_and(|property| property.is_delegated)
+        );
+        let field_or_variant = match &reached {
             // A hidden field leaves the name to properties (D5 of `field-visibility`).
             Type::Struct { id, .. } => self.visible_field_index(id, member).is_some(),
             Type::Enum { id, .. } => self.variant_index(id, member).is_some(),
@@ -1759,7 +1772,7 @@ impl TypeChecker {
         }
         // A property the struct lacks is read on its embedded field (D7 of `library-state`),
         // or on a supertype / `Comparable<T>` for a built-in scalar or string.
-        let mut reached = reached.clone();
+        let mut reached = reached;
         let mut through_embedded = false;
         let mut through_ancestor = false;
         let extension = match self.member(&reached, member) {
@@ -1876,6 +1889,11 @@ impl TypeChecker {
         };
         let read = self.call_extension(call, &extension, &reached, receiver, span);
         self.builder.property_read_spans.insert(span);
+        if is_delegated_property {
+            self.builder
+                .delegated_read_spans
+                .insert(span, member.to_string());
+        }
         Some(if through_nullable {
             self.close_chain(joined, read, SafeNavigationOrigin::Written, span)
         } else {

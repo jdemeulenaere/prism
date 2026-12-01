@@ -1,0 +1,9 @@
+import /prism/core/k_property
+
+class Box(private val v: Int) {
+    public operator fun getValue(thisRef: Any?, property: KProperty<*>): Int = v
+}
+
+public class Host {
+    public val unwritten by Box(1)
+}

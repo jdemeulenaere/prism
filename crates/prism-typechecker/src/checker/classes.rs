@@ -184,6 +184,9 @@ pub(crate) struct Property {
     pub(crate) default_getter: bool,
     /// Whether an assignment is a write of the backing field.
     pub(crate) default_setter: bool,
+    /// Whether this property is delegated (`by expr`, D2 of `property-delegation`): its backing
+    /// field stores the hidden delegate (`<name>#delegate`), checked for early reads.
+    pub(crate) is_delegated: bool,
     /// The written getter, read without parentheses.
     pub(crate) getter: Option<Extension>,
     /// The written setter, the function `name#set`.
@@ -268,6 +271,8 @@ pub(crate) fn written_parameters(symbol: &Symbol) -> prism_typed_tree::Signature
 pub(crate) struct PendingProperty {
     pub(crate) class: NominalId,
     pub(crate) name: String,
+    pub(crate) is_var: bool,
+    pub(crate) delegate: Option<Span>,
     pub(crate) initializer: Expr,
 }
 
@@ -845,6 +850,7 @@ impl TypeChecker {
                             field: Some(index),
                             default_getter: true,
                             default_setter: modifier.is_var,
+                            is_delegated: false,
                             getter: None,
                             setter: None,
                             span: parameter.span,
@@ -990,7 +996,9 @@ impl TypeChecker {
                     if duplicate(self, &members, &property.name, property.span) {
                         continue;
                     }
-                    if (property.getter.is_some() || property.written_setter().is_some())
+                    if (property.getter.is_some()
+                        || property.written_setter().is_some()
+                        || property.delegate.is_some())
                         && duplicate(self, &members, &function_key(&property.name), property.span)
                     {
                         continue;
@@ -1000,7 +1008,17 @@ impl TypeChecker {
                     // An abstract property, and one of an interface, has no backing field:
                     // the object's class implements it (D5 of `interfaces-and-inheritance`).
                     let abstract_property = interface || property.modifiers.is_abstract;
-                    if property.is_stored() && !abstract_property {
+                    if property.delegate.is_some() && !abstract_property {
+                        // Delegated property: store its hidden delegate in declaration order,
+                        // always checked for early reads (D2 of `property-delegation`).
+                        registered.field = Some(fields.len());
+                        checked.push(true);
+                        fields.push((
+                            super::delegation::delegate_field_name(&property.name),
+                            false,
+                            Type::Error,
+                        ));
+                    } else if property.is_stored() && !abstract_property {
                         registered.field = Some(fields.len());
                         let storage = registered
                             .ty
@@ -1018,6 +1036,7 @@ impl TypeChecker {
                     // no source can spell, stored where the property is, with the default
                     // accessors.
                     if registered.field.is_some()
+                        && !registered.is_delegated
                         && (registered.getter.is_some() || registered.setter.is_some())
                     {
                         members.insert(
@@ -1028,6 +1047,7 @@ impl TypeChecker {
                                 is_var: true,
                                 default_getter: true,
                                 default_setter: true,
+                                is_delegated: false,
                                 getter: None,
                                 setter: None,
                                 ..registered.clone()
@@ -1223,13 +1243,19 @@ impl TypeChecker {
                 Some("give the property a getter, 'get() = ...', or leave it abstract".to_string()),
                 property.name_span,
             );
-        } else if property.initializer.is_some() && property.modifiers.is_abstract {
+        } else if (property.initializer.is_some() || property.delegate.is_some())
+            && property.modifiers.is_abstract
+        {
             self.errors.push(TypeError::InvalidOverride {
                 message: format!(
                     "the abstract property '{}' has no value: its subclasses give it one",
                     property.name
                 ),
-                help: Some("remove 'abstract', or the initializer".to_string()),
+                help: Some(if property.delegate.is_some() {
+                    "remove 'abstract', or the delegate ('by')".to_string()
+                } else {
+                    "remove 'abstract', or the initializer".to_string()
+                }),
                 span: property.name_span,
             });
         } else if !property.is_stored() && property.initializer.is_some() {
@@ -1284,25 +1310,10 @@ impl TypeChecker {
         });
         let mut getter = None;
         let mut setter = None;
+        let is_delegated = property.delegate.is_some();
         let has_accessor = property.getter.is_some() || property.written_setter().is_some();
-        match (&written, has_accessor) {
-            (None, true) => self.invalid_class(
-                format!(
-                    "the property '{}' has a written accessor, so it declares its type",
-                    property.name
-                ),
-                Some(format!(
-                    "write the type after the name, as in '{} {}: Type'",
-                    if property.is_var { "var" } else { "val" },
-                    property.name
-                )),
-                property.name_span,
-            ),
-            // An abstract property is read and assigned through accessors without a body,
-            // which the object's class implements (D5 of `interfaces-and-inheritance`).
-            (Some(written), false)
-                if property.modifiers.is_abstract || class.kind.is_interface() =>
-            {
+        if let Some(delegate) = &property.delegate {
+            if let Some(written) = &written {
                 let declaration = class.abstract_accessor(property, written, false);
                 getter = Some(self.member_extension(&declaration, class_ty, true));
                 if property.is_var {
@@ -1310,31 +1321,75 @@ impl TypeChecker {
                     setter = Some(self.member_extension(&declaration, class_ty, false));
                     self.setter_names.insert(property.name.clone());
                 }
-            }
-            (Some(written), true) => {
-                if let Some(mut declaration) = class.getter_function(property) {
-                    declaration.return_type = Some(written.clone());
-                    getter = Some(self.member_extension(&declaration, class_ty, true));
-                }
+            } else {
                 if property.is_var {
-                    if let Some(declaration) = class.setter_function(property, written) {
-                        setter = Some(self.member_extension(&declaration, class_ty, false));
-                        self.setter_names.insert(property.name.clone());
-                    }
+                    self.setter_names.insert(property.name.clone());
                 }
-            }
-            _ => {}
-        }
-        if ty.is_none() {
-            if let Some(initializer) = &property.initializer {
                 self.inference.insert(
                     InferenceKey::Property(id.clone(), property.name.clone()),
                     Inference::Pending(Box::new(PendingDecl::Property(PendingProperty {
                         class: id.clone(),
                         name: property.name.clone(),
-                        initializer: initializer.clone(),
+                        is_var: property.is_var,
+                        delegate: Some(delegate.by_span),
+                        initializer: delegate.expr.clone(),
                     }))),
                 );
+            }
+        } else {
+            match (&written, has_accessor) {
+                (None, true) => self.invalid_class(
+                    format!(
+                        "the property '{}' has a written accessor, so it declares its type",
+                        property.name
+                    ),
+                    Some(format!(
+                        "write the type after the name, as in '{} {}: Type'",
+                        if property.is_var { "var" } else { "val" },
+                        property.name
+                    )),
+                    property.name_span,
+                ),
+                // An abstract property is read and assigned through accessors without a body,
+                // which the object's class implements (D5 of `interfaces-and-inheritance`).
+                (Some(written), false)
+                    if property.modifiers.is_abstract || class.kind.is_interface() =>
+                {
+                    let declaration = class.abstract_accessor(property, written, false);
+                    getter = Some(self.member_extension(&declaration, class_ty, true));
+                    if property.is_var {
+                        let declaration = class.abstract_accessor(property, written, true);
+                        setter = Some(self.member_extension(&declaration, class_ty, false));
+                        self.setter_names.insert(property.name.clone());
+                    }
+                }
+                (Some(written), true) => {
+                    if let Some(mut declaration) = class.getter_function(property) {
+                        declaration.return_type = Some(written.clone());
+                        getter = Some(self.member_extension(&declaration, class_ty, true));
+                    }
+                    if property.is_var {
+                        if let Some(declaration) = class.setter_function(property, written) {
+                            setter = Some(self.member_extension(&declaration, class_ty, false));
+                            self.setter_names.insert(property.name.clone());
+                        }
+                    }
+                }
+                _ => {}
+            }
+            if ty.is_none() {
+                if let Some(initializer) = &property.initializer {
+                    self.inference.insert(
+                        InferenceKey::Property(id.clone(), property.name.clone()),
+                        Inference::Pending(Box::new(PendingDecl::Property(PendingProperty {
+                            class: id.clone(),
+                            name: property.name.clone(),
+                            is_var: property.is_var,
+                            delegate: None,
+                            initializer: initializer.clone(),
+                        }))),
+                    );
+                }
             }
         }
         Property {
@@ -1356,8 +1411,9 @@ impl TypeChecker {
             is_var: property.is_var,
             ty,
             field: None,
-            default_getter: getter.is_none(),
-            default_setter: property.is_var && setter.is_none(),
+            default_getter: !is_delegated && getter.is_none(),
+            default_setter: !is_delegated && property.is_var && setter.is_none(),
+            is_delegated,
             getter,
             setter,
             span: property.span,
@@ -1636,6 +1692,7 @@ impl TypeChecker {
                             .position(|(name, _, _)| name == &property.name),
                         default_getter,
                         default_setter,
+                        is_delegated: false,
                         getter,
                         setter,
                         span: Span::dummy(),
@@ -2085,13 +2142,15 @@ impl TypeChecker {
             return;
         };
         property.ty = Some(ty.clone());
-        if let Some(index) = property.field {
-            self.types.set_class_property(
-                id,
-                index,
-                ty.property_storage(),
-                ty.is_checked_property(),
-            );
+        if !property.is_delegated {
+            if let Some(index) = property.field {
+                self.types.set_class_property(
+                    id,
+                    index,
+                    ty.property_storage(),
+                    ty.is_checked_property(),
+                );
+            }
         }
     }
 
@@ -2113,7 +2172,7 @@ impl TypeChecker {
         let saved_scope = std::mem::replace(&mut self.class_scope, scope);
         let saved_constructing = self.constructing.take();
         self.env.enter_scope();
-        let class_ty = Type::plain_class(pending.class.clone());
+        let class_ty = self.class_this_type(&pending.class);
         let this = self.bind_local(
             THIS,
             class_ty,
@@ -2134,6 +2193,33 @@ impl TypeChecker {
         let value = self.with_origin(Origin::Value, |c| {
             c.with_consuming(true, |c| c.infer_expr(&pending.initializer))
         });
+        if let Some(by_span) = pending.delegate {
+            let delegate_ty = self.ty(value);
+            let before_resolve = self.errors.len();
+            let _ = self.resolve_delegated_property(
+                &pending.class,
+                &pending.name,
+                pending.is_var,
+                None,
+                &delegate_ty,
+                by_span,
+            );
+            self.env.exit_scope();
+            self.constructing = saved_constructing;
+            self.class_scope = saved_scope;
+            // Errors from resolving `getValue`/`setValue` run once here and are kept;
+            // errors from the delegate expression itself are reported in the constructor body.
+            let resolve_errors: Vec<_> = self.errors.drain(before_resolve..).collect();
+            let mut kept = Vec::new();
+            for error in self.errors.drain(reported..) {
+                if matches!(error, TypeError::CannotInferType { .. }) {
+                    kept.push(error);
+                }
+            }
+            self.errors.extend(kept);
+            self.errors.extend(resolve_errors);
+            return;
+        }
         let ty = self.property_type_of(value, &pending.name, pending.initializer.span, false);
         self.env.exit_scope();
         self.constructing = saved_constructing;
@@ -2195,6 +2281,15 @@ impl TypeChecker {
         }
         let chain = self.class_chain(&id);
         let saved = std::mem::replace(&mut self.class_scope, chain);
+        // Infer any unannotated delegated properties before checking overrides and bodies so
+        // their property types and synthesized accessor extensions are available everywhere.
+        for member in &class.members {
+            if let ClassMember::Property(property) = member {
+                if property.delegate.is_some() && property.ty.is_none() {
+                    self.ensure_property_inferred(&id, &property.name, property.span);
+                }
+            }
+        }
         // Two members of one key and different parameter types, which no thunk joins (D4 of
         // `class-constructors-and-overloads`).
         let joined = self.check_member_joins(&id, class.name_span);
@@ -2250,6 +2345,10 @@ impl TypeChecker {
                         continue;
                     };
                     if registered.span != property.span {
+                        continue;
+                    }
+                    if property.delegate.is_some() {
+                        self.check_delegated_property_accessors(class, &id, property);
                         continue;
                     }
                     let (has_getter, has_setter) =
@@ -2807,6 +2906,54 @@ impl TypeChecker {
         for member in members {
             match member {
                 ClassMember::Property(property) => {
+                    if let Some(delegate) = &property.delegate {
+                        let registered = match self
+                            .classes
+                            .get(id)
+                            .and_then(|info| info.members.get(&property.name))
+                        {
+                            Some(Member::Property(registered))
+                                if registered.span == property.span =>
+                            {
+                                Some((registered.ty.clone(), registered.field))
+                            }
+                            _ => None,
+                        };
+                        let value = self.with_origin(Origin::Value, |c| {
+                            c.with_consuming(true, |c| c.infer_expr(&delegate.expr))
+                        });
+                        let Some((declared_ty, field)) = registered else {
+                            statements.push(self.builder.add_statement(
+                                TreeStatementKind::Expression { value },
+                                property.span,
+                            ));
+                            continue;
+                        };
+                        let delegate_ty = self.ty(value);
+                        let _ = self.resolve_delegated_property(
+                            id,
+                            &property.name,
+                            property.is_var,
+                            declared_ty.as_ref(),
+                            &delegate_ty,
+                            delegate.by_span,
+                        );
+                        statements.push(match field {
+                            Some(index) if delegate_ty != Type::Error => self.store_property(
+                                this,
+                                id,
+                                index,
+                                &super::delegation::delegate_field_name(&property.name),
+                                value,
+                                property.span,
+                            ),
+                            _ => self.builder.add_statement(
+                                TreeStatementKind::Expression { value },
+                                property.span,
+                            ),
+                        });
+                        continue;
+                    }
                     let Some(initializer) = &property.initializer else {
                         continue;
                     };
@@ -2949,7 +3096,8 @@ impl TypeChecker {
                     }
                     properties[index] = Some(crate::class_initialization::StoredProperty {
                         name: name.clone(),
-                        is_var: property.is_var,
+                        is_var: property.is_var && !property.is_delegated,
+                        is_delegated: property.is_delegated,
                         span: property.span,
                     });
                 }
@@ -3651,11 +3799,15 @@ impl TypeChecker {
                     items.extend(checked.remove(&allocating));
                 }
                 ClassMember::Property(property) => {
-                    if property.getter.is_some() {
+                    if property.getter.is_some() || property.delegate.is_some() {
                         items.extend(checked.remove(&property.span));
                     }
                     if let Some(setter) = property.written_setter() {
                         items.extend(checked.remove(&setter.span));
+                    } else if let Some(delegate) = &property.delegate {
+                        if property.is_var {
+                            items.extend(checked.remove(&delegate.by_span));
+                        }
                     }
                 }
                 ClassMember::Class(nested) => self.class_items(nested, checked, items),
@@ -3880,6 +4032,21 @@ impl TypeChecker {
         self.ensure_property_inferred(&id, member, target_span);
         let property = self.class_property(&id, member)?.clone();
         let ty = property.ty.clone()?;
+        if property.is_delegated {
+            if !property.is_var {
+                self.errors.push(TypeError::ImmutabilityViolation {
+                    message: format!(
+                        "cannot assign to '{}': it is a delegated 'val' property of the class '{}'",
+                        member, id.name
+                    ),
+                    span,
+                    help: Some(
+                        "declare it 'var' with a delegate that provides 'setValue'".to_string(),
+                    ),
+                });
+            }
+            return Some((self.error_node(vec![base_id], target_span), ty, false));
+        }
         if property.field.is_none() || (property.is_var && !property.default_setter) {
             // A computed property is assigned through its setter, which the caller looked
             // for first; one without a setter is read-only.

@@ -1,0 +1,19 @@
+// expect: ok
+// run: 101
+import /prism/core
+import /prism/core/k_property
+
+class Box(private val v: Int) {
+    public operator fun getValue(thisRef: Any?, property: KProperty<*>): Int = v
+}
+
+class Early {
+    public val first: Int = readLate()
+    public val late: Int by Box(5)
+
+    private fun readLate(): Int = late
+}
+
+fun main() {
+    println(Early().first)
+}

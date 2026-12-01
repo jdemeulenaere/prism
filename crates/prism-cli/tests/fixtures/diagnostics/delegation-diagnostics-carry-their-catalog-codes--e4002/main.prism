@@ -1,0 +1,6 @@
+// expect: E4002
+class Plain
+
+fun main() {
+    val x by Plain()
+}

@@ -1,0 +1,2 @@
+UninitializedPropertyAccessException: 'late' of main::Early was read before it was initialized
+  at main.prism:12:5

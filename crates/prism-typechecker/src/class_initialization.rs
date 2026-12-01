@@ -35,6 +35,10 @@ use std::collections::HashMap;
 pub(crate) struct StoredProperty {
     pub name: String,
     pub is_var: bool,
+    /// Whether this field is the hidden delegate storage of a delegated property (`by`, D2 of
+    /// `property-delegation`): direct reads/writes of `this.<name>` before this field is
+    /// definitely initialized report `E4042`.
+    pub is_delegated: bool,
     /// Where it is declared.
     pub span: Span,
 }
@@ -219,6 +223,62 @@ impl<'a> Pass<'a> {
         matches!(self.kind(*pointer), ExpressionKind::Local(local) if *local == self.this)
             .then_some(*index)
             .filter(|index| *index < self.properties.len())
+    }
+
+    /// If `id` is a direct call on `this` to the synthesized getter or setter of a delegated
+    /// property of this class, returns the hidden delegate field's index (D2 of
+    /// `property-delegation`).
+    fn direct_delegated_accessor(&self, id: ExpressionId) -> Option<usize> {
+        let ExpressionKind::Call(call) = self.kind(id) else {
+            return None;
+        };
+        if !call.has_receiver {
+            return None;
+        }
+        let Some(Argument::Written(mut receiver)) = call.arguments.first().copied() else {
+            return None;
+        };
+        loop {
+            receiver = match self.kind(receiver) {
+                ExpressionKind::Share { place }
+                | ExpressionKind::Move { place }
+                | ExpressionKind::Copy { place }
+                | ExpressionKind::Borrow { place, .. } => *place,
+                ExpressionKind::Coerce { value, .. } => *value,
+                ExpressionKind::Local(local) if *local == self.this => break,
+                _ => return None,
+            };
+        }
+        let path = match &call.callee {
+            Callee::Function(path) => {
+                // Only direct calls to this class's own accessor; `super.prop` calls the
+                // superclass's accessor directly and does not read this class's delegate.
+                let is_self_class = matches!(
+                    &path.receiver,
+                    Some(prism_typed_tree::Type::Class { id, .. }) if id.name == self.class
+                );
+                if !is_self_class {
+                    return None;
+                }
+                path
+            }
+            Callee::Dispatched(dispatch) => &dispatch.member,
+            _ => return None,
+        };
+        let member = path.name.rsplit('.').next()?;
+        for (index, prop) in self.properties.iter().enumerate() {
+            if !prop.is_delegated {
+                continue;
+            }
+            if member == prop.name
+                || member
+                    .strip_suffix(prism_ast::decl::SETTER_SUFFIX)
+                    .is_some_and(|base| base == prop.name)
+            {
+                return Some(index);
+            }
+        }
+        None
     }
 
     fn all_definite(&self) -> bool {
@@ -616,6 +676,17 @@ impl<'a> Pass<'a> {
                 }
                 if let Some(tail) = tail {
                     self.expression(*tail);
+                }
+            }
+            ExpressionKind::Call(_) => {
+                if let Some(index) = self.direct_delegated_accessor(id) {
+                    if !self.state.definite.contains(index) {
+                        self.read(index, None, span);
+                    }
+                }
+                self.children(id);
+                if self.raises(id) {
+                    self.raise_site();
                 }
             }
             _ => {

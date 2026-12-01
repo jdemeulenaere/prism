@@ -547,6 +547,9 @@ impl TypeChecker {
                     Member::Property(property) => {
                         property.visibility = visibility;
                         property.setter_visibility = visibility;
+                        if let Some(getter) = &mut property.getter {
+                            getter.symbol.set_visibility(visibility);
+                        }
                     }
                 }
             }

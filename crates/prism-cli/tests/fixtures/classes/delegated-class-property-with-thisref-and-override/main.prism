@@ -1,0 +1,93 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/k_property
+
+class Box<T>(private var held: T) {
+    public operator fun getValue(thisRef: Any?, property: KProperty<*>): T = held
+    public operator fun setValue(thisRef: Any?, property: KProperty<*>, value: T) {
+        held = value
+    }
+}
+
+class Scale {
+    public operator fun getValue(thisRef: Base, property: KProperty<*>): Int =
+        thisRef.factor * 10
+}
+
+open class Base(public val factor: Int) {
+    public open val scaled: Int by Scale()
+}
+
+class Sub : Base(3) {
+    public val fromSuper: Int
+    init {
+        fromSuper = super.scaled
+    }
+    public override val scaled: Int by Box(99)
+}
+
+interface Counter {
+    public val label: String
+    public var count: Int
+}
+
+class CounterImpl : Counter {
+    public override val label: String by Box("clicks")
+    public override var count: Int by Box(0)
+    public var guarded: Int by Box(5)
+        private set
+
+    public fun step() {
+        count += 2
+        guarded++
+    }
+}
+
+class Holder<T>(initVal: T) {
+    public val cached: T by Box(initVal)
+    public var mutable: T by Box(initVal)
+}
+
+interface IntDel {
+    public operator fun getValue(thisRef: Any?, property: KProperty<*>): Int
+}
+
+class Fixed(private val n: Int) : IntDel {
+    public override operator fun getValue(thisRef: Any?, property: KProperty<*>): Int = n
+}
+
+class Forward<D : IntDel>(d: D) {
+    public val x: Int by d
+}
+
+object Singleton {
+    public val answer by Box(7)
+}
+
+fun main() {
+    val base = Base(3)
+    val sub = Sub()
+    val view: Base = sub
+    println(base.scaled)
+    println(sub.fromSuper)
+    println(view.scaled)
+
+    val impl = CounterImpl()
+    impl.step()
+    val counter: Counter = impl
+    println(counter.label + ":" + counter.count.toString() + ":" + impl.guarded.toString())
+    counter.count = 10
+    println(counter.count)
+
+    val hi = Holder<Int>(42)
+    hi.mutable = 84
+    println(hi.cached.toString() + "," + hi.mutable.toString())
+
+    val hs = Holder<String>("a")
+    hs.mutable = "b"
+    println(hs.cached + "," + hs.mutable)
+
+    println(Forward<Fixed>(Fixed(123)).x)
+    println(Singleton.answer)
+}
