@@ -1,0 +1,25 @@
+// expect: E4044, E4044, E4007
+import /prism/core/k_property
+
+class Box<T>(private var held: T) {
+    operator fun getValue(thisRef: Any?, property: KProperty<*>): T = held
+    operator fun setValue(thisRef: Any?, property: KProperty<*>, value: T) {
+        held = value
+    }
+}
+
+open class Base {
+    protected open var a: Int by Box(1)
+    protected open var b: Int by Box(2)
+}
+
+class Sub : Base() {
+    override var a: Int by Box(10)
+        package set
+    override var b: Int by Box(20)
+        public set
+}
+
+fun touch(s: Sub) {
+    s.a = 99
+}

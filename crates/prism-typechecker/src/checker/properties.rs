@@ -78,9 +78,15 @@ impl TypeChecker {
             return None;
         };
         let base_id = self.bound_receiver(base_id).unwrap_or(base_id);
-        let base_id = match self.receiver_through_imports(base_id, member, span) {
-            Ok(Some(upcast)) => upcast,
-            Ok(None) => base_id,
+        let (base_id, setter) = match self.receiver_through_imports(base_id, member, span) {
+            Ok(Some(upcast)) => {
+                let upcast_reached = peel_indirection(&self.ty(upcast)).clone();
+                let upcast_setter = self
+                    .property_setter(&upcast_reached, member, span)
+                    .unwrap_or(setter);
+                (upcast, upcast_setter)
+            }
+            Ok(None) => (base_id, setter),
             Err(()) => {
                 let error = self.error_node(vec![base_id], span);
                 let kind = TreeStatementKind::Expression { value: error };
@@ -89,26 +95,38 @@ impl TypeChecker {
         };
         // Check setter visibility against the declaring owner (for an inherited class property,
         // `owner` is the superclass or interface declaring `member`, not the subtype).
-        let owner_ty = match peel_indirection(&self.ty(base_id)) {
+        let (owner_ty, inherited_class_owner) = match peel_indirection(&self.ty(base_id)) {
             Type::Class { id, .. } | Type::Interface { id, .. } => {
                 match self.inherited_owner(id, member) {
-                    Some(owner) => match (
-                        self.object_type(&owner),
-                        self.arguments_toward(&self.ty(base_id), &owner),
-                    ) {
-                        (Type::Class { id, .. }, Some(arguments)) => Type::Class { id, arguments },
-                        (Type::Interface { id, .. }, Some(arguments)) => {
-                            Type::Interface { id, arguments }
-                        }
-                        (target, _) => target,
-                    },
-                    None => peel_indirection(&self.ty(base_id)).clone(),
+                    Some(owner) => {
+                        let ty = match (
+                            self.object_type(&owner),
+                            self.arguments_toward(&self.ty(base_id), &owner),
+                        ) {
+                            (Type::Class { id, .. }, Some(arguments)) => {
+                                Type::Class { id, arguments }
+                            }
+                            (Type::Interface { id, .. }, Some(arguments)) => {
+                                Type::Interface { id, arguments }
+                            }
+                            (target, _) => target,
+                        };
+                        (ty, Some(owner))
+                    }
+                    None => (peel_indirection(&self.ty(base_id)).clone(), None),
                 }
             }
-            other => other.clone(),
+            other => (other.clone(), None),
         };
         let base_reached = peel_indirection(&self.ty(base_id)).clone();
-        if (!self.inherited_receivers.contains(&base_id)
+        // For an inherited class/interface property, `receiver_through_imports` already enforced
+        // the import boundary on both the receiver and the declaring owner: if `base_reached` is
+        // unimported but the declaring `owner` IS imported, the write is valid through `owner`.
+        let owner_imported = inherited_class_owner
+            .as_ref()
+            .is_some_and(|owner| !self.is_unimported(owner));
+        if (!owner_imported
+            && !self.inherited_receivers.contains(&base_id)
             && self.reject_unimported_members(&base_reached, span))
             || !self.check_visibility(&setter.symbol, span)
             || !self.check_setter_visibility(&owner_ty, member, span)

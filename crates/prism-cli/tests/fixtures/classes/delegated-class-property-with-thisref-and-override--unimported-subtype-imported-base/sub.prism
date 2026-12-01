@@ -1,0 +1,5 @@
+import base
+
+public class Sub : Base() {
+    public override var ov: Int by Box(20)
+}

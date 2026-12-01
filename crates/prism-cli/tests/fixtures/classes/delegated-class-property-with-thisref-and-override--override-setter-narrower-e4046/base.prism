@@ -1,0 +1,16 @@
+import /prism/core/k_property
+
+public class Box<T>(private var held: T) {
+    public operator fun getValue(thisRef: Any?, property: KProperty<*>): T = held
+    public operator fun setValue(thisRef: Any?, property: KProperty<*>, value: T) {
+        held = value
+    }
+}
+
+public open class Base {
+    public open var pubVar: Int by Box(1)
+    protected open var protVar: Int by Box(2)
+    public open var privSetVar: Int by Box(3)
+        private set
+    public open val readOnly: Int by Box(4)
+}

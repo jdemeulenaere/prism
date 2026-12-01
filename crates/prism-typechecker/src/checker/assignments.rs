@@ -855,7 +855,7 @@ impl TypeChecker {
         statements: &mut Vec<StatementId>,
     ) -> Option<Expr> {
         match &target.kind {
-            ExprKind::Ident(_) | ExprKind::This => Some(target.clone()),
+            ExprKind::Ident(_) | ExprKind::This | ExprKind::Super { .. } => Some(target.clone()),
             ExprKind::MemberAccess {
                 target: base,
                 member,

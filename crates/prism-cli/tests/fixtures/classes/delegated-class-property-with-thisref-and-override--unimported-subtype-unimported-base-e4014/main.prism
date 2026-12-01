@@ -1,0 +1,8 @@
+// expect: E4014, E4014
+import factory
+
+fun main() {
+    val s = makeSub()
+    s.del = 10
+    s.del += 5
+}

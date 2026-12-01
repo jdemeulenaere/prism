@@ -460,7 +460,7 @@ impl TypeChecker {
 
     /// Whether the module defining `id` is out of this file's reach: neither the file itself,
     /// the built-in module, nor a direct import (D9 of `typechecker-soundness`).
-    fn is_unimported(&self, id: &NominalId) -> bool {
+    pub(super) fn is_unimported(&self, id: &NominalId) -> bool {
         id.module != self.module_path
             && id.module != BUILTIN_MODULE
             && !self.direct_imports.contains(&id.module)

@@ -1,0 +1,13 @@
+import /prism/core/k_property
+
+public class Box<T>(private var held: T) {
+    public operator fun getValue(thisRef: Any?, property: KProperty<*>): T = held
+    public operator fun setValue(thisRef: Any?, property: KProperty<*>, value: T) {
+        held = value
+    }
+}
+
+public open class Base {
+    public var del: Int by Box(1)
+    public open var ov: Int by Box(10)
+}

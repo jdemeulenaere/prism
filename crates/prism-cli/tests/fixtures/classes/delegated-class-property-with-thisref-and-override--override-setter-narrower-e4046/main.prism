@@ -1,0 +1,18 @@
+// expect: E4046, E4046
+import base
+
+class Bad1 : Base() {
+    override var pubVar: Int by Box(10)
+        private set
+}
+
+class Bad2 : Base() {
+    override var protVar: Int by Box(20)
+        private set
+}
+
+class Good : Base() {
+    override var privSetVar: Int by Box(30)
+    override var readOnly: Int by Box(40)
+        private set
+}

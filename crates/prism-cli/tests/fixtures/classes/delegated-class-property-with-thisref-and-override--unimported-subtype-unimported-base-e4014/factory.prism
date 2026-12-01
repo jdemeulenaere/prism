@@ -1,0 +1,3 @@
+import sub
+
+public fun makeSub(): Sub = Sub()

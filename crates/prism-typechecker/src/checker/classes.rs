@@ -773,7 +773,7 @@ impl TypeChecker {
         true
     }
 
-    fn invalid_class(&mut self, message: String, help: Option<String>, span: Span) {
+    pub(super) fn invalid_class(&mut self, message: String, help: Option<String>, span: Span) {
         self.errors.push(TypeError::InvalidClassDeclaration {
             message,
             help,

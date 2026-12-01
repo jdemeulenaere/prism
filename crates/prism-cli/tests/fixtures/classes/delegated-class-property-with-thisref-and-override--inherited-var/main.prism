@@ -49,6 +49,9 @@ open class Base {
     val finalVal: Int by lazy { 7 }
     var inferredVar by IntBox(100)
     protected var protVar: Int by IntBox(5)
+    open var privSetVar: Int by IntBox(1)
+        private set
+    open val readOnly: Int by IntBox(2)
 }
 
 class Sub : Base() {
@@ -75,13 +78,19 @@ class Sub : Base() {
 
 class SubOverrideDelegated : Base() {
     override var openVar: Int by IntBox(50)
+    override var privSetVar: Int by IntBox(3)
+    override var readOnly: Int by IntBox(4)
+        private set
 
-    fun exercise() {
+    fun exercise(): String {
         this.openVar = 51
         openVar += 2
         super.openVar = 11
         super.openVar += 3
-        super<Base>.openVar += 1
+        val sPost = super.openVar++
+        val sPre = ++super<Base>.openVar
+        readOnly = 44
+        return "$sPost,$sPre"
     }
 
     fun readSuper(): Int = super.openVar
@@ -166,9 +175,12 @@ fun main() {
     )
 
     val sd = SubOverrideDelegated()
-    sd.exercise()
+    val spp = sd.exercise()
+    sd.privSetVar = 33
     val sdAsBase: Base = sd
-    println("sd=${sd.openVar},${sdAsBase.openVar},${sd.readSuper()}")
+    println(
+        "sd=${sd.openVar},${sdAsBase.openVar},${sd.readSuper()},spp=$spp,w=${sd.privSetVar},${sd.readOnly}",
+    )
 
     val ss = SubOverrideStored()
     ss.exercise()

@@ -500,20 +500,31 @@ impl TypeChecker {
     /// visibility of what it overrides, as Kotlin does: a `protected` member stays protected
     /// below.
     pub(super) fn inherit_override_visibilities(&mut self, class: &ClassDecl, id: &NominalId) {
-        let mut unwritten: Vec<String> = Vec::new();
+        let mut unwritten: Vec<(String, Option<(Visibility, Span)>)> = Vec::new();
         for member in &class.members {
             match member {
                 ClassMember::Function(function)
                     if function.modifiers.is_override && !function.visibility_written =>
                 {
                     if let Some(key) = self.declared_function_key(id, &function.function) {
-                        unwritten.push(key);
+                        unwritten.push((key, None));
                     }
                 }
                 ClassMember::Property(property)
                     if property.modifiers.is_override && property.visibility.is_none() =>
                 {
-                    unwritten.push(property.name.clone());
+                    let explicit_setter = if property.is_var {
+                        property.setter_visibility().map(|vis| {
+                            let span = property
+                                .setter
+                                .as_ref()
+                                .map_or(property.span, |setter| setter.span);
+                            (vis, span)
+                        })
+                    } else {
+                        None
+                    };
+                    unwritten.push((property.name.clone(), explicit_setter));
                 }
                 _ => {}
             }
@@ -525,15 +536,16 @@ impl TypeChecker {
         {
             if let Some(modifier) = parameter.property {
                 if parameter.modifiers.is_override && modifier.visibility.is_none() {
-                    unwritten.push(parameter.param.name.clone());
+                    unwritten.push((parameter.param.name.clone(), None));
                 }
             }
         }
-        for key in unwritten {
+        for (key, explicit_setter) in unwritten {
             let Some((_, overridden)) = self.overridden(id, &key) else {
                 continue;
             };
             let visibility = overridden.visibility();
+            let mut invalid_setter: Option<(Visibility, Span)> = None;
             if let Some(member) = self
                 .classes
                 .get_mut(id)
@@ -545,19 +557,40 @@ impl TypeChecker {
                         function.extension.symbol.set_visibility(visibility);
                     }
                     Member::Property(property) => {
-                        let old_visibility = property.visibility;
                         property.visibility = visibility;
-                        if property.setter_visibility == old_visibility {
-                            property.setter_visibility = visibility;
-                            if let Some(setter) = &mut property.setter {
-                                setter.symbol.set_visibility(visibility);
+                        match explicit_setter {
+                            None => {
+                                property.setter_visibility = visibility;
+                                if let Some(setter) = &mut property.setter {
+                                    setter.symbol.set_visibility(visibility);
+                                }
                             }
+                            Some((setter_vis, setter_span))
+                                if rank(setter_vis) > rank(visibility) =>
+                            {
+                                invalid_setter = Some((setter_vis, setter_span));
+                                property.setter_visibility = visibility;
+                                if let Some(setter) = &mut property.setter {
+                                    setter.symbol.set_visibility(visibility);
+                                }
+                            }
+                            Some(_) => {}
                         }
                         if let Some(getter) = &mut property.getter {
                             getter.symbol.set_visibility(visibility);
                         }
                     }
                 }
+            }
+            if let Some((setter_vis, setter_span)) = invalid_setter {
+                self.invalid_class(
+                    format!(
+                        "the setter of '{}' is '{}', more visible than the property, which is '{}'",
+                        key, setter_vis, visibility
+                    ),
+                    None,
+                    setter_span,
+                );
             }
         }
     }
@@ -1929,6 +1962,20 @@ impl TypeChecker {
                             name, owner.name
                         ),
                         Some(format!("declare it 'override var {}'", name)),
+                        span,
+                    );
+                } else if base.is_var
+                    && property.is_var
+                    && rank(property.setter_visibility) < rank(base.setter_visibility)
+                    && (rank(property.visibility) >= rank(base.visibility)
+                        || property.setter_visibility != property.visibility)
+                {
+                    self.override_error(
+                        format!(
+                            "the setter of '{}' is {}, which is narrower than the {} setter it overrides in '{}'",
+                            name, property.setter_visibility, base.setter_visibility, owner.name
+                        ),
+                        Some(format!("make the setter at least {}", base.setter_visibility)),
                         span,
                     );
                 }
