@@ -1,0 +1,29 @@
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/recompose_scope
+import /prism/core
+
+// A memoized lambda with three captured `Int`s whose captures do not change across 100,000
+// recompositions of 100 call sites (10 million calls total), against
+// function_value_memoized_baseline.prism (D14 of `shared-function-values`: no allocation on
+// steady-state passes; 12 + 6n = 30 instructions).
+compose fun Sink(f: () -> Int): Int = 1
+
+compose fun Drive(a: Int, b: Int, c: Int): Int {
+    val scope = currentRecomposeScope()
+    scope.invalidate()
+    var sum = 0
+    for (i in 0..<100) {
+        sum += Sink { a + b + c }
+    }
+    return sum
+}
+
+fun main() {
+    val comp = composition { Drive(1, 2, 3) }
+    var total = 100
+    for (i in 0..<99999) {
+        comp.recompose()
+        total += 100
+    }
+    println(total)
+}

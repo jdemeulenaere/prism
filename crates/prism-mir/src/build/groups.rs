@@ -40,7 +40,8 @@ pub(crate) type SharedMarks = Rc<RefCell<ComposableMarks>>;
 
 impl ComposableMarks {
     /// Whether `id` of `tree` contains a composable call outside closures: a call of a `compose
-    /// fun`, of a composable function value or of an intrinsic composable (`remember`, `key`);
+    /// fun`, of a composable function value, of an intrinsic composable (`remember`, `key`), or
+    /// of a modifier that memoizes a capturing lambda argument (`shared-function-values` D10);
     /// `currentComposer()` is none, since it adds no group.
     pub(crate) fn expression(&mut self, tree: &prism_typed_tree::Body, id: ExpressionId) -> bool {
         let index = id.0 as usize;
@@ -63,7 +64,10 @@ impl ComposableMarks {
                 callee: prism_typed_tree::Callee::Builtin(BuiltinFunction::CurrentComposer),
                 ..
             }) => self.children(tree, id),
-            ExpressionKind::Call(call) if call.is_compose => {
+            ExpressionKind::Call(call)
+                if call.is_compose
+                    || super::call::call_memoizes_lambda(tree, call, &expression.ty) =>
+            {
                 // Still mark the children, so that a region inside an argument is known.
                 self.children(tree, id);
                 true

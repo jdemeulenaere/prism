@@ -2505,7 +2505,8 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         if place_type.is_function_value() && promote {
             if let Some(local) = place.as_local() {
                 match self.counts.closure_kind(local) {
-                    prism_mir::counts::FrameClosureKind::Static => {
+                    prism_mir::counts::FrameClosureKind::Static
+                    | prism_mir::counts::FrameClosureKind::Kept => {
                         crate::glue::retain_share(&mut self.builder, shared);
                         return Ok(Lowered::Scalar(shared));
                     }
@@ -2608,6 +2609,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 self.counts.closure_kind(place.local),
                 prism_mir::counts::FrameClosureKind::Static
                     | prism_mir::counts::FrameClosureKind::DescribedUnowning
+                    | prism_mir::counts::FrameClosureKind::Kept
             )
     }
 
@@ -4260,7 +4262,15 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     "prism_compose_keep_value",
                     &[composer, record, value, framed],
                 )?[0];
-                self.write_place(destination, Lowered::Scalar(kept), false)?;
+                // D10: when `KeepValue` memoizes a plain `Type::Fn` argument, dereference the
+                // slot address to yield the kept heap closure object directly (lent for the pass).
+                let result = if matches!(destination.ty(self.body, self.types()), Type::Fn { .. }) {
+                    let pointer = self.pointer();
+                    self.builder.ins().load(pointer, aligned(), kept, 0)
+                } else {
+                    kept
+                };
+                self.write_place(destination, Lowered::Scalar(result), false)?;
             }
             // A share of the `Rc` the operand borrows, kept in the slot at the cursor: counted
             // only when it is another share than the one kept (D3 of

@@ -345,6 +345,61 @@ impl Composer {
         framed: bool,
     ) -> ComposeResult<*const u8> {
         let record = &*slot_type;
+        // Fast path for a framed closure candidate (D10 of `shared-function-values`): compare in
+        // one state borrow whenever the descriptor is table-described and holds no nested
+        // function capture that could call user `==`, avoiding a second RefCell borrow, indirect
+        // equality dispatch, and a no-op discard for unowning candidates.
+        if framed
+            && record.equals.is_some_and(|equals| {
+                equals as usize
+                    == prism_runtime::prism_rt_function_value_equals_at as *const () as usize
+            })
+        {
+            enum Fast {
+                Matched(*const u8, bool),
+                Stored(*const u8),
+                Fallback,
+            }
+            let outcome = with_state(|state| -> ComposeResult<Fast> {
+                let (group, cursor) = slot_position(state, self)?;
+                let old = state
+                    .groups
+                    .get(group)
+                    .unwrap()
+                    .slots
+                    .get(cursor)
+                    .and_then(|slot| slot.typed_match(slot_type));
+                let candidate_ptr = value.cast::<FunctionValue>();
+                let candidate = &*candidate_ptr;
+                if let Some(old_slot) = old {
+                    let old_fn = &*old_slot.cast::<FunctionValue>();
+                    match old_fn.described_equal_without_user_code(candidate) {
+                        Some(true) => {
+                            let needs_drop = candidate.has_drop();
+                            advance(state);
+                            return Ok(Fast::Matched(old_slot as *const u8, needs_drop));
+                        }
+                        Some(false) => {}
+                        None => return Ok(Fast::Fallback),
+                    }
+                }
+                debug_assert!(candidate.is_in_frame(), "a framed value on the heap");
+                let moved = candidate_ptr.read().keep();
+                moved.assert_not_in_frame();
+                candidate_ptr.write(moved);
+                Ok(Fast::Stored(store_new(state, slot_type, value) as *const u8))
+            })?;
+            match outcome {
+                Fast::Matched(old, needs_drop) => {
+                    if needs_drop {
+                        FunctionValue::read_from(value).discard();
+                    }
+                    return Ok(old);
+                }
+                Fast::Stored(stored) => return Ok(stored),
+                Fast::Fallback => {}
+            }
+        }
         let old = with_state(|state| -> ComposeResult<Option<*mut u8>> {
             let (group, cursor) = slot_position(state, self)?;
             let slots = &state.groups.get(group).unwrap().slots;

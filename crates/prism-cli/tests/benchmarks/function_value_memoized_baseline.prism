@@ -1,0 +1,28 @@
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/recompose_scope
+import /prism/core
+
+// Baseline for function_value_memoized_{1,3}.prism: recomposes 100 empty composable calls
+// 100,000 times (10 million calls total) with no lambda argument (D14 of
+// `shared-function-values`).
+compose fun Sink(): Int = 1
+
+compose fun Drive(a: Int, b: Int, c: Int): Int {
+    val scope = currentRecomposeScope()
+    scope.invalidate()
+    var sum = 0
+    for (i in 0..<100) {
+        sum += Sink()
+    }
+    return sum
+}
+
+fun main() {
+    val comp = composition { Drive(1, 2, 3) }
+    var total = 100
+    for (i in 0..<99999) {
+        comp.recompose()
+        total += 100
+    }
+    println(total)
+}

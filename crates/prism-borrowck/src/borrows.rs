@@ -210,7 +210,7 @@ impl BorrowSet {
                     by_location.entry(location).or_default().push(id);
                     continue;
                 }
-                let StatementKind::Assign(_, rvalue) = &statement.kind else {
+                let StatementKind::Assign(destination, rvalue) = &statement.kind else {
                     continue;
                 };
                 match rvalue.as_ref() {
@@ -231,22 +231,28 @@ impl BorrowSet {
                         by_location.entry(location).or_default().push(id);
                     }
                     // A kept value's reference holds a loan of the composition's storage, named
-                    // by the moved temporary.
+                    // by the moved temporary; a memoized function value (`Type::Fn`, D10) is a
+                    // heap object and holds no borrow.
                     Rvalue::Keep(operand) => {
-                        let place = match operand {
-                            prism_mir::Operand::Move(place, _)
-                            | prism_mir::Operand::Copy(place, _) => place.clone(),
-                            prism_mir::Operand::Constant(_) => Place::return_place(),
-                        };
-                        let id = loans.alloc(Loan {
-                            place,
-                            mutable: false,
-                            location,
-                            span: statement.span,
-                            kind: LoanKind::Kept,
-                            of_reference: false,
-                        });
-                        by_location.entry(location).or_default().push(id);
+                        if matches!(
+                            destination.ty(body, &file.types),
+                            prism_typed_tree::Type::Reference { .. }
+                        ) {
+                            let place = match operand {
+                                prism_mir::Operand::Move(place, _)
+                                | prism_mir::Operand::Copy(place, _) => place.clone(),
+                                prism_mir::Operand::Constant(_) => Place::return_place(),
+                            };
+                            let id = loans.alloc(Loan {
+                                place,
+                                mutable: false,
+                                location,
+                                span: statement.span,
+                                kind: LoanKind::Kept,
+                                of_reference: false,
+                            });
+                            by_location.entry(location).or_default().push(id);
+                        }
                     }
                     Rvalue::Closure {
                         body: closure,

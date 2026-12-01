@@ -226,6 +226,22 @@ const ROWS: &[Row] = &[
         // One allocation before the 10M-iteration loop for the heap closure itself; zero per iteration.
         allocations: Some(1),
     },
+    Row {
+        name: "a kept lambda with one capture whose capture did not change, over the loop without it",
+        program: "memoized_1",
+        baseline: "memoized_baseline",
+        bound: Bound::Instructions(12.0 + 6.0),
+        // 100 initial promotions on the first composition; zero during the 99,999 recompositions.
+        allocations: Some(100),
+    },
+    Row {
+        name: "a kept lambda with three captures whose captures did not change, over the loop without it",
+        program: "memoized_3",
+        baseline: "memoized_baseline",
+        bound: Bound::Instructions(12.0 + 18.0),
+        // 100 initial promotions on the first composition; zero during the 99,999 recompositions.
+        allocations: Some(100),
+    },
 ];
 
 #[test]

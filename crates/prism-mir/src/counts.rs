@@ -164,6 +164,10 @@ pub enum FrameClosureKind {
     /// owns its captures (discarded on drop/unwind, `framed = true` in `KeepValue`,
     /// promoted-moved into other owned positions).
     DescribedOwning,
+    /// Heap closure object returned by `ComposerOperation::KeepValue` (D10 of
+    /// `shared-function-values`), not mutably borrowed: owned by the composition slot for the
+    /// duration of the pass, marked lent (never dropped/recorded; sharing uses an inline retain).
+    Kept,
 }
 
 impl FrameClosureKind {
@@ -176,6 +180,7 @@ impl FrameClosureKind {
             FrameClosureKind::Static
                 | FrameClosureKind::BorrowingLent
                 | FrameClosureKind::DescribedUnowning
+                | FrameClosureKind::Kept
         )
     }
 
@@ -197,6 +202,7 @@ impl FrameClosureKind {
                 | FrameClosureKind::BorrowingLent
                 | FrameClosureKind::BorrowingMoved
                 | FrameClosureKind::DescribedUnowning
+                | FrameClosureKind::Kept
         )
     }
 }
@@ -233,6 +239,7 @@ pub fn classify_closure_locals(file: &MirFile, body: &Body) -> Vec<FrameClosureK
     let local_count = body.locals.len();
     let mut flags = vec![0u8; local_count];
     let mut candidates: Vec<(LocalId, BodyId)> = Vec::new();
+    let mut kept_candidates: Vec<LocalId> = Vec::new();
 
     for (_, data) in body.blocks.iter() {
         for statement in &data.statements {
@@ -314,12 +321,23 @@ pub fn classify_closure_locals(file: &MirFile, body: &Body) -> Vec<FrameClosureK
         }
         match &data.terminator.kind {
             call @ TerminatorKind::Call {
+                callee,
                 arguments,
                 destination,
                 ..
             } => {
                 if destination.projections.is_empty() {
-                    record_write(&mut flags, destination.local);
+                    let previous = record_write(&mut flags, destination.local);
+                    if previous & WRITE_ONCE == 0
+                        && matches!(callee, Callee::Composer(ComposerOperation::KeepValue(_)))
+                        && matches!(
+                            body.locals[destination.local].kind,
+                            LocalKind::Temporary | LocalKind::User
+                        )
+                        && matches!(body.locals[destination.local].ty, Type::Fn { .. })
+                    {
+                        kept_candidates.push(destination.local);
+                    }
                 }
                 for (position, argument) in arguments.iter().enumerate() {
                     if !lends_argument(call, position) {
@@ -372,7 +390,7 @@ pub fn classify_closure_locals(file: &MirFile, body: &Body) -> Vec<FrameClosureK
         }
     }
 
-    if candidates.is_empty() {
+    if candidates.is_empty() && kept_candidates.is_empty() {
         return Vec::new();
     }
     let mut kinds = vec![FrameClosureKind::None; local_count];
@@ -402,6 +420,14 @@ pub fn classify_closure_locals(file: &MirFile, body: &Body) -> Vec<FrameClosureK
         };
         if kind != FrameClosureKind::None {
             kinds[slot] = kind;
+            any = true;
+        }
+    }
+    for local in kept_candidates {
+        let slot = local.0 as usize;
+        let state = flags[slot];
+        if state & (WRITE_ONCE | WRITE_MANY) == WRITE_ONCE && state & MUTABLY_BORROWED == 0 {
+            kinds[slot] = FrameClosureKind::Kept;
             any = true;
         }
     }
@@ -2911,7 +2937,7 @@ fn is_lent_share_place(body: &Body, closure_locals: &[FrameClosureKind], place: 
                 .get(place.local.0 as usize)
                 .copied()
                 .unwrap_or(FrameClosureKind::None),
-            FrameClosureKind::Static | FrameClosureKind::DescribedUnowning
+            FrameClosureKind::Static | FrameClosureKind::DescribedUnowning | FrameClosureKind::Kept
         )
 }
 
@@ -5808,8 +5834,9 @@ fn simply_stable(
                 write = at;
             }
             None => {
-                // A single-write lent closure local is a stable root of its own (handled below),
-                // not a chain hop through a fused temporary.
+                // A single-write lent closure local (including a memoized closure from
+                // `KeepValue`) is a stable root of its own (handled below), not a chain hop
+                // through a fused temporary.
                 let is_closure = body.blocks.iter().any(|(_, data)| {
                     data.statements.iter().any(|statement| {
                         matches!(
@@ -5818,7 +5845,15 @@ fn simply_stable(
                                 if place.as_local() == Some(from)
                                     && matches!(&**rvalue, Rvalue::Closure { .. })
                         )
-                    })
+                    }) || matches!(
+                        &data.terminator.kind,
+                        TerminatorKind::Call {
+                            callee: Callee::Composer(ComposerOperation::KeepValue(_)),
+                            destination,
+                            ..
+                        } if destination.as_local() == Some(from)
+                            && matches!(body.locals[from].ty, Type::Fn { .. })
+                    )
                 });
                 if is_closure {
                     break;
@@ -5903,7 +5938,17 @@ fn simply_stable(
     // A lent root must itself live for the whole body, as a copy of a place that does or a
     // single-write lent closure local: a fused temporary's window ends at the first code point.
     if body.is_lent(root) {
-        let mut closure_write = false;
+        let mut closure_write = body.blocks.iter().any(|(_, data)| {
+            matches!(
+                &data.terminator.kind,
+                TerminatorKind::Call {
+                    callee: Callee::Composer(ComposerOperation::KeepValue(_)),
+                    destination,
+                    ..
+                } if destination.as_local() == Some(root)
+                    && matches!(body.locals[root].ty, Type::Fn { .. })
+            )
+        });
         let writes: Vec<&Place> = body
             .blocks
             .iter()
@@ -6159,6 +6204,15 @@ fn check_lent(file: &MirFile, body: &Body, recorded: Option<&[bool]>) -> Vec<Str
                             | ClosurePlace::Borrowing
                             | ClosurePlace::Described { counts: false }
                     )
+            ),
+            None => matches!(
+                &body.blocks[*write_block].terminator.kind,
+                TerminatorKind::Call {
+                    callee: Callee::Composer(ComposerOperation::KeepValue(_)),
+                    destination,
+                    ..
+                } if destination.as_local() == Some(local)
+                    && matches!(body.locals[local].ty, Type::Fn { .. })
             ),
             _ => false,
         };

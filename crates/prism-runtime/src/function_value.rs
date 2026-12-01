@@ -512,6 +512,55 @@ impl FunctionValue {
         }
     }
 
+    /// Compares two live closure objects without ever running program code: returns
+    /// `Some(true/false)` when the answer is decided in pure Rust (same pointer, different
+    /// descriptors, no equality entry, or same described descriptor with no `CAPTURE_FUNCTION`
+    /// capture that might invoke generated equality), and `None` only when a capture may run
+    /// user code and must be compared outside any runtime state borrow.
+    ///
+    /// # Safety
+    ///
+    /// Both values must be live.
+    #[inline]
+    pub unsafe fn described_equal_without_user_code(&self, other: &FunctionValue) -> Option<bool> {
+        if self.reference == other.reference {
+            return Some(true);
+        }
+        if self.reference.is_null() || other.reference.is_null() {
+            return Some(false);
+        }
+        let descriptor = self.descriptor();
+        if !std::ptr::eq(descriptor, other.descriptor()) {
+            return Some(false);
+        }
+        if (*descriptor).equals.is_none() {
+            return Some(false);
+        }
+        let table = &*ClosureTable::of(descriptor);
+        if table.flags & closure::DESCRIBED == 0 {
+            return None;
+        }
+        for capture in table.captures() {
+            if capture.kind == CAPTURE_FUNCTION {
+                return None;
+            }
+            if !captures_equal(capture, self.reference, other.reference) {
+                return Some(false);
+            }
+        }
+        Some(true)
+    }
+
+    /// Whether discarding this frame closure invokes a drop entry.
+    ///
+    /// # Safety
+    ///
+    /// The value must be a live non-null closure object.
+    #[inline(always)]
+    pub unsafe fn has_drop(&self) -> bool {
+        (*self.descriptor()).drop.is_some()
+    }
+
     /// The value to store of a candidate its one holder gives up: a heap or a static object
     /// as it is, and an object in a frame moved to the heap ([`prism_rt_closure_move`]), the
     /// new object taking over what the frame object held.

@@ -1340,8 +1340,8 @@ impl Validator<'_> {
                     }
                 }
             }
-            // A value kept by the composition gives a shared reference to it, in composable
-            // code only (D4 of `composable-arguments-outlive`).
+            // A value kept by the composition gives a shared reference to it (legacy `&T`), or a
+            // lent heap function value (`shared-function-values` D10), in composable code only.
             Rvalue::Keep(operand) => {
                 let found = self.operand_type(operand, at);
                 match ty {
@@ -1349,6 +1349,7 @@ impl Validator<'_> {
                         mutable: false,
                         inner,
                     } => self.expect(found, inner, &what),
+                    Type::Fn { .. } => self.expect(found, ty, &what),
                     _ => self.report(format!("{} keeps a value as a {}", at, ty)),
                 }
                 if !self.body.is_compose {

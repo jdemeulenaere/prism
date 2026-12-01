@@ -89,6 +89,80 @@ pub(super) fn holds_no_borrow(ty: &Type) -> bool {
     }
 }
 
+/// Whether `ty` is `/prism/compose/ui/modifier::Modifier` (or a reference to it).
+pub(super) fn is_modifier_type(ty: &Type) -> bool {
+    let inner = match ty {
+        Type::Reference { inner, .. } => inner.as_ref(),
+        other => other,
+    };
+    matches!(
+        inner,
+        Type::Struct { id, .. }
+            if id.module == "prism/compose/ui/modifier" && id.name == "Modifier"
+    )
+}
+
+/// Whether `call` is a composable call or a modifier call whose capturing owning lambda
+/// arguments are memoized by the composition (`shared-function-values` D10).
+pub(super) fn is_memoizable_call(call: &Call, return_ty: &Type) -> bool {
+    if call.is_compose && !matches!(call.callee, TreeCallee::Builtin(_)) {
+        return true;
+    }
+    if is_modifier_type(return_ty) {
+        return true;
+    }
+    if call.has_receiver {
+        let receiver_index = usize::from(call.has_context);
+        if let Some((_, receiver_ty)) = call.parameters.get(receiver_index) {
+            return is_modifier_type(receiver_ty);
+        }
+    }
+    false
+}
+
+/// Whether `value` is a written capturing owning lambda (under nullable, subtype, or box
+/// coercions) that D10 memoizes in a composition slot: static (capture-free) lambdas are
+/// already one static object, and borrowing lambdas belong to inline parameters.
+pub(super) fn is_memoizable_lambda(tree: &prism_typed_tree::Body, mut value: ExpressionId) -> bool {
+    loop {
+        match &tree.expressions[value].kind {
+            ExpressionKind::Coerce {
+                value: inner,
+                kind: CoercionKind::WrapNullable | CoercionKind::Subtype | CoercionKind::Box,
+            } => value = *inner,
+            ExpressionKind::Closure {
+                is_borrowing: false,
+                captures,
+                ..
+            } => return !captures.is_empty(),
+            _ => return false,
+        }
+    }
+}
+
+/// Whether `call` has any capturing owning lambda argument that D10 memoizes, so regions
+/// containing the call open replaceable groups to keep the slot cursor aligned.
+pub(super) fn call_memoizes_lambda(
+    tree: &prism_typed_tree::Body,
+    call: &Call,
+    return_ty: &Type,
+) -> bool {
+    if !is_memoizable_call(call, return_ty) {
+        return false;
+    }
+    call.arguments
+        .iter()
+        .enumerate()
+        .any(|(index, argument)| match argument {
+            Argument::Written(value) => {
+                call.keep(index).is_none()
+                    && !call.is_inline_parameter(index)
+                    && is_memoizable_lambda(tree, *value)
+            }
+            Argument::Default(_) => false,
+        })
+}
+
 /// The inputs the generator of a default of declared type `ty` takes, of the context, the
 /// receiver and the earlier parameters: those its default reads (D26 of `ui-toolkit`), or all
 /// of them for a parameter whose value may hold a borrow, since the elision rules tie such a
@@ -361,6 +435,18 @@ impl Builder<'_> {
                 }
                 _ => {}
             }
+            // D10 of `shared-function-values`: in a composable body, a capturing owning lambda
+            // written as an argument of a composable call or of a modifier is built in the frame
+            // and memoized through `Rvalue::Keep`, returning the kept heap object when equal.
+            if self.is_compose
+                && !self.explicit_groups
+                && !call.is_inline_parameter(index)
+                && is_memoizable_call(call, ty)
+                && is_memoizable_lambda(self.tree, value)
+            {
+                operands[index] = Some(self.memoized_lambda_argument(value));
+                continue;
+            }
             // A setter's value is an assignment's: evaluated in a scope of its own, whose
             // accesses end before the setter runs when it holds no borrow, so a getter lending
             // the field the setter replaces no longer holds it (D6 of
@@ -544,6 +630,35 @@ impl Builder<'_> {
                 })
             }
             _ => None,
+        }
+    }
+
+    /// A capturing owning lambda argument memoized by the composition (`shared-function-values`
+    /// D10): builds the candidate in a temporary, hands it to [`Rvalue::Keep`] to compare in the
+    /// frame and promote on a change, and applies any outer nullable/subtype/box coercions.
+    fn memoized_lambda_argument(&mut self, value: ExpressionId) -> Operand {
+        let expression = self.expression(value);
+        let (ty, span) = (expression.ty.clone(), expression.span);
+        match expression.kind.clone() {
+            ExpressionKind::Coerce { value: inner, kind } => {
+                let operand = self.memoized_lambda_argument(inner);
+                let rvalue = match kind {
+                    CoercionKind::WrapNullable => Rvalue::WrapNullable(operand),
+                    CoercionKind::Box => Rvalue::Box(operand),
+                    _ => Rvalue::Subtype(operand),
+                };
+                let local = self.new_temporary(ty, span);
+                self.assign(Place::local(local), rvalue, span);
+                Operand::Move(Place::local(local), span)
+            }
+            _ => {
+                let candidate = self.new_temporary(ty.clone(), span);
+                self.expression_into(Some(&Place::local(candidate)), value);
+                let operand = Operand::Move(Place::local(candidate), span);
+                let kept = self.new_temporary(ty, span);
+                self.assign(Place::local(kept), Rvalue::Keep(operand), span);
+                Operand::Move(Place::local(kept), span)
+            }
         }
     }
 
