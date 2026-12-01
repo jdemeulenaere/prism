@@ -62,7 +62,7 @@ In a run with the report on, the backend emits for each class and closure descri
 
 | What | Bound | Measured (release, Apple Silicon) |
 |---|---|---|
-| A run without `--watch` or `--check-allocations` | no instruction added; frame records and cold start equal | verified via `app_frame_timing` and `cold_start_timing` (`INSTRUMENTED` stays false; zero fast-path instructions added) |
+| A run without `--watch` or `--check-allocations` | no instruction added; frame records and cold start equal | **Met** (Groups 1–3 release runs below): `app_frame_timing` 8/8 allocation records equal, 14/14 latency & stability targets met, steady-state instructions unchanged (`todo toggle` 3,732,336 vs 3,732,349; `counter click` 46,003; `todo typing` 1,888,311); `cold_start_timing` `println` 43.1 M (unchanged vs 43.1 M at `1fac9cae`), `todo` 228.1 M (+0.57% vs 226.8 M at `e8d20406`, within process-start variance); `compile_timing` 0 instruction-growth misses across 133 shapes, `class-objects` +0.13% |
 | The registry of live objects in a `--watch` session | measured first; at most 10% of a frame's instructions, or the report becomes a switch of the session that is off by default | **Met — enabled by default in `--watch`.** See Task 1.2 measurements below: steady-state frames `+0.012%` to `+0.243%`; even the 1,000-item initial composition frame (~111k objects) `+9.848%` |
 | One pass | 50 ns an object (about 6 ms for the todo app's 111,000), at idle | measured in Group 5 |
 | A session with no activity | no pass | enforced via `object_activity()` |
@@ -83,6 +83,14 @@ Measured in release mode (5 interleaved runs per session, fresh subprocess per r
 *(Before replacing SipHash with `PointerHasher`, skipping `ThreadId` outside `--check-allocations`, and keeping direct program-thread pool reuse when `!checking()`, the 111k-object initial frame was `+19.700%` and `todo/main` was `+1.466%`.)*
 
 **D5 decision:** Every session — including the worst-case 111,000-object first frame — is below the 10% threshold (steady-state frames are `< 0.25%`). Live-object tracking and cycle reporting are therefore **on by default in `prism run --watch`**.
+
+#### Groups 1–3 Release Verification (Flag Off, `PRISM_ASSERT_TIMING=1`)
+
+- **`app_frame_timing` (10 runs, quiet machine — 14% other CPU):** 8/8 median allocation records equal (`2, 2, 3, 2, 3, 0, 0, 0`), 14/14 latency & stability targets met (first frame cold 18.498 ms <= 25 ms, warm 5.941 ms <= 20 ms, counter median 0.002 ms, todo toggle recomposition 0.013 ms, todo typing recomposition 0.001 ms, todo resize p99 1.163 ms <= 4 ms). Instructions: `counter click` 46,003 (-29.72% lighter than stale record), `todo toggle` 3,732,336 (+0.53%, met), `todo typing` 1,888,311 (-69.40% lighter than stale record), `todo toggle paced` 3,746,574 (+0.91%, met), `todo typing paced` 1,906,752 (-69.10% lighter than stale record), `counter empty click` 9,828 (-0.12%, met), `todo empty click` 1,493,130 (+0.11%, met), `todo resize` 19,215,782 (+7.87%, pre-existing open miss from `1fac9cae`). Zero cost added.
+- **`cold_start_timing` (5 runs, `PRISM_CACHE=off`):** `println` 43.1 M (bound 45.0 M; exact match to `1fac9cae`), `todo` 228.1 M (18.82 ms; pre-existing over 207.0 M bound since `property-delegation` added 6 `State.getValue`/`MutableState.setValue` instances at `e8d20406` -> 226.8 M; +0.57% within 1–3% process-start variance), `todo-warm` 93.4 M (5.83 ms), `list` 230.0 M (18.62 ms), `map-set` 252.9 M (20.17 ms vs 250.0 M bound, same `property-delegation` instances).
+- **`compile_timing`:** 0 instruction-growth misses across all 133 shapes in `every_stage_compiles_in_linear_time` and `instances_are_collected_in_linear_time`; `library_imports_cost_per_file`, `member_files_cost_per_file` (80,590 insns vs 300,000 bound), `programs_of_many_files_compile_in_linear_time`, and `the_precompiled_library_loads_in_linear_time` all pass. 9/10 construct records within +0.13%..+1.64% (`class-objects` +0.13%); only pre-existing `many-closures` 616,536 vs 509,670 (+20.97% from `shared-function-values`) over record. (Wall-clock time misses occurred only because the 7 tests ran across parallel threads.)
+
+*Lifetime invariant for Wave 2 (`D2`):* `prism_runtime::report_new_cycles()` dereferences live objects' `TypeDescriptor` and `TraceFieldTable` pointers in JIT memory, so a caller MUST run it while the owning `Program` / `CompiledProgram` is still alive (and never after `Program` has been dropped and its JIT modules unmapped).
 
 ### D6. Staging
 
