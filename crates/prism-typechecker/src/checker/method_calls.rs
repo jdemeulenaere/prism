@@ -434,6 +434,20 @@ impl TypeChecker {
         // 2. The built-in `clone()` of a `Clone` type. A scalar's `toString()` is a member of
         // `/prism/core`, called as any member (D4 of `core-library-in-prism`).
         if member == "clone" && self.is_clone(&clone_target(&receiver_ty, is_safe_nav).0) {
+            if super::ownership::is_reference_to_function(&receiver_ty) {
+                let (target_ty, nullable) = clone_target(&receiver_ty, is_safe_nav);
+                let ty = if nullable {
+                    target_ty.nullable()
+                } else {
+                    target_ty
+                };
+                self.reject_function_reference_escape(
+                    format!("borrow '{}'", target),
+                    ty,
+                    callee.span,
+                );
+                return self.error_node(vec![receiver], span);
+            }
             return self.infer_clone_call(receiver, is_safe_nav, args, span);
         }
         // The built-in `invoke(...)` of a function value (`f.invoke(...)`, `f?.invoke(...)`).
@@ -1341,6 +1355,7 @@ impl TypeChecker {
     ) -> ExpressionId {
         let MethodCall {
             callee,
+            target,
             member,
             type_arguments,
             args,
@@ -1452,6 +1467,16 @@ impl TypeChecker {
             },
             ReceiverMode::Consuming => declared_receiver,
         };
+        if super::ownership::declared_ref_to_type_parameter(&this_ty)
+            && self.forwards_function_reference(receiver_argument)
+        {
+            let target_ty = super::ownership::peel_references(&self.ty(receiver_argument)).clone();
+            self.reject_function_reference_escape(
+                format!("borrow '{}'", target),
+                target_ty,
+                callee.span,
+            );
+        }
         let checked = if type_parameters.is_empty() {
             self.reject_type_arguments(&format!("extension '{}'", member), type_arguments);
             self.check_call_arguments(&params, &param_names, &defaults, vararg, args, span)
@@ -1503,6 +1528,20 @@ impl TypeChecker {
                         for ((argument, declared), checked) in
                             arguments.iter_mut().zip(declared).zip(&params)
                         {
+                            if let Argument::Written(node) = argument {
+                                if super::ownership::declared_ref_to_type_parameter(declared)
+                                    && self.forwards_function_reference(*node)
+                                {
+                                    let arg_span = self.builder.span_of(*node);
+                                    let arg_ty =
+                                        super::ownership::peel_references(&self.ty(*node)).clone();
+                                    self.reject_function_reference_escape(
+                                        "a function reference".to_string(),
+                                        arg_ty,
+                                        arg_span,
+                                    );
+                                }
+                            }
                             let word = super::generic_members::is_word_position(declared)
                                 || super::generic_members::crosses_word(declared, checked);
                             if let (Argument::Written(node), true) = (argument, word) {

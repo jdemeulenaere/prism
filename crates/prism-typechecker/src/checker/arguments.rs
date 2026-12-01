@@ -216,6 +216,21 @@ impl TypeChecker {
         for (index, node) in fitted {
             normalized.arguments[index] = Argument::Written(node);
         }
+        for (index, argument) in normalized.arguments.iter().enumerate() {
+            if let Argument::Written(node) = argument {
+                if super::ownership::declared_ref_to_type_parameter(&expanded.params[index])
+                    && self.forwards_function_reference(*node)
+                {
+                    let arg_span = self.builder.span_of(*node);
+                    let arg_ty = super::ownership::peel_references(&self.ty(*node)).clone();
+                    self.reject_function_reference_escape(
+                        "a function reference".to_string(),
+                        arg_ty,
+                        arg_span,
+                    );
+                }
+            }
+        }
         if let VarargPlan::Elements { index, .. } = plan {
             let element = vararg_element(&signature.params[index]).substitute(&solution);
             normalized = self.collapse_vararg(plan, normalized, element, span);

@@ -1,0 +1,20 @@
+// expect: E4037
+import /prism/compose/runtime/remember
+import /prism/core
+
+struct Data {
+    var tag: String
+    var n: Int
+}
+
+class FnStore {
+    var cb: (() -> Unit)? = null
+}
+
+fun <T : Clone> copyFn(x: &T): T = x.clone()
+
+@Composable
+fun DirectLambdaToGeneric(store: FnStore) {
+    val d = remember { Data("slot-" + "generic", 42) }
+    store.cb = copyFn { println(d.tag) }
+}

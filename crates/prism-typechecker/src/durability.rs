@@ -1041,6 +1041,10 @@ impl Walk<'_> {
                 }
             } else if in_composable
                 && is_function_reference(&parameter)
+                && call
+                    .parameters
+                    .get(index)
+                    .is_some_and(|(_, declared)| is_function_reference(declared))
                 && self.is_written_function(value)
             {
                 // A closure written in a composable body for a function reference is a

@@ -412,10 +412,11 @@ impl TypeChecker {
                 self.wrap_error(found_id)
             }
             Coercion::MovesOutOfBorrow { ty, nullable, .. } => {
-                let clone = self.is_clone(&ty).then(|| match nullable {
-                    true => format!("{}?.clone()", expr),
-                    false => format!("{}.clone()", expr),
-                });
+                let clone =
+                    (!ty.is_function_value() && self.is_clone(&ty)).then(|| match nullable {
+                        true => format!("{}?.clone()", expr),
+                        false => format!("{}.clone()", expr),
+                    });
                 self.errors.push(TypeError::CannotMoveOut {
                     source: format!("borrow '{}'", expr),
                     ty: if nullable { ty.nullable() } else { ty },

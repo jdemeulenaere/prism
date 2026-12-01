@@ -1,0 +1,49 @@
+// expect: E4017
+class FnStore {
+    var cb: (() -> Unit)? = null
+    var any: Any? = null
+}
+
+class Holder<T>(var value: T)
+
+fun <T : Clone> copyFn(x: &T): T = x.clone()
+
+fun <T : Clone> saveGeneric(holder: Holder<T>, x: &T) {
+    holder.value = x.clone()
+}
+
+fun <T : Any> stealWord(x: &T): T = x
+
+fun sneakyClone(store: FnStore, cb: &() -> Unit) {
+    store.cb = cb.clone()
+}
+
+fun sneakySafeClone(store: FnStore, cb: (&() -> Unit)?) {
+    store.cb = cb?.clone()
+}
+
+fun sneakyMutClone(store: FnStore, cb: &mut () -> Unit) {
+    store.cb = cb.clone()
+}
+
+fun sneakyGenericCopy(store: FnStore, cb: &() -> Unit) {
+    val stolen = copyFn(cb)
+    store.cb = stolen
+}
+
+fun sneakyGenericExplicit(store: FnStore, cb: &() -> Unit) {
+    store.cb = copyFn<() -> Unit>(cb)
+}
+
+fun sneakyGenericUnit(holder: Holder<() -> Unit>, cb: &() -> Unit) {
+    saveGeneric(holder, cb)
+}
+
+fun sneakyWordGeneric(store: FnStore, cb: &() -> Unit) {
+    val stolen = stealWord(cb)
+    store.cb = stolen
+}
+
+fun sneakyBoxAny(store: FnStore, cb: &() -> Unit) {
+    store.any = cb
+}

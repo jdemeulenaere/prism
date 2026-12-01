@@ -1,0 +1,19 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun <T : Clone> copyFn(x: &T): T = x.clone()
+
+fun main() {
+    val base = 41
+    val f: () -> Int = { base + 1 }
+    val g = f.clone()
+    val h = copyFn(f)
+    val opt: (() -> Int)? = { base + 2 }
+    val optClone = opt?.clone()
+    println(g())
+    println(h())
+    if (optClone != null) {
+        println(optClone())
+    }
+}
