@@ -1097,12 +1097,25 @@ impl<'a> Rewriter<'a> {
             Place::local(value),
             span,
         );
-        // A `Copy` value is given by copy; any other is moved into its slot and lent from
-        // there, the same borrow the found path gives (D6 of `owned-state`).
+        // A `Copy` value is given by copy; a function value is given as an owned share (matching
+        // the `found` path's retain); any other is moved into its slot and lent from there, the
+        // same borrow the found path gives (D6 of `owned-state`).
         let copied = self.types.is_copy(&value_type);
+        let shared_fn = value_type.is_function_value();
         let stored = if copied {
             self.push(
                 StatementKind::assign(destination, Rvalue::Use(self.copy(value))),
+                span,
+            );
+            self.unit()
+        } else if shared_fn {
+            let extra = self.temporary(value_type.clone());
+            self.assign(extra, Rvalue::Share(Place::local(value)), span);
+            self.push(
+                StatementKind::assign(
+                    destination,
+                    Rvalue::Use(Operand::Move(Place::local(extra), span)),
+                ),
                 span,
             );
             self.unit()

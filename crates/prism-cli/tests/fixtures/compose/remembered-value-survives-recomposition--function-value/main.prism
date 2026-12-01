@@ -1,0 +1,48 @@
+// expect: ok
+// run: 0
+// events: events.txt
+import /prism/compose/layout/column
+import /prism/compose/material3/button
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/compose/ui/run_app
+import /prism/core
+
+compose fun TakeFn(f: () -> Int) {
+    println("take ${f()}")
+}
+
+compose fun TakeOpt(f: (() -> Int)?) {
+    if (f != null) {
+        println("opt ${f()}")
+    } else {
+        println("opt null")
+    }
+}
+
+compose fun Screen() {
+    val n = remember { mutableStateOf(0) }
+    val f = remember {
+        val g: () -> Int = { 42 }
+        g
+    }
+    TakeFn(f)
+    val opt = remember(n.value) {
+        val k = n.value
+        val g: (() -> Int)? = if (k % 2 == 0) ({ k + 10 }) else null
+        g
+    }
+    TakeOpt(opt)
+    val onClick = remember {
+        val h: () -> Unit = { n.value += 1 }
+        h
+    }
+    Column {
+        Button(onClick = onClick) { Text("${n.value}") }
+    }
+}
+
+fun main() {
+    runApp(width = 400, height = 300) { Screen() }
+}

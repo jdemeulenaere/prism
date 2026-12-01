@@ -220,14 +220,18 @@ impl TypeChecker {
                 solution,
             )) => {
                 let value = signature.ret.substitute(&solution);
-                let ty = if value == Type::Error || self.is_copy(&value) {
-                    value
-                } else {
-                    Type::Reference {
-                        mutable: false,
-                        inner: Box::new(value),
-                    }
-                };
+                // Function values (nullable or not) are shared objects that `remember` always
+                // stores promoted in its slot, so returning an owned share `T` directly avoids
+                // exposing a legacy `&F` reference (`shared-function-values` Group 5).
+                let ty =
+                    if value == Type::Error || self.is_copy(&value) || value.is_function_value() {
+                        value
+                    } else {
+                        Type::Reference {
+                            mutable: false,
+                            inner: Box::new(value),
+                        }
+                    };
                 let mut inline_parameters = prism_typed_tree::InlineParameters::NONE;
                 if let Some(calculation) = signature.params.len().checked_sub(1) {
                     inline_parameters.set(calculation);

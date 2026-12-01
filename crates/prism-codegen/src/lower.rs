@@ -4361,6 +4361,20 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             self.write_place(destination, Lowered::Scalar(address), false)?;
         } else {
             let value = self.read_location(Location::Memory(address), slot_type)?;
+            if slot_type.is_function_value() {
+                let shared = value.scalar()?;
+                if matches!(slot_type, Type::Nullable(_)) {
+                    let retain = self.builder.create_block();
+                    let done = self.builder.create_block();
+                    self.builder.ins().brif(shared, retain, &[], done, &[]);
+                    self.builder.switch_to_block(retain);
+                    crate::glue::retain_share(&mut self.builder, shared);
+                    self.builder.ins().jump(done, &[]);
+                    self.builder.switch_to_block(done);
+                } else {
+                    crate::glue::retain_share(&mut self.builder, shared);
+                }
+            }
             self.write_place(destination, value, false)?;
         }
         self.set_record(destination)?;

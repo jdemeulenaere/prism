@@ -22,7 +22,7 @@ compose fun Screen(tick: State<Int>, bump: () -> Unit) {
     // Captured `var` cell inside `bump` compares by identity -> Sink("cell") skips on pass 1.
     Sink("cell") { bump() }
     // Remembered closure capturing a `var` cell -> Sink("rem-cell") skips on pass 1.
-    val step = remember {
+    val step: () -> Unit = remember {
         var n = 0
         val f: () -> Unit = { n += 1; println("rem $n") }
         f

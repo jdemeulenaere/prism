@@ -5471,6 +5471,24 @@ impl Checker<'_> {
     /// The state along the edge from `block` to `successor`: a switch on a drop flag keeps,
     /// on each edge, only what the flag's value there allows of the local it guards.
     fn edge(&self, block: BlockId, successor: BlockId, state: &mut CheckState) {
+        // `Remembered` writes `destination` only along `found`; along `missing` nothing was
+        // stored there yet (so `compute` may write it without overwriting a live reference).
+        if let TerminatorKind::Remembered {
+            destination,
+            found,
+            missing,
+            ..
+        } = &self.body.blocks[block].terminator.kind
+        {
+            if successor == *missing && successor != *found {
+                if let Some(dest) = destination.as_local() {
+                    let index = dest.0 as usize;
+                    if self.tracked[index] {
+                        state.holdings[index] = emptied(state.holdings[index]);
+                    }
+                }
+            }
+        }
         if let Some((local, null)) = self.tag_switch(block) {
             if null == successor && self.tracked[local.0 as usize] {
                 state.holdings[local.0 as usize] = nulled(state.holdings[local.0 as usize]);
