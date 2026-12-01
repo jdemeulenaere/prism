@@ -1163,7 +1163,6 @@ impl TypeChecker {
             is_compose: f.is_compose,
             receiver: false,
             params,
-            kinds: f.params.iter().map(|p| p.kind).collect(),
             ret: Box::new(ret),
         };
 

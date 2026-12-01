@@ -18,7 +18,6 @@ use crate::mir::{
 };
 use crate::record::GenericRecord;
 use prism_ast::{Span, TypeMarker};
-use prism_typed_tree::ParameterKind;
 use prism_typed_tree::{
     Arena, ArenaId, BinaryOperator, BuiltinFunction, CaptureProjection, DeclarationPath, NominalId,
     OwnershipReason, OwnershipReasonKind, Type, TypeDef, TypeParameter, TypeTable, UnaryOperator,
@@ -224,22 +223,6 @@ impl Codec for bool {
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
         decoder.bool()
-    }
-}
-
-impl Codec for ParameterKind {
-    fn encode(&self, encoder: &mut Encoder) {
-        encoder.u8(match self {
-            ParameterKind::Plain => 0,
-            ParameterKind::Escaping => 1,
-        });
-    }
-    fn decode(decoder: &mut Decoder) -> Option<Self> {
-        Some(match decoder.u8()? {
-            0 => ParameterKind::Plain,
-            1 => ParameterKind::Escaping,
-            _ => return None,
-        })
     }
 }
 
@@ -528,7 +511,6 @@ impl Codec for Type {
                 is_compose,
                 receiver,
                 params,
-                kinds: parameter_kinds,
                 ret,
             } => {
                 // A function type with a receiver has its own tag, so plain ones encode as they
@@ -536,7 +518,6 @@ impl Codec for Type {
                 encoder.u8(if *receiver { 17 } else { 14 });
                 is_compose.encode(encoder);
                 params.encode(encoder);
-                parameter_kinds.encode(encoder);
                 ret.encode(encoder);
             }
             Type::Parameter(parameter) => {
@@ -597,15 +578,13 @@ impl Codec for Type {
                 let receiver = tag == 17;
                 let is_compose = decoder.decode()?;
                 let params: Vec<Type> = decoder.decode()?;
-                let parameter_kinds: Vec<ParameterKind> = decoder.decode()?;
-                if parameter_kinds.len() != params.len() || (receiver && params.is_empty()) {
+                if receiver && params.is_empty() {
                     return None;
                 }
                 Type::Fn {
                     is_compose,
                     receiver,
                     params,
-                    kinds: parameter_kinds,
                     ret: decoder.decode()?,
                 }
             }
@@ -1189,7 +1168,7 @@ impl Codec for OwnershipReason {
             OwnershipReasonKind::WrittenThroughReference => encoder.u8(5),
             OwnershipReasonKind::AssignedToCapturedVariable => encoder.u8(6),
             OwnershipReasonKind::PassedToGenericParameter => encoder.u8(7),
-            OwnershipReasonKind::PassedToEscapingParameter => encoder.u8(8),
+            // Tag 8 was `PassedToEscapingParameter`, retired by `shared-function-values`.
             OwnershipReasonKind::CapturedByOwningClosure => encoder.u8(9),
             OwnershipReasonKind::StoredOutsideBlock { name } => {
                 encoder.u8(10);
@@ -1214,7 +1193,7 @@ impl Codec for OwnershipReason {
             5 => OwnershipReasonKind::WrittenThroughReference,
             6 => OwnershipReasonKind::AssignedToCapturedVariable,
             7 => OwnershipReasonKind::PassedToGenericParameter,
-            8 => OwnershipReasonKind::PassedToEscapingParameter,
+            // Tag 8 was `PassedToEscapingParameter`, retired by `shared-function-values`.
             9 => OwnershipReasonKind::CapturedByOwningClosure,
             10 => OwnershipReasonKind::StoredOutsideBlock {
                 name: decoder.decode()?,
@@ -1454,7 +1433,6 @@ impl Codec for LocalDeclaration {
             is_cell,
             name,
             binding,
-            parameter_kind,
             is_inline_parameter,
             span,
             scope_rank,
@@ -1465,7 +1443,6 @@ impl Codec for LocalDeclaration {
         is_cell.encode(encoder);
         name.encode(encoder);
         binding.encode(encoder);
-        parameter_kind.encode(encoder);
         is_inline_parameter.encode(encoder);
         span.encode(encoder);
         scope_rank.encode(encoder);
@@ -1478,7 +1455,6 @@ impl Codec for LocalDeclaration {
             is_cell: decoder.decode()?,
             name: decoder.decode()?,
             binding: decoder.decode()?,
-            parameter_kind: decoder.decode()?,
             is_inline_parameter: decoder.decode()?,
             span: decoder.decode()?,
             scope_rank: decoder.decode()?,
@@ -2396,7 +2372,6 @@ impl Codec for TerminatorKind {
                 callee,
                 arguments,
                 parameters,
-                parameter_kinds,
                 inline_parameters,
                 type_arguments,
                 destination,
@@ -2408,7 +2383,6 @@ impl Codec for TerminatorKind {
                 callee.encode(encoder);
                 arguments.encode(encoder);
                 parameters.encode(encoder);
-                parameter_kinds.encode(encoder);
                 inline_parameters.encode(encoder);
                 type_arguments.encode(encoder);
                 destination.encode(encoder);
@@ -2469,7 +2443,6 @@ impl Codec for TerminatorKind {
                 callee: decoder.decode()?,
                 arguments: decoder.decode()?,
                 parameters: decoder.decode()?,
-                parameter_kinds: decoder.decode()?,
                 inline_parameters: decoder.decode()?,
                 type_arguments: decoder.decode()?,
                 destination: decoder.decode()?,
@@ -2746,24 +2719,17 @@ mod tests {
                     arguments: vec![Type::Heap(Box::new(Type::String))],
                 })),
             ],
-            kinds: vec![ParameterKind::Plain, ParameterKind::Escaping],
             ret: Box::new(Type::Enum {
                 id: NominalId::new("a", "E"),
                 arguments: vec![],
             }),
         };
         assert_eq!(decode::<Type>(&encode(&ty)), Some(ty.clone()));
-        // A function reference parameter (D1 of `composable-arguments-outlive`).
         let callback = Type::function(false, vec![Type::Bool], Type::Unit);
         let taking = Type::Fn {
             is_compose: false,
             receiver: false,
-            params: vec![Type::Reference {
-                mutable: false,
-                inner: Box::new(callback),
-            }
-            .nullable()],
-            kinds: vec![ParameterKind::Plain],
+            params: vec![callback.nullable()],
             ret: Box::new(Type::Unit),
         };
         assert_eq!(decode::<Type>(&encode(&taking)), Some(taking));

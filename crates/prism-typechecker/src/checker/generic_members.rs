@@ -558,7 +558,6 @@ fn convention_of(base: &Type, written: &Type) -> Option<Type> {
             is_compose,
             receiver,
             params,
-            kinds,
             ret,
         },
     ) = (base, written)
@@ -576,7 +575,6 @@ fn convention_of(base: &Type, written: &Type) -> Option<Type> {
             .zip(params)
             .map(|(base, written)| conventional(base, written))
             .collect(),
-        kinds: kinds.clone(),
         ret: Box::new(conventional(base_ret, ret)),
     };
     (convention != *written).then_some(convention)
@@ -849,7 +847,6 @@ impl TypeChecker {
                 annotations: Vec::new(),
                 name: parameter.clone(),
                 ty: written_type(&declared_ty, span),
-                kind: prism_ast::ParameterKind::Plain,
                 inline_modifier: prism_ast::InlineModifier::None,
                 default_value: None,
                 is_vararg: false,

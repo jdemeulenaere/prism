@@ -622,14 +622,12 @@ impl<'a> LoanFlow<'a> {
         callee: &Callee,
         arguments: &[Operand],
         parameters: &[Type],
-        parameter_kinds: &[prism_mir::ParameterKind],
     ) -> Vec<(LocalId, Vec<usize>)> {
         // Each loan-carrying operand's items, and whether the call may write through it, with
         // the type of what it writes when that is known: `R` for a `&mut R` argument. A
         // reference to a keeper, shared or not, receives what the call's other operands hold,
         // which a callee may give it (D13 of `composable-arguments-outlive`).
         let mut sources: Vec<(Vec<usize>, Option<Option<Type>>, bool)> = Vec::new();
-        let _ = parameter_kinds;
         for (argument, parameter) in arguments.iter().zip(parameters) {
             if places::carries_loans(parameter, &self.file.types) {
                 let keeps = referent(parameter)
@@ -918,7 +916,6 @@ impl LoanFlow<'_> {
             callee,
             arguments,
             parameters,
-            parameter_kinds,
             destination,
             ..
         } = &terminator.kind
@@ -949,10 +946,7 @@ impl LoanFlow<'_> {
             } else {
                 self.call_items(state, callee, arguments, parameters)
             };
-            let _ = parameter_kinds;
-            for (local, written) in
-                self.call_writes(state, callee, arguments, parameters, parameter_kinds)
-            {
+            for (local, written) in self.call_writes(state, callee, arguments, parameters) {
                 self.give(state, local, &written);
             }
             for local in self.moved_locals(arguments.iter()) {
@@ -1107,7 +1101,6 @@ impl LoanFlow<'_> {
                     callee,
                     arguments,
                     parameters,
-                    parameter_kinds,
                     destination,
                     ..
                 } => {
@@ -1127,13 +1120,10 @@ impl LoanFlow<'_> {
                         let (ref mut b_out, ref mut i_out) = writes_by_target[target_idx];
                         classify(&items, b_out, i_out, &mut summary.borrowed_captures);
                     }
-                    for (local, written) in flow.analysis.call_writes(
-                        state,
-                        callee,
-                        arguments,
-                        parameters,
-                        parameter_kinds,
-                    ) {
+                    for (local, written) in flow
+                        .analysis
+                        .call_writes(state, callee, arguments, parameters)
+                    {
                         if let Some(target_idx) = capture_index(local) {
                             if places::receives_written_loans(&body.locals[local].ty, &file.types) {
                                 let (ref mut b_out, ref mut i_out) = writes_by_target[target_idx];

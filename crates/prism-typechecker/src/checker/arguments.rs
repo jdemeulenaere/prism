@@ -16,9 +16,7 @@ use crate::inference::Unknowns;
 use crate::types::{Type, TypeParameter};
 use prism_ast::expr::{CallArg, Expr, ExprKind};
 use prism_ast::{Span, TypeMarker};
-use prism_typed_tree::{
-    Argument, BuiltinFunction, Call, Callee, ExpressionId, ExpressionKind, ParameterKind,
-};
+use prism_typed_tree::{Argument, BuiltinFunction, Call, Callee, ExpressionId, ExpressionKind};
 use std::collections::HashSet;
 
 /// The help of a type argument that cannot be inferred (`E4013`, D8 of `generics`).
@@ -215,21 +213,6 @@ impl TypeChecker {
         let (solution, fitted) = self.finish_generic_arguments(state, span);
         for (index, node) in fitted {
             normalized.arguments[index] = Argument::Written(node);
-        }
-        for (index, argument) in normalized.arguments.iter().enumerate() {
-            if let Argument::Written(node) = argument {
-                if super::ownership::declared_ref_to_type_parameter(&expanded.params[index])
-                    && self.forwards_function_reference(*node)
-                {
-                    let arg_span = self.builder.span_of(*node);
-                    let arg_ty = super::ownership::peel_references(&self.ty(*node)).clone();
-                    self.reject_function_reference_escape(
-                        "a function reference".to_string(),
-                        arg_ty,
-                        arg_span,
-                    );
-                }
-            }
         }
         if let VarargPlan::Elements { index, .. } = plan {
             let element = vararg_element(&signature.params[index]).substitute(&solution);
@@ -530,7 +513,7 @@ impl TypeChecker {
         declared: &Type,
         expr: &Expr,
     ) -> ExpressionId {
-        let (is_compose, receiver, params, parameter_kinds, ret) =
+        let (is_compose, receiver, params, ret) =
             closure_signature(declared).expect("deferred closures have a function type");
         let ExprKind::Closure {
             params: written,
@@ -570,7 +553,6 @@ impl TypeChecker {
                 is_compose,
                 receiver,
                 &params,
-                &parameter_kinds,
                 closure_return,
                 expr.span,
             )
@@ -828,7 +810,6 @@ impl TypeChecker {
             callee: Callee::Builtin(BuiltinFunction::VarargList),
             arguments: elements,
             parameters: parameter_list(&names, &vec![word; count]),
-            parameter_kinds: vec![ParameterKind::Plain; count],
             inline_parameters: prism_typed_tree::InlineParameters::NONE,
             type_arguments: vec![element.clone()],
             evaluation_order: (0..count).collect(),
@@ -863,7 +844,6 @@ impl TypeChecker {
             callee: Callee::Builtin(BuiltinFunction::VarargSpread),
             arguments: vec![Argument::Written(collection)],
             parameters: parameter_list(&["elements".to_string()], &[collection_type]),
-            parameter_kinds: vec![ParameterKind::Plain],
             inline_parameters: prism_typed_tree::InlineParameters::NONE,
             type_arguments: vec![element.clone()],
             evaluation_order: vec![0],
@@ -1199,8 +1179,8 @@ pub(super) fn parameter_list(names: &[String], params: &[Type]) -> Vec<(Option<S
 }
 
 /// The signature a closure literal is checked against: its compose flag, whether it has a
-/// receiver, its parameter types, their kinds and its return type.
-type ClosureSignature = (bool, bool, Vec<Type>, Vec<ParameterKind>, Type);
+/// receiver, its parameter types and its return type.
+type ClosureSignature = (bool, bool, Vec<Type>, Type);
 
 /// The function type a closure argument is checked against, for a parameter of declared type
 /// `declared`: a function type, possibly nullable.
@@ -1210,16 +1190,9 @@ fn closure_signature(declared: &Type) -> Option<ClosureSignature> {
             is_compose,
             receiver,
             params,
-            kinds: parameter_kinds,
             ret,
             ..
-        } => Some((
-            *is_compose,
-            *receiver,
-            params.clone(),
-            parameter_kinds.clone(),
-            (**ret).clone(),
-        )),
+        } => Some((*is_compose, *receiver, params.clone(), (**ret).clone())),
         Type::Nullable(inner) => closure_signature(inner),
         _ => None,
     }

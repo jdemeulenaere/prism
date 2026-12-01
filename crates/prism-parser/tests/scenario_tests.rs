@@ -2856,9 +2856,8 @@ fn composable_function_types_by_annotation() {
     let field = only_function("fun Field(label: @Composable (() -> Unit)? = null) { }");
     assert_eq!(function_parameter(&field, 0), (true, false, true));
     assert_eq!(written(&field.params[0].ty.annotations), ["@Composable"]);
-    let later = only_function("fun later(f: escaping @Composable () -> Unit) { }");
+    let later = only_function("fun later(f: @Composable () -> Unit) { }");
     assert_eq!(function_parameter(&later, 0), (true, false, false));
-    assert_eq!(later.params[0].kind, ParameterKind::Escaping);
     let slot = only_function("fun slot(s: (@Composable () -> Unit)?) { }");
     assert_eq!(function_parameter(&slot, 0), (true, false, true));
     assert!(slot.params[0].ty.annotations.is_empty());

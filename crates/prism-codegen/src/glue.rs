@@ -445,7 +445,6 @@ pub(crate) fn qualified_name(ty: &Type) -> String {
             is_compose,
             receiver,
             params,
-            kinds,
             ret,
         } => {
             let mut receiver_name = String::new();
@@ -457,12 +456,7 @@ pub(crate) fn qualified_name(ty: &Type) -> String {
                     skipped = 1;
                 }
             }
-            let params: Vec<String> = params
-                .iter()
-                .zip(kinds)
-                .skip(skipped)
-                .map(|(param, kind)| format!("{}{}", kind, qualified_name(param)))
-                .collect();
+            let params: Vec<String> = params.iter().skip(skipped).map(qualified_name).collect();
             format!(
                 "{}{}({}) -> {}",
                 if *is_compose { "compose " } else { "" },

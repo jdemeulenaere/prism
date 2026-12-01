@@ -890,7 +890,6 @@ impl TypeChecker {
             let fn_type = Type::Fn {
                 is_compose: false,
                 receiver: false,
-                kinds: parameters.iter().map(|p| p.param.kind).collect(),
                 params: parameter_types,
                 ret: Box::new(class_ty.clone()),
             };
@@ -937,7 +936,6 @@ impl TypeChecker {
                 let fn_type = Type::Fn {
                     is_compose: false,
                     receiver: false,
-                    kinds: secondary.params.iter().map(|p| p.kind).collect(),
                     params,
                     ret: Box::new(class_ty.clone()),
                 };
@@ -1546,7 +1544,6 @@ impl TypeChecker {
                 let fn_type = Type::Fn {
                     is_compose: member.is_compose,
                     receiver: false,
-                    kinds: member.params.iter().map(|p| p.kind).collect(),
                     params,
                     ret: Box::new(
                         member
@@ -2737,7 +2734,6 @@ impl TypeChecker {
                 p.span,
             );
             let local = Self::local_of(&symbol).expect("a bound local");
-            self.builder.body_mut().locals[local].parameter_kind = p.kind;
             self.builder.body_mut().parameters.push(local);
             self.define_local(symbol.clone());
             bound.push((symbol, local, parameter.property.is_some()));
@@ -2771,7 +2767,6 @@ impl TypeChecker {
                     callee: Callee::Builtin(BuiltinFunction::ObjectAllocate { zeroed: true }),
                     arguments: Vec::new(),
                     parameters: Vec::new(),
-                    parameter_kinds: Vec::new(),
                     inline_parameters: prism_typed_tree::InlineParameters::NONE,
                     type_arguments: Vec::new(),
                     evaluation_order: Vec::new(),
@@ -3261,7 +3256,6 @@ impl TypeChecker {
             ),
             arguments: all,
             parameters,
-            parameter_kinds: vec![prism_ast::ParameterKind::Plain; count],
             inline_parameters: prism_typed_tree::InlineParameters::NONE,
             type_arguments: Vec::new(),
             evaluation_order: (0..count).collect(),
@@ -3465,7 +3459,7 @@ impl TypeChecker {
         this: prism_typed_tree::LocalId,
     ) -> Option<StatementId> {
         let SymbolKind::Function {
-            fn_type: Type::Fn { params, kinds, .. },
+            fn_type: Type::Fn { params, .. },
             param_names,
             defaults,
             vararg,
@@ -3474,9 +3468,8 @@ impl TypeChecker {
         else {
             return None;
         };
-        let (declared_params, kinds, param_names, defaults, vararg) = (
+        let (declared_params, param_names, defaults, vararg) = (
             params.clone(),
-            kinds.clone(),
             param_names.clone(),
             defaults.clone(),
             *vararg,
@@ -3544,8 +3537,6 @@ impl TypeChecker {
         arguments.push(prism_typed_tree::Argument::Written(object));
         let mut parameters = parameter_list(&param_names, &params);
         parameters.push((Some(THIS.to_string()), base_ty));
-        let mut parameter_kinds = kinds;
-        parameter_kinds.push(prism_ast::ParameterKind::Plain);
         let call = Call {
             callee: Callee::Function(
                 DeclarationPath::new(target.module.clone(), initializer_name(&target.name))
@@ -3553,7 +3544,6 @@ impl TypeChecker {
             ),
             arguments,
             parameters,
-            parameter_kinds,
             inline_parameters: prism_typed_tree::InlineParameters::NONE,
             type_arguments: Vec::new(),
             evaluation_order,
@@ -4358,10 +4348,7 @@ impl TypeChecker {
         else {
             return give_up(self);
         };
-        let Type::Fn {
-            params, kinds, ret, ..
-        } = fn_type
-        else {
+        let Type::Fn { params, ret, .. } = fn_type else {
             return give_up(self);
         };
         let path = DeclarationPath::new(id.module.clone(), id.name.clone())
@@ -4372,9 +4359,8 @@ impl TypeChecker {
             callee.span,
         );
         if generic {
-            let (params, kinds, param_names, defaults, vararg) = (
+            let (params, param_names, defaults, vararg) = (
                 params.clone(),
-                kinds.clone(),
                 param_names.clone(),
                 defaults.clone(),
                 *vararg,
@@ -4382,7 +4368,7 @@ impl TypeChecker {
             let node = self.infer_generic_construction(
                 id,
                 callee_node,
-                (&params, &kinds, &param_names, &defaults, vararg),
+                (&params, &param_names, &defaults, vararg),
                 type_arguments,
                 args,
                 expected,
@@ -4406,7 +4392,6 @@ impl TypeChecker {
                         callee_node,
                         arguments,
                         parameters,
-                        kinds.clone(),
                         prism_typed_tree::InlineParameters::NONE,
                         Vec::new(),
                         evaluation_order,
@@ -4435,7 +4420,6 @@ impl TypeChecker {
         callee_node: ExpressionId,
         constructor: (
             &[Type],
-            &[prism_ast::ParameterKind],
             &[String],
             &[Option<prism_ast::DefaultInputs>],
             Option<usize>,
@@ -4445,7 +4429,7 @@ impl TypeChecker {
         expected: Option<&Type>,
         span: Span,
     ) -> ExpressionId {
-        let (params, kinds, param_names, defaults, vararg) = constructor;
+        let (params, param_names, defaults, vararg) = constructor;
         let parameters = self.types.nominal_parameters(id).to_vec();
         let own: Vec<Type> = parameters.iter().map(TypeParameter::as_type).collect();
         // The expected type, read as the class: through the supertype map when it names an
@@ -4531,7 +4515,6 @@ impl TypeChecker {
             callee_node,
             arguments,
             parameters,
-            kinds.to_vec(),
             prism_typed_tree::InlineParameters::NONE,
             Vec::new(),
             evaluation_order,

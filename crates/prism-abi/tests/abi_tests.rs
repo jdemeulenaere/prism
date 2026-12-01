@@ -3,7 +3,6 @@ mod tests {
     use prism_abi::{
         no_imports, AbiError, AbiType, ExportedSymbol, FileAbi, NominalHeader, NominalKind,
     };
-    use prism_ast::ParameterKind;
     use prism_parser::parse_source;
 
     #[test]
@@ -292,36 +291,19 @@ mod tests {
     }
 
     #[test]
-    fn test_escaping_parameters_round_trip() {
+    fn test_function_parameters_round_trip() {
         let abi = extract(
-            "public fun button(onClick: escaping () -> Unit, register: (escaping () -> Unit) -> Unit): Int = 1\n",
+            "public fun button(onClick: () -> Unit, register: (() -> Unit) -> Unit): Int = 1\n",
         );
         let ExportedSymbol::Function { params, .. } = &abi.symbols[0] else {
             panic!("Expected exported function");
         };
-        let flags: Vec<ParameterKind> = params.iter().map(|p| p.kind).collect();
-        assert_eq!(flags, [ParameterKind::Escaping, ParameterKind::Plain]);
         assert_eq!(params[0].ty.to_string(), "() -> Unit");
-        assert_eq!(params[1].ty.to_string(), "(escaping () -> Unit) -> Unit");
-        let AbiType::Fn { kinds, .. } = &params[1].ty else {
-            panic!("Expected a function type");
-        };
-        assert_eq!(kinds, &[ParameterKind::Escaping]);
-    }
-
-    /// compilation-and-abi: a function-reference parameter is a reference type in the ABI like
-    /// any other (`composable-arguments-outlive`).
-    #[test]
-    fn test_function_reference_parameters_round_trip() {
-        let abi = extract("public fun button(onClick: &() -> Unit): Int = 1\n");
+        assert_eq!(params[1].ty.to_string(), "(() -> Unit) -> Unit");
         assert_eq!(
             abi.symbols[0].declaration_text().unwrap(),
-            "public fun button(onClick: &() -> Unit): Int"
+            "public fun button(onClick: () -> Unit, register: (() -> Unit) -> Unit): Int"
         );
-        let hash = |source: &str| extract(source).abi_hash_hex();
-        let plain = hash("public fun store(f: () -> Unit): Int = 1\n");
-        let reference = hash("public fun store(f: &() -> Unit): Int = 1\n");
-        assert_ne!(plain, reference);
     }
 
     #[test]
@@ -343,14 +325,15 @@ mod tests {
     }
 
     #[test]
-    fn test_marking_a_parameter_escaping_changes_the_hashes() {
-        let plain = extract("public fun store(f: () -> Unit): Int = 1\n");
-        let marked = extract("public fun store(f: escaping () -> Unit): Int = 1\n");
-        assert_ne!(plain.abi_hash, marked.abi_hash);
-        // Inside a function type too.
-        let plain = extract("public fun store(r: (() -> Unit) -> Unit): Int = 1\n");
-        let marked = extract("public fun store(r: (escaping () -> Unit) -> Unit): Int = 1\n");
-        assert_ne!(plain.abi_hash, marked.abi_hash);
+    fn test_inline_modifiers_change_the_hashes() {
+        let plain = extract("public fun run(f: () -> Unit): Int = 1\n");
+        let inlined = extract("public inline fun run(f: () -> Unit): Int = 1\n");
+        let noinline = extract("public inline fun run(noinline f: () -> Unit): Int = 1\n");
+        let crossinline = extract("public inline fun run(crossinline f: () -> Unit): Int = 1\n");
+        assert_ne!(plain.abi_hash, inlined.abi_hash);
+        assert_ne!(inlined.abi_hash, noinline.abi_hash);
+        assert_ne!(inlined.abi_hash, crossinline.abi_hash);
+        assert_ne!(noinline.abi_hash, crossinline.abi_hash);
     }
 
     #[test]

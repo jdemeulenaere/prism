@@ -21,7 +21,7 @@ use prism_ast::module::SourceFile;
 use prism_ast::{Span, TypeMarker};
 use prism_typed_tree::{
     Argument, BorrowOrigin, BuiltinFunction, Call, Callee, ExpressionId, ExpressionKind,
-    ParameterKind, SafeNavigationOrigin,
+    SafeNavigationOrigin,
 };
 
 /// The name of the built-in box type and of its constructor (D2 of `heap-boxes`).
@@ -895,7 +895,6 @@ impl TypeChecker {
                     callee: Callee::Builtin(builtin),
                     arguments,
                     parameters: parameter_list(&names, &signature.params),
-                    parameter_kinds: vec![ParameterKind::Plain; signature.params.len()],
                     inline_parameters: prism_typed_tree::InlineParameters::NONE,
                     type_arguments: solution,
                     evaluation_order,
@@ -986,7 +985,6 @@ impl TypeChecker {
             callee: Callee::Builtin(BuiltinFunction::Unbox),
             arguments: vec![Argument::Written(moved)],
             parameters: vec![(Some(THIS.to_string()), boxed)],
-            parameter_kinds: vec![ParameterKind::Plain],
             inline_parameters: prism_typed_tree::InlineParameters::NONE,
             type_arguments: Vec::new(),
             evaluation_order: vec![0],
@@ -1097,17 +1095,10 @@ impl TypeChecker {
                 })
                 .clone();
                 let through_boxes_only = receiver.layers.iter().all(|layer| layer == &Layer::Heap);
-                let through_reference = receiver
-                    .layers
-                    .iter()
-                    .any(|layer| matches!(layer, Layer::Reference { .. }));
-                // A legacy `&F` function reference (until Group 7 removes `&F`) may point at a
-                // composition-kept closure holding a slot pointer, so it must not be shared out
-                // as a standalone consuming receiver.
-                let ref_to_fn = through_reference && reached.is_function_value();
-                // An object or a string behind references, boxes or shares is shared out (D4 of
-                // `classes`, D10 of `strings-as-objects`).
-                if !ref_to_fn && (self.is_copy(&reached) || reached.is_shared_value()) {
+                // An object, string, or function value behind references, boxes or shares is
+                // shared out (D4 of `classes`, D10 of `strings-as-objects`, D1 of
+                // `shared-function-values`).
+                if self.is_copy(&reached) || reached.is_shared_value() {
                     ReceiverPass::CopyOut
                 } else if through_boxes_only {
                     // An owned receiver behind boxes is moved and unboxed, once per box (D7 of
@@ -1134,7 +1125,7 @@ impl TypeChecker {
                     });
                     ReceiverPass::CopyOut
                 } else {
-                    let clone = (!ref_to_fn && self.is_clone(&reached)).then(|| {
+                    let clone = self.is_clone(&reached).then(|| {
                         if receiver.through_nullable {
                             format!("{}?.clone()", expr)
                         } else {
@@ -1287,12 +1278,10 @@ impl TypeChecker {
         let mut layers = 0;
         let mut through_box = true;
         let mut through_share = false;
-        let mut through_reference = false;
         loop {
             referent = match referent {
                 Type::Reference { inner, .. } => {
                     through_box = false;
-                    through_reference = true;
                     inner
                 }
                 Type::Heap(inner) if !through_nullable => inner,
@@ -1309,13 +1298,9 @@ impl TypeChecker {
             if !referent.is_assignable_in(expected, &self.types) {
                 continue;
             }
-            // A legacy `&F` function reference (until Group 7 removes `&F`) may point at a
-            // composition-kept closure holding a slot pointer, so it must not be implicitly
-            // shared out into an independent function value.
-            let ref_to_fn = through_reference && referent.is_function_value();
-            // A class value or a string is shared out of where it is borrowed (D4 of
-            // `classes`, D10 of `strings-as-objects`).
-            return if !ref_to_fn && (self.is_copy(referent) || referent.is_shared_value()) {
+            // A class value, string, or function value is shared out of where it is borrowed
+            // (D4 of `classes`, D10 of `strings-as-objects`, D1 of `shared-function-values`).
+            return if self.is_copy(referent) || referent.is_shared_value() {
                 Coercion::Fits(Adjustment::CopyOut {
                     layers,
                     through_nullable,
@@ -1695,7 +1680,6 @@ impl TypeChecker {
             callee: Callee::Builtin(BuiltinFunction::Clone),
             arguments: vec![Argument::Written(borrow)],
             parameters: vec![(Some(THIS.to_string()), borrow_ty)],
-            parameter_kinds: vec![ParameterKind::Plain],
             inline_parameters: prism_typed_tree::InlineParameters::NONE,
             type_arguments: Vec::new(),
             evaluation_order: vec![0],
@@ -1964,86 +1948,6 @@ pub(super) fn nullable_view(ty: &Type) -> Option<Type> {
 /// The type the built-in `clone()` copies when called on a receiver of type `receiver_ty`, and
 /// whether the call is a safe call on a nullable: the receiver behind its references, or for
 /// `?.` on a nullable, its payload behind references.
-/// Whether `ty` is a reference (`&T` or `&mut T`), possibly behind nullables, whose referent is a
-/// function type (or nullable/nested reference to one): `&F`, `&mut F`, `(&F)?`, `&&F`, `&F?`.
-pub(super) fn is_reference_to_function(ty: &Type) -> bool {
-    fn refers_to_fn(ty: &Type) -> bool {
-        match ty {
-            Type::Fn { .. } => true,
-            Type::Reference { inner, .. } | Type::Nullable(inner) => refers_to_fn(inner),
-            _ => false,
-        }
-    }
-    match ty {
-        Type::Reference { inner, .. } => refers_to_fn(inner),
-        Type::Nullable(inner) => is_reference_to_function(inner),
-        _ => false,
-    }
-}
-
-/// Whether a declared generic parameter type `ty` borrows a type parameter (`&T`, `&mut T`,
-/// `(&T)?`, `&&T`, `&T?`), so forwarding an existing `&F` reference would let the generic callee
-/// clone or share an owned `F` out of the reference.
-pub(super) fn declared_ref_to_type_parameter(ty: &Type) -> bool {
-    fn mentions_param(ty: &Type) -> bool {
-        match ty {
-            Type::Parameter(_) => true,
-            Type::Reference { inner, .. } | Type::Nullable(inner) => mentions_param(inner),
-            _ => false,
-        }
-    }
-    match ty {
-        Type::Reference { inner, .. } => mentions_param(inner),
-        Type::Nullable(inner) => declared_ref_to_type_parameter(inner),
-        _ => false,
-    }
-}
-
-impl TypeChecker {
-    /// Whether `node` forwards an existing function reference (`&F`, `&mut F`, `(&F)?`, ...)
-    /// rather than freshly borrowing an owned function value.
-    pub(super) fn forwards_function_reference(&self, mut node: ExpressionId) -> bool {
-        loop {
-            match self.builder.kind(node) {
-                ExpressionKind::Coerce { value, .. }
-                | ExpressionKind::Temporary { value }
-                | ExpressionKind::Copy { place: value }
-                | ExpressionKind::Move { place: value }
-                | ExpressionKind::Share { place: value }
-                | ExpressionKind::SmartCast { place: value }
-                | ExpressionKind::SafeNavigation { chain: value, .. } => node = *value,
-                ExpressionKind::Borrow { place, .. } => match self.builder.kind(*place) {
-                    ExpressionKind::Deref { pointer } => node = *pointer,
-                    _ => return is_reference_to_function(&self.ty(*place)),
-                },
-                _ => return is_reference_to_function(&self.ty(node)),
-            }
-        }
-    }
-
-    /// Rejects promoting/forwarding an existing legacy `&F` function reference into a position
-    /// (`.clone()`, generic `&T`) that could copy or share an owned `F` out of it, until Group 7
-    /// removes `&F` and `CaptureMode::Pointer`.
-    pub(super) fn reject_function_reference_escape(
-        &mut self,
-        source: String,
-        ty: Type,
-        span: Span,
-    ) {
-        self.errors.push(TypeError::CannotMoveOut {
-            source,
-            ty,
-            borrow: None,
-            clone: None,
-            destructure: None,
-            unbox: None,
-            remove: None,
-            captured: false,
-            span,
-        });
-    }
-}
-
 pub(super) fn clone_target(receiver_ty: &Type, is_safe_nav: bool) -> (Type, bool) {
     match peel_references(receiver_ty) {
         Type::Nullable(inner) if is_safe_nav => (peel_references(inner).clone(), true),

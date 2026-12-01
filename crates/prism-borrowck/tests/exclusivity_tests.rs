@@ -204,7 +204,7 @@ fn borrows_that_do_not_conflict() {
 fn escaping_closures_own_their_captures_and_hold_no_borrows() {
     accept("fun f(s: String): () -> Int = { greet(s) }\n");
     accept("fun g(s: String): Button = Button({ greet(s) })\n");
-    accept("fun h(slot: &mut (() -> Int), s: String) { *slot = { greet(s) } }\n");
+    accept("struct Slot { var f: () -> Int }\nfun h(slot: &mut Slot, s: String) { slot.f = { greet(s) } }\n");
     accept("fun m(a: Int, p: () -> Int = { a }): Int = p()\n");
     // A closure copying an `Int` read through a reference owns no reference
     // (`path-captures`, D4).

@@ -1,4 +1,4 @@
-// expect: ok
+// expect: E2001
 fun call(f: &(() -> Int)): Int = f()
 
 fun f() {

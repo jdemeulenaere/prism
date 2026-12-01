@@ -1117,8 +1117,8 @@ fn every_kind_of_environment_runs() {
     let program = compile(
         "struct Holder { val f: () -> Int }\n\
          inline fun run(f: () -> Int): Int = f()\n\
-         fun store(f: escaping () -> Int): Int = f()\n\
-         fun keep(f: escaping () -> Int): Int { val h = Holder(f); return h.f() }\n\
+         fun store(f: () -> Int): Int = f()\n\
+         fun keep(f: () -> Int): Int { val h = Holder(f); return h.f() }\n\
          fun none(): Int = store { 1 }\n\
          fun frame(n: Int): Int { var count = n; return run { count += 1; count } }\n\
          fun inline(n: Int): Int = store { n * 2 }\n\
@@ -1643,14 +1643,15 @@ fn kept_references_and_function_values_compare_in_the_runtime() {
                 "main",
                 "import /prism/core\n\
                  import /prism/compose/material3/button\n\
-                 compose fun Plus(onClick: &() -> Unit) {}\n\
+                 struct Item { val id: Int }\n\
+                 compose fun Plus(item: &Item) {}\n\
                  compose fun Screen(n: Int) { Button(onClick = { println(n) }) {} }\n",
             )],
         )),
         "main",
     );
     let artifact = unit_artifact(&file);
-    let kept = emitted_descriptor(&artifact, "main#type(&() -> Unit)").expect("a descriptor");
+    let kept = emitted_descriptor(&artifact, "main#type(&main::Item)").expect("a descriptor");
     assert_eq!(kept.entry(offset_of!(TypeDescriptor, drop)), None);
     assert_eq!(
         kept.entry(offset_of!(TypeDescriptor, equals)),
@@ -2757,7 +2758,7 @@ fn deeply_nested_copy_struct_capture_matches_layout_and_runs() {
             prev = level - 1
         ));
     }
-    source.push_str("class Holder(val f: escaping () -> Int)\n");
+    source.push_str("class Holder(val f: () -> Int)\n");
     source.push_str("fun make(v: S65): Holder = Holder({\n");
     source.push_str("    val u64 = v.inner\n");
     for level in (0..64).rev() {

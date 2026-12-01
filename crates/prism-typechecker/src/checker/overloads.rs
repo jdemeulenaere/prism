@@ -1305,7 +1305,6 @@ impl TypeChecker {
                     is_compose,
                     receiver,
                     params,
-                    kinds,
                     ret,
                 } = ty
                 else {
@@ -1314,25 +1313,25 @@ impl TypeChecker {
                 if params.iter().any(Type::mentions_parameter) {
                     return None;
                 }
-                Some((is_compose, receiver, params, kinds, *ret))
+                Some((is_compose, receiver, params, *ret))
             });
             let Some(Some(first)) = signatures.next() else {
                 return unchanged();
             };
-            let mut results = vec![first.4.clone()];
+            let mut results = vec![first.3.clone()];
             for other in signatures {
                 match other {
                     Some(other)
                         if other.0 == first.0 && other.1 == first.1 && other.2 == first.2 =>
                     {
-                        results.push(other.4)
+                        results.push(other.3)
                     }
                     _ => return unchanged(),
                 }
             }
-            (first.0, first.1, first.2, first.3, results)
+            (first.0, first.1, first.2, results)
         };
-        let (is_compose, receiver, params, kinds, results) = signature;
+        let (is_compose, receiver, params, results) = signature;
         let expr = &args[position].value;
         let ExprKind::Closure {
             params: written,
@@ -1350,7 +1349,6 @@ impl TypeChecker {
                 is_compose,
                 receiver,
                 &params,
-                &kinds,
                 ClosureReturn::Inferred,
                 expr.span,
             )

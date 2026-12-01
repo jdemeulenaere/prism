@@ -19,7 +19,7 @@ use prism_ast::expr::{BinaryOp, CallArg, Expr, ExprKind, Literal, UnaryOp};
 use prism_ast::Span;
 use prism_typed_tree::{
     Argument, BorrowOrigin, BuiltinFunction, Call, Callee, ExpressionId, ExpressionKind, LocalKind,
-    ParameterKind, SpelledOperator, StatementId, UnaryOperator,
+    SpelledOperator, StatementId, UnaryOperator,
 };
 
 /// An operator use whose function is looked up on its receiver: the receiver already inferred,
@@ -573,7 +573,6 @@ impl TypeChecker {
                     (Some(super::THIS.to_string()), range_ty),
                     (Some("element".to_string()), Type::Int),
                 ],
-                parameter_kinds: vec![ParameterKind::Plain, ParameterKind::Plain],
                 inline_parameters: prism_typed_tree::InlineParameters::NONE,
                 type_arguments: Vec::new(),
                 // The element is written first.

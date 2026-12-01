@@ -39,8 +39,8 @@ use crate::types::{NominalId, Type};
 use prism_ast::{
     Block, CallArg, ClassDecl, ClassKind, ClassMember, ClosureParameter, ConstructorParam,
     Declaration, Expr, ExprKind, FunctionBody, FunctionDecl, MemberFunction, Modifiers, ObjectExpr,
-    Param, ParameterKind, PatternKind, PrimaryConstructor, PropertyModifier, SourceFile, Span,
-    Statement, StatementKind, Supertype, TemplatePart, Visibility, WhenPattern,
+    Param, PatternKind, PrimaryConstructor, PropertyModifier, SourceFile, Span, Statement,
+    StatementKind, Supertype, TemplatePart, Visibility, WhenPattern,
 };
 use prism_typed_tree::{CaptureMode, ExpressionId, OwnershipReason, OwnershipReasonKind};
 
@@ -990,7 +990,6 @@ impl TypeChecker {
                 ty,
                 true,
                 false,
-                true,
                 value.span,
             ));
             sources.push(CaptureSource::Function);
@@ -1005,7 +1004,6 @@ impl TypeChecker {
                 ty,
                 capture.stored,
                 capture.is_var,
-                capture.ty.is_function_value(),
                 capture.span,
             ));
             sources.push(if capture.source_is_delegated_local {
@@ -1914,7 +1912,6 @@ impl TypeChecker {
                 annotations: Vec::new(),
                 name: name.clone(),
                 ty: self.type_syntax(ty.clone(), brace),
-                kind: ParameterKind::Plain,
                 inline_modifier: prism_ast::InlineModifier::None,
                 default_value: None,
                 is_vararg: false,
@@ -2026,13 +2023,11 @@ fn names_type(ty: &prism_ast::Type, name: &str) -> bool {
 }
 
 /// A constructor parameter for a capture: a private `val` when a member reads it.
-/// A function value is kept by the object, so its parameter is `escaping`.
 fn capture_parameter(
     name: &str,
     ty: prism_ast::Type,
     stored: bool,
     is_var: bool,
-    function: bool,
     span: Span,
 ) -> ConstructorParam {
     ConstructorParam {
@@ -2045,11 +2040,6 @@ fn capture_parameter(
             annotations: Vec::new(),
             name: name.to_string(),
             ty,
-            kind: if function {
-                ParameterKind::Escaping
-            } else {
-                ParameterKind::Plain
-            },
             inline_modifier: prism_ast::InlineModifier::None,
             default_value: None,
             is_vararg: false,

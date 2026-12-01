@@ -209,14 +209,12 @@ impl Codec for AbiType {
                 compose,
                 receiver,
                 params,
-                kinds,
                 ret,
             } => {
                 encoder.u8(11);
                 compose.encode(encoder);
                 receiver.encode(encoder);
                 params.encode(encoder);
-                kinds.encode(encoder);
                 ret.encode(encoder);
             }
             AbiType::Star => encoder.u8(12),
@@ -255,7 +253,6 @@ impl Codec for AbiType {
                 compose: decoder.decode()?,
                 receiver: decoder.decode()?,
                 params: decoder.decode()?,
-                kinds: decoder.decode()?,
                 ret: decoder.decode()?,
             },
             12 => AbiType::Star,
@@ -289,7 +286,6 @@ impl Codec for AbiParameter {
         let AbiParameter {
             name,
             ty,
-            kind,
             inline_modifier,
             default,
             default_inputs,
@@ -297,7 +293,6 @@ impl Codec for AbiParameter {
         } = self;
         name.encode(encoder);
         ty.encode(encoder);
-        kind.encode(encoder);
         inline_modifier.encode(encoder);
         default.encode(encoder);
         default_inputs.encode(encoder);
@@ -307,7 +302,6 @@ impl Codec for AbiParameter {
         Some(AbiParameter {
             name: decoder.decode()?,
             ty: decoder.decode()?,
-            kind: decoder.decode()?,
             inline_modifier: decoder.decode()?,
             default: decoder.decode()?,
             default_inputs: decoder.decode()?,
@@ -852,7 +846,7 @@ mod fuzz;
 mod tests {
     use super::*;
     use crate::codec::{decode, encode};
-    use prism_ast::{ParameterKind, TypeMarker};
+    use prism_ast::TypeMarker;
 
     fn nominal(module: &str, name: &str, args: Vec<AbiType>) -> AbiType {
         AbiType::Nominal {
@@ -897,14 +891,12 @@ mod tests {
                 compose: true,
                 receiver: true,
                 params: vec![AbiType::Prim(PrimKind::Byte)],
-                kinds: vec![ParameterKind::Escaping],
                 ret: Box::new(AbiType::Star),
             },
         ];
         let parameters = vec![AbiParameter {
             name: "x".to_string(),
             ty: AbiType::list_of(AbiType::Prim(PrimKind::Double)),
-            kind: ParameterKind::Escaping,
             inline_modifier: InlineModifier::Noinline,
             default: Some("1 + 2".to_string()),
             default_inputs: DefaultInputs(5),

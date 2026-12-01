@@ -206,26 +206,19 @@ impl TypeRelations for Type {
             Type::Fn {
                 is_compose: self_comp,
                 params: self_params,
-                kinds: self_kinds,
                 ret: self_ret,
                 ..
             },
             Type::Fn {
                 is_compose: exp_comp,
                 params: exp_params,
-                kinds: exp_kinds,
                 ret: exp_ret,
                 ..
             },
         ) = (self, expected)
         {
-            // A parameter may gain `escaping`, never lose it (D3 of `escaping-closures`).
             if self_comp == exp_comp
                 && self_params.len() == exp_params.len()
-                && self_kinds
-                    .iter()
-                    .zip(exp_kinds)
-                    .all(|(&given, &wanted)| given.converts_to(wanted))
                 && exp_params
                     .iter()
                     .zip(self_params.iter())
@@ -368,13 +361,11 @@ pub fn type_from_abi(ty: &AbiType, parameters: &[TypeParameter]) -> Type {
             compose,
             receiver,
             params,
-            kinds,
             ret,
         } => Type::Fn {
             is_compose: *compose,
             receiver: *receiver,
             params: params.iter().map(convert).collect(),
-            kinds: kinds.clone(),
             ret: Box::new(convert(ret)),
         },
     }
@@ -623,20 +614,17 @@ fn same_modulo_errors(a: &Type, b: &Type) -> bool {
             Type::Fn {
                 is_compose: a_compose,
                 params: a_params,
-                kinds: a_kinds,
                 ret: a_ret,
                 ..
             },
             Type::Fn {
                 is_compose: b_compose,
                 params: b_params,
-                kinds: b_kinds,
                 ret: b_ret,
                 ..
             },
         ) => {
             a_compose == b_compose
-                && a_kinds == b_kinds
                 && a_params.len() == b_params.len()
                 && a_params
                     .iter()

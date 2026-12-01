@@ -2000,7 +2000,6 @@ fn canonical_function_type(ty: &Type) -> Type {
             is_compose: *is_compose,
             receiver: false,
             params: params.iter().map(canonical_function_type).collect(),
-            kinds: vec![prism_typed_tree::ParameterKind::Plain; params.len()],
             ret: Box::new(canonical_function_type(ret)),
         },
         other => other.clone(),

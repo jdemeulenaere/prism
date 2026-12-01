@@ -1,7 +1,0 @@
-fun g(h: /* kept */ escaping () -> Int): Int = h()
-
-fun register(
-    h: /* called later */ escaping () -> Unit,
-    r: ( // lent
-        escaping () -> Unit) -> Unit,
-) {}

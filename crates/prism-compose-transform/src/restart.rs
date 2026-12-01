@@ -12,7 +12,6 @@ use prism_mir::{
     BasicBlock, Body, BodyId, BodyOwner, Callee, ComposerOperation, Constant, LocalDeclaration,
     LocalId, LocalKind, Operand, Place, Statement, StatementKind, Terminator, TerminatorKind,
 };
-use prism_typed_tree::ParameterKind;
 use prism_typed_tree::{Arena, Type};
 
 fn local(ty: Type, kind: LocalKind, name: Option<String>, span: Span) -> LocalDeclaration {
@@ -23,7 +22,6 @@ fn local(ty: Type, kind: LocalKind, name: Option<String>, span: Span) -> LocalDe
         is_cell: false,
         name,
         binding: None,
-        parameter_kind: ParameterKind::Plain,
         is_inline_parameter: false,
         span,
         scope_rank: 0,
@@ -94,7 +92,6 @@ pub(crate) fn restart_body(
                 }),
                 arguments: vec![copy(composer)],
                 parameters: vec![Type::Long],
-                parameter_kinds: vec![ParameterKind::Plain],
                 inline_parameters: prism_mir::InlineParameters::NONE,
                 type_arguments: Vec::new(),
                 destination: Place::local(*local),
@@ -140,11 +137,6 @@ pub(crate) fn restart_body(
         .map(|local| original.locals[local].ty.clone())
         .collect::<Vec<_>>();
     parameters.extend(std::iter::repeat_n(Type::Long, added));
-    let parameter_kinds = original
-        .arguments()
-        .map(|local| original.locals[local].parameter_kind)
-        .chain(std::iter::repeat_n(ParameterKind::Plain, added))
-        .collect();
     let type_arguments = original
         .type_parameters
         .iter()
@@ -158,7 +150,6 @@ pub(crate) fn restart_body(
             callee: Callee::Function(path.clone()),
             arguments,
             parameters,
-            parameter_kinds,
             inline_parameters: prism_mir::InlineParameters::NONE,
             type_arguments,
             destination: Place::return_place(),

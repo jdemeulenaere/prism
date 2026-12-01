@@ -1331,52 +1331,37 @@ mod tests {
     }
 
     #[test]
-    fn escaping_parameters() {
-        let file = parse_source(
-            "fun b(onClick: escaping () -> Unit, content: escaping compose () -> Unit, f: escaping (() -> Unit)? = null, n: Int, r: (escaping () -> Unit, Int) -> Unit) {}",
-        )
-        .unwrap();
-        let Declaration::Function(f) = &file.declarations[0] else {
-            panic!("Expected function");
-        };
-        let flags: Vec<bool> = f.params.iter().map(|p| p.kind.is_escaping()).collect();
-        assert_eq!(flags, [true, true, true, false, false]);
-        let shown: Vec<String> = f.params.iter().map(|p| p.ty.to_string()).collect();
-        assert_eq!(
-            shown,
-            [
-                "() -> Unit",
-                "@Composable () -> Unit",
-                "(() -> Unit)?",
-                "Int",
-                "(escaping () -> Unit, Int) -> Unit",
-            ]
-        );
-        let TypeKind::Function {
-            parameter_kinds, ..
-        } = &f.params[4].ty.kind
-        else {
-            panic!("Expected function type");
-        };
-        assert_eq!(
-            parameter_kinds,
-            &[ParameterKind::Escaping, ParameterKind::Plain]
-        );
+    fn function_reference_types_rejected() {
+        for src in [
+            "fun f(onClick: &() -> Unit) {}",
+            "fun g(p: &(Scope.(Int) -> Int)) {}",
+            "fun h(onClick: &mut () -> Unit) {}",
+            "fun k(content: &@Composable () -> Unit) {}",
+            "fun m(content: &(@Composable () -> Unit)) {}",
+            "fun n(onClick: &(() -> Unit)?) {}",
+            "fun p(onClick: (&() -> Unit)?) {}",
+        ] {
+            assert_parse_error(
+                src,
+                "A function value is shared and is written without '&': write the function type alone",
+            );
+        }
     }
 
     #[test]
-    fn escaping_on_another_type_rejected() {
+    fn escaping_modifier_rejected() {
         for src in [
+            "fun b(onClick: escaping () -> Unit) {}",
+            "fun b(content: escaping @Composable () -> Unit) {}",
+            "fun b(r: (escaping () -> Unit, Int) -> Unit) {}",
             "fun f(n: escaping Int) {}",
-            "fun f(n: escaping &Int) {}",
-            "fun g(x: escaping (Int)) {}",
-            "fun g(x: escaping ()) {}",
             "fun h() { val k: escaping () -> Unit = {} }",
-            "fun h() { val k: (escaping () -> Unit)? = null }",
-            "fun m(): escaping () -> Unit = {}",
             "struct S { val f: escaping () -> Unit }",
         ] {
-            assert_parse_error(src, "'escaping' marks parameters of function type");
+            assert!(
+                parse_source(src).is_err(),
+                "expected parse error for removed 'escaping' modifier in: {src}"
+            );
         }
     }
 
@@ -1716,7 +1701,7 @@ mod tests {
     #[test]
     fn function_types_with_a_receiver() {
         let types = param_types(
-            "fun f(content: compose ColumnScope.() -> Unit, f: mut Builder.(String) -> Unit, later: escaping compose mut Builder.() -> Unit, h: Scope.() -> Scope.() -> Int) { }",
+            "fun f(content: compose ColumnScope.() -> Unit, f: mut Builder.(String) -> Unit, later: compose mut Builder.() -> Unit, h: Scope.() -> Scope.() -> Int) { }",
         );
         let shown: Vec<String> = types.iter().map(|t| t.to_string()).collect();
         assert_eq!(
@@ -1738,12 +1723,6 @@ mod tests {
         ));
         assert_eq!(receiver_of(&types[1]), (true, "Builder".into(), 1));
         assert_eq!(receiver_of(&types[2]), (true, "Builder".into(), 0));
-        let file =
-            parse_source("fun later(f: escaping compose mut Builder.() -> Unit) { }").unwrap();
-        let Declaration::Function(later) = &file.declarations[0] else {
-            panic!("Expected function");
-        };
-        assert!(later.params[0].kind.is_escaping());
         let TypeKind::Function { return_type, .. } = &types[3].kind else {
             panic!("Expected function type");
         };
@@ -1960,10 +1939,6 @@ mod tests {
             (
                 "fun b(vararg x: Int = 1) {}",
                 "a call with no element passes the empty list",
-            ),
-            (
-                "fun c(vararg f: escaping () -> Unit) {}",
-                "cannot be 'escaping'",
             ),
             ("struct S(vararg xs: Int)", "not a struct's field"),
             (

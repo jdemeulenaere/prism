@@ -410,13 +410,11 @@ fn star_project_erased(ty: &Type) -> Type {
             is_compose,
             receiver,
             params,
-            kinds,
             ret,
         } => Type::Fn {
             is_compose: *is_compose,
             receiver: *receiver,
             params: params.iter().map(star_project_erased).collect(),
-            kinds: kinds.clone(),
             ret: Box::new(star_project_erased(ret)),
         },
         other => other.clone(),

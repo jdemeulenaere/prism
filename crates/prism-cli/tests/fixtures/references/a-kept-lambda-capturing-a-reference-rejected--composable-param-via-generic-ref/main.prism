@@ -24,7 +24,7 @@ fun <T : Clone> saveGeneric(box: Box<T>, x: &T) {
 
 fun <T : Clone> copyOpt(x: (&T)?): T? = if (x != null) x.clone() else null
 
-fun takeNonComposeRef(x: &@Composable () -> Unit) {}
+fun takeNonComposeRef(x: @Composable () -> Unit) {}
 
 @Composable
 fun <T : Clone> copyComp(x: &T): T = x.clone()
@@ -93,5 +93,5 @@ fun LeakViaDirectCloneEscape(store: Store, c: @Composable () -> Unit) {
 
 @Composable
 fun LeakViaNonComposeRef(c: @Composable () -> Unit) {
-    takeNonComposeRef(&c)
+    takeNonComposeRef(c)
 }

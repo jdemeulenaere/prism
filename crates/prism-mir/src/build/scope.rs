@@ -20,7 +20,6 @@ use crate::mir::{
     TerminatorKind,
 };
 use prism_ast::Span;
-use prism_typed_tree::ParameterKind;
 use prism_typed_tree::Type;
 use std::collections::HashMap;
 
@@ -258,7 +257,6 @@ impl Builder<'_> {
             is_cell: false,
             name: None,
             binding: None,
-            parameter_kind: ParameterKind::Plain,
             is_inline_parameter: false,
             span,
             scope_rank: 0,
@@ -320,7 +318,6 @@ impl Builder<'_> {
             is_cell: false,
             name: None,
             binding: None,
-            parameter_kind: ParameterKind::Plain,
             is_inline_parameter: false,
             span,
             scope_rank: 0,
@@ -340,7 +337,6 @@ impl Builder<'_> {
             is_cell: false,
             name: None,
             binding: None,
-            parameter_kind: ParameterKind::Plain,
             is_inline_parameter: false,
             span,
             scope_rank: 0,

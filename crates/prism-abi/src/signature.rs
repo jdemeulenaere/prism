@@ -17,15 +17,13 @@ pub struct AbiReceiver {
     pub ty: AbiType,
 }
 
-/// A parameter of an exported function: its name, type, whether it is `escaping`, the span-free
-/// hash of its default value's syntax, if it has one, and the inputs that default
-/// reads, which its generator takes (D26 of `ui-toolkit`). The inputs follow from the hashed
-/// syntax, so they are not hashed again.
+/// A parameter of an exported function: its name, type, the span-free hash of its default
+/// value's syntax, if it has one, and the inputs that default reads, which its generator takes
+/// (D26 of `ui-toolkit`). The inputs follow from the hashed syntax, so they are not hashed again.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AbiParameter {
     pub name: String,
     pub ty: AbiType,
-    pub kind: ParameterKind,
     /// The `noinline` or `crossinline` modifier on a parameter of an `inline fun`
     /// (`shared-function-values` D4).
     pub inline_modifier: InlineModifier,
@@ -37,9 +35,8 @@ pub struct AbiParameter {
 }
 
 impl AbiParameter {
-    /// The parameter as written in a signature: `name: Type`, `name: escaping () -> Unit`,
-    /// `noinline name: () -> Unit`, `crossinline name: () -> Unit`, or `vararg name: E` for a
-    /// vararg of type `List<E>`.
+    /// The parameter as written in a signature: `name: Type`, `noinline name: () -> Unit`,
+    /// `crossinline name: () -> Unit`, or `vararg name: E` for a vararg of type `List<E>`.
     pub fn signature_text(&self) -> String {
         match (self.ty.list_element(), self.is_vararg) {
             (Some(element), true) => format!("vararg {}: {}", self.name, element),
@@ -49,7 +46,7 @@ impl AbiParameter {
                     InlineModifier::Noinline => "noinline ",
                     InlineModifier::Crossinline => "crossinline ",
                 };
-                format!("{}{}: {}{}", prefix, self.name, self.kind, self.ty)
+                format!("{}{}: {}", prefix, self.name, self.ty)
             }
         }
     }
@@ -307,14 +304,7 @@ impl ExportedSymbol {
                 for parameter in params {
                     hasher.write_str(&parameter.name);
                     parameter.ty.hash_into(hasher);
-                    // Plain and `escaping` keep the bytes they always had. A vararg is never
-                    // `escaping` (the parser rejects it), so it takes its own value of the same
-                    // byte.
-                    hasher.write_u8(match (parameter.is_vararg, parameter.kind) {
-                        (true, _) => 3,
-                        (false, ParameterKind::Plain) => 0,
-                        (false, ParameterKind::Escaping) => 1,
-                    });
+                    hasher.write_u8(if parameter.is_vararg { 3 } else { 0 });
                     if let Some(word) = parameter.inline_modifier.as_str() {
                         hasher.write_str(word);
                     }
@@ -1678,7 +1668,6 @@ impl FileAbi {
                             AbiParameter {
                                 name: p.name.clone(),
                                 ty,
-                                kind: p.kind,
                                 inline_modifier: p.inline_modifier,
                                 default: def_str,
                                 default_inputs,

@@ -328,7 +328,6 @@ fn narrowed_file(
         is_cell: false,
         is_inline_parameter: false,
         kind: LocalKind::Parameter,
-        parameter_kind: ParameterKind::Plain,
         span: Span::dummy(),
     });
     body.parameters.push(s);
@@ -411,7 +410,6 @@ fn a_narrowed_read_borrows_the_payload_without_a_switch() {
             is_cell: false,
             is_inline_parameter: false,
             kind: LocalKind::Let,
-            parameter_kind: ParameterKind::Plain,
             span: Span::dummy(),
         });
         let statement = body.statements.alloc(Statement {

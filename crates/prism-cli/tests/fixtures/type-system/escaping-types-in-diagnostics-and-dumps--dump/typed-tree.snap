@@ -1,4 +1,4 @@
 module main
-fun main::keepIt(f: escaping () -> Unit): Int @2:1
-  local %0 f: () -> Unit (escaping parameter)
-  literal 1: Int @2:43
+fun main::keepIt(f: () -> Unit): Int @2:1
+  local %0 f: () -> Unit (parameter)
+  literal 1: Int @2:34

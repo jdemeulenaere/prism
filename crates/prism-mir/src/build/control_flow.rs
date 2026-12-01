@@ -13,7 +13,6 @@ use crate::mir::{
 };
 use crate::types::RANGE_END_INCLUSIVE;
 use prism_ast::Span;
-use prism_typed_tree::ParameterKind;
 use prism_typed_tree::{
     BinaryOperator, BuiltinFunction, CursorProtocol, ExpressionId, ExpressionKind,
     LocalId as TreeLocalId, LogicalOperator, Pattern, ProtocolCall, StatementId, Type, WhenBranch,
@@ -1378,7 +1377,6 @@ impl Builder<'_> {
             Callee::Builtin(BuiltinFunction::StringLength),
             vec![Operand::Move(Place::local(receiver), span)],
             vec![shared.clone()],
-            vec![ParameterKind::Plain],
             Vec::new(),
             Place::local(length),
             false,
@@ -1415,7 +1413,6 @@ impl Builder<'_> {
                 Operand::Copy(Place::local(counter), span),
             ],
             vec![shared.clone(), Type::Int],
-            vec![ParameterKind::Plain, ParameterKind::Plain],
             Vec::new(),
             Place::local(variable_local),
             false,
@@ -1600,12 +1597,10 @@ impl Builder<'_> {
             .iter()
             .map(|(_, ty)| ty.clone())
             .collect();
-        let kinds = vec![ParameterKind::Plain; parameters.len()];
         self.emit_call(
             Callee::Function(function.path.clone()),
             arguments,
             parameters,
-            kinds,
             function.type_arguments.clone(),
             destination,
             false,

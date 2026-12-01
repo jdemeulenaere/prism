@@ -1421,7 +1421,7 @@ mod tests {
     #[test]
     fn test_capturing_what_the_closure_cannot_take_labels() {
         let out = render_type_errors(
-            "fun store(f: escaping () -> Int): Int = 1 struct Buffer : Clone { val inner: Inner } struct Inner : Clone { val n: Int }\nfun run(f: () -> Int): Int = f()\nfun greet(s: &Buffer): Int = 1\nfun f(s: Buffer): Int = run { store { greet(s) } }\nfun g(a: Buffer, p: () -> Int = { greet(a) }): Int = p()\n",
+            "fun store(f: () -> Int): Int = 1 struct Buffer : Clone { val inner: Inner } struct Inner : Clone { val n: Int }\nfun run(f: () -> Int): Int = f()\nfun greet(s: &Buffer): Int = 1\nfun f(s: Buffer): Int = run { store { greet(s) } }\nfun g(a: Buffer, p: () -> Int = { greet(a) }): Int = p()\n",
         );
         assert!(
             out.contains("error[E4028]: cannot move 's' into the closure"),

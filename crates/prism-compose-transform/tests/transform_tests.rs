@@ -199,10 +199,10 @@ fn which_composables_are_skippable() {
          compose fun D(content: compose () -> Unit) {}\n\
          compose fun <T> E(x: T) {}\n\
          compose fun <T : Copy> F(x: T) {}\n\
-         compose fun G(onClick: escaping () -> Unit) {}\n\
+         compose fun G(onClick: () -> Unit) {}\n\
          compose fun H(): Int = 1\n\
          compose fun I(s: State<Int>, m: MutableState<String>) {}\n\
-         compose fun J(onClick: &() -> Unit) {}\n\
+         compose fun J(onClick: (() -> Unit)?) {}\n\
          compose fun K(s: MutableState<Int>) {}\n\
          compose fun L(s: (&String)?, p: &Point) {}\n\
          compose fun M(r: &mut Int) {}\n",
@@ -327,10 +327,10 @@ fn summaries_list_the_body_keys_of_composable_bodies() {
 #[test]
 fn kept_arguments_are_composer_operations() {
     let file = compose(
-        "struct Item { val title: String }\n\
-         fun Log(item: &Item) {}\n\
-         compose fun Show(s: &String, onClick: &() -> Unit) {}\n\
-         compose fun Screen(item: &Item) {\n\
+        "class Item(val title: String)\n\
+         fun Log(item: Item) {}\n\
+         compose fun Show(s: &String, onClick: () -> Unit) {}\n\
+         compose fun Screen(item: Item) {\n\
              Show(item.title, { Log(item) })\n\
          }\n",
     );

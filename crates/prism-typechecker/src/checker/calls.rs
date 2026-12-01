@@ -16,7 +16,7 @@ use prism_ast::expr::{CallArg, Expr, ExprKind};
 use prism_ast::Span;
 use prism_typed_tree::{
     Argument, BorrowOrigin, BuiltinFunction, Call, Callee, ConstructField, ConstructKind,
-    ExpressionId, ExpressionKind, InlineParameters, ParameterKind,
+    ExpressionId, ExpressionKind, InlineParameters,
 };
 
 /// The name a call records for a context parameter (D9 of `receiver-lambdas`).
@@ -422,7 +422,6 @@ impl TypeChecker {
         let call = Call {
             callee: Callee::Builtin(builtin),
             evaluation_order: (0..arguments.len()).collect(),
-            parameter_kinds: vec![ParameterKind::Plain; parameters.len()],
             inline_parameters: InlineParameters::NONE,
             arguments,
             parameters,
@@ -551,7 +550,6 @@ impl TypeChecker {
         context: (ExpressionId, Type),
         arguments: &mut Vec<Argument>,
         parameters: &mut Vec<(Option<String>, Type)>,
-        parameter_kinds: &mut Vec<ParameterKind>,
         evaluation_order: &mut Vec<usize>,
     ) {
         let (argument, context_ty) = context;
@@ -566,7 +564,6 @@ impl TypeChecker {
                 },
             ),
         );
-        parameter_kinds.insert(0, ParameterKind::Plain);
         for index in evaluation_order.iter_mut() {
             *index += 1;
         }
@@ -596,7 +593,6 @@ impl TypeChecker {
                 is_compose,
                 receiver,
                 params,
-                kinds: parameter_kinds,
                 ret,
                 ..
             } => {
@@ -667,13 +663,11 @@ impl TypeChecker {
                             mut evaluation_order,
                         }) => {
                             let mut parameters = parameter_list(&param_names, &params);
-                            let mut parameter_kinds = parameter_kinds;
                             if let Some(context) = context {
                                 Self::prepend_context(
                                     context,
                                     &mut arguments,
                                     &mut parameters,
-                                    &mut parameter_kinds,
                                     &mut evaluation_order,
                                 );
                             }
@@ -683,7 +677,6 @@ impl TypeChecker {
                                 callee_node,
                                 arguments,
                                 parameters,
-                                parameter_kinds,
                                 inline_parameters,
                                 Vec::new(),
                                 evaluation_order,
@@ -736,13 +729,11 @@ impl TypeChecker {
                         // arguments (D9 of `generics`).
                         let mut parameters = parameter_list(&param_names, &signature.params);
                         let ret = signature.ret.substitute(&solution);
-                        let mut parameter_kinds = parameter_kinds;
                         if let Some(context) = context {
                             Self::prepend_context(
                                 context,
                                 &mut arguments,
                                 &mut parameters,
-                                &mut parameter_kinds,
                                 &mut evaluation_order,
                             );
                         }
@@ -751,7 +742,6 @@ impl TypeChecker {
                             callee_node,
                             arguments,
                             parameters,
-                            parameter_kinds,
                             inline_parameters,
                             solution,
                             evaluation_order,
@@ -807,7 +797,6 @@ impl TypeChecker {
         callee_node: ExpressionId,
         arguments: Vec<Argument>,
         parameters: Vec<(Option<String>, Type)>,
-        parameter_kinds: Vec<ParameterKind>,
         type_arguments: Vec<Type>,
         evaluation_order: Vec<usize>,
         is_compose: bool,
@@ -818,7 +807,6 @@ impl TypeChecker {
             callee_node,
             arguments,
             parameters,
-            parameter_kinds,
             InlineParameters::NONE,
             type_arguments,
             evaluation_order,
@@ -836,7 +824,6 @@ impl TypeChecker {
         callee_node: ExpressionId,
         arguments: Vec<Argument>,
         parameters: Vec<(Option<String>, Type)>,
-        parameter_kinds: Vec<ParameterKind>,
         inline_parameters: InlineParameters,
         type_arguments: Vec<Type>,
         evaluation_order: Vec<usize>,
@@ -869,7 +856,6 @@ impl TypeChecker {
                     callee,
                     arguments,
                     parameters,
-                    parameter_kinds,
                     inline_parameters,
                     type_arguments,
                     evaluation_order,
@@ -922,7 +908,6 @@ impl TypeChecker {
                     callee: Callee::Value(callee_node),
                     arguments,
                     parameters,
-                    parameter_kinds,
                     inline_parameters: InlineParameters::NONE,
                     type_arguments,
                     evaluation_order,

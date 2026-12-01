@@ -319,7 +319,6 @@ mod tests {
                     is_compose: false,
                     receiver: false,
                     params: Vec::new(),
-                    kinds: Vec::new(),
                     ret: Box::new(Type::Unit),
                 },
                 Some(types::I64)

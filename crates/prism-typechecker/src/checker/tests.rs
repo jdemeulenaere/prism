@@ -12,7 +12,7 @@ use prism_ast::expr::{
 use prism_ast::module::SourceFile;
 use prism_ast::statement::{Block, Statement, StatementKind};
 use prism_ast::{Span, TypeMarker, Visibility};
-use prism_typed_tree::{Item, ParameterKind};
+use prism_typed_tree::Item;
 
 /// Declares a struct with the given fields in `checker`'s module, returning its type.
 fn declare_struct(
@@ -745,7 +745,6 @@ fn test_cross_module_abi_ingestion_and_package_visibility() {
                     prism_abi::AbiParameter {
                         name: "a".to_string(),
                         ty: AbiType::Prim(PrimKind::Int),
-                        kind: ParameterKind::Plain,
                         inline_modifier: prism_ast::InlineModifier::None,
                         default: None,
                         default_inputs: prism_ast::DefaultInputs::ALL,
@@ -754,7 +753,6 @@ fn test_cross_module_abi_ingestion_and_package_visibility() {
                     prism_abi::AbiParameter {
                         name: "b".to_string(),
                         ty: AbiType::Prim(PrimKind::Int),
-                        kind: ParameterKind::Plain,
                         inline_modifier: prism_ast::InlineModifier::None,
                         default: None,
                         default_inputs: prism_ast::DefaultInputs::ALL,

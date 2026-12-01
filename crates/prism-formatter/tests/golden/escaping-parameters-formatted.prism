@@ -1,2 +1,0 @@
-fun b(o:escaping ()->Unit,f:escaping (()->Unit)?=null){}
-fun c(content:escaping compose ()->Unit,r:(escaping ()->Unit)->Unit){}

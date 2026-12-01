@@ -22,11 +22,11 @@
 //!   ([`Capture::Owned`], D2 of `escaping-closures`).
 
 use prism_ast::Span;
+pub use prism_typed_tree::InlineParameters;
 use prism_typed_tree::{
     define_id, Arena, BinaryOperator, BuiltinFunction, DeclarationPath, NominalId, OwnershipReason,
     Type, TypeParameter, TypeTable, UnaryOperator,
 };
-pub use prism_typed_tree::{InlineParameters, ParameterKind};
 
 define_id!(
     /// A local of a body: `_0` is the return place.
@@ -508,9 +508,6 @@ pub struct LocalDeclaration {
     pub name: Option<String>,
     /// The typed-tree binding the local stands for, if any.
     pub binding: Option<prism_typed_tree::LocalId>,
-    /// How an argument's parameter is declared: `escaping`, when it holds no borrow of the
-    /// caller's (D4 of `escaping-closures`), else plain. Always plain for other locals.
-    pub parameter_kind: ParameterKind,
     /// Whether this argument is an inline parameter of an `inline fun` (`shared-function-values`
     /// D4): a function-typed parameter that is neither `noinline` nor `crossinline`.
     pub is_inline_parameter: bool,
@@ -675,9 +672,6 @@ pub enum TerminatorKind {
         /// type parameters. The operand of parameter `i` has the type `parameters[i]` with
         /// `type_arguments` substituted ([`TerminatorKind::parameter_type`]).
         parameters: Vec<Type>,
-        /// The kind of each parameter, in the same order: what is passed for an `escaping` one
-        /// escapes (D4 of `escaping-closures`).
-        parameter_kinds: Vec<ParameterKind>,
         /// Parameter positions of an `inline fun` callee that are inline parameters
         /// (`shared-function-values` D4): empty for every non-inline callee.
         inline_parameters: InlineParameters,

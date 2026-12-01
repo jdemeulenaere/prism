@@ -4,7 +4,6 @@
 //! the type checker; this module holds only the representation and its rendering.
 
 use crate::layered::{LayeredBTreeMap, LayeredBTreeSet};
-pub use prism_ast::ParameterKind;
 use prism_ast::TypeMarker;
 use std::collections::HashMap;
 use std::fmt;
@@ -643,13 +642,11 @@ impl TypeTable {
                 is_compose,
                 receiver,
                 params,
-                kinds,
                 ret,
             } => Type::Fn {
                 is_compose: *is_compose,
                 receiver: *receiver,
                 params: written(params),
-                kinds: kinds.clone(),
                 ret: Box::new(self.written_classes(ret)),
             },
             other => other.clone(),
@@ -1335,18 +1332,13 @@ pub enum Type {
     /// A type name with no struct or enum declaration in scope. Opaque types compare by name,
     /// and have no members.
     Opaque(String),
-    /// First-class function type, with each parameter's kind (plain or `escaping`): one per
-    /// parameter, always as many as `params`. With `receiver`, a function type with a
-    /// receiver (`ColumnScope.(Int) -> Unit`, D2 of `receiver-lambdas`): `params[0]` is the
-    /// receiver's borrow, `&T` or `&mut T` for `mut T.() -> R`, and is always plain. The kinds
-    /// are part of the type's identity, but not of its representation: `converts_in_place`
-    /// relates them by [`ParameterKind::converts_to`]. A callback is a shared reference to a
-    /// function type, `&() -> Unit` (D7 of `composable-arguments-outlive`).
+    /// First-class function type. With `receiver`, a function type with a receiver
+    /// (`ColumnScope.(Int) -> Unit`, D2 of `receiver-lambdas`): `params[0]` is the receiver's
+    /// borrow, `&T` or `&mut T` for `mut T.() -> R`.
     Fn {
         is_compose: bool,
         receiver: bool,
         params: Vec<Type>,
-        kinds: Vec<ParameterKind>,
         ret: Box<Type>,
     },
     /// A type parameter of the enclosing generic declaration (`T` in `fun <T> id(x: T)`).
@@ -1406,12 +1398,11 @@ impl Type {
         }
     }
 
-    /// The function type with `params` and `ret`, every parameter plain.
+    /// The function type with `params` and `ret`.
     pub fn function(is_compose: bool, params: Vec<Type>, ret: Type) -> Type {
         Type::Fn {
             is_compose,
             receiver: false,
-            kinds: vec![ParameterKind::Plain; params.len()],
             params,
             ret: Box::new(ret),
         }
@@ -1677,13 +1668,11 @@ impl Type {
                 is_compose,
                 receiver,
                 params,
-                kinds,
                 ret,
             } => Type::Fn {
                 is_compose: *is_compose,
                 receiver: *receiver,
                 params: lower(params),
-                kinds: kinds.clone(),
                 ret: Box::new(ret.lowered_classes()),
             },
             other => other.clone(),
@@ -1738,7 +1727,6 @@ impl Type {
                 ret,
                 is_compose,
                 receiver,
-                kinds,
             } => Type::Fn {
                 params: params
                     .iter()
@@ -1747,7 +1735,6 @@ impl Type {
                 ret: Box::new(ret.substitute_projected(arguments, out)),
                 is_compose: *is_compose,
                 receiver: *receiver,
-                kinds: kinds.clone(),
             },
             _ => self.substitute(arguments),
         }
@@ -1790,13 +1777,11 @@ impl Type {
                 is_compose,
                 receiver,
                 params,
-                kinds,
                 ret,
             } => Type::Fn {
                 is_compose: *is_compose,
                 receiver: *receiver,
                 params: params.iter().map(|ty| ty.substitute(arguments)).collect(),
-                kinds: kinds.clone(),
                 ret: Box::new(ret.substitute(arguments)),
             },
             other => other.clone(),
@@ -1882,13 +1867,11 @@ impl Type {
                 is_compose,
                 receiver,
                 params,
-                kinds,
                 ret,
             } => Type::Fn {
                 is_compose: *is_compose,
                 receiver: *receiver,
                 params: params.iter().map(map).collect(),
-                kinds: kinds.clone(),
                 ret: Box::new(map(ret)),
             },
             other => other.clone(),
@@ -1969,10 +1952,7 @@ impl Type {
     /// representation (D8 of `closures`): the types are equal, or differ only by `&mut T`
     /// weakening to `&T` (behind shared borrows too, inside a nullable, and in the parameters
     /// and result of a function type, contravariantly in the parameters). Compose flags must
-    /// match, and a parameter's kind may change by [`ParameterKind::converts_to`] (D3 of
-    /// `escaping-closures`, D9 of `owned-state`): a function that accepts any function value
-    /// also accepts an owned one, and both move their argument. An
-    /// error on either side converts, so earlier errors are not reported again.
+    /// match. An error on either side converts, so earlier errors are not reported again.
     ///
     /// The type checker allows a function value other than a named function or variant
     /// constructor to convert only by this relation, and the backend lowers such a `Subtype`
@@ -2055,24 +2035,18 @@ impl Type {
                 Type::Fn {
                     is_compose,
                     params,
-                    kinds,
                     ret,
                     ..
                 },
                 Type::Fn {
                     is_compose: target_compose,
                     params: target_params,
-                    kinds: target_kinds,
                     ret: target_ret,
                     ..
                 },
             ) => {
                 is_compose == target_compose
                     && params.len() == target_params.len()
-                    && kinds
-                        .iter()
-                        .zip(target_kinds)
-                        .all(|(&kind, &target)| kind.converts_to(target))
                     && target_params
                         .iter()
                         .zip(params)
@@ -2241,9 +2215,8 @@ impl Type {
                 is_compose,
                 receiver,
                 params,
-                kinds,
                 ret,
-            } => render_function(*is_compose, *receiver, params, kinds, ret, Type::qualified),
+            } => render_function(*is_compose, *receiver, params, ret, Type::qualified),
             other => other.to_string(),
         }
     }
@@ -2291,12 +2264,11 @@ impl fmt::Display for Type {
                 is_compose,
                 receiver,
                 params,
-                kinds,
                 ret,
             } => write!(
                 f,
                 "{}",
-                render_function(*is_compose, *receiver, params, kinds, ret, Type::to_string)
+                render_function(*is_compose, *receiver, params, ret, Type::to_string)
             ),
             Type::Parameter(parameter) => write!(f, "{}", parameter.name),
             Type::Any => write!(f, "Any"),
@@ -2311,7 +2283,6 @@ fn render_function(
     is_compose: bool,
     receiver: bool,
     params: &[Type],
-    kinds: &[ParameterKind],
     ret: &Type,
     render: impl Fn(&Type) -> String,
 ) -> String {
@@ -2331,15 +2302,7 @@ fn render_function(
             skipped = 1;
         }
     }
-    let rendered: Vec<String> = params
-        .iter()
-        .enumerate()
-        .skip(skipped)
-        .map(|(index, param)| {
-            let kind = kinds.get(index).copied().unwrap_or_default();
-            format!("{}{}", kind, render(param))
-        })
-        .collect();
+    let rendered: Vec<String> = params.iter().skip(skipped).map(&render).collect();
     text.push_str(&format!("({}) -> {}", rendered.join(", "), render(ret)));
     text
 }
@@ -2372,16 +2335,6 @@ mod tests {
 
     fn function(params: Vec<Type>, ret: Type) -> Type {
         Type::function(false, params, ret)
-    }
-
-    fn escaping_function(params: Vec<Type>, ret: Type) -> Type {
-        Type::Fn {
-            is_compose: false,
-            receiver: false,
-            kinds: vec![ParameterKind::Escaping; params.len()],
-            params,
-            ret: Box::new(ret),
-        }
     }
 
     /// `uniform-words` D4 and D5: `Any` is `Clone` and never `Copy`, and which types have a
@@ -2447,22 +2400,6 @@ mod tests {
         assert!(!types.carries_loans(&Type::Any));
     }
 
-    #[test]
-    fn escaping_parameters_convert_in_place_one_way() {
-        let handler = function(Vec::new(), Type::Unit);
-        let lending = function(vec![handler.clone()], Type::Unit);
-        let keeping = escaping_function(vec![handler.clone()], Type::Unit);
-        // A function accepting any function value accepts an owned one.
-        assert!(lending.converts_in_place(&keeping));
-        assert!(!keeping.converts_in_place(&lending));
-        // Contravariantly: as a parameter, the flags go the other way.
-        let takes_lending = function(vec![lending.clone()], Type::Unit);
-        let takes_keeping = function(vec![keeping.clone()], Type::Unit);
-        assert!(takes_keeping.converts_in_place(&takes_lending));
-        assert!(!takes_lending.converts_in_place(&takes_keeping));
-        assert_eq!(keeping.to_string(), "(escaping () -> Unit) -> Unit");
-    }
-
     /// `T.(params) -> ret`, or `mut T.(params) -> ret` with `mutable`.
     fn receiver_function(mutable: bool, receiver: Type, params: Vec<Type>, ret: Type) -> Type {
         let mut all = vec![reference(mutable, receiver)];
@@ -2470,7 +2407,6 @@ mod tests {
         Type::Fn {
             is_compose: false,
             receiver: true,
-            kinds: vec![ParameterKind::Plain; all.len()],
             params: all,
             ret: Box::new(ret),
         }

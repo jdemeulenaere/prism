@@ -422,7 +422,6 @@ impl TypeChecker {
                         is_compose: *is_compose,
                         receiver: false,
                         params: param_types,
-                        kinds: params.iter().map(|p| p.kind).collect(),
                         ret: Box::new(type_from_abi(return_type, &type_parameters)),
                     };
                     let symbol = Symbol::function_with_defaults(

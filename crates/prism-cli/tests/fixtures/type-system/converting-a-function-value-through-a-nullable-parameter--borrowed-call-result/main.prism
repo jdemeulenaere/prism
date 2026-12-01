@@ -3,7 +3,7 @@ fun show(n: Int?) {}
 
 fun make(): (Int?) -> Unit = show
 
-fun call(f: &((Int) -> Unit)) {}
+fun call(f: (Int) -> Unit) {}
 
 fun main() {
     call(make())

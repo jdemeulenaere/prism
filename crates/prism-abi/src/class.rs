@@ -354,7 +354,6 @@ fn parameters(
                 } else {
                     lowered
                 },
-                kind: p.kind,
                 inline_modifier: p.inline_modifier,
                 // The presence of a default, not its text.
                 default: p.default_value.as_ref().map(|_| String::new()),
@@ -720,11 +719,7 @@ impl AbiClass {
             for parameter in &member.params {
                 hasher.write_str(&parameter.name);
                 parameter.ty.hash_into(hasher);
-                hasher.write_u8(match (parameter.is_vararg, parameter.kind) {
-                    (true, _) => 3,
-                    (false, prism_ast::ParameterKind::Plain) => 0,
-                    (false, prism_ast::ParameterKind::Escaping) => 1,
-                });
+                hasher.write_u8(if parameter.is_vararg { 3 } else { 0 });
                 if let Some(word) = parameter.inline_modifier.as_str() {
                     hasher.write_str(word);
                 }

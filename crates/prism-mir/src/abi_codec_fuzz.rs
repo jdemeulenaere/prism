@@ -10,9 +10,7 @@ use prism_abi::{
     AbiType, AbiTypeDefinition, AbiTypeMembers, AbiTypeParameter, ContentHash, ExportedSymbol,
     FileAbi, FunctionKind, NominalHeader, NominalKind, PrimKind,
 };
-use prism_ast::{
-    ClassKind, DefaultInputs, ParameterKind, ReceiverMode, TypeMarker, Variance, Visibility,
-};
+use prism_ast::{ClassKind, DefaultInputs, ReceiverMode, TypeMarker, Variance, Visibility};
 
 /// A deterministic source of draws; the draw numbered `changed_at`, if any, takes another
 /// value than the one the seed gives. The fields the ABI hash leaves out on purpose are drawn
@@ -113,10 +111,6 @@ impl Draws {
         ][self.below(5) as usize]
     }
 
-    fn parameter_kind(&mut self) -> ParameterKind {
-        [ParameterKind::Plain, ParameterKind::Escaping][self.below(2) as usize]
-    }
-
     fn function_kind(&mut self) -> FunctionKind {
         [
             FunctionKind::Prism,
@@ -175,7 +169,6 @@ impl Draws {
                 compose: self.flag(),
                 receiver: self.flag(),
                 params: self.list(|draws| draws.ty(depth - 1)),
-                kinds: self.list(Self::parameter_kind),
                 ret: Box::new(self.ty(depth - 1)),
             },
         }
@@ -190,16 +183,11 @@ impl Draws {
         }
     }
 
-    /// A parameter of a function, or of a member when `member`. A vararg is never `escaping`
-    /// (the parser rejects it).
+    /// A parameter of a function, or of a member when `member`.
     fn parameter(&mut self, member: bool) -> AbiParameter {
         let name = self.string();
         let ty = self.ty(2);
         let is_vararg = self.flag();
-        let kind = match is_vararg {
-            true => ParameterKind::Plain,
-            false => self.parameter_kind(),
-        };
         let has_default = self.flag();
         let (default, default_inputs) = match (has_default, member) {
             (false, _) => (None, DefaultInputs(self.unhashed(8))),
@@ -217,7 +205,6 @@ impl Draws {
         AbiParameter {
             name,
             ty,
-            kind,
             inline_modifier,
             default,
             default_inputs,

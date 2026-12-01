@@ -904,7 +904,6 @@ impl TypeChecker {
                     p.span,
                 );
                 let local = Self::local_of(&sym).expect("a bound local");
-                self.builder.body_mut().locals[local].parameter_kind = p.kind;
                 self.builder.body_mut().parameters.push(local);
                 self.builder.body_mut().defaults.push(None);
                 prologue.push((p.name.clone(), local, p_ty.clone(), p.span));
@@ -945,7 +944,6 @@ impl TypeChecker {
                 && !p.is_vararg
                 && p.inline_modifier == prism_ast::InlineModifier::None
                 && p_ty.is_function_value();
-            self.builder.body_mut().locals[local].parameter_kind = p.kind;
             self.builder.body_mut().locals[local].is_inline_parameter = is_inline_param;
             self.builder.body_mut().parameters.push(local);
             self.define_local(sym);
@@ -1050,7 +1048,6 @@ impl TypeChecker {
                             is_compose: f.is_compose,
                             receiver: false,
                             params: f.params.iter().map(|p| self.parameter_type(p)).collect(),
-                            kinds: f.params.iter().map(|p| p.kind).collect(),
                             ret: Box::new(expr_ty),
                         };
                         if f.is_operator {

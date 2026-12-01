@@ -717,11 +717,11 @@ fn an_incompatible_signature_change_is_reported_in_the_importer() {
     assert!(stderr.contains("main.prism"), "{}", stderr);
 }
 
-/// compilation-and-abi: "Marking a parameter escaping changes the hashes".
+/// compilation-and-abi: marking a function `inline` or its parameter `noinline` changes the ABI hash.
 #[test]
-fn marking_a_parameter_escaping_changes_the_hashes() {
+fn marking_a_function_inline_changes_the_hashes() {
     let workspace = Workspace::new(
-        "escaping",
+        "inline_abi",
         &[
             (
                 "lib/store.prism",
@@ -739,7 +739,15 @@ fn marking_a_parameter_escaping_changes_the_hashes() {
     );
     workspace.write(
         "lib/store.prism",
-        "package lib\npublic fun store(f: escaping () -> Unit): Int = 1\n",
+        "package lib\npublic inline fun store(f: () -> Unit): Int = 1\n",
+    );
+    assert_eq!(
+        workspace.explain("app/main.prism"),
+        lines(&["checked lib/store.prism", "checked app/main.prism"])
+    );
+    workspace.write(
+        "lib/store.prism",
+        "package lib\npublic inline fun store(noinline f: () -> Unit): Int = 1\n",
     );
     assert_eq!(
         workspace.explain("app/main.prism"),

@@ -3,7 +3,7 @@
 use crate::expr::Expr;
 use crate::span::Span;
 use crate::statement::Block;
-use crate::types::{ParameterKind, Type, TypeKind};
+use crate::types::{Type, TypeKind};
 use std::fmt;
 
 /// Declaration visibility modifier.
@@ -115,9 +115,6 @@ pub struct Param {
     pub annotations: Vec<Annotation>,
     pub name: String,
     pub ty: Type,
-    /// How the parameter is written: plain, or `escaping` before a function type, when the
-    /// callee may keep its function value.
-    pub kind: ParameterKind,
     /// The `noinline` or `crossinline` modifier before a parameter of an `inline fun` (D4 of
     /// `shared-function-values`).
     pub inline_modifier: InlineModifier,
@@ -765,7 +762,6 @@ impl ExtensionPropertyDecl {
                 annotations: Vec::new(),
                 name: setter.parameter.clone(),
                 ty: parameter_type,
-                kind: ParameterKind::Plain,
                 inline_modifier: InlineModifier::None,
                 default_value: None,
                 is_vararg: false,

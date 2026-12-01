@@ -221,20 +221,6 @@ impl Validator<'_> {
                     local.0, parameter
                 ));
             }
-            // Only an argument of function type (or a `BodyOwner::Try` capture forwarding one)
-            // is `escaping` (D4 of `escaping-closures`).
-            let allowed_kind = declaration.kind == LocalKind::Argument
-                || (body.owner.is_try() && declaration.kind == LocalKind::Capture);
-            if declaration.parameter_kind.keeps()
-                && (!allowed_kind
-                    || !(declaration.ty.is_function_value() || declaration.ty == Type::Error))
-            {
-                self.report(format!(
-                    "_{} is {} but is not an argument of function type",
-                    local.0,
-                    declaration.parameter_kind.to_string().trim_end()
-                ));
-            }
         }
         // What the body records of its instance requests is what its calls make, so a file's
         // summary may skip the bodies that make none.
@@ -758,20 +744,11 @@ impl Validator<'_> {
                 callee,
                 arguments,
                 parameters,
-                parameter_kinds,
                 type_arguments,
                 destination,
                 target,
                 ..
             } => {
-                if parameter_kinds.len() != parameters.len() {
-                    self.report(format!(
-                        "{} has {} escaping flags for {} parameters",
-                        at,
-                        parameter_kinds.len(),
-                        parameters.len()
-                    ));
-                }
                 if let Callee::Composer(_) = callee {
                     if !self.file.phase.is_composed() {
                         self.report(format!(
@@ -784,7 +761,7 @@ impl Validator<'_> {
                 // change words, `Int`s after its declared parameters (D19 of
                 // `compose-transform`).
                 let all_parameters = parameters;
-                let (parameters, parameter_kinds) = match callee {
+                let parameters = match callee {
                     Callee::Value(place, _) if self.file.phase.is_composed() => {
                         match place.try_ty(self.body, self.types) {
                             Some(Type::Fn {
@@ -801,15 +778,12 @@ impl Validator<'_> {
                                         at
                                     ));
                                 }
-                                (
-                                    &parameters[..params.len()],
-                                    &parameter_kinds[..params.len().min(parameter_kinds.len())],
-                                )
+                                &parameters[..params.len()]
                             }
-                            _ => (&parameters[..], &parameter_kinds[..]),
+                            _ => &parameters[..],
                         }
                     }
-                    _ => (&parameters[..], &parameter_kinds[..]),
+                    _ => &parameters[..],
                 };
                 if let Callee::Value(place, _) = callee {
                     let callee_ty = self.place_type(place, &at);
@@ -817,12 +791,6 @@ impl Validator<'_> {
                         Some(Type::Fn { params, .. }) if params != parameters => {
                             self.report(format!(
                                 "{} calls a function value of other parameters",
-                                at
-                            ));
-                        }
-                        Some(Type::Fn { kinds: flags, .. }) if flags != parameter_kinds => {
-                            self.report(format!(
-                                "{} calls a function value with other escaping flags",
                                 at
                             ));
                         }
@@ -2088,7 +2056,6 @@ mod tests {
             callee: Callee::Function(prism_typed_tree::DeclarationPath::new("main", "g")),
             arguments: vec![Operand::Constant(Constant::Int(1))],
             parameters: vec![Type::String],
-            parameter_kinds: vec![ParameterKind::Plain],
             inline_parameters: crate::InlineParameters::NONE,
             type_arguments: Vec::new(),
             destination: Place::local(LocalId(2)),
@@ -2117,7 +2084,6 @@ mod tests {
             callee: Callee::Function(prism_typed_tree::DeclarationPath::new("main", "g")),
             arguments: vec![Operand::Constant(Constant::Int(1))],
             parameters: vec![parameter_t()],
-            parameter_kinds: vec![ParameterKind::Plain],
             inline_parameters: crate::InlineParameters::NONE,
             type_arguments: vec![Type::String],
             destination: Place::local(LocalId(2)),
@@ -2146,7 +2112,6 @@ mod tests {
                 callee: Callee::Builtin(builtin),
                 arguments: vec![argument],
                 parameters: vec![parameter],
-                parameter_kinds: vec![ParameterKind::Plain],
                 inline_parameters: crate::InlineParameters::NONE,
                 type_arguments,
                 destination: Place::local(LocalId(2)),
@@ -2445,7 +2410,6 @@ mod tests {
             terminator(TerminatorKind::Call {
                 callee: Callee::Composer(operation),
                 parameters: vec![Type::Long; arguments.len()],
-                parameter_kinds: vec![ParameterKind::Plain; arguments.len()],
                 inline_parameters: crate::InlineParameters::NONE,
                 arguments,
                 type_arguments: Vec::new(),

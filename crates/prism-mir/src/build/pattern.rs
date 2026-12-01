@@ -19,7 +19,6 @@ use crate::mir::{
     Projection, Rvalue, StatementKind,
 };
 use prism_ast::Span;
-use prism_typed_tree::ParameterKind;
 use prism_typed_tree::{
     BinaryOperator, BindingMode, BuiltinFunction, ExpressionId, LocalId as TreeLocalId, Pattern,
     Type,
@@ -84,7 +83,6 @@ impl Builder<'_> {
                     is_cell,
                     name: Some(tree_local.name.clone()),
                     binding: Some(binding),
-                    parameter_kind: ParameterKind::Plain,
                     is_inline_parameter: false,
                     span: tree_local.span,
                     scope_rank: 0,
@@ -114,7 +112,6 @@ impl Builder<'_> {
                     is_cell: false,
                     name: None,
                     binding: None,
-                    parameter_kind: ParameterKind::Plain,
                     is_inline_parameter: false,
                     span: self.span,
                     scope_rank: 0,
@@ -154,7 +151,6 @@ impl Builder<'_> {
                 is_cell: false,
                 name: None,
                 binding: None,
-                parameter_kind: ParameterKind::Plain,
                 is_inline_parameter: false,
                 span: self.span,
                 scope_rank: 0,
@@ -416,7 +412,6 @@ impl Builder<'_> {
                         Callee::Builtin(BuiltinFunction::CellAllocate),
                         vec![operand],
                         vec![value_ty.clone()],
-                        vec![ParameterKind::Plain],
                         vec![value_ty],
                         Place::local(binding.local),
                         false,
@@ -557,7 +552,6 @@ impl Builder<'_> {
                     Callee::Builtin(BuiltinFunction::CellAllocate),
                     vec![Operand::Move(place, span)],
                     vec![value_ty.clone()],
-                    vec![ParameterKind::Plain],
                     vec![value_ty],
                     Place::local(binding.local),
                     false,
@@ -588,7 +582,6 @@ impl Builder<'_> {
                 Callee::Builtin(BuiltinFunction::Unbox),
                 vec![Operand::Move(place, span)],
                 vec![ty.clone()],
-                vec![ParameterKind::Plain],
                 Vec::new(),
                 Place::local(temporary),
                 false,

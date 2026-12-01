@@ -3463,7 +3463,6 @@ fn share_of(body: &mut Body, types: &TypeTable, place: &Place, span: prism_ast::
         is_cell: false,
         name: None,
         binding: None,
-        parameter_kind: crate::ParameterKind::Plain,
         is_inline_parameter: false,
         span,
         scope_rank,
@@ -7281,7 +7280,6 @@ mod tests {
                 callee: Callee::Function(DeclarationPath::new("main", "makeBoxed")),
                 arguments: Vec::new(),
                 parameters: Vec::new(),
-                parameter_kinds: Vec::new(),
                 inline_parameters: crate::InlineParameters::NONE,
                 type_arguments: Vec::new(),
                 destination: Place::local(l1),
@@ -7319,7 +7317,6 @@ mod tests {
                 callee: Callee::Function(DeclarationPath::new("main", "Dropper")),
                 arguments: vec![Operand::Move(Place::local(t3), Span::default())],
                 parameters: vec![rc_boxed],
-                parameter_kinds: vec![prism_ast::ParameterKind::Plain],
                 inline_parameters: crate::InlineParameters::NONE,
                 type_arguments: Vec::new(),
                 destination: Place::local(dropped_res),
@@ -7615,7 +7612,6 @@ mod tests {
                     callee: Callee::Function(DeclarationPath::new("main", "Holder")),
                     arguments: vec![Operand::Move(Place::local(closure), Span::default())],
                     parameters: vec![fn_ty],
-                    parameter_kinds: vec![prism_ast::ParameterKind::Plain],
                     inline_parameters: crate::InlineParameters::NONE,
                     type_arguments: Vec::new(),
                     destination: Place::local(ret),
@@ -7802,7 +7798,6 @@ mod tests {
                     callee: Callee::Function(DeclarationPath::new("main", "Holder")),
                     arguments: vec![operand],
                     parameters: vec![fn_ty],
-                    parameter_kinds: vec![prism_ast::ParameterKind::Plain],
                     inline_parameters: crate::InlineParameters::NONE,
                     type_arguments: Vec::new(),
                     destination: Place::local(ret),
@@ -7877,22 +7872,13 @@ mod tests {
             assert!(!file.validate().is_empty());
         }
 
-        // 9. Under Group 4 (`shared-function-values` D4/D5), a borrowing closure may ONLY be
-        //    passed to a lent inline parameter; passing it to any non-inline function, constructor,
-        //    `escaping` parameter, or external must be rejected.
-        for (
-            case,
-            callee,
-            parameter_kind,
-            is_inline_param,
-            owned_parameters,
-            use_copy,
-            expect_ok,
-        ) in [
+        // 9. Under `shared-function-values` D4/D5, a borrowing closure may ONLY be passed to a
+        //    lent inline parameter; passing it to any non-inline function, constructor, or
+        //    external must be rejected.
+        for (case, callee, is_inline_param, owned_parameters, use_copy, expect_ok) in [
             (
                 "inline-fn-move",
                 Callee::Function(DeclarationPath::new("main", "runInline")),
-                prism_ast::ParameterKind::Plain,
                 true,
                 OwnedParameters::None,
                 false,
@@ -7901,7 +7887,6 @@ mod tests {
             (
                 "non-inline-fn-move",
                 Callee::Function(DeclarationPath::new("main", "keepFn")),
-                prism_ast::ParameterKind::Plain,
                 false,
                 OwnedParameters::None,
                 false,
@@ -7910,16 +7895,6 @@ mod tests {
             (
                 "plain-ctor-move",
                 Callee::Function(DeclarationPath::new("main", "Runner")),
-                prism_ast::ParameterKind::Plain,
-                false,
-                OwnedParameters::All,
-                false,
-                false,
-            ),
-            (
-                "escaping-ctor-move",
-                Callee::Function(DeclarationPath::new("main", "Holder")),
-                prism_ast::ParameterKind::Escaping,
                 false,
                 OwnedParameters::All,
                 false,
@@ -7928,7 +7903,6 @@ mod tests {
             (
                 "external-owned-move",
                 Callee::External(DeclarationPath::new("main", "take_fn_owned")),
-                prism_ast::ParameterKind::Plain,
                 false,
                 OwnedParameters::All,
                 false,
@@ -7937,7 +7911,6 @@ mod tests {
             (
                 "plain-ctor-copy",
                 Callee::Function(DeclarationPath::new("main", "Runner")),
-                prism_ast::ParameterKind::Plain,
                 false,
                 OwnedParameters::All,
                 true,
@@ -7983,7 +7956,6 @@ mod tests {
                     callee,
                     arguments: vec![operand],
                     parameters: vec![fn_ty],
-                    parameter_kinds: vec![parameter_kind],
                     inline_parameters,
                     type_arguments: Vec::new(),
                     destination: Place::local(ret),

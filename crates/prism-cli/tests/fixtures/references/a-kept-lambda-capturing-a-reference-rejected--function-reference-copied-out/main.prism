@@ -1,4 +1,4 @@
-// expect: E4017
+// expect: E2001
 class FnStore {
     var cb: (() -> Unit)? = null
 }

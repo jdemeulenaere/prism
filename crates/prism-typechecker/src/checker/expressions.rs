@@ -349,7 +349,6 @@ impl TypeChecker {
                 is_compose,
                 receiver: expected_receiver,
                 params: exp_params,
-                kinds: exp_kinds,
                 ret: exp_ret,
             } = function_type
             {
@@ -365,7 +364,6 @@ impl TypeChecker {
                         true,
                         *expected_receiver,
                         exp_params,
-                        exp_kinds,
                         ClosureReturn::Expected(exp_ret),
                         expr.span,
                     );
@@ -380,7 +378,6 @@ impl TypeChecker {
                     *is_compose,
                     *expected_receiver,
                     exp_params,
-                    exp_kinds,
                     ClosureReturn::Expected(exp_ret),
                     expr.span,
                 );

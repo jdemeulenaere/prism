@@ -22,7 +22,7 @@ use prism_ast::expr::{CallArg, Expr, ExprKind};
 use prism_ast::Span;
 use prism_typed_tree::{
     Argument, BorrowOrigin, BuiltinFunction, Call, Callee, ExpressionId, ExpressionKind,
-    ParameterKind, SafeNavigationOrigin,
+    SafeNavigationOrigin,
 };
 
 /// A call `target.member<type_arguments>(args)` whose target is a value, checked against
@@ -446,20 +446,6 @@ impl TypeChecker {
         // 2. The built-in `clone()` of a `Clone` type. A scalar's `toString()` is a member of
         // `/prism/core`, called as any member (D4 of `core-library-in-prism`).
         if member == "clone" && self.is_clone(&clone_target(&receiver_ty, is_safe_nav).0) {
-            if super::ownership::is_reference_to_function(&receiver_ty) {
-                let (target_ty, nullable) = clone_target(&receiver_ty, is_safe_nav);
-                let ty = if nullable {
-                    target_ty.nullable()
-                } else {
-                    target_ty
-                };
-                self.reject_function_reference_escape(
-                    format!("borrow '{}'", target),
-                    ty,
-                    callee.span,
-                );
-                return self.error_node(vec![receiver], span);
-            }
             return self.infer_clone_call(receiver, is_safe_nav, args, span);
         }
         // The built-in `invoke(...)` of a function value (`f.invoke(...)`, `f?.invoke(...)`).
@@ -1230,7 +1216,6 @@ impl TypeChecker {
         let Type::Fn {
             is_compose,
             params,
-            kinds: parameter_kinds,
             ret,
             ..
         } = self.ty(callee_node)
@@ -1261,7 +1246,6 @@ impl TypeChecker {
                     callee_node,
                     all_arguments,
                     parameters,
-                    parameter_kinds,
                     Vec::new(),
                     order,
                     is_compose,
@@ -1411,7 +1395,6 @@ impl TypeChecker {
     ) -> ExpressionId {
         let MethodCall {
             callee,
-            target,
             member,
             type_arguments,
             args,
@@ -1423,7 +1406,6 @@ impl TypeChecker {
                 Type::Fn {
                     is_compose,
                     params,
-                    kinds: parameter_kinds,
                     ret,
                     ..
                 },
@@ -1455,10 +1437,6 @@ impl TypeChecker {
             },
             None => None,
         };
-        // The receiver is never `escaping`.
-        let parameter_kinds: Vec<ParameterKind> = std::iter::once(ParameterKind::Plain)
-            .chain(parameter_kinds.iter().copied())
-            .collect();
         let (is_compose, params, param_names, defaults, ret, vararg, inline_parameters) = (
             *is_compose,
             params.clone(),
@@ -1523,16 +1501,6 @@ impl TypeChecker {
             },
             ReceiverMode::Consuming => declared_receiver,
         };
-        if super::ownership::declared_ref_to_type_parameter(&this_ty)
-            && self.forwards_function_reference(receiver_argument)
-        {
-            let target_ty = super::ownership::peel_references(&self.ty(receiver_argument)).clone();
-            self.reject_function_reference_escape(
-                format!("borrow '{}'", target),
-                target_ty,
-                callee.span,
-            );
-        }
         let checked = if type_parameters.is_empty() {
             self.reject_type_arguments(&format!("extension '{}'", member), type_arguments);
             self.check_call_arguments(&params, &param_names, &defaults, vararg, args, span)
@@ -1584,20 +1552,6 @@ impl TypeChecker {
                         for ((argument, declared), checked) in
                             arguments.iter_mut().zip(declared).zip(&params)
                         {
-                            if let Argument::Written(node) = argument {
-                                if super::ownership::declared_ref_to_type_parameter(declared)
-                                    && self.forwards_function_reference(*node)
-                                {
-                                    let arg_span = self.builder.span_of(*node);
-                                    let arg_ty =
-                                        super::ownership::peel_references(&self.ty(*node)).clone();
-                                    self.reject_function_reference_escape(
-                                        "a function reference".to_string(),
-                                        arg_ty,
-                                        arg_span,
-                                    );
-                                }
-                            }
                             let word = super::generic_members::is_word_position(declared)
                                 || super::generic_members::crosses_word(declared, checked);
                             if let (Argument::Written(node), true) = (argument, word) {
@@ -1661,21 +1615,13 @@ impl TypeChecker {
                     }
                 };
                 let has_context = context.is_some();
-                let mut parameter_kinds = parameter_kinds;
                 if let Some(context) = context {
-                    Self::prepend_context(
-                        context,
-                        &mut all_arguments,
-                        &mut parameters,
-                        &mut parameter_kinds,
-                        &mut order,
-                    );
+                    Self::prepend_context(context, &mut all_arguments, &mut parameters, &mut order);
                 }
                 let call = Call {
                     callee,
                     arguments: all_arguments,
                     parameters,
-                    parameter_kinds,
                     inline_parameters: inline_parameters.shifted(1 + usize::from(has_context)),
                     type_arguments,
                     evaluation_order: order,

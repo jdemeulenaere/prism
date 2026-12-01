@@ -2,12 +2,16 @@
 // run: 0
 import /prism/core
 
+struct Slot {
+    var f: () -> Int
+}
+
 fun greet(s: &String): Int = s.length
-fun h(slot: &mut (() -> Int), s: String) {
-    *slot = { greet(s) }
+fun h(slot: &mut Slot, s: String) {
+    slot.f = { greet(s) }
 }
 fun main() {
-    var k: () -> Int = { 0 }
-    h(&mut k, "ab")
-    println(k())
+    var slot = Slot({ 0 })
+    h(&mut slot, "ab")
+    println(slot.f())
 }

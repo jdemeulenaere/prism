@@ -1527,40 +1527,39 @@ fn signature_of_a_function_taking_a_function_value() {
     assert!(line.contains("\"main::call\"(i64) -> i32"), "{}", line);
 }
 
-/// code-generation: "Calling a callback parameter" (D1 of `composable-arguments-outlive`): a
-/// function reference is the address of a function value, called through its descriptor's
-/// slot with no compose runtime entry point.
+/// code-generation: "Calling a callback parameter" (`shared-function-values` D1): a function
+/// value is a shared object pointer, called through its descriptor's entry with no compose
+/// runtime entry point.
 #[test]
 fn calling_a_callback_parameter() {
     let dump = clif_of(
         "callback_call",
         &[],
-        "compose fun Button(onClick: &() -> Unit) { onClick() }\n",
+        "compose fun Button(onClick: () -> Unit) { onClick() }\n",
     );
     let button = function_ir(&dump, "main::Button");
     assert!(button.contains("call_indirect"), "{}", button);
     assert!(!button.contains("prism_compose_handler"), "{}", button);
 }
 
-/// code-generation: "A kept callback is compared by its address" (D8 of
-/// `composable-arguments-outlive`): the slot type record of a function reference has glue
-/// comparing two words and no drop glue, and the composable calls no environment equality.
+/// code-generation: a kept callback in a composable compares through the runtime's function
+/// equality entry with no per-type generated glue.
 #[test]
 fn a_kept_callback_is_compared_by_its_address() {
     let dump = clif_of(
         "kept_callback",
         &[],
-        "compose fun Plus(onClick: &() -> Unit) {}\n",
+        "compose fun Plus(onClick: () -> Unit) {}\n",
     );
     let plus = function_ir(&dump, "main::Plus");
     assert!(
-        plus.contains("symbol %\"main#type(&() -> Unit)\""),
+        plus.contains("symbol %\"main#type(() -> Unit)\""),
         "{}",
         plus
     );
     assert!(!plus.contains("equals-environment"), "{}", plus);
-    // The record compares the two words with the runtime's glue (`prism_rt_equals_64`, which
-    // `kept_references_and_function_values_compare_in_the_runtime` of `prism-codegen` reads
+    // The record compares function values with the runtime's glue (`prism_rt_function_value_equals_at`,
+    // which `kept_references_and_function_values_compare_in_the_runtime` of `prism-codegen` reads
     // in the record): the unit generates no glue for it.
     assert!(
         !function_headers(&dump).iter().any(
@@ -1572,7 +1571,7 @@ fn a_kept_callback_is_compared_by_its_address() {
     assert!(
         !function_headers(&dump)
             .iter()
-            .any(|header| header.starts_with("main#drop(&")),
+            .any(|header| header.starts_with("main#drop(")),
         "{}",
         dump
     );
@@ -1817,16 +1816,26 @@ fn a_handler_copying_a_field_through_a_borrow_is_one_object() {
     assert!(!dump.contains("-environment"), "{}", dump);
 }
 
-/// code-generation: "An escaping parameter is represented alike" (D3 of `escaping-closures`).
+/// code-generation: inline and non-inline function parameters are represented alike as one word.
 #[test]
-fn an_escaping_parameter_is_represented_alike() {
+fn an_inline_and_non_inline_parameter_are_represented_alike() {
     let dump = clif_of(
-        "escaping_signature",
+        "function_signature",
         &[],
-        "fun call(f: escaping () -> Int): Int = f()\n",
+        "inline fun callInline(f: () -> Int): Int = f()\nfun callPlain(f: () -> Int): Int = f()\n",
     );
-    let line = signature_line(&dump, "main::call");
-    assert!(line.contains("\"main::call\"(i64) -> i32"), "{}", line);
+    let inline_line = signature_line(&dump, "main::callInline");
+    assert!(
+        inline_line.contains("\"main::callInline\"(i64) -> i32"),
+        "{}",
+        inline_line
+    );
+    let plain_line = signature_line(&dump, "main::callPlain");
+    assert!(
+        plain_line.contains("\"main::callPlain\"(i64) -> i32"),
+        "{}",
+        plain_line
+    );
 }
 
 /// code-generation: "Symbols of nested and default closures" (D4 of `closures`).
@@ -2430,7 +2439,7 @@ fn entries_of_closures() {
     let directory = single_file(
         "closure_entries",
         "import /prism/core\nstruct Maybe : Copy { val n: Int? }\n\
-         fun keep(f: escaping () -> Unit) {}\n\
+         fun keep(f: () -> Unit) {}\n\
          fun main() { val a = 1L; val b = 2L; keep { println(a + b) }; val s = \"x\" + \"y\"; keep { println(s) }; \
          val m = Maybe(3); keep { println(m.n ?: 0) } }\n",
     );

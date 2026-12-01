@@ -603,10 +603,7 @@ impl<'a> Printer<'a> {
             "{}{}{}{}: ",
             annotations, inline_modifier, modifier, parameter.name
         ))];
-        // A comment before the type stays before `escaping`, which its type must follow on
-        // the line.
         parts.push(self.comments_before(parameter.ty.span.start));
-        parts.push(text(parameter.kind.to_string()));
         parts.push(self.ty(&parameter.ty));
         if let Some(default) = &parameter.default_value {
             parts.push(text(" ="));
@@ -832,7 +829,6 @@ impl<'a> Printer<'a> {
                 is_compose,
                 receiver,
                 params,
-                parameter_kinds,
                 return_type,
             } => {
                 let mut parts = Vec::new();
@@ -851,9 +847,7 @@ impl<'a> Printer<'a> {
                     if index > 0 {
                         parts.push(text(", "));
                     }
-                    let kind = parameter_kinds.get(index).copied().unwrap_or_default();
                     parts.push(self.comments_before(parameter.span.start));
-                    parts.push(text(kind.to_string()));
                     parts.push(self.ty(parameter));
                 }
                 parts.push(text(") -> "));

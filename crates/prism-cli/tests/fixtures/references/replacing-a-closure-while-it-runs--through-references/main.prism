@@ -2,50 +2,47 @@
 // run: 0
 import /prism/core
 
-// Calling a heap closure through `&mut F`, `&mut F?`, or a returned `&F` must keep the running
-// closure alive when the closure itself overwrites the underlying mutable storage mid-call,
-// while calling a `&F` pointing to a borrowing/frame closure stays allocation-free and safe
-// (`shared-function-values` Group 3 review fix 1).
+// Calling a heap closure through a mutable holder field, a cell-backed local, an optional
+// mutable field, or a returned reference to a holder must keep the running closure alive when
+// the closure itself overwrites the underlying mutable storage mid-call, while calling an inline
+// parameter with a borrowing closure stays allocation-free and safe.
 
-class Holder(var f: escaping () -> Unit)
+class Holder(var f: () -> Unit)
 
-class OptionalHolder(var f: escaping (() -> Unit)?)
+class OptionalHolder(var f: (() -> Unit)?)
 
 val H1: Holder = Holder({})
 val H3: OptionalHolder = OptionalHolder(null)
 val H4: Holder = Holder({})
 
-fun getRef(c: &Holder): &(() -> Unit) = &c.f
+fun getHolder(c: &Holder): &Holder = c
 
-fun keepUnit(f: escaping () -> Unit): () -> Unit = f
+fun keepUnit(f: () -> Unit): () -> Unit = f
 
-fun callRef(r: &() -> Unit) {
+inline fun callInline(r: () -> Unit) {
     r()
 }
 
-fun callMutRef(r: &mut () -> Unit) {
-    r()
+fun callHolder(h: &mut Holder) {
+    h.f()
 }
 
-fun callMutRefWith(r: &mut (() -> Unit) -> Unit, replace: () -> Unit) {
-    r(replace)
-}
-
-fun callOptionalMutRef(r: &mut (() -> Unit)?) {
-    r?.invoke()
+fun callOptionalHolder(h: &mut OptionalHolder) {
+    h.f?.invoke()
 }
 
 fun main() {
-    // 1. `&mut c.f` where the closure replaces `c.f` mid-call and still reads its captures after.
+    // 1. Mutable holder field where the closure replaces `H1.f` mid-call and still reads its captures after.
     val tag1 = "from-mut-" + "field"
     H1.f = {
         H1.f = { println("replaced-1") }
         println("still-alive-1:$tag1")
     }
-    callMutRef(&mut H1.f)
+    var h1 = H1
+    callHolder(&mut h1)
     H1.f()
 
-    // 2. `&mut f` on a cell-backed `var` local replaced mid-call.
+    // 2. Cell-backed `var` local replaced mid-call.
     val tag2 = "from-mut-" + "cell"
     var cellFn: (() -> Unit) -> Unit = { _ -> }
     val replaceCell = keepUnit {
@@ -55,32 +52,33 @@ fun main() {
         replace()
         println("still-alive-2:$tag2")
     }
-    callMutRefWith(&mut cellFn, replaceCell)
+    cellFn(replaceCell)
     cellFn({})
 
-    // 3. `&mut h.f` via `r?.invoke()` where the closure clears `h.f = null` mid-call.
+    // 3. Optional holder field via `h.f?.invoke()` where the closure clears `H3.f = null` mid-call.
     val tag3 = "from-opt-" + "mut"
     H3.f = {
         H3.f = null
         println("still-alive-3:$tag3")
     }
-    callOptionalMutRef(&mut H3.f)
+    var h3 = H3
+    callOptionalHolder(&mut h3)
     println("cleared-3:${H3.f == null}")
 
-    // 4. Returned `&F` from `getRef(&c)` called while `c.f` is replaced mid-call.
+    // 4. Returned `&Holder` from `getHolder(&H4)` called while `H4.f` is replaced mid-call.
     val tag4 = "from-returned-" + "ref"
     H4.f = {
         H4.f = { println("replaced-4") }
         println("still-alive-4:$tag4")
     }
-    val ref4 = getRef(&H4)
-    ref4()
-    ref4()
+    val ref4 = getHolder(&H4)
+    ref4.f()
+    ref4.f()
 
-    // 5. `&F` pointing to a borrowing closure (and a frame closure) must not promote or fail.
+    // 5. Inline parameter receiving a borrowing closure must not promote or fail.
     var counter = 0
-    callRef { counter += 1 }
+    callInline { counter += 1 }
     val delta = 41
-    callRef { counter += delta }
+    callInline { counter += delta }
     println("borrowing-ref:$counter")
 }

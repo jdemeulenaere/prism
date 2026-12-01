@@ -18,7 +18,7 @@
 //!   no node or binding of the error type.
 
 use crate::arena::{Arena, BodyId, ExpressionId, LocalId, StatementId};
-use crate::types::{NominalId, ParameterKind, Type, TypeParameter, TypeTable};
+use crate::types::{NominalId, Type, TypeParameter, TypeTable};
 use prism_ast::{Literal, ReceiverMode, Span, TypeMarker, Visibility};
 use std::fmt;
 
@@ -450,10 +450,6 @@ pub struct Local {
     /// declaration.
     pub is_cell: bool,
     pub kind: LocalKind,
-    /// How a parameter or closure parameter is declared: `escaping`, when its function value
-    /// holds no borrow and may be kept (D4 of `escaping-closures`), else plain. Always plain for
-    /// other bindings.
-    pub parameter_kind: ParameterKind,
     /// Whether this binding is an inline parameter of an `inline fun`: a function-typed
     /// parameter that is neither `noinline` nor `crossinline` (`shared-function-values` D4).
     /// Always `false` for other bindings.
@@ -940,10 +936,6 @@ pub struct Call {
     /// parameters. An extension's receiver is `this`, of the type it is passed as (`&T`, `&mut T`
     /// or `T`). The type of argument `i` is [`Call::parameter_type`].
     pub parameters: Vec<(Option<String>, Type)>,
-    /// The kind of each parameter, in the same order: whether the callee may keep what is passed
-    /// for it (`escaping`, D3 of `escaping-closures`). The receiver of an extension is always
-    /// plain.
-    pub parameter_kinds: Vec<ParameterKind>,
     /// Which parameter positions are inline parameters (`shared-function-values` D4): empty for
     /// every call whose callee is not an `inline fun`.
     pub inline_parameters: InlineParameters,
@@ -1986,8 +1978,6 @@ pub enum OwnershipReasonKind {
     AssignedToCapturedVariable,
     /// An argument for a parameter whose type has a type parameter outside a function type.
     PassedToGenericParameter,
-    /// An argument for an `escaping` parameter.
-    PassedToEscapingParameter,
     /// An argument the composition keeps (D4 and D12 of `composable-arguments-outlive`): a
     /// function value given to a function-reference parameter of a composable, or a closure
     /// written in a composable body for one of any callee. Its captures outlive it (D7).
@@ -2040,9 +2030,6 @@ impl OwnershipReason {
                 "assigned to a captured variable here"
             }
             OwnershipReasonKind::PassedToGenericParameter => "passed to a generic parameter here",
-            OwnershipReasonKind::PassedToEscapingParameter => {
-                "passed to an escaping parameter here"
-            }
             OwnershipReasonKind::KeptByComposition => "kept by the composition here",
             OwnershipReasonKind::ContentOfComposition => "the content of a composition here",
             OwnershipReasonKind::CapturedByOwningClosure => {

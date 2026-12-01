@@ -9,7 +9,7 @@ use crate::types::{Type, TypeParameter};
 use prism_ast::expr::CallArg;
 use prism_ast::Span;
 use prism_typed_tree::{
-    BuiltinFunction, Call, Callee, DeclarationPath, ExpressionId, ExpressionKind, ParameterKind,
+    BuiltinFunction, Call, Callee, DeclarationPath, ExpressionId, ExpressionKind,
 };
 
 impl TypeChecker {
@@ -180,7 +180,6 @@ impl TypeChecker {
             is_compose: false,
             receiver: false,
             params: Vec::new(),
-            kinds: Vec::new(),
             ret: Box::new(value_parameter.as_type()),
         });
         names.push("calculation".to_string());
@@ -220,9 +219,8 @@ impl TypeChecker {
                 solution,
             )) => {
                 let value = signature.ret.substitute(&solution);
-                // Function values (nullable or not) are shared objects that `remember` always
-                // stores promoted in its slot, so returning an owned share `T` directly avoids
-                // exposing a legacy `&F` reference (`shared-function-values` Group 5).
+                // Function values (nullable or not) are shared objects that `remember` stores in
+                // its slot, returning a share `T` directly (D1 of `shared-function-values`).
                 let ty =
                     if value == Type::Error || self.is_copy(&value) || value.is_function_value() {
                         value
@@ -240,7 +238,6 @@ impl TypeChecker {
                     callee: Callee::Builtin(BuiltinFunction::Remember),
                     arguments,
                     parameters: parameter_list(&names, &signature.params),
-                    parameter_kinds: vec![ParameterKind::Plain; signature.params.len()],
                     inline_parameters,
                     type_arguments: solution,
                     evaluation_order,

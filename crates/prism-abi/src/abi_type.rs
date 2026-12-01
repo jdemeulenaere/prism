@@ -1,7 +1,7 @@
 //! Structured, module-qualified types recorded in a file's ABI.
 
 use crate::hasher::DeterministicHasher;
-use prism_ast::{ParameterKind, Type as AstType, TypeKind, TypeMarker};
+use prism_ast::{Type as AstType, TypeKind, TypeMarker};
 use std::fmt;
 
 /// A built-in primitive type.
@@ -195,14 +195,13 @@ pub enum AbiType {
     Heap(Box<AbiType>),
     /// A share `Rc<T>` (D1 of `shared-references`).
     Rc(Box<AbiType>),
-    /// A function type, possibly composable, with each parameter's kind (plain or `escaping`).
+    /// A function type, possibly composable.
     /// With `receiver`, the first parameter is the receiver's borrow, `&T` for `T.() -> R` and
     /// `&mut T` for `mut T.() -> R` (D9 of `receiver-lambdas`).
     Fn {
         compose: bool,
         receiver: bool,
         params: Vec<AbiType>,
-        kinds: Vec<ParameterKind>,
         ret: Box<AbiType>,
     },
     /// A star projection `*`, a type argument of a class or interface (D8 of
@@ -339,25 +338,21 @@ impl AbiType {
                 is_compose,
                 receiver,
                 params,
-                parameter_kinds,
                 return_type,
             } => {
-                let mut lowered = Vec::with_capacity(params.len() + 1);
-                let mut flags = Vec::with_capacity(params.len() + 1);
+                let mut lowered =
+                    Vec::with_capacity(params.len() + usize::from(receiver.is_some()));
                 if let Some(receiver) = receiver {
                     lowered.push(AbiType::Ref {
                         mutable: receiver.mutable,
                         inner: Box::new(lower(&receiver.ty)),
                     });
-                    flags.push(ParameterKind::Plain);
                 }
                 lowered.extend(params.iter().map(lower));
-                flags.extend(parameter_kinds.iter().copied());
                 AbiType::Fn {
                     compose: *is_compose,
                     receiver: receiver.is_some(),
                     params: lowered,
-                    kinds: flags,
                     ret: Box::new(lower(return_type)),
                 }
             }
@@ -416,7 +411,6 @@ impl AbiType {
                 compose,
                 receiver,
                 params,
-                kinds,
                 ret,
             } => {
                 hasher.write_u8(8);
@@ -426,13 +420,6 @@ impl AbiType {
                     hasher.write_u8(12);
                 }
                 Self::hash_list(params, hasher);
-                // Plain and `escaping` keep the bytes they always had.
-                for kind in kinds {
-                    hasher.write_u8(match kind {
-                        ParameterKind::Plain => 0,
-                        ParameterKind::Escaping => 1,
-                    });
-                }
                 ret.hash_into(hasher);
             }
             AbiType::Range => hasher.write_u8(9),
@@ -510,7 +497,6 @@ impl fmt::Display for AbiType {
                 compose,
                 receiver,
                 params,
-                kinds,
                 ret,
             } => {
                 let mut receiver_text = String::new();
@@ -521,16 +507,7 @@ impl fmt::Display for AbiType {
                         written = rest;
                     }
                 }
-                let skipped = params.len() - written.len();
-                let params: Vec<String> = written
-                    .iter()
-                    .enumerate()
-                    .map(|(index, param)| {
-                        let index = index + skipped;
-                        let kind = kinds.get(index).copied().unwrap_or_default();
-                        format!("{}{}", kind, param)
-                    })
-                    .collect();
+                let params: Vec<String> = written.iter().map(ToString::to_string).collect();
                 write!(
                     f,
                     "{}{}({}) -> {}",

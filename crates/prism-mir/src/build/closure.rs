@@ -17,7 +17,6 @@ use crate::mir::{
     Operand, Place, Projection, Rvalue,
 };
 use prism_ast::Span;
-use prism_typed_tree::ParameterKind;
 use prism_typed_tree::{
     CaptureMode as TreeCaptureMode, CaptureProjection, DeclarationPath, ExpressionId,
     ExpressionKind, NominalId, Type, WrittenOf,
@@ -88,7 +87,6 @@ impl Builder<'_> {
                     is_cell: true,
                     name: Some(binding.name.clone()),
                     binding: Some(capture.local),
-                    parameter_kind: ParameterKind::Plain,
                     is_inline_parameter: false,
                     span: capture.span,
                     scope_rank: 0,
@@ -124,7 +122,6 @@ impl Builder<'_> {
                 is_cell: false,
                 name: Some(capture.path_text(&binding.name, &binding.ty, self.types)),
                 binding: Some(capture.local),
-                parameter_kind: ParameterKind::Plain,
                 is_inline_parameter: false,
                 span: capture.span,
                 scope_rank: 0,
@@ -296,7 +293,6 @@ impl Builder<'_> {
             Callee::Builtin(prism_typed_tree::BuiltinFunction::Clone),
             vec![Operand::Move(Place::local(borrow), span)],
             vec![reference],
-            vec![ParameterKind::Plain],
             Vec::new(),
             Place::local(share),
             false,
@@ -379,7 +375,6 @@ impl Builder<'_> {
             params: declared_parameters,
             ret: declared_result,
             is_compose: declared_compose,
-            kinds: declared_escaping,
             ..
         } = &expression.ty
         else {
@@ -409,7 +404,6 @@ impl Builder<'_> {
             params: parameters,
             ret: result,
             is_compose,
-            kinds: value_escaping,
             ..
         } = value_type
         else {
@@ -438,12 +432,7 @@ impl Builder<'_> {
         closure.set_return_type(result.as_ref().clone(), span);
         let arguments: Vec<LocalId> = parameters
             .iter()
-            .zip(value_escaping)
-            .map(|(parameter, &parameter_kinds)| {
-                let argument = closure.add_argument(parameter.clone(), None, None, span);
-                closure.locals[argument].parameter_kind = parameter_kinds;
-                argument
-            })
+            .map(|parameter| closure.add_argument(parameter.clone(), None, None, span))
             .collect();
         closure.push_scope(span);
         let operands: Vec<Operand> = arguments
@@ -469,7 +458,6 @@ impl Builder<'_> {
                 Callee::External(path),
                 operands,
                 declared_parameters.clone(),
-                declared_escaping.clone(),
                 Vec::new(),
                 value.clone(),
                 *declared_compose,
@@ -480,7 +468,6 @@ impl Builder<'_> {
                 Callee::Function(path),
                 operands,
                 declared_parameters.clone(),
-                declared_escaping.clone(),
                 Vec::new(),
                 value.clone(),
                 *declared_compose,

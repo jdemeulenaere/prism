@@ -929,7 +929,7 @@ mod tests {
         let file = crate::test_support::lower_source(
             "struct Handle : Copy { val id: Int }\n\
              inline fun run(f: () -> Int): Int = f()\n\
-             fun store(f: escaping () -> Int): Int = f()\n\
+             fun store(f: () -> Int): Int = f()\n\
              fun none(): Int = store { 1 }\n\
              fun frame(n: Int): Int { var count = n; return run { count += 1; count } }\n\
              fun inline(h: Handle): Int = store { h.id }\n\

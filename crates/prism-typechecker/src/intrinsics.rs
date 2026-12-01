@@ -782,7 +782,7 @@ pub fn declaration_text(f: &FunctionDecl) -> String {
                     None => "",
                 }
             };
-            format!("{}{}: {}{}", modifier, p.name, p.kind, p.ty)
+            format!("{}{}: {}", modifier, p.name, p.ty)
         })
         .collect();
     let result = f

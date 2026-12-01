@@ -1055,9 +1055,9 @@ fn r3_does_not_mark_second_unconsumed_share_via_stale_shared_by() {
 #[test]
 fn frame_closure_counted_mir_spec_scenarios() {
     let source = "
-        class Holder(val f: escaping () -> Int)
-        fun run(f: () -> Int): Int = f()
-        fun runEscaping(f: escaping () -> Int): Int = f()
+        class Holder(val f: () -> Int)
+        inline fun run(f: () -> Int): Int = f()
+        fun runEscaping(f: () -> Int): Int = f()
         fun make(a: Int): Holder = Holder({ a + 1 })
         fun directBorrowing(a: Int): Int = run({ a + 1 })
         fun onceEscaping(a: Int): Int {
@@ -1196,7 +1196,7 @@ fn frame_closure_counted_mir_spec_scenarios() {
 #[test]
 fn two_promoting_shares_of_same_frame_closure_run_and_free_cleanly() {
     let source = "
-        class Pair(val a: escaping () -> Int, val b: escaping () -> Int)
+        class Pair(val a: () -> Int, val b: () -> Int)
         fun twoUnowning(n: Int): Int {
             val f = { n * 3 + 1 }
             val p = Pair(f, f)
@@ -1377,8 +1377,8 @@ fn borrowing_closure_passed_to_plain_constructor_and_super_init_is_balanced() {
 #[test]
 fn lent_indirect_callee_elides_stable_val_field_share_and_keeps_var_field_share() {
     let source = r#"
-class Fixed(val f: escaping () -> Int)
-class Mutable(var f: escaping () -> Int)
+class Fixed(val f: () -> Int)
+class Mutable(var f: () -> Int)
 
 fun callFixed(h: Fixed): Int = h.f()
 fun callMutable(h: Mutable): Int = h.f()
@@ -1433,18 +1433,19 @@ fun callMutable(h: Mutable): Int = h.f()
 
 /// Regression test (`shared-function-values` Group 3 re-review finding 2): lowering a
 /// `MirPhase::Counted` file must recompute `counts.callee_hold_locals` so calling a function
-/// through `&F` retains heap closures without promoting borrowing or frame closures in both
-/// `Mode::all()` and `Mode::naive()`.
+/// through a `var` property or borrowed enum payload retains heap closures without promoting
+/// borrowing or frame closures in both `Mode::all()` and `Mode::naive()`.
 #[test]
 fn counted_mir_callee_hold_does_not_promote_borrowing_closure() {
     let source = r#"
-class Holder(var f: escaping () -> Int)
+class Holder(var f: () -> Int)
+enum Action { Run(() -> Int) }
 
 inline fun apply(f: () -> Int): Int = f()
 
-fun callRef(r: &(() -> Int)): Int = r()
+fun callRef(a: &Action): Int = when (a) { Action.Run(val f) -> f() }
 
-fun callMutRef(r: &mut (() -> Int)): Int = r()
+fun callHolder(h: Holder): Int = h.f()
 
 fun runAll(): Int {
     var acc = 10
@@ -1453,7 +1454,8 @@ fun runAll(): Int {
         acc
     }
     val owned = { acc }
-    val _d = callRef(&owned)
+    val action = Action.Run(owned)
+    val _d = callRef(&action)
 
     val h = Holder({ 0 })
     val s = "heap" + "!"
@@ -1461,8 +1463,8 @@ fun runAll(): Int {
         h.f = { 99 }
         s.length
     }
-    val b = callMutRef(&mut h.f)
-    val c = callMutRef(&mut h.f)
+    val b = callHolder(h)
+    val c = callHolder(h)
     return a * 1000 + b * 100 + c
 }
 "#;

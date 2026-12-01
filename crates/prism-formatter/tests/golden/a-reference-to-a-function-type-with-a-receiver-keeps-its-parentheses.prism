@@ -1,1 +1,0 @@
-fun g(p: & ( MeasureScope.(Int)->Int ), q: &mut(Builder.()->Unit)) {}

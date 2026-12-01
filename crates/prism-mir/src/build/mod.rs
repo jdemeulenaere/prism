@@ -29,7 +29,6 @@ use crate::mir::{
 };
 use crate::types::mir_type_table;
 use prism_ast::Span;
-use prism_typed_tree::ParameterKind;
 use prism_typed_tree::{
     Arena, ExpressionId, FunctionItem, Item, StatementId, Type, TypeTable, TypedFile, ValueItem,
 };
@@ -528,7 +527,6 @@ impl<'a> Builder<'a> {
             is_cell: false,
             name: None,
             binding: None,
-            parameter_kind: ParameterKind::Plain,
             is_inline_parameter: false,
             span,
             scope_rank: 0,
@@ -545,7 +543,6 @@ impl<'a> Builder<'a> {
             local.span,
         );
         self.locals[id].mutable = local.mutable;
-        self.locals[id].parameter_kind = local.parameter_kind;
         self.locals[id].is_inline_parameter = local.is_inline_parameter;
         self.bindings.insert(binding, Place::local(id));
     }
@@ -570,7 +567,6 @@ impl<'a> Builder<'a> {
             is_cell: false,
             name,
             binding,
-            parameter_kind: ParameterKind::Plain,
             is_inline_parameter: false,
             span,
             scope_rank: 0,

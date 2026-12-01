@@ -14,7 +14,7 @@ use prism_ast::expr::{CallArg, Expr, ExprKind};
 use prism_ast::{Span, Visibility};
 use prism_typed_tree::{
     Argument, BorrowOrigin, BuiltinFunction, Call, Callee, ConstructField, ConstructKind,
-    ExpressionId, ExpressionKind, ParameterKind, SafeNavigationOrigin,
+    ExpressionId, ExpressionKind, SafeNavigationOrigin,
 };
 use std::collections::HashSet;
 
@@ -840,7 +840,6 @@ impl TypeChecker {
         let call = Call {
             callee: Callee::Builtin(builtin),
             evaluation_order: (0..written.len()).collect(),
-            parameter_kinds: vec![ParameterKind::Plain; parameters.len()],
             inline_parameters: prism_typed_tree::InlineParameters::NONE,
             arguments: written,
             parameters,

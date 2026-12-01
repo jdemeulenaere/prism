@@ -11,8 +11,7 @@ use crate::mir::{
 };
 use prism_ast::{ReceiverMode, Span};
 use prism_typed_tree::{
-    BinaryOperator, CoercionKind, CompoundFunction, ExpressionId, ExpressionKind, ParameterKind,
-    Type,
+    BinaryOperator, CoercionKind, CompoundFunction, ExpressionId, ExpressionKind, Type,
 };
 
 /// The subject of a `when` with value patterns: its place and, when its type is not `Copy`, the
@@ -331,7 +330,6 @@ impl Builder<'_> {
             Callee::Function(function.path.clone()),
             vec![receiver, argument],
             parameters,
-            vec![ParameterKind::Plain, ParameterKind::Plain],
             function.type_arguments.clone(),
             destination,
             false,

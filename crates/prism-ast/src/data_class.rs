@@ -16,7 +16,7 @@ use crate::decl::{
 };
 use crate::expr::{CallArg, Expr, ExprKind};
 use crate::span::Span;
-use crate::types::{ParameterKind, Type};
+use crate::types::Type;
 
 impl ClassDecl {
     /// Whether the class is declared `data class`.
@@ -110,7 +110,6 @@ impl ClassDecl {
                     });
                     ty
                 },
-                kind: ParameterKind::Plain,
                 inline_modifier: crate::decl::InlineModifier::None,
                 default_value: Some(this_property(&parameter.param.name, parameter.param.span)),
                 is_vararg: false,
@@ -198,7 +197,6 @@ impl ClassDecl {
                     annotations: Vec::new(),
                     name: "other".to_string(),
                     ty: any(),
-                    kind: ParameterKind::Plain,
                     inline_modifier: crate::decl::InlineModifier::None,
                     default_value: None,
                     is_vararg: false,

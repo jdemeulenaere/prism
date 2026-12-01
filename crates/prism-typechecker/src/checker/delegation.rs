@@ -24,7 +24,7 @@ use prism_ast::expr::{BinaryOp, CallArg, Expr, ExprKind, Literal};
 use prism_ast::{ClassDecl, PropertyDecl, Span, Visibility};
 use prism_typed_tree::{
     DeclarationPath, ExpressionId, ExpressionKind, FunctionItem, Item, Local, LocalId, LocalKind,
-    ParameterKind, StatementId, StatementKind as TreeStatementKind,
+    StatementId, StatementKind as TreeStatementKind,
 };
 
 /// Which delegation operator is being resolved.
@@ -177,7 +177,6 @@ impl TypeChecker {
             mutable: false,
             is_cell: false,
             kind: LocalKind::Let,
-            parameter_kind: ParameterKind::Plain,
             is_inline_parameter: false,
             span,
         });

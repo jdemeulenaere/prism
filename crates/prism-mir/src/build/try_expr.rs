@@ -25,7 +25,7 @@ use crate::mir::{
 use prism_ast::Span;
 use prism_typed_tree::{
     BuiltinFunction, CaptureMode as TreeCaptureMode, CatchClause, ExpressionId, ExpressionKind,
-    LocalId as TreeLocalId, ParameterKind, StatementId, StatementKind as TreeStatementKind, Type,
+    LocalId as TreeLocalId, StatementId, StatementKind as TreeStatementKind, Type,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -296,7 +296,6 @@ impl Builder<'_> {
                     Callee::Builtin(BuiltinFunction::MaterializeError),
                     vec![Operand::Move(Place::local(err), clause.span)],
                     vec![Type::Any],
-                    vec![ParameterKind::Plain],
                     Vec::new(),
                     Place::local(catch_local),
                     false,
@@ -735,7 +734,6 @@ impl Builder<'_> {
                         is_cell: false,
                         name: Some(tree_local.name.clone()),
                         binding: Some(binding),
-                        parameter_kind: ParameterKind::Plain,
                         is_inline_parameter: false,
                         span: tree_local.span,
                         scope_rank: 0,
@@ -759,7 +757,6 @@ impl Builder<'_> {
                             is_cell: true,
                             name: Some(tree_local.name.clone()),
                             binding: Some(binding),
-                            parameter_kind: ParameterKind::Plain,
                             is_inline_parameter: false,
                             span: tree_local.span,
                             scope_rank: 0,
@@ -769,7 +766,6 @@ impl Builder<'_> {
                 } else {
                     let ty = self.place_type(parent_place);
                     let mutable = self.locals[parent_place.local].mutable;
-                    let parameter_kind = self.locals[parent_place.local].parameter_kind;
                     let is_inline_parameter = self.locals[parent_place.local].is_inline_parameter;
                     let shared = self.shared_captures.contains(&parent_place.local);
                     capture_specs.push(CaptureSpec::Whole {
@@ -781,7 +777,6 @@ impl Builder<'_> {
                             is_cell: false,
                             name: Some(tree_local.name.clone()),
                             binding: Some(binding),
-                            parameter_kind,
                             is_inline_parameter,
                             span: tree_local.span,
                             scope_rank: 0,
@@ -811,7 +806,6 @@ impl Builder<'_> {
                             is_cell: false,
                             name: decl.name.clone(),
                             binding: Some(binding),
-                            parameter_kind: decl.parameter_kind,
                             is_inline_parameter: decl.is_inline_parameter,
                             span: decl.span,
                             scope_rank: 0,
@@ -1132,7 +1126,6 @@ impl Builder<'_> {
             Callee::Builtin(BuiltinFunction::ReRaise),
             vec![error],
             vec![Type::Any],
-            vec![ParameterKind::Plain],
             Vec::new(),
             dest,
             false,
@@ -1151,7 +1144,6 @@ impl Builder<'_> {
             is_cell: false,
             name: None,
             binding: None,
-            parameter_kind: ParameterKind::Plain,
             is_inline_parameter: false,
             span,
             scope_rank: 0,

@@ -335,7 +335,6 @@ impl Instance<'_> {
                 callee,
                 arguments,
                 parameters,
-                parameter_kinds,
                 inline_parameters,
                 type_arguments,
                 destination,
@@ -344,7 +343,6 @@ impl Instance<'_> {
                 owned_parameters,
             } => TerminatorKind::Call {
                 owned_parameters: *owned_parameters,
-                parameter_kinds: parameter_kinds.clone(),
                 inline_parameters: inline_parameters.clone(),
                 callee: match callee {
                     Callee::Value(place, span) => Callee::Value(self.place(place), *span),

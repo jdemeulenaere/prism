@@ -15,7 +15,7 @@ use crate::decl::{
 use crate::expr::{CallArg, Expr};
 use crate::span::Span;
 use crate::statement::Block;
-use crate::types::{ParameterKind, Type};
+use crate::types::Type;
 
 /// The inheritance modifiers written before a class, a member or a constructor property
 /// (D1 of `interfaces-and-inheritance`), in any order.
@@ -481,7 +481,6 @@ impl ClassDecl {
                 annotations: Vec::new(),
                 name: setter.parameter.clone(),
                 ty: parameter_type,
-                kind: ParameterKind::Plain,
                 inline_modifier: InlineModifier::None,
                 default_value: None,
                 is_vararg: false,
@@ -529,7 +528,6 @@ impl ClassDecl {
                     annotations: Vec::new(),
                     name: "value".to_string(),
                     ty: parameter_type,
-                    kind: ParameterKind::Plain,
                     inline_modifier: InlineModifier::None,
                     default_value: None,
                     is_vararg: false,

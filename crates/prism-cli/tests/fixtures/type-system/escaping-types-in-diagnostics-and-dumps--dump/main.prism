@@ -1,2 +1,2 @@
 // expect: ok
-fun keepIt(f: escaping () -> Unit): Int = 1
+fun keepIt(f: () -> Unit): Int = 1

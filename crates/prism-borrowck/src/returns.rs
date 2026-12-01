@@ -194,7 +194,6 @@ pub(crate) fn check_returns(
                     callee,
                     arguments,
                     parameters,
-                    parameter_kinds,
                     destination,
                     ..
                 } = &block.terminator.kind
@@ -214,7 +213,6 @@ pub(crate) fn check_returns(
                     flow.analysis
                         .call_items(state, callee, arguments, parameters)
                 };
-                let _ = parameter_kinds;
                 (items, block.terminator.span)
             }
         };

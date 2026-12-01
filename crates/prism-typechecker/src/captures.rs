@@ -2188,8 +2188,8 @@ mod tests {
             .collect()
     }
 
-    const PRELUDE: &str = "struct Button { val onClick: () -> Int } struct Buffer : Clone { val inner: Inner } struct Inner : Clone { val n: Int } fun greet(s: &Buffer): Int = 1\nenum Action { Run(() -> Int), Stop }\nfun greet(s: &String): Int = 1\nfun store(f: escaping () -> Int): Int = 1\ninline fun run(f: () -> Int): Int = f()\nfun <T> keep(x: T): T = x\n";
-    const PRELUDE_BUFFER: &str = "struct Button { val onClick: () -> Int } struct Buffer { val n: Int }\nenum Action { Run(() -> Int), Stop }\nfun greet(s: &Buffer): Int = 1\nfun store(f: escaping () -> Int): Int = 1\ninline fun run(f: () -> Int): Int = f()\nfun <T> keep(x: T): T = x\n";
+    const PRELUDE: &str = "struct Button { val onClick: () -> Int } struct Buffer : Clone { val inner: Inner } struct Inner : Clone { val n: Int } fun greet(s: &Buffer): Int = 1\nenum Action { Run(() -> Int), Stop }\nfun greet(s: &String): Int = 1\nfun store(f: () -> Int): Int = 1\ninline fun run(f: () -> Int): Int = f()\nfun <T> keep(x: T): T = x\n";
+    const PRELUDE_BUFFER: &str = "struct Button { val onClick: () -> Int } struct Buffer { val n: Int }\nenum Action { Run(() -> Int), Stop }\nfun greet(s: &Buffer): Int = 1\nfun store(f: () -> Int): Int = 1\ninline fun run(f: () -> Int): Int = f()\nfun <T> keep(x: T): T = x\n";
 
     fn checked(body: &str) -> TypedFile {
         let (file, codes) = check(&format!("{}{}", PRELUDE, body));
@@ -2197,32 +2197,27 @@ mod tests {
         file
     }
 
-    /// D7 of `composable-arguments-outlive` + Reconciliation Finding 1 of `shared-function-values`:
-    /// a closure the composition keeps shares shared values (`String`, classes, states, functions),
-    /// copies a `Copy` path of `val` fields, and falls back to a pointer only for a durable
-    /// non-shared struct field until Group 7 removes `CaptureMode::Pointer`.
+    /// D4/D5 of `shared-function-values`: a closure passed to a non-inline composable parameter
+    /// owns its captures: it shares shared values (`String`, classes, states, functions) and
+    /// copies `Copy` values.
     #[test]
-    fn kept_closures_take_pointers_copies_and_moves() {
+    fn kept_closures_take_shares_and_copies() {
         let file = checked(
-            "struct Pair { val left: Int, val right: Int }\n\
-             struct Todo { val id: Int, val title: String, val pair: Pair }\n\
-             fun look(todo: &Todo) {}\n\
-             fun peek(pair: &Pair) {}\n\
+            "class Todo(val id: Int, val title: String)\n\
+             struct Pair : Copy { val id: Int }\n\
+             fun look(todo: Todo) {}\n\
              fun say(s: &String) {}\n\
-             compose fun Show(onClick: &() -> Unit) {}\n\
-             compose fun a(todo: &Todo) { Show { say(todo.title) } }\n\
-             compose fun p(todo: &Todo) { Show { peek(todo.pair) } }\n\
-             compose fun d(todo: &Todo) { Show { look(todo) } }\n\
-             compose fun b(todo: &Todo) { Show { println(todo.id) } }\n\
-             compose fun c(todo: &Todo) { val s = \"x\" + todo.title; Show { say(s) } }\n",
+             compose fun Show(onClick: () -> Unit) {}\n\
+             compose fun a(todo: Todo) { Show { say(todo.title) } }\n\
+             compose fun d(todo: Todo) { Show { look(todo) } }\n\
+             compose fun b(pair: Pair) { Show { println(pair.id) } }\n\
+             compose fun c(todo: Todo) { val s = \"x\" + todo.title; Show { say(s) } }\n",
         );
         for (name, captured, mode) in [
             ("a", "todo", CaptureMode::Share),
-            ("p", "todo", CaptureMode::Pointer),
-            ("b", "todo", CaptureMode::Copied),
+            ("b", "pair", CaptureMode::Copied),
             ("c", "s", CaptureMode::Share),
-            // A durable reference is copied whole: its copy is the address.
-            ("d", "todo", CaptureMode::Copied),
+            ("d", "todo", CaptureMode::Share),
         ] {
             let found = closures(&file, name);
             assert_eq!(found.len(), 1, "{}", name);
@@ -2230,7 +2225,7 @@ mod tests {
             assert_eq!(captures, &vec![(captured.to_string(), mode)], "{}", name);
             assert_eq!(
                 reason,
-                &Some(OwnershipReasonKind::KeptByComposition),
+                &Some(OwnershipReasonKind::NotInlineArgument),
                 "{}",
                 name
             );
@@ -2240,11 +2235,12 @@ mod tests {
     #[test]
     fn every_owning_position_owns() {
         let file = checked(
-            "fun a(s: Buffer): () -> Int = { greet(s) }\n\
+            "struct Slot { var f: () -> Int }\n\
+             fun a(s: Buffer): () -> Int = { greet(s) }\n\
              fun b(s: Buffer): Button = Button({ greet(s) })\n\
              fun c(s: Buffer): Action = Action.Run({ greet(s) })\n\
              fun d(s: Buffer): Int { val h = Heap({ greet(s) }); return 1 }\n\
-             fun e(slot: &mut (() -> Int), s: Buffer) { *slot = { greet(s) } }\n\
+             fun e(slot: &mut Slot, s: Buffer) { slot.f = { greet(s) } }\n\
              fun f(s: Buffer): Int = store { greet(s) }\n\
              fun g(s: Buffer): Int = keep({ greet(s) })()\n\
              fun h(s: Buffer): () -> Int { return { greet(s) } }\n\
@@ -2679,7 +2675,7 @@ mod timing {
             }
         }
         format!(
-            "struct R {{ val z: Int }}\nstruct P {{ val x: Int, val y: Int, val inner: Heap<R> }}\nstruct Todo {{ val id: Int, val done: MutableState<Bool> }}\nfun greet(s: &String): Int = 1\nfun store(f: escaping () -> Int): Int = 1\ninline fun keep(f: () -> Unit) {{}}\ninline fun run(f: () -> Int): Int = f()\nfun f(c: Bool, t: &Todo, r: &Int, st: &MutableState<Int>) {{\n{body}}}\n"
+            "struct R {{ val z: Int }}\nstruct P {{ val x: Int, val y: Int, val inner: Heap<R> }}\nstruct Todo {{ val id: Int, val done: MutableState<Bool> }}\nfun greet(s: &String): Int = 1\nfun store(f: () -> Int): Int = 1\ninline fun keep(f: () -> Unit) {{}}\ninline fun run(f: () -> Int): Int = f()\nfun f(c: Bool, t: &Todo, r: &Int, st: &MutableState<Int>) {{\n{body}}}\n"
         )
     }
 

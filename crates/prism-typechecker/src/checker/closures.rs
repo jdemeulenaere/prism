@@ -8,7 +8,7 @@ use crate::scope::Mutability;
 use crate::types::{Type, TypeRelations};
 use prism_ast::statement::Block;
 use prism_ast::Span;
-use prism_typed_tree::{ExpressionId, ExpressionKind, LocalKind, ParameterKind, StatementId};
+use prism_typed_tree::{ExpressionId, ExpressionKind, LocalKind, StatementId};
 
 /// What the body of a closure is checked for, in [`TypeChecker::check_closure`].
 #[derive(Debug, Clone, Copy)]
@@ -73,9 +73,8 @@ impl TypeChecker {
 
     // Also ownership (a borrowed result is copied out) and compose (the closure's context).
     /// Checks the closure `{ params -> body }` against a function type with parameter types
-    /// `exp_params`, whose kinds `exp_kinds` its parameters take, and, when known,
-    /// return type `exp_ret`; without one the body's type is the closure's return type, or its
-    /// referent for [`ClosureReturn::InferredReferent`]. A closure
+    /// `exp_params` and, when known, return type `exp_ret`; without one the body's type is the
+    /// closure's return type, or its referent for [`ClosureReturn::InferredReferent`]. A closure
     /// without a header (`has_header` false) expecting one parameter gets the implicit parameter
     /// `it` (D1 of `implicit-it`), decided here from the expected type alone.
     #[allow(clippy::too_many_arguments)]
@@ -87,7 +86,6 @@ impl TypeChecker {
         is_compose: bool,
         receiver: bool,
         exp_params: &[Type],
-        exp_kinds: &[ParameterKind],
         exp_ret: ClosureReturn,
         span: Span,
     ) -> ExpressionId {
@@ -158,8 +156,7 @@ impl TypeChecker {
         );
         let mut parameters = Vec::new();
         let mut receiver_context = None;
-        for (index, ((name, parameter_span, kind), param_ty)) in
-            declared.into_iter().zip(exp_params.iter()).enumerate()
+        for ((name, parameter_span, kind), param_ty) in declared.into_iter().zip(exp_params.iter())
         {
             let sym = self.bind_local(
                 name,
@@ -169,8 +166,6 @@ impl TypeChecker {
                 parameter_span,
             );
             let local = Self::local_of(&sym).expect("a bound local");
-            self.builder.body_mut().locals[local].parameter_kind =
-                exp_kinds.get(index).copied().unwrap_or_default();
             parameters.push(local);
             // A lambda with a receiver is its body's context (D7 of `receiver-lambdas`).
             if kind == LocalKind::ClosureReceiver {
@@ -212,9 +207,6 @@ impl TypeChecker {
             is_compose,
             receiver,
             params: exp_params.to_vec(),
-            kinds: (0..exp_params.len())
-                .map(|index| exp_kinds.get(index).copied().unwrap_or_default())
-                .collect(),
             ret: Box::new(ret_ty),
         };
         let kind = ExpressionKind::Closure {

@@ -31,11 +31,6 @@ fun CaptureParamRef(store: Store, d: &Data) {
 }
 
 @Composable
-fun CaptureFnRefParam(store: Store, cb: &() -> Unit) {
-    store.cb = { cb() }
-}
-
-@Composable
 fun SharedWithColumnAndStore(store: Store) {
     val d = remember { Data("col-" + "store", 9) }
     val c: @Composable () -> Unit = {

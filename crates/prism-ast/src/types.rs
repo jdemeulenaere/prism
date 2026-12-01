@@ -23,9 +23,6 @@ pub enum TypeKind {
         /// `ColumnScope.() -> Unit`); `params` holds the written parameters only.
         receiver: Option<Box<FunctionTypeReceiver>>,
         params: Vec<Type>,
-        /// How each parameter is written, one kind per parameter: plain, or `escaping` as in
-        /// `(escaping () -> Unit) -> Unit`.
-        parameter_kinds: Vec<ParameterKind>,
         return_type: Box<Type>,
     },
     /// A star projection `*`, written only as a type argument (`Box<*>`, D8 of
@@ -40,63 +37,6 @@ pub fn canonical_type_name(name: &str) -> &str {
     match name {
         "Bool" => "Boolean",
         other => other,
-    }
-}
-
-/// How a callee may keep the function value given for a parameter of function type: plain
-/// (it keeps nothing) or `escaping` (it may keep it anywhere).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, PartialOrd, Ord)]
-pub enum ParameterKind {
-    #[default]
-    Plain,
-    Escaping,
-}
-
-impl ParameterKind {
-    /// The kind written as `escaping` when `escaping` holds, else plain.
-    pub fn escaping_if(escaping: bool) -> Self {
-        if escaping {
-            ParameterKind::Escaping
-        } else {
-            ParameterKind::Plain
-        }
-    }
-
-    /// Whether the parameter is `escaping`.
-    pub fn is_escaping(self) -> bool {
-        self == ParameterKind::Escaping
-    }
-
-    /// Whether the callee may keep the value past the call: `escaping`.
-    pub fn keeps(self) -> bool {
-        self != ParameterKind::Plain
-    }
-
-    /// The modifier written before the parameter's type, if any.
-    pub fn modifier(self) -> Option<&'static str> {
-        match self {
-            ParameterKind::Plain => None,
-            ParameterKind::Escaping => Some("escaping"),
-        }
-    }
-
-    /// Whether a function value whose parameter has this kind converts in place to one whose
-    /// parameter has the kind `target` (contravariance): a callee that keeps nothing accepts
-    /// anything.
-    pub fn converts_to(self, target: ParameterKind) -> bool {
-        matches!(
-            (self, target),
-            (ParameterKind::Plain, _) | (ParameterKind::Escaping, ParameterKind::Escaping)
-        )
-    }
-}
-
-impl fmt::Display for ParameterKind {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if let Some(modifier) = self.modifier() {
-            write!(f, "{} ", modifier)?;
-        }
-        Ok(())
     }
 }
 
@@ -230,7 +170,6 @@ impl fmt::Display for Type {
                 is_compose,
                 receiver,
                 params,
-                parameter_kinds,
                 return_type,
             } => {
                 // Kotlin's spelling, whichever the source wrote (D2 of `kotlin-spellings`).
@@ -248,8 +187,7 @@ impl fmt::Display for Type {
                     if i > 0 {
                         write!(f, ", ")?;
                     }
-                    let kind = parameter_kinds.get(i).copied().unwrap_or_default();
-                    write!(f, "{}{}", kind, p)?;
+                    write!(f, "{}", p)?;
                 }
                 write!(f, ") -> {}", return_type)
             }

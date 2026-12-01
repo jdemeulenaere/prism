@@ -46,6 +46,10 @@ const NO_SUBJECT_PATTERN: &str =
 /// The error for a reference written as a function type's receiver (`&User.() -> Unit`).
 const RECEIVER_REFERENCE: &str = "A function type's receiver cannot be a reference: write 'User.() -> Unit' for a shared receiver or 'mut User.() -> Unit' for a mutable one";
 
+/// The error for `&` written before a function type (`&() -> Unit`, `&(Scope.(Int) -> Int)`).
+const FUNCTION_REFERENCE: &str =
+    "A function value is shared and is written without '&': write the function type alone";
+
 /// The arithmetic operator of a compound assignment token (`+=` is `Add`), if `kind` is one.
 fn compound_operator(kind: &TokenKind) -> Option<BinaryOp> {
     match kind {
@@ -2155,13 +2159,7 @@ impl Parser {
             ));
         }
         self.expect(TokenKind::Colon)?;
-        if let (Some(_), Some(_)) = (vararg_span, self.parameter_modifier_before_type()) {
-            return Err(ParseError::new(
-                "A vararg parameter cannot be 'escaping': it is a list the callee owns, whose function-typed elements are stored values",
-                self.peek().span,
-            ));
-        }
-        let (kind, ty) = self.parse_parameter_type()?;
+        let ty = self.parse_type()?;
         if let Some(span) = inline_modifier_span {
             let is_function_type = match &ty.kind {
                 TypeKind::Function { .. } => true,
@@ -2200,7 +2198,6 @@ impl Parser {
             annotations,
             name: param_name,
             ty,
-            kind,
             inline_modifier,
             default_value,
             is_vararg: vararg_span.is_some(),
@@ -2605,64 +2602,6 @@ impl Parser {
 
     // --- Type Parsing ---
 
-    /// The parameter modifier at the cursor, `escaping` written before a type on the same line:
-    /// the modifier, directly before `(`, `compose`, `mut` or a receiver's type name, or
-    /// misplaced before a type that cannot take it (`escaping Int`). Before anything else the
-    /// word is a name, also a type name.
-    fn parameter_modifier_before_type(&self) -> Option<ParameterKind> {
-        let kind = match self.peek_kind() {
-            TokenKind::Ident(name) if name == "escaping" => ParameterKind::Escaping,
-            _ => return None,
-        };
-        let following = &self.tokens[(self.cursor + 1).min(self.tokens.len() - 1)];
-        let before_type = matches!(
-            following.kind,
-            TokenKind::LParen
-                | TokenKind::Compose
-                | TokenKind::Mut
-                | TokenKind::Ident(_)
-                | TokenKind::Amp
-                | TokenKind::AmpAmp
-                | TokenKind::Annotation { .. }
-        );
-        (!following.is_preceded_by_newline && before_type).then_some(kind)
-    }
-
-    fn parameter_modifier_misplaced(_kind: ParameterKind, span: Span) -> ParseError {
-        ParseError::new("'escaping' marks parameters of function type", span)
-    }
-
-    /// The type of a parameter of a declaration or a function type, with its `escaping`
-    /// modifier: `escaping () -> Unit`, `escaping compose () -> Unit`,
-    /// `escaping mut Builder.() -> Unit` or `escaping (() -> Unit)?`. A modifier is accepted
-    /// only before a function type or a parenthesized nullable function type, and only one.
-    fn parse_parameter_type(&mut self) -> Result<(ParameterKind, Type), ParseError> {
-        let Some(kind) = self.parameter_modifier_before_type() else {
-            return Ok((ParameterKind::Plain, self.parse_type()?));
-        };
-        let modifier = self.bump().span;
-        if !matches!(
-            self.peek_kind(),
-            TokenKind::LParen
-                | TokenKind::Compose
-                | TokenKind::Mut
-                | TokenKind::Ident(_)
-                | TokenKind::Annotation { .. }
-        ) {
-            return Err(Self::parameter_modifier_misplaced(kind, modifier));
-        }
-        let ty = self.parse_type()?;
-        let is_function = match &ty.kind {
-            TypeKind::Function { .. } => true,
-            TypeKind::Nullable(inner) => matches!(inner.kind, TypeKind::Function { .. }),
-            _ => false,
-        };
-        if !is_function {
-            return Err(Self::parameter_modifier_misplaced(kind, modifier));
-        }
-        Ok((kind, ty))
-    }
-
     pub fn parse_type(&mut self) -> Result<Type, ParseError> {
         let outer_peak = self.enter()?;
         let result = self.parse_type_inner();
@@ -2697,12 +2636,6 @@ impl Parser {
         }
         let start_span = self.peek().span;
 
-        // `escaping` outside a parameter's type (`val h: escaping () -> Unit`), or after another
-        // modifier (`escaping escaping () -> Unit`).
-        if let Some(kind) = self.parameter_modifier_before_type() {
-            return Err(Self::parameter_modifier_misplaced(kind, start_span));
-        }
-
         // 1. Borrow reference: &T or &mut T
         if matches!(self.peek_kind(), TokenKind::Amp | TokenKind::AmpAmp) {
             let start_span = self.bump_amp().span;
@@ -2713,7 +2646,8 @@ impl Parser {
                 false
             };
             // `&User.() -> Unit` reads as a reference receiver, which a function type's receiver
-            // cannot be (D1 of `receiver-lambdas`); `&(User.() -> Unit)` is a reference to one.
+            // cannot be (D1 of `receiver-lambdas`); `&` before any function type is rejected
+            // (`shared-function-values`, D1).
             let unparenthesized = !matches!(self.peek_kind(), TokenKind::LParen);
             let inner = self.parse_type()?;
             if unparenthesized {
@@ -2724,8 +2658,14 @@ impl Parser {
                     return Err(ParseError::new(RECEIVER_REFERENCE, start_span));
                 }
             }
-            // Through the last token taken, the closing parenthesis of `&(User.() -> Unit)`
-            // included, so that comments after it stay after the type.
+            let is_function_ref = match &inner.kind {
+                TypeKind::Function { .. } => true,
+                TypeKind::Nullable(inner) => matches!(inner.kind, TypeKind::Function { .. }),
+                _ => false,
+            };
+            if is_function_ref {
+                return Err(ParseError::new(FUNCTION_REFERENCE, start_span));
+            }
             let span = start_span.merge(self.tokens[self.cursor - 1].span);
             return Ok(if is_mut {
                 Type::reference_mut(inner, span)
@@ -2871,8 +2811,6 @@ impl Parser {
     ) -> Result<Type, ParseError> {
         self.expect(TokenKind::LParen)?;
         let mut params = Vec::new();
-        let mut parameter_kinds = Vec::new();
-        let mut first_modifier = None;
         while self.peek_kind() != &TokenKind::RParen && !self.is_eof() {
             if self.at_vararg_modifier() {
                 return Err(Self::vararg_misplaced(
@@ -2886,14 +2824,8 @@ impl Parser {
                     self.peek().span,
                 ));
             }
-            if first_modifier.is_none() {
-                if let Some(kind) = self.parameter_modifier_before_type() {
-                    first_modifier = Some((kind, self.peek().span));
-                }
-            }
-            let (kind, param) = self.parse_parameter_type()?;
+            let param = self.parse_type()?;
             params.push(param);
-            parameter_kinds.push(kind);
             if self.peek_kind() == &TokenKind::Comma {
                 self.bump();
             } else {
@@ -2912,16 +2844,10 @@ impl Parser {
                     is_compose,
                     receiver,
                     params,
-                    parameter_kinds,
                     return_type: Box::new(ret),
                 },
                 span,
             ));
-        }
-        // `escaping` inside parentheses that are not a function type's parameter
-        // list, as in `val h: (escaping () -> Unit)?`.
-        if let Some((kind, span)) = first_modifier {
-            return Err(Self::parameter_modifier_misplaced(kind, span));
         }
         if is_compose || receiver.is_some() {
             return Err(ParseError::new(

@@ -191,7 +191,6 @@ impl<'t> TypeFingerprints<'t> {
                     .iter()
                     .map(|param| self.erased_function_type(param, !covariant))
                     .collect(),
-                kinds: vec![prism_typed_tree::ParameterKind::Plain; params.len()],
                 ret: Box::new(self.erased_function_type(ret, covariant)),
             },
             other => other.clone(),
@@ -250,7 +249,6 @@ impl<'t> TypeFingerprints<'t> {
             Type::Fn {
                 is_compose,
                 params,
-                kinds,
                 ret,
                 ..
             } => {
@@ -258,11 +256,7 @@ impl<'t> TypeFingerprints<'t> {
                 hasher.write_u8(u8::from(*is_compose));
                 hasher.write_u64(params.len() as u64);
                 let mut lowest = usize::MAX;
-                for (param, kind) in params.iter().zip(kinds) {
-                    hasher.write_u8(match kind {
-                        prism_typed_tree::ParameterKind::Plain => 0,
-                        prism_typed_tree::ParameterKind::Escaping => 1,
-                    });
+                for param in params {
                     lowest = lowest.min(self.hash_type(param, stack, cycles, hasher));
                 }
                 lowest.min(self.hash_type(ret, stack, cycles, hasher))

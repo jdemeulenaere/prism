@@ -17,7 +17,7 @@ use prism_abi::AbiType;
 use prism_ast::expr::{Expr, ExprKind};
 use prism_ast::{Span, Visibility};
 use prism_typed_tree::{
-    BuiltinFunction, DeclarationPath, ExpressionId, ExpressionKind, Local, LocalKind, ParameterKind,
+    BuiltinFunction, DeclarationPath, ExpressionId, ExpressionKind, Local, LocalKind,
 };
 
 impl TypeChecker {
@@ -215,31 +215,21 @@ impl TypeChecker {
                 is_compose,
                 receiver,
                 params,
-                parameter_kinds,
                 return_type,
             } => {
                 // The receiver is the first parameter, a borrow of its type.
                 let mut lowered = Vec::with_capacity(params.len() + 1);
-                let mut flags = Vec::with_capacity(params.len() + 1);
                 if let Some(receiver) = receiver {
                     lowered.push(Type::Reference {
                         mutable: receiver.mutable,
                         inner: Box::new(self.lower_type(&receiver.ty)),
                     });
-                    flags.push(ParameterKind::Plain);
                 }
-                lowered.extend(
-                    params
-                        .iter()
-                        .zip(parameter_kinds)
-                        .map(|(p, _)| self.lower_type(p)),
-                );
-                flags.extend(parameter_kinds.iter().copied());
+                lowered.extend(params.iter().map(|p| self.lower_type(p)));
                 Type::Fn {
                     is_compose: *is_compose,
                     receiver: receiver.is_some(),
                     params: lowered,
-                    kinds: flags,
                     ret: Box::new(self.lower_type(return_type)),
                 }
             }
@@ -332,7 +322,6 @@ impl TypeChecker {
                             Type::Fn {
                                 is_compose: self.is_in_compose(),
                                 receiver: receiver.is_some(),
-                                kinds: vec![ParameterKind::Plain; params.len()],
                                 params,
                                 ret: Box::new(ret),
                             }
@@ -759,7 +748,6 @@ impl TypeChecker {
             mutable: mutability == Mutability::Var,
             is_cell: false,
             kind,
-            parameter_kind: ParameterKind::Plain,
             is_inline_parameter: false,
             span,
         });

@@ -12,7 +12,7 @@ const ARRAY_LIST_MODULE: &str = "prism/collections/array_list";
 const ARRAY_LIST_NAME: &str = "ArrayList";
 use prism_typed_tree::{
     ArrayListIteration, BinaryOperator, BuiltinFunction, ExpressionId, IterationProtocol,
-    LocalId as TreeLocalId, ParameterKind, StatementId, Type,
+    LocalId as TreeLocalId, StatementId, Type,
 };
 
 impl Builder<'_> {
@@ -143,12 +143,10 @@ impl Builder<'_> {
                 parameters.push(Type::Int);
             }
             arguments.extend(more);
-            let kinds = vec![ParameterKind::Plain; arguments.len()];
             builder.emit_call(
                 Callee::Builtin(builtin),
                 arguments,
                 parameters,
-                kinds,
                 Vec::new(),
                 Place::local(destination),
                 false,

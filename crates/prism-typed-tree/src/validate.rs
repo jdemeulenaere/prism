@@ -158,37 +158,6 @@ impl Validator<'_> {
             }
             let what = format!("binding '{}'", local.name);
             self.check_type_parameters_of(&local.ty, &what);
-            if local.parameter_kind.keeps()
-                && (!matches!(
-                    local.kind,
-                    LocalKind::Parameter
-                        | LocalKind::ClosureParameter
-                        | LocalKind::ImplicitClosureParameter
-                ) || !(local.ty.is_function_value() || local.ty == Type::Error))
-            {
-                let message = format!(
-                    "binding '{}' is {} but is not a parameter of function type",
-                    local.name,
-                    local.parameter_kind.to_string().trim_end()
-                );
-                self.report(message);
-            }
-            if has_misshapen_escaping_flags(&local.ty) {
-                let message = format!(
-                    "binding '{}' has a function type whose escaping flags do not match its parameters",
-                    local.name
-                );
-                self.report(message);
-            }
-        }
-        for (id, expression) in self.body.expressions.iter() {
-            if has_misshapen_escaping_flags(&expression.ty) {
-                let message = format!(
-                    "node {} has a function type whose escaping flags do not match its parameters",
-                    id.0
-                );
-                self.report(message);
-            }
         }
         for parameter in self.body.parameters.clone() {
             self.check_local(parameter);
@@ -2004,13 +1973,11 @@ fn erased(ty: &Type) -> Type {
             is_compose,
             receiver,
             params,
-            kinds,
             ret,
         } => Type::Fn {
             is_compose: *is_compose,
             receiver: *receiver,
             params: params.iter().map(erased).collect(),
-            kinds: kinds.clone(),
             ret: Box::new(erased(ret)),
         },
         other => other.clone(),
@@ -2092,27 +2059,6 @@ fn declared_parameters(function: &FunctionItem) -> Vec<(Option<String>, Type)> {
 }
 
 /// Whether `ty` is or contains the error type.
-/// Whether a function type in `ty` has a different number of `escaping` flags than parameters.
-fn has_misshapen_escaping_flags(ty: &Type) -> bool {
-    match ty {
-        Type::Reference { inner, .. }
-        | Type::Nullable(inner)
-        | Type::Heap(inner)
-        | Type::Rc(inner) => has_misshapen_escaping_flags(inner),
-        Type::Struct { arguments, .. } | Type::Enum { arguments, .. } => {
-            arguments.iter().any(has_misshapen_escaping_flags)
-        }
-        Type::Fn {
-            params, kinds, ret, ..
-        } => {
-            params.len() != kinds.len()
-                || params.iter().any(has_misshapen_escaping_flags)
-                || has_misshapen_escaping_flags(ret)
-        }
-        _ => false,
-    }
-}
-
 fn contains_error(ty: &Type) -> bool {
     match ty {
         Type::Error => true,
@@ -2129,7 +2075,7 @@ fn contains_error(ty: &Type) -> bool {
 mod tests {
     use crate::arena::{ExpressionId, LocalId, StatementId};
     use crate::tree::*;
-    use crate::types::{ParameterKind, Type};
+    use crate::types::Type;
     use prism_ast::{Literal, Span};
 
     fn file() -> TypedFile {
@@ -2213,7 +2159,6 @@ mod tests {
             mutable: false,
             is_cell: false,
             kind: LocalKind::Let,
-            parameter_kind: ParameterKind::Plain,
             is_inline_parameter: false,
             span: Span::dummy(),
         });
@@ -2555,7 +2500,6 @@ mod tests {
                 callee: Callee::Value(closure),
                 arguments: vec![],
                 parameters: vec![],
-                parameter_kinds: vec![],
                 inline_parameters: InlineParameters::NONE,
                 type_arguments: vec![],
                 evaluation_order: vec![],
@@ -2661,7 +2605,6 @@ mod tests {
                 callee: Callee::Function(DeclarationPath::new("main", "g")),
                 arguments: vec![],
                 parameters: vec![(Some("a".to_string()), Type::Int)],
-                parameter_kinds: vec![ParameterKind::Plain],
                 inline_parameters: InlineParameters::NONE,
                 type_arguments: vec![],
                 evaluation_order: vec![],
@@ -2713,7 +2656,6 @@ mod tests {
                     Some("value".to_string()),
                     BuiltinFunction::heap_contents_parameter().as_type(),
                 )],
-                parameter_kinds: vec![ParameterKind::Plain],
                 inline_parameters: InlineParameters::NONE,
                 type_arguments: vec![Type::Int],
                 evaluation_order: vec![0],
@@ -2731,7 +2673,6 @@ mod tests {
                 callee: Callee::Builtin(BuiltinFunction::Unbox),
                 arguments: vec![Argument::Written(heap)],
                 parameters: vec![(Some("this".to_string()), boxed)],
-                parameter_kinds: vec![ParameterKind::Plain],
                 inline_parameters: InlineParameters::NONE,
                 type_arguments: vec![],
                 evaluation_order: vec![0],
@@ -2794,7 +2735,6 @@ mod tests {
                 callee: Callee::Function(DeclarationPath::new("main", "g")),
                 arguments: vec![Argument::Written(one)],
                 parameters: vec![(Some("x".to_string()), parameter_t())],
-                parameter_kinds: vec![ParameterKind::Plain],
                 inline_parameters: InlineParameters::NONE,
                 type_arguments: vec![Type::String],
                 evaluation_order: vec![0],
@@ -2872,7 +2812,6 @@ mod tests {
             mutable: false,
             is_cell: false,
             kind: LocalKind::PatternBinding,
-            parameter_kind: ParameterKind::Plain,
             is_inline_parameter: false,
             span: Span::dummy(),
         });

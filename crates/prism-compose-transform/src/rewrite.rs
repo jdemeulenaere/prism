@@ -28,7 +28,6 @@ use prism_mir::{
     ComposerOperation, Constant, GroupId, GroupKey, LocalDeclaration, LocalId, LocalKind, MirFile,
     Operand, Place, Projection, Rvalue, Statement, StatementKind, Terminator, TerminatorKind,
 };
-use prism_typed_tree::ParameterKind;
 use prism_typed_tree::{Arena, ArenaId, BuiltinFunction, Type, TypeTable};
 use std::collections::HashMap;
 
@@ -63,7 +62,6 @@ pub(crate) fn word_function() -> Type {
         is_compose: false,
         receiver: false,
         params: vec![Type::Long],
-        kinds: vec![ParameterKind::Plain],
         ret: Box::new(Type::Unit),
     }
 }
@@ -189,7 +187,6 @@ impl<'a> Rewriter<'a> {
             is_cell: false,
             name: Some(name),
             binding: None,
-            parameter_kind: ParameterKind::Plain,
             is_inline_parameter: false,
             span: self.span,
             scope_rank: 0,
@@ -278,13 +275,11 @@ impl<'a> Rewriter<'a> {
         span: Span,
     ) {
         let next = self.new_block();
-        let parameter_kinds = vec![ParameterKind::Plain; parameters.len()];
         self.terminate(
             TerminatorKind::Call {
                 callee,
                 arguments,
                 parameters,
-                parameter_kinds,
                 inline_parameters: prism_mir::InlineParameters::NONE,
                 type_arguments,
                 destination,
@@ -345,7 +340,6 @@ impl<'a> Rewriter<'a> {
             is_cell: false,
             name: None,
             binding: None,
-            parameter_kind: ParameterKind::Plain,
             is_inline_parameter: false,
             span: self.span,
             scope_rank: 0,
@@ -673,7 +667,6 @@ impl<'a> Rewriter<'a> {
                 callee: Callee::Builtin(builtin),
                 arguments,
                 parameters,
-                parameter_kinds,
                 inline_parameters,
                 type_arguments,
                 destination,
@@ -727,7 +720,6 @@ impl<'a> Rewriter<'a> {
                             callee: Callee::Builtin(builtin),
                             arguments,
                             parameters,
-                            parameter_kinds,
                             inline_parameters,
                             type_arguments,
                             destination,
@@ -743,7 +735,6 @@ impl<'a> Rewriter<'a> {
                 callee,
                 mut arguments,
                 mut parameters,
-                mut parameter_kinds,
                 inline_parameters,
                 type_arguments,
                 destination,
@@ -755,11 +746,9 @@ impl<'a> Rewriter<'a> {
                 let words = self.change_words(&arguments, span);
                 arguments.push(self.composer());
                 parameters.push(Type::Long);
-                parameter_kinds.push(ParameterKind::Plain);
                 for word in words {
                     arguments.push(word);
                     parameters.push(Type::Long);
-                    parameter_kinds.push(ParameterKind::Plain);
                 }
                 if let Some(local) = destination.as_local() {
                     self.sources.remove(&local);
@@ -778,7 +767,6 @@ impl<'a> Rewriter<'a> {
                         callee,
                         arguments,
                         parameters,
-                        parameter_kinds,
                         inline_parameters,
                         type_arguments,
                         destination,
@@ -1016,7 +1004,6 @@ impl<'a> Rewriter<'a> {
                     callee: Callee::Value(Place::local(calculation), span),
                     arguments: Vec::new(),
                     parameters: calculation_parameters,
-                    parameter_kinds: Vec::new(),
                     inline_parameters: prism_mir::InlineParameters::NONE,
                     type_arguments: Vec::new(),
                     destination,

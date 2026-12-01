@@ -98,7 +98,6 @@ pub(crate) fn check_escapes(
                 callee,
                 arguments,
                 parameters,
-                parameter_kinds,
                 inline_parameters,
                 is_compose,
                 ..
@@ -107,9 +106,8 @@ pub(crate) fn check_escapes(
                 continue;
             };
             // A box is an owned container that can be returned or stored anywhere, like a
-            // struct (D11 of `heap-boxes`); an `escaping` parameter may be kept by the callee; a
-            // generic slot's body sees a value of a type parameter.
-            let keeper_position = |index: usize, parameter: &Type| -> Option<&'static str> {
+            // struct (D11 of `heap-boxes`); a generic slot's body sees a value of a type parameter.
+            let keeper_position = |parameter: &Type| -> Option<&'static str> {
                 Some(
                     if *callee == Callee::Builtin(BuiltinFunction::HeapAllocate) {
                         "stored in a box here"
@@ -117,11 +115,6 @@ pub(crate) fn check_escapes(
                         "stored in a share here"
                     } else if *callee == Callee::Builtin(BuiltinFunction::CellAllocate) {
                         "stored in a cell here"
-                    } else if parameter_kinds
-                        .get(index)
-                        .is_some_and(|kind| kind.is_escaping())
-                    {
-                        "passed to an escaping parameter here"
                     } else if parameter.mentions_parameter_outside_functions() {
                         "passed to a generic parameter here"
                     } else {
@@ -156,7 +149,7 @@ pub(crate) fn check_escapes(
                     let ty =
                         call_escape_candidate_type(body, file, place, check_composition_functions)?;
                     let is_keeper = places::contains_keeper(&ty, &file.types);
-                    if let Some(position) = keeper_position(index, parameter) {
+                    if let Some(position) = keeper_position(parameter) {
                         return Some((index, position, place, ty, false));
                     }
                     if !is_keeper
@@ -181,7 +174,6 @@ pub(crate) fn check_escapes(
             if candidates.is_empty() && !gives_keeper {
                 continue;
             }
-            let _ = parameter_kinds;
             let state = cursor.seek(location);
             for (index, position, place, ty, composable_input_only) in candidates {
                 let operand = &arguments[index];

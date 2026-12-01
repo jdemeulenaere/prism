@@ -175,7 +175,7 @@ impl TypeChecker {
             })?
             .clone();
         let SymbolKind::Function {
-            fn_type: fn_type @ Type::Fn { params, kinds, .. },
+            fn_type: fn_type @ Type::Fn { params, .. },
             ..
         } = &constructor.symbol.kind
         else {
@@ -222,7 +222,6 @@ impl TypeChecker {
                     callee,
                     arguments,
                     call.recorded.to_vec(),
-                    kinds.clone(),
                     prism_typed_tree::InlineParameters::NONE,
                     Vec::new(),
                     order,

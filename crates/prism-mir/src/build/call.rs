@@ -6,7 +6,6 @@ use crate::mir::{
     Place, Projection, Rvalue, TerminatorKind,
 };
 use prism_ast::{DefaultInputs, Span};
-use prism_typed_tree::ParameterKind;
 use prism_typed_tree::{
     Argument, ArgumentKeep, BorrowOrigin as TreeBorrowOrigin, BuiltinFunction, Call,
     Callee as TreeCallee, CoercionKind, ConstructField, DeclarationPath, ExpressionId,
@@ -503,7 +502,6 @@ impl Builder<'_> {
             callee,
             arguments,
             parameters,
-            call.parameter_kinds.clone(),
             call.type_arguments.clone(),
             destination,
             call.is_compose,
@@ -520,7 +518,6 @@ impl Builder<'_> {
         callee: Callee,
         arguments: Vec<Operand>,
         parameters: Vec<Type>,
-        parameter_kinds: Vec<ParameterKind>,
         type_arguments: Vec<Type>,
         destination: Place,
         is_compose: bool,
@@ -534,8 +531,7 @@ impl Builder<'_> {
         }
         // A call of a function annotated `@TrackCaller` passes its location last (D6 of
         // `library-state`).
-        let (mut arguments, mut parameters, mut parameter_kinds) =
-            (arguments, parameters, parameter_kinds);
+        let (mut arguments, mut parameters) = (arguments, parameters);
         // A member that tracks its caller is passed it through its table too: every override
         // of it receives it (`state-objects` D10).
         let tracked = match &callee {
@@ -546,7 +542,6 @@ impl Builder<'_> {
         if tracked.is_some_and(|path| self.file.tracked.contains(path)) {
             arguments.push(Operand::Constant(Constant::CallerLocation));
             parameters.push(Type::Long);
-            parameter_kinds.push(ParameterKind::Plain);
         }
         // The object a constructor allocates is created where the constructor was called
         // (D12 of `classes`).
@@ -555,7 +550,6 @@ impl Builder<'_> {
         {
             arguments.push(Operand::Copy(Place::local(site), span));
             parameters.push(Type::Long);
-            parameter_kinds.push(ParameterKind::Plain);
         }
         for argument in &arguments {
             self.record_operand_moved(argument);
@@ -577,7 +571,6 @@ impl Builder<'_> {
             callee,
             arguments,
             parameters,
-            parameter_kinds,
             inline_parameters,
             type_arguments,
             destination: destination.clone(),
@@ -921,12 +914,10 @@ impl Builder<'_> {
             parameter: index - usize::from(call.has_receiver) - usize::from(call.has_context),
             name: name.unwrap_or_default(),
         };
-        let parameter_kinds = vec![ParameterKind::Plain; parameters.len()];
         self.emit_call(
             callee,
             arguments,
             parameters,
-            parameter_kinds,
             call.type_arguments.clone(),
             Place::local(result),
             false,
@@ -1066,12 +1057,10 @@ impl Builder<'_> {
             parameter: index,
             name: fields[index].name.clone().unwrap_or_default(),
         };
-        let parameter_kinds = vec![ParameterKind::Plain; parameters.len()];
         self.emit_call(
             callee,
             arguments,
             parameters,
-            parameter_kinds,
             type_arguments.to_vec(),
             Place::local(result),
             false,

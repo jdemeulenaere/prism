@@ -7,7 +7,6 @@ use crate::mir::{
     Projection, Rvalue, StatementKind,
 };
 use prism_ast::{Literal, Span};
-use prism_typed_tree::ParameterKind;
 use prism_typed_tree::{
     Argument, BuiltinFunction, CoercionKind, ConstructKind, ExpressionId, ExpressionKind,
     ForIteration, NominalId, StatementId, StatementKind as TreeStatementKind, TemplatePart, Type,
@@ -1166,7 +1165,6 @@ impl Builder<'_> {
             Callee::Builtin(BuiltinFunction::Throw),
             vec![operand],
             vec![operand_ty],
-            vec![ParameterKind::Plain],
             Vec::new(),
             destination,
             false,
@@ -1286,7 +1284,6 @@ impl Builder<'_> {
             is_cell,
             name: Some(local.name.clone()),
             binding: Some(binding),
-            parameter_kind: ParameterKind::Plain,
             is_inline_parameter: false,
             span: local.span,
             scope_rank: 0,
@@ -1355,7 +1352,6 @@ impl Builder<'_> {
                     Callee::Builtin(BuiltinFunction::CellAllocate),
                     vec![operand],
                     vec![value_ty.clone()],
-                    vec![ParameterKind::Plain],
                     vec![value_ty],
                     Place::local(cell),
                     false,
