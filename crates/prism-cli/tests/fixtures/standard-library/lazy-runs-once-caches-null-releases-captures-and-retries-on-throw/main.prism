@@ -1,0 +1,89 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/exceptions
+import /prism/core/lazy
+
+struct DropProbe(public val tag: String)
+
+operator mut fun DropProbe.drop() {
+    println("dropped:" + this.tag)
+}
+
+class Captured(public val id: Int, public val probe: DropProbe)
+
+open class Base {
+    public open val computed: Int by lazy { 10 }
+}
+
+class Sub : Base() {
+    public override val computed: Int by lazy { 99 }
+}
+
+fun makeLazyWithCapture(): Lazy<Int> {
+    val cap = Captured(41, DropProbe("cap"))
+    return lazy { cap.id + 1 }
+}
+
+fun main() {
+    // 1. Runs once, isInitialized(), toString()
+    var runs = 0
+    val lazyInt = lazy {
+        runs += 1
+        40 + 2
+    }
+    println(lazyInt.isInitialized())
+    println(lazyInt.toString())
+    val answer by lazyInt
+    println(lazyInt.isInitialized())
+    println(answer)
+    println(answer)
+    println(lazyInt.isInitialized())
+    println(lazyInt.toString())
+    println(runs)
+
+    // 2. Caches null for Lazy<String?> without re-running initializer
+    var nullRuns = 0
+    val lazyNull = lazy<String?> {
+        nullRuns += 1
+        null
+    }
+    val maybe by lazyNull
+    println(maybe == null)
+    println(maybe == null)
+    println(lazyNull.isInitialized())
+    println(lazyNull.toString())
+    println(nullRuns)
+
+    // 3. Releases initializer and its captures as soon as initialized
+    val lazyCap = makeLazyWithCapture()
+    println("before:" + lazyCap.isInitialized().toString())
+    val capVal = lazyCap.value
+    println("after:" + capVal.toString() + ":" + lazyCap.isInitialized().toString())
+
+    // 4. Retries cleanly when initializer throws on first read
+    var attempts = 0
+    val flaky = lazy {
+        attempts += 1
+        if (attempts == 1) {
+            throw IllegalStateException("first failed")
+        }
+        "ok-" + attempts.toString()
+    }
+    val text by flaky
+    try {
+        println(text)
+    } catch (e: IllegalStateException) {
+        println("caught:" + (e.message ?: ""))
+    }
+    println(flaky.isInitialized())
+    println(text)
+    println(flaky.isInitialized())
+    println(attempts)
+
+    // 5. Class properties and overrides with lazy
+    val b: Base = Base()
+    val s: Base = Sub()
+    println(b.computed)
+    println(s.computed)
+}

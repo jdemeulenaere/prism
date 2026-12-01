@@ -1,0 +1,23 @@
+false
+Lazy value not initialized yet.
+false
+42
+42
+true
+42
+1
+true
+true
+true
+null
+1
+before:false
+dropped:cap
+after:42:true
+caught:first failed
+false
+ok-2
+true
+2
+10
+99

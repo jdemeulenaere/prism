@@ -1,0 +1,4 @@
+// expect: E4001
+fun main() {
+    val x by lazy { 1 }
+}

@@ -542,6 +542,15 @@ mod tests {
             index.modules_declaring_type("Closeable"),
             vec!["prism/core/preconditions"]
         );
+        assert_eq!(
+            index.modules_declaring_type("KProperty"),
+            vec!["prism/core/k_property"]
+        );
+        assert_eq!(
+            index.modules_declaring_type("Lazy"),
+            vec!["prism/core/lazy"]
+        );
+        assert_eq!(index.modules_declaring("lazy"), vec!["prism/core/lazy"]);
         for name in [
             "require",
             "requireNotNull",

@@ -20,7 +20,7 @@ Each group is one commit or a few, green on its own, and ends with `compile_timi
 - [ ] 5.1 Compose's two extensions in the state library; the example apps and the guide moved to `by`; gate 1's line-difference script before and after
 
 ## 6. `lazy` (after `shared-function-values`)
-- [ ] 6.1 `/prism/core/lazy.prism`; cases against Kotlin twins
+- [x] 6.1 `/prism/core/lazy.prism`; cases against Kotlin twins
 
 ## 7. Measurements
 - [ ] 7.1 D6's table in `design.md`

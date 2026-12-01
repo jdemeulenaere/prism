@@ -66,6 +66,7 @@ fn the_files_of_each_directory() {
             "equality",
             "exceptions",
             "k_property",
+            "lazy",
             "comparable",
             "comparator",
             "pair",

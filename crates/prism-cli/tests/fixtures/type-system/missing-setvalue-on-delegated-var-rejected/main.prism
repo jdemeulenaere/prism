@@ -1,0 +1,6 @@
+// expect: E4002
+import /prism/core/lazy
+
+fun main() {
+    var x by lazy { 1 }
+}

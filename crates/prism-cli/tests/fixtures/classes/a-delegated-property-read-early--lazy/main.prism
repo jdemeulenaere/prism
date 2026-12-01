@@ -1,0 +1,15 @@
+// expect: ok
+// run: 101
+import /prism/core
+import /prism/core/lazy
+
+class Early {
+    public val first: Int = readLate()
+    public val late: Int by lazy { 5 }
+
+    private fun readLate(): Int = late
+}
+
+fun main() {
+    println(Early().first)
+}

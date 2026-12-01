@@ -1,0 +1,62 @@
+// Single-threaded lazy initialization, after Kotlin's `Lazy` and `UnsafeLazyImpl`:
+// `Lazy<out T>`, `lazy(initializer)` and `Lazy<T>.getValue` (`property-delegation`, D5).
+// Imported explicitly with `import /prism/core/lazy`.
+package prism.core
+
+import /prism/core/k_property
+import /prism/core/primitives
+
+// Sentinel distinguishing an uninitialized `UnsafeLazyImpl` from a cached `null` value.
+private object UninitializedValue
+
+// A value computed lazily on its first read and cached thereafter, matching `kotlin.Lazy`.
+public interface Lazy<out T> {
+    // The lazily computed value of this `Lazy` instance.
+    public val value: T
+
+    // Returns `true` if a value for this `Lazy` instance has been already initialized, and
+    // `false` otherwise.
+    public fun isInitialized(): Boolean
+}
+
+// Creates a new single-threaded `Lazy` instance that runs `initializer` on the first read of
+// `value`, caches the result (including `null`), releases `initializer` once initialized so
+// captured objects are not retained, and leaves the instance uninitialized to retry if
+// `initializer` throws.
+public fun <T> lazy(initializer: () -> T): Lazy<T> = UnsafeLazyImpl { initializer() }
+
+// Permits delegating a `val` property or local to a `Lazy<T>` (`val x by lazy { ... }`).
+public operator fun <T> Lazy<T>.getValue(
+    thisRef: Any?,
+    property: KProperty<*>,
+): T = value
+
+// The single-threaded `Lazy` implementation, matching Kotlin's `UnsafeLazyImpl`.
+internal class UnsafeLazyImpl<out T>(
+    initializer: () -> Any?,
+) : Lazy<T> {
+    private var initializer: (() -> Any?)? = initializer
+    private var held: Any? = UninitializedValue
+
+    override val value: T
+        get() {
+            if (held === UninitializedValue) {
+                val init = initializer
+                if (init != null) {
+                    held = init()
+                    initializer = null
+                }
+            }
+            return held as T
+        }
+
+    override fun isInitialized(): Boolean = held !== UninitializedValue
+
+    override fun toString(): String =
+        if (isInitialized()) {
+            val current = held
+            if (current == null) "null" else current.toString()
+        } else {
+            "Lazy value not initialized yet."
+        }
+}
