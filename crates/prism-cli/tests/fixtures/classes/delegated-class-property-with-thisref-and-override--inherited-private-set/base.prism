@@ -1,0 +1,13 @@
+import /prism/core/k_property
+
+public class IntBox(public var raw: Int) {
+    public operator fun getValue(thisRef: Any?, property: KProperty<*>): Int = raw
+    public operator fun setValue(thisRef: Any?, property: KProperty<*>, value: Int) {
+        raw = value
+    }
+}
+
+public open class Base {
+    public open var secret: Int by IntBox(0)
+        private set
+}

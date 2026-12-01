@@ -1,0 +1,8 @@
+// expect: E4003
+import base
+
+class Sub : Base() {
+    fun sneaky() {
+        this.secret = 1
+    }
+}

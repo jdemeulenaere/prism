@@ -4002,6 +4002,7 @@ impl TypeChecker {
                 visibility,
                 match visibility {
                     Visibility::Private => "in the body of its class",
+                    Visibility::Protected => "in its class or a subclass",
                     Visibility::Package => "in its class's package",
                     _ => "in its class's own workspace or library",
                 }
@@ -4052,6 +4053,17 @@ impl TypeChecker {
                     help: Some(
                         "declare it 'var' with a delegate that provides 'setValue'".to_string(),
                     ),
+                });
+            } else if self.errors.is_empty() {
+                // Defensive: delegated `var` writes normally go through `check_property_write`;
+                // never return an error node into an error-free typed tree.
+                self.errors.push(TypeError::ImmutabilityViolation {
+                    message: format!(
+                        "cannot assign to the delegated property '{}': it has no setter",
+                        member
+                    ),
+                    span,
+                    help: None,
                 });
             }
             return Some((self.error_node(vec![base_id], target_span), ty, false));

@@ -1,0 +1,34 @@
+import base
+
+public open class Sub : Base() {
+    public fun bump() {
+        this.x = 2
+        x += 3
+        this.y = 20
+        y += 4
+        this.cb = { 7 }
+    }
+}
+
+public class SubOver : Base() {
+    public override var y: Int = 100
+    public override var cb: () -> Int by FnBox({ 99 })
+
+    public fun exercise() {
+        this.y += 5
+        super.y = 30
+        super.y += 6
+        this.cb = { 42 }
+        super.cb = { 8 }
+    }
+
+    public fun readSuperY(): Int = super.y
+    public fun callSuperCb(): Int = super.cb()
+}
+
+public class IntGenSub : GenBase<Int>(7) {
+    public fun bump() {
+        this.value = 10
+        value += 5
+    }
+}

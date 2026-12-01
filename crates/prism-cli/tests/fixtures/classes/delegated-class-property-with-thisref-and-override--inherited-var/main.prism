@@ -1,0 +1,203 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/k_property
+import /prism/core/lazy
+
+class IntBox(var raw: Int) {
+    operator fun getValue(thisRef: Any?, property: KProperty<*>): Int = raw
+    operator fun setValue(thisRef: Any?, property: KProperty<*>, value: Int) {
+        raw = value
+    }
+}
+
+class RefCheckInt(var raw: Int) {
+    var sawSub: Boolean = false
+    operator fun getValue(thisRef: Any?, property: KProperty<*>): Int {
+        if (thisRef is Sub) {
+            sawSub = true
+        }
+        return raw
+    }
+    operator fun setValue(thisRef: Any?, property: KProperty<*>, value: Int) {
+        if (thisRef is Sub) {
+            sawSub = true
+        }
+        raw = value
+    }
+}
+
+class GenBox<T>(var raw: T) {
+    operator fun getValue(thisRef: Any?, property: KProperty<*>): T = raw
+    operator fun setValue(thisRef: Any?, property: KProperty<*>, value: T) {
+        raw = value
+    }
+}
+
+// Subclass declared before superclass exercising unannotated delegated `var`.
+class EarlySub : Base() {
+    fun touchEarly() {
+        this.inferredVar = 111
+        inferredVar += 9
+    }
+}
+
+open class Base {
+    val checker: RefCheckInt = RefCheckInt(1)
+    var finalVar: Int by checker
+    open var openVar: Int by IntBox(10)
+    val finalVal: Int by lazy { 7 }
+    var inferredVar by IntBox(100)
+    protected var protVar: Int by IntBox(5)
+}
+
+class Sub : Base() {
+    init {
+        this.finalVar = 2
+    }
+
+    fun exercise(): String {
+        finalVar = 3
+        finalVar += 4
+        val before = this.finalVar++
+        val after = ++finalVar
+        this.openVar = 20
+        openVar += 5
+        this.inferredVar = 200
+        inferredVar += 10
+        this.protVar = 50
+        protVar += 5
+        return "$before,$after"
+    }
+
+    fun readProt(): Int = protVar
+}
+
+class SubOverrideDelegated : Base() {
+    override var openVar: Int by IntBox(50)
+
+    fun exercise() {
+        this.openVar = 51
+        openVar += 2
+        super.openVar = 11
+        super.openVar += 3
+        super<Base>.openVar += 1
+    }
+
+    fun readSuper(): Int = super.openVar
+}
+
+class SubOverrideStored : Base() {
+    override var openVar: Int = 70
+
+    fun exercise() {
+        this.openVar = 71
+        openVar += 2
+        super.openVar = 12
+        super.openVar += 4
+    }
+
+    fun readSuper(): Int = super.openVar
+}
+
+open class GrandBase {
+    var g: Int by IntBox(1)
+    open var og: Int by IntBox(2)
+}
+
+open class MidBase : GrandBase()
+
+class LeafSub : MidBase() {
+    override var og: Int by IntBox(200)
+
+    fun exercise() {
+        this.g = 30
+        g += 5
+        super.g += 1
+        this.og = 210
+        super.og = 3
+        super.og += 4
+    }
+
+    fun readSuperOg(): Int = super.og
+}
+
+open class GenBase<T>(initial: T) {
+    var item: T by GenBox(initial)
+}
+
+class IntGenSub : GenBase<Int>(5) {
+    fun exercise() {
+        this.item = 10
+        item += 3
+    }
+}
+
+class GenSub<U>(initial: U) : GenBase<U>(initial) {
+    fun setIt(u: U) {
+        this.item = u
+    }
+}
+
+fun <T : Base> bumpBounded(t: T) {
+    t.finalVar += 100
+    t.openVar += 1000
+}
+
+interface IBase {
+    var iv: Int
+}
+
+interface ISub : IBase
+
+class IImpl : ISub {
+    override var iv: Int by IntBox(0)
+}
+
+fun main() {
+    val e = EarlySub()
+    e.touchEarly()
+    println("early=${e.inferredVar}")
+
+    val s = Sub()
+    val pp = s.exercise()
+    println(
+        "sub=${s.finalVar},${s.openVar},${s.finalVal},${s.inferredVar},${s.readProt()},pp=$pp,ref=${s.checker.sawSub}",
+    )
+
+    val sd = SubOverrideDelegated()
+    sd.exercise()
+    val sdAsBase: Base = sd
+    println("sd=${sd.openVar},${sdAsBase.openVar},${sd.readSuper()}")
+
+    val ss = SubOverrideStored()
+    ss.exercise()
+    val ssAsBase: Base = ss
+    println("ss=${ss.openVar},${ssAsBase.openVar},${ss.readSuper()}")
+
+    val leaf = LeafSub()
+    leaf.exercise()
+    println("leaf=${leaf.g},${leaf.og},${leaf.readSuperOg()}")
+
+    val ig = IntGenSub()
+    ig.exercise()
+    println("ig=${ig.item}")
+
+    val gs = GenSub("hi")
+    gs.setIt("bye")
+    println("gs=${gs.item}")
+
+    bumpBounded(s)
+    println("bounded=${s.finalVar},${s.openVar}")
+
+    val anyRef: Any = s
+    if (anyRef is Base) {
+        anyRef.finalVar += 1
+    }
+    println("smartcast=${s.finalVar}")
+
+    val iface: ISub = IImpl()
+    iface.iv = 5
+    iface.iv += 2
+    println("iface=${iface.iv}")
+}

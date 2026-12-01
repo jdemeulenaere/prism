@@ -45,31 +45,94 @@ impl TypeChecker {
         if !self.setter_names.contains(member) || self.type_name_symbol(base).is_some() {
             return None;
         }
+        if let ExprKind::Super { qualifier } = &base.kind {
+            return self.check_super_property_write(
+                base,
+                qualifier.as_ref(),
+                member,
+                compound,
+                value,
+                span,
+            );
+        }
         let (base_id, writable) = self.infer_place(base);
-        let reached = peel_indirection(&self.ty(base_id)).clone();
-        let Some(setter) = self.property_setter(&reached, member, span) else {
+        // A member of a narrowed path or a bounded type parameter (D10 of
+        // `class-constructors-and-overloads`, D6 of `generic-classes`).
+        let narrowed = self.read_as_type_with_member(base_id, member);
+        let lookup_ty = narrowed
+            .as_ref()
+            .map(|ty| peel_indirection(ty).clone())
+            .unwrap_or_else(|| peel_indirection(&self.ty(base_id)).clone());
+        let lookup_ty = match &lookup_ty {
+            Type::Parameter(param) => param
+                .upper_bound
+                .as_deref()
+                .filter(|b| matches!(b, Type::Class { .. } | Type::Interface { .. }))
+                .cloned()
+                .unwrap_or(lookup_ty),
+            _ => lookup_ty,
+        };
+        let Some(setter) = self.property_setter(&lookup_ty, member, span) else {
             self.preinferred_places
                 .insert(base as *const Expr as usize, (base_id, true, writable));
             return None;
         };
-        if self.reject_unimported_members(&reached, span)
+        let base_id = self.bound_receiver(base_id).unwrap_or(base_id);
+        let base_id = match self.receiver_through_imports(base_id, member, span) {
+            Ok(Some(upcast)) => upcast,
+            Ok(None) => base_id,
+            Err(()) => {
+                let error = self.error_node(vec![base_id], span);
+                let kind = TreeStatementKind::Expression { value: error };
+                return Some(self.builder.add_statement(kind, span));
+            }
+        };
+        // Check setter visibility against the declaring owner (for an inherited class property,
+        // `owner` is the superclass or interface declaring `member`, not the subtype).
+        let owner_ty = match peel_indirection(&self.ty(base_id)) {
+            Type::Class { id, .. } | Type::Interface { id, .. } => {
+                match self.inherited_owner(id, member) {
+                    Some(owner) => match (
+                        self.object_type(&owner),
+                        self.arguments_toward(&self.ty(base_id), &owner),
+                    ) {
+                        (Type::Class { id, .. }, Some(arguments)) => Type::Class { id, arguments },
+                        (Type::Interface { id, .. }, Some(arguments)) => {
+                            Type::Interface { id, arguments }
+                        }
+                        (target, _) => target,
+                    },
+                    None => peel_indirection(&self.ty(base_id)).clone(),
+                }
+            }
+            other => other.clone(),
+        };
+        let base_reached = peel_indirection(&self.ty(base_id)).clone();
+        if (!self.inherited_receivers.contains(&base_id)
+            && self.reject_unimported_members(&base_reached, span))
             || !self.check_visibility(&setter.symbol, span)
-            || !self.check_setter_visibility(&reached, member, span)
+            || !self.check_setter_visibility(&owner_ty, member, span)
         {
             let error = self.error_node(vec![base_id], span);
             let kind = TreeStatementKind::Expression { value: error };
             return Some(self.builder.add_statement(kind, span));
         }
         let setter_member = setter_name(member);
-        let base_place = self.peel_indirection_nodes(base_id);
         let Some(operator) = compound else {
+            let target_base = self
+                .receiver_for_inherited(base_id, member)
+                .unwrap_or(base_id);
+            let reached = peel_indirection(&self.ty(target_base)).clone();
+            let base_place = self.peel_indirection_nodes(target_base);
             let receiver = self.accessor_receiver(&setter, base_place);
             let call = self.call_setter(&setter, &setter_member, &reached, receiver, value, span);
             let kind = TreeStatementKind::Expression { value: call };
             return Some(self.builder.add_statement(kind, span));
         };
         // The receiver is evaluated once, into a local the getter and the setter both read
-        // (D7).
+        // (D7). Keeping the local at the receiver's own type preserves import visibility when
+        // reading an inherited member of an imported subtype whose supertype file is not imported.
+        let base_place = self.peel_indirection_nodes(base_id);
         self.env.enter_scope();
         let borrow = self.borrow(false, BorrowOrigin::Written, base_place);
         self.synthesized_names += 1;
@@ -93,7 +156,11 @@ impl TypeChecker {
         );
         let receiver_name = Expr::new(ExprKind::Ident(name), base_span);
         let (receiver_id, _) = self.infer_place(&receiver_name);
-        let receiver_place = self.peel_indirection_nodes(receiver_id);
+        let target_receiver = self
+            .receiver_for_inherited(receiver_id, member)
+            .unwrap_or(receiver_id);
+        let reached = peel_indirection(&self.ty(target_receiver)).clone();
+        let receiver_place = self.peel_indirection_nodes(target_receiver);
         let receiver = self.accessor_receiver(&setter, receiver_place);
         let read = Expr::new(
             ExprKind::MemberAccess {
@@ -124,6 +191,94 @@ impl TypeChecker {
             span,
         );
         let kind = TreeStatementKind::Expression { value: block };
+        Some(self.builder.add_statement(kind, span))
+    }
+
+    /// `super.member = value` or `super.member op= value` (with `compound`), calling the
+    /// supertype's setter directly without virtual dispatch (D5 of `interfaces-and-inheritance`,
+    /// D2 of `property-delegation`).
+    fn check_super_property_write(
+        &mut self,
+        base: &Expr,
+        qualifier: Option<&(String, Span)>,
+        member: &str,
+        compound: Option<BinaryOp>,
+        value: &Expr,
+        span: Span,
+    ) -> Option<StatementId> {
+        let error_stmt = |c: &mut Self| {
+            let error = c.error_node(Vec::new(), span);
+            c.builder
+                .add_statement(TreeStatementKind::Expression { value: error }, span)
+        };
+        let Some(class) = self.super_class(base.span) else {
+            return Some(error_stmt(self));
+        };
+        let Some(owner) = self.super_target(&class, qualifier, member, span) else {
+            return Some(error_stmt(self));
+        };
+        let setter_member = setter_name(member);
+        // Resolve the concrete supertype declaring the setter: first through virtual-table
+        // implementations (for open/override properties), falling back to `inherited_owner`
+        // (for a final delegated or custom-setter `var` inherited through intermediate classes).
+        let implementer = self.super_implementer(&owner, &setter_member);
+        let implementer = if self.class_property(&implementer, member).is_some() {
+            implementer
+        } else {
+            self.inherited_owner(&owner, member).unwrap_or(implementer)
+        };
+        let Some(receiver) = self.super_receiver(&implementer, base.span) else {
+            return Some(error_stmt(self));
+        };
+        self.builder.super_receivers.insert(receiver);
+        let reached = peel_indirection(&self.ty(receiver)).clone();
+        let Some(setter) = self.property_setter(&reached, member, span) else {
+            self.preinferred_places
+                .insert(base as *const Expr as usize, (receiver, true, true));
+            return None;
+        };
+        if !self.check_visibility(&setter.symbol, span)
+            || !self.check_setter_visibility(&reached, member, span)
+        {
+            let error = self.error_node(vec![receiver], span);
+            let kind = TreeStatementKind::Expression { value: error };
+            return Some(self.builder.add_statement(kind, span));
+        }
+        let base_place = self.peel_indirection_nodes(receiver);
+        let receiver_arg = self.accessor_receiver(&setter, base_place);
+        self.builder.super_receivers.insert(receiver_arg);
+        let call = match compound {
+            None => self.call_setter(&setter, &setter_member, &reached, receiver_arg, value, span),
+            Some(operator) => {
+                // `super` has no side effects (it is `this`), so reading `super.<member>`
+                // directly keeps both the read and the write non-dispatched.
+                let read = Expr::new(
+                    ExprKind::MemberAccess {
+                        target: Box::new(base.clone()),
+                        member: member.to_string(),
+                        is_safe_nav: false,
+                    },
+                    span,
+                );
+                let combined = Expr::new(
+                    ExprKind::Binary {
+                        op: operator,
+                        left: Box::new(read),
+                        right: Box::new(value.clone()),
+                    },
+                    span,
+                );
+                self.call_setter(
+                    &setter,
+                    &setter_member,
+                    &reached,
+                    receiver_arg,
+                    &combined,
+                    span,
+                )
+            }
+        };
+        let kind = TreeStatementKind::Expression { value: call };
         Some(self.builder.add_statement(kind, span))
     }
 
@@ -262,14 +417,16 @@ impl TypeChecker {
         member: &str,
         span: Span,
     ) -> Option<super::extensions::Extension> {
-        // A property of a class with a written setter, whatever its getter (D11 of
-        // `classes`).
-        if let Type::Class { id, .. } = reached {
+        // A property of a class or interface with a written or synthesized setter, own or
+        // inherited (D11 of `classes`, D2 of `property-delegation`).
+        if let Type::Class { id, .. } | Type::Interface { id, .. } = reached {
             let owner = self
                 .inherited_owner(id, member)
                 .unwrap_or_else(|| id.clone());
             self.ensure_property_inferred(&owner, member, span);
-            return self.class_property(id, member)?.setter.clone();
+            if let Some(property) = self.class_property(&owner, member) {
+                return property.setter.clone();
+            }
         }
         let field_or_variant = match reached {
             Type::Struct { id, .. } => self.visible_field_index(id, member).is_some(),

@@ -1,0 +1,17 @@
+// expect: E4043, E4043, E4043, E4043
+import base
+
+fun writeExternal(b: Base) {
+    b.untypedVar = 1
+    b.untypedVal = 1
+}
+
+class BadSub : Base() {
+    fun writeInherited() {
+        this.untypedVar = 1
+    }
+}
+
+class BadOverride : Base() {
+    override var untypedVar: Int = 1
+}

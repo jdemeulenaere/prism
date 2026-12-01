@@ -151,7 +151,7 @@ impl TypeChecker {
                         };
                         (field_id, value_ty, false)
                     }
-                    Some(false) => {
+                    Some(false) if field_ty != Type::Error => {
                         self.errors.push(TypeError::ImmutabilityViolation {
                             message: format!(
                                 "cannot assign to immutable 'val' struct field '{}'",
@@ -162,6 +162,7 @@ impl TypeChecker {
                         });
                         (field_id, field_ty, false)
                     }
+                    Some(false) => (field_id, Type::Error, false),
                     // A `var` field is writable through any path (D1 of
                     // `mutable-fields-through-references`).
                     Some(true) => (field_id, field_ty, true),

@@ -1,0 +1,24 @@
+// expect: ok
+// run: 0
+import /prism/core
+import sub
+
+// Intentionally does NOT import `base`: inherited delegated members come with `sub`.
+fun main() {
+    val s = Sub()
+    s.bump()
+    s.x += 10
+    s.y += 100
+    val oldCb = s.cb()
+    s.cb = { 77 }
+    println("sub=${s.x},${s.y},${oldCb},${s.cb()}")
+
+    val so = SubOver()
+    so.exercise()
+    println("so=${so.y},${so.readSuperY()},${so.cb()},${so.callSuperCb()}")
+
+    val ig = IntGenSub()
+    ig.bump()
+    ig.value += 100
+    println("ig=${ig.value}")
+}

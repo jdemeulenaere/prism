@@ -545,8 +545,14 @@ impl TypeChecker {
                         function.extension.symbol.set_visibility(visibility);
                     }
                     Member::Property(property) => {
+                        let old_visibility = property.visibility;
                         property.visibility = visibility;
-                        property.setter_visibility = visibility;
+                        if property.setter_visibility == old_visibility {
+                            property.setter_visibility = visibility;
+                            if let Some(setter) = &mut property.setter {
+                                setter.symbol.set_visibility(visibility);
+                            }
+                        }
                         if let Some(getter) = &mut property.getter {
                             getter.symbol.set_visibility(visibility);
                         }
@@ -1905,6 +1911,17 @@ impl TypeChecker {
                 self.check_override_result(&ret, &base_ret, name, owner, span);
             }
             (Member::Property(property), Member::Property(base)) => {
+                self.ensure_property_inferred(owner, name, span);
+                let base_declared_ty = self
+                    .class_property(owner, name)
+                    .and_then(|prop| prop.ty.clone())
+                    .or_else(|| base.ty.clone());
+                if base_declared_ty.is_none()
+                    && !self.classes.get(owner).is_some_and(|info| info.own)
+                {
+                    self.report_unwritten_member(owner, name, span);
+                    return;
+                }
                 if base.is_var && !property.is_var {
                     self.override_error(
                         format!(
@@ -1918,7 +1935,7 @@ impl TypeChecker {
                 // A property declared with a type parameter is a word in its accessors' form;
                 // an override that stores another form waits for its thunks (D9 of
                 // `generic-classes`).
-                if let (Some(declared), Some(ty)) = (&base.ty, &property.ty) {
+                if let (Some(declared), Some(ty)) = (&base_declared_ty, &property.ty) {
                     if super::generic_members::is_word_position(declared)
                         && !super::generic_members::is_word_position(ty)
                         && !ty.is_word()
@@ -1941,7 +1958,7 @@ impl TypeChecker {
                         return;
                     }
                 }
-                let base_ty = base.ty.as_ref().map(|ty| ty.substitute(arguments));
+                let base_ty = base_declared_ty.as_ref().map(|ty| ty.substitute(arguments));
                 if let (Some(ty), Some(base_ty)) = (&property.ty, &base_ty) {
                     if base.is_var {
                         if ty != base_ty {
